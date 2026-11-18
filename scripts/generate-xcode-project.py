@@ -51,7 +51,10 @@ CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 SERVERMONITOR_APP_GROUP =
 SERVERMONITOR_WATCH_GROUP = group.local.servermonitor.watch
+SERVERMONITOR_APP_ENTITLEMENTS = Xcode/App.entitlements
+SERVERMONITOR_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements
 #include? "Local.xcconfig"
+#include? "../.build/XcodeConfig/Signing.xcconfig"
 ''')
 
 plists = {
@@ -115,6 +118,7 @@ if os.environ.get('CODE_SIGNING_ALLOWED') == 'YES' and (not team or not group):
     raise SystemExit('签名小组件构建需要真实 DEVELOPMENT_TEAM 与 SERVERMONITOR_APP_GROUP；先配置 Xcode/Local.xcconfig。')
 entitlement_directory = ROOT / '.build' / 'XcodeConfig'
 entitlement_directory.mkdir(parents=True, exist_ok=True)
+signing_xcconfig = entitlement_directory / 'Signing.xcconfig'
 for name, sandbox in [('App', False), ('Widget', True)]:
     baseline = {'com.apple.security.app-sandbox': True} if sandbox else {}
     (ROOT / 'Xcode' / f'{name}.entitlements').write_bytes(plistlib.dumps(baseline))
@@ -122,6 +126,13 @@ for name, sandbox in [('App', False), ('Widget', True)]:
     if group:
         values['com.apple.security.application-groups'] = [group]
     (entitlement_directory / f'{name}.entitlements').write_bytes(plistlib.dumps(values))
+if group:
+    signing_xcconfig.write_text('''// Generated team App Group entitlement overrides (gitignored).
+SERVERMONITOR_APP_ENTITLEMENTS = .build/XcodeConfig/App.entitlements
+SERVERMONITOR_WIDGET_ENTITLEMENTS = .build/XcodeConfig/Widget.entitlements
+''')
+elif signing_xcconfig.exists():
+    signing_xcconfig.unlink()
 
 for name in ['Watch', 'WatchWidget']:
     (ROOT / 'Xcode' / f'{name}.entitlements').write_bytes(plistlib.dumps({
@@ -181,11 +192,11 @@ for name, source_path, product, file_type, product_type, libraries in specs:
     base = {'PRODUCT_NAME': 'SSH Mon' if name == 'ServerMonitorApp' else name,
             'PRODUCT_BUNDLE_IDENTIFIER': {'ServerMonitorApp': 'local.servermonitor.prototype', 'ServerMonitorAskpass': 'local.servermonitor.askpass', 'ServerMonitorWidget': 'local.servermonitor.prototype.widgets', 'ServerMonitorWatch': 'local.servermonitor.watch', 'ServerMonitorWatchWidget': 'local.servermonitor.watch.widgets'}[name],
             'SWIFT_STRICT_CONCURRENCY': 'complete', 'ALWAYS_SEARCH_USER_PATHS': 'NO', 'ENABLE_HARDENED_RUNTIME': 'YES', 'SDKROOT': 'macosx',
-            'CLANG_MODULE_CACHE_PATH': '$(PROJECT_DIR)/.build/xcode-module-cache', 'SKIP_INSTALL': 'NO' if name == 'ServerMonitorApp' else 'YES'}
+            'SKIP_INSTALL': 'NO' if name == 'ServerMonitorApp' else 'YES'}
     if name == 'ServerMonitorApp':
-        base.update({'INFOPLIST_FILE': 'Xcode/App-Info.plist', 'EXECUTABLE_NAME': 'ServerMonitorApp', 'ENABLE_APP_SANDBOX': 'NO', 'CODE_SIGN_ENTITLEMENTS': '$(PROJECT_DIR)/.build/XcodeConfig/App.entitlements'})
+        base.update({'INFOPLIST_FILE': 'Xcode/App-Info.plist', 'EXECUTABLE_NAME': 'ServerMonitorApp', 'ENABLE_APP_SANDBOX': 'NO', 'CODE_SIGN_ENTITLEMENTS': '$(SERVERMONITOR_APP_ENTITLEMENTS)'})
     elif name == 'ServerMonitorWidget':
-        base.update({'INFOPLIST_FILE': 'Xcode/Widget-Info.plist', 'ENABLE_APP_SANDBOX': 'YES', 'CODE_SIGN_ENTITLEMENTS': '$(PROJECT_DIR)/.build/XcodeConfig/Widget.entitlements', 'APPLICATION_EXTENSION_API_ONLY': 'YES', 'SWIFT_EMIT_LOC_STRINGS': 'YES'})
+        base.update({'INFOPLIST_FILE': 'Xcode/Widget-Info.plist', 'ENABLE_APP_SANDBOX': 'YES', 'CODE_SIGN_ENTITLEMENTS': '$(SERVERMONITOR_WIDGET_ENTITLEMENTS)', 'APPLICATION_EXTENSION_API_ONLY': 'YES', 'SWIFT_EMIT_LOC_STRINGS': 'YES'})
     elif name in ('ServerMonitorWatch', 'ServerMonitorWatchWidget'):
         watch_kind = 'Watch' if name == 'ServerMonitorWatch' else 'WatchWidget'
         base.update({'INFOPLIST_FILE': f'Xcode/{watch_kind}-Info.plist', 'SDKROOT': 'watchos',

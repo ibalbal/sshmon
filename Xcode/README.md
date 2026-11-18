@@ -23,7 +23,7 @@
 3. 在 Apple Developer / Xcode 中确认 App 与 Widget 的签名资源允许同一个 App Group。脚本不会注册证书、注册组、下载配置或自动启用 provisioning updates，也不读取私钥文件。
 4. 运行 `CODE_SIGNING_ALLOWED=YES ./scripts/build-xcode.sh`，或先运行生成脚本再在 Xcode 打开工程。有效签名身份及必要的 provisioning profile 必须已存在。GUI 中若更改 Team/Group，需同步 `Local.xcconfig` 并重新运行生成脚本。
 
-也可用同名环境变量覆盖本地配置。生成器将 Team/Group 一致性检查后生成 `.build/XcodeConfig/*.entitlements`；App 为非 sandbox，Widget 启用 sandbox。`Local.xcconfig` 和 `.build` 已忽略。签名能力取决于真实账号、证书、组和配置，字符串配置本身不能证明授权。
+也可用同名环境变量覆盖本地配置。未配置 `SERVERMONITOR_APP_GROUP` 时，工程直接使用已入库的基线文件 `Xcode/App.entitlements`（非 sandbox）与 `Xcode/Widget.entitlements`（启用 sandbox），因此新克隆仓库直接用 Xcode 打开 `ServerMonitor.xcodeproj` 即可编译（无需预先生成 `.build`）；当配置真实 Team/Group 并运行生成器时，会在 `.build/XcodeConfig/` 下生成带 App Group 的 entitlements 与 `Signing.xcconfig` 覆盖项。`Local.xcconfig` 和 `.build` 已忽略。签名能力取决于真实账号、证书、组和配置，字符串配置本身不能证明授权。
 
 Bundle ID 保持 `local.servermonitor.prototype`，helper 为 `local.servermonitor.askpass`，Widget 为 `local.servermonitor.prototype.widgets`。保留主 App ID 可沿用现有 UserDefaults。两个 App 包不应同时运行；正式安装前需在正常桌面验证签名、Keychain、共享容器和更新保留配置。
 

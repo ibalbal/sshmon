@@ -5,4 +5,7 @@ CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 SERVERMONITOR_APP_GROUP =
 SERVERMONITOR_WATCH_GROUP = group.local.servermonitor.watch
+SERVERMONITOR_APP_ENTITLEMENTS = Xcode/App.entitlements
+SERVERMONITOR_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements
 #include? "Local.xcconfig"
+#include? "../.build/XcodeConfig/Signing.xcconfig"
