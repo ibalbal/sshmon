@@ -9,3 +9,9 @@ experiments/AppleVPNProbe/Local.xcconfig
 experiments/AppleVPNProbe/.build/
 __pycache__/
 *.pyc
+node_modules/
+mesh/web/dist/
+*.db
+*.db-wal
+*.db-shm
+mesh/bin/

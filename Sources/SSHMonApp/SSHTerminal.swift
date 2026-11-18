@@ -13,6 +13,9 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     let server: ServerDefinition
     private let jumpHost: SSHJumpChannel?
     private let useSavedCredentials: () -> Bool
+    private let netdURLProvider: () -> URL?
+    private let meshControlSocketProvider: () -> String?
+    private let ensureMeshDaemonReady: () async -> Bool
     let isDemo: Bool
     let terminal: SSHShellView
     @Published private(set) var status: Status
@@ -39,8 +42,24 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     private var generation = UUID()
     private var previewShown = false
 
-    init(server: ServerDefinition, isDemo: Bool, presenter: AuthenticationPresenter, jumpHost: SSHJumpChannel? = nil, useSavedCredentials: @escaping () -> Bool = { true }) {
-        self.server = server; self.isDemo = isDemo; self.presenter = presenter; self.jumpHost = jumpHost; self.useSavedCredentials = useSavedCredentials
+    var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
+
+    init(server: ServerDefinition,
+         isDemo: Bool,
+         presenter: AuthenticationPresenter,
+         jumpHost: SSHJumpChannel? = nil,
+         useSavedCredentials: @escaping () -> Bool = { true },
+         netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
+         meshControlSocketProvider: @escaping () -> String? = { nil },
+         ensureMeshDaemonReady: @escaping () async -> Bool = { true }) {
+        self.server = server
+        self.isDemo = isDemo
+        self.presenter = presenter
+        self.jumpHost = jumpHost
+        self.useSavedCredentials = useSavedCredentials
+        self.netdURLProvider = netdURLProvider
+        self.meshControlSocketProvider = meshControlSocketProvider
+        self.ensureMeshDaemonReady = ensureMeshDaemonReady
         let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
         fontSize = initialFontSize
@@ -68,7 +87,7 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
                 if self.status == .connected || self.status == .connecting {
-                    return ("断开 SSH", { [weak self] in self?.stop() })
+                    return (self.isPeerDirect ? "断开直连终端" : "断开 SSH", { [weak self] in self?.stop() })
                 } else {
                     return ("重新连接", { [weak self] in self?.start(focusOnConnect: true) })
                 }
@@ -76,7 +95,7 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         }
         terminal.changeScrollback(10_000)
         terminal.getTerminal().setCursorStyle(.blinkBar)
-        terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) SSH 交互终端")
+        terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
     }
 
@@ -85,12 +104,15 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         case .idle: return "尚未连接"
         case .preview: return "DEMO · 仅预览"
         case .connecting: return "正在连接"
-        case .connected: return "SSH"
+        case .connected: return isPeerDirect ? "直连终端" : "SSH"
         case .ended: return "会话已结束"
         case .failed: return "连接失败"
         }
     }
-    var userLabel: String { server.username.isEmpty ? (isDemo ? "deploy" : "SSH 配置") : cleanLabel(server.username) }
+    var userLabel: String {
+        if isPeerDirect { return "组网直连" }
+        return server.username.isEmpty ? (isDemo ? "deploy" : "SSH 配置") : cleanLabel(server.username)
+    }
 
     func activate(in window: NSWindow, focus: Bool = false) {
         hasStarted = true
@@ -128,10 +150,54 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         task = Task { [weak self] in
             guard let self else { return }
             do {
+                if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
+                    guard MeshNodeIDValidator.isValid(peerNodeID) else {
+                        throw SSHError.invalidConfiguration("组网节点标识格式无效。")
+                    }
+                    let ready = await self.ensureMeshDaemonReady()
+                    guard ready,
+                          let netdURL = self.netdURLProvider(),
+                          FileManager.default.isExecutableFile(atPath: netdURL.path),
+                          let controlSocket = self.meshControlSocketProvider(),
+                          !controlSocket.isEmpty else {
+                        throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
+                    }
+                    guard !Task.isCancelled, self.generation == current else { return }
+                    let environment = SSHInteractiveConnection.sanitizedInteractiveEnvironment()
+                    self.terminal.startProcess(
+                        executable: netdURL.path,
+                        args: ["attach-pty", "--control-socket", controlSocket, "--peer", peerNodeID],
+                        environment: environment
+                    )
+                    guard self.terminal.process.running else { throw SSHError.connectionFailed }
+                    self.status = .connected
+                    self.terminal.acceptsShellInput = true
+                    self.didConnect?()
+                    if self.isPresented && focusOnConnect { self.terminal.window?.makeFirstResponder(self.terminal) }
+                    return
+                }
+
                 guard let helper = SSHAppSupport.helperURL() else { throw SSHError.helperUnavailable }
+                var resolvedNetdURL: URL?
+                var resolvedControlSocket: String?
+                if self.server.peerNodeID != nil {
+                    let ready = await self.ensureMeshDaemonReady()
+                    resolvedNetdURL = self.netdURLProvider()
+                    resolvedControlSocket = self.meshControlSocketProvider()
+                    guard ready,
+                          let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
+                          let sock = resolvedControlSocket, !sock.isEmpty else {
+                        throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
+                    }
+                }
                 let presenter = self.presenter, scope = authenticationScope
                 let allowSaved = useSavedCredentials()
-                var configuration = server.sshConfiguration(useSavedCredentials: allowSaved, jumpHost: jumpHost)
+                var configuration = server.sshConfiguration(
+                    useSavedCredentials: allowSaved,
+                    jumpHost: jumpHost,
+                    netdURL: resolvedNetdURL,
+                    meshControlSocket: resolvedControlSocket
+                )
                 configuration.jumpUsesSavedCredentials = allowSaved
                 let transport = try SSHInteractiveConnection(configuration: configuration, helperURL: helper) { request in
                     await presenter.respond(to: request, hostID: scope)
@@ -178,7 +244,17 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     }
 
     func handleNetworkOrWakeChange() {
-        guard !isDemo, status == .connected, let currentConnection = connection else { return }
+        guard !isDemo, status == .connected else { return }
+        if isPeerDirect {
+            guard !terminal.process.running else { return }
+            status = .failed
+            message = "网络变化或休眠导致直连终端中断，按回车重连。"
+            remoteDirectory = ""
+            terminal.acceptsShellInput = false
+            terminal.feed(text: "\r\n\u{1b}[90m连接已中断。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
+            return
+        }
+        guard let currentConnection = connection else { return }
         let expectedGeneration = generation
         Task { @MainActor [weak self] in
             let muxAlive = await currentConnection.checkAlive()
@@ -393,7 +469,7 @@ struct SSHTerminalPane: View {
                 if !session.isDemo {
                     Divider()
                     if session.status == .connected || session.status == .connecting {
-                        Button("断开 SSH") { session.stop() }
+                        Button(session.isPeerDirect ? "断开直连终端" : "断开 SSH") { session.stop() }
                     } else { Button("重新连接", action: connect) }
                 }
             } label: { Image(systemName: "ellipsis") }
@@ -407,9 +483,9 @@ struct SSHTerminalPane: View {
         VStack(spacing: 12) {
             Image(systemName: "terminal").font(.system(size: 24, weight: .light)).foregroundStyle(secondary)
             Text("连接到 " + cleanLabel(session.server.displayName)).font(.system(size: 13, weight: .medium))
-            Text(session.isDemo ? "演示终端不会连接服务器" : "使用此服务器已保存的 SSH 配置")
+            Text(session.isDemo ? "演示终端不会连接服务器" : (session.isPeerDirect ? "通过组网加密通道直连对端终端（免开启系统 sshd）" : "使用此服务器已保存的 SSH 配置"))
                 .font(.system(size: 11)).foregroundStyle(secondary)
-            Button(session.isDemo ? "预览终端" : "连接 SSH", action: connect)
+            Button(session.isDemo ? "预览终端" : (session.isPeerDirect ? "打开直连终端" : "连接 SSH"), action: connect)
                 .buttonStyle(.bordered).tint(mint).controlSize(.regular)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -428,7 +504,8 @@ struct SSHTerminalPane: View {
                 Text(session.message).lineLimit(1).truncationMode(.tail).help(session.message)
             } else if session.status == .connected {
                 Text("·")
-                Text("\(session.userLabel)@\(cleanLabel(session.server.host))").lineLimit(1).truncationMode(.middle)
+                Text(session.isPeerDirect ? cleanLabel(session.server.displayName) : "\(session.userLabel)@\(cleanLabel(session.server.host))")
+                    .lineLimit(1).truncationMode(.middle)
                 if !session.remoteDirectory.isEmpty {
                     Text("·")
                     Text(session.remoteDirectory).lineLimit(1).truncationMode(.head).help(session.remoteDirectory)

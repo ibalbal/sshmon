@@ -41,7 +41,37 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 PLIST
 
 # Local development signature only; no quarantine changes or Gatekeeper bypass.
+netd_pkg=""
+if [[ -f "$PWD/mesh/cmd/sshmon-netd/main.go" ]]; then
+  netd_pkg="./cmd/sshmon-netd"
+elif [[ -f "$PWD/mesh/netd/cmd/sshmon-netd/main.go" ]]; then
+  netd_pkg="./netd/cmd/sshmon-netd"
+elif [[ -f "$PWD/mesh/netd/cmd/main.go" ]]; then
+  netd_pkg="./netd/cmd"
+elif [[ -f "$PWD/mesh/netd/main.go" ]]; then
+  netd_pkg="./netd"
+fi
+
+if [[ -n "$netd_pkg" ]] && command -v go >/dev/null 2>&1; then
+  mkdir -p "$PWD/.build/mesh" "$PWD/.build/gopath" "$PWD/.build/gocache"
+  (
+    cd "$PWD/mesh"
+    GOSUMDB=off \
+    GOTOOLCHAIN=local \
+    GOPATH="$OLDPWD/.build/gopath" \
+    GOMODCACHE="$OLDPWD/.build/gopath/pkg/mod" \
+    GOCACHE="$OLDPWD/.build/gocache" \
+    go build -o "$app_dir/Contents/Helpers/sshmon-netd" "$netd_pkg"
+  )
+  cp "$app_dir/Contents/Helpers/sshmon-netd" "$PWD/.build/mesh/sshmon-netd"
+elif [[ -x "$PWD/.build/mesh/sshmon-netd" ]]; then
+  cp "$PWD/.build/mesh/sshmon-netd" "$app_dir/Contents/Helpers/sshmon-netd"
+fi
+
 codesign --force --sign - --identifier local.sshmon.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
+  codesign --force --sign - --identifier local.sshmon.netd "$app_dir/Contents/Helpers/sshmon-netd"
+fi
 codesign --force --sign - --identifier local.sshmon.app "$app_dir"
 codesign --verify --strict "$app_dir"
 printf '%s\n' "Built local development app: $app_dir"

@@ -63,6 +63,28 @@ public actor SSHCoordinator {
         }
     }
 
+    public func monitorPeerSelf(netdURL: URL,
+                                controlSocket: String,
+                                peerNodeID: String,
+                                timeoutSeconds: Int = 30,
+                                onFirstFrame: (@Sendable () -> Void)? = nil,
+                                onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) -> Void) async throws -> SSHCommandResult {
+        guard active == nil else { throw SSHError.alreadyRunning }
+        let runner = try MeshPeerMonitorRunner(
+            netdURL: netdURL,
+            controlSocket: controlSocket,
+            peerNodeID: peerNodeID,
+            timeoutSeconds: timeoutSeconds,
+            onFirstFrame: onFirstFrame,
+            onSnapshot: onSnapshot
+        )
+        active = runner
+        defer { active = nil }
+        return try await SSHBlockingExecutor.run(onCancel: { runner.cancel(reason: .cancelled) }) {
+            try runner.execute()
+        }
+    }
+
     public func resetHostTrust(configuration: SSHConnectionConfiguration, includeUserKnownHosts: Bool = true) throws {
         let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
         try SSHKnownHostsStore.resetHostTrust(for: configuration, appFile: appKnownHosts, includeUserKnownHosts: includeUserKnownHosts)
@@ -109,11 +131,22 @@ enum SSHBlockingExecutor {
 
 enum SSHArguments {
     static func validate(_ value: SSHConnectionConfiguration) throws {
+        if value.jumpChannelID != nil && value.peerNodeID != nil {
+            throw SSHError.invalidConfiguration("不能同时绑定 SSH 跳板通道与组网设备通道。")
+        }
         if let id = value.jumpChannelID {
             guard let jump = value.jumpHost, jump.id == id else { throw SSHError.invalidConfiguration("跳板通道不存在，请重新选择通道。") }
             guard let username = value.username, !username.isEmpty else { throw SSHError.invalidConfiguration("通过跳板连接时请输入目标服务器用户名。") }
             try validate(jump.configuration())
         } else if value.jumpHost != nil { throw SSHError.invalidConfiguration("跳板通道标识不匹配。") }
+        if let peerNodeID = value.peerNodeID {
+            guard MeshNodeIDValidator.isValid(peerNodeID) else {
+                throw SSHError.invalidConfiguration("组网节点标识格式无效。")
+            }
+            guard let username = value.username, !username.isEmpty else {
+                throw SSHError.invalidConfiguration("通过组网设备连接时请输入目标服务器用户名。")
+            }
+        }
         guard !value.host.isEmpty, value.host.utf8.count <= 253,
               !value.host.hasPrefix("-"), !value.host.contains(where: { $0.isWhitespace || $0.isNewline }),
               value.host.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }),
@@ -139,9 +172,30 @@ enum SSHArguments {
     }
 
     static func hostKeyAlias(_ value: SSHConnectionConfiguration) -> String? {
-        guard value.jumpChannelID != nil || value.identifier.hasPrefix("jump:") else { return nil }
-        let scope = [(value.jumpChannelID?.uuidString ?? "jump"), value.identifier, value.host, String(value.port ?? 22)].joined(separator: "\0")
-        return "sshmon-" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+        if value.jumpChannelID != nil || value.identifier.hasPrefix("jump:") {
+            let scope = [(value.jumpChannelID?.uuidString ?? "jump"), value.identifier, value.host, String(value.port ?? 22)].joined(separator: "\0")
+            return "sshmon-" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        if let peerNodeID = value.peerNodeID {
+            let scope = ["peer:" + peerNodeID, value.identifier, value.host, String(value.port ?? 22)].joined(separator: "\0")
+            return "sshmon-" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        return nil
+    }
+
+    static func meshProxyCommand(_ value: SSHConnectionConfiguration) -> String {
+        guard let peerNodeID = value.peerNodeID,
+              MeshNodeIDValidator.isValid(peerNodeID),
+              let netdPath = value.netdURL?.path, !netdPath.isEmpty,
+              let controlSocket = value.meshControlSocket, !controlSocket.isEmpty,
+              !netdPath.contains(where: { $0 == "\0" || $0 == "\n" || $0 == "\r" }),
+              !controlSocket.contains(where: { $0 == "\0" || $0 == "\n" || $0 == "\r" }) else {
+            return "/usr/bin/false"
+        }
+        func shellQuote(_ literal: String) -> String {
+            "'" + literal.replacingOccurrences(of: "%", with: "%%").replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        return "\(shellQuote(netdPath)) dial-tcp --control-socket \(shellQuote(controlSocket)) --peer \(shellQuote(peerNodeID)) --target '%h:%p'"
     }
 
     static func make(_ value: SSHConnectionConfiguration) -> [String] {
@@ -153,13 +207,16 @@ enum SSHArguments {
                          "-o", "PermitLocalCommand=no", "-o", "ForkAfterAuthentication=no", "-o", "LogLevel=ERROR"]
         let appKnownHosts = value.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
         arguments += ["-o", "UserKnownHostsFile=" + SSHKnownHostsStore.optionValue(appFile: appKnownHosts, includeUserDefault: value.knownHostsPath == nil)]
-        if !value.usesSSHConfig || value.jumpChannelID != nil { arguments += ["-F", "/dev/null"] }
+        if !value.usesSSHConfig || value.jumpChannelID != nil || value.peerNodeID != nil { arguments += ["-F", "/dev/null"] }
         if value.jumpChannelID != nil {
             // No authenticated jump master means no network fallback.
             arguments += ["-o", "ProxyCommand=" + (value.jumpProxyCommand ?? "/usr/bin/false"), "-o", "ProxyJump=none"]
+        } else if value.peerNodeID != nil {
+            // Missing netd or control socket must fail closed, never fall back to local LAN.
+            arguments += ["-o", "ProxyCommand=" + meshProxyCommand(value), "-o", "ProxyJump=none"]
         }
-        if value.jumpChannelID != nil || value.identifier.hasPrefix("jump:") {
-            arguments += ["-o", "HostKeyAlias=" + hostKeyAlias(value)!]
+        if let alias = hostKeyAlias(value) {
+            arguments += ["-o", "HostKeyAlias=" + alias]
         }
         if !value.allowsAuthenticationInteraction {
             // Let only our query-scoped silent Keychain reader provide secrets
@@ -200,6 +257,8 @@ enum SSHArguments {
     static func monitorSession(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
         var muxOnly = value
         muxOnly.jumpProxyCommand = "/usr/bin/false"
+        muxOnly.netdURL = nil
+        muxOnly.meshControlSocket = nil
         let options = Array(make(muxOnly).dropLast(4)).map {
             switch $0 {
             case "BatchMode=no": return "BatchMode=yes"
@@ -339,7 +398,8 @@ enum SSHCredentialReference {
     }
 
     static func serverPrefix(_ configuration: SSHConnectionConfiguration) -> String {
-        "v2:" + SHA256.hash(data: Data(configuration.identifier.utf8)).map { String(format: "%02x", $0) }.joined() + ":"
+        let scope = configuration.peerNodeID.map { configuration.identifier + "\0peer:" + $0 } ?? configuration.identifier
+        return "v2:" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined() + ":"
     }
 
     static func legacyPrefix(_ configuration: SSHConnectionConfiguration) -> String {
@@ -348,6 +408,9 @@ enum SSHCredentialReference {
                      configuration.identityFile ?? "", String(configuration.usesSSHConfig)]
         if let jump = configuration.jumpHost {
             context += [jump.id.uuidString, jump.host, String(jump.port), jump.username, jump.authentication.rawValue, jump.identityFile]
+        }
+        if let peerNodeID = configuration.peerNodeID {
+            context += ["peer:" + peerNodeID]
         }
         let value = context.joined(separator: "\0")
         return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() + ":"

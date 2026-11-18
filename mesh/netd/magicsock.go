@@ -1,0 +1,1360 @@
+package netd
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"sshmon/mesh/proto"
+)
+
+const (
+	stunMagicCookie uint32 = 0x2112A442
+
+	stunBindingRequest  uint16 = 0x0001
+	stunBindingResponse uint16 = 0x0101
+
+	stunAttrMappedAddress    uint16 = 0x0001
+	stunAttrXorMappedAddress uint16 = 0x0020
+
+	discoMagic       = "SMDC"
+	discoVersion     = byte(1)
+	discoTypePing    = byte(1)
+	discoTypePong    = byte(2)
+	discoFixedPrefix = 4 + 1 + 1 + 12 + 8 + ed25519.PublicKeySize // 58 bytes
+
+	relayHeaderSize         = 36
+	defaultKeepalivePeriod  = 20 * time.Second
+	directPathFreshDuration = 35 * time.Second
+	birthdayAuxSocketCount  = 24
+)
+
+// RelayAddr is a virtual net.Addr representing a peer reachable through the zero-knowledge WebSocket relay.
+// Passing RelayAddr to quic.Transport runs full end-to-end Ed25519 mTLS QUIC over the relay without decryption.
+type RelayAddr struct {
+	NodeID string
+}
+
+func (r RelayAddr) Network() string { return "mesh-relay" }
+func (r RelayAddr) String() string  { return "relay://" + r.NodeID }
+
+type rxPacket struct {
+	data []byte
+	addr net.Addr
+}
+
+type auxSocket struct {
+	conn   *net.UDPConn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (a *auxSocket) Close() {
+	a.once.Do(func() {
+		close(a.closed)
+		_ = a.conn.Close()
+	})
+}
+
+type peerDirectState struct {
+	bestAddr   *net.UDPAddr
+	lastPong   time.Time
+	rttNano    int64
+	pinnedAux  *auxSocket
+	waiters    []chan *net.UDPAddr
+	sentNonces map[[12]byte]int64 // nonce -> sent unix nano
+}
+
+// PeerKeyLookup resolves the expected Ed25519 public key for a known peer NodeID (if present in directory).
+type PeerKeyLookup func(nodeID string) (ed25519.PublicKey, bool)
+
+// DirectReadyHook is invoked asynchronously whenever a fresh SMDC PONG confirms a direct UDP path to a peer.
+type DirectReadyHook func(nodeID string, addr *net.UDPAddr, rtt time.Duration)
+
+// MagicSock multiplexes RFC 5389 STUN, signed SMDC Disco hole-punching (including Birthday-Paradox aux sockets),
+// direct QUIC UDP packets, and encrypted WebSocket Relay datagrams onto a single net.PacketConn for quic.Transport.
+type MagicSock struct {
+	udpConn   *net.UDPConn
+	selfIDMu  sync.RWMutex
+	selfID    string
+	pubKey    ed25519.PublicKey
+	privKey   ed25519.PrivateKey
+	lookupKey PeerKeyLookup
+	onDirect  DirectReadyHook
+
+	incomingCh chan rxPacket
+
+	stunMu      sync.Mutex
+	pendingSTUN map[[12]byte]chan netip.AddrPort
+
+	peerMu sync.Mutex
+	peers  map[string]*peerDirectState
+
+	relayMu     sync.Mutex
+	relayWriteM sync.Mutex
+	relayURL    string
+	relayToken  string
+	relayConn   *websocket.Conn
+	relayDialer *websocket.Dialer
+
+	deadlineMu   sync.Mutex
+	readDeadline time.Time
+	deadlineWake chan struct{}
+
+	keepalivePeriod time.Duration
+	closedCh        chan struct{}
+	closeOnce       sync.Once
+}
+
+func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook) (*MagicSock, error) {
+	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{Port: udpPort})
+	if err != nil {
+		udpConn, err = net.ListenUDP("udp4", &net.UDPAddr{Port: udpPort})
+		if err != nil {
+			return nil, fmt.Errorf("listen udp port %d: %w", udpPort, err)
+		}
+	}
+
+	m := &MagicSock{
+		udpConn:         udpConn,
+		selfID:          selfNodeID,
+		pubKey:          pub,
+		privKey:         priv,
+		lookupKey:       lookup,
+		onDirect:        onDirect,
+		incomingCh:      make(chan rxPacket, 2048),
+		pendingSTUN:     make(map[[12]byte]chan netip.AddrPort),
+		peers:           make(map[string]*peerDirectState),
+		relayDialer:     &websocket.Dialer{HandshakeTimeout: 8 * time.Second},
+		deadlineWake:    make(chan struct{}, 1),
+		keepalivePeriod: defaultKeepalivePeriod,
+		closedCh:        make(chan struct{}),
+	}
+
+	go m.readUDPLoop(udpConn, nil)
+	go m.keepaliveLoop()
+	return m, nil
+}
+
+func (m *MagicSock) SetSelfNodeID(id string) {
+	m.selfIDMu.Lock()
+	m.selfID = id
+	m.selfIDMu.Unlock()
+}
+
+func (m *MagicSock) getSelfNodeID() string {
+	m.selfIDMu.RLock()
+	defer m.selfIDMu.RUnlock()
+	return m.selfID
+}
+
+func (m *MagicSock) UDPPort() int {
+	if ua, ok := m.udpConn.LocalAddr().(*net.UDPAddr); ok {
+		return ua.Port
+	}
+	return 0
+}
+
+func (m *MagicSock) LocalAddr() net.Addr {
+	return m.udpConn.LocalAddr()
+}
+
+// SetReadBuffer & SetWriteBuffer satisfy quic-go's buffer tuning without exposing OOBCapablePacketConn.
+func (m *MagicSock) SetReadBuffer(bytes int) error {
+	_ = m.udpConn.SetReadBuffer(bytes)
+	return nil
+}
+
+func (m *MagicSock) SetWriteBuffer(bytes int) error {
+	_ = m.udpConn.SetWriteBuffer(bytes)
+	return nil
+}
+
+func (m *MagicSock) SetDeadline(t time.Time) error {
+	_ = m.SetReadDeadline(t)
+	return m.SetWriteDeadline(t)
+}
+
+func (m *MagicSock) SetReadDeadline(t time.Time) error {
+	m.deadlineMu.Lock()
+	m.readDeadline = t
+	m.deadlineMu.Unlock()
+	select {
+	case m.deadlineWake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (m *MagicSock) SetWriteDeadline(t time.Time) error {
+	return m.udpConn.SetWriteDeadline(t)
+}
+
+func (m *MagicSock) Close() error {
+	var err error
+	m.closeOnce.Do(func() {
+		close(m.closedCh)
+		m.DisconnectRelay()
+		m.peerMu.Lock()
+		for _, ps := range m.peers {
+			if ps.pinnedAux != nil {
+				ps.pinnedAux.Close()
+				ps.pinnedAux = nil
+			}
+			for _, w := range ps.waiters {
+				close(w)
+			}
+			ps.waiters = nil
+		}
+		m.peerMu.Unlock()
+		err = m.udpConn.Close()
+	})
+	return err
+}
+
+func (m *MagicSock) ReadFrom(p []byte) (int, net.Addr, error) {
+	for {
+		select {
+		case <-m.closedCh:
+			return 0, nil, net.ErrClosed
+		default:
+		}
+
+		m.deadlineMu.Lock()
+		dl := m.readDeadline
+		m.deadlineMu.Unlock()
+
+		var timer *time.Timer
+		var timeoutCh <-chan time.Time
+		if !dl.IsZero() {
+			wait := time.Until(dl)
+			if wait <= 0 {
+				return 0, nil, os.ErrDeadlineExceeded
+			}
+			timer = time.NewTimer(wait)
+			timeoutCh = timer.C
+		}
+
+		select {
+		case <-m.closedCh:
+			if timer != nil {
+				timer.Stop()
+			}
+			return 0, nil, net.ErrClosed
+		case pkt := <-m.incomingCh:
+			if timer != nil {
+				timer.Stop()
+			}
+			n := copy(p, pkt.data)
+			return n, pkt.addr, nil
+		case <-timeoutCh:
+			return 0, nil, os.ErrDeadlineExceeded
+		case <-m.deadlineWake:
+			if timer != nil {
+				timer.Stop()
+			}
+		}
+	}
+}
+
+func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
+	select {
+	case <-m.closedCh:
+		return 0, net.ErrClosed
+	default:
+	}
+
+	switch dst := addr.(type) {
+	case RelayAddr:
+		if err := m.writeRelayPacket(dst.NodeID, p); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	case *RelayAddr:
+		if err := m.writeRelayPacket(dst.NodeID, p); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	case *net.UDPAddr:
+		if aux := m.findPinnedAuxByAddr(dst); aux != nil {
+			if n, err := aux.conn.WriteToUDP(p, dst); err == nil {
+				return n, nil
+			}
+		}
+		return m.udpConn.WriteToUDP(p, normalizeUDPAddrForSocket(m.udpConn, dst))
+	default:
+		ua, err := net.ResolveUDPAddr("udp", addr.String())
+		if err != nil {
+			return 0, fmt.Errorf("unsupported packet addr %T (%s): %w", addr, addr.String(), err)
+		}
+		return m.udpConn.WriteToUDP(p, normalizeUDPAddrForSocket(m.udpConn, ua))
+	}
+}
+
+func normalizeUDPAddrForSocket(sock *net.UDPConn, dst *net.UDPAddr) *net.UDPAddr {
+	if dst == nil {
+		return nil
+	}
+	if la, ok := sock.LocalAddr().(*net.UDPAddr); ok && la.IP.To4() != nil {
+		if ip4 := dst.IP.To4(); ip4 != nil {
+			return &net.UDPAddr{IP: ip4, Port: dst.Port, Zone: dst.Zone}
+		}
+	}
+	return dst
+}
+
+func (m *MagicSock) findPinnedAuxByAddr(dst *net.UDPAddr) *auxSocket {
+	if dst == nil {
+		return nil
+	}
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	for _, ps := range m.peers {
+		if ps.pinnedAux != nil && ps.bestAddr != nil && udpAddrEqual(ps.bestAddr, dst) {
+			return ps.pinnedAux
+		}
+	}
+	return nil
+}
+
+func udpAddrEqual(a, b *net.UDPAddr) bool {
+	if a == nil || b == nil || a.Port != b.Port {
+		return false
+	}
+	ipA, okA := netip.AddrFromSlice(a.IP)
+	ipB, okB := netip.AddrFromSlice(b.IP)
+	if !okA || !okB {
+		return a.IP.Equal(b.IP)
+	}
+	return ipA.Unmap() == ipB.Unmap()
+}
+
+func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
+	buf := make([]byte, 65535)
+	for {
+		n, src, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			select {
+			case <-m.closedCh:
+				return
+			default:
+			}
+			if aux != nil {
+				select {
+				case <-aux.closed:
+					return
+				default:
+				}
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			return
+		}
+		if n == 0 || src == nil {
+			continue
+		}
+		// Copy slice before demuxing
+		pkt := make([]byte, n)
+		copy(pkt, buf[:n])
+
+		// 1. RFC 5389 STUN packet: len >= 20, top 2 bits == 0, magic cookie at [4:8] == 0x2112A442
+		if n >= 20 && (pkt[0]&0xC0) == 0x00 && binary.BigEndian.Uint32(pkt[4:8]) == stunMagicCookie {
+			m.handleSTUNPacket(pkt)
+			continue
+		}
+
+		// 2. Signed Disco Hole-Punching Frame: magic "SMDC"
+		if n >= 4 && string(pkt[:4]) == discoMagic {
+			m.handleDiscoPacket(conn, aux, src, pkt)
+			continue
+		}
+
+		// 3. QUIC packet -> forward to incomingCh
+		normSrc := canonicalizeUDPAddr(src)
+		select {
+		case m.incomingCh <- rxPacket{data: pkt, addr: normSrc}:
+		case <-m.closedCh:
+			return
+		default:
+			// Drop if incoming queue is completely saturated
+		}
+	}
+}
+
+func canonicalizeUDPAddr(src *net.UDPAddr) *net.UDPAddr {
+	if src == nil {
+		return nil
+	}
+	if ip4 := src.IP.To4(); ip4 != nil {
+		return &net.UDPAddr{IP: ip4, Port: src.Port}
+	}
+	ipCopy := make(net.IP, len(src.IP))
+	copy(ipCopy, src.IP)
+	return &net.UDPAddr{IP: ipCopy, Port: src.Port, Zone: src.Zone}
+}
+
+// ============================================================================
+// RFC 5389 STUN Client & Dual-Port NAT Classifier
+// ============================================================================
+
+// BuildSTUNBindingRequest constructs a 20-byte RFC 5389 STUN Binding Request.
+func BuildSTUNBindingRequest(txID [12]byte) []byte {
+	pkt := make([]byte, 20)
+	binary.BigEndian.PutUint16(pkt[0:2], stunBindingRequest)
+	binary.BigEndian.PutUint16(pkt[2:4], 0)
+	binary.BigEndian.PutUint32(pkt[4:8], stunMagicCookie)
+	copy(pkt[8:20], txID[:])
+	return pkt
+}
+
+// BuildSTUNBindingResponse constructs an RFC 5389 STUN Binding Success Response with XOR-MAPPED-ADDRESS.
+func BuildSTUNBindingResponse(txID [12]byte, mapped netip.AddrPort) []byte {
+	addr := mapped.Addr().Unmap()
+	var attr []byte
+	if addr.Is4() {
+		ip4 := addr.As4()
+		attr = make([]byte, 4+8)
+		binary.BigEndian.PutUint16(attr[0:2], stunAttrXorMappedAddress)
+		binary.BigEndian.PutUint16(attr[2:4], 8)
+		attr[4] = 0
+		attr[5] = 0x01 // IPv4
+		binary.BigEndian.PutUint16(attr[6:8], mapped.Port()^uint16(stunMagicCookie>>16))
+		var cookieBytes [4]byte
+		binary.BigEndian.PutUint32(cookieBytes[:], stunMagicCookie)
+		for i := 0; i < 4; i++ {
+			attr[8+i] = ip4[i] ^ cookieBytes[i]
+		}
+	} else {
+		ip16 := addr.As16()
+		attr = make([]byte, 4+20)
+		binary.BigEndian.PutUint16(attr[0:2], stunAttrXorMappedAddress)
+		binary.BigEndian.PutUint16(attr[2:4], 20)
+		attr[4] = 0
+		attr[5] = 0x02 // IPv6
+		binary.BigEndian.PutUint16(attr[6:8], mapped.Port()^uint16(stunMagicCookie>>16))
+		var mask [16]byte
+		binary.BigEndian.PutUint32(mask[0:4], stunMagicCookie)
+		copy(mask[4:16], txID[:])
+		for i := 0; i < 16; i++ {
+			attr[8+i] = ip16[i] ^ mask[i]
+		}
+	}
+
+	pkt := make([]byte, 20+len(attr))
+	binary.BigEndian.PutUint16(pkt[0:2], stunBindingResponse)
+	binary.BigEndian.PutUint16(pkt[2:4], uint16(len(attr)))
+	binary.BigEndian.PutUint32(pkt[4:8], stunMagicCookie)
+	copy(pkt[8:20], txID[:])
+	copy(pkt[20:], attr)
+	return pkt
+}
+
+// ParseSTUNBindingResponse extracts the transaction ID and XOR-MAPPED-ADDRESS / MAPPED-ADDRESS from a STUN response.
+func ParseSTUNBindingResponse(pkt []byte) ([12]byte, netip.AddrPort, error) {
+	var txID [12]byte
+	if len(pkt) < 20 {
+		return txID, netip.AddrPort{}, errors.New("stun packet too short")
+	}
+	msgType := binary.BigEndian.Uint16(pkt[0:2])
+	msgLen := int(binary.BigEndian.Uint16(pkt[2:4]))
+	cookie := binary.BigEndian.Uint32(pkt[4:8])
+	if cookie != stunMagicCookie || msgType != stunBindingResponse {
+		return txID, netip.AddrPort{}, errors.New("not a STUN binding success response")
+	}
+	copy(txID[:], pkt[8:20])
+	end := 20 + msgLen
+	if end > len(pkt) {
+		end = len(pkt)
+	}
+
+	var fallback netip.AddrPort
+	offset := 20
+	for offset+4 <= end {
+		attrType := binary.BigEndian.Uint16(pkt[offset : offset+2])
+		attrLen := int(binary.BigEndian.Uint16(pkt[offset+2 : offset+4]))
+		valStart := offset + 4
+		valEnd := valStart + attrLen
+		if valEnd > end {
+			break
+		}
+		val := pkt[valStart:valEnd]
+		switch attrType {
+		case stunAttrXorMappedAddress:
+			if ap, ok := parseXorMapped(val, txID); ok {
+				return txID, ap, nil
+			}
+		case stunAttrMappedAddress:
+			if ap, ok := parsePlainMapped(val); ok {
+				fallback = ap
+			}
+		}
+		padded := (attrLen + 3) &^ 3
+		offset = valStart + padded
+	}
+	if fallback.IsValid() {
+		return txID, fallback, nil
+	}
+	return txID, netip.AddrPort{}, errors.New("missing mapped address in STUN response")
+}
+
+func parseXorMapped(val []byte, txID [12]byte) (netip.AddrPort, bool) {
+	if len(val) < 8 {
+		return netip.AddrPort{}, false
+	}
+	family := val[1]
+	port := binary.BigEndian.Uint16(val[2:4]) ^ uint16(stunMagicCookie>>16)
+	switch family {
+	case 0x01:
+		var cookieBytes [4]byte
+		binary.BigEndian.PutUint32(cookieBytes[:], stunMagicCookie)
+		var ip4 [4]byte
+		for i := 0; i < 4; i++ {
+			ip4[i] = val[4+i] ^ cookieBytes[i]
+		}
+		return netip.AddrPortFrom(netip.AddrFrom4(ip4), port), true
+	case 0x02:
+		if len(val) < 20 {
+			return netip.AddrPort{}, false
+		}
+		var mask [16]byte
+		binary.BigEndian.PutUint32(mask[0:4], stunMagicCookie)
+		copy(mask[4:16], txID[:])
+		var ip16 [16]byte
+		for i := 0; i < 16; i++ {
+			ip16[i] = val[4+i] ^ mask[i]
+		}
+		return netip.AddrPortFrom(netip.AddrFrom16(ip16), port), true
+	default:
+		return netip.AddrPort{}, false
+	}
+}
+
+func parsePlainMapped(val []byte) (netip.AddrPort, bool) {
+	if len(val) < 8 {
+		return netip.AddrPort{}, false
+	}
+	family := val[1]
+	port := binary.BigEndian.Uint16(val[2:4])
+	switch family {
+	case 0x01:
+		var ip4 [4]byte
+		copy(ip4[:], val[4:8])
+		return netip.AddrPortFrom(netip.AddrFrom4(ip4), port), true
+	case 0x02:
+		if len(val) < 20 {
+			return netip.AddrPort{}, false
+		}
+		var ip16 [16]byte
+		copy(ip16[:], val[4:20])
+		return netip.AddrPortFrom(netip.AddrFrom16(ip16), port), true
+	default:
+		return netip.AddrPort{}, false
+	}
+}
+
+func (m *MagicSock) handleSTUNPacket(pkt []byte) {
+	txID, mapped, err := ParseSTUNBindingResponse(pkt)
+	if err != nil {
+		return
+	}
+	m.stunMu.Lock()
+	ch, ok := m.pendingSTUN[txID]
+	if ok {
+		delete(m.pendingSTUN, txID)
+	}
+	m.stunMu.Unlock()
+	if ok {
+		select {
+		case ch <- mapped:
+		default:
+		}
+	}
+}
+
+func (m *MagicSock) querySTUNOnce(ctx context.Context, serverAddr string) (netip.AddrPort, error) {
+	ua, err := net.ResolveUDPAddr("udp", serverAddr)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	var txID [12]byte
+	if _, err := rand.Read(txID[:]); err != nil {
+		return netip.AddrPort{}, err
+	}
+	ch := make(chan netip.AddrPort, 1)
+	m.stunMu.Lock()
+	m.pendingSTUN[txID] = ch
+	m.stunMu.Unlock()
+	defer func() {
+		m.stunMu.Lock()
+		delete(m.pendingSTUN, txID)
+		m.stunMu.Unlock()
+	}()
+
+	req := BuildSTUNBindingRequest(txID)
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := m.udpConn.WriteToUDP(req, normalizeUDPAddrForSocket(m.udpConn, ua)); err != nil {
+			return netip.AddrPort{}, err
+		}
+		wait := 500 * time.Millisecond
+		timer := time.NewTimer(wait)
+		select {
+		case mapped := <-ch:
+			timer.Stop()
+			return mapped, nil
+		case <-ctx.Done():
+			timer.Stop()
+			return netip.AddrPort{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return netip.AddrPort{}, errors.New("stun query timed out")
+}
+
+// ClassifyDualSTUN classifies NAT behavior from dual-port STUN responses.
+func ClassifyDualSTUN(mapped1, mapped2 netip.AddrPort, hasPublicIPv6 bool) (proto.NATType, int) {
+	if mapped1.IsValid() && mapped2.IsValid() {
+		a1 := mapped1.Addr().Unmap()
+		a2 := mapped2.Addr().Unmap()
+		if a1 == a2 {
+			delta := int(mapped2.Port()) - int(mapped1.Port())
+			absDelta := delta
+			if absDelta < 0 {
+				absDelta = -absDelta
+			}
+			if delta == 0 {
+				return proto.NATEasyCone, 0
+			}
+			if absDelta >= 1 && absDelta <= 8 {
+				return proto.NATSequentialSymmetric, delta
+			}
+		}
+		return proto.NATHardSymmetric, 0
+	}
+	if mapped1.IsValid() || mapped2.IsValid() {
+		return proto.NATEasyCone, 0
+	}
+	if hasPublicIPv6 {
+		return proto.NATPublicOrIPv6, 0
+	}
+	return proto.NATUnknown, 0
+}
+
+var virtualIfPrefixes = []string{
+	"lo", "utun", "tun", "tap", "awdl", "llw", "bridge", "docker", "veth", "br-", "virbr", "gif", "stf", "anpi", "wg", "tailscale",
+}
+
+func isVirtualInterfaceName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, pfx := range virtualIfPrefixes {
+		if strings.HasPrefix(lower, pfx) {
+			return true
+		}
+	}
+	return false
+}
+
+// DiscoverLocalInterfaces enumerates non-loopback, non-virtual physical interface IPs and CIDRs.
+func DiscoverLocalInterfaces(udpPort int) (candidates []proto.CandidateEndpoint, lanSubnets []string, hasPublicIPv6 bool) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, nil, false
+	}
+	seenCandidate := make(map[string]bool)
+	seenSubnet := make(map[string]bool)
+	portStr := strconv.Itoa(udpPort)
+
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if isVirtualInterfaceName(iface.Name) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, rawAddr := range addrs {
+			ipNet, ok := rawAddr.(*net.IPNet)
+			if !ok || ipNet.IP == nil {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(ipNet.IP)
+			if !ok {
+				continue
+			}
+			addr = addr.Unmap()
+			if !addr.IsValid() || addr.IsLoopback() || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+				continue
+			}
+			ones, bits := ipNet.Mask.Size()
+			if addr.Is4() && bits == 32 && ones > 0 {
+				ep := net.JoinHostPort(addr.String(), portStr)
+				if !seenCandidate[ep] {
+					seenCandidate[ep] = true
+					candidates = append(candidates, proto.CandidateEndpoint{
+						Addr: ep,
+						Kind: "lan",
+					})
+				}
+				pfx := netip.PrefixFrom(addr, ones).Masked().String()
+				if !seenSubnet[pfx] {
+					seenSubnet[pfx] = true
+					lanSubnets = append(lanSubnets, pfx)
+				}
+			} else if addr.Is6() && !addr.IsPrivate() {
+				hasPublicIPv6 = true
+				ep := net.JoinHostPort(addr.String(), portStr)
+				if !seenCandidate[ep] {
+					seenCandidate[ep] = true
+					candidates = append(candidates, proto.CandidateEndpoint{
+						Addr: ep,
+						Kind: "ipv6",
+					})
+				}
+			}
+		}
+	}
+	return candidates, lanSubnets, hasPublicIPv6
+}
+
+// ProbeNAT queries both STUN ports on the server and combines public STUN, IPv6, and physical LAN candidates.
+func (m *MagicSock) ProbeNAT(ctx context.Context, stunAddr1, stunAddr2 string) (proto.NATType, []proto.CandidateEndpoint, []string) {
+	candidates, lanSubnets, hasPublicIPv6 := DiscoverLocalInterfaces(m.UDPPort())
+
+	var mapped1, mapped2 netip.AddrPort
+	if stunAddr1 != "" {
+		if ap, err := m.querySTUNOnce(ctx, stunAddr1); err == nil {
+			mapped1 = ap
+		}
+	}
+	if stunAddr2 != "" {
+		if ap, err := m.querySTUNOnce(ctx, stunAddr2); err == nil {
+			mapped2 = ap
+		}
+	}
+
+	natType, stride := ClassifyDualSTUN(mapped1, mapped2, hasPublicIPv6)
+	chosenMapped := mapped2
+	if !chosenMapped.IsValid() {
+		chosenMapped = mapped1
+	}
+	if chosenMapped.IsValid() {
+		epStr := chosenMapped.String()
+		already := false
+		for _, c := range candidates {
+			if c.Addr == epStr {
+				already = true
+				break
+			}
+		}
+		if !already {
+			candidates = append(candidates, proto.CandidateEndpoint{
+				Addr:   epStr,
+				Kind:   "stun4",
+				Stride: stride,
+			})
+		}
+	}
+	return natType, candidates, lanSubnets
+}
+
+// ============================================================================
+// Signed Disco ("SMDC") Hole-Punching + Birthday-Paradox Prober + Keepalive
+// ============================================================================
+
+func (m *MagicSock) buildDiscoPacket(msgType byte, nonce [12]byte, tsNano int64) []byte {
+	selfID := m.getSelfNodeID()
+	idBytes := []byte(selfID)
+	bodyLen := discoFixedPrefix + len(idBytes)
+	pkt := make([]byte, bodyLen+ed25519.SignatureSize)
+	copy(pkt[0:4], discoMagic)
+	pkt[4] = discoVersion
+	pkt[5] = msgType
+	copy(pkt[6:18], nonce[:])
+	binary.BigEndian.PutUint64(pkt[18:26], uint64(tsNano))
+	copy(pkt[26:58], m.pubKey)
+	copy(pkt[58:bodyLen], idBytes)
+	sig := ed25519.Sign(m.privKey, pkt[:bodyLen])
+	copy(pkt[bodyLen:], sig)
+	return pkt
+}
+
+func parseDiscoPacket(pkt []byte) (msgType byte, nonce [12]byte, tsNano int64, senderPub ed25519.PublicKey, senderID string, err error) {
+	if len(pkt) < discoFixedPrefix+1+ed25519.SignatureSize || len(pkt) > 512 {
+		return 0, nonce, 0, nil, "", errors.New("invalid disco packet size")
+	}
+	if string(pkt[0:4]) != discoMagic || pkt[4] != discoVersion {
+		return 0, nonce, 0, nil, "", errors.New("invalid disco header")
+	}
+	msgType = pkt[5]
+	if msgType != discoTypePing && msgType != discoTypePong {
+		return 0, nonce, 0, nil, "", errors.New("unknown disco type")
+	}
+	bodyLen := len(pkt) - ed25519.SignatureSize
+	pub := make([]byte, ed25519.PublicKeySize)
+	copy(pub, pkt[26:58])
+	sig := pkt[bodyLen:]
+	if !ed25519.Verify(ed25519.PublicKey(pub), pkt[:bodyLen], sig) {
+		return 0, nonce, 0, nil, "", errors.New("disco signature invalid")
+	}
+	copy(nonce[:], pkt[6:18])
+	tsNano = int64(binary.BigEndian.Uint64(pkt[18:26]))
+	senderID = string(pkt[58:bodyLen])
+	return msgType, nonce, tsNano, ed25519.PublicKey(pub), senderID, nil
+}
+
+func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *net.UDPAddr, pkt []byte) {
+	msgType, nonce, tsNano, senderPub, senderID, err := parseDiscoPacket(pkt)
+	if err != nil || senderID == "" || senderID == m.getSelfNodeID() {
+		return
+	}
+	// Freshness window: reject replayed frames older than 5 minutes
+	now := time.Now()
+	skew := now.UnixNano() - tsNano
+	if skew < 0 {
+		skew = -skew
+	}
+	if skew > int64(5*time.Minute) {
+		return
+	}
+
+	// If senderID is in our peer directory, strictly verify its registered Ed25519 public key!
+	if m.lookupKey != nil {
+		if expectedPub, ok := m.lookupKey(senderID); ok && len(expectedPub) == ed25519.PublicKeySize {
+			if subtle.ConstantTimeCompare(senderPub, expectedPub) != 1 {
+				return
+			}
+		}
+	}
+
+	normSrc := canonicalizeUDPAddr(src)
+
+	switch msgType {
+	case discoTypePing:
+		pong := m.buildDiscoPacket(discoTypePong, nonce, now.UnixNano())
+		_, _ = rxConn.WriteToUDP(pong, normalizeUDPAddrForSocket(rxConn, normSrc))
+		// Also learn peer's active UDP source if we haven't seen a fresher direct PONG
+		m.recordLearnedAddr(senderID, normSrc, aux, false, nonce, now)
+	case discoTypePong:
+		m.recordLearnedAddr(senderID, normSrc, aux, true, nonce, now)
+	}
+}
+
+func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *auxSocket, isPong bool, nonce [12]byte, now time.Time) {
+	var notifyWaiters []chan *net.UDPAddr
+	var rtt time.Duration
+
+	m.peerMu.Lock()
+	ps := m.ensurePeerStateLocked(peerID)
+	if isPong {
+		if sentAt, ok := ps.sentNonces[nonce]; ok {
+			rtt = time.Duration(now.UnixNano() - sentAt)
+			if rtt < 0 {
+				rtt = 0
+			}
+			ps.rttNano = int64(rtt)
+			delete(ps.sentNonces, nonce)
+		}
+		// Prefer primary socket over auxiliary socket when primary succeeds
+		if aux == nil || ps.pinnedAux == nil || ps.bestAddr == nil || time.Since(ps.lastPong) > 10*time.Second {
+			if ps.pinnedAux != nil && ps.pinnedAux != aux {
+				ps.pinnedAux.Close()
+			}
+			ps.pinnedAux = aux
+			ps.bestAddr = addr
+		}
+		ps.lastPong = now
+		notifyWaiters = ps.waiters
+		ps.waiters = nil
+	} else if ps.bestAddr == nil {
+		ps.bestAddr = addr
+	}
+	m.peerMu.Unlock()
+
+	if isPong {
+		for _, w := range notifyWaiters {
+			select {
+			case w <- addr:
+			default:
+			}
+			close(w)
+		}
+		if m.onDirect != nil {
+			go m.onDirect(peerID, addr, rtt)
+		}
+	}
+}
+
+func (m *MagicSock) ensurePeerStateLocked(peerID string) *peerDirectState {
+	ps, ok := m.peers[peerID]
+	if !ok {
+		ps = &peerDirectState{
+			sentNonces: make(map[[12]byte]int64),
+		}
+		m.peers[peerID] = ps
+	}
+	return ps
+}
+
+func (m *MagicSock) registerSentNonce(peerID string) [12]byte {
+	var nonce [12]byte
+	_, _ = rand.Read(nonce[:])
+	now := time.Now().UnixNano()
+	m.peerMu.Lock()
+	ps := m.ensurePeerStateLocked(peerID)
+	if len(ps.sentNonces) > 128 {
+		ps.sentNonces = make(map[[12]byte]int64)
+	}
+	ps.sentNonces[nonce] = now
+	m.peerMu.Unlock()
+	return nonce
+}
+
+// VerifiedUDPAddr returns a peer's direct UDP address if a verified SMDC PONG was received within maxAge.
+func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.UDPAddr, time.Duration, bool) {
+	if maxAge <= 0 {
+		maxAge = directPathFreshDuration
+	}
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	ps, ok := m.peers[peerID]
+	if !ok || ps.bestAddr == nil || ps.lastPong.IsZero() {
+		return nil, 0, false
+	}
+	if time.Since(ps.lastPong) > maxAge {
+		return nil, 0, false
+	}
+	return ps.bestAddr, time.Duration(ps.rttNano), true
+}
+
+// WaitDirectAddr waits until a verified SMDC PONG arrives for peerID or ctx expires.
+func (m *MagicSock) WaitDirectAddr(ctx context.Context, peerID string) (*net.UDPAddr, error) {
+	if addr, _, ok := m.VerifiedUDPAddr(peerID, directPathFreshDuration); ok {
+		return addr, nil
+	}
+	waitCh := make(chan *net.UDPAddr, 1)
+	m.peerMu.Lock()
+	ps := m.ensurePeerStateLocked(peerID)
+	if ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) <= directPathFreshDuration {
+		addr := ps.bestAddr
+		m.peerMu.Unlock()
+		return addr, nil
+	}
+	ps.waiters = append(ps.waiters, waitCh)
+	m.peerMu.Unlock()
+
+	select {
+	case addr, ok := <-waitCh:
+		if !ok || addr == nil {
+			return nil, errors.New("magic socket closed while waiting for direct punch")
+		}
+		return addr, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-m.closedCh:
+		return nil, net.ErrClosed
+	}
+}
+
+// StartPunch sends signed SMDC PING bursts to peer's LAN, IPv6, and STUN endpoints (including Stride predictions),
+// and launches bounded Birthday-Paradox auxiliary UDP probes when hard_symmetric <-> easy_cone is detected.
+func (m *MagicSock) StartPunch(ctx context.Context, selfNAT proto.NATType, peer proto.NodeInfo) {
+	if peer.ID == "" || peer.ID == m.getSelfNodeID() {
+		return
+	}
+	targets, stunTargets := expandPunchTargets(peer.Endpoints, peer.NATType)
+	if len(targets) == 0 {
+		return
+	}
+
+	// If one side is hard_symmetric and the other is easy_cone, run bounded Birthday-Paradox probe
+	if len(stunTargets) > 0 {
+		if selfNAT == proto.NATHardSymmetric && peer.NATType == proto.NATEasyCone {
+			go m.runBirthdayAuxProbes(ctx, peer.ID, stunTargets[0])
+		} else if selfNAT == proto.NATEasyCone && peer.NATType == proto.NATHardSymmetric {
+			// Easy-cone side sends spread probes toward peer's public IP across random ports to open cone filter
+			spread := generateRandomPortSpread(stunTargets[0], birthdayAuxSocketCount)
+			targets = append(targets, spread...)
+		}
+	}
+
+	go func() {
+		for round := 0; round < 5; round++ {
+			if _, _, ok := m.VerifiedUDPAddr(peer.ID, 5*time.Second); ok && round > 0 {
+				return
+			}
+			for _, dst := range targets {
+				select {
+				case <-ctx.Done():
+					return
+				case <-m.closedCh:
+					return
+				default:
+				}
+				nonce := m.registerSentNonce(peer.ID)
+				ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
+				_, _ = m.udpConn.WriteToUDP(ping, normalizeUDPAddrForSocket(m.udpConn, dst))
+			}
+			timer := time.NewTimer(90 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-m.closedCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}()
+}
+
+func expandPunchTargets(endpoints []proto.CandidateEndpoint, peerNAT proto.NATType) (all []*net.UDPAddr, stunBase []*net.UDPAddr) {
+	seen := make(map[string]bool)
+	addAddr := func(ua *net.UDPAddr) {
+		if ua == nil || ua.Port <= 0 || ua.Port > 65535 {
+			return
+		}
+		norm := canonicalizeUDPAddr(ua)
+		key := norm.String()
+		if !seen[key] {
+			seen[key] = true
+			all = append(all, norm)
+		}
+	}
+
+	for _, ep := range endpoints {
+		ua, err := net.ResolveUDPAddr("udp", ep.Addr)
+		if err != nil || ua == nil {
+			continue
+		}
+		addAddr(ua)
+		if ep.Kind == "stun4" {
+			stunBase = append(stunBase, canonicalizeUDPAddr(ua))
+			stride := ep.Stride
+			if stride == 0 && peerNAT == proto.NATSequentialSymmetric {
+				stride = 1
+			}
+			if stride != 0 {
+				for k := 1; k <= 8; k++ {
+					nextPort := ua.Port + k*stride
+					if nextPort > 1024 && nextPort <= 65535 {
+						addAddr(&net.UDPAddr{IP: ua.IP, Port: nextPort, Zone: ua.Zone})
+					}
+				}
+			}
+		}
+	}
+	return all, stunBase
+}
+
+func generateRandomPortSpread(base *net.UDPAddr, count int) []*net.UDPAddr {
+	if base == nil || count <= 0 {
+		return nil
+	}
+	out := make([]*net.UDPAddr, 0, count)
+	for i := 0; i < count; i++ {
+		n, err := rand.Int(rand.Reader, big.NewInt(64511))
+		if err != nil {
+			continue
+		}
+		port := 1024 + int(n.Int64())
+		out = append(out, &net.UDPAddr{IP: base.IP, Port: port, Zone: base.Zone})
+	}
+	return out
+}
+
+func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, target *net.UDPAddr) {
+	if target == nil {
+		return
+	}
+	auxList := make([]*auxSocket, 0, birthdayAuxSocketCount)
+	defer func() {
+		// Close all auxiliary sockets except any one that got promoted to pinnedAux!
+		m.peerMu.Lock()
+		var pinned *auxSocket
+		if ps, ok := m.peers[peerID]; ok {
+			pinned = ps.pinnedAux
+		}
+		m.peerMu.Unlock()
+		for _, a := range auxList {
+			if a != pinned {
+				a.Close()
+			}
+		}
+	}()
+
+	for i := 0; i < birthdayAuxSocketCount; i++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.closedCh:
+			return
+		default:
+		}
+		c, err := net.ListenUDP("udp", &net.UDPAddr{Port: 0})
+		if err != nil {
+			continue
+		}
+		aux := &auxSocket{conn: c, closed: make(chan struct{})}
+		auxList = append(auxList, aux)
+		go m.readUDPLoop(c, aux)
+
+		nonce := m.registerSentNonce(peerID)
+		ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
+		_, _ = c.WriteToUDP(ping, normalizeUDPAddrForSocket(c, target))
+	}
+
+	// Wait up to 4 seconds or until a direct path is verified
+	deadline := time.NewTimer(4 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.closedCh:
+			return
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+			if _, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
+				return
+			}
+		}
+	}
+}
+
+func (m *MagicSock) keepaliveLoop() {
+	ticker := time.NewTicker(m.keepalivePeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.closedCh:
+			return
+		case <-ticker.C:
+			m.sendKeepalives()
+		}
+	}
+}
+
+func (m *MagicSock) sendKeepalives() {
+	type target struct {
+		peerID string
+		addr   *net.UDPAddr
+		aux    *auxSocket
+	}
+	var list []target
+	m.peerMu.Lock()
+	for pid, ps := range m.peers {
+		if ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) < 90*time.Second {
+			list = append(list, target{peerID: pid, addr: ps.bestAddr, aux: ps.pinnedAux})
+		}
+	}
+	m.peerMu.Unlock()
+
+	for _, t := range list {
+		nonce := m.registerSentNonce(t.peerID)
+		ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
+		if t.aux != nil {
+			_, _ = t.aux.conn.WriteToUDP(ping, normalizeUDPAddrForSocket(t.aux.conn, t.addr))
+		} else {
+			_, _ = m.udpConn.WriteToUDP(ping, normalizeUDPAddrForSocket(m.udpConn, t.addr))
+		}
+	}
+}
+
+// ============================================================================
+// Encrypted Zero-Knowledge WebSocket Relay (/relay)
+// ============================================================================
+
+func toWebSocketURL(serverURL, pathPath string, query url.Values) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(serverURL))
+	if err != nil {
+		return "", err
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	case "ws", "wss":
+	default:
+		return "", fmt.Errorf("unsupported server URL scheme %q", u.Scheme)
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + pathPath
+	u.RawQuery = query.Encode()
+	return u.String(), nil
+}
+
+func (m *MagicSock) ConfigureRelay(serverURL, accessToken, selfNodeID string) {
+	m.SetSelfNodeID(selfNodeID)
+	m.relayMu.Lock()
+	changed := m.relayURL != serverURL || m.relayToken != accessToken
+	m.relayURL = serverURL
+	m.relayToken = accessToken
+	old := m.relayConn
+	if changed {
+		m.relayConn = nil
+	}
+	m.relayMu.Unlock()
+
+	if changed && old != nil {
+		_ = old.Close()
+	}
+	if serverURL != "" && accessToken != "" && selfNodeID != "" {
+		go func() {
+			_, _ = m.ensureRelayConnected()
+		}()
+	}
+}
+
+func (m *MagicSock) DisconnectRelay() {
+	m.relayMu.Lock()
+	m.relayURL = ""
+	m.relayToken = ""
+	conn := m.relayConn
+	m.relayConn = nil
+	m.relayMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
+func (m *MagicSock) HasRelay() bool {
+	m.relayMu.Lock()
+	defer m.relayMu.Unlock()
+	return m.relayURL != "" && m.relayToken != ""
+}
+
+func (m *MagicSock) ensureRelayConnected() (*websocket.Conn, error) {
+	m.relayMu.Lock()
+	if m.relayConn != nil {
+		c := m.relayConn
+		m.relayMu.Unlock()
+		return c, nil
+	}
+	serverURL := m.relayURL
+	token := m.relayToken
+	m.relayMu.Unlock()
+
+	selfID := m.getSelfNodeID()
+	if serverURL == "" || token == "" || selfID == "" {
+		return nil, errors.New("relay is not configured")
+	}
+
+	q := url.Values{}
+	q.Set("token", token)
+	q.Set("nodeId", selfID)
+	wsURL, err := toWebSocketURL(serverURL, "/relay", q)
+	if err != nil {
+		return nil, err
+	}
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+token)
+	conn, _, err := m.relayDialer.Dial(wsURL, hdr)
+	if err != nil {
+		return nil, fmt.Errorf("dial relay %s: %w", wsURL, err)
+	}
+
+	m.relayMu.Lock()
+	if m.relayConn != nil {
+		existing := m.relayConn
+		m.relayMu.Unlock()
+		_ = conn.Close()
+		return existing, nil
+	}
+	// Verify relay wasn't cleared concurrently
+	if m.relayURL == "" {
+		m.relayMu.Unlock()
+		_ = conn.Close()
+		return nil, errors.New("relay closed")
+	}
+	m.relayConn = conn
+	m.relayMu.Unlock()
+
+	go m.readRelayLoop(conn)
+	return conn, nil
+}
+
+func (m *MagicSock) readRelayLoop(conn *websocket.Conn) {
+	defer func() {
+		m.relayMu.Lock()
+		if m.relayConn == conn {
+			m.relayConn = nil
+		}
+		m.relayMu.Unlock()
+		_ = conn.Close()
+	}()
+
+	for {
+		msgType, data, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		if msgType != websocket.BinaryMessage || len(data) <= relayHeaderSize {
+			continue
+		}
+		srcNodeID := strings.TrimRight(string(data[:relayHeaderSize]), "\x00 ")
+		if srcNodeID == "" {
+			continue
+		}
+		payload := make([]byte, len(data)-relayHeaderSize)
+		copy(payload, data[relayHeaderSize:])
+
+		select {
+		case m.incomingCh <- rxPacket{data: payload, addr: RelayAddr{NodeID: srcNodeID}}:
+		case <-m.closedCh:
+			return
+		default:
+		}
+	}
+}
+
+func (m *MagicSock) writeRelayPacket(destNodeID string, payload []byte) error {
+	if len(destNodeID) == 0 || len(destNodeID) > relayHeaderSize {
+		return fmt.Errorf("invalid relay destination nodeId length %d", len(destNodeID))
+	}
+	conn, err := m.ensureRelayConnected()
+	if err != nil {
+		return err
+	}
+
+	frame := make([]byte, relayHeaderSize+len(payload))
+	copy(frame[:relayHeaderSize], destNodeID)
+	copy(frame[relayHeaderSize:], payload)
+
+	m.relayWriteM.Lock()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	err = conn.WriteMessage(websocket.BinaryMessage, frame)
+	m.relayWriteM.Unlock()
+	if err != nil {
+		m.relayMu.Lock()
+		if m.relayConn == conn {
+			m.relayConn = nil
+		}
+		m.relayMu.Unlock()
+		_ = conn.Close()
+		return err
+	}
+	return nil
+}

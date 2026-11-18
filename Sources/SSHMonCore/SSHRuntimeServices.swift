@@ -107,7 +107,7 @@ public enum SSHOrphanSweeper {
         ) else { return }
 
         let now = Date()
-        for item in items where item.lastPathComponent.hasPrefix("sm-") {
+        for item in items where item.lastPathComponent.hasPrefix("sm-") && !item.lastPathComponent.hasPrefix("sm-mesh-") {
             guard let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]),
                   values.isSymbolicLink != true, values.isDirectory == true else { continue }
             var statInfo = stat()

@@ -1,0 +1,821 @@
+import Foundation
+
+// MARK: - Validation & JSON Coding Helpers
+
+public enum MeshNodeIDValidator {
+    private static let allowedScalars = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-"
+    )
+
+    public static func isValid(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.utf8.count <= 128, !raw.hasPrefix("-") else { return false }
+        return raw.unicodeScalars.allSatisfy { allowedScalars.contains($0) }
+    }
+}
+
+public enum MeshJSON {
+    public static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { dec in
+            let container = try dec.singleValueContainer()
+            if let seconds = try? container.decode(Double.self) {
+                return Date(timeIntervalSince1970: seconds)
+            }
+            let text = try container.decode(String.self)
+            if let parsed = parseRFC3339(text) {
+                return parsed
+            }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Invalid RFC3339 timestamp: \(text)"
+            )
+        }
+        return decoder
+    }
+
+    public static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, enc in
+            var container = enc.singleValueContainer()
+            try container.encode(formatRFC3339(date))
+        }
+        return encoder
+    }
+
+    public static func parseRFC3339(_ text: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: text) { return date }
+
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        return standard.date(from: text)
+    }
+
+    public static func formatRFC3339(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - Protocol Enums
+
+public enum MeshNATType: String, Codable, CaseIterable, Equatable, Sendable {
+    case unknown = "unknown"
+    case publicOrIPv6 = "public_or_ipv6"
+    case easyCone = "easy_cone"
+    case sequentialSymmetric = "sequential_symmetric"
+    case hardSymmetric = "hard_symmetric"
+
+    public init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
+        self = Self(rawValue: raw) ?? .unknown
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .unknown: return "待探测"
+        case .publicOrIPv6: return "公网 / IPv6 直通"
+        case .easyCone: return "锥形 NAT（易穿透）"
+        case .sequentialSymmetric: return "顺序对称 NAT"
+        case .hardSymmetric: return "严格对称 NAT（中继保底）"
+        }
+    }
+}
+
+public enum MeshSubnetMode: String, Codable, CaseIterable, Equatable, Sendable {
+    case none = "none"
+    case lanAuto = "lan_auto"
+    case customList = "custom_list"
+
+    public init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
+        self = Self(rawValue: raw) ?? .none
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .none: return "不允许访问其他内网机器"
+        case .lanAuto: return "允许本机所在局域网段"
+        case .customList: return "仅允许指定网段或 IP(:端口)"
+        }
+    }
+}
+
+public enum MeshLinkType: String, Codable, CaseIterable, Equatable, Sendable {
+    case disconnected = "disconnected"
+    case direct = "direct"
+    case relay = "relay"
+
+    public init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
+        self = Self(rawValue: raw) ?? .disconnected
+    }
+}
+
+// MARK: - Policies & Core Structs
+
+public struct MeshSubnetPolicy: Codable, Equatable, Sendable {
+    public var mode: MeshSubnetMode
+    public var allowedRules: [String]
+
+    public init(mode: MeshSubnetMode = .none, allowedRules: [String] = []) {
+        self.mode = mode
+        self.allowedRules = allowedRules
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mode
+        case allowedRules
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try c.decodeIfPresent(MeshSubnetMode.self, forKey: .mode) ?? .none
+        allowedRules = try c.decodeIfPresent([String].self, forKey: .allowedRules) ?? []
+    }
+
+    /// Parses comma/newline separated rules while preserving port lists like `10.0.0.0/24:80,443`.
+    public static func parseRules(_ raw: String) -> [String] {
+        var result: [String] = []
+        let lines = raw.components(separatedBy: CharacterSet(charactersIn: "\r\n;"))
+        for line in lines {
+            let parts = line.split(separator: ",", omittingEmptySubsequences: true)
+            for part in parts {
+                let token = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !token.isEmpty else { continue }
+                let isPortContinuation = token.allSatisfy { $0.isNumber || $0 == "-" || $0 == "*" }
+                if isPortContinuation, let previous = result.last, previous.contains(":") {
+                    result[result.count - 1] = previous + "," + token
+                } else {
+                    result.append(token)
+                }
+            }
+        }
+        return result
+    }
+
+    public static func formatRules(_ rules: [String]) -> String {
+        rules.joined(separator: ", ")
+    }
+}
+
+public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
+    public var allowHostMetrics: Bool
+    public var allowHostPTY: Bool
+    public var actAsConnector: Bool
+    public var subnetPolicy: MeshSubnetPolicy
+
+    public init(allowHostMetrics: Bool = true,
+                allowHostPTY: Bool = false,
+                actAsConnector: Bool = false,
+                subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy()) {
+        self.allowHostMetrics = allowHostMetrics
+        self.allowHostPTY = allowHostPTY
+        self.actAsConnector = actAsConnector
+        self.subnetPolicy = subnetPolicy
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case allowHostMetrics
+        case allowHostPTY
+        case actAsConnector
+        case subnetPolicy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        allowHostMetrics = try c.decodeIfPresent(Bool.self, forKey: .allowHostMetrics) ?? false
+        allowHostPTY = try c.decodeIfPresent(Bool.self, forKey: .allowHostPTY) ?? false
+        actAsConnector = try c.decodeIfPresent(Bool.self, forKey: .actAsConnector) ?? false
+        subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
+    }
+}
+
+public struct MeshCandidateEndpoint: Codable, Equatable, Sendable {
+    public var addr: String
+    public var kind: String
+    public var stride: Int
+
+    public init(addr: String, kind: String, stride: Int = 0) {
+        self.addr = addr
+        self.kind = kind
+        self.stride = stride
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case addr, kind, stride
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        addr = try c.decodeIfPresent(String.self, forKey: .addr) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        stride = try c.decodeIfPresent(Int.self, forKey: .stride) ?? 0
+    }
+}
+
+public struct MeshUserInfo: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var username: String
+    public var role: String
+    public var disabled: Bool
+    public var maxNodes: Int
+    public var relayKbpsCap: Int
+    public var createdAt: Date
+
+    public init(id: String,
+                username: String,
+                role: String = "user",
+                disabled: Bool = false,
+                maxNodes: Int = 20,
+                relayKbpsCap: Int = 4096,
+                createdAt: Date = Date()) {
+        self.id = id
+        self.username = username
+        self.role = role
+        self.disabled = disabled
+        self.maxNodes = maxNodes
+        self.relayKbpsCap = relayKbpsCap
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, username, role, disabled, maxNodes, relayKbpsCap, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        role = try c.decodeIfPresent(String.self, forKey: .role) ?? "user"
+        disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+        maxNodes = try c.decodeIfPresent(Int.self, forKey: .maxNodes) ?? 0
+        relayKbpsCap = try c.decodeIfPresent(Int.self, forKey: .relayKbpsCap) ?? 0
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
+public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var ownerUserId: String
+    public var ownerUsername: String
+    public var name: String
+    public var hostname: String
+    public var osType: String
+    public var version: String
+    public var publicKey: String
+    public var natType: MeshNATType
+    public var online: Bool
+    public var endpoints: [MeshCandidateEndpoint]
+    public var lanSubnets: [String]
+    public var allowHostMetrics: Bool
+    public var allowHostPTY: Bool
+    public var actAsConnector: Bool
+    public var subnetPolicy: MeshSubnetPolicy
+    public var isSharedWithMe: Bool
+    public var grantId: String?
+    public var grantTicket: String?
+    public var lastSeenAt: Date
+    public var createdAt: Date
+
+    public init(id: String,
+                ownerUserId: String = "",
+                ownerUsername: String = "",
+                name: String,
+                hostname: String = "",
+                osType: String = "darwin",
+                version: String = "0.6.1",
+                publicKey: String = "",
+                natType: MeshNATType = .unknown,
+                online: Bool = false,
+                endpoints: [MeshCandidateEndpoint] = [],
+                lanSubnets: [String] = [],
+                allowHostMetrics: Bool = true,
+                allowHostPTY: Bool = false,
+                actAsConnector: Bool = false,
+                subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
+                isSharedWithMe: Bool = false,
+                grantId: String? = nil,
+                grantTicket: String? = nil,
+                lastSeenAt: Date = Date(),
+                createdAt: Date = Date()) {
+        self.id = id
+        self.ownerUserId = ownerUserId
+        self.ownerUsername = ownerUsername
+        self.name = name
+        self.hostname = hostname
+        self.osType = osType
+        self.version = version
+        self.publicKey = publicKey
+        self.natType = natType
+        self.online = online
+        self.endpoints = endpoints
+        self.lanSubnets = lanSubnets
+        self.allowHostMetrics = allowHostMetrics
+        self.allowHostPTY = allowHostPTY
+        self.actAsConnector = actAsConnector
+        self.subnetPolicy = subnetPolicy
+        self.isSharedWithMe = isSharedWithMe
+        self.grantId = grantId
+        self.grantTicket = grantTicket
+        self.lastSeenAt = lastSeenAt
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case ownerUserId
+        case ownerUsername
+        case name
+        case hostname
+        case osType
+        case version
+        case publicKey
+        case natType
+        case online
+        case endpoints
+        case lanSubnets
+        case allowHostMetrics
+        case allowHostPTY
+        case actAsConnector
+        case subnetPolicy
+        case isSharedWithMe
+        case grantId
+        case grantTicket
+        case lastSeenAt
+        case createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        ownerUserId = try c.decodeIfPresent(String.self, forKey: .ownerUserId) ?? ""
+        ownerUsername = try c.decodeIfPresent(String.self, forKey: .ownerUsername) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        osType = try c.decodeIfPresent(String.self, forKey: .osType) ?? ""
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        publicKey = try c.decodeIfPresent(String.self, forKey: .publicKey) ?? ""
+        natType = try c.decodeIfPresent(MeshNATType.self, forKey: .natType) ?? .unknown
+        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        endpoints = try c.decodeIfPresent([MeshCandidateEndpoint].self, forKey: .endpoints) ?? []
+        lanSubnets = try c.decodeIfPresent([String].self, forKey: .lanSubnets) ?? []
+        allowHostMetrics = try c.decodeIfPresent(Bool.self, forKey: .allowHostMetrics) ?? false
+        allowHostPTY = try c.decodeIfPresent(Bool.self, forKey: .allowHostPTY) ?? false
+        actAsConnector = try c.decodeIfPresent(Bool.self, forKey: .actAsConnector) ?? false
+        subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
+        isSharedWithMe = try c.decodeIfPresent(Bool.self, forKey: .isSharedWithMe) ?? false
+        grantId = try c.decodeIfPresent(String.self, forKey: .grantId)
+        grantTicket = try c.decodeIfPresent(String.self, forKey: .grantTicket)
+        lastSeenAt = try c.decodeIfPresent(Date.self, forKey: .lastSeenAt) ?? Date(timeIntervalSince1970: 0)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    public var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let hostTrimmed = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hostTrimmed.isEmpty ? id : hostTrimmed
+    }
+
+    public var canActAsSubnetEntry: Bool {
+        subnetPolicy.mode != .none && (actAsConnector || isSharedWithMe)
+    }
+}
+
+public struct MeshPeerRuntimeStatus: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { node.id }
+    public var node: MeshNodeInfo
+    public var linkType: MeshLinkType
+    public var rttMillis: Int64
+    public var remoteAddr: String?
+    public var lastError: String?
+
+    public init(node: MeshNodeInfo,
+                linkType: MeshLinkType = .disconnected,
+                rttMillis: Int64 = 0,
+                remoteAddr: String? = nil,
+                lastError: String? = nil) {
+        self.node = node
+        self.linkType = linkType
+        self.rttMillis = rttMillis
+        self.remoteAddr = remoteAddr
+        self.lastError = lastError
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case node, linkType, rttMillis, remoteAddr, lastError
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        node = try c.decode(MeshNodeInfo.self, forKey: .node)
+        linkType = try c.decodeIfPresent(MeshLinkType.self, forKey: .linkType) ?? .disconnected
+        rttMillis = try c.decodeIfPresent(Int64.self, forKey: .rttMillis) ?? 0
+        remoteAddr = try c.decodeIfPresent(String.self, forKey: .remoteAddr)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+    }
+}
+
+public struct MeshCreateShareRequest: Codable, Equatable, Sendable {
+    public var nodeId: String
+    public var note: String
+    public var allowHostMetrics: Bool
+    public var allowHostPTY: Bool
+    public var subnetPolicy: MeshSubnetPolicy
+    public var maxUses: Int
+    public var maxSessions: Int
+    public var expiresInSeconds: Int64
+
+    public init(nodeId: String,
+                note: String = "",
+                allowHostMetrics: Bool = true,
+                allowHostPTY: Bool = false,
+                subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
+                maxUses: Int = 1,
+                maxSessions: Int = 0,
+                expiresInSeconds: Int64 = 86_400) {
+        self.nodeId = nodeId
+        self.note = note
+        self.allowHostMetrics = allowHostMetrics
+        self.allowHostPTY = allowHostPTY
+        self.subnetPolicy = subnetPolicy
+        self.maxUses = maxUses
+        self.maxSessions = maxSessions
+        self.expiresInSeconds = expiresInSeconds
+    }
+}
+
+public struct MeshShareCodeInfo: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var code: String
+    public var shareUrl: String
+    public var nodeId: String
+    public var nodeName: String
+    public var ownerUserId: String
+    public var ownerUsername: String
+    public var note: String
+    public var allowHostMetrics: Bool
+    public var allowHostPTY: Bool
+    public var subnetPolicy: MeshSubnetPolicy
+    public var maxUses: Int
+    public var usedCount: Int
+    public var maxSessions: Int
+    public var expiresAt: Date?
+    public var revokedAt: Date?
+    public var createdAt: Date
+
+    public init(id: String,
+                code: String,
+                shareUrl: String,
+                nodeId: String,
+                nodeName: String = "",
+                ownerUserId: String = "",
+                ownerUsername: String = "",
+                note: String = "",
+                allowHostMetrics: Bool = true,
+                allowHostPTY: Bool = false,
+                subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
+                maxUses: Int = 0,
+                usedCount: Int = 0,
+                maxSessions: Int = 0,
+                expiresAt: Date? = nil,
+                revokedAt: Date? = nil,
+                createdAt: Date = Date()) {
+        self.id = id
+        self.code = code
+        self.shareUrl = shareUrl
+        self.nodeId = nodeId
+        self.nodeName = nodeName
+        self.ownerUserId = ownerUserId
+        self.ownerUsername = ownerUsername
+        self.note = note
+        self.allowHostMetrics = allowHostMetrics
+        self.allowHostPTY = allowHostPTY
+        self.subnetPolicy = subnetPolicy
+        self.maxUses = maxUses
+        self.usedCount = usedCount
+        self.maxSessions = maxSessions
+        self.expiresAt = expiresAt
+        self.revokedAt = revokedAt
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, code, shareUrl, nodeId, nodeName, ownerUserId, ownerUsername, note
+        case allowHostMetrics, allowHostPTY, subnetPolicy, maxUses, usedCount, maxSessions
+        case expiresAt, revokedAt, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        shareUrl = try c.decodeIfPresent(String.self, forKey: .shareUrl) ?? ""
+        nodeId = try c.decodeIfPresent(String.self, forKey: .nodeId) ?? ""
+        nodeName = try c.decodeIfPresent(String.self, forKey: .nodeName) ?? ""
+        ownerUserId = try c.decodeIfPresent(String.self, forKey: .ownerUserId) ?? ""
+        ownerUsername = try c.decodeIfPresent(String.self, forKey: .ownerUsername) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        allowHostMetrics = try c.decodeIfPresent(Bool.self, forKey: .allowHostMetrics) ?? false
+        allowHostPTY = try c.decodeIfPresent(Bool.self, forKey: .allowHostPTY) ?? false
+        subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
+        maxUses = try c.decodeIfPresent(Int.self, forKey: .maxUses) ?? 0
+        usedCount = try c.decodeIfPresent(Int.self, forKey: .usedCount) ?? 0
+        maxSessions = try c.decodeIfPresent(Int.self, forKey: .maxSessions) ?? 0
+        expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
+        revokedAt = try c.decodeIfPresent(Date.self, forKey: .revokedAt)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
+public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var shareCodeId: String
+    public var code: String
+    public var nodeId: String
+    public var nodeName: String
+    public var ownerUserId: String
+    public var ownerUsername: String
+    public var granteeUserId: String
+    public var granteeUsername: String
+    public var allowHostMetrics: Bool
+    public var allowHostPTY: Bool
+    public var subnetPolicy: MeshSubnetPolicy
+    public var maxSessions: Int
+    public var usedSessions: Int
+    public var expiresAt: Date?
+    public var revokedAt: Date?
+    public var grantTicket: String?
+    public var createdAt: Date
+
+    public init(id: String,
+                shareCodeId: String = "",
+                code: String = "",
+                nodeId: String,
+                nodeName: String = "",
+                ownerUserId: String = "",
+                ownerUsername: String = "",
+                granteeUserId: String = "",
+                granteeUsername: String = "",
+                allowHostMetrics: Bool = true,
+                allowHostPTY: Bool = false,
+                subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
+                maxSessions: Int = 0,
+                usedSessions: Int = 0,
+                expiresAt: Date? = nil,
+                revokedAt: Date? = nil,
+                grantTicket: String? = nil,
+                createdAt: Date = Date()) {
+        self.id = id
+        self.shareCodeId = shareCodeId
+        self.code = code
+        self.nodeId = nodeId
+        self.nodeName = nodeName
+        self.ownerUserId = ownerUserId
+        self.ownerUsername = ownerUsername
+        self.granteeUserId = granteeUserId
+        self.granteeUsername = granteeUsername
+        self.allowHostMetrics = allowHostMetrics
+        self.allowHostPTY = allowHostPTY
+        self.subnetPolicy = subnetPolicy
+        self.maxSessions = maxSessions
+        self.usedSessions = usedSessions
+        self.expiresAt = expiresAt
+        self.revokedAt = revokedAt
+        self.grantTicket = grantTicket
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, shareCodeId, code, nodeId, nodeName, ownerUserId, ownerUsername
+        case granteeUserId, granteeUsername, allowHostMetrics, allowHostPTY, subnetPolicy
+        case maxSessions, usedSessions, expiresAt, revokedAt, grantTicket, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        shareCodeId = try c.decodeIfPresent(String.self, forKey: .shareCodeId) ?? ""
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        nodeId = try c.decodeIfPresent(String.self, forKey: .nodeId) ?? ""
+        nodeName = try c.decodeIfPresent(String.self, forKey: .nodeName) ?? ""
+        ownerUserId = try c.decodeIfPresent(String.self, forKey: .ownerUserId) ?? ""
+        ownerUsername = try c.decodeIfPresent(String.self, forKey: .ownerUsername) ?? ""
+        granteeUserId = try c.decodeIfPresent(String.self, forKey: .granteeUserId) ?? ""
+        granteeUsername = try c.decodeIfPresent(String.self, forKey: .granteeUsername) ?? ""
+        allowHostMetrics = try c.decodeIfPresent(Bool.self, forKey: .allowHostMetrics) ?? false
+        allowHostPTY = try c.decodeIfPresent(Bool.self, forKey: .allowHostPTY) ?? false
+        subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
+        maxSessions = try c.decodeIfPresent(Int.self, forKey: .maxSessions) ?? 0
+        usedSessions = try c.decodeIfPresent(Int.self, forKey: .usedSessions) ?? 0
+        expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
+        revokedAt = try c.decodeIfPresent(Date.self, forKey: .revokedAt)
+        grantTicket = try c.decodeIfPresent(String.self, forKey: .grantTicket)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
+public struct MeshDaemonStatus: Codable, Equatable, Sendable {
+    public var running: Bool
+    public var loggedIn: Bool
+    public var serverUrl: String
+    public var signalConnected: Bool
+    public var selfNodeId: String
+    public var selfPublicKey: String
+    public var selfNatType: MeshNATType
+    public var selfPolicy: MeshNodeSelfPolicy
+    public var user: MeshUserInfo?
+    public var peers: [MeshPeerRuntimeStatus]
+    public var myShares: [MeshShareCodeInfo]
+    public var receivedGrants: [MeshShareGrantInfo]
+
+    public init(running: Bool = false,
+                loggedIn: Bool = false,
+                serverUrl: String = "",
+                signalConnected: Bool = false,
+                selfNodeId: String = "",
+                selfPublicKey: String = "",
+                selfNatType: MeshNATType = .unknown,
+                selfPolicy: MeshNodeSelfPolicy = MeshNodeSelfPolicy(),
+                user: MeshUserInfo? = nil,
+                peers: [MeshPeerRuntimeStatus] = [],
+                myShares: [MeshShareCodeInfo] = [],
+                receivedGrants: [MeshShareGrantInfo] = []) {
+        self.running = running
+        self.loggedIn = loggedIn
+        self.serverUrl = serverUrl
+        self.signalConnected = signalConnected
+        self.selfNodeId = selfNodeId
+        self.selfPublicKey = selfPublicKey
+        self.selfNatType = selfNatType
+        self.selfPolicy = selfPolicy
+        self.user = user
+        self.peers = peers
+        self.myShares = myShares
+        self.receivedGrants = receivedGrants
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case running, loggedIn, serverUrl, signalConnected
+        case selfNodeId, selfPublicKey, selfNatType, selfPolicy
+        case user, peers, myShares, receivedGrants
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        loggedIn = try c.decodeIfPresent(Bool.self, forKey: .loggedIn) ?? false
+        serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl) ?? ""
+        signalConnected = try c.decodeIfPresent(Bool.self, forKey: .signalConnected) ?? false
+        selfNodeId = try c.decodeIfPresent(String.self, forKey: .selfNodeId) ?? ""
+        selfPublicKey = try c.decodeIfPresent(String.self, forKey: .selfPublicKey) ?? ""
+        selfNatType = try c.decodeIfPresent(MeshNATType.self, forKey: .selfNatType) ?? .unknown
+        selfPolicy = try c.decodeIfPresent(MeshNodeSelfPolicy.self, forKey: .selfPolicy) ?? MeshNodeSelfPolicy()
+        user = try c.decodeIfPresent(MeshUserInfo.self, forKey: .user)
+        peers = try c.decodeIfPresent([MeshPeerRuntimeStatus].self, forKey: .peers) ?? []
+        myShares = try c.decodeIfPresent([MeshShareCodeInfo].self, forKey: .myShares) ?? []
+        receivedGrants = try c.decodeIfPresent([MeshShareGrantInfo].self, forKey: .receivedGrants) ?? []
+    }
+}
+
+// MARK: - Local IPC Envelopes
+
+public struct MeshDaemonAuthRequest: Codable, Equatable, Sendable {
+    public var serverUrl: String
+    public var username: String
+    public var password: String
+    public var deviceName: String
+
+    public init(serverUrl: String, username: String, password: String, deviceName: String) {
+        self.serverUrl = serverUrl
+        self.username = username
+        self.password = password
+        self.deviceName = deviceName
+    }
+}
+
+public struct MeshRevokeShareRequest: Codable, Equatable, Sendable {
+    public var shareId: String
+    public init(shareId: String) { self.shareId = shareId }
+}
+
+public struct MeshRevokeGrantRequest: Codable, Equatable, Sendable {
+    public var grantId: String
+    public init(grantId: String) { self.grantId = grantId }
+}
+
+public struct MeshRedeemShareIPCRequest: Codable, Equatable, Sendable {
+    public var serverUrl: String
+    public var code: String
+    public init(serverUrl: String, code: String) {
+        self.serverUrl = serverUrl
+        self.code = code
+    }
+}
+
+public struct MeshPingPeerRequest: Codable, Equatable, Sendable {
+    public var nodeId: String
+    public init(nodeId: String) { self.nodeId = nodeId }
+}
+
+public struct MeshOKResponse: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public init(ok: Bool) { self.ok = ok }
+}
+
+public struct MeshAPIErrorResponse: Codable, Equatable, Sendable {
+    public var error: String
+    public init(error: String) { self.error = error }
+}
+
+// MARK: - Share Code & Deep Link Parser
+
+public struct MeshParsedShareLink: Equatable, Sendable {
+    public let code: String
+    public let serverURL: String?
+
+    public init(code: String, serverURL: String? = nil) {
+        self.code = code
+        self.serverURL = serverURL
+    }
+}
+
+public enum MeshShareLinkParser {
+    private static let codeRegex = try! NSRegularExpression(pattern: #"^SM-[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})+$"#)
+
+    /// Parses either a raw share code (`SM-8K2P-9X4A`) or a `sshmon://share/SM-8K2P-9X4A?server=https://...` URL.
+    public static func parse(_ input: String) -> MeshParsedShareLink? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 1_024 else { return nil }
+
+        if trimmed.lowercased().hasPrefix("sshmon://") {
+            guard let url = URL(string: trimmed) else { return nil }
+            return parse(url)
+        }
+
+        guard let normalized = normalizeCode(trimmed) else { return nil }
+        return MeshParsedShareLink(code: normalized, serverURL: nil)
+    }
+
+    public static func parse(_ url: URL) -> MeshParsedShareLink? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "sshmon",
+              components.host?.lowercased() == "share",
+              components.user == nil,
+              components.password == nil,
+              components.port == nil,
+              components.fragment == nil else {
+            return nil
+        }
+
+        let segments = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let rawCode: String
+        if segments.count == 1 {
+            rawCode = segments[0]
+        } else if segments.isEmpty, let queryCode = components.queryItems?.first(where: { $0.name == "code" })?.value {
+            rawCode = queryCode
+        } else {
+            return nil
+        }
+
+        guard let normalizedCode = normalizeCode(rawCode) else { return nil }
+
+        var validatedServer: String?
+        if let serverParam = components.queryItems?.first(where: { $0.name == "server" })?.value {
+            let cleanServer = serverParam.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanServer.isEmpty {
+                guard let valid = validateServerURL(cleanServer) else { return nil }
+                validatedServer = valid
+            }
+        }
+        return MeshParsedShareLink(code: normalizedCode, serverURL: validatedServer)
+    }
+
+    public static func normalizeCode(_ raw: String) -> String? {
+        let upper = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard upper.utf8.count <= 64 else { return nil }
+        let range = NSRange(upper.startIndex..., in: upper)
+        guard codeRegex.firstMatch(in: upper, range: range) != nil else { return nil }
+        return upper
+    }
+
+    public static func validateServerURL(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 512,
+              let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil, components.fragment == nil else {
+            return nil
+        }
+        var normalized = trimmed
+        while normalized.hasSuffix("/") {
+            normalized.removeLast()
+        }
+        return normalized
+    }
+}

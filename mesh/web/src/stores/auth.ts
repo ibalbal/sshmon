@@ -1,0 +1,87 @@
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import {
+  api,
+  loadStoredSession,
+  onSessionChanged,
+  saveStoredSession,
+  type StoredAuthSession,
+} from '@/lib/api'
+import type { AuthRequest, AuthResponse, ChangePasswordRequest } from '@/types/api'
+
+export const useAuthStore = defineStore('auth', () => {
+  const session = ref<StoredAuthSession | null>(loadStoredSession())
+  const initialized = ref(false)
+
+  onSessionChanged((next) => {
+    session.value = next
+  })
+
+  const user = computed(() => session.value?.user ?? null)
+  const isAuthenticated = computed(() => Boolean(session.value?.accessToken && session.value?.user))
+  const isAdmin = computed(() => session.value?.user?.role === 'admin')
+
+  function applyAuthResponse(res: AuthResponse) {
+    saveStoredSession({
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+      expiresAt: res.expiresAt,
+      serverPublicKey: res.serverPublicKey,
+      user: res.user,
+    })
+  }
+
+  async function login(payload: AuthRequest) {
+    const res = await api.auth.login(payload)
+    applyAuthResponse(res)
+    return res
+  }
+
+  async function register(payload: AuthRequest) {
+    const res = await api.auth.register(payload)
+    applyAuthResponse(res)
+    return res
+  }
+
+  async function refreshProfile() {
+    if (!session.value?.accessToken) {
+      initialized.value = true
+      return null
+    }
+    try {
+      const me = await api.auth.me()
+      if (session.value) {
+        saveStoredSession({
+          ...session.value,
+          user: me,
+        })
+      }
+      return me
+    } catch {
+      return null
+    } finally {
+      initialized.value = true
+    }
+  }
+
+  async function changePassword(payload: ChangePasswordRequest) {
+    return api.auth.changePassword(payload)
+  }
+
+  function logout() {
+    saveStoredSession(null)
+  }
+
+  return {
+    session,
+    user,
+    initialized,
+    isAuthenticated,
+    isAdmin,
+    login,
+    register,
+    refreshProfile,
+    changePassword,
+    logout,
+  }
+})

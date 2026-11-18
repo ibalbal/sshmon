@@ -50,7 +50,9 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
     }
 
     public func connect() async throws -> Launch {
-        let handshakeScope = configuration.jumpChannelID.map { "jump:\($0.uuidString)" } ?? "direct:\(configuration.host.lowercased())"
+        let handshakeScope = configuration.jumpChannelID.map { "jump:\($0.uuidString)" }
+            ?? configuration.peerNodeID.map { "peer:\($0)" }
+            ?? "direct:\(configuration.host.lowercased())"
         let releaseHandshake: @Sendable () -> Void
         do {
             releaseHandshake = try await SSHHandshakeLimiter.shared.acquire(scope: handshakeScope)
@@ -140,7 +142,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         }
     }
 
-    static func sanitizedInteractiveEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+    public static func sanitizedInteractiveEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
         var environment = base
         for key in Array(environment.keys) where key.hasPrefix("SSHMON_ASKPASS_") || key == "SSH_ASKPASS" || key.hasPrefix("LC_") || key == "LANG" {
             environment.removeValue(forKey: key)
@@ -316,14 +318,28 @@ extension SSHArguments {
 }
 
 extension ServerDefinition {
-    public func sshConfiguration(useSavedCredentials: Bool = true, allowsAuthenticationInteraction: Bool = true, jumpHost: SSHJumpChannel? = nil) -> SSHConnectionConfiguration {
+    public func sshConfiguration(useSavedCredentials: Bool = true,
+                                 allowsAuthenticationInteraction: Bool = true,
+                                 jumpHost: SSHJumpChannel? = nil,
+                                 netdURL: URL? = nil,
+                                 meshControlSocket: String? = nil) -> SSHConnectionConfiguration {
         let method: SSHAuthenticationMethod
         switch authentication { case .password: method = .password; case .privateKey: method = .privateKey; case .agent: method = .automatic }
-        var result = SSHConnectionConfiguration(identifier: id.uuidString, host: host,
-            username: username.isEmpty ? nil : username, port: usesSSHConfig && jumpChannelID == nil && port == 22 ? nil : port,
-            authentication: method, identityFile: privateKeyPath.isEmpty ? nil : privateKeyPath,
-            usesSSHConfig: usesSSHConfig, useSavedCredentials: useSavedCredentials,
-            allowsAuthenticationInteraction: allowsAuthenticationInteraction, connectionTimeoutSeconds: connectionTimeoutSeconds)
+        var result = SSHConnectionConfiguration(
+            identifier: id.uuidString,
+            host: host,
+            username: username.isEmpty ? nil : username,
+            port: usesSSHConfig && jumpChannelID == nil && peerNodeID == nil && port == 22 ? nil : port,
+            authentication: method,
+            identityFile: privateKeyPath.isEmpty ? nil : privateKeyPath,
+            usesSSHConfig: usesSSHConfig,
+            useSavedCredentials: useSavedCredentials,
+            allowsAuthenticationInteraction: allowsAuthenticationInteraction,
+            connectionTimeoutSeconds: connectionTimeoutSeconds,
+            peerNodeID: peerNodeID,
+            meshControlSocket: meshControlSocket,
+            netdURL: netdURL
+        )
         result.jumpChannelID = jumpChannelID; result.jumpHost = jumpHost
         return result
     }

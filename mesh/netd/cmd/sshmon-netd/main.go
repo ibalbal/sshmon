@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"sshmon/mesh/netd"
+)
+
+func init() {
+	_ = os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true")
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		printUsage()
+		os.Exit(2)
+	}
+
+	subcmd := os.Args[1]
+	args := os.Args[2:]
+
+	switch subcmd {
+	case "daemon":
+		if err := runDaemonCmd(args); err != nil {
+			fmt.Fprintf(os.Stderr, "sshmon-netd daemon: %v\n", err)
+			os.Exit(1)
+		}
+	case "dial-tcp":
+		if err := runDialTCPCmd(args); err != nil {
+			fmt.Fprintf(os.Stderr, "sshmon-netd dial-tcp: %v\n", err)
+			os.Exit(1)
+		}
+	case "stream-metrics":
+		if err := runStreamMetricsCmd(args); err != nil {
+			fmt.Fprintf(os.Stderr, "sshmon-netd stream-metrics: %v\n", err)
+			os.Exit(1)
+		}
+	case "attach-pty":
+		code, err := runAttachPTYCmd(args)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sshmon-netd attach-pty: %v\n", err)
+			if code == 0 {
+				code = 1
+			}
+		}
+		os.Exit(code)
+	case "-h", "--help", "help":
+		printUsage()
+	case "-v", "--version", "version":
+		fmt.Println("sshmon-netd " + netd.DaemonVersion)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", subcmd)
+		printUsage()
+		os.Exit(2)
+	}
+}
+
+func printUsage() {
+	fmt.Fprintln(os.Stderr, `Usage:
+  sshmon-netd daemon --state-dir <dir> --control-socket <sock> [--udp-port 0]
+  sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>
+  sshmon-netd stream-metrics --control-socket <sock> --peer <nodeID>
+  sshmon-netd attach-pty --control-socket <sock> --peer <nodeID>`)
+}
+
+func runDaemonCmd(args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	stateDir := fs.String("state-dir", "", "State directory (0700)")
+	controlSocket := fs.String("control-socket", "", "Unix control socket path (0600)")
+	udpPort := fs.Int("udp-port", 0, "UDP listen port (0 = dynamic)")
+	stun1 := fs.String("stun-addr-1", "", "Optional override for primary STUN host:port")
+	stun2 := fs.String("stun-addr-2", "", "Optional override for secondary STUN host:port")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *stateDir == "" || *controlSocket == "" {
+		return errors.New("--state-dir and --control-socket are required")
+	}
+
+	d, err := netd.NewDaemon(netd.Config{
+		StateDir:      *stateDir,
+		ControlSocket: *controlSocket,
+		UDPPort:       *udpPort,
+		STUNAddr1:     *stun1,
+		STUNAddr2:     *stun2,
+	})
+	if err != nil {
+		return err
+	}
+	if err := d.Start(); err != nil {
+		_ = d.Close()
+		return err
+	}
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+	signal.Stop(sigCh)
+	return d.Close()
+}
+
+func runDialTCPCmd(args []string) error {
+	fs := flag.NewFlagSet("dial-tcp", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	controlSocket := fs.String("control-socket", "", "Unix control socket path")
+	peerID := fs.String("peer", "", "Target peer node ID")
+	target := fs.String("target", "", "Destination host:port on peer subnet")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return netd.RunDialTCP(ctx, *controlSocket, *peerID, *target, os.Stdin, os.Stdout)
+}
+
+func runStreamMetricsCmd(args []string) error {
+	fs := flag.NewFlagSet("stream-metrics", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	controlSocket := fs.String("control-socket", "", "Unix control socket path")
+	peerID := fs.String("peer", "", "Target peer node ID")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return netd.RunStreamMetrics(ctx, *controlSocket, *peerID, os.Stdout)
+}
+
+func runAttachPTYCmd(args []string) (int, error) {
+	fs := flag.NewFlagSet("attach-pty", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	controlSocket := fs.String("control-socket", "", "Unix control socket path")
+	peerID := fs.String("peer", "", "Target peer node ID")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return netd.RunAttachPTY(ctx, *controlSocket, *peerID, os.Stdin, os.Stdout)
+}

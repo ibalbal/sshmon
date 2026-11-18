@@ -4,6 +4,11 @@ import SSHMonCore
 
 private enum ConnectionInput { case host, port, timeout, username, privateKey, password }
 private enum ConnectionSaveFeedback: Equatable { case idle, saving(UUID), saved(UUID) }
+private enum RouteSelection: Hashable {
+    case direct
+    case jump(UUID)
+    case meshPeer(String)
+}
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
@@ -41,7 +46,9 @@ struct SettingsView: View {
             sidebar
             Rectangle().fill(SettingsPalette.divider).frame(width: 1)
             Group {
-                if model.settingsRoute == .channels {
+                if model.settingsRoute == .mesh {
+                    MeshNetworkView(model: model, mesh: model.meshController)
+                } else if model.settingsRoute == .channels {
                     SSHJumpChannelsView(model: model)
                 } else if model.settingsRoute == .global {
                     GlobalSettingsView(model: model)
@@ -71,11 +78,18 @@ struct SettingsView: View {
         .tint(MonitorColor.mint)
         .onAppear { loadDraft() }
         .onChange(of: model.selectedID) { _, _ in loadDraft() }
+        .onChange(of: model.pendingPeerNodeIDForNewServer) { _, peerID in
+            if peerID != nil && model.selectedServer == nil { loadDraft() }
+        }
         .onChange(of: draft.authentication) { _, _ in clearPassword() }
         .onChange(of: draft.host) { _, _ in clearPassword() }
         .onChange(of: draft.username) { _, _ in clearPassword() }
         .onChange(of: draft.port) { _, _ in clearPassword() }
         .onChange(of: draft.jumpChannelID) { _, value in
+            clearPassword()
+            if value != nil { draft.usesSSHConfig = false }
+        }
+        .onChange(of: draft.peerNodeID) { _, value in
             clearPassword()
             if value != nil { draft.usesSSHConfig = false }
         }
@@ -203,7 +217,7 @@ struct SettingsView: View {
                         .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .padding(.vertical, 4)
                     }
-                    let addingSelected = !editingExisting && model.settingsRoute != .global && model.settingsRoute != .channels
+                    let addingSelected = !editingExisting && model.settingsRoute == .connection
                     SettingsSidebarButton(selected: addingSelected, action: addServer) {
                         HStack(spacing: 10) {
                             SettingsNavIcon(symbol: "plus", tint: MonitorColor.mint, active: addingSelected)
@@ -224,6 +238,24 @@ struct SettingsView: View {
             // Network & Topology section
             SettingsSidebarSectionHeader("网络与拓扑")
             VStack(spacing: 2) {
+                let meshActive = model.settingsRoute == .mesh
+                SettingsSidebarButton(selected: meshActive, action: { model.settingsRoute = .mesh }) {
+                    HStack(spacing: 10) {
+                        SettingsNavIcon(symbol: "network.badge.shield.half.filled", tint: MonitorColor.mint, active: meshActive)
+                        Text("组网与设备中心")
+                            .font(.system(size: 12.5, weight: meshActive ? .semibold : .regular))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if model.meshController.status.loggedIn {
+                            let onlinePeers = model.meshController.onlinePeerCount
+                            SettingsTagPill(
+                                text: onlinePeers > 0 ? "\(onlinePeers) 在线" : "已登录",
+                                tint: MonitorColor.mint
+                            )
+                        }
+                    }
+                }
+
                 let channelsActive = model.settingsRoute == .channels
                 SettingsSidebarButton(selected: channelsActive, action: { model.settingsRoute = .channels }) {
                     HStack(spacing: 10) {
@@ -277,19 +309,57 @@ struct SettingsView: View {
         }
     }
 
+    private var routeSelection: Binding<RouteSelection> {
+        Binding(
+            get: {
+                if let jumpID = draft.jumpChannelID { return .jump(jumpID) }
+                if let peerID = draft.peerNodeID { return .meshPeer(peerID) }
+                return .direct
+            },
+            set: { selection in
+                switch selection {
+                case .direct:
+                    draft.jumpChannelID = nil
+                    draft.peerNodeID = nil
+                    draft.isPeerSelfHost = false
+                case .jump(let jumpID):
+                    draft.jumpChannelID = jumpID
+                    draft.peerNodeID = nil
+                    draft.isPeerSelfHost = false
+                    draft.usesSSHConfig = false
+                case .meshPeer(let peerID):
+                    draft.jumpChannelID = nil
+                    draft.peerNodeID = peerID
+                    draft.isPeerSelfHost = false
+                    draft.usesSSHConfig = false
+                }
+            }
+        )
+    }
+
+    private var eligibleMeshPeers: [MeshPeerRuntimeStatus] {
+        model.meshController.status.peers.filter {
+            $0.node.canActAsSubnetEntry || $0.node.id == draft.peerNodeID
+        }
+    }
+
     private func serverRow(_ server: ServerDefinition) -> some View {
         let state = model.states[server.id]
-        let selected = model.selectedID == server.id && model.settingsRoute != .global && model.settingsRoute != .channels
+        let selected = model.selectedID == server.id && (model.settingsRoute == .connection || model.settingsRoute == .hostPanel)
         let monitoring = state?.isMonitoring == true
         let connecting = state?.connecting == true
         let status = connecting ? "连接中" : (monitoring ? "监控中" : "未连接")
-        let endpoint = server.username.isEmpty ? server.host : "\(server.username)@\(server.host)"
+        let isPeerSelf = server.isPeerSelfHost && server.peerNodeID != nil
+        let endpoint = isPeerSelf
+            ? "组网对端本机 · 免 sshd"
+            : (server.username.isEmpty ? server.host : "\(server.username)@\(server.host)")
         let hasJump = server.jumpChannelID != nil
+        let hasMesh = server.peerNodeID != nil
 
         return SettingsSidebarButton(selected: selected, action: { model.selectServer(server.id) }) {
             HStack(spacing: 10) {
                 SettingsNavIcon(
-                    symbol: "server.rack",
+                    symbol: isPeerSelf ? "desktopcomputer" : "server.rack",
                     tint: connecting ? MonitorColor.copper : (monitoring ? MonitorColor.mint : MonitorColor.secondary),
                     active: selected
                 )
@@ -300,6 +370,10 @@ struct SettingsView: View {
                             .lineLimit(1)
                         if hasJump {
                             SettingsTagPill(text: "跳板", tint: MonitorColor.blue)
+                        } else if isPeerSelf {
+                            SettingsTagPill(text: "直连本机", tint: MonitorColor.mint)
+                        } else if hasMesh {
+                            SettingsTagPill(text: "组网", tint: MonitorColor.blue)
                         }
                     }
                     Text(endpoint)
@@ -322,12 +396,24 @@ struct SettingsView: View {
 
     private var serverHeaderSubtitle: String {
         guard let server = model.selectedServer else {
+            if let peerID = draft.peerNodeID {
+                let peerName = model.meshController.peer(for: peerID)?.node.displayName ?? peerID
+                return "通过组网设备「\(peerName)」安全穿透连接其内网 Linux 服务器。"
+            }
             return "通过系统标准 OpenSSH 建立只读采集连接，目标服务器无需部署任何 Agent。"
+        }
+        if server.isPeerSelfHost, let peerID = server.peerNodeID {
+            let peerName = model.meshController.peer(for: peerID)?.node.displayName ?? peerID
+            return "组网直连对端本机「\(peerName)」  ·  免开启系统 sshd"
         }
         let userPrefix = server.username.isEmpty ? "" : "\(server.username)@"
         let endpoint = "\(userPrefix)\(server.host):\(server.port)"
         if let jump = model.jumpChannel(for: server) {
             return "\(endpoint)  ·  经由跳板「\(jump.displayName)」"
+        }
+        if let peerID = server.peerNodeID {
+            let peerName = model.meshController.peer(for: peerID)?.node.displayName ?? peerID
+            return "\(endpoint)  ·  经由组网入口「\(peerName)」"
         }
         return server.usesSSHConfig ? "\(endpoint)  ·  遵循 ~/.ssh/config" : "\(endpoint)  ·  直接连接"
     }
@@ -351,7 +437,7 @@ struct SettingsView: View {
 
                     SettingsConnectionBadge(connected: model.isMonitoring, connecting: model.connecting)
                 } else {
-                    SettingsTagPill(text: "OpenSSH · 免 Agent", tint: MonitorColor.mint)
+                    SettingsTagPill(text: draft.peerNodeID != nil ? "组网穿透 · 免 Agent" : "OpenSSH · 免 Agent", tint: MonitorColor.mint)
                 }
             }
         } navigation: {
@@ -361,7 +447,7 @@ struct SettingsView: View {
 
     private var connectionPage: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if editingExisting && model.hostKeyChanged {
+            if editingExisting && model.hostKeyChanged && !(draft.isPeerSelfHost && draft.peerNodeID != nil) {
                 SettingsSection(
                     title: "服务器主机密钥已变化（安全拦截）",
                     subtitle: "远端返回的 SSH 主机身份与历史记录不一致。若你刚重装了该服务器系统，请清除旧指纹后重新连接并核对新指纹。",
@@ -382,202 +468,14 @@ struct SettingsView: View {
                 }
             }
 
-            // Card 1: Network Route & Endpoint
-            SettingsSection(
-                title: "网络路由与目标端点",
-                subtitle: "指定访问该服务器的网络通道、地址与 SSH 端口。",
-                badge: draft.jumpChannelID != nil ? "SSH 跳板模式" : (draft.usesSSHConfig ? "SSH Config" : "直连模式")
-            ) {
-                SettingsRow(title: "访问通道", subtitle: "内网服务器可绑定已配置的 SSH 跳板，通道失败时绝不静默回退直连。", icon: "point.3.connected.trianglepath.dotted") {
-                    HStack(spacing: 8) {
-                        Picker("服务器访问通道", selection: $draft.jumpChannelID) {
-                            Text("本机直接连接").tag(Optional<UUID>.none)
-                            ForEach(model.jumpChannels) { channel in
-                                Text("跳板 · \(channel.displayName)").tag(Optional(channel.id))
-                            }
-                            if let id = draft.jumpChannelID, !model.jumpChannels.contains(where: { $0.id == id }) {
-                                Text("通道不可用，请重新选择").tag(Optional(id))
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 210)
-
-                        Button(model.jumpChannels.isEmpty ? "新建跳板…" : "管理…") {
-                            model.settingsRoute = .channels
-                        }
-                        .controlSize(.regular)
-                    }
-                }
-
-                if let jumpID = draft.jumpChannelID {
-                    if let jump = model.jumpChannels.first(where: { $0.id == jumpID }) {
-                        SettingsCallout(
-                            text: "链路拓扑：本机 Mac  ──SSH──▶  \(jump.displayName) (\(jump.username)@\(jump.host):\(jump.port))  ──TCP 转发──▶  目标内网主机。监控与终端各自独立认证并隔离主机指纹。",
-                            icon: "arrow.triangle.branch",
-                            tint: MonitorColor.blue
-                        )
-                    } else {
-                        SettingsCallout(
-                            text: "所选跳板通道已不存在，请重新选择有效通道或改回本机直接连接。",
-                            icon: "exclamationmark.triangle.fill",
-                            tint: MonitorColor.copper
-                        )
-                    }
-                } else {
-                    SettingsCardDivider()
-                    SettingsRow(title: "连接解析方式", subtitle: "直接填写 IP/域名，或复用本机 ~/.ssh/config 中的 Host 别名定义。", icon: "doc.text.magnifyingglass") {
-                        Picker("连接方式", selection: $draft.usesSSHConfig) {
-                            Text("手动指定地址").tag(false)
-                            Text("SSH 配置别名").tag(true)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 220)
-                    }
-                }
-
-                SettingsCardDivider()
-
-                HStack(alignment: .top, spacing: 14) {
-                    SettingsField(title: "显示名称", hint: "选填，用于监控坞展示") {
-                        SettingsTextInput(title: "例如：prod-api-01", text: $draft.name)
-                    }
-                    .frame(maxWidth: 230)
-
-                    SettingsField(title: draft.usesSSHConfig ? "SSH Host 别名" : "目标服务器地址") {
-                        SettingsTextInput(
-                            title: draft.usesSSHConfig ? "~/.ssh/config 中的 Host" : "IPv4 / IPv6 或域名",
-                            text: $draft.host,
-                            monospaced: true,
-                            invalid: invalidInput == .host
-                        )
-                    }
-
-                    SettingsField(title: "SSH 端口") {
-                        SettingsPortInput(value: $draft.port, invalid: invalidInput == .port)
-                    }
-                    .frame(width: 96)
-                }
-
-                if draft.usesSSHConfig && draft.jumpChannelID == nil {
-                    SettingsNote(text: "复用 ~/.ssh/config 时，若下方用户名留空且端口保持 22，将自动采用配置文件中的 User 与 Port。")
-                }
+            if draft.isPeerSelfHost, let peerID = draft.peerNodeID {
+                peerSelfHostSection(peerID: peerID)
+            } else {
+                standardNetworkRouteSection
+                identityAndCredentialsSection
             }
 
-            // Card 2: Identity & Credentials
-            SettingsSection(
-                title: "身份认证与凭据保护",
-                subtitle: "密码与私钥口令仅通过本地安全管道提交给系统 OpenSSH，可按需存入 macOS 钥匙串。"
-            ) {
-                SettingsRow(title: "认证方式", icon: "person.badge.key") {
-                    Picker("认证方式", selection: $draft.authentication) {
-                        Text("账号密码").tag(AuthenticationMethod.password)
-                        Text("SSH 私钥").tag(AuthenticationMethod.privateKey)
-                        Text("SSH Agent").tag(AuthenticationMethod.agent)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 280)
-                }
-
-                SettingsCardDivider()
-
-                if draft.authentication == .password {
-                    HStack(alignment: .top, spacing: 14) {
-                        usernameField
-                        SettingsField(title: "登录密码", hint: "留空则使用钥匙串或在连接时弹窗") {
-                            SettingsPasswordInput(text: $password, invalid: invalidInput == .password)
-                                .disabled(model.isDemo)
-                        }
-                    }
-                    SettingsRow(
-                        title: "认证成功后记住密码",
-                        subtitle: password.isEmpty
-                            ? (model.hasPendingPassword ? "已在内存暂存密码，下次手动开始监控时使用。" : "未填写新密码时，将优先读取已授权的钥匙串凭据。")
-                            : "登录验证通过后写入本机钥匙串；未勾选则仅在本次会话有效。",
-                        icon: "key.horizontal"
-                    ) {
-                        Toggle("认证成功后记住密码", isOn: $rememberPassword)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .disabled(password.isEmpty || model.isDemo)
-                    }
-                } else if draft.authentication == .privateKey {
-                    HStack(alignment: .top, spacing: 14) {
-                        usernameField.frame(maxWidth: 230)
-                        SettingsField(title: "本地私钥文件路径", hint: "原地引用，不复制私钥") {
-                            HStack(spacing: 8) {
-                                SettingsTextInput(title: "~/.ssh/id_ed25519", text: $draft.privateKeyPath, monospaced: true, invalid: invalidInput == .privateKey)
-                                Button("选择…") { choosePrivateKey() }
-                                    .controlSize(.regular)
-                            }
-                        }
-                    }
-                    SettingsNote(text: "加密私钥首次连接时会弹出安全口令窗口，口令可选择保存到本机钥匙串。", icon: "lock.shield")
-                } else {
-                    usernameField
-                    SettingsNote(text: "自动使用当前 macOS 会话 ssh-agent 已加载的密钥，或遵循 ~/.ssh/config 的 IdentityFile 配置。", icon: "lock.shield")
-                }
-            }
-
-            // Card 3: Session Policy & Maintenance
-            SettingsSection(
-                title: "会话策略与凭据维护",
-                subtitle: "控制单机连接超时、自动恢复策略与本机钥匙串记录。"
-            ) {
-                SettingsRow(title: "SSH 超时阈值", subtitle: "建连握手与首帧监控数据等待上限（5–300 秒，默认 30 秒）。", icon: "timer") {
-                    HStack(spacing: 8) {
-                        SettingsPortInput(value: $draft.connectionTimeoutSeconds, invalid: invalidInput == .timeout, title: "SSH 超时秒数")
-                            .frame(width: 76)
-                        Text("秒")
-                            .font(.system(size: 12))
-                            .foregroundStyle(MonitorColor.secondary)
-                    }
-                }
-
-                SettingsCardDivider()
-
-                SettingsRow(title: "使用已保存的钥匙串凭据", subtitle: "凭据轮换或过期时可临时关闭以重新输入密码，不会删除原记录。", icon: "key.viewfinder") {
-                    Toggle("使用已保存的凭据", isOn: $model.useSavedCredentials)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .disabled(!password.isEmpty)
-                }
-
-                SettingsCardDivider()
-
-                SettingsRow(
-                    title: "App 启动时自动恢复监控",
-                    subtitle: editingExisting ? "仅在已有静默凭据（钥匙串/Agent）时自动重连；需要人工交互时安全暂停。" : "保存此服务器配置后即可启用自动恢复。",
-                    icon: "arrow.clockwise.circle"
-                ) {
-                    Toggle("启动时恢复监控", isOn: Binding(
-                        get: { model.selectedID.map { model.restoreHostIDs.contains($0) } ?? false },
-                        set: { enabled in if let id = model.selectedID { model.setRestoreAtLaunch(hostID: id, enabled: enabled) } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .disabled(!editingExisting || model.isDemo)
-                }
-
-                if editingExisting {
-                    SettingsCardDivider()
-                    SettingsRow(title: "主机指纹信任重置", subtitle: "服务器重装系统或更换 SSH 密钥后，移除本地 known_hosts 中的旧身份记录。", icon: "checkmark.shield") {
-                        Button("重置信任的主机指纹…") { confirmResetHostTrust = true }
-                            .controlSize(.regular)
-                            .disabled(model.servers.first(where: { $0.id == draft.id }) != draft || model.isShuttingDown || model.isManagingCredentials)
-                    }
-                    SettingsCardDivider()
-                    SettingsRow(title: "钥匙串凭据清理", subtitle: "断开当前服务器并移除 App 为其保存的密码或私钥口令。", icon: "trash") {
-                        Button("清除已保存凭据…", role: .destructive) { confirmForgetCredentials = true }
-                            .controlSize(.regular)
-                            .disabled(model.servers.first(where: { $0.id == draft.id }) != draft || model.isShuttingDown || model.isManagingCredentials)
-                    }
-                }
-            }
+            sessionPolicySection
 
             if !model.credentialMessage.isEmpty {
                 SettingsCallout(text: model.credentialMessage, icon: "key.fill", tint: MonitorColor.mint)
@@ -589,10 +487,288 @@ struct SettingsView: View {
         }
     }
 
+    private func peerSelfHostSection(peerID: String) -> some View {
+        let peerStatus = model.meshController.peer(for: peerID)
+        let peerLabel = peerStatus?.node.displayName ?? peerID
+
+        return SettingsSection(
+            title: "组网本机直连配置",
+            subtitle: "通过 SSH Mon 端到端加密 QUIC 通道直接采集对端指标与交互终端。",
+            badge: "组网直连本机"
+        ) {
+            SettingsCallout(
+                text: "此条目通过 SSH Mon 组网直连对端电脑本机，无需开启系统 sshd 或输入 SSH 密码。",
+                icon: "network.badge.shield.half.filled",
+                tint: MonitorColor.mint
+            )
+
+            SettingsRow(
+                title: "绑定组网节点",
+                subtitle: peerStatus.map { "链路状态：\(MeshDaemonController.linkBadgeText(for: $0))  ·  节点 ID：\(peerID)" } ?? "节点 ID：\(peerID)",
+                icon: "desktopcomputer"
+            ) {
+                HStack(spacing: 8) {
+                    SettingsTagPill(
+                        text: peerStatus?.node.online == true ? "\(peerLabel) · 在线" : "\(peerLabel)",
+                        tint: peerStatus?.node.online == true ? MonitorColor.mint : MonitorColor.secondary
+                    )
+                    Button("前往组网中心…") {
+                        model.settingsRoute = .mesh
+                    }
+                    .controlSize(.regular)
+                }
+            }
+
+            SettingsCardDivider()
+
+            SettingsField(title: "监控坞显示名称", hint: "可自由修改在桌面监控坞和悬浮窗展示的名称") {
+                SettingsTextInput(title: "例如：办公室 Mac mini", text: $draft.name)
+            }
+        }
+    }
+
+    private var standardNetworkRouteSection: some View {
+        SettingsSection(
+            title: "网络路由与目标端点",
+            subtitle: "指定访问该服务器的网络通道、地址与 SSH 端口。",
+            badge: draft.peerNodeID != nil ? "组网设备入口" : (draft.jumpChannelID != nil ? "SSH 跳板模式" : (draft.usesSSHConfig ? "SSH Config" : "直连模式"))
+        ) {
+            SettingsRow(title: "访问通道", subtitle: "内网服务器可绑定 SSH 跳板或组网设备入口，通道异常时严格阻断，绝不静默回退本机局域网。", icon: "point.3.connected.trianglepath.dotted") {
+                HStack(spacing: 8) {
+                    Picker("服务器访问通道", selection: routeSelection) {
+                        Text("直接连接").tag(RouteSelection.direct)
+                        if !model.jumpChannels.isEmpty {
+                            Divider()
+                            ForEach(model.jumpChannels) { channel in
+                                Text("SSH 跳板 · \(channel.displayName)").tag(RouteSelection.jump(channel.id))
+                            }
+                        }
+                        if let missingJump = draft.jumpChannelID, !model.jumpChannels.contains(where: { $0.id == missingJump }) {
+                            Text("跳板通道不可用，请重新选择").tag(RouteSelection.jump(missingJump))
+                        }
+                        if !eligibleMeshPeers.isEmpty {
+                            Divider()
+                            ForEach(eligibleMeshPeers) { peer in
+                                let ownerNote = peer.node.isSharedWithMe ? "@\(peer.node.ownerUsername)" : "我的设备"
+                                let stateNote = peer.node.online ? "在线" : "离线"
+                                Text("组网入口 · \(peer.node.displayName)（\(stateNote) · \(ownerNote)）")
+                                    .tag(RouteSelection.meshPeer(peer.node.id))
+                            }
+                        }
+                        if let missingPeer = draft.peerNodeID, !eligibleMeshPeers.contains(where: { $0.node.id == missingPeer }) {
+                            Text("组网入口 · \(missingPeer)").tag(RouteSelection.meshPeer(missingPeer))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 248)
+
+                    if draft.peerNodeID != nil {
+                        Button("组网中心…") { model.settingsRoute = .mesh }
+                            .controlSize(.regular)
+                    } else {
+                        Button(model.jumpChannels.isEmpty ? "新建跳板…" : "跳板管理…") {
+                            model.settingsRoute = .channels
+                        }
+                        .controlSize(.regular)
+                    }
+                }
+            }
+
+            if let jumpID = draft.jumpChannelID {
+                if let jump = model.jumpChannels.first(where: { $0.id == jumpID }) {
+                    SettingsCallout(
+                        text: "链路拓扑：本机 Mac  ──SSH──▶  \(jump.displayName) (\(jump.username)@\(jump.host):\(jump.port))  ──TCP 转发──▶  目标内网主机。监控与终端各自独立认证并隔离主机指纹。",
+                        icon: "arrow.triangle.branch",
+                        tint: MonitorColor.blue
+                    )
+                } else {
+                    SettingsCallout(
+                        text: "所选跳板通道已不存在，请重新选择有效通道或改回直接连接。",
+                        icon: "exclamationmark.triangle.fill",
+                        tint: MonitorColor.copper
+                    )
+                }
+            } else if let peerID = draft.peerNodeID {
+                if let peer = model.meshController.peer(for: peerID) {
+                    SettingsCallout(
+                        text: "链路拓扑：本机 Mac  ──组网 (\(MeshDaemonController.linkBadgeText(for: peer)))──▶  \(peer.node.displayName)  ──内网转发──▶  目标服务器。主机指纹与钥匙串凭据按该对端节点独立隔离，且严格阻断直连回退。",
+                        icon: "network.badge.shield.half.filled",
+                        tint: MonitorColor.mint
+                    )
+                } else {
+                    SettingsCallout(
+                        text: "当前绑定的组网设备（\(peerID)）尚未在线或尚未登录组网账号，连接时将通过本地守护进程安全校验。",
+                        icon: "network.badge.shield.half.filled",
+                        tint: MonitorColor.copper
+                    )
+                }
+            } else {
+                SettingsCardDivider()
+                SettingsRow(title: "连接解析方式", subtitle: "直接填写 IP/域名，或复用本机 ~/.ssh/config 中的 Host 别名定义。", icon: "doc.text.magnifyingglass") {
+                    Picker("连接方式", selection: $draft.usesSSHConfig) {
+                        Text("手动指定地址").tag(false)
+                        Text("SSH 配置别名").tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 220)
+                }
+            }
+
+            SettingsCardDivider()
+
+            HStack(alignment: .top, spacing: 14) {
+                SettingsField(title: "显示名称", hint: "选填，用于监控坞展示") {
+                    SettingsTextInput(title: "例如：prod-api-01", text: $draft.name)
+                }
+                .frame(maxWidth: 230)
+
+                SettingsField(title: draft.usesSSHConfig ? "SSH Host 别名" : "目标服务器地址") {
+                    SettingsTextInput(
+                        title: draft.usesSSHConfig ? "~/.ssh/config 中的 Host" : "IPv4 / IPv6 或域名",
+                        text: $draft.host,
+                        monospaced: true,
+                        invalid: invalidInput == .host
+                    )
+                }
+
+                SettingsField(title: "SSH 端口") {
+                    SettingsPortInput(value: $draft.port, invalid: invalidInput == .port)
+                }
+                .frame(width: 96)
+            }
+
+            if draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil {
+                SettingsNote(text: "复用 ~/.ssh/config 时，若下方用户名留空且端口保持 22，将自动采用配置文件中的 User 与 Port。")
+            }
+        }
+    }
+
+    private var identityAndCredentialsSection: some View {
+        SettingsSection(
+            title: "身份认证与凭据保护",
+            subtitle: "密码与私钥口令仅通过本地安全管道提交给系统 OpenSSH，可按需存入 macOS 钥匙串。"
+        ) {
+            SettingsRow(title: "认证方式", icon: "person.badge.key") {
+                Picker("认证方式", selection: $draft.authentication) {
+                    Text("账号密码").tag(AuthenticationMethod.password)
+                    Text("SSH 私钥").tag(AuthenticationMethod.privateKey)
+                    Text("SSH Agent").tag(AuthenticationMethod.agent)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 280)
+            }
+
+            SettingsCardDivider()
+
+            if draft.authentication == .password {
+                HStack(alignment: .top, spacing: 14) {
+                    usernameField
+                    SettingsField(title: "登录密码", hint: "留空则使用钥匙串或在连接时弹窗") {
+                        SettingsPasswordInput(text: $password, invalid: invalidInput == .password)
+                            .disabled(model.isDemo)
+                    }
+                }
+                SettingsRow(
+                    title: "认证成功后记住密码",
+                    subtitle: password.isEmpty
+                        ? (model.hasPendingPassword ? "已在内存暂存密码，下次手动开始监控时使用。" : "未填写新密码时，将优先读取已授权的钥匙串凭据。")
+                        : "登录验证通过后写入本机钥匙串；未勾选则仅在本次会话有效。",
+                    icon: "key.horizontal"
+                ) {
+                    Toggle("认证成功后记住密码", isOn: $rememberPassword)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(password.isEmpty || model.isDemo)
+                }
+            } else if draft.authentication == .privateKey {
+                HStack(alignment: .top, spacing: 14) {
+                    usernameField.frame(maxWidth: 230)
+                    SettingsField(title: "本地私钥文件路径", hint: "原地引用，不复制私钥") {
+                        HStack(spacing: 8) {
+                            SettingsTextInput(title: "~/.ssh/id_ed25519", text: $draft.privateKeyPath, monospaced: true, invalid: invalidInput == .privateKey)
+                            Button("选择…") { choosePrivateKey() }
+                                .controlSize(.regular)
+                        }
+                    }
+                }
+                SettingsNote(text: "加密私钥首次连接时会弹出安全口令窗口，口令可选择保存到本机钥匙串。", icon: "lock.shield")
+            } else {
+                usernameField
+                SettingsNote(text: "自动使用当前 macOS 会话 ssh-agent 已加载的密钥，或遵循 ~/.ssh/config 的 IdentityFile 配置。", icon: "lock.shield")
+            }
+        }
+    }
+
+    private var sessionPolicySection: some View {
+        let isPeerSelf = draft.isPeerSelfHost && draft.peerNodeID != nil
+        return SettingsSection(
+            title: isPeerSelf ? "会话策略" : "会话策略与凭据维护",
+            subtitle: isPeerSelf ? "控制组网直连采集首帧超时与 App 启动时自动恢复策略。" : "控制单机连接超时、自动恢复策略与本机钥匙串记录。"
+        ) {
+            SettingsRow(title: isPeerSelf ? "连接超时阈值" : "SSH 超时阈值", subtitle: "建连握手与首帧监控数据等待上限（5–300 秒，默认 30 秒）。", icon: "timer") {
+                HStack(spacing: 8) {
+                    SettingsPortInput(value: $draft.connectionTimeoutSeconds, invalid: invalidInput == .timeout, title: "超时秒数")
+                        .frame(width: 76)
+                    Text("秒")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+            }
+
+            if !isPeerSelf {
+                SettingsCardDivider()
+
+                SettingsRow(title: "使用已保存的钥匙串凭据", subtitle: "凭据轮换或过期时可临时关闭以重新输入密码，不会删除原记录。", icon: "key.viewfinder") {
+                    Toggle("使用已保存的凭据", isOn: $model.useSavedCredentials)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(!password.isEmpty)
+                }
+            }
+
+            SettingsCardDivider()
+
+            SettingsRow(
+                title: "App 启动时自动恢复监控",
+                subtitle: editingExisting ? "启动后自动恢复采集连接；需要人工交互时安全暂停。" : "保存此服务器配置后即可启用自动恢复。",
+                icon: "arrow.clockwise.circle"
+            ) {
+                Toggle("启动时恢复监控", isOn: Binding(
+                    get: { model.selectedID.map { model.restoreHostIDs.contains($0) } ?? false },
+                    set: { enabled in if let id = model.selectedID { model.setRestoreAtLaunch(hostID: id, enabled: enabled) } }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!editingExisting || model.isDemo)
+            }
+
+            if editingExisting && !isPeerSelf {
+                SettingsCardDivider()
+                SettingsRow(title: "主机指纹信任重置", subtitle: "服务器重装系统或更换 SSH 密钥后，移除本地 known_hosts 中的旧身份记录。", icon: "checkmark.shield") {
+                    Button("重置信任的主机指纹…") { confirmResetHostTrust = true }
+                        .controlSize(.regular)
+                        .disabled(model.servers.first(where: { $0.id == draft.id }) != draft || model.isShuttingDown || model.isManagingCredentials)
+                }
+                SettingsCardDivider()
+                SettingsRow(title: "钥匙串凭据清理", subtitle: "断开当前服务器并移除 App 为其保存的密码或私钥口令。", icon: "trash") {
+                    Button("清除已保存凭据…", role: .destructive) { confirmForgetCredentials = true }
+                        .controlSize(.regular)
+                        .disabled(model.servers.first(where: { $0.id == draft.id }) != draft || model.isShuttingDown || model.isManagingCredentials)
+                }
+            }
+        }
+    }
+
     private var usernameField: some View {
-        SettingsField(title: "登录用户名", hint: (draft.usesSSHConfig && draft.jumpChannelID == nil) ? "可留空" : nil) {
+        let optionalInConfig = draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil
+        return SettingsField(title: "登录用户名", hint: optionalInConfig ? "可留空" : nil) {
             SettingsTextInput(
-                title: (draft.usesSSHConfig && draft.jumpChannelID == nil) ? "沿用 SSH 配置" : "例如：ubuntu / root",
+                title: optionalInConfig ? "沿用 SSH 配置" : "例如：ubuntu / root",
                 text: $draft.username,
                 monospaced: true,
                 invalid: invalidInput == .username
@@ -732,24 +908,34 @@ struct SettingsView: View {
     private func loadDraft() {
         clearPassword(); validation = nil; invalidInput = nil
         switch saveFeedback { case .saving: break; default: saveFeedback = .idle }
-        draft = model.selectedServer ?? ServerDefinition(authentication: .password, usesSSHConfig: false)
+        if let existing = model.selectedServer {
+            draft = existing
+        } else {
+            var fresh = ServerDefinition(authentication: .password, usesSSHConfig: false)
+            if let peerID = model.pendingPeerNodeIDForNewServer {
+                fresh.peerNodeID = peerID
+                fresh.isPeerSelfHost = false
+                fresh.usesSSHConfig = false
+            }
+            draft = fresh
+        }
     }
     private func save(connect: Bool) {
         let server = preparedDraft
         validation = server.validationMessage
         invalidInput = nil
         guard validation == nil else {
-            if server.host.isEmpty || server.host.hasPrefix("-") || server.host.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) { invalidInput = .host }
+            if (!server.isPeerSelfHost && server.host.isEmpty) || server.host.hasPrefix("-") || server.host.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) { invalidInput = .host }
             else if !(1...65535).contains(server.port) { invalidInput = .port }
             else if !(5...300).contains(server.connectionTimeoutSeconds) { invalidInput = .timeout }
-            else if (!server.usesSSHConfig || server.jumpChannelID != nil) && server.username.isEmpty { invalidInput = .username }
+            else if (!server.usesSSHConfig || server.jumpChannelID != nil || server.peerNodeID != nil) && !server.isPeerSelfHost && server.username.isEmpty { invalidInput = .username }
             else { invalidInput = .privateKey }
             return
         }
         guard password.utf8.count <= 1_023, !password.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {
             validation = "密码过长或包含 SSH 密码输入不支持的换行字符。"; invalidInput = .password; return
         }
-        let submission = draft.authentication == .password && !password.isEmpty
+        let submission = (!server.isPeerSelfHost && draft.authentication == .password && !password.isEmpty)
             ? PasswordSubmission(host: server.host, username: server.username, password: password, remember: rememberPassword) : nil
         clearPassword(); saveFeedback = .saving(server.id)
         model.save(server: server, connect: connect, password: submission)

@@ -74,6 +74,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         for url in urls.prefix(16) { openHostURL(url) }
     }
     private func openHostURL(_ url: URL) {
+        if let share = MeshShareLinkParser.parse(url) {
+            openSettings()
+            model.handleMeshShareLink(share)
+            return
+        }
         guard let id = WidgetSnapshotContract.hostID(from: url), model.states[id] != nil else { return }
         // Showing a configured panel never starts or changes a connection.
         model.showPanel(for: id)

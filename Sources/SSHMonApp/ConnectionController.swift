@@ -18,17 +18,26 @@ final class ConnectionController {
         guard let model, retry.desired, !retry.suspended, !model.isShuttingDown, !model.connecting, !model.isMonitoring else { return }
         let server = model.server
         guard server.validationMessage == nil else { model.diagnostic = server.validationMessage ?? "配置无效"; retry.stopManually(); return }
-        guard let helper = SSHAppSupport.helperURL() else { model.diagnostic = "请使用完整 App 包运行。"; retry.stopManually(); return }
+        let isPeerDirect = server.isPeerSelfHost && server.peerNodeID != nil
+        let helper: URL
+        if isPeerDirect {
+            helper = SSHAppSupport.helperURL() ?? Bundle.main.bundleURL
+        } else {
+            guard let askpass = SSHAppSupport.helperURL() else { model.diagnostic = "请使用完整 App 包运行。"; retry.stopManually(); return }
+            helper = askpass
+        }
         let coordinator = SSHCoordinator(helperURL: helper, credentialStore: CredentialsStore(allowInteraction: !automatic))
         self.coordinator = coordinator
-        var configuration = server.sshConfiguration(useSavedCredentials: password == nil && model.useSavedCredentials, allowsAuthenticationInteraction: !automatic, jumpHost: model.jumpHostProvider?())
-        configuration.jumpUsesSavedCredentials = model.useSavedCredentials
+        let useSaved = model.useSavedCredentials
+        let jumpHost = model.jumpHostProvider?()
         let previousDiagnostic = automatic ? model.diagnostic : ""
         model.beginMonitoring()
         if automatic { model.diagnostic = previousDiagnostic }
         let generation = model.connectionGeneration
         let initialDetailVisible = model.isDetailVisible
-        let handshakeScope = configuration.jumpChannelID.map { "jump:\($0.uuidString)" } ?? "direct:\(server.host.lowercased())"
+        let handshakeScope = server.jumpChannelID.map { "jump:\($0.uuidString)" }
+            ?? server.peerNodeID.map { "peer:\($0)" }
+            ?? "direct:\(server.host.lowercased())"
         let presenter = presenter
         let (updates, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(8))
         let previous = model.connectionTask
@@ -54,18 +63,49 @@ final class ConnectionController {
             }
             defer { mailbox.finish(); consumer.cancel() }
             do {
+                var resolvedNetdURL: URL?
+                var resolvedControlSocket: String?
+                if server.peerNodeID != nil {
+                    let daemonReady = await (model?.ensureMeshDaemonReady?() ?? true)
+                    resolvedNetdURL = model?.netdURLProvider?() ?? SSHAppSupport.netdURL()
+                    resolvedControlSocket = model?.meshControlSocketProvider?()
+                    guard daemonReady, let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
+                          let sock = resolvedControlSocket, !sock.isEmpty else {
+                        throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
+                    }
+                }
                 let releaseHandshake = try await SSHHandshakeLimiter.shared.acquire(scope: handshakeScope)
                 defer { releaseHandshake() }
-                let result = try await coordinator.monitor(configuration: configuration,
-                    detailInitiallyActive: initialDetailVisible,
-                    onFirstFrame: { releaseHandshake() },
-                    onSnapshot: { mailbox.yield($0) }, interaction: { request in
-                        // Background reconnect can use already approved Keychain/agent
-                        // credentials, but never repeatedly opens authentication windows.
-                        if automatic { return .requireUserInteraction }
-                        if let response = password?.response(for: request) { return response }
-                        return await presenter.respond(to: request, hostID: server.id)
-                    })
+                let result: SSHCommandResult
+                if isPeerDirect, let peerNodeID = server.peerNodeID, let netdURL = resolvedNetdURL, let controlSocket = resolvedControlSocket {
+                    result = try await coordinator.monitorPeerSelf(
+                        netdURL: netdURL,
+                        controlSocket: controlSocket,
+                        peerNodeID: peerNodeID,
+                        timeoutSeconds: server.connectionTimeoutSeconds,
+                        onFirstFrame: { releaseHandshake() },
+                        onSnapshot: { mailbox.yield($0) }
+                    )
+                } else {
+                    var configuration = server.sshConfiguration(
+                        useSavedCredentials: password == nil && useSaved,
+                        allowsAuthenticationInteraction: !automatic,
+                        jumpHost: jumpHost,
+                        netdURL: resolvedNetdURL,
+                        meshControlSocket: resolvedControlSocket
+                    )
+                    configuration.jumpUsesSavedCredentials = useSaved
+                    result = try await coordinator.monitor(configuration: configuration,
+                        detailInitiallyActive: initialDetailVisible,
+                        onFirstFrame: { releaseHandshake() },
+                        onSnapshot: { mailbox.yield($0) }, interaction: { request in
+                            // Background reconnect can use already approved Keychain/agent
+                            // credentials, but never repeatedly opens authentication windows.
+                            if automatic { return .requireUserInteraction }
+                            if let response = password?.response(for: request) { return response }
+                            return await presenter.respond(to: request, hostID: server.id)
+                        })
+                }
                 mailbox.finish(); await consumer.value
                 guard !Task.isCancelled, let self, let model, model.connectionGeneration == generation else { return }
                 model.finishConnection()

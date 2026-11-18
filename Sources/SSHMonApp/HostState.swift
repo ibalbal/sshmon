@@ -27,6 +27,9 @@ final class HostState: ObservableObject {
     @Published var server: ServerDefinition
     var availableServers: (() -> [ServerDefinition])?
     var jumpHostProvider: (() -> SSHJumpChannel?)?
+    var netdURLProvider: (() -> URL?)?
+    var meshControlSocketProvider: (() -> String?)?
+    var ensureMeshDaemonReady: (() async -> Bool)?
     var showHost: ((UUID) -> Void)?
     var servers: [ServerDefinition] { availableServers?() ?? [server] }
     var selectedID: UUID? { server.id }
@@ -120,7 +123,7 @@ final class HostState: ObservableObject {
         connecting = true
         isMonitoring = false
         if hostKeyChanged { hostKeyChanged = false }
-        connectionMessage = "正在连接 SSH"
+        connectionMessage = (server.isPeerSelfHost && server.peerNodeID != nil) ? "正在连接组网节点" : "正在连接 SSH"
         diagnostic = ""
         credentialMessage = ""
         resetHistory()
@@ -137,7 +140,8 @@ final class HostState: ObservableObject {
         if lastChecked != nextChecked { lastChecked = nextChecked }
         if connecting { connecting = false }
         if !isMonitoring { isMonitoring = true }
-        if connectionMessage != "SSH · 实时" { connectionMessage = "SSH · 实时" }
+        let liveLabel = (server.isPeerSelfHost && server.peerNodeID != nil) ? "组网直连 · 实时" : "SSH · 实时"
+        if connectionMessage != liveLabel { connectionMessage = liveLabel }
         if value.networks.first(where: { $0.name == networkName }) == nil {
             selectNetwork(value.networks.first(where: { !$0.isVirtual && $0.name != "lo" })?.name
                 ?? value.networks.first(where: { $0.name != "lo" })?.name)

@@ -1,0 +1,485 @@
+package server
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"sshmon/mesh/proto"
+)
+
+type UserModel struct {
+	ID           string    `gorm:"primaryKey;type:varchar(64)"`
+	Username     string    `gorm:"type:varchar(64);uniqueIndex;not null"`
+	PasswordHash string    `gorm:"type:varchar(255);not null"`
+	Role         string    `gorm:"type:varchar(16);not null;index"`
+	Disabled     bool      `gorm:"not null;default:false"`
+	MaxNodes     int       `gorm:"not null;default:20"`
+	RelayKbpsCap int       `gorm:"not null;default:4096"`
+	CreatedAt    time.Time `gorm:"not null"`
+	UpdatedAt    time.Time `gorm:"not null"`
+}
+
+func (UserModel) TableName() string { return "users" }
+
+func (u *UserModel) ToProto() proto.UserInfo {
+	return proto.UserInfo{
+		ID:           u.ID,
+		Username:     u.Username,
+		Role:         u.Role,
+		Disabled:     u.Disabled,
+		MaxNodes:     u.MaxNodes,
+		RelayKbpsCap: u.RelayKbpsCap,
+		CreatedAt:    u.CreatedAt,
+	}
+}
+
+type NodeModel struct {
+	ID               string    `gorm:"primaryKey;type:varchar(64)"`
+	OwnerUserID      string    `gorm:"type:varchar(64);not null;index"`
+	Name             string    `gorm:"type:varchar(128);not null"`
+	Hostname         string    `gorm:"type:varchar(255)"`
+	OSType           string    `gorm:"type:varchar(32)"`
+	Version          string    `gorm:"type:varchar(64)"`
+	PublicKey        string    `gorm:"type:varchar(255)"`
+	NATType          string    `gorm:"type:varchar(32);not null;default:'unknown'"`
+	Online           bool      `gorm:"not null;default:false;index"`
+	EndpointsJSON    string    `gorm:"type:text"`
+	LANSubnetsJSON   string    `gorm:"type:text"`
+	AllowHostMetrics bool      `gorm:"not null;default:false"`
+	AllowHostPTY     bool      `gorm:"not null;default:false"`
+	ActAsConnector   bool      `gorm:"not null;default:false"`
+	SubnetPolicyJSON string    `gorm:"type:text"`
+	LastSeenAt       time.Time `gorm:"not null"`
+	CreatedAt        time.Time `gorm:"not null"`
+	UpdatedAt        time.Time `gorm:"not null"`
+}
+
+func (NodeModel) TableName() string { return "nodes" }
+
+func (n *NodeModel) Endpoints() []proto.CandidateEndpoint {
+	if n.EndpointsJSON == "" {
+		return nil
+	}
+	var out []proto.CandidateEndpoint
+	_ = json.Unmarshal([]byte(n.EndpointsJSON), &out)
+	return out
+}
+
+func (n *NodeModel) SetEndpoints(eps []proto.CandidateEndpoint) {
+	if len(eps) == 0 {
+		n.EndpointsJSON = "[]"
+		return
+	}
+	b, _ := json.Marshal(eps)
+	n.EndpointsJSON = string(b)
+}
+
+func (n *NodeModel) LANSubnets() []string {
+	if n.LANSubnetsJSON == "" {
+		return nil
+	}
+	var out []string
+	_ = json.Unmarshal([]byte(n.LANSubnetsJSON), &out)
+	return out
+}
+
+func (n *NodeModel) SetLANSubnets(subnets []string) {
+	if len(subnets) == 0 {
+		n.LANSubnetsJSON = "[]"
+		return
+	}
+	b, _ := json.Marshal(subnets)
+	n.LANSubnetsJSON = string(b)
+}
+
+func (n *NodeModel) SubnetPolicy() proto.SubnetPolicy {
+	var sp proto.SubnetPolicy
+	if n.SubnetPolicyJSON != "" {
+		_ = json.Unmarshal([]byte(n.SubnetPolicyJSON), &sp)
+	}
+	if sp.Mode == "" {
+		sp.Mode = proto.SubnetNone
+	}
+	return sp
+}
+
+func (n *NodeModel) SetSubnetPolicy(sp proto.SubnetPolicy) {
+	if sp.Mode == "" {
+		sp.Mode = proto.SubnetNone
+	}
+	b, _ := json.Marshal(sp)
+	n.SubnetPolicyJSON = string(b)
+}
+
+func (n *NodeModel) ToProto(ownerUsername string, online bool) proto.NodeInfo {
+	nat := proto.NATType(n.NATType)
+	if nat == "" {
+		nat = proto.NATUnknown
+	}
+	return proto.NodeInfo{
+		ID:               n.ID,
+		OwnerUserID:      n.OwnerUserID,
+		OwnerUsername:    ownerUsername,
+		Name:             n.Name,
+		Hostname:         n.Hostname,
+		OSType:           n.OSType,
+		Version:          n.Version,
+		PublicKey:        n.PublicKey,
+		NATType:          nat,
+		Online:           online,
+		Endpoints:        n.Endpoints(),
+		LANSubnets:       n.LANSubnets(),
+		AllowHostMetrics: n.AllowHostMetrics,
+		AllowHostPTY:     n.AllowHostPTY,
+		ActAsConnector:   n.ActAsConnector,
+		SubnetPolicy:     n.SubnetPolicy(),
+		LastSeenAt:       n.LastSeenAt,
+		CreatedAt:        n.CreatedAt,
+	}
+}
+
+type ShareCodeModel struct {
+	ID               string     `gorm:"primaryKey;type:varchar(64)"`
+	Code             string     `gorm:"type:varchar(32);uniqueIndex;not null"`
+	NodeID           string     `gorm:"type:varchar(64);not null;index"`
+	OwnerUserID      string     `gorm:"type:varchar(64);not null;index"`
+	Note             string     `gorm:"type:varchar(512)"`
+	AllowHostMetrics bool       `gorm:"not null;default:false"`
+	AllowHostPTY     bool       `gorm:"not null;default:false"`
+	SubnetPolicyJSON string     `gorm:"type:text"`
+	MaxUses          int        `gorm:"not null;default:0"`
+	UsedCount        int        `gorm:"not null;default:0"`
+	MaxSessions      int        `gorm:"not null;default:0"`
+	ExpiresAt        *time.Time `gorm:"index"`
+	RevokedAt        *time.Time `gorm:"index"`
+	CreatedAt        time.Time  `gorm:"not null"`
+	UpdatedAt        time.Time  `gorm:"not null"`
+}
+
+func (ShareCodeModel) TableName() string { return "share_codes" }
+
+func (sc *ShareCodeModel) SubnetPolicy() proto.SubnetPolicy {
+	var sp proto.SubnetPolicy
+	if sc.SubnetPolicyJSON != "" {
+		_ = json.Unmarshal([]byte(sc.SubnetPolicyJSON), &sp)
+	}
+	if sp.Mode == "" {
+		sp.Mode = proto.SubnetNone
+	}
+	return sp
+}
+
+func (sc *ShareCodeModel) SetSubnetPolicy(sp proto.SubnetPolicy) {
+	if sp.Mode == "" {
+		sp.Mode = proto.SubnetNone
+	}
+	b, _ := json.Marshal(sp)
+	sc.SubnetPolicyJSON = string(b)
+}
+
+type ShareGrantModel struct {
+	ID               string     `gorm:"primaryKey;type:varchar(64)"`
+	ShareCodeID      string     `gorm:"type:varchar(64);not null;index"`
+	Code             string     `gorm:"type:varchar(32);not null"`
+	NodeID           string     `gorm:"type:varchar(64);not null;index"`
+	OwnerUserID      string     `gorm:"type:varchar(64);not null;index"`
+	GranteeUserID    string     `gorm:"type:varchar(64);not null;index"`
+	AllowHostMetrics bool       `gorm:"not null;default:false"`
+	AllowHostPTY     bool       `gorm:"not null;default:false"`
+	SubnetPolicyJSON string     `gorm:"type:text"`
+	MaxSessions      int        `gorm:"not null;default:0"`
+	UsedSessions     int        `gorm:"not null;default:0"`
+	ExpiresAt        *time.Time `gorm:"index"`
+	RevokedAt        *time.Time `gorm:"index"`
+	CreatedAt        time.Time  `gorm:"not null"`
+	UpdatedAt        time.Time  `gorm:"not null"`
+}
+
+func (ShareGrantModel) TableName() string { return "share_grants" }
+
+func (sg *ShareGrantModel) SubnetPolicy() proto.SubnetPolicy {
+	var sp proto.SubnetPolicy
+	if sg.SubnetPolicyJSON != "" {
+		_ = json.Unmarshal([]byte(sg.SubnetPolicyJSON), &sp)
+	}
+	if sp.Mode == "" {
+		sp.Mode = proto.SubnetNone
+	}
+	return sp
+}
+
+func (sg *ShareGrantModel) SetSubnetPolicy(sp proto.SubnetPolicy) {
+	if sp.Mode == "" {
+		sp.Mode = proto.SubnetNone
+	}
+	b, _ := json.Marshal(sp)
+	sg.SubnetPolicyJSON = string(b)
+}
+
+func (sg *ShareGrantModel) IsActive(now time.Time) bool {
+	if sg.RevokedAt != nil {
+		return false
+	}
+	if sg.ExpiresAt != nil && !now.Before(*sg.ExpiresAt) {
+		return false
+	}
+	return true
+}
+
+type ServerSettingModel struct {
+	ID                    int       `gorm:"primaryKey;autoIncrement:false"`
+	AllowOpenRegistration bool      `gorm:"not null;default:true"`
+	DefaultMaxNodes       int       `gorm:"not null;default:20"`
+	DefaultRelayKbpsCap   int       `gorm:"not null;default:4096"`
+	PublicServerURL       string    `gorm:"type:varchar(512)"`
+	STUNPort1             int       `gorm:"not null;default:3478"`
+	STUNPort2             int       `gorm:"not null;default:3479"`
+	UpdatedAt             time.Time `gorm:"not null"`
+}
+
+func (ServerSettingModel) TableName() string { return "server_settings" }
+
+func (m *ServerSettingModel) ToProto() proto.ServerSettings {
+	return proto.ServerSettings{
+		AllowOpenRegistration: m.AllowOpenRegistration,
+		DefaultMaxNodes:       m.DefaultMaxNodes,
+		DefaultRelayKbpsCap:   m.DefaultRelayKbpsCap,
+		PublicServerURL:       m.PublicServerURL,
+		STUNPort1:             m.STUNPort1,
+		STUNPort2:             m.STUNPort2,
+	}
+}
+
+type RefreshTokenModel struct {
+	ID        string    `gorm:"primaryKey;type:varchar(64)"`
+	UserID    string    `gorm:"type:varchar(64);not null;index"`
+	TokenHash string    `gorm:"type:varchar(64);uniqueIndex;not null"`
+	ExpiresAt time.Time `gorm:"not null;index"`
+	Revoked   bool      `gorm:"not null;default:false"`
+	CreatedAt time.Time `gorm:"not null"`
+}
+
+func (RefreshTokenModel) TableName() string { return "refresh_tokens" }
+
+type ServerKeyModel struct {
+	ID         string    `gorm:"primaryKey;type:varchar(32)"`
+	PublicKey  string    `gorm:"type:varchar(128);not null"`
+	PrivateKey string    `gorm:"type:varchar(255);not null"`
+	CreatedAt  time.Time `gorm:"not null"`
+}
+
+func (ServerKeyModel) TableName() string { return "server_keys" }
+
+// OpenDB opens SQLite (with WAL + busy_timeout) or MySQL based strictly on dbDriver,
+// runs AutoMigrate on all 7 GORM models, and resets stale Online flags.
+func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
+	driver := strings.ToLower(strings.TrimSpace(dbDriver))
+	if driver == "" {
+		driver = "sqlite"
+	}
+
+	gormCfg := &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	}
+
+	var db *gorm.DB
+	var err error
+
+	switch driver {
+	case "sqlite", "sqlite3":
+		if dbDSN == "" {
+			dbDSN = "./data/sshmon.db"
+		}
+		if dbDSN != ":memory:" && !strings.HasPrefix(dbDSN, "file:") {
+			dir := filepath.Dir(dbDSN)
+			if dir != "" && dir != "." {
+				if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+					return nil, fmt.Errorf("create sqlite data directory: %w", mkErr)
+				}
+			}
+		}
+		db, err = gorm.Open(sqlite.Open(dbDSN), gormCfg)
+		if err != nil {
+			return nil, fmt.Errorf("open sqlite db: %w", err)
+		}
+		sqlDB, sqlErr := db.DB()
+		if sqlErr != nil {
+			return nil, fmt.Errorf("sqlite sql.DB: %w", sqlErr)
+		}
+		// Keep a single writer/connection for SQLite to guarantee :memory: consistency
+		// and prevent SQLITE_BUSY races across concurrent goroutines.
+		sqlDB.SetMaxOpenConns(1)
+		if err := db.Exec("PRAGMA journal_mode=WAL;").Error; err != nil {
+			return nil, fmt.Errorf("sqlite pragma journal_mode=WAL: %w", err)
+		}
+		if err := db.Exec("PRAGMA busy_timeout=5000;").Error; err != nil {
+			return nil, fmt.Errorf("sqlite pragma busy_timeout: %w", err)
+		}
+		_ = db.Exec("PRAGMA foreign_keys=ON;").Error
+
+	case "mysql":
+		if dbDSN == "" {
+			return nil, errors.New("mysql db-dsn is required")
+		}
+		if !strings.Contains(dbDSN, "parseTime=") {
+			sep := "?"
+			if strings.Contains(dbDSN, "?") {
+				sep = "&"
+			}
+			dbDSN = dbDSN + sep + "parseTime=true&loc=UTC"
+		}
+		db, err = gorm.Open(mysql.Open(dbDSN), gormCfg)
+		if err != nil {
+			return nil, fmt.Errorf("open mysql db: %w", err)
+		}
+		sqlDB, sqlErr := db.DB()
+		if sqlErr != nil {
+			return nil, fmt.Errorf("mysql sql.DB: %w", sqlErr)
+		}
+		sqlDB.SetMaxOpenConns(50)
+		sqlDB.SetMaxIdleConns(10)
+		sqlDB.SetConnMaxLifetime(5 * time.Minute)
+
+	default:
+		return nil, fmt.Errorf("unsupported db-driver %q (expected sqlite or mysql)", dbDriver)
+	}
+
+	if err := db.AutoMigrate(
+		&UserModel{},
+		&NodeModel{},
+		&ShareCodeModel{},
+		&ShareGrantModel{},
+		&ServerSettingModel{},
+		&RefreshTokenModel{},
+		&ServerKeyModel{},
+	); err != nil {
+		return nil, fmt.Errorf("auto-migrate schema: %w", err)
+	}
+
+	// Mark all nodes offline at boot before WebSocket clients connect.
+	_ = db.Model(&NodeModel{}).Where("online = ?", true).Update("online", false).Error
+
+	return db, nil
+}
+
+const primaryServerKeyID = "ed25519_primary"
+
+func loadOrCreateServerKey(db *gorm.DB) (ed25519.PublicKey, ed25519.PrivateKey, error) {
+	var rec ServerKeyModel
+	err := db.First(&rec, "id = ?", primaryServerKeyID).Error
+	if err == nil {
+		pubBytes, err1 := base64.StdEncoding.DecodeString(rec.PublicKey)
+		privBytes, err2 := base64.StdEncoding.DecodeString(rec.PrivateKey)
+		if err1 == nil && err2 == nil && len(pubBytes) == ed25519.PublicKeySize && len(privBytes) == ed25519.PrivateKeySize {
+			return ed25519.PublicKey(pubBytes), ed25519.PrivateKey(privBytes), nil
+		}
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, fmt.Errorf("query server key: %w", err)
+	}
+
+	pub, priv, genErr := ed25519.GenerateKey(rand.Reader)
+	if genErr != nil {
+		return nil, nil, fmt.Errorf("generate server ed25519 key: %w", genErr)
+	}
+	rec = ServerKeyModel{
+		ID:         primaryServerKeyID,
+		PublicKey:  base64.StdEncoding.EncodeToString(pub),
+		PrivateKey: base64.StdEncoding.EncodeToString(priv),
+		CreatedAt:  time.Now().UTC(),
+	}
+	if err := db.Save(&rec).Error; err != nil {
+		return nil, nil, fmt.Errorf("persist server ed25519 key: %w", err)
+	}
+	return pub, priv, nil
+}
+
+func ensureDefaultSettings(db *gorm.DB, cfg Config) (*ServerSettingModel, error) {
+	var m ServerSettingModel
+	err := db.First(&m, "id = ?", 1).Error
+	if err == nil {
+		updated := false
+		if cfg.PublicServerURL != "" && m.PublicServerURL == "" {
+			m.PublicServerURL = cfg.PublicServerURL
+			updated = true
+		}
+		if updated {
+			m.UpdatedAt = time.Now().UTC()
+			_ = db.Save(&m).Error
+		}
+		return &m, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("query server settings: %w", err)
+	}
+
+	p1 := cfg.STUNPort1
+	if p1 <= 0 {
+		p1 = 3478
+	}
+	p2 := cfg.STUNPort2
+	if p2 <= 0 {
+		p2 = 3479
+	}
+
+	m = ServerSettingModel{
+		ID:                    1,
+		AllowOpenRegistration: true,
+		DefaultMaxNodes:       20,
+		DefaultRelayKbpsCap:   4096,
+		PublicServerURL:       cfg.PublicServerURL,
+		STUNPort1:             p1,
+		STUNPort2:             p2,
+		UpdatedAt:             time.Now().UTC(),
+	}
+	if err := db.Create(&m).Error; err != nil {
+		return nil, fmt.Errorf("init server settings: %w", err)
+	}
+	return &m, nil
+}
+
+func seedBootstrapAdmin(db *gorm.DB, username, password string, settings *ServerSettingModel) error {
+	username = strings.TrimSpace(username)
+	if username == "" || password == "" {
+		return nil
+	}
+	var existing UserModel
+	err := db.Where("username = ?", username).First(&existing).Error
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	u := UserModel{
+		ID:           uuid.NewString(),
+		Username:     username,
+		PasswordHash: hash,
+		Role:         proto.RoleAdmin,
+		Disabled:     false,
+		MaxNodes:     settings.DefaultMaxNodes,
+		RelayKbpsCap: settings.DefaultRelayKbpsCap,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	return db.Create(&u).Error
+}

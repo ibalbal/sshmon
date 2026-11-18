@@ -19,6 +19,9 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var connectionTimeoutSeconds: Int
     public var jumpChannelID: UUID?
     public var jumpHost: SSHJumpChannel?
+    public var peerNodeID: String?
+    public var meshControlSocket: String?
+    public var netdURL: URL?
     // Runtime-only, constructed from an authenticated, app-owned jump master.
     public var jumpUsesSavedCredentials: Bool?
     public var knownHostsPath: String?
@@ -27,7 +30,8 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public init(identifier: String = UUID().uuidString, host: String, username: String? = nil,
                 port: Int? = nil, authentication: SSHAuthenticationMethod = .automatic,
                 identityFile: String? = nil, usesSSHConfig: Bool = true, useSavedCredentials: Bool = true,
-                allowsAuthenticationInteraction: Bool = true, connectionTimeoutSeconds: Int = 30) {
+                allowsAuthenticationInteraction: Bool = true, connectionTimeoutSeconds: Int = 30,
+                peerNodeID: String? = nil, meshControlSocket: String? = nil, netdURL: URL? = nil) {
         self.identifier = identifier; self.host = host; self.username = username
         self.port = port; self.authentication = authentication; self.identityFile = identityFile
         self.useSavedCredentials = useSavedCredentials
@@ -35,10 +39,11 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.allowsAuthenticationInteraction = allowsAuthenticationInteraction
         self.connectionTimeoutSeconds = connectionTimeoutSeconds
         self.jumpChannelID = nil; self.jumpHost = nil; self.jumpProxyCommand = nil
+        self.peerNodeID = peerNodeID; self.meshControlSocket = meshControlSocket; self.netdURL = netdURL
         self.jumpUsesSavedCredentials = nil; self.knownHostsPath = nil
     }
 
-    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost }
+    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost, peerNodeID }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         identifier = try c.decodeIfPresent(String.self, forKey: .identifier) ?? UUID().uuidString
@@ -54,6 +59,8 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         connectionTimeoutSeconds = (5...300).contains(timeout) ? timeout : 30
         jumpChannelID = try c.decodeIfPresent(UUID.self, forKey: .jumpChannelID)
         jumpHost = try c.decodeIfPresent(SSHJumpChannel.self, forKey: .jumpHost)
+        peerNodeID = try c.decodeIfPresent(String.self, forKey: .peerNodeID)
+        meshControlSocket = nil; netdURL = nil
         jumpProxyCommand = nil; jumpUsesSavedCredentials = nil; knownHostsPath = nil
     }
 }

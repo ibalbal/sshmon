@@ -1,0 +1,1187 @@
+package netd
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/creack/pty"
+	"github.com/gorilla/websocket"
+	"sshmon/mesh/proto"
+)
+
+func shortTempDir(t *testing.T, prefix string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", prefix)
+	if err != nil {
+		t.Fatalf("mkdirtemp: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.RemoveAll(dir)
+	})
+	return dir
+}
+
+func startMockSTUNServer(t *testing.T, responder func(src *net.UDPAddr) netip.AddrPort) string {
+	t.Helper()
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("listen mock stun: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = conn.Close()
+	})
+
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, src, err := conn.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			if n < 20 {
+				continue
+			}
+			var txID [12]byte
+			copy(txID[:], buf[8:20])
+			mapped := responder(src)
+			resp := BuildSTUNBindingResponse(txID, mapped)
+			_, _ = conn.WriteToUDP(resp, src)
+		}
+	}()
+	return conn.LocalAddr().String()
+}
+
+func TestDualPortSTUNClassification(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := NewMagicSock(0, "node-stun-test", pub, priv, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ms.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Easy Cone: same mapped IP:port on both STUN ports
+	stunCone1 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("198.51.100.10:42000")
+	})
+	stunCone2 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("198.51.100.10:42000")
+	})
+	nat, cands, _ := ms.ProbeNAT(ctx, stunCone1, stunCone2)
+	if nat != proto.NATEasyCone {
+		t.Fatalf("expected NATEasyCone, got %s", nat)
+	}
+	foundStun4 := false
+	for _, c := range cands {
+		if c.Kind == "stun4" && c.Addr == "198.51.100.10:42000" && c.Stride == 0 {
+			foundStun4 = true
+		}
+	}
+	if !foundStun4 {
+		t.Fatalf("expected stun4 candidate 198.51.100.10:42000 in %+v", cands)
+	}
+
+	// 2. Sequential Symmetric: small constant port delta 1..8
+	stunSeq1 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("198.51.100.10:42000")
+	})
+	stunSeq2 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("198.51.100.10:42003")
+	})
+	nat, cands, _ = ms.ProbeNAT(ctx, stunSeq1, stunSeq2)
+	if nat != proto.NATSequentialSymmetric {
+		t.Fatalf("expected NATSequentialSymmetric, got %s", nat)
+	}
+	foundStride := false
+	for _, c := range cands {
+		if c.Kind == "stun4" && c.Addr == "198.51.100.10:42003" && c.Stride == 3 {
+			foundStride = true
+		}
+	}
+	if !foundStride {
+		t.Fatalf("expected stun4 candidate with stride=3 in %+v", cands)
+	}
+
+	// 3. Hard Symmetric: large random delta > 8
+	stunHard1 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("198.51.100.10:42000")
+	})
+	stunHard2 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("198.51.100.10:59821")
+	})
+	nat, _, _ = ms.ProbeNAT(ctx, stunHard1, stunHard2)
+	if nat != proto.NATHardSymmetric {
+		t.Fatalf("expected NATHardSymmetric, got %s", nat)
+	}
+
+	// 4. IPv6 fallback check when IPv4 STUN is absent
+	if gotNAT, _ := ClassifyDualSTUN(netip.AddrPort{}, netip.AddrPort{}, true); gotNAT != proto.NATPublicOrIPv6 {
+		t.Fatalf("expected NATPublicOrIPv6 when hasPublicIPv6=true, got %s", gotNAT)
+	}
+}
+
+func newTestPeerPair(t *testing.T, metricsInterval time.Duration) (*Daemon, *Daemon, string, string) {
+	t.Helper()
+	baseDir := shortTempDir(t, "sm-netd-")
+	stateA := filepath.Join(baseDir, "state-a")
+	sockA := filepath.Join(baseDir, "sock-a", "control.sock")
+	stateB := filepath.Join(baseDir, "state-b")
+	sockB := filepath.Join(baseDir, "sock-b", "control.sock")
+
+	peerA, err := NewDaemon(Config{
+		StateDir:        stateA,
+		ControlSocket:   sockA,
+		UDPPort:         0,
+		MetricsInterval: metricsInterval,
+	})
+	if err != nil {
+		t.Fatalf("NewDaemon A: %v", err)
+	}
+	peerB, err := NewDaemon(Config{
+		StateDir:        stateB,
+		ControlSocket:   sockB,
+		UDPPort:         0,
+		MetricsInterval: metricsInterval,
+	})
+	if err != nil {
+		_ = peerA.Close()
+		t.Fatalf("NewDaemon B: %v", err)
+	}
+
+	if err := peerA.Start(); err != nil {
+		_ = peerA.Close()
+		_ = peerB.Close()
+		t.Fatalf("Start A: %v", err)
+	}
+	if err := peerB.Start(); err != nil {
+		_ = peerA.Close()
+		_ = peerB.Close()
+		t.Fatalf("Start B: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = peerA.Close()
+		_ = peerB.Close()
+	})
+
+	return peerA, peerB, sockA, sockB
+}
+
+func unixHTTPClient(sockPath string) *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", sockPath)
+			},
+		},
+	}
+}
+
+func TestDirectHolePunchAndControlPermissions(t *testing.T) {
+	peerA, peerB, sockA, _ := newTestPeerPair(t, 200*time.Millisecond)
+
+	// Verify 0700 on state-dir & socket parent dir, and 0600 on identity.json & control.sock
+	checkPerm := func(path string, want os.FileMode) {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		got := st.Mode().Perm()
+		if got != want {
+			t.Fatalf("%s perm = %04o, want %04o", path, got, want)
+		}
+	}
+	checkPerm(peerA.cfg.StateDir, 0700)
+	checkPerm(filepath.Dir(sockA), 0700)
+	checkPerm(filepath.Join(peerA.cfg.StateDir, identityFile), 0600)
+	checkPerm(sockA, 0600)
+
+	owner := proto.UserInfo{ID: "user-same", Username: "alice", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+
+	nodeA := proto.NodeInfo{
+		ID:          peerA.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "mac-a",
+		PublicKey:   peerA.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints: []proto.CandidateEndpoint{
+			{Addr: fmt.Sprintf("127.0.0.1:%d", peerA.UDPPort()), Kind: "lan"},
+		},
+	}
+	nodeB := proto.NodeInfo{
+		ID:          peerB.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "linux-b",
+		PublicKey:   peerB.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints: []proto.CandidateEndpoint{
+			{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "lan"},
+		},
+	}
+	peerA.UpsertPeer(nodeB)
+	peerB.UpsertPeer(nodeA)
+
+	// Trigger hole punch and verify signed SMDC PONG establishes verified UDP address
+	peerA.MagicSock().StartPunch(context.Background(), proto.NATEasyCone, nodeB)
+	waitCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := peerA.MagicSock().WaitDirectAddr(waitCtx, peerB.SelfNodeID()); err != nil {
+		t.Fatalf("expected direct UDP hole punch PONG: %v", err)
+	}
+
+	// Exercise POST /v1/peers/ping and GET /v1/status over Unix Control Socket
+	clientA := unixHTTPClient(sockA)
+	pingBody, _ := json.Marshal(map[string]string{"nodeId": peerB.SelfNodeID()})
+	resp, err := clientA.Post("http://unix/v1/peers/ping", "application/json", bytes.NewReader(pingBody))
+	if err != nil {
+		t.Fatalf("POST /v1/peers/ping: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unexpected ping status %d", resp.StatusCode)
+	}
+	var pingStatus proto.PeerRuntimeStatus
+	if err := json.NewDecoder(resp.Body).Decode(&pingStatus); err != nil {
+		t.Fatalf("decode ping status: %v", err)
+	}
+	if pingStatus.LinkType != proto.LinkDirect {
+		t.Fatalf("expected LinkDirect, got %s (lastError=%q)", pingStatus.LinkType, pingStatus.LastError)
+	}
+	if pingStatus.RTTMillis <= 0 {
+		t.Fatalf("expected positive RTTMillis, got %d", pingStatus.RTTMillis)
+	}
+
+	stResp, err := clientA.Get("http://unix/v1/status")
+	if err != nil {
+		t.Fatalf("GET /v1/status: %v", err)
+	}
+	defer stResp.Body.Close()
+	var daemonSt proto.DaemonStatus
+	if err := json.NewDecoder(stResp.Body).Decode(&daemonSt); err != nil {
+		t.Fatalf("decode DaemonStatus: %v", err)
+	}
+	if !daemonSt.Running || daemonSt.SelfNodeID != peerA.SelfNodeID() || len(daemonSt.Peers) != 1 {
+		t.Fatalf("unexpected DaemonStatus: %+v", daemonSt)
+	}
+
+	// Verify mTLS Ed25519 pinning strictly rejects a spoofed peer public key
+	wrongPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	spoofPeer := nodeB
+	spoofPeer.ID = "spoof-node-id"
+	spoofPeer.PublicKey = base64Std(wrongPub)
+	peerA.UpsertPeer(spoofPeer)
+	ctxShort, cancelShort := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShort()
+	if _, err := peerA.PingPeer(ctxShort, spoofPeer.ID); err == nil {
+		t.Fatal("expected mTLS public key mismatch failure when dialing spoofed peer")
+	}
+}
+
+func base64Std(b []byte) string {
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+func startMockRelayServer(t *testing.T, relayedCount *atomic.Int64) *httptest.Server {
+	t.Helper()
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var mu sync.RWMutex
+	clients := make(map[string]*websocket.Conn)
+	writeLocks := make(map[string]*sync.Mutex)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/relay" {
+			http.NotFound(w, r)
+			return
+		}
+		nodeID := strings.TrimSpace(r.URL.Query().Get("nodeId"))
+		if nodeID == "" {
+			http.Error(w, "missing nodeId", http.StatusBadRequest)
+			return
+		}
+		c, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		wmu := &sync.Mutex{}
+		mu.Lock()
+		clients[nodeID] = c
+		writeLocks[nodeID] = wmu
+		mu.Unlock()
+
+		defer func() {
+			mu.Lock()
+			if clients[nodeID] == c {
+				delete(clients, nodeID)
+				delete(writeLocks, nodeID)
+			}
+			mu.Unlock()
+			_ = c.Close()
+		}()
+
+		for {
+			mt, data, err := c.ReadMessage()
+			if err != nil {
+				return
+			}
+			if mt != websocket.BinaryMessage || len(data) <= relayHeaderSize {
+				continue
+			}
+			destID := strings.TrimRight(string(data[:relayHeaderSize]), "\x00 ")
+			mu.RLock()
+			dstConn := clients[destID]
+			dstMu := writeLocks[destID]
+			mu.RUnlock()
+			if dstConn == nil || dstMu == nil {
+				continue
+			}
+			out := make([]byte, len(data))
+			copy(out[:relayHeaderSize], nodeID)
+			copy(out[relayHeaderSize:], data[relayHeaderSize:])
+			relayedCount.Add(1)
+
+			dstMu.Lock()
+			_ = dstConn.WriteMessage(websocket.BinaryMessage, out)
+			dstMu.Unlock()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestRelayFallbackAndSeamlessDirectUpgrade(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+
+	owner := proto.UserInfo{ID: "user-relay", Username: "bob", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+
+	var relayedPackets atomic.Int64
+	relaySrv := startMockRelayServer(t, &relayedPackets)
+
+	peerA.MagicSock().ConfigureRelay(relaySrv.URL, "tok-a", peerA.SelfNodeID())
+	peerB.MagicSock().ConfigureRelay(relaySrv.URL, "tok-b", peerB.SelfNodeID())
+
+	// Wait briefly for peerB's relay WebSocket registration so 0ms dial hits live relay peer
+	time.Sleep(80 * time.Millisecond)
+
+	// Initially omit UDP endpoints so direct P2P cannot succeed -> MUST connect via LinkRelay!
+	nodeA := proto.NodeInfo{
+		ID:          peerA.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "relay-peer-a",
+		PublicKey:   peerA.SelfPublicKeyBase64(),
+		NATType:     proto.NATHardSymmetric,
+		Online:      true,
+	}
+	nodeBNoEndpoints := proto.NodeInfo{
+		ID:          peerB.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "relay-peer-b",
+		PublicKey:   peerB.SelfPublicKeyBase64(),
+		NATType:     proto.NATHardSymmetric,
+		Online:      true,
+	}
+	peerA.UpsertPeer(nodeBNoEndpoints)
+	peerB.UpsertPeer(nodeA)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stRelay, err := peerA.PingPeer(ctx, peerB.SelfNodeID())
+	if err != nil {
+		t.Fatalf("PingPeer over relay failed: %v", err)
+	}
+	if stRelay.LinkType != proto.LinkRelay {
+		t.Fatalf("expected initial LinkRelay, got %s", stRelay.LinkType)
+	}
+	if relayedPackets.Load() == 0 {
+		t.Fatal("expected encrypted QUIC packets to traverse mock relay")
+	}
+
+	// Now simulate signaling `punch_start` revealing peerB's direct UDP candidate -> automatic upgrade to LinkDirect!
+	peerA.processSignalEnvelope(proto.SignalEnvelope{
+		Type:       "punch_start",
+		FromNodeID: peerB.SelfNodeID(),
+		NATType:    proto.NATEasyCone,
+		Endpoints: []proto.CandidateEndpoint{
+			{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "lan"},
+		},
+	})
+
+	deadline := time.Now().Add(4 * time.Second)
+	upgraded := false
+	for time.Now().Before(deadline) {
+		lt, _ := peerA.ActivePeerLink(peerB.SelfNodeID())
+		if lt == proto.LinkDirect {
+			upgraded = true
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if !upgraded {
+		lt, ra := peerA.ActivePeerLink(peerB.SelfNodeID())
+		t.Fatalf("expected automatic seamless upgrade from LinkRelay to LinkDirect, still %s (%s)", lt, ra)
+	}
+
+	stDirect, err := peerA.PingPeer(ctx, peerB.SelfNodeID())
+	if err != nil {
+		t.Fatalf("PingPeer after direct upgrade failed: %v", err)
+	}
+	if stDirect.LinkType != proto.LinkDirect {
+		t.Fatalf("expected LinkDirect after upgrade, got %s", stDirect.LinkType)
+	}
+}
+
+func TestBirthdayParadoxAuxHolePunch(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+
+	owner := proto.UserInfo{ID: "user-bday", Username: "carol", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+	peerA.SetSelfNATForTest(proto.NATHardSymmetric, nil, nil)
+	peerB.SetSelfNATForTest(proto.NATEasyCone, nil, nil)
+
+	nodeA := proto.NodeInfo{
+		ID:          peerA.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		PublicKey:   peerA.SelfPublicKeyBase64(),
+		NATType:     proto.NATHardSymmetric,
+	}
+	nodeB := proto.NodeInfo{
+		ID:          peerB.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		PublicKey:   peerB.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Endpoints: []proto.CandidateEndpoint{
+			{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "stun4"},
+		},
+	}
+	peerA.UpsertPeer(nodeB)
+	peerB.UpsertPeer(nodeA)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	peerA.MagicSock().StartPunch(ctx, proto.NATHardSymmetric, nodeB)
+	addr, err := peerA.MagicSock().WaitDirectAddr(ctx, peerB.SelfNodeID())
+	if err != nil || addr == nil {
+		t.Fatalf("Birthday-Paradox punch failed: %v", err)
+	}
+	st, err := peerA.PingPeer(ctx, peerB.SelfNodeID())
+	if err != nil || st.LinkType != proto.LinkDirect {
+		t.Fatalf("expected LinkDirect after Birthday-Paradox punch, got st=%+v err=%v", st, err)
+	}
+}
+
+func connectSameAccountPair(t *testing.T, peerA, peerB *Daemon) {
+	t.Helper()
+	owner := proto.UserInfo{ID: "user-e2e", Username: "dave", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+
+	peerA.UpsertPeer(proto.NodeInfo{
+		ID:          peerB.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "peer-b",
+		PublicKey:   peerB.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints:   []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "lan"}},
+	})
+	peerB.UpsertPeer(proto.NodeInfo{
+		ID:          peerA.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "peer-a",
+		PublicKey:   peerA.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints:   []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerA.UDPPort()), Kind: "lan"}},
+	})
+}
+
+func TestStreamPeerMetricsEndToEnd(t *testing.T) {
+	peerA, peerB, sockA, _ := newTestPeerPair(t, 120*time.Millisecond)
+	connectSameAccountPair(t, peerA, peerB)
+
+	pr, pw := io.Pipe()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- RunStreamMetrics(ctx, sockA, peerB.SelfNodeID(), pw)
+		_ = pw.Close()
+	}()
+
+	scanner := bufio.NewScanner(pr)
+	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
+
+	var gotBasic, gotVolumes bool
+	framesRead := 0
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "SM2\t") {
+			t.Fatalf("expected SM2\\t prefix, got %q", line)
+		}
+		var frame SM2RawFrame
+		if err := json.Unmarshal([]byte(line[4:]), &frame); err != nil {
+			t.Fatalf("unmarshal SM2 JSON frame: %v (line=%s)", err, line)
+		}
+		if frame.BootID == "" || frame.Uptime < 0 || frame.Sequence < 0 {
+			t.Fatalf("invalid frame envelope: %+v", frame)
+		}
+		switch frame.Kind {
+		case "basic":
+			if frame.Hostname == "" || frame.CoreCount < 1 || frame.CPUPercent == nil || len(frame.Memory) == 0 {
+				t.Fatalf("incomplete basic frame: %+v", frame)
+			}
+			hasMemTotal := false
+			for _, ml := range frame.Memory {
+				if strings.HasPrefix(ml, "MemTotal:") {
+					hasMemTotal = true
+				}
+			}
+			if !hasMemTotal {
+				t.Fatalf("missing MemTotal in basic frame memory: %+v", frame.Memory)
+			}
+			if frame.Sequence >= 1 {
+				gotBasic = true
+			}
+		case "volumes":
+			if len(frame.VolumeLines) == 0 {
+				t.Fatalf("expected non-empty volumeLines from df -Pk")
+			}
+			gotVolumes = true
+		}
+		framesRead++
+		if gotBasic && gotVolumes {
+			cancel()
+			break
+		}
+	}
+	_ = pr.Close()
+
+	if !gotBasic || !gotVolumes {
+		t.Fatalf("expected both basic (seq>=1) and volumes frames; gotBasic=%v gotVolumes=%v framesRead=%d", gotBasic, gotVolumes, framesRead)
+	}
+}
+
+func TestStreamPeerPTYEndToEnd(t *testing.T) {
+	peerA, peerB, sockA, sockB := newTestPeerPair(t, time.Second)
+	connectSameAccountPair(t, peerA, peerB)
+
+	// Enable AllowHostPTY on peerB via PUT /v1/self-policy over Unix Control Socket
+	clientB := unixHTTPClient(sockB)
+	polBody, _ := json.Marshal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostPTY:     true,
+		ActAsConnector:   false,
+		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+	})
+	reqPut, _ := http.NewRequest(http.MethodPut, "http://unix/v1/self-policy", bytes.NewReader(polBody))
+	reqPut.Header.Set("Content-Type", "application/json")
+	putResp, err := clientB.Do(reqPut)
+	if err != nil || putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /v1/self-policy failed: err=%v resp=%v", err, putResp)
+	}
+	_ = putResp.Body.Close()
+
+	// 1. Direct QUIC stream test with window resize frame + command execution
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	qstream, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY,
+		Cols: 80,
+		Rows: 24,
+		Term: "xterm-256color",
+	})
+	if err != nil {
+		t.Fatalf("OpenPeerStream PEER_PTY: %v", err)
+	}
+	defer qstream.Close()
+
+	fw := NewPTYFrameWriter(qstream)
+	if err := fw.WriteResize(132, 43); err != nil {
+		t.Fatalf("WriteResize: %v", err)
+	}
+	if err := fw.WriteData([]byte("echo hello-mesh && exit 0\n")); err != nil {
+		t.Fatalf("WriteData: %v", err)
+	}
+
+	var ptyOut bytes.Buffer
+	gotExit := false
+	exitCode := -1
+	for {
+		ft, payload, err := ReadPTYFrame(qstream)
+		if err != nil {
+			t.Fatalf("ReadPTYFrame before exit: %v (output so far: %q)", err, ptyOut.String())
+		}
+		if ft == proto.PTYFrameData {
+			ptyOut.Write(payload)
+		} else if ft == proto.PTYFrameExit {
+			var ep PTYExitPayload
+			if err := json.Unmarshal(payload, &ep); err != nil {
+				t.Fatalf("unmarshal exit payload: %v", err)
+			}
+			gotExit = true
+			exitCode = ep.ExitCode
+			break
+		}
+	}
+	if !gotExit || exitCode != 0 {
+		t.Fatalf("expected clean exitCode=0, got gotExit=%v exitCode=%d", gotExit, exitCode)
+	}
+	if !strings.Contains(ptyOut.String(), "hello-mesh") {
+		t.Fatalf("expected PTY output to contain 'hello-mesh', got %q", ptyOut.String())
+	}
+
+	// 2. CLI RunAttachPTY test over Unix Control Socket using a real local PTY pair
+	ptyMaster, ptySlave, err := pty.Open()
+	if err != nil {
+		t.Fatalf("pty.Open: %v", err)
+	}
+	defer ptyMaster.Close()
+	defer ptySlave.Close()
+	_ = pty.Setsize(ptyMaster, &pty.Winsize{Cols: 100, Rows: 30})
+
+	var cliOut bytes.Buffer
+	cliDone := make(chan struct{})
+	var cliCode int
+	var cliErr error
+	go func() {
+		cliCode, cliErr = RunAttachPTY(ctx, sockA, peerB.SelfNodeID(), ptySlave, &cliOut)
+		close(cliDone)
+	}()
+
+	_, _ = ptyMaster.Write([]byte("echo cli-pty-ok && exit 7\n"))
+
+	select {
+	case <-cliDone:
+	case <-ctx.Done():
+		t.Fatal("RunAttachPTY timed out")
+	}
+	if cliErr != nil {
+		t.Fatalf("RunAttachPTY error: %v", cliErr)
+	}
+	if cliCode != 7 {
+		t.Fatalf("expected RunAttachPTY remote exit code 7, got %d", cliCode)
+	}
+	if !strings.Contains(cliOut.String(), "cli-pty-ok") {
+		t.Fatalf("expected RunAttachPTY stdout to contain 'cli-pty-ok', got %q", cliOut.String())
+	}
+}
+
+func findLocalNonLoopbackIPv4() (string, bool) {
+	cands, _, _ := DiscoverLocalInterfaces(9999)
+	for _, c := range cands {
+		if c.Kind == "lan" {
+			host, _, err := net.SplitHostPort(c.Addr)
+			if err == nil {
+				if ip, err := netip.ParseAddr(host); err == nil && ip.Is4() && !proto.IsForbiddenTarget(ip) {
+					return ip.String(), true
+				}
+			}
+		}
+	}
+	// Fallback scan across all up interfaces including virtual ones if needed
+	ifaces, _ := net.Interfaces()
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP != nil {
+				if ip, ok := netip.AddrFromSlice(ipNet.IP); ok {
+					ip = ip.Unmap()
+					if ip.Is4() && !proto.IsForbiddenTarget(ip) {
+						return ip.String(), true
+					}
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func startEchoTCPServer(t *testing.T, bindIP string) (string, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", net.JoinHostPort(bindIP, "0"))
+	if err != nil {
+		t.Fatalf("listen tcp on %s: %v", bindIP, err)
+	}
+	t.Cleanup(func() {
+		_ = ln.Close()
+	})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}(c)
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	return ln.Addr().String(), port
+}
+
+func TestStreamSubnetTCPAndLoopbackProtection(t *testing.T) {
+	peerA, peerB, sockA, _ := newTestPeerPair(t, time.Second)
+	connectSameAccountPair(t, peerA, peerB)
+
+	loopAddr, loopPort := startEchoTCPServer(t, "127.0.0.1")
+
+	lanIP, hasLAN := findLocalNonLoopbackIPv4()
+	var allowedTarget, blockedPortTarget string
+	var allowedPort int
+	rules := []string{"127.0.0.1", fmt.Sprintf("127.0.0.1:%d", loopPort)}
+
+	if hasLAN {
+		allowedTarget, allowedPort = startEchoTCPServer(t, lanIP)
+		blockedPortTarget, _ = startEchoTCPServer(t, lanIP)
+		rules = append(rules, fmt.Sprintf("%s:%d", lanIP, allowedPort))
+	}
+
+	// Configure peerB as subnet connector with SubnetCustomList (including malicious 127.0.0.1 rule!)
+	if err := peerB.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		ActAsConnector:   true,
+		SubnetPolicy: proto.SubnetPolicy{
+			Mode:         proto.SubnetCustomList,
+			AllowedRules: rules,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// 1. Loopback 127.0.0.1 MUST ALWAYS be strictly rejected even if listed in AllowedRules!
+	var dummyOut bytes.Buffer
+	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), loopAddr, strings.NewReader("nope"), &dummyOut); err == nil {
+		t.Fatal("SECURITY VIOLATION: 127.0.0.1 loopback target was allowed over SUBNET_TCP!")
+	}
+	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), fmt.Sprintf("localhost:%d", loopPort), strings.NewReader("nope"), &dummyOut); err == nil {
+		t.Fatal("SECURITY VIOLATION: localhost target was allowed over SUBNET_TCP!")
+	}
+
+	if !hasLAN {
+		t.Log("No non-loopback IPv4 interface available in test environment; loopback rejection verified")
+		return
+	}
+
+	// 2. Non-whitelisted port on LAN IP MUST be strictly rejected!
+	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), blockedPortTarget, strings.NewReader("nope"), &dummyOut); err == nil {
+		t.Fatalf("expected non-whitelisted target %s to be rejected", blockedPortTarget)
+	}
+
+	// 3. Whitelisted LAN IP:port MUST forward TCP cleanly with half-close!
+	payload := "hello-subnet-connector-over-quic\nsecond-line\n"
+	var echoed bytes.Buffer
+	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), allowedTarget, strings.NewReader(payload), &echoed); err != nil {
+		t.Fatalf("expected whitelisted target %s to succeed: %v", allowedTarget, err)
+	}
+	if echoed.String() != payload {
+		t.Fatalf("echoed TCP data mismatch: got %q, want %q", echoed.String(), payload)
+	}
+}
+
+func TestCrossAccountGrantTicketAndInstantRevocation(t *testing.T) {
+	// Use a 5s metrics interval so an idle active stream proves instant forced termination on grant_revoked!
+	peerA, peerB, _, _ := newTestPeerPair(t, 5*time.Second)
+
+	srvPub, srvPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerB.SetServerPublicKey(srvPub)
+
+	// Configure DIFFERENT accounts on peerA and peerB
+	peerA.SetOwnerUserForTest(proto.UserInfo{ID: "user-grantee-a", Username: "grantee", Role: proto.RoleUser})
+	peerB.SetOwnerUserForTest(proto.UserInfo{ID: "user-owner-b", Username: "owner", Role: proto.RoleUser})
+
+	if err := peerB.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostPTY:     true, // Allowed by SelfPolicy, will be restricted by GrantTicket (Dual-ACL!)
+		ActAsConnector:   false,
+		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sharedNodeB := proto.NodeInfo{
+		ID:             peerB.SelfNodeID(),
+		OwnerUserID:    "user-owner-b",
+		Name:           "shared-node-b",
+		PublicKey:      peerB.SelfPublicKeyBase64(),
+		NATType:        proto.NATEasyCone,
+		Online:         true,
+		IsSharedWithMe: true,
+		Endpoints:      []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "lan"}},
+	}
+	peerA.UpsertPeer(sharedNodeB)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// 1. Cross-account without GrantTicket MUST be rejected
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerMetrics,
+	}); err == nil {
+		t.Fatal("expected cross-account stream without GrantTicket to be rejected")
+	}
+
+	// 2. GrantTicket not authorizing peerA's PublicKey MUST be rejected
+	otherPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	wrongCallerTicket, err := proto.SignGrantTicket(proto.GrantTicketPayload{
+		GrantID:          "grant-wrong-pk",
+		ShareCodeID:      "share-1",
+		TargetNodeID:     peerB.SelfNodeID(),
+		OwnerUserID:      "user-owner-b",
+		GranteeUserID:    "user-grantee-a",
+		AllowedPubKeys:   []string{base64Std(otherPub)},
+		AllowHostMetrics: true,
+		IssuedAt:         time.Now().Unix(),
+		ExpiresAt:        time.Now().Add(time.Hour).Unix(),
+	}, srvPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind:        proto.StreamPeerMetrics,
+		GrantTicket: wrongCallerTicket,
+	}); err == nil {
+		t.Fatal("expected GrantTicket with non-matching caller pubkey to be rejected")
+	}
+
+	// 3. Valid GrantTicket with AllowHostMetrics=true, AllowHostPTY=false
+	validTicket, err := proto.SignGrantTicket(proto.GrantTicketPayload{
+		GrantID:          "grant-live-revoke-1",
+		ShareCodeID:      "share-live-1",
+		TargetNodeID:     peerB.SelfNodeID(),
+		OwnerUserID:      "user-owner-b",
+		GranteeUserID:    "user-grantee-a",
+		AllowedPubKeys:   []string{peerA.SelfPublicKeyBase64()},
+		AllowHostMetrics: true,
+		AllowHostPTY:     false,
+		IssuedAt:         time.Now().Unix(),
+		ExpiresAt:        time.Now().Add(time.Hour).Unix(),
+	}, srvPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sharedNodeB.GrantID = "grant-live-revoke-1"
+	sharedNodeB.GrantTicket = validTicket
+	peerA.UpsertPeer(sharedNodeB)
+
+	// Dual-ACL check: PEER_PTY must be rejected because ticket.AllowHostPTY == false even though SelfPolicy allows it!
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY,
+	}); err == nil {
+		t.Fatal("expected Dual-ACL to reject PEER_PTY when GrantTicket has AllowHostPTY=false")
+	}
+
+	// Open active PEER_METRICS stream using valid GrantTicket
+	mStream, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerMetrics,
+	})
+	if err != nil {
+		t.Fatalf("expected valid GrantTicket PEER_METRICS stream to open: %v", err)
+	}
+	defer mStream.Close()
+
+	// Read first SM2 line to confirm stream is live
+	line, err := mStream.br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "SM2\t") {
+		t.Fatalf("expected initial SM2 frame on cross-account stream, got line=%q err=%v", line, err)
+	}
+	// Drain remaining seq=0 frames (volumes / darwin unavailable modules) so stream sits idle waiting for 5s tick
+	_ = mStream.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	for {
+		if _, rerr := mStream.br.ReadString('\n'); rerr != nil {
+			break
+		}
+	}
+	_ = mStream.SetReadDeadline(time.Time{})
+
+	// 4. Deliver live `grant_revoked` signal to peerB and verify INSTANT active stream termination (<500ms, NOT 5s!)
+	revokeStart := time.Now()
+	peerB.processSignalEnvelope(proto.SignalEnvelope{
+		Type:    "grant_revoked",
+		GrantID: "grant-live-revoke-1",
+	})
+
+	streamClosed := make(chan error, 1)
+	go func() {
+		var buf [256]byte
+		for {
+			_, rerr := mStream.Read(buf[:])
+			if rerr != nil {
+				streamClosed <- rerr
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-streamClosed:
+		elapsed := time.Since(revokeStart)
+		if elapsed > time.Second {
+			t.Fatalf("stream took too long to terminate after grant_revoked: %v", elapsed)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("active cross-account stream was NOT terminated within 1s upon grant_revoked!")
+	}
+
+	// 5. Subsequent stream attempt with the revoked GrantTicket MUST be immediately rejected
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind:        proto.StreamPeerMetrics,
+		GrantTicket: validTicket,
+	}); err == nil {
+		t.Fatal("expected revoked GrantTicket to be rejected on new stream open")
+	}
+}
+
+func TestControlAPIAndSignalingWithMockServer(t *testing.T) {
+	srvPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvPubB64 := base64Std(srvPub)
+
+	stun1 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("203.0.113.55:49000")
+	})
+	stun2 := startMockSTUNServer(t, func(_ *net.UDPAddr) netip.AddrPort {
+		return netip.MustParseAddrPort("203.0.113.55:49000")
+	})
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	helloReceived := make(chan proto.SignalEnvelope, 2)
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/auth/register"):
+			var req proto.AuthRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(proto.AuthResponse{
+				AccessToken:     "access-token-123",
+				RefreshToken:    "refresh-token-123",
+				ExpiresAt:       time.Now().Add(time.Hour).Unix(),
+				ServerPublicKey: srvPubB64,
+				User: proto.UserInfo{
+					ID:       "user-1",
+					Username: req.Username,
+					Role:     proto.RoleAdmin,
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/nodes/register":
+			var reg proto.RegisterNodeRequest
+			_ = json.NewDecoder(r.Body).Decode(&reg)
+			_ = json.NewEncoder(w).Encode(proto.NodeInfo{
+				ID:          reg.NodeID,
+				OwnerUserID: "user-1",
+				Name:        reg.Name,
+				PublicKey:   reg.PublicKey,
+				NATType:     reg.NATType,
+				Online:      true,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nodes": []proto.NodeInfo{
+					{
+						ID:          "remote-peer-node-99",
+						OwnerUserID: "user-1",
+						Name:        "office-linux",
+						PublicKey:   srvPubB64,
+						NATType:     proto.NATEasyCone,
+						Online:      true,
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/shares":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"created":        []proto.ShareCodeInfo{},
+				"grantsGiven":    []proto.ShareGrantInfo{},
+				"grantsReceived": []proto.ShareGrantInfo{},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/shares":
+			var cs proto.CreateShareRequest
+			_ = json.NewDecoder(r.Body).Decode(&cs)
+			_ = json.NewEncoder(w).Encode(proto.ShareCodeInfo{
+				ID:       "share-abc",
+				Code:     "SM-TEST-CODE",
+				ShareURL: "sshmon://share/SM-TEST-CODE",
+				NodeID:   cs.NodeID,
+			})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke"):
+			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/shares/redeem":
+			_ = json.NewEncoder(w).Encode(proto.ShareGrantInfo{
+				ID:          "grant-abc",
+				ShareCodeID: "share-abc",
+				Code:        "SM-TEST-CODE",
+				NodeID:      "remote-peer-node-99",
+			})
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/policy"):
+			_ = json.NewEncoder(w).Encode(proto.NodeInfo{ID: "self"})
+		case r.URL.Path == "/ws/signal":
+			c, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			for {
+				var env proto.SignalEnvelope
+				if err := c.ReadJSON(&env); err != nil {
+					return
+				}
+				if env.Type == "hello" {
+					select {
+					case helloReceived <- env:
+					default:
+					}
+				}
+			}
+		case r.URL.Path == "/relay":
+			c, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			for {
+				if _, _, err := c.ReadMessage(); err != nil {
+					return
+				}
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockServer.Close()
+
+	baseDir := shortTempDir(t, "sm-ctrl-")
+	sock := filepath.Join(baseDir, "sock", "control.sock")
+	d, err := NewDaemon(Config{
+		StateDir:      filepath.Join(baseDir, "state"),
+		ControlSocket: sock,
+		UDPPort:       0,
+		STUNAddr1:     stun1,
+		STUNAddr2:     stun2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(); err != nil {
+		_ = d.Close()
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	client := unixHTTPClient(sock)
+
+	// 1. POST /v1/auth/login
+	loginBody, _ := json.Marshal(map[string]string{
+		"serverUrl":  mockServer.URL,
+		"username":   "admin",
+		"password":   "secret",
+		"deviceName": "My MacBook",
+	})
+	resp, err := client.Post("http://unix/v1/auth/login", "application/json", bytes.NewReader(loginBody))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/auth/login failed: err=%v resp=%v", err, resp)
+	}
+	var st proto.DaemonStatus
+	_ = json.NewDecoder(resp.Body).Decode(&st)
+	_ = resp.Body.Close()
+	if !st.LoggedIn || st.SelfNATType != proto.NATEasyCone || len(st.Peers) != 1 {
+		t.Fatalf("unexpected login status: %+v", st)
+	}
+
+	// Verify WSS /ws/signal connected and sent hello
+	select {
+	case h := <-helloReceived:
+		if h.NATType != proto.NATEasyCone {
+			t.Fatalf("expected hello NATType easy_cone, got %s", h.NATType)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for WSS /ws/signal hello")
+	}
+
+	// 2. POST /v1/shares, /v1/shares/redeem, /v1/shares/revoke, /v1/grants/revoke, /v1/peers/refresh
+	shResp, err := client.Post("http://unix/v1/shares", "application/json", strings.NewReader(`{"allowHostMetrics":true}`))
+	if err != nil || shResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/shares failed: %v", err)
+	}
+	_ = shResp.Body.Close()
+
+	rdResp, err := client.Post("http://unix/v1/shares/redeem", "application/json", strings.NewReader(`{"code":"SM-TEST-CODE"}`))
+	if err != nil || rdResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/shares/redeem failed: %v", err)
+	}
+	_ = rdResp.Body.Close()
+
+	rvResp, err := client.Post("http://unix/v1/shares/revoke", "application/json", strings.NewReader(`{"shareId":"share-abc"}`))
+	if err != nil || rvResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/shares/revoke failed: %v", err)
+	}
+	_ = rvResp.Body.Close()
+
+	grResp, err := client.Post("http://unix/v1/grants/revoke", "application/json", strings.NewReader(`{"grantId":"grant-abc"}`))
+	if err != nil || grResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/grants/revoke failed: %v", err)
+	}
+	_ = grResp.Body.Close()
+
+	rfResp, err := client.Post("http://unix/v1/peers/refresh", "application/json", strings.NewReader(`{}`))
+	if err != nil || rfResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/peers/refresh failed: %v", err)
+	}
+	_ = rfResp.Body.Close()
+
+	// 3. POST /v1/auth/logout
+	loResp, err := client.Post("http://unix/v1/auth/logout", "application/json", strings.NewReader(`{}`))
+	if err != nil || loResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/auth/logout failed: %v", err)
+	}
+	_ = json.NewDecoder(loResp.Body).Decode(&st)
+	_ = loResp.Body.Close()
+	if st.LoggedIn || len(st.Peers) != 0 {
+		t.Fatalf("expected LoggedIn=false after logout, got %+v", st)
+	}
+}

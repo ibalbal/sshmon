@@ -4,7 +4,7 @@ import Foundation
 import SSHMonCore
 import SSHMonShared
 
-enum SettingsRoute: Hashable { case connection, hostPanel, global, channels }
+enum SettingsRoute: Hashable { case connection, hostPanel, global, channels, mesh }
 
 /// App-owned registry. Selecting a settings row never tears down another host.
 @MainActor
@@ -29,8 +29,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var dockPreferences = MonitorDockPreferences()
     @Published private(set) var detachedHostIDs: Set<UUID> = []
     @Published private(set) var demoMaximum = false
+    @Published var pendingPeerNodeIDForNewServer: String?
     let isDemo: Bool
     let services: MonitoringServices
+    let meshController: MeshDaemonController
     let watchBridge = WatchBridgeServer()
     let presenter = AuthenticationPresenter()
     private(set) var states: [UUID: HostState] = [:]
@@ -38,16 +40,18 @@ final class AppModel: ObservableObject {
     private var panels: [UUID: FloatingPanelController] = [:]
     private var terminals: [UUID: SSHTerminalSession] = [:]
     private var observations: [UUID: AnyCancellable] = [:]
+    private var meshObservation: AnyCancellable?
     private var strip: MultiHostStripController?
     private let defaults = UserDefaults.standard
     var openSettings: (() -> Void)?
     var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
 
-    init(isDemo: Bool, sharedDirectory: URL? = nil) {
+    init(isDemo: Bool, sharedDirectory: URL? = nil, autoLaunchMeshDaemon: Bool = true) {
         self.isDemo = isDemo
         panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : .standard)
         defaultPanelPreferences = panelPreferences.defaultPreferences
         services = MonitoringServices(isDemo: isDemo, sharedDirectory: sharedDirectory)
+        meshController = MeshDaemonController(isDemo: isDemo, autoLaunchDaemon: autoLaunchMeshDaemon)
         if isDemo {
             servers = ["production-01", "production-02", "mysql-01", "cache-01", "worker-01", "staging"].enumerated().map {
                 ServerDefinition(id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", $0.offset + 1))!, name: $0.element, host: "demo.invalid")
@@ -85,6 +89,13 @@ final class AppModel: ObservableObject {
                     name: server.name, status: .disconnected, sampledAt: nil)
             })
         }
+        meshObservation = meshController.$status
+            .map { "\($0.loggedIn):\($0.peers.filter { $0.node.online }.count):\($0.peers.count)" }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.objectWillChange.send() }
+            }
     }
 
     func setDemoMaximum(_ value: Bool) {
@@ -139,6 +150,11 @@ final class AppModel: ObservableObject {
             guard let state else { return nil }
             return self?.jumpChannel(for: state.server)
         }
+        state.netdURLProvider = { SSHAppSupport.netdURL() }
+        state.meshControlSocketProvider = { [weak self] in self?.meshController.controlSocketPath }
+        state.ensureMeshDaemonReady = { [weak self] in
+            await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
+        }
         state.showHost = { [weak self] in self?.showPanel(for: $0) }
         state.showSettings = { [weak self] in self?.showPanelSettings(for: server.id); self?.openSettings?() }
         state.openTerminal = { [weak self] in self?.openTerminal(for: server.id) }
@@ -192,6 +208,7 @@ final class AppModel: ObservableObject {
         if !isDemo {
             GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
             GlobalHotKeyCenter.shared.setEnabled(globalHotKeyEnabled)
+            meshController.bootstrapIfAvailable()
             for id in restoreHostIDs { start(id, automatic: true) }
         }
     }
@@ -225,7 +242,44 @@ final class AppModel: ObservableObject {
             refreshDetailVisibility()
         }
     }
-    func selectServer(_ id: UUID?) { selectedID = id; settingsRoute = .connection }
+    func selectServer(_ id: UUID?) {
+        pendingPeerNodeIDForNewServer = nil
+        selectedID = id
+        settingsRoute = .connection
+    }
+
+    func addOrSelectPeerSelfServer(_ node: MeshNodeInfo) {
+        if let existing = servers.first(where: { $0.peerNodeID == node.id && $0.isPeerSelfHost }) {
+            selectedID = existing.id
+            showDock(focus: existing.id)
+            if states[existing.id]?.isMonitoring != true && states[existing.id]?.connecting != true {
+                start(existing.id)
+            }
+            return
+        }
+        let server = ServerDefinition(
+            name: node.displayName,
+            host: "peer.local",
+            port: 22,
+            username: "",
+            authentication: .agent,
+            usesSSHConfig: false,
+            peerNodeID: node.id,
+            isPeerSelfHost: true
+        )
+        save(server: server, connect: true)
+    }
+
+    func beginAddingServerViaPeer(_ peerNodeID: String) {
+        pendingPeerNodeIDForNewServer = peerNodeID
+        selectedID = nil
+        settingsRoute = .connection
+    }
+
+    func handleMeshShareLink(_ share: MeshParsedShareLink) {
+        settingsRoute = .mesh
+        meshController.receiveShareLink(share)
+    }
     func showGlobalSettings(page: GlobalSettingsPage? = nil) {
         if let page { globalSettingsPage = page }
         settingsRoute = .global
@@ -265,7 +319,18 @@ final class AppModel: ObservableObject {
     func terminalSession(for id: UUID) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[id] else { return nil }
         if let session = terminals[id] { return session }
-        let session = SSHTerminalSession(server: state.server, isDemo: isDemo, presenter: presenter, jumpHost: jumpChannel(for: state.server), useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true })
+        let session = SSHTerminalSession(
+            server: state.server,
+            isDemo: isDemo,
+            presenter: presenter,
+            jumpHost: jumpChannel(for: state.server),
+            useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
+            netdURLProvider: { SSHAppSupport.netdURL() },
+            meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
+            ensureMeshDaemonReady: { [weak self] in
+                await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
+            }
+        )
         session.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
         terminals[id] = session
         return session
@@ -378,6 +443,7 @@ final class AppModel: ObservableObject {
 
     func save(server: ServerDefinition, connect: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
         guard !isUpdatingServers, !isShuttingDown else { return }
+        pendingPeerNodeIDForNewServer = nil
         isUpdatingServers = true
         Task {
             discardTerminal(for: server.id)
@@ -490,6 +556,7 @@ final class AppModel: ObservableObject {
         presenter.cancelAll()
         for connection in connections.values { await connection.shutdown() }
         presenter.cancelAll()
+        meshController.shutdown()
         await services.shutdown()
     }
     private func persist() { if !isDemo, let data = try? JSONEncoder().encode(servers) { defaults.set(data, forKey: "servers.v1") } }
@@ -595,7 +662,7 @@ final class AppModel: ObservableObject {
                 incoming.jumpChannelID = channelIDMap[oldJump] ?? oldJump
             }
             let duplicate = servers.contains {
-                $0.id == incoming.id || ($0.host == incoming.host && $0.port == incoming.port && $0.username == incoming.username && $0.jumpChannelID == incoming.jumpChannelID)
+                $0.id == incoming.id || ($0.host == incoming.host && $0.port == incoming.port && $0.username == incoming.username && $0.jumpChannelID == incoming.jumpChannelID && $0.peerNodeID == incoming.peerNodeID && $0.isPeerSelfHost == incoming.isPeerSelfHost)
             }
             guard !duplicate else { continue }
             createSession(incoming)

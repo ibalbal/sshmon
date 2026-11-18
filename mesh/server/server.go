@@ -1,0 +1,712 @@
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"gorm.io/gorm"
+
+	"sshmon/mesh/proto"
+)
+
+// Server encapsulates the SSH Mon Mesh Control Plane, Signaling Hub, Dual-Port STUN, and Relay.
+type Server struct {
+	cfg           Config
+	db            *gorm.DB
+	serverPubKey  ed25519.PublicKey
+	serverPrivKey ed25519.PrivateKey
+	serverPubB64  string
+
+	signal *SignalHub
+	relay  *RelayHub
+	stun   *STUNServer
+
+	httpHandler http.Handler
+	httpServer  *http.Server
+	httpLn      net.Listener
+
+	redeemMu sync.Mutex
+}
+
+// New initializes the database, persistent Ed25519 signing key, Dual-Port STUN listeners,
+// Signaling Hub, Relay Hub, and HTTP router.
+func New(cfg Config) (*Server, error) {
+	db, err := OpenDB(cfg.DBDriver, cfg.DBDSN)
+	if err != nil {
+		return nil, err
+	}
+
+	pub, priv, err := loadOrCreateServerKey(db)
+	if err != nil {
+		return nil, err
+	}
+
+	settings, err := ensureDefaultSettings(db, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := seedBootstrapAdmin(db, cfg.AdminUser, cfg.AdminPass, settings); err != nil {
+		return nil, fmt.Errorf("seed bootstrap admin: %w", err)
+	}
+
+	stunSrv, err := StartDualSTUN("", cfg.STUNPort1, cfg.STUNPort2)
+	if err != nil {
+		return nil, err
+	}
+
+	// Update settings with actual bound STUN ports when configured explicitly or ephemeral.
+	if stunSrv.Port1() > 0 && cfg.STUNPort1 > 0 && settings.STUNPort1 != stunSrv.Port1() {
+		settings.STUNPort1 = stunSrv.Port1()
+		_ = db.Save(settings).Error
+	}
+	if stunSrv.Port2() > 0 && cfg.STUNPort2 > 0 && settings.STUNPort2 != stunSrv.Port2() {
+		settings.STUNPort2 = stunSrv.Port2()
+		_ = db.Save(settings).Error
+	}
+
+	s := &Server{
+		cfg:           cfg,
+		db:            db,
+		serverPubKey:  pub,
+		serverPrivKey: priv,
+		serverPubB64:  base64.StdEncoding.EncodeToString(pub),
+		stun:          stunSrv,
+	}
+	s.signal = newSignalHub(s)
+	s.relay = newRelayHub(s)
+	s.httpHandler = s.buildHandler()
+	return s, nil
+}
+
+// Handler returns the root http.Handler (useful for httptest.Server or custom listeners).
+func (s *Server) Handler() http.Handler {
+	return s.httpHandler
+}
+
+// ServerPublicKey returns the server's persistent Ed25519 public key used to verify GrantTickets.
+func (s *Server) ServerPublicKey() ed25519.PublicKey {
+	return s.serverPubKey
+}
+
+// STUNPort1 returns the first active UDP STUN port.
+func (s *Server) STUNPort1() int {
+	if s.stun == nil {
+		return 0
+	}
+	return s.stun.Port1()
+}
+
+// STUNPort2 returns the second active UDP STUN port.
+func (s *Server) STUNPort2() int {
+	if s.stun == nil {
+		return 0
+	}
+	return s.stun.Port2()
+}
+
+// ListenAndServe starts the HTTP (or HTTPS if TLS cert/key configured) listener and blocks until closed.
+func (s *Server) ListenAndServe() error {
+	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", s.cfg.ListenAddr, err)
+	}
+	s.httpLn = ln
+	s.httpServer = &http.Server{
+		Handler:           s.httpHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" {
+		err = s.httpServer.ServeTLS(ln, s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
+	} else {
+		err = s.httpServer.Serve(ln)
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Addr returns the bound TCP listener address if ListenAndServe was started.
+func (s *Server) Addr() string {
+	if s.httpLn != nil {
+		return s.httpLn.Addr().String()
+	}
+	return s.cfg.ListenAddr
+}
+
+// Shutdown gracefully closes HTTP, WebSocket hubs, STUN sockets, and database connections.
+func (s *Server) Shutdown(ctx context.Context) error {
+	if s.signal != nil {
+		s.signal.CloseAll()
+	}
+	if s.relay != nil {
+		s.relay.CloseAll()
+	}
+	if s.stun != nil {
+		_ = s.stun.Close()
+	}
+	if s.httpServer != nil {
+		_ = s.httpServer.Shutdown(ctx)
+	}
+	if s.db != nil {
+		if sqlDB, err := s.db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}
+	return nil
+}
+
+// Close immediately shuts down all background resources.
+func (s *Server) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return s.Shutdown(ctx)
+}
+
+func (s *Server) buildHandler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Health probe
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	// 2.2 Public & Account Auth Endpoints
+	mux.HandleFunc("POST /api/v1/auth/register", s.handleAuthRegister)
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("POST /api/v1/auth/refresh", s.handleAuthRefresh)
+	mux.HandleFunc("GET /api/v1/auth/me", s.withAuth(s.handleAuthMe))
+	mux.HandleFunc("POST /api/v1/auth/password", s.withAuth(s.handleAuthPassword))
+
+	// 2.3 User & Node Endpoints
+	mux.HandleFunc("GET /api/v1/nodes", s.withAuth(s.handleListNodes))
+	mux.HandleFunc("POST /api/v1/nodes/register", s.withAuth(s.handleRegisterNode))
+	mux.HandleFunc("PUT /api/v1/nodes/{id}/policy", s.withAuth(s.handleUpdateNodePolicy))
+	mux.HandleFunc("PUT /api/v1/nodes/{id}", s.withAuth(s.handleUpdateNode))
+	mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.withAuth(s.handleDeleteNode))
+
+	// 2.4 Share Codes & Grants Endpoints
+	mux.HandleFunc("GET /api/v1/shares", s.withAuth(s.handleListShares))
+	mux.HandleFunc("POST /api/v1/shares", s.withAuth(s.handleCreateShare))
+	mux.HandleFunc("POST /api/v1/shares/redeem", s.withAuth(s.handleRedeemShare))
+	mux.HandleFunc("POST /api/v1/shares/{id}/revoke", s.withAuth(s.handleRevokeShare))
+	mux.HandleFunc("POST /api/v1/grants/{id}/revoke", s.withAuth(s.handleRevokeGrant))
+
+	// 2.5 Admin-Only Endpoints
+	mux.HandleFunc("GET /api/v1/admin/stats", s.withAdmin(s.handleAdminStats))
+	mux.HandleFunc("GET /api/v1/admin/users", s.withAdmin(s.handleAdminListUsers))
+	mux.HandleFunc("POST /api/v1/admin/users", s.withAdmin(s.handleAdminCreateUser))
+	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", s.withAdmin(s.handleAdminPatchUser))
+	mux.HandleFunc("DELETE /api/v1/admin/users/{id}", s.withAdmin(s.handleAdminDeleteUser))
+	mux.HandleFunc("GET /api/v1/admin/nodes", s.withAdmin(s.handleAdminListNodes))
+	mux.HandleFunc("DELETE /api/v1/admin/nodes/{id}", s.withAdmin(s.handleAdminDeleteNode))
+	mux.HandleFunc("GET /api/v1/admin/shares", s.withAdmin(s.handleAdminListShares))
+	mux.HandleFunc("POST /api/v1/admin/shares/{id}/revoke", s.withAdmin(s.handleAdminRevokeShare))
+	mux.HandleFunc("GET /api/v1/admin/settings", s.withAdmin(s.handleAdminGetSettings))
+	mux.HandleFunc("PUT /api/v1/admin/settings", s.withAdmin(s.handleAdminPutSettings))
+
+	// JSON 404 fallback for any unknown /api/ route
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "api endpoint not found")
+	})
+
+	// 2.6 Signaling WebSocket & 2.8 Zero-Knowledge Encrypted Relay
+	mux.HandleFunc("GET /ws/signal", s.signal.ServeWS)
+	mux.HandleFunc("GET /relay", s.relay.ServeWS)
+
+	// Optional SPA static file server
+	if strings.TrimSpace(s.cfg.StaticDir) != "" {
+		staticRoot := filepath.Clean(s.cfg.StaticDir)
+		fileServer := http.FileServer(http.Dir(staticRoot))
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			rel := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
+			if rel != "." && !strings.HasPrefix(rel, "..") {
+				full := filepath.Join(staticRoot, rel)
+				if info, err := os.Stat(full); err == nil && !info.IsDir() {
+					fileServer.ServeHTTP(w, r)
+					return
+				}
+			}
+			indexFile := filepath.Join(staticRoot, "index.html")
+			if _, err := os.Stat(indexFile); err == nil {
+				http.ServeFile(w, r, indexFile)
+				return
+			}
+			http.NotFound(w, r)
+		})
+	}
+
+	return corsMiddleware(mux)
+}
+
+func corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type authedHandler func(w http.ResponseWriter, r *http.Request, user *UserModel)
+
+func (s *Server) authenticateRequest(r *http.Request) (*UserModel, error) {
+	tokenStr := ""
+	authHdr := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(authHdr) > 7 && strings.EqualFold(authHdr[:7], "Bearer ") {
+		tokenStr = strings.TrimSpace(authHdr[7:])
+	}
+	if tokenStr == "" {
+		tokenStr = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	if tokenStr == "" {
+		return nil, errors.New("missing authorization token")
+	}
+
+	claims, err := verifyAccessToken(tokenStr, s.serverPubKey)
+	if err != nil {
+		return nil, errors.New("invalid or expired access token")
+	}
+
+	var user UserModel
+	if err := s.db.First(&user, "id = ?", claims.Subject).Error; err != nil {
+		return nil, errors.New("account no longer exists")
+	}
+	if user.Disabled {
+		return nil, errors.New("account is disabled")
+	}
+	return &user, nil
+}
+
+func (s *Server) withAuth(fn authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, err := s.authenticateRequest(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		fn(w, r, user)
+	}
+}
+
+func (s *Server) withAdmin(fn authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, err := s.authenticateRequest(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		if user.Role != proto.RoleAdmin {
+			writeError(w, http.StatusForbidden, "admin role required")
+			return
+		}
+		fn(w, r, user)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decodeJSONBody(r *http.Request, dst any) error {
+	defer r.Body.Close()
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("invalid json request body: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) getSettings() ServerSettingModel {
+	var m ServerSettingModel
+	if err := s.db.First(&m, "id = ?", 1).Error; err != nil {
+		return ServerSettingModel{
+			ID:                    1,
+			AllowOpenRegistration: true,
+			DefaultMaxNodes:       20,
+			DefaultRelayKbpsCap:   4096,
+			PublicServerURL:       s.cfg.PublicServerURL,
+			STUNPort1:             s.STUNPort1(),
+			STUNPort2:             s.STUNPort2(),
+		}
+	}
+	if s.STUNPort1() > 0 && s.cfg.STUNPort1 == 0 {
+		m.STUNPort1 = s.STUNPort1()
+	}
+	if s.STUNPort2() > 0 && s.cfg.STUNPort2 == 0 {
+		m.STUNPort2 = s.STUNPort2()
+	}
+	return m
+}
+
+func (s *Server) resolvePublicServerURL(r *http.Request) string {
+	st := s.getSettings()
+	if strings.TrimSpace(st.PublicServerURL) != "" {
+		return strings.TrimRight(strings.TrimSpace(st.PublicServerURL), "/")
+	}
+	if strings.TrimSpace(s.cfg.PublicServerURL) != "" {
+		return strings.TrimRight(strings.TrimSpace(s.cfg.PublicServerURL), "/")
+	}
+	if r != nil && r.Host != "" {
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		return scheme + "://" + r.Host
+	}
+	return "http://localhost:8090"
+}
+
+func (s *Server) buildShareURL(code, publicURL string) string {
+	return "sshmon://share/" + code + "?server=" + url.QueryEscape(publicURL)
+}
+
+func (s *Server) getUserNodePubKeys(userID string) []string {
+	var nodes []NodeModel
+	_ = s.db.Where("owner_user_id = ?", userID).Order("created_at ASC").Find(&nodes).Error
+	pks := make([]string, 0, len(nodes))
+	seen := make(map[string]struct{}, len(nodes))
+	for _, n := range nodes {
+		pk := strings.TrimSpace(n.PublicKey)
+		if pk == "" {
+			continue
+		}
+		if _, exists := seen[pk]; !exists {
+			seen[pk] = struct{}{}
+			pks = append(pks, pk)
+		}
+	}
+	return pks
+}
+
+func (s *Server) signGrantTicketForGrant(grant *ShareGrantModel, pubKeys []string, now time.Time) (string, error) {
+	if pubKeys == nil {
+		pubKeys = []string{}
+	}
+	var expUnix int64
+	if grant.ExpiresAt != nil {
+		expUnix = grant.ExpiresAt.Unix()
+	}
+	payload := proto.GrantTicketPayload{
+		GrantID:          grant.ID,
+		ShareCodeID:      grant.ShareCodeID,
+		TargetNodeID:     grant.NodeID,
+		OwnerUserID:      grant.OwnerUserID,
+		GranteeUserID:    grant.GranteeUserID,
+		AllowedPubKeys:   pubKeys,
+		AllowHostMetrics: grant.AllowHostMetrics,
+		AllowHostPTY:     grant.AllowHostPTY,
+		SubnetPolicy:     grant.SubnetPolicy(),
+		MaxSessions:      grant.MaxSessions,
+		IssuedAt:         now.Unix(),
+		ExpiresAt:        expUnix,
+	}
+	return proto.SignGrantTicket(payload, s.serverPrivKey)
+}
+
+// checkNodePairAuth checks whether two nodes may exchange punch signaling and relay datagrams.
+func (s *Server) checkNodePairAuth(nodeAID, nodeBID string, now time.Time) (bool, time.Time) {
+	if nodeAID == "" || nodeBID == "" || nodeAID == nodeBID {
+		return false, time.Time{}
+	}
+	var nodeA, nodeB NodeModel
+	if err := s.db.First(&nodeA, "id = ?", nodeAID).Error; err != nil {
+		return false, time.Time{}
+	}
+	if err := s.db.First(&nodeB, "id = ?", nodeBID).Error; err != nil {
+		return false, time.Time{}
+	}
+
+	var ownerA UserModel
+	if err := s.db.First(&ownerA, "id = ?", nodeA.OwnerUserID).Error; err != nil || ownerA.Disabled {
+		return false, time.Time{}
+	}
+	if nodeA.OwnerUserID == nodeB.OwnerUserID {
+		return true, now.Add(30 * time.Second)
+	}
+
+	var ownerB UserModel
+	if err := s.db.First(&ownerB, "id = ?", nodeB.OwnerUserID).Error; err != nil || ownerB.Disabled {
+		return false, time.Time{}
+	}
+
+	var grants []ShareGrantModel
+	err := s.db.Where(
+		"revoked_at IS NULL AND ((node_id = ? AND grantee_user_id = ?) OR (node_id = ? AND grantee_user_id = ?))",
+		nodeA.ID, nodeB.OwnerUserID,
+		nodeB.ID, nodeA.OwnerUserID,
+	).Find(&grants).Error
+	if err != nil || len(grants) == 0 {
+		return false, time.Time{}
+	}
+
+	for _, g := range grants {
+		if !g.IsActive(now) {
+			continue
+		}
+		var sc ShareCodeModel
+		if err := s.db.First(&sc, "id = ?", g.ShareCodeID).Error; err == nil {
+			if sc.RevokedAt != nil {
+				continue
+			}
+			if sc.ExpiresAt != nil && !now.Before(*sc.ExpiresAt) {
+				continue
+			}
+		}
+		until := now.Add(30 * time.Second)
+		if g.ExpiresAt != nil && g.ExpiresAt.Before(until) {
+			until = *g.ExpiresAt
+		}
+		return true, until
+	}
+	return false, time.Time{}
+}
+
+func (s *Server) buildPeerNodeInfoForViewer(target *NodeModel, ownerUsername, viewerUserID string, now time.Time) proto.NodeInfo {
+	info := target.ToProto(ownerUsername, s.signal.IsOnline(target.ID))
+	if target.OwnerUserID == viewerUserID {
+		return info
+	}
+	var grants []ShareGrantModel
+	_ = s.db.Where("node_id = ? AND grantee_user_id = ? AND revoked_at IS NULL", target.ID, viewerUserID).
+		Order("created_at DESC").Find(&grants).Error
+	for i := range grants {
+		g := &grants[i]
+		if !g.IsActive(now) {
+			continue
+		}
+		var sc ShareCodeModel
+		if err := s.db.First(&sc, "id = ?", g.ShareCodeID).Error; err == nil {
+			if sc.RevokedAt != nil || (sc.ExpiresAt != nil && !now.Before(*sc.ExpiresAt)) {
+				continue
+			}
+		}
+		pks := s.getUserNodePubKeys(viewerUserID)
+		ticket, _ := s.signGrantTicketForGrant(g, pks, now)
+		sp := g.SubnetPolicy()
+		info.IsSharedWithMe = true
+		info.GrantID = g.ID
+		info.GrantTicket = ticket
+		info.AllowHostMetrics = g.AllowHostMetrics
+		info.AllowHostPTY = g.AllowHostPTY
+		info.SubnetPolicy = sp
+		info.ActAsConnector = sp.Mode != "" && sp.Mode != proto.SubnetNone
+		return info
+	}
+	return info
+}
+
+func (s *Server) buildAuthorizedNodesForUser(userID string, excludeNodeID string) []proto.NodeInfo {
+	now := time.Now().UTC()
+	out := make([]proto.NodeInfo, 0)
+
+	var selfUser UserModel
+	if err := s.db.First(&selfUser, "id = ?", userID).Error; err != nil || selfUser.Disabled {
+		return out
+	}
+
+	var ownNodes []NodeModel
+	_ = s.db.Where("owner_user_id = ?", userID).Order("created_at ASC").Find(&ownNodes).Error
+	for i := range ownNodes {
+		n := &ownNodes[i]
+		if n.ID == excludeNodeID {
+			continue
+		}
+		out = append(out, n.ToProto(selfUser.Username, s.signal.IsOnline(n.ID)))
+	}
+
+	var grants []ShareGrantModel
+	_ = s.db.Where("grantee_user_id = ? AND revoked_at IS NULL", userID).
+		Order("created_at DESC").Find(&grants).Error
+	if len(grants) == 0 {
+		return out
+	}
+
+	granteePubKeys := s.getUserNodePubKeys(userID)
+	seenNodes := make(map[string]struct{})
+	for _, n := range ownNodes {
+		seenNodes[n.ID] = struct{}{}
+	}
+	if excludeNodeID != "" {
+		seenNodes[excludeNodeID] = struct{}{}
+	}
+
+	ownerCache := make(map[string]UserModel)
+	for i := range grants {
+		g := &grants[i]
+		if !g.IsActive(now) {
+			continue
+		}
+		if _, dup := seenNodes[g.NodeID]; dup {
+			continue
+		}
+
+		var sc ShareCodeModel
+		if err := s.db.First(&sc, "id = ?", g.ShareCodeID).Error; err == nil {
+			if sc.RevokedAt != nil || (sc.ExpiresAt != nil && !now.Before(*sc.ExpiresAt)) {
+				continue
+			}
+		}
+
+		var targetNode NodeModel
+		if err := s.db.First(&targetNode, "id = ?", g.NodeID).Error; err != nil {
+			continue
+		}
+
+		owner, cached := ownerCache[targetNode.OwnerUserID]
+		if !cached {
+			if err := s.db.First(&owner, "id = ?", targetNode.OwnerUserID).Error; err != nil {
+				continue
+			}
+			ownerCache[targetNode.OwnerUserID] = owner
+		}
+		if owner.Disabled {
+			continue
+		}
+
+		ticket, err := s.signGrantTicketForGrant(g, granteePubKeys, now)
+		if err != nil {
+			continue
+		}
+
+		info := targetNode.ToProto(owner.Username, s.signal.IsOnline(targetNode.ID))
+		sp := g.SubnetPolicy()
+		info.IsSharedWithMe = true
+		info.GrantID = g.ID
+		info.GrantTicket = ticket
+		info.AllowHostMetrics = g.AllowHostMetrics
+		info.AllowHostPTY = g.AllowHostPTY
+		info.SubnetPolicy = sp
+		info.ActAsConnector = sp.Mode != "" && sp.Mode != proto.SubnetNone
+
+		seenNodes[g.NodeID] = struct{}{}
+		out = append(out, info)
+	}
+
+	return out
+}
+
+func (s *Server) broadcastPeerUpdate(nodeID string) {
+	now := time.Now().UTC()
+	var node NodeModel
+	if err := s.db.First(&node, "id = ?", nodeID).Error; err != nil {
+		return
+	}
+	var owner UserModel
+	if err := s.db.First(&owner, "id = ?", node.OwnerUserID).Error; err != nil || owner.Disabled {
+		return
+	}
+
+	ownerView := node.ToProto(owner.Username, s.signal.IsOnline(node.ID))
+
+	// 1. Same-owner online nodes
+	var siblingNodes []NodeModel
+	_ = s.db.Where("owner_user_id = ? AND id <> ?", node.OwnerUserID, node.ID).Find(&siblingNodes).Error
+	for i := range siblingNodes {
+		peerID := siblingNodes[i].ID
+		if !s.signal.IsOnline(peerID) {
+			continue
+		}
+		viewCopy := ownerView
+		s.signal.SendToNode(peerID, proto.SignalEnvelope{
+			Type:       "peer_update",
+			FromNodeID: node.ID,
+			ToNodeID:   peerID,
+			NATType:    viewCopy.NATType,
+			Endpoints:  viewCopy.Endpoints,
+			LANSubnets: viewCopy.LANSubnets,
+			Node:       &viewCopy,
+			Timestamp:  now.Unix(),
+		})
+	}
+
+	// 2. Grantee online nodes with active grants to this node
+	var grants []ShareGrantModel
+	_ = s.db.Where("node_id = ? AND revoked_at IS NULL", node.ID).Order("created_at DESC").Find(&grants).Error
+	notifiedGrantees := make(map[string]struct{})
+	for i := range grants {
+		g := &grants[i]
+		if !g.IsActive(now) {
+			continue
+		}
+		if _, done := notifiedGrantees[g.GranteeUserID]; done {
+			continue
+		}
+		var sc ShareCodeModel
+		if err := s.db.First(&sc, "id = ?", g.ShareCodeID).Error; err == nil {
+			if sc.RevokedAt != nil || (sc.ExpiresAt != nil && !now.Before(*sc.ExpiresAt)) {
+				continue
+			}
+		}
+		notifiedGrantees[g.GranteeUserID] = struct{}{}
+
+		var granteeNodes []NodeModel
+		_ = s.db.Where("owner_user_id = ?", g.GranteeUserID).Find(&granteeNodes).Error
+		if len(granteeNodes) == 0 {
+			continue
+		}
+		pks := s.getUserNodePubKeys(g.GranteeUserID)
+		ticket, err := s.signGrantTicketForGrant(g, pks, now)
+		if err != nil {
+			continue
+		}
+		sp := g.SubnetPolicy()
+		granteeView := ownerView
+		granteeView.IsSharedWithMe = true
+		granteeView.GrantID = g.ID
+		granteeView.GrantTicket = ticket
+		granteeView.AllowHostMetrics = g.AllowHostMetrics
+		granteeView.AllowHostPTY = g.AllowHostPTY
+		granteeView.SubnetPolicy = sp
+		granteeView.ActAsConnector = sp.Mode != "" && sp.Mode != proto.SubnetNone
+
+		for j := range granteeNodes {
+			gnID := granteeNodes[j].ID
+			if !s.signal.IsOnline(gnID) {
+				continue
+			}
+			vc := granteeView
+			s.signal.SendToNode(gnID, proto.SignalEnvelope{
+				Type:       "peer_update",
+				FromNodeID: node.ID,
+				ToNodeID:   gnID,
+				NATType:    vc.NATType,
+				Endpoints:  vc.Endpoints,
+				LANSubnets: vc.LANSubnets,
+				Node:       &vc,
+				Timestamp:  now.Unix(),
+			})
+		}
+	}
+}

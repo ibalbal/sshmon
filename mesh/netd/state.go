@@ -1,0 +1,243 @@
+package netd
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/uuid"
+	"sshmon/mesh/proto"
+)
+
+const (
+	DaemonVersion = "0.6.1"
+	identityFile  = "identity.json"
+	sessionFile   = "session.json"
+)
+
+type persistedIdentity struct {
+	NodeID     string               `json:"nodeId"`
+	PrivateKey string               `json:"privateKey"` // base64 raw 64-byte Ed25519 private key
+	PublicKey  string               `json:"publicKey"`  // base64 raw 32-byte Ed25519 public key
+	SelfPolicy proto.NodeSelfPolicy `json:"selfPolicy"`
+}
+
+type persistedSession struct {
+	LoggedIn        bool            `json:"loggedIn"`
+	ServerURL       string          `json:"serverUrl"`
+	AccessToken     string          `json:"accessToken,omitempty"`
+	RefreshToken    string          `json:"refreshToken,omitempty"`
+	ExpiresAt       int64           `json:"expiresAt,omitempty"`
+	ServerPublicKey string          `json:"serverPublicKey,omitempty"`
+	DeviceName      string          `json:"deviceName,omitempty"`
+	User            *proto.UserInfo `json:"user,omitempty"`
+}
+
+// ExpandPath expands a leading "~/" to the current user's home directory.
+func ExpandPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+// EnsureSecureDir creates dir (and parents) with 0700 permissions and enforces 0700 on dir.
+func EnsureSecureDir(dir string) error {
+	if dir == "" {
+		return errors.New("empty directory path")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("mkdir %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return fmt.Errorf("chmod 0700 %s: %w", dir, err)
+	}
+	return nil
+}
+
+// WriteSecureFile atomically writes data to path with 0600 permissions.
+func WriteSecureFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := EnsureSecureDir(dir); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp in %s: %w", dir, err)
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("rename %s -> %s: %w", tmpName, path, err)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("chmod 0600 %s: %w", path, err)
+	}
+	cleanup = false
+	return nil
+}
+
+// DecodeEd25519PublicKey decodes a 32-byte raw Ed25519 public key from standard or URL-safe base64.
+func DecodeEd25519PublicKey(s string) (ed25519.PublicKey, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, errors.New("empty public key")
+	}
+	encodings := []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	}
+	for _, enc := range encodings {
+		if raw, err := enc.DecodeString(s); err == nil && len(raw) == ed25519.PublicKeySize {
+			out := make([]byte, ed25519.PublicKeySize)
+			copy(out, raw)
+			return ed25519.PublicKey(out), nil
+		}
+	}
+	return nil, errors.New("invalid base64 ed25519 public key")
+}
+
+// DecodeEd25519PrivateKey decodes a 64-byte raw (or 32-byte seed) Ed25519 private key from base64.
+func DecodeEd25519PrivateKey(s string) (ed25519.PrivateKey, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, errors.New("empty private key")
+	}
+	encodings := []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	}
+	for _, enc := range encodings {
+		raw, err := enc.DecodeString(s)
+		if err != nil {
+			continue
+		}
+		if len(raw) == ed25519.PrivateKeySize {
+			out := make([]byte, ed25519.PrivateKeySize)
+			copy(out, raw)
+			return ed25519.PrivateKey(out), nil
+		}
+		if len(raw) == ed25519.SeedSize {
+			return ed25519.NewKeyFromSeed(raw), nil
+		}
+	}
+	return nil, errors.New("invalid base64 ed25519 private key")
+}
+
+func loadOrCreateIdentity(stateDir string) (*persistedIdentity, ed25519.PublicKey, ed25519.PrivateKey, error) {
+	if err := EnsureSecureDir(stateDir); err != nil {
+		return nil, nil, nil, err
+	}
+	path := filepath.Join(stateDir, identityFile)
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = os.Chmod(path, 0600)
+		var id persistedIdentity
+		if err := json.Unmarshal(raw, &id); err != nil {
+			return nil, nil, nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		priv, err := DecodeEd25519PrivateKey(id.PrivateKey)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("invalid identity private key: %w", err)
+		}
+		pub := priv.Public().(ed25519.PublicKey)
+		id.PublicKey = base64.StdEncoding.EncodeToString(pub)
+		if id.NodeID == "" {
+			id.NodeID = uuid.NewString()
+		}
+		if id.SelfPolicy.SubnetPolicy.Mode == "" {
+			id.SelfPolicy.SubnetPolicy.Mode = proto.SubnetNone
+		}
+		return &id, pub, priv, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil, fmt.Errorf("read %s: %w", path, err)
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("generate ed25519 key: %w", err)
+	}
+	id := &persistedIdentity{
+		NodeID:     uuid.NewString(),
+		PrivateKey: base64.StdEncoding.EncodeToString(priv),
+		PublicKey:  base64.StdEncoding.EncodeToString(pub),
+		SelfPolicy: proto.NodeSelfPolicy{
+			AllowHostMetrics: true,
+			AllowHostPTY:     false,
+			ActAsConnector:   false,
+			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+		},
+	}
+	if err := saveIdentity(stateDir, id); err != nil {
+		return nil, nil, nil, err
+	}
+	return id, pub, priv, nil
+}
+
+func saveIdentity(stateDir string, id *persistedIdentity) error {
+	raw, err := json.MarshalIndent(id, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteSecureFile(filepath.Join(stateDir, identityFile), raw)
+}
+
+func loadSession(stateDir string) (*persistedSession, error) {
+	path := filepath.Join(stateDir, sessionFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return &persistedSession{}, nil
+		}
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	_ = os.Chmod(path, 0600)
+	var sess persistedSession
+	if err := json.Unmarshal(raw, &sess); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return &sess, nil
+}
+
+func saveSession(stateDir string, sess *persistedSession) error {
+	raw, err := json.MarshalIndent(sess, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteSecureFile(filepath.Join(stateDir, sessionFile), raw)
+}
