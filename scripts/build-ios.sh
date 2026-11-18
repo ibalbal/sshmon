@@ -2,10 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [[ ! -f "$PWD/.build/SSHMonMobileCore.xcframework/Info.plist" ]]; then
-  bash scripts/build-mobile-xcframework.sh
-fi
-
 python3 scripts/generate-xcode-project.py
 
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ios-module-cache"

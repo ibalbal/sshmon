@@ -193,13 +193,6 @@ for name in ['Watch', 'WatchWidget']:
         'keychain-access-groups': ['$(AppIdentifierPrefix)local.sshmon.watch.shared'],
     }))
 
-mobile_xcframework_ref = obj(
-    'file:SSHMonMobileCore.xcframework',
-    'PBXFileReference',
-    'lastKnownFileType = wrapper.xcframework; path = .build/SSHMonMobileCore.xcframework; sourceTree = SOURCE_ROOT;'
-)
-file_refs.append(mobile_xcframework_ref)
-
 ios_shared_core_files = [
     'Models.swift',
     'SSHModels.swift',
@@ -249,18 +242,57 @@ for name, source_path, product, file_type, product_type, libraries in specs:
         dependency = obj(f'lib:{name}:{library}', 'XCSwiftPackageProductDependency', f'package = {terminal_package if library == "SwiftTerm" else package}; productName = {library};')
         dependencies.append(dependency)
         frameworks.append(obj(f'link:{name}:{library}', 'PBXBuildFile', f'productRef = {dependency};'))
-    if name == 'SSHMonIOS':
-        frameworks.append(obj('link:SSHMonIOS:SSHMonMobileCore', 'PBXBuildFile', f'fileRef = {mobile_xcframework_ref};'))
     source_phase = obj('sources:' + name, 'PBXSourcesBuildPhase', f'buildActionMask = 2147483647; files = {refs(sources)}; runOnlyForDeploymentPostprocessing = 0;')
     framework_phase = obj('frameworks:' + name, 'PBXFrameworksBuildPhase', f'buildActionMask = 2147483647; files = {refs(frameworks)}; runOnlyForDeploymentPostprocessing = 0;')
     phases = []
     if name == 'SSHMonIOS':
-        xcfw_script = '''set -euo pipefail
-if [[ ! -f "$SRCROOT/.build/SSHMonMobileCore.xcframework/Info.plist" ]]; then
-  bash "$SRCROOT/scripts/build-mobile-xcframework.sh"
+        mobile_go_script = '''set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin; do
+  if [[ -d "$sdk_bin" ]]; then export PATH="$sdk_bin:$PATH"; fi
+done
+if ! command -v go >/dev/null 2>&1; then
+  echo "error: Go toolchain not found in PATH (/opt/homebrew/bin, /usr/local/go/bin, ~/sdk/go*)." >&2
+  exit 1
+fi
+mkdir -p "$DERIVED_FILE_DIR/go-slices" "$SRCROOT/.build/gocache"
+export GOSUMDB="${GOSUMDB:-off}"
+export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
+export GOCACHE="$SRCROOT/.build/gocache"
+if [[ -d "$SRCROOT/.build/gopath/pkg/mod" ]]; then
+  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+  export GOPATH="$SRCROOT/.build/gopath"
+  export GOMODCACHE="$SRCROOT/.build/gopath/pkg/mod"
+fi
+clang_bin="$(xcrun --sdk "$PLATFORM_NAME" --find clang)"
+min_ios="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
+if [[ "$PLATFORM_NAME" == *simulator* ]]; then
+  min_flag="-mios-simulator-version-min=$min_ios"
+else
+  min_flag="-miphoneos-version-min=$min_ios"
+fi
+slice_libs=()
+for arch in $ARCHS; do
+  goarch="$arch"
+  if [[ "$arch" == "x86_64" ]]; then goarch="amd64"; fi
+  out_slice="$DERIVED_FILE_DIR/go-slices/libSSHMonMobileCore-${arch}.a"
+  (
+    cd "$SRCROOT/mesh"
+    CGO_ENABLED=1 GOOS=ios GOARCH="$goarch" SDKROOT="$SDKROOT" \
+      CC="$clang_bin" \
+      CGO_CFLAGS="-isysroot $SDKROOT $min_flag -arch $arch" \
+      CGO_LDFLAGS="-isysroot $SDKROOT $min_flag -arch $arch" \
+      go build -trimpath -buildmode=c-archive -o "$out_slice" ./mobile/cbridge
+  )
+  slice_libs+=("$out_slice")
+done
+if [[ "${#slice_libs[@]}" -eq 1 ]]; then
+  cp -f "${slice_libs[0]}" "$DERIVED_FILE_DIR/libSSHMonMobileCore.a"
+else
+  lipo -create "${slice_libs[@]}" -output "$DERIVED_FILE_DIR/libSSHMonMobileCore.a"
 fi
 '''
-        phases.append(obj('script:SSHMonMobileCore', 'PBXShellScriptBuildPhase', f'alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Ensure SSHMonMobileCore.xcframework"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = {q(xcfw_script)};'))
+        phases.append(obj('script:SSHMonMobileCore', 'PBXShellScriptBuildPhase', f'alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Build Go SSHMonMobileCore"; outputFileListPaths = (); outputPaths = ("$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a",); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = {q(mobile_go_script)};'))
     phases.extend([source_phase, framework_phase])
     native_dependencies = []
     if name == 'SSHMonApp':
@@ -356,7 +388,9 @@ fi
             'OTHER_SWIFT_FLAGS': ['-disable-sandbox'],
         })
         if ios_kind == 'IOS':
-            base['OTHER_LDFLAGS'] = ['-lresolv', '-lsqlite3', '-framework', 'CoreFoundation', '-framework', 'Security']
+            base['SWIFT_INCLUDE_PATHS'] = ['$(SRCROOT)/iOS/Shared/SSHMonMobileCore']
+            base['HEADER_SEARCH_PATHS'] = ['$(SRCROOT)/iOS/Shared/SSHMonMobileCore']
+            base['OTHER_LDFLAGS'] = ['-force_load', '$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a', '-lresolv', '-lsqlite3', '-framework', 'CoreFoundation', '-framework', 'Security']
         else:
             base['APPLICATION_EXTENSION_API_ONLY'] = 'YES'
     elif name in ('SSHMonWatch', 'SSHMonWatchWidget'):

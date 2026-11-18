@@ -1,0 +1,4 @@
+module SSHMonMobileCore {
+    header "SSHMonMobileCore.h"
+    export *
+}

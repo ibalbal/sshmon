@@ -15,6 +15,7 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 
 export GOSUMDB="${GOSUMDB:-off}"
+export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
 export GOCACHE="${GOCACHE:-/tmp/sm-gocache-ios}"
 
 # Locate shared offline module cache (works in both main repo and git worktrees)
