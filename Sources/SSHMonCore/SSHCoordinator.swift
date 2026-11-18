@@ -423,7 +423,7 @@ private final class SSHProcessRunner: SSHCancelable, @unchecked Sendable {
             readers.enter()
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 defer { try? handle.close(); readers.leave() }
-                while let data = try? handle.read(upToCount: 65_536), !data.isEmpty {
+                while let data = SSHStreamPipe.readChunk(from: handle, maxBytes: 16_384) {
                     if !destination.append(data) { self?.cancel(reason: .outputLimitExceeded); break }
                 }
             }

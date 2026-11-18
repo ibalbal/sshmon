@@ -30,10 +30,17 @@ public enum LinuxCollectorScript {
         close("/proc/diskstats"); printf "]}\n";
       }' || exit
       if [ $((seq % 30)) -eq 0 ]; then
-        volumes=$(df -Pk 2>/dev/null)
-        volume_status=$?
-        ips=''
-        if command -v ip >/dev/null 2>&1; then ips=$(ip -o address show 2>/dev/null); fi
+        if command -v timeout >/dev/null 2>&1; then
+          volumes=$(timeout 2 df -Pk 2>/dev/null)
+          volume_status=$?
+          ips=''
+          if command -v ip >/dev/null 2>&1; then ips=$(timeout 2 ip -o address show 2>/dev/null); fi
+        else
+          volumes=$(df -Pk -l 2>/dev/null || df -Pk 2>/dev/null)
+          volume_status=$?
+          ips=''
+          if command -v ip >/dev/null 2>&1; then ips=$(ip -o address show 2>/dev/null); fi
+        fi
         if [ "$volume_status" -eq 0 ] && [ -n "$volumes" ]; then
           printf '@VOLUMES\n%s\n@ADDRESSES\n%s\n' "$volumes" "$ips" | awk -v seq="$seq" -v boot="$boot" '
     """# + awkFunctions + #"""

@@ -88,7 +88,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             readerGroup.enter()
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 defer { try? errRead.close(); readerGroup.leave() }
-                while let bytes = try? errRead.read(upToCount: 16_384), !bytes.isEmpty {
+                while let bytes = SSHStreamPipe.readChunk(from: errRead, maxBytes: 8_192) {
                     guard let self else { break }
                     self.lock.lock()
                     if self.diagnostic.count < 32_768 { self.diagnostic.append(bytes.prefix(32_768 - self.diagnostic.count)) }

@@ -13,7 +13,7 @@
 | Phase 3：统一监控坞、共享详情、可选独立浮窗 | 已实现，六主机演示版原生窗口交互检查通过；真实服务器并发待测 |
 | Phase 4：本地持久历史、阈值与通知 | 已实现，SQLite、快照与告警测试通过；系统权限仍待实机验证 |
 | Phase 5：原生 WidgetKit 小组件 | 已实现，三 target Xcode 构建通过；有效 Team/App Group 与系统组件库待验证 |
-| Phase 6：全面目标机验收、正式分发 | 173 项测试、双架构 Release 开发包和签名检查通过；目标机与正式公证待完成 |
+| Phase 6：全面目标机验收、正式分发 | 174 项测试、双架构 Release 开发包和签名检查通过；目标机与正式公证待完成 |
 
 当前是开发版本。本轮已通过桌面自动化检查隔离演示版的监控坞、详情和设置；真实服务器连接仍受工具网络限制，采集性能、多屏和系统签名权限尚待目标机验证。具体证据见 [VERIFICATION.md](VERIFICATION.md)。
 
@@ -28,7 +28,7 @@ open "build/SSH Mon.app"
 
 `build/SSH Mon.app` 使用本地 ad-hoc 开发签名，没有 Developer ID 公证。正式分发的签名、公证与安装包尚未完成。构建脚本不改 Gatekeeper 设置。
 
-当前交付的 `build/SSH Mon.app` 为 0.6.0（build 26）、macOS 15+ 的 Apple Silicon / Intel 通用 Release 开发包（含定制 `AppIcon.icns`）；同目录的 `SSH-Mon-0.6.0-macOS-universal.zip` 可用于复制。它包含悬浮 App、企业级控制台与认证 helper，原生 Widget 请使用下方 Xcode 工程配置真实团队签名。重新生成通用包：
+当前交付的 `build/SSH Mon.app` 为 0.6.1（build 27）、macOS 15+ 的 Apple Silicon / Intel 通用 Release 开发包（含定制 `AppIcon.icns`）；同目录的 `SSH-Mon-0.6.1-macOS-universal.zip` 可用于复制。它包含悬浮 App、企业级控制台与认证 helper，原生 Widget 请使用下方 Xcode 工程配置真实团队签名。重新生成通用包：
 
 ```sh
 ./scripts/build-universal.sh
@@ -187,4 +187,4 @@ open "build/SSH Mon Demo.app"
 - **启动孤儿会话清道夫（`SSHOrphanSweeper`）**：在 `/tmp/sm-*` 写入 `owner.json`，App 启动时自动识别已崩溃旧实例残留的临时目录与孤儿 `ssh -N` 复用进程并安全清理。
 - **专属应用图标、全局快捷键与脱敏配置归档**：配备定制多分辨率 `AppIcon.icns`，新增全局快捷键 `⌥⌘M`（可在「系统与工作台 → 历史与告警策略」开关）快速切换悬浮监控，支持导出/无损去重合并导入不含任何密码与令牌的 JSON 配置包。
 
-主应用 `build/SSH Mon.app` 与 `build/SSH-Mon-0.6.0-macOS-universal.zip` 已集成全部上述能力；如需在独立配置域隔离验证，仍可执行 `bash scripts/build-jump-preview.sh` 生成 `local.sshmon.jump-preview` 预览包。173 项全量 Swift 测试与 7 项 Python 测试通过。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射；多条不同跳板同时在线与重叠内网 IP 的真实互通仍需目标网络实测，见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。
+主应用 `build/SSH Mon.app` 与 `build/SSH-Mon-0.6.1-macOS-universal.zip` 已集成全部上述能力；如需在独立配置域隔离验证，仍可执行 `bash scripts/build-jump-preview.sh` 生成 `local.sshmon.jump-preview` 预览包。174 项全量 Swift 测试与 7 项 Python 测试通过。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射；多条不同跳板同时在线与重叠内网 IP 的真实互通仍需目标网络实测，见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。

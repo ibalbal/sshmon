@@ -30,7 +30,7 @@ final class ConnectionController {
         let initialDetailVisible = model.isDetailVisible
         let handshakeScope = configuration.jumpChannelID.map { "jump:\($0.uuidString)" } ?? "direct:\(server.host.lowercased())"
         let presenter = presenter
-        let (updates, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (updates, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(8))
         let previous = model.connectionTask
         model.connectionTask = Task { [weak self, weak model] in
             defer { password?.discard() }

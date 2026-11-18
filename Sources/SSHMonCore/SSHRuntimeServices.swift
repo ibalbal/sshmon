@@ -275,3 +275,29 @@ private final class OSAllocatedFlag: @unchecked Sendable {
         return true
     }
 }
+
+// MARK: - Unbuffered POSIX Pipe Reader
+
+/// Reads a single available chunk from a pipe without waiting to fill a multi-kilobyte
+/// Foundation `FileHandle.read(upToCount:)` buffer and without Objective-C NSExceptions.
+enum SSHStreamPipe {
+    static func readChunk(from handle: FileHandle, maxBytes: Int = 16_384) -> Data? {
+        let capacity = max(256, maxBytes)
+        return withExtendedLifetime(handle) {
+            let fd = handle.fileDescriptor
+            guard fd >= 0 else { return nil }
+            var buffer = Data(count: capacity)
+            let readCount: Int = buffer.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress else { return -1 }
+                while true {
+                    let count = Darwin.read(fd, base, raw.count)
+                    if count < 0 && errno == EINTR { continue }
+                    return count
+                }
+            }
+            guard readCount > 0 else { return nil }
+            buffer.count = readCount
+            return buffer
+        }
+    }
+}

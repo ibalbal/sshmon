@@ -113,6 +113,39 @@ final class SSHRuntimeServicesTests: XCTestCase {
         let mounts = snapshot?.volumes.map(\.mountPoint) ?? []
         XCTAssertEqual(mounts, ["/", "/data"], "Pseudo/snap/overlay mounts must be filtered while real block volumes remain")
     }
+
+    func testStreamPipeReadsEachFrameImmediatelyWithoutWaitingForLargeBuffer() throws {
+        let pipe = Pipe()
+        let reader = pipe.fileHandleForReading
+        let writer = pipe.fileHandleForWriting
+        defer {
+            try? writer.close()
+            try? reader.close()
+        }
+
+        let arrived = expectation(description: "Single small frame delivered while pipe stays open")
+        let box = ByteCountBox()
+        DispatchQueue.global().async {
+            if let chunk = SSHStreamPipe.readChunk(from: reader, maxBytes: 16_384) {
+                box.set(chunk.count)
+                arrived.fulfill()
+            }
+        }
+
+        let payload = Data("SM2\t{\"kind\":\"basic\",\"sequence\":0,\"uptime\":10.0,\"bootID\":\"b\"}\n".utf8)
+        try writer.write(contentsOf: payload)
+
+        // Note: writer is intentionally NOT closed yet (simulating a live 1 Hz SSH stream).
+        wait(for: [arrived], timeout: 0.5)
+        XCTAssertEqual(box.value, payload.count)
+    }
+}
+
+private final class ByteCountBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+    func set(_ newValue: Int) { lock.lock(); count = newValue; lock.unlock() }
 }
 
 private final class ConcurrencyTracker: @unchecked Sendable {

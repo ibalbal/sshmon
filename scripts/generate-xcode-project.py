@@ -68,7 +68,7 @@ plists = {
 for name, extra in plists.items():
     common = {'CFBundleIdentifier': '$(PRODUCT_BUNDLE_IDENTIFIER)', 'CFBundleExecutable': '$(EXECUTABLE_NAME)',
               'CFBundleName': '$(PRODUCT_NAME)', 'CFBundlePackageType': 'APPL' if name == 'App' else 'XPC!',
-              'CFBundleShortVersionString': '0.6.0', 'CFBundleVersion': '26', 'LSMinimumSystemVersion': '15.0'}
+              'CFBundleShortVersionString': '0.6.1', 'CFBundleVersion': '27', 'LSMinimumSystemVersion': '15.0'}
     common.update(extra)
     (ROOT / 'Xcode' / f'{name}-Info.plist').write_bytes(plistlib.dumps(common, sort_keys=False))
 

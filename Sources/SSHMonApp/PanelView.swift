@@ -36,7 +36,7 @@ struct PanelView: View {
     private var memory: LinuxMemoryUsage? { model.snapshot?.memory.flatMap { $0.totalBytes > 0 ? $0 : nil } }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1, paused: !model.isMonitoring && !model.connecting)) { context in
+        TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(spacing: 0) {
                 header(at: context.date)
                 if model.preferences.compact && previewActions == nil && !terminalExpanded { compactContent }
@@ -572,25 +572,67 @@ struct Sparkline: View {
     var ceiling: Double? = nil
     var body: some View {
         Canvas { context, size in
-            let values = points.compactMap(\.value).filter(\.isFinite)
-            guard values.count > 1, let end = points.last?.date else {
-                var baseline = Path(); baseline.move(to: CGPoint(x: 0, y: size.height * 0.7)); baseline.addLine(to: CGPoint(x: size.width, y: size.height * 0.7))
-                context.stroke(baseline, with: .color(MonitorColor.line), style: StrokeStyle(lineWidth: 1, dash: [3, 4])); return
+            var baseline = Path()
+            baseline.move(to: CGPoint(x: 0, y: size.height - 1.5))
+            baseline.addLine(to: CGPoint(x: size.width, y: size.height - 1.5))
+            context.stroke(baseline, with: .color(MonitorColor.line), style: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
+
+            let validPoints = points.compactMap { point -> (date: Date, value: Double)? in
+                guard let value = point.value, value.isFinite else { return nil }
+                return (point.date, value)
             }
+            guard let end = validPoints.last?.date else { return }
+
             // Round variable-rate scales to a stable power of two; CPU uses 100%.
-            let observed = max(values.max() ?? 1, 1)
+            let observed = max(validPoints.map(\.value).max() ?? 1, 1)
             let maximum = ceiling ?? pow(2, ceil(log2(observed * 1.1)))
-            var line = Path(); var previous: Date?
+            let bottomY = size.height - 2
+
+            var segments: [[CGPoint]] = []
+            var currentSegment: [CGPoint] = []
+            var previousDate: Date?
+
             for point in points {
-                guard let value = point.value, value.isFinite else { previous = nil; continue }
+                guard let value = point.value, value.isFinite else {
+                    if !currentSegment.isEmpty { segments.append(currentSegment); currentSegment = [] }
+                    previousDate = nil
+                    continue
+                }
                 let age = end.timeIntervalSince(point.date)
                 guard age <= 60 else { continue }
-                let position = CGPoint(x: size.width * max(0, 1 - age / 60), y: size.height - 2 - (size.height - 4) * min(1, max(0, value / maximum)))
-                if let previous, point.date.timeIntervalSince(previous) <= 6 { line.addLine(to: position) }
-                else { line.move(to: position) }
-                previous = point.date
+                let position = CGPoint(
+                    x: size.width * max(0, 1 - age / 60),
+                    y: bottomY - (size.height - 4) * min(1, max(0, value / maximum))
+                )
+                if let previousDate, point.date.timeIntervalSince(previousDate) <= 6 {
+                    currentSegment.append(position)
+                } else {
+                    if !currentSegment.isEmpty { segments.append(currentSegment) }
+                    currentSegment = [position]
+                }
+                previousDate = point.date
             }
-            context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+            if !currentSegment.isEmpty { segments.append(currentSegment) }
+
+            let fillGradient = Gradient(colors: [color.opacity(0.22), color.opacity(0.0)])
+            for segment in segments {
+                if segment.count >= 2, let first = segment.first, let last = segment.last {
+                    var area = Path()
+                    area.move(to: CGPoint(x: first.x, y: bottomY))
+                    for pt in segment { area.addLine(to: pt) }
+                    area.addLine(to: CGPoint(x: last.x, y: bottomY))
+                    area.closeSubpath()
+                    context.fill(area, with: .linearGradient(fillGradient, startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: bottomY)))
+
+                    var line = Path()
+                    line.move(to: first)
+                    for pt in segment.dropFirst() { line.addLine(to: pt) }
+                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                } else if let single = segment.first {
+                    let dot = Path(ellipseIn: CGRect(x: single.x - 1.8, y: single.y - 1.8, width: 3.6, height: 3.6))
+                    context.fill(dot, with: .color(color))
+                }
+            }
         }.accessibilityHidden(true)
     }
 }

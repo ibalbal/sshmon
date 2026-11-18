@@ -267,7 +267,7 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
             defer { try? handle.close() }
             var decoder = LinuxFrameDecoder()
             do {
-                while let data = try? handle.read(upToCount: 65_536), !data.isEmpty {
+                while let data = SSHStreamPipe.readChunk(from: handle, maxBytes: 16_384) {
                     guard let self else { return }
                     for frame in try decoder.append(data) {
                         // Base channel may carry 1 s basic + 30 s volumes; slow channel carries slow kinds only.
@@ -331,7 +331,7 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         group.enter()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             defer { try? handle.close(); group.leave() }
-            while let data = try? handle.read(upToCount: 16_384), !data.isEmpty {
+            while let data = SSHStreamPipe.readChunk(from: handle, maxBytes: 8_192) {
                 if !buffer.append(data) { self?.cancel(reason: .outputLimitExceeded); break }
             }
         }

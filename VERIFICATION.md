@@ -1,3 +1,8 @@
+# 2026-11-18：0.6.1 修复实时管道 64KB 缓冲导致的采样延迟、过期提示与折线图消失（build 27）
+
+- **修复 `FileHandle.read(upToCount:)` 阻塞攒满缓冲区问题**（`SSHRuntimeServices.swift`、`SSHMonitorRunner.swift`、`SSHInteractiveConnection.swift`、`SSHCoordinator.swift`）：macOS Foundation 的 `FileHandle.read(upToCount: 65_536)` 在未遇到 EOF 时会持续循环阻塞直至攒满 64 KiB（约 18～22 秒的基础帧）才返回，导致 UI 每隔约 20 秒才收到一次快照、第 7 秒起左下角进入「已过期」状态，且因相邻采样间隔 `> 6s` 触发 `Sparkline` 断线保护而无法绘制连线。现统一改为 `SSHStreamPipe.readChunk`（基于底层无缓冲 POSIX `Darwin.read` + `EINTR` 重试），每帧 1 秒到达即刻零延迟投递。
+- **实时邮箱与折线图体验优化**（`ConnectionController.swift`、`PanelView.swift`、`LinuxCollectorScript.swift`）：将快照流缓冲由 `.bufferingNewest(1)` 扩充至 `.bufferingNewest(8)` 防止同毫秒快/慢帧互相覆盖；基础流每 30 秒的 `df -Pk` / `ip address` 增加 `timeout 2` 保护避免异常网络挂载拖慢秒级循环；`Sparkline` 增加柔和渐变面积填充（Area Fill）、常驻细基线与单点指示圆点。新增 `testStreamPipeReadsEachFrameImmediatelyWithoutWaitingForLargeBuffer` 回归测试，全量 **174 项 Swift 测试**通过。
+
 # 2026-11-18：0.6.0 工程体系全面重命名为 SSHMon（含 Xcode 工程、SwiftPM 模块与构建链路）
 
 - **工程与构建目标全面统一为 `SSHMon`**：
