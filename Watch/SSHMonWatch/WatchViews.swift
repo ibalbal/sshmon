@@ -8,13 +8,18 @@ enum WatchColor {
     static let warning = WatchPalette.warning
 }
 
+@MainActor
+private final class WatchFleetUIState: ObservableObject {
+    @Published var showSettings = false
+    @Published var path: [UUID] = []
+}
+
 struct WatchFleetView: View {
     @ObservedObject var model: WatchModel
-    @State private var showSettings = false
-    @State private var path: [UUID] = []
+    @StateObject private var ui = WatchFleetUIState()
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $ui.path) {
             List {
                 if model.isDemo {
                     Label("演示数据 · 不写入组件", systemImage: "play.circle")
@@ -25,16 +30,36 @@ struct WatchFleetView: View {
                     Section {
                         ResourceMark().frame(width: 28, height: 18).padding(.vertical, 6)
                         Text("把服务器放上表盘").font(.headline)
-                        Text("连接一次，即可在表盘或智能叠放查看 CPU、内存、磁盘和网络。")
+                        Text("在 iPhone 打开 SSH Mon 登录账号，手表将通过蓝牙自动完成配对并同步全部服务器")
                             .font(.footnote).foregroundStyle(WatchPalette.secondary)
-                        Button("设置连接", systemImage: "link") { showSettings = true }
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                .frame(width: 6, height: 6)
+                            Text(model.isPhoneReachable ? "iPhone 蓝牙已就绪" : "等待连接 iPhone")
+                                .font(.system(size: 11))
+                                .foregroundStyle(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                        }
+                        if !model.message.isEmpty {
+                            Label(model.message, systemImage: "exclamationmark.circle")
+                                .font(.footnote).foregroundStyle(WatchPalette.warning)
+                        }
+                        Button {
+                            Task { await model.syncNow() }
+                        } label: {
+                            Label(
+                                model.isLoading ? "同步中…" : "立即从 iPhone 同步",
+                                systemImage: "iphone.radiowaves.left.and.right"
+                            )
+                        }
+                        .disabled(model.isLoading)
                         Button("体验演示", systemImage: "play") { model.showDemo() }
                     }
                 } else {
                     Section {
                         HStack(spacing: 6) {
                             ResourceMark().frame(width: 13, height: 9)
-                            Text(model.isDemo ? "组件预览" : model.source.title)
+                            Text(model.isDemo ? "组件预览" : model.activeChannel.summaryLabel)
                             Spacer(minLength: 1)
                             Text("\(model.hosts.count)台").monospacedDigit()
                         }.font(.footnote).foregroundStyle(WatchPalette.secondary)
@@ -43,8 +68,8 @@ struct WatchFleetView: View {
                                 .font(.footnote).foregroundStyle(WatchPalette.warning)
                         }
                         if model.hosts.isEmpty {
-                            Text(model.isLoading ? "正在读取服务器…" : "暂无服务器")
-                            Text(model.source == .mac ? "在 Mac 添加服务器并开始监控，再到这里刷新。" : "检查服务器采集服务，再刷新。")
+                            Text(model.isLoading ? "正在同步服务器…" : "暂无服务器")
+                            Text("在 iPhone 或 Mac 添加服务器并开启云端同步后，手表将自动更新。")
                                 .font(.footnote).foregroundStyle(WatchPalette.secondary)
                         }
                         ForEach(model.orderedHosts) { host in
@@ -58,11 +83,12 @@ struct WatchFleetView: View {
                             Label("管理组件", systemImage: "square.grid.2x2")
                         }
                         if !model.isDemo {
-                            Button { Task { await model.refresh() } } label: {
-                                Label(model.isLoading ? "刷新中…" : "刷新", systemImage: "arrow.clockwise")
+                            Button { Task { await model.syncNow() } } label: {
+                                Label(model.isLoading ? "同步中…" : "立即同步", systemImage: "arrow.clockwise")
                             }.disabled(model.isLoading)
                             if let received = model.lastReceived {
-                                Text("获取于 \(WatchFormat.time(received))").font(.footnote).foregroundStyle(WatchPalette.secondary)
+                                Text("同步于 \(WatchFormat.time(received)) · \(model.activeChannel.badgeTitle)")
+                                    .font(.footnote).foregroundStyle(WatchPalette.secondary)
                             }
                         }
                     }
@@ -72,20 +98,26 @@ struct WatchFleetView: View {
             .navigationDestination(for: UUID.self) { id in WatchHostDetail(model: model, hostID: id) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("连接设置", systemImage: "gearshape") { showSettings = true }
+                    Button("跨端同步状态", systemImage: "dot.radiowaves.left.and.right") { ui.showSettings = true }
                 }
             }
-            .sheet(isPresented: $showSettings) { WatchSetupView(model: model) }
-            .refreshable { await model.refresh() }
+            .sheet(isPresented: $ui.showSettings) { WatchSetupView(model: model) }
+            .refreshable { await model.syncNow() }
             .onOpenURL { url in
                 guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
                       parts.scheme == "sshmon-watch", parts.user == nil, parts.password == nil else { return }
-                if parts.host == "settings" { showSettings = true; return }
-                guard parts.host == "host", let id = UUID(uuidString: String(parts.path.dropFirst())),
-                      let raw = parts.queryItems?.first(where: { $0.name == "source" })?.value,
-                      let source = WatchSource(rawValue: raw) else { return }
-                model.activate(source)
-                Task { await model.refresh(); path = [id] }
+                if parts.host == "settings" { ui.showSettings = true; return }
+                guard parts.host == "host",
+                      let id = UUID(uuidString: String(parts.path.dropFirst())) else { return }
+                if model.hosts.contains(where: { $0.hostID == id }) {
+                    ui.path = [id]
+                }
+                Task {
+                    await model.refresh()
+                    if model.hosts.contains(where: { $0.hostID == id }) {
+                        ui.path = [id]
+                    }
+                }
             }
         }
     }
@@ -178,8 +210,8 @@ struct WatchHostDetail: View {
                         Label("选择组件样式", systemImage: "square.grid.2x2")
                     }
                     if !model.isDemo {
-                        Button { Task { await model.refresh() } } label: {
-                            Label(model.isLoading ? "刷新中…" : "刷新", systemImage: "arrow.clockwise")
+                        Button { Task { await model.syncNow() } } label: {
+                            Label(model.isLoading ? "同步中…" : "立即同步", systemImage: "arrow.clockwise")
                         }.disabled(model.isLoading).frame(maxWidth: .infinity)
                     }
                 }.padding(.horizontal, 2).padding(.bottom, 12)
@@ -222,60 +254,200 @@ struct WatchWidgetGallery: View {
     }
 }
 
-struct WatchSetupView: View {
-    @ObservedObject var model: WatchModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var token = ""
-    @State private var error = ""
-    @State private var confirmDisconnect = false
-    @State private var source: WatchSource = .mac
+private struct WatchChannelBadge: View {
+    let channel: WatchDataChannel
+
+    private var color: Color {
+        switch channel {
+        case .iphoneBluetooth: WatchPalette.accent
+        case .cloudServer: WatchPalette.flow
+        case .cached: WatchPalette.secondary
+        }
+    }
+
+    private var icon: String {
+        switch channel {
+        case .iphoneBluetooth: "iphone.radiowaves.left.and.right"
+        case .cloudServer: "cloud.fill"
+        case .cached: "clock"
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("数据来源") {
-                    Picker("连接方式", selection: $source) {
-                        ForEach(WatchSource.allCases) { Text($0.title).tag($0) }
-                    }.onChange(of: source) { _, value in
-                        address = value.savedAddress; token = WatchCredential.read(value); error = ""
-                    }
-                    TextField(source == .mac ? "http://Mac名称.local:18765" : "https://monitor.example.com", text: $address)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("监控服务地址")
-                    SecureField("访问令牌", text: $token).accessibilityLabel("监控服务访问令牌")
-                    Text(source == .mac
-                         ? "在 Mac 设置 → Apple Watch 中查看地址和令牌。HTTP 仅用于可信局域网。"
-                         : "在服务器部署 watch-agent，使用受信任的 HTTPS 证书。手表直接获取指标，无需 Mac 在线。")
-                        .font(.footnote).foregroundStyle(WatchColor.secondary)
-                }
-                if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(WatchColor.warning) }
-                Button("保存并连接") {
-                    do {
-                        try model.configure(source: source, address: address, token: token)
-                        token = ""; dismiss()
-                        Task { await model.refresh() }
-                    } catch { self.error = error.localizedDescription }
-                }
-                Button(model.isDemo ? "退出演示" : "体验演示") {
-                    if model.isDemo { model.endDemo() } else { model.showDemo() }
-                    dismiss()
-                }
-                if model.configured && source == model.source {
-                    Button("移除连接", role: .destructive) { confirmDisconnect = true }
-                }
-                Section {
-                    Text("两种连接分别保存。前台每 15 秒读取一次；无法连接时保留最后快照，不承诺后台实时刷新。")
-                        .font(.footnote).foregroundStyle(WatchColor.secondary)
-                }
-            }.navigationTitle("连接设置")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
-                .onAppear { source = model.source; address = model.address; token = WatchCredential.read(model.source) }
-                .confirmationDialog("移除连接和本地快照？", isPresented: $confirmDisconnect) {
-                    Button("移除连接", role: .destructive) {
-                        do { try model.disconnect(); dismiss() } catch { self.error = error.localizedDescription }
-                    }
-                }
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .semibold))
+            Text(channel.badgeTitle)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
         }
+        .foregroundStyle(color)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.16), in: Capsule())
     }
 }
 
+@MainActor
+private final class WatchSetupSheetState: ObservableObject {
+    @Published var error = ""
+    @Published var confirmDisconnect = false
+}
+
+struct WatchSetupView: View {
+    @ObservedObject var model: WatchModel
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var sheet = WatchSetupSheetState()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.configured {
+                    Section("当前数据通道") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                WatchChannelBadge(channel: model.activeChannel)
+                                Spacer(minLength: 4)
+                                Text("\(model.hosts.count) 台").font(.footnote).monospacedDigit()
+                                    .foregroundStyle(WatchPalette.secondary)
+                            }
+                            Text(model.activeChannel.title)
+                                .font(.system(size: 12, weight: .medium))
+                            if let received = model.lastReceived {
+                                Text("最近更新 \(WatchFormat.time(received))")
+                                    .font(.system(size: 10)).foregroundStyle(WatchPalette.secondary)
+                            }
+                        }.padding(.vertical, 2)
+                    }
+
+                    Section("同步链路状态") {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                    .frame(width: 6, height: 6)
+                                Text("iPhone 蓝牙")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Spacer(minLength: 2)
+                                Text(model.isPhoneReachable ? "已连接" : "待机")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                            }
+                            Text(
+                                model.lastPhonePushAt.map { "上次蓝牙同步 \(WatchFormat.time($0))" }
+                                ?? (model.isPhoneReachable ? "WCSession 通道就绪" : "靠近手机时自动直推")
+                            )
+                            .font(.system(size: 10)).foregroundStyle(WatchPalette.secondary)
+                        }.padding(.vertical, 2)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(model.hasCloudCredential && !model.cloudEndpointHost.isEmpty
+                                          ? WatchPalette.flow : WatchPalette.secondary.opacity(0.6))
+                                    .frame(width: 6, height: 6)
+                                Text("云端聚合")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Spacer(minLength: 2)
+                                Text(model.hasCloudCredential && !model.cloudEndpointHost.isEmpty ? "已就绪" : "未启用")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(model.hasCloudCredential && !model.cloudEndpointHost.isEmpty
+                                                     ? WatchPalette.flow : WatchPalette.secondary)
+                            }
+                            Text(
+                                !model.cloudEndpointHost.isEmpty
+                                ? model.cloudEndpointHost
+                                : "在 iPhone 登录云端后自动配置回退地址"
+                            )
+                            .font(.system(size: 10)).foregroundStyle(WatchPalette.secondary).lineLimit(1)
+                        }.padding(.vertical, 2)
+                    }
+
+                    if !sheet.error.isEmpty || model.refreshFailed {
+                        Text(!sheet.error.isEmpty ? sheet.error : model.message)
+                            .font(.footnote).foregroundStyle(WatchColor.warning)
+                    }
+
+                    Section {
+                        Button {
+                            sheet.error = ""
+                            Task { await model.syncNow() }
+                        } label: {
+                            Label(model.isLoading ? "同步中…" : "立即同步", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(model.isLoading)
+
+                        Button {
+                            if model.isDemo { model.endDemo() } else { model.showDemo() }
+                            dismiss()
+                        } label: {
+                            Label(model.isDemo ? "退出演示" : "体验演示", systemImage: model.isDemo ? "stop.circle" : "play")
+                        }
+
+                        Button("断开并清除手表缓存", role: .destructive) {
+                            sheet.confirmDisconnect = true
+                        }
+                    }
+
+                    Section {
+                        Text("日常由 iPhone 蓝牙自动推送多机快照；手机不在身边时自动通过云端只读令牌拉取，表盘复杂功能保持无缝切换。")
+                            .font(.footnote).foregroundStyle(WatchColor.secondary)
+                    }
+                } else {
+                    Section("蓝牙零输入配对") {
+                        Text("在 iPhone 打开 SSH Mon 登录账号，手表将通过蓝牙自动完成配对并同步全部服务器")
+                            .font(.footnote).foregroundStyle(WatchColor.secondary)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                .frame(width: 6, height: 6)
+                            Text(model.isPhoneReachable ? "iPhone 蓝牙可达" : "等待 iPhone 连接")
+                                .font(.system(size: 11))
+                                .foregroundStyle(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                        }
+                    }
+
+                    if !sheet.error.isEmpty || !model.message.isEmpty {
+                        Text(!sheet.error.isEmpty ? sheet.error : model.message)
+                            .font(.footnote).foregroundStyle(WatchColor.warning)
+                    }
+
+                    Section {
+                        Button {
+                            sheet.error = ""
+                            Task { await model.syncNow() }
+                        } label: {
+                            Label(
+                                model.isLoading ? "同步中…" : "立即从 iPhone 同步",
+                                systemImage: "iphone.radiowaves.left.and.right"
+                            )
+                        }
+                        .disabled(model.isLoading)
+
+                        Button {
+                            if model.isDemo { model.endDemo() } else { model.showDemo() }
+                            dismiss()
+                        } label: {
+                            Label(model.isDemo ? "退出演示" : "体验演示", systemImage: model.isDemo ? "stop.circle" : "play")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("跨端同步状态")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .confirmationDialog("断开并清除手表缓存？", isPresented: $sheet.confirmDisconnect) {
+                Button("断开并清除手表缓存", role: .destructive) {
+                    do {
+                        try model.disconnect()
+                        dismiss()
+                    } catch {
+                        sheet.error = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+}

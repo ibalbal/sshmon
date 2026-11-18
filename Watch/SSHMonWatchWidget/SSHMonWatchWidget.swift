@@ -18,7 +18,10 @@ enum ComplicationMetric: String, AppEnum {
 enum ComplicationLayout: String, AppEnum {
     case resources, network
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "矩形内容"
-    static let caseDisplayRepresentations: [ComplicationLayout: DisplayRepresentation] = [.resources: "CPU / 内存 / 磁盘", .network: "网络与三项资源"]
+    static let caseDisplayRepresentations: [ComplicationLayout: DisplayRepresentation] = [
+        .resources: "CPU / 内存 / 磁盘",
+        .network: "网络与三项资源"
+    ]
 }
 
 struct ComplicationHost: AppEntity {
@@ -26,30 +29,31 @@ struct ComplicationHost: AppEntity {
     static let defaultQuery = ComplicationHostQuery()
     var id: String
     var name: String
-    var source: WatchSource
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(name)", subtitle: "\(source.title)")
+        DisplayRepresentation(title: "\(name)")
     }
-    var hostID: UUID? { UUID(uuidString: String(id.dropFirst(source.rawValue.count + 1))) }
+    var hostID: UUID? { WatchSyncContract.parseComplicationHostID(id) }
 }
 
 struct ComplicationHostQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [ComplicationHost] {
-        let available = Self.all()
-        // Keep removed hosts identifiable so a widget never silently switches machines.
-        return identifiers.compactMap { id in
-            if let found = available.first(where: { $0.id == id }) { return found }
-            let parts = id.split(separator: ":", maxSplits: 1)
-            guard parts.count == 2, let source = WatchSource(rawValue: String(parts[0])), UUID(uuidString: String(parts[1])) != nil else { return nil }
-            return ComplicationHost(id: id, name: "服务器已移除", source: source)
+        let available = WatchConnection.cached()?.hosts ?? []
+        // Keep removed hosts identifiable so a widget never silently switches machines,
+        // while seamlessly resolving legacy "mac:<uuid>" / "server:<uuid>" complication IDs.
+        return identifiers.compactMap { rawID in
+            guard let uuid = WatchSyncContract.parseComplicationHostID(rawID) else { return nil }
+            if let found = available.first(where: { $0.hostID == uuid }) {
+                return ComplicationHost(id: rawID, name: found.name)
+            }
+            return ComplicationHost(id: rawID, name: "服务器已移除")
         }
     }
+
     func suggestedEntities() async throws -> [ComplicationHost] { Self.all() }
+
     static func all() -> [ComplicationHost] {
-        WatchSource.allCases.flatMap { source in
-            (WatchConnection.cached(source)?.hosts ?? []).map {
-                ComplicationHost(id: "\(source.rawValue):\($0.hostID.uuidString)", name: $0.name, source: source)
-            }
+        (WatchConnection.cached()?.hosts ?? []).map {
+            ComplicationHost(id: $0.hostID.uuidString, name: $0.name)
         }
     }
 }
@@ -72,7 +76,6 @@ struct MonitorWatchEntry: TimelineEntry {
     var date: Date
     let host: HostSnapshot?
     let metric: ComplicationMetric
-    var source: WatchSource = .mac
     var layout: ComplicationLayout = .resources
     var style: WatchWidgetStyle = .resources
     var hosts: [HostSnapshot] = []
@@ -85,7 +88,7 @@ struct MonitorWatchEntry: TimelineEntry {
     var value: Double? { metric.value(in: host) }
     var status: String {
         if preview { return "预览" }
-        if !configured { return "请设置连接" }
+        if !configured { return "请在 iPhone 配对" }
         if failed { return "连接失败" }
         guard let host else { return "暂无服务器" }
         switch host.status {
@@ -103,23 +106,31 @@ struct MonitorWatchEntry: TimelineEntry {
         let now = Date()
         let hosts = (0..<3).map { index in
             let value = [23.0, 13, 94][index]
-            return HostSnapshot(hostID: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index + 1))!,
-                name: ["production-01", "mysql-01", "worker-01"][index], status: .connected,
-                sampledAt: now, cpuPercent: value, memoryPercent: [62, 79, 42][index],
-                receiveBytesPerSecond: 2_400_000, sendBytesPerSecond: 186_000, diskPercent: [48, 65, 76][index],
+            return HostSnapshot(
+                hostID: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index + 1))!,
+                name: ["production-01", "mysql-01", "worker-01"][index],
+                status: .connected,
+                sampledAt: now,
+                cpuPercent: value,
+                memoryPercent: [62, 79, 42][index],
+                receiveBytesPerSecond: 2_400_000,
+                sendBytesPerSecond: 186_000,
+                diskPercent: [48, 65, 76][index],
                 cpuHistory: (0..<30).map { SnapshotPoint(sampledAt: now.addingTimeInterval(Double($0 - 29) * 2), value: min(100, value + sin(Double($0)) * 5)) },
-                memoryHistory: (0..<30).map { SnapshotPoint(sampledAt: now.addingTimeInterval(Double($0 - 29) * 2), value: [62.0, 79, 42][index] + sin(Double($0) / 4) * 2) })
+                memoryHistory: (0..<30).map { SnapshotPoint(sampledAt: now.addingTimeInterval(Double($0 - 29) * 2), value: [62.0, 79, 42][index] + sin(Double($0) / 4) * 2) }
+            )
         }
         return Self(date: now, host: hosts[0], metric: .cpu, hosts: hosts, preview: true)
     }
-
 }
 
 struct MonitorWatchProvider: AppIntentTimelineProvider {
     var style: WatchWidgetStyle? = nil
+
     private func resolvedStyle(_ configuration: MonitorComplicationIntent) -> WatchWidgetStyle {
         style ?? (configuration.layout == .network ? .network : .resources)
     }
+
     func recommendations() -> [AppIntentRecommendation<MonitorComplicationIntent>] {
         let hosts = Array(ComplicationHostQuery.all().prefix(12))
         if hosts.isEmpty {
@@ -128,18 +139,25 @@ struct MonitorWatchProvider: AppIntentTimelineProvider {
         return hosts.map { host in
             let intent = MonitorComplicationIntent()
             intent.host = host
-            return AppIntentRecommendation(intent: intent, description: "\(host.name) · \(host.source.title)")
+            return AppIntentRecommendation(intent: intent, description: host.name)
         }
     }
+
     func placeholder(in context: Context) -> MonitorWatchEntry {
-        var entry = MonitorWatchEntry.sample; entry.style = style ?? .resources; return entry
+        var entry = MonitorWatchEntry.sample
+        entry.style = style ?? .resources
+        return entry
     }
+
     func snapshot(for configuration: MonitorComplicationIntent, in context: Context) async -> MonitorWatchEntry {
         if context.isPreview {
-            var entry = MonitorWatchEntry.sample; entry.style = resolvedStyle(configuration); return entry
+            var entry = MonitorWatchEntry.sample
+            entry.style = resolvedStyle(configuration)
+            return entry
         }
         return await entry(for: configuration)
     }
+
     func timeline(for configuration: MonitorComplicationIntent, in context: Context) async -> Timeline<MonitorWatchEntry> {
         let value = await entry(for: configuration)
         var entries = [value]
@@ -155,29 +173,76 @@ struct MonitorWatchProvider: AppIntentTimelineProvider {
     }
 
     private func entry(for configuration: MonitorComplicationIntent) async -> MonitorWatchEntry {
-        let source = configuration.host?.source ?? WatchConnection.defaults.string(forKey: "watch.source.v1")
-            .flatMap(WatchSource.init(rawValue:)) ?? .mac
         let displayStyle = resolvedStyle(configuration)
-        let address = source.savedAddress
-        guard !address.isEmpty else { return MonitorWatchEntry(date: .now, host: nil, metric: configuration.metric, source: source, layout: configuration.layout, style: displayStyle, configured: false) }
-        var catalog = WatchConnection.cached(source)
+        let now = Date()
+        var catalog = WatchConnection.cached()
+        let cacheUpdatedAt = WatchConnection.lastCacheUpdatedAt
+        let serverURL = WatchConnection.serverURL
+        let token = WatchCredential.read()
+        let hasCloudFallback = !serverURL.isEmpty && !token.isEmpty
+
+        guard catalog != nil || hasCloudFallback || WatchConnection.isPaired else {
+            return MonitorWatchEntry(
+                date: now,
+                host: nil,
+                metric: configuration.metric,
+                layout: configuration.layout,
+                style: displayStyle,
+                configured: false
+            )
+        }
+
+        // L1 Cache Check: If WatchCatalog was pushed via WCSession (or refreshed) within the last
+        // 12 minutes, serve the App Group cache directly with zero network radio wakeups.
+        // L2 Cloud Fallback: If cache is older than 12 minutes and cloud credentials exist,
+        // fetch aggregated multi-host snapshots from sshmon-server and update the shared cache.
         var failed = false
-        do {
-            let fetched = try await WatchFetcher.fetch(address: address, token: WatchCredential.read(source))
-            guard source.savedAddress == address else {
-                return MonitorWatchEntry(date: .now, host: nil, metric: configuration.metric, source: source, layout: configuration.layout, style: displayStyle, configured: false)
+        let isFreshCache = WatchSyncContract.isFreshWidgetCache(
+            hasCatalog: catalog != nil,
+            updatedAt: cacheUpdatedAt,
+            now: now
+        )
+        if !isFreshCache, hasCloudFallback {
+            do {
+                let fetched = try await WatchFetcher.fetch(address: serverURL, token: token)
+                guard WatchConnection.serverURL == serverURL else {
+                    return MonitorWatchEntry(
+                        date: .now,
+                        host: nil,
+                        metric: configuration.metric,
+                        layout: configuration.layout,
+                        style: displayStyle,
+                        configured: false
+                    )
+                }
+                catalog = fetched
+                WatchConnection.save(fetched, channel: .cloudServer, syncedAt: fetched.generatedAt)
+            } catch {
+                failed = true
             }
-            catalog = fetched
-            WatchConnection.save(fetched, source: source)
-        } catch { failed = true }
+        }
+
         let hosts = catalog?.hosts ?? []
         let host: HostSnapshot?
-        if let selected = configuration.host { host = hosts.first { $0.hostID == selected.hostID } }
-        else if displayStyle == .attention { host = WatchDisplayPolicy.attentionHost(hosts, at: Date()) }
-        else if let saved = WatchConnection.defaults.string(forKey: "watch.\(source.rawValue).selected-host.v1"), let id = UUID(uuidString: saved) {
-            host = hosts.first { $0.hostID == id }
-        } else { host = hosts.first }
-        return MonitorWatchEntry(date: .now, host: host, metric: configuration.metric, source: source, layout: configuration.layout, style: displayStyle, hosts: WatchDisplayPolicy.fleet(hosts, preferredID: configuration.host?.hostID), failed: failed)
+        if let selected = configuration.host, let targetID = selected.hostID {
+            host = hosts.first { $0.hostID == targetID }
+        } else if displayStyle == .attention {
+            host = WatchDisplayPolicy.attentionHost(hosts, at: now)
+        } else if let defaultID = WatchConnection.selectedWidgetHostID {
+            host = hosts.first { $0.hostID == defaultID } ?? hosts.first
+        } else {
+            host = hosts.first
+        }
+
+        return MonitorWatchEntry(
+            date: now,
+            host: host,
+            metric: configuration.metric,
+            layout: configuration.layout,
+            style: displayStyle,
+            hosts: WatchDisplayPolicy.fleet(hosts, preferredID: configuration.host?.hostID),
+            failed: failed
+        )
     }
 }
 
@@ -191,13 +256,17 @@ struct MonitorComplicationView: View {
         let first = entry.metric == .cpu ? 0 : (entry.metric == .memory ? 1 : 2)
         return [values[first]] + values.enumerated().filter { $0.offset != first }.map(\.element)
     }
+
     var body: some View {
         Group {
             switch family {
             case .accessoryCircular:
-                CompactResourceReadings(host: entry.host, stale: entry.stale,
-                    firstIndex: entry.metric == .cpu ? 0 : (entry.metric == .memory ? 1 : 2))
-                    .widgetLabel { Text(entry.stale ? entry.status : "C / M / D %") }
+                CompactResourceReadings(
+                    host: entry.host,
+                    stale: entry.stale,
+                    firstIndex: entry.metric == .cpu ? 0 : (entry.metric == .memory ? 1 : 2)
+                )
+                .widgetLabel { Text(entry.stale ? entry.status : "C / M / D %") }
             case .accessoryCorner:
                 Text(core.map { $0.1.map { String(format: "%.0f", $0) } ?? "—" }.joined(separator: "·"))
                     .font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -207,8 +276,14 @@ struct MonitorComplicationView: View {
             case .accessoryInline:
                 Text("\(entry.stale ? "! " : "")C\(WatchFormat.percent(entry.host?.cpuPercent)) M\(WatchFormat.percent(entry.host?.memoryPercent)) D\(WatchFormat.percent(entry.host?.diskPercent))")
             default:
-                InstrumentWidget(style: entry.style, host: entry.host, hosts: entry.hosts, now: entry.date,
-                                 failed: entry.failed, message: entry.status)
+                InstrumentWidget(
+                    style: entry.style,
+                    host: entry.host,
+                    hosts: entry.hosts,
+                    now: entry.date,
+                    failed: entry.failed,
+                    message: entry.status
+                )
             }
         }
         .containerBackground(for: .widget) { renderingMode == .fullColor ? WatchPalette.surface : Color.clear }
@@ -216,10 +291,12 @@ struct MonitorComplicationView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary)
     }
+
     private var deepLink: URL {
         guard let host = entry.host else { return URL(string: "sshmon-watch://settings")! }
-        return URL(string: "sshmon-watch://host/\(host.hostID.uuidString)?source=\(entry.source.rawValue)")!
+        return URL(string: "sshmon-watch://host/\(host.hostID.uuidString)")!
     }
+
     private var accessibilitySummary: String {
         if entry.style == .fleet, !entry.hosts.isEmpty {
             return entry.hosts.map { host in
@@ -244,7 +321,8 @@ struct FixedStyleProvider: AppIntentTimelineProvider {
         let hosts = Array(ComplicationHostQuery.all().prefix(12))
         if hosts.isEmpty { return [AppIntentRecommendation(intent: MonitorHostIntent(), description: style.title)] }
         return hosts.map { host in
-            let intent = MonitorHostIntent(); intent.host = host
+            let intent = MonitorHostIntent()
+            intent.host = host
             return AppIntentRecommendation(intent: intent, description: "\(host.name) · \(style.title)")
         }
     }
@@ -313,4 +391,3 @@ struct FleetWatchWidget: Widget {
 struct AttentionWatchWidget: Widget {
     var body: some WidgetConfiguration { instrumentConfiguration(.attention) }
 }
-

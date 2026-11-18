@@ -266,7 +266,7 @@ struct InstrumentWidget: View {
                 } else {
                     HStack { ResourceMark().frame(width: 12, height: 9); Text(style.title).fontWeight(.semibold) }
                     Spacer(minLength: 1)
-                    Text(message ?? "打开 App 设置连接").font(.system(size: 11, weight: .medium))
+                    Text(message ?? "在 iPhone 打开 App 自动同步").font(.system(size: 11, weight: .medium))
                     Text("CPU —    内存 —    磁盘 —").font(.system(size: 9)).foregroundStyle(WatchPalette.secondary)
                     Spacer(minLength: 0)
                 }

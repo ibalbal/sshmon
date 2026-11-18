@@ -41,10 +41,10 @@ public enum WatchTransportError: Error, LocalizedError {
     case invalidAddress, invalidData, unauthorized, serverUnavailable
     public var errorDescription: String? {
         switch self {
-        case .invalidAddress: return "请输入 HTTPS 地址，或局域网内 Mac 的 HTTP 地址。"
-        case .invalidData: return "收到的监控数据无效，请更新 Mac 与手表 App 后重试。"
-        case .unauthorized: return "访问令牌不正确，请与 Mac 上的令牌核对。"
-        case .serverUnavailable: return "暂时无法读取监控数据，请确认 Mac 已开启手表共享。"
+        case .invalidAddress: return "云端服务地址无效，请在 iPhone 端检查同步配置。"
+        case .invalidData: return "收到的监控数据无效，请更新 iPhone 与手表 App 后重试。"
+        case .unauthorized: return "云端访问令牌已失效，请在 iPhone 打开 SSH Mon 重新同步。"
+        case .serverUnavailable: return "暂时无法连接云端聚合服务，已保留本地快照。"
         }
     }
 }
@@ -65,6 +65,25 @@ public enum WatchEndpoint {
         return url
     }
 
+    public static func normalizedBaseURL(from address: String) throws -> String {
+        let endpoint = try url(from: address)
+        guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            throw WatchTransportError.invalidAddress
+        }
+        parts.path = ""
+        guard let normalized = parts.url?.absoluteString, !normalized.isEmpty else {
+            throw WatchTransportError.invalidAddress
+        }
+        return normalized
+    }
+
+    public static func displayHost(from address: String) -> String {
+        guard let parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = parts.host, !host.isEmpty else { return "" }
+        if let port = parts.port { return "\(host):\(port)" }
+        return host
+    }
+
     private static func isLocalHost(_ host: String) -> Bool {
         if host.hasSuffix(".local"), host.count > 6 { return true }
         let pieces = host.split(separator: ".", omittingEmptySubsequences: false)
@@ -77,6 +96,133 @@ public enum WatchEndpoint {
         guard bytes.count == 4 else { return false }
         return bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1])) ||
             (bytes[0] == 192 && bytes[1] == 168)
+    }
+}
+
+public struct WatchSyncPayload: Equatable, Sendable {
+    public var serverURL: String?
+    public var watchToken: String?
+    public var catalog: WatchCatalog?
+    public var syncedAt: Date?
+
+    public init(serverURL: String? = nil, watchToken: String? = nil, catalog: WatchCatalog? = nil, syncedAt: Date? = nil) {
+        self.serverURL = serverURL
+        self.watchToken = watchToken
+        self.catalog = catalog
+        self.syncedAt = syncedAt
+    }
+
+    public var hasMeaningfulContent: Bool {
+        serverURL != nil || watchToken != nil || catalog != nil
+    }
+
+    public var isExplicitClear: Bool {
+        let serverCleared = serverURL == ""
+        let tokenCleared = watchToken == ""
+        let hasNoHosts = catalog == nil || (catalog?.hosts.isEmpty == true)
+        if serverCleared && (watchToken == nil || tokenCleared) && hasNoHosts { return true }
+        if tokenCleared && serverURL == nil && hasNoHosts { return true }
+        return false
+    }
+}
+
+/// Shared wire contract between SSHMonIOS WCSession push/reply and SSHMonWatch L1/L2 sync.
+public enum WatchSyncContract {
+    public static let serverURLKey = "serverURL"
+    public static let watchTokenKey = "watchToken"
+    public static let catalogDataKey = "catalogData"
+    public static let syncedAtKey = "syncedAt"
+    public static let actionKey = "action"
+    public static let requestSyncAction = "requestSync"
+    public static let widgetL1FreshnessInterval: TimeInterval = 12 * 60
+    public static let requestTimeoutSeconds: TimeInterval = 2.5
+
+    public static var requestSyncMessage: [String: String] {
+        [actionKey: requestSyncAction]
+    }
+
+    public static func isValidWatchToken(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (16...256).contains(trimmed.utf8.count) && trimmed.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
+    public static func parse(_ dictionary: [String: Any]) -> WatchSyncPayload {
+        var payload = WatchSyncPayload()
+
+        if let rawServer = dictionary[serverURLKey] as? String {
+            let trimmed = rawServer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                payload.serverURL = ""
+            } else if let normalized = try? WatchEndpoint.normalizedBaseURL(from: trimmed) {
+                payload.serverURL = normalized
+            }
+        }
+
+        if let rawToken = dictionary[watchTokenKey] as? String {
+            let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                payload.watchToken = ""
+            } else if isValidWatchToken(trimmed) {
+                payload.watchToken = trimmed
+            }
+        }
+
+        if let data = dictionary[catalogDataKey] as? Data, let decoded = try? WatchCatalog.decode(data) {
+            payload.catalog = decoded
+        } else if let base64 = dictionary[catalogDataKey] as? String,
+                  let data = Data(base64Encoded: base64),
+                  let decoded = try? WatchCatalog.decode(data) {
+            payload.catalog = decoded
+        }
+
+        if let ms = millisecondsValue(dictionary[syncedAtKey]), ms.isFinite, ms > 0 {
+            payload.syncedAt = Date(timeIntervalSince1970: ms / 1000.0)
+        }
+
+        return payload
+    }
+
+    private static func millisecondsValue(_ raw: Any?) -> Double? {
+        if let value = raw as? Double { return value }
+        if let value = raw as? Int64 { return Double(value) }
+        if let value = raw as? Int { return Double(value) }
+        if let number = raw as? NSNumber { return number.doubleValue }
+        return nil
+    }
+
+    public static func effectiveCacheTimestamp(syncedAt: Date?, catalogGeneratedAt: Date?, receivedAt: Date = Date()) -> Date {
+        let candidate = syncedAt ?? catalogGeneratedAt ?? receivedAt
+        let skew = candidate.timeIntervalSince(receivedAt)
+        if !candidate.timeIntervalSince1970.isFinite || skew > 60 {
+            return receivedAt
+        }
+        return min(receivedAt, candidate)
+    }
+
+    public static func isFreshWidgetCache(
+        hasCatalog: Bool,
+        updatedAt: Date?,
+        now: Date = Date(),
+        maximumAge: TimeInterval = widgetL1FreshnessInterval
+    ) -> Bool {
+        guard hasCatalog, let updatedAt, updatedAt.timeIntervalSince1970.isFinite else { return false }
+        let age = now.timeIntervalSince(updatedAt)
+        return age >= -60 && age <= maximumAge
+    }
+
+    /// Parses plain "<uuid>" complication IDs as well as legacy "mac:<uuid>" and "server:<uuid>" IDs.
+    public static func parseComplicationHostID(_ rawID: String) -> UUID? {
+        let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let uuid = UUID(uuidString: trimmed) {
+            return uuid
+        }
+        let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              parts[0] == "mac" || parts[0] == "server",
+              let uuid = UUID(uuidString: String(parts[1])) else {
+            return nil
+        }
+        return uuid
     }
 }
 
