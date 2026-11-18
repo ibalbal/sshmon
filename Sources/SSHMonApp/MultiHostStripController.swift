@@ -55,6 +55,7 @@ final class MonitorDockSession: ObservableObject {
     func interactionClockReset() { interaction.resetClock(now: now); publish() }
     func hover(_ id: UUID, entered: Bool) {
         guard preferences.hoverPreview else { return }
+        if terminalExpanded, let previewID, model.existingTerminalSession(for: previewID)?.isPinned == true { return }
         refreshTerminalFocus()
         interaction.hover(id, entered: entered, now: now); publish()
     }
@@ -88,7 +89,12 @@ final class MonitorDockSession: ObservableObject {
         dismiss(); query = ""; alertsOnly = false
         model.updateDockPreferences { $0.expanded.toggle(); $0.selectedHostID = interaction.currentID }
     }
-    func detach(_ id: UUID) { model.showPanel(for: id); dismiss() }
+    func detach(_ id: UUID) {
+        let expandTerminal = terminalExpanded && previewID == id
+        dismiss()
+        if expandTerminal { model.openTerminal(for: id, toggle: false) }
+        else { model.showPanel(for: id) }
+    }
     func favorite(_ id: UUID) {
         model.updateDockPreferences { if !$0.favorites.insert(id).inserted { $0.favorites.remove(id) } }
     }
@@ -137,6 +143,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     private var draggingPreview = false
     private var hostIDs: [UUID] = []
     private var presentedTerminal: SSHTerminalSession?
+    private var isTerminalPinned: Bool {
+        session.terminalExpanded && presentedTerminal?.isPinned == true
+    }
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
     private var previewHeight: CGFloat = 680
     private var layoutWasExpanded = false
@@ -347,7 +356,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         detailPlacement.pin(preview.frame); persistDetailPlacement()
         previewHeight = preview.frame.height
         if session.terminalExpanded, let id = session.previewID {
-            terminalWidth = max(400, preview.frame.width - (model.states[id]?.preferences.width ?? 320) - 1)
+            terminalWidth = ServerDetailLayout.terminalWidthBudget(
+                windowWidth: preview.frame.width,
+                monitorWidth: model.states[id]?.preferences.width ?? 320)
         }
         presentedTerminal?.refreshDimensions()
     }
@@ -372,10 +383,11 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         updateTimerCadence()
     }
     func applicationActivated(processIdentifier: pid_t) {
+        guard !isTerminalPinned else { return }
         if processIdentifier != ProcessInfo.processInfo.processIdentifier { session.dismiss() }
     }
     func closeIfOutside(event: NSEvent? = nil) {
-        guard session.previewID != nil, !session.interaction.menuOpen, !draggingPreview else { return }
+        guard session.previewID != nil, !isTerminalPinned, !session.interaction.menuOpen, !draggingPreview else { return }
         // Native authentication is a separate window owned by this app.
         if let window = event?.window, window === panel || window === preview || window.level == .modalPanel { return }
         let point = NSEvent.mouseLocation

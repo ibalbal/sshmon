@@ -19,7 +19,7 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
     private let closeButton = NSButton()
     private let caseSensitiveButton = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
     private let regexButton = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
-    private let wholeWordButton = NSButton(checkboxWithTitle: "Word", target: nil, action: nil)
+    private let wholeWordButton = NSButton(checkboxWithTitle: "全词", target: nil, action: nil)
 
     var searchText: String {
         get { searchField.stringValue }
@@ -56,7 +56,7 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
 
-        searchField.placeholderString = "Find"
+        searchField.placeholderString = "查找输出…"
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.sendsSearchStringImmediately = true
@@ -65,21 +65,21 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        configureButton(previousButton, symbol: "chevron.up", tooltip: "Previous")
+        configureButton(previousButton, symbol: "chevron.up", tooltip: "上一个匹配 (⇧⌘G)")
         previousButton.target = self
         previousButton.action = #selector(previousTapped)
 
-        configureButton(nextButton, symbol: "chevron.down", tooltip: "Next")
+        configureButton(nextButton, symbol: "chevron.down", tooltip: "下一个匹配 (⌘G)")
         nextButton.target = self
         nextButton.action = #selector(nextTapped)
 
-        configureButton(closeButton, symbol: "xmark", tooltip: "Close")
+        configureButton(closeButton, symbol: "xmark", tooltip: "关闭查找 (Esc)")
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        configureOptionButton(caseSensitiveButton, tooltip: "Case Sensitive")
-        configureOptionButton(regexButton, tooltip: "Regex")
-        configureOptionButton(wholeWordButton, tooltip: "Whole Word")
+        configureOptionButton(caseSensitiveButton, tooltip: "区分大小写")
+        configureOptionButton(regexButton, tooltip: "正则表达式")
+        configureOptionButton(wholeWordButton, tooltip: "全词匹配")
 
         let stack = NSStackView(views: [
             searchField,

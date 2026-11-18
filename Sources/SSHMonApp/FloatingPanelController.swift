@@ -9,6 +9,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     private var applyingFrame = false
     private(set) var terminalSession: SSHTerminalSession?
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
+    private var terminalHeight: CGFloat = 680
     let presentation = ServerDetailPresentation()
     private var contentInstalled = false
     var isContentMounted: Bool { contentInstalled }
@@ -66,11 +67,11 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         panel.appearance = model.preferences.appearance.nativeAppearance
         panel.level = model.preferences.alwaysOnTop ? .floating : .normal
         panel.collectionBehavior = model.preferences.allSpaces ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.fullScreenAuxiliary]
-        panel.ignoresMouseEvents = model.preferences.clickThrough
+        panel.ignoresMouseEvents = model.preferences.clickThrough && terminalSession == nil
         panel.alphaValue = model.preferences.opacity
         let oldFrame = panel.frame
         let visibleCount = model.preferences.moduleOrder.filter { !model.preferences.hiddenModules.contains($0) }.count
-        let height: CGFloat = terminalSession != nil ? 680 : (model.preferences.compact ? 183 : min(740, max(190, CGFloat(visibleCount) * 95 + 90)))
+        let height: CGFloat = terminalSession != nil ? terminalHeight : (model.preferences.compact ? 183 : min(740, max(190, CGFloat(visibleCount) * 95 + 90)))
         let screen = MonitorScreenGeometry.visibleFrame(for: panel)
         let size = ServerDetailLayout.size(monitorWidth: model.preferences.width, terminalExpanded: terminalSession != nil,
             terminalWidth: terminalWidth, height: height, screen: screen.size)
@@ -126,7 +127,8 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     func windowWillStartLiveResize(_ notification: Notification) { presentation.finish() }
     func windowDidEndLiveResize(_ notification: Notification) {
         if let terminalSession {
-            terminalWidth = max(400, panel.frame.width - model.preferences.width - 1)
+            terminalWidth = ServerDetailLayout.terminalWidthBudget(windowWidth: panel.frame.width, monitorWidth: model.preferences.width)
+            terminalHeight = max(280, panel.frame.height)
             terminalSession.refreshDimensions(); persistFrame(); return
         }
         let width = panel.frame.width

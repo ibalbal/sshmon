@@ -407,7 +407,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     func setupOptions ()
     {
         setupOptions (width: getEffectiveWidth (size: bounds.size), height: bounds.height)
-        layer?.backgroundColor = nativeBackgroundColor.cgColor
+        layer?.backgroundColor = clearsDefaultBackground ? NSColor.clear.cgColor : nativeBackgroundColor.cgColor
     }
 
     /// This controls whether the backspace should send ^? or ^H, the default is ^?
@@ -443,7 +443,25 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             settingBg = true
             _nativeBg = newValue
             terminal.backgroundColor = nativeBackgroundColor.getTerminalColor ()
+            if clearsDefaultBackground {
+                layer?.backgroundColor = NSColor.clear.cgColor
+            } else {
+                layer?.backgroundColor = nativeBackgroundColor.cgColor
+            }
             settingBg = false
+        }
+    }
+
+    /// When true, un-inverted default cell backgrounds render transparent so window vibrance shows through,
+    /// while `nativeBackgroundColor` remains an opaque semantic surface color for inverse video, dim blending, and previews.
+    public var clearsDefaultBackground: Bool = false {
+        didSet {
+            if clearsDefaultBackground {
+                layer?.backgroundColor = NSColor.clear.cgColor
+            } else {
+                layer?.backgroundColor = nativeBackgroundColor.cgColor
+            }
+            colorsChanged()
         }
     }
     
@@ -682,6 +700,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 #endif
         guard let currentContext = getCurrentGraphicsContext() else {
             return
+        }
+        if clearsDefaultBackground {
+            currentContext.clear(dirtyRect)
         }
         drawTerminalContents (dirtyRect: dirtyRect, context: currentContext, bufferOffset: terminal.displayBuffer.yDisp)
     }
@@ -931,7 +952,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     // doCommand/noop: - but more research needs to take place to figure out the priority
     // of those keys.
     //
-    public override func keyDown(with event: NSEvent) {
+    open override func keyDown(with event: NSEvent) {
         selection.active = false
         let eventFlags = event.modifierFlags
 

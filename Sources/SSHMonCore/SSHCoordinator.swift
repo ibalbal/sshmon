@@ -29,9 +29,9 @@ public actor SSHCoordinator {
                                           credentialStore: credentialStore, interaction: interaction)
         active = runner
         defer { active = nil }
-        return try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) { try runner.execute() }.value
-        } onCancel: { runner.cancel(reason: .cancelled) }
+        return try await SSHBlockingExecutor.run(onCancel: { runner.cancel(reason: .cancelled) }) {
+            try runner.execute()
+        }
     }
 
     public func cancel() { active?.cancel(reason: .cancelled) }
@@ -58,9 +58,9 @@ public actor SSHCoordinator {
                                           onSnapshot: onSnapshot, interaction: interaction)
         active = runner
         defer { active = nil }
-        return try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) { try runner.execute() }.value
-        } onCancel: { runner.cancel(reason: .cancelled) }
+        return try await SSHBlockingExecutor.run(onCancel: { runner.cancel(reason: .cancelled) }) {
+            try runner.execute()
+        }
     }
 
     public func resetHostTrust(configuration: SSHConnectionConfiguration, includeUserKnownHosts: Bool = true) throws {
@@ -74,6 +74,36 @@ public actor SSHCoordinator {
         // The pre-release v1 hash had no recoverable server index. Remove the
         // current legacy context too; unrelated legacy contexts are not guessed.
         try credentialStore.delete(prefix: SSHCredentialReference.legacyPrefix(configuration))
+    }
+}
+
+enum SSHBlockingExecutor {
+    static func run<T: Sendable>(
+        onCancel: @escaping @Sendable () -> Void,
+        operation: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        if Task.isCancelled {
+            onCancel()
+            throw SSHError.cancelled
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    onCancel()
+                    continuation.resume(throwing: SSHError.cancelled)
+                    return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        continuation.resume(returning: try operation())
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            onCancel()
+        }
     }
 }
 
@@ -120,7 +150,7 @@ enum SSHArguments {
                          "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
                          "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no",
                          "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
-                         "-o", "PermitLocalCommand=no", "-o", "LogLevel=ERROR"]
+                         "-o", "PermitLocalCommand=no", "-o", "ForkAfterAuthentication=no", "-o", "LogLevel=ERROR"]
         let appKnownHosts = value.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
         arguments += ["-o", "UserKnownHostsFile=" + SSHKnownHostsStore.optionValue(appFile: appKnownHosts, includeUserDefault: value.knownHostsPath == nil)]
         if !value.usesSSHConfig || value.jumpChannelID != nil { arguments += ["-F", "/dev/null"] }
@@ -150,12 +180,12 @@ enum SSHArguments {
         }
         // Only the fixed command crosses the remote shell boundary. Script bytes
         // travel over stdin, never via string interpolation of host/user input.
-        arguments += [value.host, "LC_ALL=C sh -s"]
+        arguments += ["-o", "RemoteCommand=none", value.host, "LC_ALL=C sh -s"]
         return arguments
     }
 
     static func monitorMaster(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
-        let options = Array(make(value).dropLast(2)).map {
+        let options = Array(make(value).dropLast(4)).map {
             switch $0 {
             case "ControlMaster=no": return "ControlMaster=yes"
             case "ControlPath=none": return "ControlPath=" + controlPath
@@ -170,7 +200,7 @@ enum SSHArguments {
     static func monitorSession(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
         var muxOnly = value
         muxOnly.jumpProxyCommand = "/usr/bin/false"
-        let options = Array(make(muxOnly).dropLast(2)).map {
+        let options = Array(make(muxOnly).dropLast(4)).map {
             switch $0 {
             case "BatchMode=no": return "BatchMode=yes"
             case "ControlPath=none": return "ControlPath=" + controlPath
@@ -181,7 +211,8 @@ enum SSHArguments {
         // A missing master must fail closed instead of authenticating again.
         // ProxyCommand must precede ProxyJump, including "none": OpenSSH keeps
         // the first of those directives and otherwise ignores our false proxy.
-        return options + ["-o", "ProxyCommand=/usr/bin/false", "-o", "ProxyJump=none", value.host, "LC_ALL=C sh -s"]
+        return options + ["-o", "ProxyCommand=/usr/bin/false", "-o", "ProxyJump=none",
+                          "-o", "RemoteCommand=none", value.host, "LC_ALL=C sh -s"]
     }
 }
 
@@ -283,6 +314,12 @@ final class SSHAuthenticationBroker: @unchecked Sendable {
         persistenceLock.lock(); defer { persistenceLock.unlock() }
         persistenceClosed = true
         lock.lock(); pendingSaves.removeAll(); lock.unlock()
+    }
+
+    func clearTransientSecrets() {
+        lock.lock()
+        secrets.removeAll()
+        lock.unlock()
     }
 
     private func validSecret(_ value: String) -> Bool {

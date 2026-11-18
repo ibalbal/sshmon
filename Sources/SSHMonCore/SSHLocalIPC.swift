@@ -133,7 +133,8 @@ final class SSHAskpassServer: @unchecked Sendable {
     private var listener: Int32 = -1
     private var clients: Set<Int32> = []
     private var sshPID: pid_t = 0
-    private var stopped = false
+    private var acceptingStopped = false
+    private var directoryRemoved = false
 
     init(helperURL: URL, interaction: @escaping @Sendable (SSHAskpassRequest) -> SSHAskpassReply) throws {
         helperPath = helperURL.resolvingSymlinksInPath().path
@@ -166,15 +167,20 @@ final class SSHAskpassServer: @unchecked Sendable {
     }
 
     func start(sshPID: pid_t) {
-        lock.lock(); self.sshPID = sshPID; let descriptor = listener; lock.unlock()
+        lock.lock()
+        self.sshPID = sshPID
+        let descriptor = listener
+        let alreadyStopped = acceptingStopped
+        lock.unlock()
         SSHOrphanSweeper.recordOwner(directory: directory, sshPID: sshPID)
+        guard !alreadyStopped, descriptor >= 0 else { return }
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             while true {
                 let client = Darwin.accept(descriptor, nil, nil)
                 if client < 0 { if errno == EINTR { continue }; break }
                 SSHLocalWire.configure(client)
                 lock.lock()
-                if stopped { lock.unlock(); Darwin.close(client); break }
+                if acceptingStopped { lock.unlock(); Darwin.close(client); break }
                 clients.insert(client)
                 lock.unlock()
                 handle(client)
@@ -183,13 +189,23 @@ final class SSHAskpassServer: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    func stopAccepting() {
         lock.lock()
-        guard !stopped else { lock.unlock(); return }
-        stopped = true
+        guard !acceptingStopped else { lock.unlock(); return }
+        acceptingStopped = true
         let descriptor = listener; listener = -1
         if descriptor >= 0 { _ = shutdown(descriptor, SHUT_RDWR); Darwin.close(descriptor) }
         for client in clients { _ = shutdown(client, SHUT_RDWR) }
+        lock.unlock()
+        _ = Darwin.unlink(socketPath)
+        try? FileManager.default.removeItem(atPath: socketPath)
+    }
+
+    func stop() {
+        stopAccepting()
+        lock.lock()
+        guard !directoryRemoved else { lock.unlock(); return }
+        directoryRemoved = true
         lock.unlock()
         try? FileManager.default.removeItem(at: directory)
     }

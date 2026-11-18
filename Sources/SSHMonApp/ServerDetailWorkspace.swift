@@ -33,7 +33,7 @@ struct ServerDetailWorkspace: View {
                     .clipped()
                 if let terminal = presentation.terminal {
                     MonitorColor.line.frame(width: 1)
-                    SSHTerminalPane(session: terminal, connect: connectTerminal, collapse: collapseTerminal)
+                    SSHTerminalPane(session: terminal, connect: connectTerminal, collapse: collapseTerminal, showsPin: previewActions != nil)
                         .id(terminal.server.id)
                         .frame(width: max(0, geometry.size.width - monitorWidth - 1), height: geometry.size.height)
                         .opacity(presentation.terminalOpacity).clipped()

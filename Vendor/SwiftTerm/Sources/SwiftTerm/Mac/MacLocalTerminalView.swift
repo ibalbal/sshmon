@@ -149,6 +149,16 @@ open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate, LocalPr
     open func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
         //
     }
+
+    open func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        if let url = URL(string: link) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    open func bell(source: TerminalView) {
+        NSSound.beep()
+    }
     
     /**
      * Launches a child process inside a pseudo-terminal.

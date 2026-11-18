@@ -19,28 +19,38 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     @Published private(set) var message = ""
     @Published private(set) var columns = 80
     @Published private(set) var rows = 24
-    @Published private(set) var fontSize = SSHTerminalAppearance.defaultFontSize
+    @Published private(set) var fontSize: CGFloat
     @Published private(set) var historyOffset = 0
     @Published private(set) var hasNewOutput = false
     @Published private(set) var canCopy = false
     @Published private(set) var hasStarted = false
     @Published var inputFocused = false
+    @Published var isPinned = false
+    @Published private(set) var optionAsMeta = false
+    @Published private(set) var remoteDirectory = ""
+    @Published private(set) var bellActive = false
     var isPresented = false
     var didConnect: (() -> Void)?
     private let presenter: AuthenticationPresenter
     private let authenticationScope = UUID()
     private var connection: SSHInteractiveConnection?
     private var task: Task<Void, Never>?
+    private var bellTask: Task<Void, Never>?
     private var generation = UUID()
     private var previewShown = false
 
     init(server: ServerDefinition, isDemo: Bool, presenter: AuthenticationPresenter, jumpHost: SSHJumpChannel? = nil, useSavedCredentials: @escaping () -> Bool = { true }) {
         self.server = server; self.isDemo = isDemo; self.presenter = presenter; self.jumpHost = jumpHost; self.useSavedCredentials = useSavedCredentials
+        let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
+        let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
+        fontSize = initialFontSize
+        optionAsMeta = initialOptionAsMeta
         status = .idle
         terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))
         terminal.processDelegate = self
-        terminal.acceptsShellInput = !isDemo
-        SSHTerminalAppearance.apply(to: terminal)
+        terminal.acceptsShellInput = false
+        terminal.optionAsMetaKey = initialOptionAsMeta
+        SSHTerminalAppearance.apply(to: terminal, fontSize: initialFontSize)
         terminal.viewportChanged = { [weak self] offset, newOutput in self?.updateViewport(offset: offset, newOutput: newOutput) }
         terminal.selectionDidChange = { [weak self] selected in
             if self?.canCopy != selected { self?.canCopy = selected }
@@ -48,10 +58,26 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         terminal.fontAdjustment = { [weak self] amount in self?.changeFont(by: amount) }
         terminal.resetFontRequested = { [weak self] in self?.resetFont() }
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
-        terminal.optionAsMetaKey = false // Preserve native Option input and Chinese IME.
+        terminal.toggleOptionAsMetaRequested = { [weak self] in self?.toggleOptionAsMeta() }
+        terminal.reconnectRequested = { [weak self] in
+            guard let self, !self.isDemo else { return }
+            self.start(focusOnConnect: true)
+        }
+        terminal.bellTriggered = { [weak self] in self?.triggerBell() }
+        if !isDemo {
+            terminal.connectionMenuAction = { [weak self] in
+                guard let self else { return nil }
+                if self.status == .connected || self.status == .connecting {
+                    return ("断开 SSH", { [weak self] in self?.stop() })
+                } else {
+                    return ("重新连接", { [weak self] in self?.start(focusOnConnect: true) })
+                }
+            }
+        }
         terminal.changeScrollback(10_000)
         terminal.getTerminal().setCursorStyle(.blinkBar)
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) SSH 交互终端")
+        refreshDimensions()
     }
 
     var statusText: String {
@@ -89,11 +115,16 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
 
     func start(focusOnConnect: Bool = false) {
         guard !isDemo, status != .connecting, status != .connected else { return }
+        let wasEndedOrFailed = (status == .ended || status == .failed)
         stop()
         hasStarted = true
+        remoteDirectory = ""
         let current = UUID(); generation = current
         status = .connecting; message = ""
         terminal.acceptsShellInput = false
+        if wasEndedOrFailed {
+            terminal.feed(text: "\r\n\u{1b}[90m─── 正在重新连接 \(cleanLabel(server.displayName)) ───\u{1b}[0m\r\n")
+        }
         task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -128,11 +159,49 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
 
     func stop() {
         generation = UUID(); task?.cancel(); task = nil
+        bellTask?.cancel(); bellTask = nil
+        if bellActive { bellActive = false }
+        remoteDirectory = ""
         presenter.cancel(hostID: authenticationScope)
         terminal.acceptsShellInput = false
         if terminal.process.running { terminal.terminate() }
         connection?.cancel(); connection = nil
         if !isDemo { status = hasStarted ? .ended : .idle }
+    }
+
+    func toggleOptionAsMeta() {
+        optionAsMeta.toggle()
+        terminal.optionAsMetaKey = optionAsMeta
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta)
+        }
+    }
+
+    func handleNetworkOrWakeChange() {
+        guard !isDemo, status == .connected, let currentConnection = connection else { return }
+        let expectedGeneration = generation
+        Task { @MainActor [weak self] in
+            let muxAlive = await currentConnection.checkAlive()
+            guard let self, self.generation == expectedGeneration, self.status == .connected else { return }
+            let alive = muxAlive && self.terminal.process.running
+            guard !alive else { return }
+            self.status = .failed
+            self.message = "网络变化或休眠导致会话中断，按回车重连。"
+            self.remoteDirectory = ""
+            self.terminal.acceptsShellInput = false
+            if self.terminal.process.running { self.terminal.terminate() }
+            self.connection?.cancel(); self.connection = nil
+            self.terminal.feed(text: "\r\n\u{1b}[90m连接已中断。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
+        }
+    }
+
+    private func triggerBell() {
+        bellTask?.cancel()
+        if !bellActive { bellActive = true }
+        bellTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            self?.bellActive = false
+        }
     }
 
     func showPreview() {
@@ -160,6 +229,9 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         guard next != fontSize else { return }
         fontSize = next
         terminal.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredFontSize(fontSize)
+        }
         refreshDimensions()
     }
     func resetFont() { changeFont(by: SSHTerminalAppearance.defaultFontSize - fontSize) }
@@ -177,19 +249,49 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     }
     func clearScreen() {
         returnToLatest()
-        terminal.feed(text: "\u{1b}[2J\u{1b}[H")
+        if terminal.isAlternateScreen {
+            if status == .connected && terminal.acceptsShellInput {
+                terminal.send(source: terminal, data: [0x0C][...])
+            }
+            return
+        }
+        if status == .connected && terminal.acceptsShellInput {
+            terminal.feed(text: "\u{1b}[3J")
+            terminal.send(source: terminal, data: [0x0C][...])
+        } else {
+            terminal.feed(text: "\u{1b}[3J\u{1b}[2J\u{1b}[H")
+        }
     }
     func refreshDimensions() { columns = terminal.getTerminal().cols; rows = terminal.getTerminal().rows }
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { columns = newCols; rows = newRows }
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) { /* Keep the trusted host identity in the chrome. */ }
-    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+        let next: String
+        if let directory, !directory.isEmpty {
+            let rawPath: String
+            if let url = URL(string: directory), url.scheme?.lowercased() == "file" {
+                rawPath = url.path
+            } else {
+                rawPath = directory
+            }
+            let sanitized = cleanLabel(SSHOutputSanitizer.clean(rawPath))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            next = String(sanitized.prefix(64))
+        } else {
+            next = ""
+        }
+        if remoteDirectory != next {
+            remoteDirectory = next
+        }
+    }
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard status == .connected else { return }
         status = exitCode == 0 ? .ended : .failed
         message = exitCode == 0 ? "" : "SSH 会话已中断，输出已保留。"
+        remoteDirectory = ""
         terminal.acceptsShellInput = false
         connection?.cancel(); connection = nil
-        terminal.feed(text: "\r\n\u{1b}[90m会话已结束。可点击右上角重新连接。\u{1b}[0m\r\n")
+        terminal.feed(text: "\r\n\u{1b}[90m会话已结束。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
     }
 }
 
@@ -198,6 +300,7 @@ struct SSHTerminalPane: View {
     @ObservedObject var session: SSHTerminalSession
     let connect: () -> Void
     let collapse: () -> Void
+    var showsPin: Bool = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let secondary = Color(red: 0.61, green: 0.66, blue: 0.71)
@@ -214,7 +317,7 @@ struct SSHTerminalPane: View {
                     if session.hasStarted {
                         TerminalEmulator(view: session.terminal).id(session.server.id)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 4)
+                            .padding(.horizontal, 12).padding(.vertical, 4)
                     } else { emptyState }
                     if session.historyOffset > 0 {
                         Button(action: session.returnToLatest) {
@@ -228,7 +331,7 @@ struct SSHTerminalPane: View {
                                 .overlay { Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5) }
                         }.buttonStyle(.plain).help("返回最新输出并恢复跟随")
                             .accessibilityLabel(session.hasNewOutput ? "有新输出，返回最新" : "返回最新输出")
-                            .padding(.trailing, 24).padding(.bottom, 8)
+                            .padding(.trailing, 16).padding(.bottom, 8)
                             .transition(.opacity)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -259,6 +362,14 @@ struct SSHTerminalPane: View {
                 .disabled(!session.hasStarted).help("查找输出（⌘F）").accessibilityLabel("查找终端输出")
             Button(action: session.copyOutput) { Image(systemName: "doc.on.doc") }
                 .disabled(!session.canCopy).help("复制选中文字（⌘C）").accessibilityLabel("复制选中的终端输出")
+            if showsPin {
+                Button { session.isPinned.toggle() } label: {
+                    Image(systemName: session.isPinned ? "pin.fill" : "pin")
+                        .foregroundStyle(session.isPinned ? mint : secondary)
+                }
+                .help(session.isPinned ? "取消固定窗口（切换应用时自动收起）" : "固定窗口（切换应用或点击外部时不收起）")
+                .accessibilityLabel(session.isPinned ? "取消固定终端窗口" : "固定终端窗口")
+            }
             Button(action: collapse) { Image(systemName: "sidebar.right") }
                 .help("收起终端，保留会话").accessibilityLabel("收起终端，保留会话")
             Menu {
@@ -270,6 +381,15 @@ struct SSHTerminalPane: View {
                 Button("缩小字体  ⌘−") { session.changeFont(by: -1) }
                 Button("恢复默认字号  ⌘0", action: session.resetFont)
                 Button("清屏  ⌘K", action: session.clearScreen).disabled(!session.hasStarted)
+                Divider()
+                Toggle("将 Option 作为 Meta 键", isOn: Binding(
+                    get: { session.optionAsMeta },
+                    set: { enabled in
+                        if session.optionAsMeta != enabled {
+                            session.toggleOptionAsMeta()
+                        }
+                    }
+                ))
                 if !session.isDemo {
                     Divider()
                     if session.status == .connected || session.status == .connecting {
@@ -296,7 +416,12 @@ struct SSHTerminalPane: View {
 
     private var statusBar: some View {
         HStack(spacing: 6) {
-            Circle().fill(statusColor).frame(width: 4, height: 4)
+            Circle()
+                .fill(session.bellActive ? Color.white : statusColor)
+                .frame(width: 4, height: 4)
+                .scaleEffect(session.bellActive ? 1.35 : 1)
+                .shadow(color: session.bellActive ? mint.opacity(0.75) : .clear, radius: 3)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: session.bellActive)
             Text(session.statusText)
             if !session.message.isEmpty {
                 Text("·")
@@ -304,6 +429,10 @@ struct SSHTerminalPane: View {
             } else if session.status == .connected {
                 Text("·")
                 Text("\(session.userLabel)@\(cleanLabel(session.server.host))").lineLimit(1).truncationMode(.middle)
+                if !session.remoteDirectory.isEmpty {
+                    Text("·")
+                    Text(session.remoteDirectory).lineLimit(1).truncationMode(.head).help(session.remoteDirectory)
+                }
             }
             Spacer(minLength: 8)
             if session.historyOffset > 0 {

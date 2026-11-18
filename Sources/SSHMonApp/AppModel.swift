@@ -266,7 +266,7 @@ final class AppModel: ObservableObject {
         guard !isShuttingDown, let state = states[id] else { return nil }
         if let session = terminals[id] { return session }
         let session = SSHTerminalSession(server: state.server, isDemo: isDemo, presenter: presenter, jumpHost: jumpChannel(for: state.server), useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true })
-        session.didConnect = { [weak self] in self?.start(id, reveal: false) }
+        session.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
         terminals[id] = session
         return session
     }
@@ -275,10 +275,19 @@ final class AppModel: ObservableObject {
         panels[id]?.collapseTerminal()
         return terminalSession(for: id)
     }
-    func openTerminal(for id: UUID) {
+    func openTerminal(for id: UUID, toggle: Bool = true) {
         guard !isUpdatingServers, let session = terminalSession(for: id), let panel = panels[id] else { return }
         strip?.collapseTerminal(for: id)
-        panel.toggleTerminal(session)
+        detachedHostIDs.insert(id)
+        if panel.terminalSession != nil && (!toggle || !panel.panel.isVisible) {
+            panel.show()
+            panel.panel.makeKeyAndOrderFront(nil)
+            session.activate(in: panel.panel, focus: true)
+        } else {
+            panel.toggleTerminal(session)
+        }
+        persistDetachedPanels()
+        refreshDetailVisibility()
     }
     private func discardTerminal(for id: UUID) {
         panels[id]?.collapseTerminal()
@@ -544,8 +553,15 @@ final class AppModel: ObservableObject {
             isUpdatingServers = false
         }
     }
+    func checkTerminalsAfterNetworkOrWake() {
+        for terminal in terminals.values { terminal.handleNetworkOrWakeChange() }
+    }
     func suspendAll() { strip?.setSuspended(true); for connection in connections.values { connection.suspend() } }
-    func resumeAll() { strip?.setSuspended(false); for connection in connections.values { connection.resume() } }
+    func resumeAll() {
+        strip?.setSuspended(false)
+        for connection in connections.values { connection.resume() }
+        checkTerminalsAfterNetworkOrWake()
+    }
 
     func exportConfigurationData() throws -> Data {
         let archive = SSHMonConfigurationArchive(

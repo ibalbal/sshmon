@@ -128,6 +128,8 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         }
         guard ready else { throw SSHError.connectionFailed }
         keychainWarning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
+        server.stopAccepting()
+        broker.clearTransientSecrets()
         stage = .multiplexing
         let baseOutput = try startSession(basic, script: RemoteCollectorScript.basic, errorBuffer: basicError)
         stage = .collection

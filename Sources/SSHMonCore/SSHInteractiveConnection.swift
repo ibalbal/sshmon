@@ -50,9 +50,18 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
     }
 
     public func connect() async throws -> Launch {
-        try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) { [self] in try authenticate() }.value
-        } onCancel: { self.cancel() }
+        let handshakeScope = configuration.jumpChannelID.map { "jump:\($0.uuidString)" } ?? "direct:\(configuration.host.lowercased())"
+        let releaseHandshake: @Sendable () -> Void
+        do {
+            releaseHandshake = try await SSHHandshakeLimiter.shared.acquire(scope: handshakeScope)
+        } catch {
+            cancel()
+            throw SSHError.cancelled
+        }
+        defer { releaseHandshake() }
+        return try await SSHBlockingExecutor.run(onCancel: { [self] in cancel() }) { [self] in
+            try authenticate()
+        }
     }
 
     func authenticate() throws -> Launch {
@@ -107,18 +116,19 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             }
             try checkCancellation()
             // OpenSSH creates the mux listener only after successful authentication.
-            guard master.isRunning else { throw SSHError.connectionFailed }
-            let warning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
-            var environment = ProcessInfo.processInfo.environment
-            for key in Array(environment.keys) where key.hasPrefix("SSHMON_ASKPASS_") || key == "SSH_ASKPASS" {
-                environment.removeValue(forKey: key)
+            var ready = false
+            for attempt in 0..<5 {
+                try checkCancellation()
+                guard master.isRunning else { throw SSHError.connectionFailed }
+                if try checkMasterReady() { ready = true; break }
+                if attempt < 4 { Thread.sleep(forTimeInterval: 0.05) }
             }
-            environment["SSH_ASKPASS_REQUIRE"] = "never"
-            environment["TERM"] = "xterm-256color"
-            environment["COLORTERM"] = "truecolor"
-            environment["LANG"] = "en_US.UTF-8"
+            guard ready, master.isRunning else { throw SSHError.connectionFailed }
+            let warning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
+            server.stopAccepting()
+            broker.clearTransientSecrets()
             return Launch(arguments: SSHArguments.interactiveSession(configuration, controlPath: controlPath),
-                          environment: environment.map { "\($0.key)=\($0.value)" }, credentialWarning: warning)
+                          environment: Self.sanitizedInteractiveEnvironment(), credentialWarning: warning)
         } catch {
             cancel()
             _ = errorReader.wait(timeout: .now() + 0.3)
@@ -128,6 +138,67 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             }
             throw error
         }
+    }
+
+    static func sanitizedInteractiveEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+        var environment = base
+        for key in Array(environment.keys) where key.hasPrefix("SSHMON_ASKPASS_") || key == "SSH_ASKPASS" || key.hasPrefix("LC_") || key == "LANG" {
+            environment.removeValue(forKey: key)
+        }
+        environment["SSH_ASKPASS_REQUIRE"] = "never"
+        environment["TERM"] = "xterm-256color"
+        environment["COLORTERM"] = "truecolor"
+        return environment.map { "\($0.key)=\($0.value)" }
+    }
+
+    public func checkAlive() async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { [self] in
+                lock.lock()
+                let canCheck = !stopped && started
+                lock.unlock()
+                guard canCheck, master.isRunning, FileManager.default.fileExists(atPath: controlPath) else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                let alive = (try? checkMasterReady()) ?? false
+                continuation.resume(returning: alive)
+            }
+        }
+    }
+
+    private func checkMasterReady() throws -> Bool {
+        try checkCancellation()
+        let checker = Process()
+        checker.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        checker.arguments = ["-F", "/dev/null", "-o", "BatchMode=yes", "-S", controlPath, "-O", "check", configuration.host]
+        checker.standardInput = FileHandle.nullDevice
+        checker.standardOutput = FileHandle.nullDevice
+        checker.standardError = FileHandle.nullDevice
+        checker.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
+        do {
+            try checker.run()
+        } catch {
+            throw SSHError.localPreparationFailure(error)
+        }
+        let deadline = Date().addingTimeInterval(1)
+        while checker.isRunning && Date() < deadline {
+            do {
+                try checkCancellation()
+            } catch {
+                checker.terminate()
+                throw error
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if checker.isRunning {
+            checker.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
+                if checker.isRunning { _ = Darwin.kill(checker.processIdentifier, SIGKILL) }
+            }
+            return false
+        }
+        return checker.terminationStatus == 0
     }
 
     private func errorText() -> String {
@@ -147,12 +218,58 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         stopped = true; stopReason = reason
         let running = started && master.isRunning
         lock.unlock()
-        jump?.cancel()
-        broker.stop(); server.stop(); broker.finishPersistence()
-        if running {
+        broker.stop()
+        server.stopAccepting()
+        broker.finishPersistence()
+        guard running else {
+            jump?.cancel()
+            server.stop()
+            return
+        }
+        if FileManager.default.fileExists(atPath: controlPath) {
+            Self.requestMuxExit(controlPath: controlPath, host: configuration.host)
+        }
+        if master.isRunning {
             master.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { [master] in
-                if master.isRunning { _ = Darwin.kill(master.processIdentifier, SIGKILL) }
+        }
+        if !master.isRunning {
+            jump?.cancel()
+            server.stop()
+            return
+        }
+        let master = self.master
+        let jump = self.jump
+        let server = self.server
+        DispatchQueue.global(qos: .utility).async {
+            let deadline = Date().addingTimeInterval(0.5)
+            while master.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            if master.isRunning {
+                _ = Darwin.kill(master.processIdentifier, SIGKILL)
+            }
+            jump?.cancel()
+            server.stop()
+        }
+    }
+
+    private static func requestMuxExit(controlPath: String, host: String) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        proc.arguments = ["-F", "/dev/null", "-o", "BatchMode=yes", "-S", controlPath, "-O", "exit", host]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        proc.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
+        do { try proc.run() } catch { return }
+        let deadline = Date().addingTimeInterval(0.2)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if proc.isRunning {
+            proc.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
+                if proc.isRunning { _ = Darwin.kill(proc.processIdentifier, SIGKILL) }
             }
         }
     }
@@ -193,7 +310,8 @@ extension SSHArguments {
     static func interactiveSession(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
         // Reuse the existing fail-closed mux options; never silently fall back to
         // a different connection or send a collector command into a user's shell.
-        Array(monitorSession(value, controlPath: controlPath).dropLast()).map { $0 == "-T" ? "-tt" : $0 }
+        let base = Array(monitorSession(value, controlPath: controlPath).dropLast(4)).map { $0 == "-T" ? "-tt" : $0 }
+        return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=-LANG", value.host]
     }
 }
 

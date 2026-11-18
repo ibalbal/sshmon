@@ -373,6 +373,170 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertEqual(secondImport.addedServers, 0)
     }
 
+    @MainActor
+    func testInverseVideoRendersOpaquePillOverTransparentTerminalBacking() throws {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(server: ServerDefinition(name: "inverse", host: "demo.invalid"),
+                                         isDemo: true, presenter: AuthenticationPresenter())
+        let terminal = session.terminal
+        let window = NSWindow(contentRect: terminal.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView = terminal
+        defer { window.close() }
+
+        terminal.feed(text: "\u{1b}[2J\u{1b}[H\u{1b}[7m        \u{1b}[0m\r\n        ")
+        terminal.layoutSubtreeIfNeeded()
+
+        let rep = try XCTUnwrap(terminal.bitmapImageRepForCachingDisplay(in: terminal.bounds))
+        terminal.cacheDisplay(in: terminal.bounds, to: rep)
+
+        // Row 0 col 2 (inside SGR 7 inverse video block) must be an opaque light pill, not transparent.
+        let invX = Int(terminal.bounds.width * 0.03)
+        let invY = Int(terminal.rowHeight * 0.5)
+        let invertedColor = try XCTUnwrap(rep.colorAt(x: max(2, invX), y: max(2, invY))?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(invertedColor.alphaComponent, 0.95, "SGR 7 inverse background must be opaque")
+        XCTAssertGreaterThan(invertedColor.redComponent, 0.75, "SGR 7 inverse background must swap to foreground light tone")
+
+        // Row 2 (default un-inverted empty space) must stay transparent for HUD vibrance.
+        let emptyY = Int(terminal.rowHeight * 2.5)
+        let defaultColor = try XCTUnwrap(rep.colorAt(x: max(2, invX), y: emptyY)?.usingColorSpace(.sRGB))
+        XCTAssertLessThan(defaultColor.alphaComponent, 0.05, "Un-inverted default background must remain transparent")
+        XCTAssertEqual(terminal.appearance?.name, .darkAqua)
+    }
+
+    @MainActor
+    func testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes() throws {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(server: ServerDefinition(name: "menu", host: "demo.invalid"),
+                                         isDemo: true, presenter: AuthenticationPresenter())
+        let terminal = session.terminal
+        let rightClick = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: NSPoint(x: 40, y: 40), modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+
+        let menu = try XCTUnwrap(terminal.menu(for: rightClick))
+        let titles = menu.items.map(\.title)
+        XCTAssertTrue(titles.contains("复制"))
+        XCTAssertTrue(titles.contains("粘贴…"))
+        XCTAssertTrue(titles.contains("查找输出…"))
+        XCTAssertTrue(titles.contains("清屏"))
+        XCTAssertTrue(titles.contains("将 Option 作为 Meta 键"))
+
+        // Enable mouse tracking (CSI ? 1000 h): plain right-click goes to TUI, Option+right-click opens menu.
+        terminal.feed(text: "\u{1b}[?1000h")
+        XCTAssertNil(terminal.menu(for: rightClick))
+        let optionRightClick = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: NSPoint(x: 40, y: 40), modifierFlags: [.option],
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 1))
+        XCTAssertNotNil(terminal.menu(for: optionRightClick))
+
+        XCTAssertTrue(SSHShellView.isAllowedLink("https://developer.apple.com/documentation"))
+        XCTAssertTrue(SSHShellView.isAllowedLink("http://127.0.0.1:8080/metrics"))
+        XCTAssertFalse(SSHShellView.isAllowedLink("file:///etc/passwd"))
+        XCTAssertFalse(SSHShellView.isAllowedLink("ssh://root@10.0.0.1"))
+        XCTAssertFalse(SSHShellView.isAllowedLink("sshmon://host/1234"))
+        XCTAssertFalse(SSHShellView.isAllowedLink("javascript:alert(1)"))
+    }
+
+    @MainActor
+    func testClearScreenErasesScrollbackAndPreservesAlternateScreenContent() {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(server: ServerDefinition(name: "clear", host: "demo.invalid"),
+                                         isDemo: true, presenter: AuthenticationPresenter())
+        let terminal = session.terminal
+        terminal.feed(text: (1...140).map { "history line \($0)\r\n" }.joined())
+        terminal.scroll(toPosition: 0.2)
+        XCTAssertGreaterThan(terminal.scrollbackDistance, 0)
+
+        session.clearScreen()
+        XCTAssertEqual(terminal.scrollbackDistance, 0)
+        XCTAssertFalse(buffer(terminal).contains("history line 1\n"))
+
+        // Alternate screen (vim/htop/tmux) must not be locally blanked by clearScreen.
+        terminal.feed(text: "\u{1b}[?1049h\u{1b}[2J\u{1b}[HTUI_SCREEN_ACTIVE")
+        XCTAssertTrue(terminal.isAlternateScreen)
+        session.clearScreen()
+        XCTAssertTrue(buffer(terminal).contains("TUI_SCREEN_ACTIVE"))
+    }
+
+    @MainActor
+    func testPinnedTerminalSurvivesAppSwitchAndDetachHandsOffExpandedSession() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let id = model.servers[0].id
+        dock.openTerminal(for: id)
+        try await settle(dock.presentation)
+        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
+        shell.terminal.feed(text: "pinned-session-content")
+
+        shell.isPinned = true
+        dock.applicationActivated(processIdentifier: -1)
+        dock.closeIfOutside()
+        XCTAssertEqual(dock.session.previewID, id, "Pinned terminal must stay visible when switching apps to copy commands")
+        XCTAssertTrue(dock.preview.isVisible)
+
+        // Detaching while terminal is expanded must carry the expanded terminal into the detached panel.
+        dock.session.detach(id)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(dock.preview.isVisible)
+        XCTAssertTrue(model.detachedHostIDs.contains(id))
+        XCTAssertTrue(shell.isPresented, "Detached panel must immediately present the handed-off terminal")
+        XCTAssertNotEqual(shell.terminal.window, dock.preview)
+        XCTAssertTrue(buffer(shell.terminal).contains("pinned-session-content"))
+
+        dock.shutdown()
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testClickThroughIsSuspendedWhileTerminalIsExpandedAndRestoredOnCollapse() async throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "clickthrough", host: "demo.invalid")
+        let state = HostState(server: server, isDemo: true)
+        state.updatePreferences { $0.clickThrough = true }
+        let panelController = FloatingPanelController(model: state)
+        defer { panelController.hide() }
+
+        panelController.show()
+        XCTAssertTrue(panelController.panel.ignoresMouseEvents)
+
+        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        panelController.toggleTerminal(session)
+        try await settle(panelController.presentation)
+        XCTAssertFalse(panelController.panel.ignoresMouseEvents, "Interactive SSH terminal must never be locked out by click-through")
+
+        panelController.collapseTerminal()
+        try await settle(panelController.presentation)
+        XCTAssertTrue(panelController.panel.ignoresMouseEvents, "Collapsing terminal must restore configured click-through")
+    }
+
+    @MainActor
+    func testReturnTriggersReconnectWhenDisconnectedAndOSC7DirectoryIsSanitized() throws {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(server: ServerDefinition(name: "ops", host: "demo.invalid"),
+                                         isDemo: true, presenter: AuthenticationPresenter())
+        var reconnectCount = 0
+        session.terminal.acceptsShellInput = false
+        session.terminal.reconnectRequested = { reconnectCount += 1 }
+
+        let returnKey = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: false, keyCode: 36))
+        session.terminal.keyDown(with: returnKey)
+        XCTAssertEqual(reconnectCount, 1)
+
+        session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://prod-01/var/log/nginx\u{001b}[31m")
+        XCTAssertEqual(session.remoteDirectory, "/var/log/nginx")
+
+        session.terminal.bell(source: session.terminal)
+        XCTAssertTrue(session.bellActive)
+    }
+
     @MainActor private func settle(_ presentation: ServerDetailPresentation) async throws {
         for _ in 0..<80 {
             if !presentation.isAnimating { return }

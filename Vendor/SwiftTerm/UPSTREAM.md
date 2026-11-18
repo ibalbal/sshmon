@@ -34,3 +34,13 @@ SSHMon terminal polish (0.4.1):
   stays behind the inspected history until the user returns to the bottom.
 - Preserve a manual selection during ordinary shell output; reset it only when
   an application has actually requested mouse reporting.
+
+SSHMon terminal polish (0.6.2):
+- Add opt-in `clearsDefaultBackground` on macOS `TerminalView` so un-inverted
+  default cell backgrounds render transparent over window vibrance while
+  `nativeBackgroundColor` remains an opaque semantic surface color for SGR 7
+  inverse video, SGR 2 dim blending and OSC 8 link previews.
+- Expose `TerminalView.keyDown` and `LocalProcessTerminalView`'s `requestOpenLink`
+  and `bell` as `open` so subclasses can customize keyboard handling, link
+  activation and terminal bell feedback.
+- Localize `TerminalFindBarView` placeholder, option label and tooltips to Chinese.

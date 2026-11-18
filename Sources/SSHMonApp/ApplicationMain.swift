@@ -83,8 +83,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func networkChanged(_ available: Bool) {
         guard pathAvailable != available else { return }
         let previous = pathAvailable; pathAvailable = available
-        if !available { model.suspendAll() }
-        else if !sleeping, previous == false { model.resumeAll() }
+        if !available {
+            model.suspendAll()
+            model.checkTerminalsAfterNetworkOrWake()
+        } else if !sleeping, previous == false {
+            model.resumeAll()
+        }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -172,6 +176,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                                      ("全选", #selector(NSText.selectAll(_:)), "a")] {
             editing.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
         }
+        editing.addItem(.separator())
+        let find = NSMenuItem(title: "查找…", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "f")
+        find.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+        editing.addItem(find)
+        let findNext = NSMenuItem(title: "查找下一个", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "g")
+        findNext.tag = Int(NSTextFinder.Action.nextMatch.rawValue)
+        editing.addItem(findNext)
+        let findPrevious = NSMenuItem(title: "查找上一个", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "g")
+        findPrevious.keyEquivalentModifierMask = [.command, .shift]
+        findPrevious.tag = Int(NSTextFinder.Action.previousMatch.rawValue)
+        editing.addItem(findPrevious)
         edit.submenu = editing; main.addItem(edit); NSApp.mainMenu = main
     }
     @objc private func openSettings() {

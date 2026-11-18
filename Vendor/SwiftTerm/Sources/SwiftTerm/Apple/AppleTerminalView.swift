@@ -240,9 +240,19 @@ extension TerminalView {
             if isFg {
                 return nativeForegroundColor
             } else {
+                #if os(macOS)
+                if clearsDefaultBackground {
+                    return TTColor.transparent()
+                }
+                #endif
                 return nativeBackgroundColor
             }
         case .defaultInvertedColor:
+            #if os(macOS)
+            if clearsDefaultBackground {
+                return isFg ? nativeBackgroundColor : nativeForegroundColor
+            }
+            #endif
             if isFg {
                 return nativeForegroundColor.inverseColor()
             } else {
@@ -465,7 +475,12 @@ extension TerminalView {
         let bgColor = mapColor (color: bg, isFg: false, isBold: false)
         // Apply dim/faint attribute (SGR 2)
         if flags.contains (.dim) {
+            #if os(macOS)
+            let dimTarget = (bg == .defaultColor && clearsDefaultBackground) ? nativeBackgroundColor : bgColor
+            fgColor = fgColor.dimmedColor (towards: dimTarget)
+            #else
             fgColor = fgColor.dimmedColor (towards: bgColor)
+            #endif
         }
         var nsattr: [NSAttributedString.Key:Any] = [
             .font: tf,
@@ -1507,7 +1522,7 @@ extension TerminalView {
 #if os(macOS)
         // Fills gaps at the end with the default terminal background
         let box = CGRect (x: 0, y: 0, width: bounds.width, height: bounds.height.truncatingRemainder(dividingBy: cellHeight))
-        if dirtyRect.intersects(box) {
+        if !clearsDefaultBackground && dirtyRect.intersects(box) {
             nativeBackgroundColor.setFill()
             context.fill ([box])
         }
