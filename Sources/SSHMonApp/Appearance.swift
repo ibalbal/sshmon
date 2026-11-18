@@ -21,7 +21,10 @@ enum MonitorColor {
     static let background = adaptive(NSColor(srgbRed: 0.10, green: 0.115, blue: 0.13, alpha: 1), NSColor(srgbRed: 0.96, green: 0.97, blue: 0.98, alpha: 1))
     static let text = adaptive(.white.withAlphaComponent(0.93), NSColor(srgbRed: 0.12, green: 0.15, blue: 0.18, alpha: 1))
     static let secondary = adaptive(NSColor(srgbRed: 0.68, green: 0.71, blue: 0.74, alpha: 1), NSColor(srgbRed: 0.35, green: 0.39, blue: 0.42, alpha: 1))
-    static let mint = adaptive(NSColor(srgbRed: 0.57, green: 0.91, blue: 0.72, alpha: 1), NSColor(srgbRed: 0.12, green: 0.46, blue: 0.30, alpha: 1))
+    static let mint = adaptive(
+        NSColor(srgbRed: 0.49, green: 0.89, blue: 0.68, alpha: 1),
+        NSColor(srgbRed: 0.08, green: 0.51, blue: 0.34, alpha: 1)
+    )
     static let blue = adaptive(NSColor(srgbRed: 0.46, green: 0.71, blue: 0.94, alpha: 1), NSColor(srgbRed: 0.13, green: 0.40, blue: 0.68, alpha: 1))
     static let copper = adaptive(NSColor(srgbRed: 0.91, green: 0.66, blue: 0.40, alpha: 1), NSColor(srgbRed: 0.60, green: 0.32, blue: 0.10, alpha: 1))
     static let line = adaptive(.white.withAlphaComponent(0.10), .black.withAlphaComponent(0.12))

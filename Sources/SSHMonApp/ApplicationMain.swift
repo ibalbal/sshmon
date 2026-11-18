@@ -196,18 +196,18 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
     @objc private func openSettings() {
         if settingsWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            let hosting = NSHostingController(rootView: SettingsView(model: model).ignoresSafeArea(.container, edges: .top))
+            hosting.safeAreaRegions = []
+            let window = NSWindow(contentViewController: hosting)
             window.title = "SSH Mon"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
-            window.toolbarStyle = .unified
             window.titlebarSeparatorStyle = .none
-            window.toolbar = NSToolbar(identifier: "SSHMonSettingsToolbar")
             window.isMovableByWindowBackground = false
             let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
-            window.setContentSize(NSSize(width: 1040, height: min(820, max(660, availableHeight - 60))))
-            window.contentMinSize = NSSize(width: 940, height: 640)
+            window.setContentSize(NSSize(width: 1060, height: min(760, max(660, availableHeight - 60))))
+            window.contentMinSize = NSSize(width: 940, height: 620)
             window.isReleasedWhenClosed = false; window.center(); settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
@@ -219,31 +219,36 @@ private func renderSettingsGallery(to directory: URL) {
     _ = NSApplication.shared
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let model = AppModel(isDemo: true)
-    let rect = NSRect(x: 0, y: 0, width: 1040, height: 780)
-    let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    let rect = NSRect(x: 0, y: 0, width: 1060, height: 700)
+    let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
-    window.toolbarStyle = .unified
     window.titlebarSeparatorStyle = .none
     window.isReleasedWhenClosed = false
 
     let pages: [(String, ColorScheme, () -> Void)] = [
-        ("01-server-connection-dark", .dark, { model.selectServer(model.servers.first?.id) }),
-        ("02-server-connection-light", .light, { model.selectServer(model.servers.first?.id) }),
+        ("01-fleet-dark", .dark, { model.selectServer(model.servers.first?.id) }),
+        ("02-fleet-light", .light, { model.selectServer(model.servers.first?.id) }),
         ("03-add-server-dark", .dark, { model.selectServer(nil) }),
-        ("04-channels-dark", .dark, { model.settingsRoute = .channels }),
-        ("05-global-panels-dark", .dark, { model.showGlobalSettings(page: .panels) }),
-        ("06-global-dock-dark", .dark, { model.showGlobalSettings(page: .strip) }),
-        ("07-global-monitoring-dark", .dark, { model.showGlobalSettings(page: .monitoring) }),
-        ("08-global-watch-dark", .dark, { model.showGlobalSettings(page: .watch) })
+        ("04-host-panel-dark", .dark, { if let id = model.servers.first?.id { model.showPanelSettings(for: id) } }),
+        ("05-mesh-dark", .dark, { model.settingsRoute = .mesh }),
+        ("06-mesh-light", .light, { model.settingsRoute = .mesh }),
+        ("07-channels-dark", .dark, { model.settingsRoute = .channels }),
+        ("08-workspace-panels-dark", .dark, { model.showGlobalSettings(page: .panels) }),
+        ("09-workspace-dock-dark", .dark, { model.showGlobalSettings(page: .strip) }),
+        ("10-alerts-history-dark", .dark, { model.showGlobalSettings(page: .monitoring) }),
+        ("11-system-watch-dark", .dark, { model.showGlobalSettings(page: .watch) })
     ]
     for (name, scheme, configure) in pages {
         configure()
-        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-        let hosting = NSHostingView(rootView: SettingsView(model: model).environment(\.colorScheme, scheme))
+        let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        window.appearance = appearance
+        let hosting = NSHostingView(rootView: SettingsView(model: model).ignoresSafeArea(.container, edges: .top).environment(\.colorScheme, scheme))
+        hosting.safeAreaRegions = []
+        hosting.appearance = appearance
         hosting.frame = rect
         window.contentView = hosting
-        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
         hosting.layoutSubtreeIfNeeded()
         if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
             hosting.cacheDisplay(in: hosting.bounds, to: rep)

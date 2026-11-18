@@ -155,15 +155,15 @@ struct WatchBridgeSettingsView: View {
     @State private var copiedAddress = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 18) {
             SettingsSection(
-                title: "局域网快照共享网关",
-                subtitle: "开启后允许同一局域网内的 Apple Watch 拉取脱敏指标快照，不暴露任何 SSH 地址、用户名或密码。",
+                title: "Apple Watch 局域网快照网关",
+                subtitle: "允许同一局域网内的 Apple Watch 拉取脱敏快照，零暴露 SSH 地址与凭据。",
                 badge: bridge.enabled ? "端口 18765 运行中" : "默认关闭"
             ) {
                 SettingsRow(
                     title: "向 Apple Watch 共享监控快照",
-                    subtitle: isDemo ? "Mac 演示模式不启动外部监听端口。" : bridge.message,
+                    subtitle: isDemo ? "演示模式不开启外部监听端口。" : bridge.message,
                     icon: "applewatch.radiowaves.left.and.right"
                 ) {
                     Toggle("向 Apple Watch 共享监控数据", isOn: Binding(get: { bridge.enabled }, set: { $0 ? bridge.start() : bridge.stop() }))
@@ -175,7 +175,7 @@ struct WatchBridgeSettingsView: View {
 
                 if bridge.enabled {
                     SettingsCardDivider()
-                    SettingsRow(title: "局域网服务地址", subtitle: "若 .local 域名解析受限，可替换为本机私有 IPv4 地址（端口 18765）。", icon: "network") {
+                    SettingsRow(title: "局域网服务地址", subtitle: ".local 受限时可改填本机内网 IPv4（端口 18765）", icon: "network") {
                         HStack(spacing: 8) {
                             Text(bridge.address)
                                 .font(.system(size: 12, design: .monospaced))
@@ -191,11 +191,12 @@ struct WatchBridgeSettingsView: View {
                                 copiedAddress = true
                             }
                             .controlSize(.small)
+                            .fixedSize()
                         }
                     }
 
                     SettingsCardDivider()
-                    SettingsRow(title: "只读访问令牌 (Keychain)", subtitle: "存储于本机钥匙串，重置令牌会立即使旧手表连接失效。", icon: "key.horizontal") {
+                    SettingsRow(title: "只读访问令牌 (Keychain)", subtitle: "保存在钥匙串，重置后旧手表连接立即失效", icon: "key.horizontal") {
                         HStack(spacing: 8) {
                             Text(String(repeating: "•", count: 14))
                                 .font(.system(size: 12, design: .monospaced))
@@ -206,34 +207,36 @@ struct WatchBridgeSettingsView: View {
                                 copiedToken = true
                             }
                             .controlSize(.small)
+                            .fixedSize()
                             Button("重置令牌") {
                                 bridge.rotateToken()
                                 copiedToken = false
                             }
                             .controlSize(.small)
+                            .fixedSize()
                         }
                     }
 
                     SettingsCallout(
-                        text: "在手表端打开「连接设置」→ 选择「Mac 共享」，填入上方地址与令牌即可。此 HTTP 通道仅限可信局域网使用，请勿配置公网端口转发。",
+                        text: "在手表端「连接设置 → Mac 共享」填入地址与令牌即可。此通道仅限可信局域网，切勿配置公网端口转发。",
                         icon: "lock.trianglebadge.exclamationmark",
                         tint: MonitorColor.blue
                     )
                 }
             }
 
-            SettingsSection(title: "Apple Watch 双数据源架构", subtitle: "手表端支持分别保存两套独立数据源配置，切换时不覆盖已有凭据。") {
+            SettingsSection(title: "Apple Watch 双数据源模式", subtitle: "手表端独立保存两套数据源凭据，可随时无损切换。") {
                 SettingsRow(
-                    title: "模式一 · Mac 局域网共享",
-                    subtitle: "零服务端部署，直接复用当前 Mac 已建立的 SSH 采集会话；要求 Mac 保持在线并运行监控。",
+                    title: "Mac 局域网共享",
+                    subtitle: "零服务端部署，直接复用当前 Mac 已建立的采集会话",
                     icon: "laptopcomputer"
                 ) {
                     SettingsTagPill(text: "LAN 只读", tint: MonitorColor.mint)
                 }
                 SettingsCardDivider()
                 SettingsRow(
-                    title: "模式二 · 服务器 HTTPS 直连",
-                    subtitle: "在 Linux 主机部署项目附带的轻量 watch-agent 并配置受信任 HTTPS，手表可在蜂窝或外网独立刷新，无需 Mac 在线。",
+                    title: "服务器 HTTPS 直连",
+                    subtitle: "主机部署轻量 watch-agent，蜂窝与外网可独立刷新",
                     icon: "server.rack"
                 ) {
                     SettingsTagPill(text: "全天候独立", tint: MonitorColor.blue)
