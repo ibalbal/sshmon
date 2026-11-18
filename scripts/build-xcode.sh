@@ -15,8 +15,8 @@ if [[ "$signing" == "NO" ]]; then
 fi
 arguments=("CLANG_MODULE_CACHE_PATH=$PWD/.build/xcode-module-cache")
 if [[ -n "${DEVELOPMENT_TEAM:-}" ]]; then arguments+=("DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM"); fi
-if [[ -n "${SERVERMONITOR_APP_GROUP:-}" ]]; then arguments+=("SERVERMONITOR_APP_GROUP=$SERVERMONITOR_APP_GROUP"); fi
-xcodebuild -project ServerMonitor.xcodeproj -scheme ServerMonitor -configuration "${CONFIGURATION:-Debug}" \
+if [[ -n "${SSHMON_APP_GROUP:-}" ]]; then arguments+=("SSHMON_APP_GROUP=$SSHMON_APP_GROUP"); fi
+xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration "${CONFIGURATION:-Debug}" \
   -destination 'platform=macOS' -derivedDataPath "$PWD/.build/XcodeDerivedData" \
   -clonedSourcePackagesDirPath "$PWD/.build/XcodeSourcePackages" \
   -packageCachePath "$PWD/.build/xcode-package-cache" \

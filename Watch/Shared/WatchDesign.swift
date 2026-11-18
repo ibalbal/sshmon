@@ -1,5 +1,5 @@
 import SwiftUI
-import ServerMonitorShared
+import SSHMonShared
 
 enum WatchPalette {
     static let surface = Color(red: 0.09, green: 0.105, blue: 0.115)

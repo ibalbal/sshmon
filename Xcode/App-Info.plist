@@ -26,18 +26,18 @@
 	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>ServerMonitorAppGroup</key>
-	<string>$(SERVERMONITOR_APP_GROUP)</string>
+	<key>SSHMonAppGroup</key>
+	<string>$(SSHMON_APP_GROUP)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>local.servermonitor.prototype.host</string>
+			<string>local.sshmon.app.host</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>servermonitor</string>
+				<string>sshmon</string>
 			</array>
 		</dict>
 	</array>

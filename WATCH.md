@@ -49,13 +49,13 @@ bash scripts/build-watch.sh
 WATCH_DESTINATION='generic/platform=watchOS' bash scripts/build-watch.sh
 ```
 
-打开 `ServerMonitor.xcodeproj`，选择 **ServerMonitorWatch** Scheme。该 Scheme 会同时构建并嵌入 **ServerMonitorWatchWidget**。macOS Scheme 不会嵌入手表 App。
+打开 `SSHMon.xcodeproj`，选择 **SSHMonWatch** Scheme。该 Scheme 会同时构建并嵌入 **SSHMonWatchWidget**。macOS Scheme 不会嵌入手表 App。
 
 安装到真机前，在 `Xcode/Local.xcconfig` 设置自己的开发团队及唯一的 Watch App Group，例如：
 
 ```xcconfig
 DEVELOPMENT_TEAM = YOURTEAMID
-SERVERMONITOR_WATCH_GROUP = group.com.yourcompany.servermonitor.watch
+SSHMON_WATCH_GROUP = group.com.yourcompany.sshmon.watch
 ```
 
 在 Xcode 为两个 Watch target 使用同一个团队、相同 App Group 和 Keychain Sharing 权限；必要时将两个 bundle identifier 一并改为你的唯一标识（修改工程生成脚本，避免下次生成覆盖）。Watch App 与组件通过 App Group 分享连接偏好与脱敏快照，通过共同的 Keychain access group 分享访问令牌，令牌不写入 UserDefaults、JSON 缓存或 URL。正式签名、权限配置和真机验证是组件可独立联网的必要步骤；无签名编译不能验证这些能力。
@@ -64,11 +64,11 @@ SERVERMONITOR_WATCH_GROUP = group.com.yourcompany.servermonitor.watch
 
 ## 文件
 
-- `Watch/ServerMonitorWatch/`：轻量配置、主机选择、详情与演示。
-- `Watch/ServerMonitorWatchWidget/`：四种 WidgetKit 复杂功能及 Smart Stack。
+- `Watch/SSHMonWatch/`：轻量配置、主机选择、详情与演示。
+- `Watch/SSHMonWatchWidget/`：四种 WidgetKit 复杂功能及 Smart Stack。
 - `Watch/Shared/`：两 target 共用的网络请求、共享缓存和 Keychain 访问。
-- `Sources/ServerMonitorShared/WatchSnapshotContract.swift`：版本化快照协议、验证及 LAN 请求解析。
-- `Sources/ServerMonitorApp/WatchBridgeServer.swift`：Mac 只读共享服务及设置入口。
+- `Sources/SSHMonShared/WatchSnapshotContract.swift`：版本化快照协议、验证及 LAN 请求解析。
+- `Sources/SSHMonApp/WatchBridgeServer.swift`：Mac 只读共享服务及设置入口。
 - `watch-agent/`：服务器直连采集服务及测试。
 
 Apple 参考：[复杂功能与附件组件](https://developer.apple.com/documentation/WidgetKit/Creating-accessory-widgets-and-watch-complications)、[组件刷新调度](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date)、[watchOS 网络限制](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)。

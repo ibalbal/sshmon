@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import server_monitor_agent as agent
+import sshmon_agent as agent
 
 
 class CollectorTests(unittest.TestCase):

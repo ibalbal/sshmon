@@ -5,7 +5,7 @@ python3 scripts/generate-xcode-project.py
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/watch-module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/watch-module-cache"
 export CFFIXED_USER_HOME="$PWD/.build/watch-user"
-xcodebuild -project ServerMonitor.xcodeproj -scheme ServerMonitorWatch \
+xcodebuild -project SSHMon.xcodeproj -scheme SSHMonWatch \
   -configuration "${CONFIGURATION:-Debug}" \
   -destination "${WATCH_DESTINATION:-generic/platform=watchOS Simulator}" \
   -derivedDataPath "$PWD/.build/WatchDerivedData" \

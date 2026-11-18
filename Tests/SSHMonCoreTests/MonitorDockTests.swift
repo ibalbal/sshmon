@@ -1,0 +1,138 @@
+import Foundation
+import XCTest
+@testable import SSHMonCore
+
+final class MonitorDockTests: XCTestCase {
+    private let a = UUID(), b = UUID(), c = UUID()
+    private var rotating: MonitorDockPreferences { var p = MonitorDockPreferences(); p.expanded = false; return p }
+
+    func testDefaultsAndOldEmptyPreferenceDataAreSafe() throws {
+        let p = try JSONDecoder().decode(MonitorDockPreferences.self, from: Data("{}".utf8))
+        XCTAssertTrue(p.expanded); XCTAssertTrue(p.carouselEnabled); XCTAssertTrue(p.hoverPreview)
+        XCTAssertEqual(p.carouselInterval, 5)
+        var changed = p; changed.carouselInterval = .infinity; changed.sanitize()
+        XCTAssertEqual(changed.carouselInterval, 5)
+        changed.carouselInterval = 500; changed.sanitize(); XCTAssertEqual(changed.carouselInterval, 60)
+        changed.carouselInterval = 0; changed.sanitize(); XCTAssertEqual(changed.carouselInterval, 2)
+    }
+    func testPreferencesPersistFavoritesExclusionsAndManualOrder() throws {
+        var p = rotating; p.carouselInterval = 12; p.favorites = [b]; p.rotationExcluded = [c]; p.order = [c,b,a]; p.selectedHostID = a
+        XCTAssertEqual(try JSONDecoder().decode(MonitorDockPreferences.self, from: JSONEncoder().encode(p)), p)
+        XCTAssertEqual(p.orderedIDs([a,b,c]), [b,c,a])
+    }
+    func testAllServersRemainReachableAfterAddingReorderingOrExcluding() {
+        let ids = (0..<40).map { _ in UUID() }
+        var p = rotating; p.order = [ids[12], ids[12], UUID()]; p.favorites = [ids[30]]; p.rotationExcluded = Set(ids)
+        let ordered = p.orderedIDs(ids)
+        XCTAssertEqual(ordered.count, 40); XCTAssertEqual(Set(ordered), Set(ids)); XCTAssertEqual(ordered.first, ids[30])
+    }
+    func testCarouselAdvancesEveryFiveSecondsAndWraps() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b,c], preferred: nil, now: 0)
+        s.tick(ids: [a,b,c], preferences: rotating, now: 4.99); XCTAssertEqual(s.currentID, a)
+        s.tick(ids: [a,b,c], preferences: rotating, now: 5); XCTAssertEqual(s.currentID, b)
+        s.tick(ids: [a,b,c], preferences: rotating, now: 10); XCTAssertEqual(s.currentID, c)
+        s.tick(ids: [a,b,c], preferences: rotating, now: 15); XCTAssertEqual(s.currentID, a)
+    }
+    func testHoverPausesRotationAndLeavingRestartsFullInterval() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
+        s.pointer(dock: true, now: 3)
+        s.tick(ids: [a,b], preferences: rotating, now: 90); XCTAssertEqual(s.currentID, a)
+        s.pointer(dock: false, now: 100)
+        s.tick(ids: [a,b], preferences: rotating, now: 104.99); XCTAssertEqual(s.currentID, a)
+        s.tick(ids: [a,b], preferences: rotating, now: 105); XCTAssertEqual(s.currentID, b)
+    }
+    func testHoverPreviewSurvivesTravelAcrossGapAndCardInteraction() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
+        s.pointer(dock: true, now: 0); s.hover(a, entered: true, now: 0)
+        s.tick(ids: [a,b], preferences: rotating, now: 0.24); XCTAssertNil(s.previewID)
+        s.tick(ids: [a,b], preferences: rotating, now: 0.25); XCTAssertEqual(s.previewID, a)
+        s.pointer(dock: false, now: 0.3); s.pointer(preview: true, now: 0.5)
+        s.tick(ids: [a,b], preferences: rotating, now: 10); XCTAssertEqual(s.previewID, a)
+        s.pointer(preview: false, now: 10)
+        s.tick(ids: [a,b], preferences: rotating, now: 10.34); XCTAssertEqual(s.previewID, a)
+        s.tick(ids: [a,b], preferences: rotating, now: 10.36); XCTAssertNil(s.previewID)
+    }
+    func testFastHoverSwitchDoesNotOpenWrongServer() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
+        s.pointer(dock: true, now: 0); s.hover(a, entered: true, now: 0)
+        s.hover(a, entered: false, now: 0.1); s.hover(b, entered: true, now: 0.1)
+        s.tick(ids: [a,b], preferences: rotating, now: 0.3); XCTAssertNil(s.previewID)
+        s.tick(ids: [a,b], preferences: rotating, now: 0.36); XCTAssertEqual(s.previewID, b)
+    }
+    func testClickLocksCardUntilDismissedAndPreventsHoverReplacement() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
+        s.choose(a, hold: true, now: 0); s.hover(b, entered: true, now: 1)
+        s.pointer(dock: false, preview: false, now: 2)
+        s.tick(ids: [a,b], preferences: rotating, now: 90)
+        XCTAssertTrue(s.held); XCTAssertEqual(s.previewID, a); XCTAssertEqual(s.currentID, a)
+        s.dismiss(now: 100); s.tick(ids: [a,b], preferences: rotating, now: 105)
+        XCTAssertNil(s.previewID); XCTAssertFalse(s.held); XCTAssertEqual(s.currentID, b)
+    }
+    func testDeletingCurrentOrPreviewSelectsExistingHostAndCancelsLateHover() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: a, now: 0)
+        s.choose(a, hold: true, now: 0); s.synchronize(ids: [b,c], preferred: a, now: 1)
+        XCTAssertEqual(s.currentID, b); XCTAssertNil(s.previewID); XCTAssertFalse(s.held)
+        s.hover(c, entered: true, now: 2); s.synchronize(ids: [b], preferred: nil, now: 2.1)
+        s.tick(ids: [b], preferences: rotating, now: 3); XCTAssertNil(s.previewID)
+    }
+    func testAddingOrReorderingHostsPreservesCurrentSelection() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: b, now: 0)
+        s.synchronize(ids: [c,b,a], preferred: a, now: 2)
+        XCTAssertEqual(s.currentID, b)
+    }
+    func testExcludedHostsRemainManuallyAccessibleAndAllExcludedStopsRotation() {
+        var p = rotating; p.rotationExcluded = [b]
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b,c], preferred: nil, now: 0)
+        s.tick(ids: [a,b,c], preferences: p, now: 5); XCTAssertEqual(s.currentID, c)
+        s.step(-1, ids: [a,b,c], now: 6); XCTAssertEqual(s.currentID, b)
+        p.rotationExcluded = [a,b,c]; s.tick(ids: [a,b,c], preferences: p, now: 100)
+        XCTAssertEqual(s.currentID, b)
+    }
+    func testExpandedOrDisabledCarouselNeverCycles() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
+        var p = MonitorDockPreferences()
+        s.tick(ids: [a,b], preferences: p, now: 100); XCTAssertEqual(s.currentID, a)
+        p.expanded = false; p.carouselEnabled = false
+        s.tick(ids: [a,b], preferences: p, now: 200); XCTAssertEqual(s.currentID, a)
+    }
+    func testMenusAndDraggingPauseAndPreventAccidentalPreview() {
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
+        s.pointer(dock: true, now: 0); s.hover(a, entered: true, now: 0)
+        s.setMenuOpen(true, now: 0.1); s.tick(ids: [a,b], preferences: rotating, now: 1)
+        XCTAssertNil(s.previewID); XCTAssertEqual(s.currentID, a)
+        s.setMenuOpen(false, now: 2); s.setDragging(true, now: 2)
+        s.tick(ids: [a,b], preferences: rotating, now: 100)
+        XCTAssertNil(s.previewID); XCTAssertEqual(s.currentID, a)
+    }
+    func testDisablingHoverStillAllowsExplicitClick() {
+        var p = rotating; p.hoverPreview = false
+        var s = MonitorDockInteraction(); s.synchronize(ids: [a], preferred: nil, now: 0)
+        s.hover(a, entered: true, now: 0); s.tick(ids: [a], preferences: p, now: 1); XCTAssertNil(s.previewID)
+        s.choose(a, hold: true, now: 2); s.tick(ids: [a], preferences: p, now: 3); XCTAssertEqual(s.previewID, a)
+    }
+    func testDockResizesForNewServersAndBoundsLargeLists() {
+        let screen = CGSize(width: 1440, height: 875)
+        XCTAssertGreaterThan(MonitorDockLayout.size(expanded: true, hostCount: 6, screen: screen).height,
+                             MonitorDockLayout.size(expanded: true, hostCount: 1, screen: screen).height)
+        XCTAssertEqual(MonitorDockLayout.size(expanded: true, hostCount: 100, screen: screen).height, 600)
+        XCTAssertEqual(MonitorDockLayout.size(expanded: false, hostCount: 100, screen: screen).height, 40)
+    }
+    func testPreviewAvoidsDockAndFitsNegativeOriginMonitor() {
+        let screen = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let left = CGRect(x: -1900, y: 24, width: 360, height: 500)
+        let right = CGRect(x: -380, y: 24, width: 360, height: 500)
+        for anchor in [left,right] {
+            let preview = MonitorDockLayout.previewFrame(anchor: anchor, size: CGSize(width: 340, height: 680),
+                screens: [screen, CGRect(x: 0,y: 0,width: 1440,height: 900)])
+            XCTAssertTrue(screen.contains(preview)); XCTAssertFalse(preview.intersects(anchor))
+        }
+    }
+    func testSmallScreenAndOversizedPreviewStayVisible() {
+        let screen = CGRect(x: 0, y: 0, width: 640, height: 480)
+        let preview = MonitorDockLayout.previewFrame(anchor: CGRect(x: 140,y: 20,width: 360,height: 300),
+            size: CGSize(width: 900,height: 1200), screens: [screen])
+        XCTAssertTrue(screen.contains(preview))
+        let dock = MonitorDockLayout.size(expanded: true, hostCount: 99, screen: screen.size)
+        XCTAssertLessThanOrEqual(dock.height, screen.height); XCTAssertLessThanOrEqual(dock.width, screen.width)
+    }
+}

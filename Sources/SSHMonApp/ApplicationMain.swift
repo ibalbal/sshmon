@@ -1,0 +1,235 @@
+import AppKit
+import Network
+import SwiftUI
+import SSHMonCore
+import SSHMonShared
+
+@main
+enum ApplicationMain {
+    static var demoMode: Bool { CommandLine.arguments.contains("--demo") || Bundle.main.bundleIdentifier == "local.sshmon.demo" }
+    @MainActor static func main() {
+        if CommandLine.arguments.contains("--render-view"), let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
+            let state = HostState(server: ServerDefinition(name: "production-01", host: "demo.invalid"), isDemo: demoMode)
+            let renderer = ImageRenderer(content: PanelView(model: state).frame(width: 320, height: 660)); renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let data = rep.representation(using: .png, properties: [:]) {
+                try? data.write(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--render-settings"), let index = CommandLine.arguments.firstIndex(of: "--output"), index + 1 < CommandLine.arguments.count {
+            renderSettingsGallery(to: URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true))
+            return
+        }
+        let app = NSApplication.shared, delegate = ApplicationDelegate()
+        app.delegate = delegate; app.setActivationPolicy(.accessory); app.run()
+        withExtendedLifetime(delegate) {}
+    }
+}
+
+@MainActor
+final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var model: AppModel!
+    private var pendingHostURLs: [URL] = []
+    private var settingsWindow: NSWindow?
+    private var statusItem: NSStatusItem!
+    private var terminationPending = false
+    private var terminationReplied = false
+    private var sleeping = false
+    private var pathAvailable: Bool?
+    private let pathMonitor = NWPathMonitor()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMainMenu()
+        var sharedDirectory: URL?
+        if let index = CommandLine.arguments.firstIndex(of: "--shared-snapshot-directory"), index + 1 < CommandLine.arguments.count {
+            sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+        }
+        model = AppModel(isDemo: ApplicationMain.demoMode, sharedDirectory: sharedDirectory)
+        if !model.isDemo {
+            DispatchQueue.global(qos: .utility).async { SSHOrphanSweeper.sweep() }
+        }
+        model.openSettings = { [weak self] in self?.openSettings() }
+        createStatusItem(); model.showInitialPanels()
+        if model.isDemo && CommandLine.arguments.contains("--terminal-preview") { model.showTerminalPreview() }
+        for url in pendingHostURLs { openHostURL(url) }; pendingHostURLs = []
+        if CommandLine.arguments.contains("--settings") { openSettings() }
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            Task { @MainActor [weak self] in self?.networkChanged(available) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "sshmon.network-path"))
+        if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
+            let output = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                try? self?.model.writeSelectedSnapshot(to: output)
+                NSApp.terminate(nil)
+            }
+        }
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if model == nil { pendingHostURLs = Array((pendingHostURLs + urls).suffix(16)); return }
+        for url in urls.prefix(16) { openHostURL(url) }
+    }
+    private func openHostURL(_ url: URL) {
+        guard let id = WidgetSnapshotContract.hostID(from: url), model.states[id] != nil else { return }
+        // Showing a configured panel never starts or changes a connection.
+        model.showPanel(for: id)
+    }
+    @objc private func willSleep() { sleeping = true; model.suspendAll() }
+    @objc private func didWake() { sleeping = false; if pathAvailable != false { model.resumeAll() } }
+    private func networkChanged(_ available: Bool) {
+        guard pathAvailable != available else { return }
+        let previous = pathAvailable; pathAvailable = available
+        if !available { model.suspendAll() }
+        else if !sleeping, previous == false { model.resumeAll() }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model != nil else { return .terminateNow }
+        if terminationPending { return .terminateLater }
+        terminationPending = true; pathMonitor.cancel()
+        Task { [weak self] in guard let self else { return }; await model.shutdown(); finishTermination() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishTermination() }
+        return .terminateLater
+    }
+    private func finishTermination() { guard terminationPending, !terminationReplied else { return }; terminationReplied = true; NSApp.reply(toApplicationShouldTerminate: true) }
+    func applicationWillTerminate(_ notification: Notification) { model?.presenter.cancelAll() }
+    private func createStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "SSH Mon")
+        let menu = NSMenu(); menu.delegate = self; statusItem.menu = menu; rebuildMenu(menu)
+    }
+    func menuWillOpen(_ menu: NSMenu) { rebuildMenu(menu) }
+    private func rebuildMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let title = NSMenuItem(title: model.isDemo ? "SSH Mon · DEMO" : "SSH Mon", action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
+        for server in model.servers {
+            let entry = NSMenuItem(title: cleanLabel(server.displayName), action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            let show = NSMenuItem(title: "独立显示此服务器", action: #selector(showHost(_:)), keyEquivalent: ""); show.target = self; show.representedObject = server.id.uuidString; submenu.addItem(show)
+            let state = model.states[server.id]
+            let connect = NSMenuItem(title: state?.isMonitoring == true || state?.connecting == true ? "断开" : "开始监控", action: #selector(toggleHost(_:)), keyEquivalent: "")
+            connect.target = self; connect.representedObject = server.id.uuidString; connect.isEnabled = !model.isDemo && !model.isUpdatingServers; submenu.addItem(connect)
+            entry.submenu = submenu; menu.addItem(entry)
+        }
+        menu.addItem(.separator())
+        let toggleWorkspace = NSMenuItem(title: "显示 / 隐藏监控工作台", action: #selector(toggleWorkspaceShortcut), keyEquivalent: "m")
+        toggleWorkspace.keyEquivalentModifierMask = [.command, .option]
+        toggleWorkspace.target = self
+        menu.addItem(toggleWorkspace)
+        add(menu, "显示 / 隐藏独立浮窗", #selector(togglePanels))
+        add(menu, "收纳全部浮窗到监控坞", #selector(collectPanels))
+        add(menu, "恢复全部鼠标交互", #selector(restoreInteraction))
+        add(menu, "重置全部位置", #selector(resetPanels))
+        add(menu, "多服务器监控坞", #selector(toggleStrip), checked: model.stripVisible)
+        menu.addItem(.separator())
+        add(menu, "添加服务器…", #selector(addServer))
+        if !model.isDemo {
+            add(menu, "导出脱敏配置…", #selector(exportConfiguration))
+            add(menu, "导入配置文件…", #selector(importConfiguration))
+        }
+        add(menu, "设置…", #selector(openGlobalSettings), key: ",")
+        add(menu, "退出", #selector(quit), key: "q")
+    }
+    private func add(_ menu: NSMenu, _ title: String, _ action: Selector, key: String = "", checked: Bool = false) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = self; item.state = checked ? .on : .off; menu.addItem(item)
+    }
+    @objc private func showHost(_ sender: NSMenuItem) { if let text = sender.representedObject as? String, let id = UUID(uuidString: text) { model.showPanel(for: id) } }
+    @objc private func toggleHost(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String, let id = UUID(uuidString: text), let state = model.states[id] else { return }
+        state.isMonitoring || state.connecting ? model.stop(id) : model.start(id)
+    }
+    @objc private func togglePanels() { model.toggleAllPanels() }
+    @objc private func toggleWorkspaceShortcut() { model.toggleWorkspaceVisibility() }
+    @objc private func exportConfiguration() { model.exportConfigurationInteractive() }
+    @objc private func importConfiguration() { model.importConfigurationInteractive() }
+    @objc private func collectPanels() { model.collectPanels() }
+    @objc private func restoreInteraction() { model.restoreInteraction() }
+    @objc private func resetPanels() { model.resetAllPositions() }
+    @objc private func toggleStrip() { model.toggleStrip() }
+    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func addServer() { model.selectServer(nil); openSettings() }
+    @objc private func openGlobalSettings() { model.showGlobalSettings(); openSettings() }
+    private func installMainMenu() {
+        let main = NSMenu()
+        let application = NSMenuItem(title: "SSH Mon", action: nil, keyEquivalent: "")
+        let applicationMenu = NSMenu(title: "SSH Mon")
+        let preferences = NSMenuItem(title: "设置…", action: #selector(openGlobalSettings), keyEquivalent: ",")
+        preferences.target = self; applicationMenu.addItem(preferences)
+        applicationMenu.addItem(.separator())
+        let quit = NSMenuItem(title: "退出 SSH Mon", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self; applicationMenu.addItem(quit)
+        application.submenu = applicationMenu; main.addItem(application)
+        let edit = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
+        let editing = NSMenu(title: "编辑")
+        for (title, action, key) in [("撤销", Selector(("undo:")), "z"),
+                                     ("剪切", #selector(NSText.cut(_:)), "x"),
+                                     ("拷贝", #selector(NSText.copy(_:)), "c"),
+                                     ("粘贴", #selector(NSText.paste(_:)), "v"),
+                                     ("全选", #selector(NSText.selectAll(_:)), "a")] {
+            editing.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
+        }
+        edit.submenu = editing; main.addItem(edit); NSApp.mainMenu = main
+    }
+    @objc private func openSettings() {
+        if settingsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            window.title = "SSH Mon"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.toolbarStyle = .unified
+            window.titlebarSeparatorStyle = .none
+            window.toolbar = NSToolbar(identifier: "SSHMonSettingsToolbar")
+            window.isMovableByWindowBackground = false
+            let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
+            window.setContentSize(NSSize(width: 1040, height: min(820, max(660, availableHeight - 60))))
+            window.contentMinSize = NSSize(width: 940, height: 640)
+            window.isReleasedWhenClosed = false; window.center(); settingsWindow = window
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+@MainActor
+private func renderSettingsGallery(to directory: URL) {
+    _ = NSApplication.shared
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let model = AppModel(isDemo: true)
+    let rect = NSRect(x: 0, y: 0, width: 1040, height: 780)
+    let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.toolbarStyle = .unified
+    window.titlebarSeparatorStyle = .none
+    window.isReleasedWhenClosed = false
+
+    let pages: [(String, ColorScheme, () -> Void)] = [
+        ("01-server-connection-dark", .dark, { model.selectServer(model.servers.first?.id) }),
+        ("02-server-connection-light", .light, { model.selectServer(model.servers.first?.id) }),
+        ("03-add-server-dark", .dark, { model.selectServer(nil) }),
+        ("04-channels-dark", .dark, { model.settingsRoute = .channels }),
+        ("05-global-panels-dark", .dark, { model.showGlobalSettings(page: .panels) }),
+        ("06-global-dock-dark", .dark, { model.showGlobalSettings(page: .strip) }),
+        ("07-global-monitoring-dark", .dark, { model.showGlobalSettings(page: .monitoring) }),
+        ("08-global-watch-dark", .dark, { model.showGlobalSettings(page: .watch) })
+    ]
+    for (name, scheme, configure) in pages {
+        configure()
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let hosting = NSHostingView(rootView: SettingsView(model: model).environment(\.colorScheme, scheme))
+        hosting.frame = rect
+        window.contentView = hosting
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        hosting.layoutSubtreeIfNeeded()
+        if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: directory.appendingPathComponent("\(name).png"))
+            }
+        }
+    }
+}

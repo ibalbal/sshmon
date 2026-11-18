@@ -1,6 +1,6 @@
 import Foundation
 import Security
-import ServerMonitorShared
+import SSHMonShared
 
 enum WatchSource: String, CaseIterable, Identifiable {
     case mac, server
@@ -19,7 +19,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 enum WatchCredential {
     private static func query(_ source: WatchSource) -> [String: Any] {
         var fields: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "local.servermonitor.watch.bridge", kSecAttrAccount as String: source.rawValue]
+            kSecAttrService as String: "local.sshmon.watch.bridge", kSecAttrAccount as String: source.rawValue]
         if let group = Bundle.main.object(forInfoDictionaryKey: "WatchKeychainGroup") as? String,
            !group.isEmpty, !group.contains("$(") { fields[kSecAttrAccessGroup as String] = group }
         return fields

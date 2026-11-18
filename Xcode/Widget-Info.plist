@@ -18,8 +18,8 @@
 	<string>15.0</string>
 	<key>CFBundleDisplayName</key>
 	<string>SSH Mon</string>
-	<key>ServerMonitorAppGroup</key>
-	<string>$(SERVERMONITOR_APP_GROUP)</string>
+	<key>SSHMonAppGroup</key>
+	<string>$(SSHMON_APP_GROUP)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

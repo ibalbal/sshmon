@@ -1,0 +1,132 @@
+import XCTest
+import Foundation
+@testable import SSHMonCore
+
+final class SSHRuntimeServicesTests: XCTestCase {
+    func testAppScopedKnownHostsOptionAndSurgicalTrustReset() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("sshmon-kh test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let khFile = dir.appendingPathComponent("SSHMon/known_hosts")
+        SSHKnownHostsStore.ensurePrepared(at: khFile)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: khFile.path))
+
+        let jump = SSHJumpChannel(name: "Corp", host: "jump.corp.invalid", port: 22, username: "relay")
+        var config = SSHConnectionConfiguration(identifier: "srv-1", host: "10.0.0.15", username: "ubuntu", port: 2222, usesSSHConfig: false)
+        config.jumpChannelID = jump.id
+        config.jumpHost = jump
+        config.knownHostsPath = khFile.path
+
+        // Verify stock /usr/bin/ssh -G parses UserKnownHostsFile with spaces in path cleanly.
+        let args = SSHArguments.make(config)
+        let proc = Process(); let out = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        proc.arguments = ["-G"] + args
+        proc.standardInput = FileHandle.nullDevice; proc.standardOutput = out; proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        let parsed = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0)
+        XCTAssertTrue(parsed.contains(khFile.path), parsed)
+
+        let alias = try XCTUnwrap(SSHArguments.hostKeyAlias(config))
+        let dummyKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILM+fK8b2fakekeymaterialforunittestonly0000"
+        let initialContent = """
+        \(alias) \(dummyKey)
+        [10.0.0.15]:2222 \(dummyKey)
+        unrelated-server.example.com \(dummyKey)
+        """
+        try Data(initialContent.utf8).write(to: khFile)
+
+        try SSHKnownHostsStore.resetHostTrust(for: config, appFile: khFile, includeUserKnownHosts: false)
+        let remaining = try String(contentsOf: khFile, encoding: .utf8)
+        XCTAssertFalse(remaining.contains(alias))
+        XCTAssertFalse(remaining.contains("[10.0.0.15]:2222"))
+        XCTAssertTrue(remaining.contains("unrelated-server.example.com"))
+    }
+
+    func testOrphanSweeperRemovesDeadAppDirectoryAndKeepsLiveDirectory() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("sshmon-sweep-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let deadDir = root.appendingPathComponent("sm-dead0001", isDirectory: true)
+        let liveDir = root.appendingPathComponent("sm-live0002", isDirectory: true)
+        try FileManager.default.createDirectory(at: deadDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: liveDir, withIntermediateDirectories: true)
+
+        let deadRecord = SSHOrphanSweeper.OwnerRecord(appPID: 999_999, sshPID: 0, createdAt: Date().timeIntervalSince1970 - 60)
+        try JSONEncoder().encode(deadRecord).write(to: deadDir.appendingPathComponent("owner.json"))
+        SSHOrphanSweeper.recordOwner(directory: liveDir, sshPID: 0)
+
+        SSHOrphanSweeper.sweep(in: root, currentPID: getpid())
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deadDir.path), "Dead app's sm-* directory must be swept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: liveDir.path), "Current live app's sm-* directory must stay intact")
+    }
+
+    func testHandshakeLimiterCapsPerScopeConcurrency() async throws {
+        let limiter = SSHHandshakeLimiter(maxGlobal: 4, maxPerScope: 2, minimumSpacing: 0.02)
+        let tracker = ConcurrencyTracker()
+
+        await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<5 {
+                group.addTask {
+                    let release = try await limiter.acquire(scope: "jump:shared-bastion")
+                    let current = tracker.enter()
+                    XCTAssertLessThanOrEqual(current, 2, "Per-bastion concurrent handshakes must never exceed maxPerScope")
+                    try? await Task.sleep(for: .milliseconds(35))
+                    tracker.leave()
+                    release()
+                }
+            }
+        }
+        XCTAssertEqual(tracker.maxObserved, 2)
+    }
+
+    func testPseudoFilesystemsAndSnapMountsAreFilteredWhileRealDataVolumesStay() {
+        var processor = LinuxMetricsProcessor()
+        let basic = LinuxRawFrame(
+            kind: "basic", sequence: 1, uptime: 100, bootID: "boot-1", hostname: "prod",
+            coreCount: 4, clockTicks: 100, pageSize: 4096,
+            cpu: ["cpu 100 0 50 850 0 0 0 0"], load: "0.20 0.15 0.10",
+            memory: ["MemTotal: 8000000 kB", "MemAvailable: 6000000 kB"]
+        )
+        XCTAssertNotNil(processor.process(basic))
+
+        let volumes = LinuxRawFrame(
+            kind: "volumes", sequence: 1, uptime: 101, bootID: "boot-1",
+            volumeLines: [
+                "Filesystem 1024-blocks Used Available Capacity Mounted on",
+                "/dev/vda1 41943040 12582912 29360128 30% /",
+                "/dev/loop0 65536 65536 0 100% /snap/core20/2015",
+                "squashfs 131072 131072 0 100% /var/snap/lxd/common",
+                "tmpfs 4000000 40000 3960000 1% /run/user/1000",
+                "overlay 104857600 98566144 6291456 94% /var/lib/docker/overlay2/abc/merged",
+                "/dev/vdb1 524288000 492830720 31457280 94% /data"
+            ]
+        )
+        let snapshot = processor.process(volumes)
+        let mounts = snapshot?.volumes.map(\.mountPoint) ?? []
+        XCTAssertEqual(mounts, ["/", "/data"], "Pseudo/snap/overlay mounts must be filtered while real block volumes remain")
+    }
+}
+
+private final class ConcurrencyTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = 0
+    private(set) var maxObserved = 0
+    func enter() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        current += 1
+        if current > maxObserved { maxObserved = current }
+        return current
+    }
+    func leave() {
+        lock.lock(); defer { lock.unlock() }
+        current -= 1
+    }
+}

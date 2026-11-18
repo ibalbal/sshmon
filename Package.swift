@@ -2,25 +2,25 @@
 import PackageDescription
 
 let package = Package(
-    name: "ServerMonitor",
+    name: "SSHMon",
     platforms: [.macOS(.v15), .watchOS(.v10)],
     products: [
-        .library(name: "ServerMonitorCore", targets: ["ServerMonitorCore"]),
-        .library(name: "ServerMonitorShared", targets: ["ServerMonitorShared"]),
-        .library(name: "ServerMonitorPersistence", targets: ["ServerMonitorPersistence"]),
-        .executable(name: "ServerMonitorApp", targets: ["ServerMonitorApp"]),
-        .executable(name: "ServerMonitorAskpass", targets: ["ServerMonitorAskpass"])
+        .library(name: "SSHMonCore", targets: ["SSHMonCore"]),
+        .library(name: "SSHMonShared", targets: ["SSHMonShared"]),
+        .library(name: "SSHMonPersistence", targets: ["SSHMonPersistence"]),
+        .executable(name: "SSHMonApp", targets: ["SSHMonApp"]),
+        .executable(name: "SSHMonAskpass", targets: ["SSHMonAskpass"])
     ],
     dependencies: [.package(path: "Vendor/SwiftTerm")],
     targets: [
-        .target(name: "ServerMonitorCore"),
-        .target(name: "ServerMonitorShared"),
-        .target(name: "ServerMonitorPersistence", dependencies: ["ServerMonitorShared"], linkerSettings: [.linkedLibrary("sqlite3")]),
-        .executableTarget(name: "ServerMonitorApp", dependencies: ["ServerMonitorCore", "ServerMonitorShared", "ServerMonitorPersistence", .product(name: "SwiftTerm", package: "SwiftTerm")]),
-        .executableTarget(name: "ServerMonitorAskpass", dependencies: ["ServerMonitorCore"]),
-        .testTarget(name: "ServerMonitorCoreTests", dependencies: ["ServerMonitorCore"]),
-        .testTarget(name: "ServerMonitorAppTests", dependencies: ["ServerMonitorApp", "ServerMonitorCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
-        .testTarget(name: "ServerMonitorSharedTests", dependencies: ["ServerMonitorShared"]),
-        .testTarget(name: "ServerMonitorPersistenceTests", dependencies: ["ServerMonitorPersistence", "ServerMonitorShared"])
+        .target(name: "SSHMonCore"),
+        .target(name: "SSHMonShared"),
+        .target(name: "SSHMonPersistence", dependencies: ["SSHMonShared"], linkerSettings: [.linkedLibrary("sqlite3")]),
+        .executableTarget(name: "SSHMonApp", dependencies: ["SSHMonCore", "SSHMonShared", "SSHMonPersistence", .product(name: "SwiftTerm", package: "SwiftTerm")]),
+        .executableTarget(name: "SSHMonAskpass", dependencies: ["SSHMonCore"]),
+        .testTarget(name: "SSHMonCoreTests", dependencies: ["SSHMonCore"]),
+        .testTarget(name: "SSHMonAppTests", dependencies: ["SSHMonApp", "SSHMonCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
+        .testTarget(name: "SSHMonSharedTests", dependencies: ["SSHMonShared"]),
+        .testTarget(name: "SSHMonPersistenceTests", dependencies: ["SSHMonPersistence", "SSHMonShared"])
     ]
 )

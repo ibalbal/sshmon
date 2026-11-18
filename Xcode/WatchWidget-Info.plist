@@ -29,8 +29,8 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>读取你开启的 Mac 监控共享服务。</string>
 	<key>WatchAppGroup</key>
-	<string>$(SERVERMONITOR_WATCH_GROUP)</string>
+	<string>$(SSHMON_WATCH_GROUP)</string>
 	<key>WatchKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)local.servermonitor.watch.shared</string>
+	<string>$(AppIdentifierPrefix)local.sshmon.watch.shared</string>
 </dict>
 </plist>

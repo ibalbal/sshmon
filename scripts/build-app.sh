@@ -5,13 +5,13 @@ cd "$(dirname "$0")/.."
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/module-cache"
 configuration="${CONFIGURATION:-debug}"
-swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --product ServerMonitorApp
-swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --product ServerMonitorAskpass
+swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --product SSHMonApp
+swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --product SSHMonAskpass
 binary_dir="$(swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --show-bin-path)"
 app_dir="${APP_OUTPUT:-$PWD/build/SSH Mon.app}"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Helpers" "$app_dir/Contents/Resources"
-cp "$binary_dir/ServerMonitorApp" "$app_dir/Contents/MacOS/ServerMonitorApp"
-cp "$binary_dir/ServerMonitorAskpass" "$app_dir/Contents/Helpers/ServerMonitorAskpass"
+cp "$binary_dir/SSHMonApp" "$app_dir/Contents/MacOS/SSHMonApp"
+cp "$binary_dir/SSHMonAskpass" "$app_dir/Contents/Helpers/SSHMonAskpass"
 # Ship the optional terminal renderer resources with the signed app.
 ditto "$binary_dir/SwiftTerm_SwiftTerm.bundle" "$app_dir/Contents/Resources/SwiftTerm_SwiftTerm.bundle"
 mkdir -p "$app_dir/Contents/Resources/ThirdPartyNotices"
@@ -23,8 +23,8 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.servermonitor.prototype</string>
-<key>CFBundleExecutable</key><string>ServerMonitorApp</string>
+<key>CFBundleIdentifier</key><string>local.sshmon.app</string>
+<key>CFBundleExecutable</key><string>SSHMonApp</string>
 <key>CFBundleName</key><string>SSH Mon</string>
 <key>CFBundleDisplayName</key><string>SSH Mon</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -36,12 +36,12 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSLocalNetworkUsageDescription</key><string>通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。</string>
-<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>local.servermonitor.prototype.host</string><key>CFBundleURLSchemes</key><array><string>servermonitor</string></array></dict></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>local.sshmon.app.host</string><key>CFBundleURLSchemes</key><array><string>sshmon</string></array></dict></array>
 </dict></plist>
 PLIST
 
 # Local development signature only; no quarantine changes or Gatekeeper bypass.
-codesign --force --sign - --identifier local.servermonitor.askpass "$app_dir/Contents/Helpers/ServerMonitorAskpass"
-codesign --force --sign - --identifier local.servermonitor.prototype "$app_dir"
+codesign --force --sign - --identifier local.sshmon.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+codesign --force --sign - --identifier local.sshmon.app "$app_dir"
 codesign --verify --strict "$app_dir"
 printf '%s\n' "Built local development app: $app_dir"

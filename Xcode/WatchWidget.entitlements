@@ -4,11 +4,11 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>$(SERVERMONITOR_WATCH_GROUP)</string>
+		<string>$(SSHMON_WATCH_GROUP)</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)local.servermonitor.watch.shared</string>
+		<string>$(AppIdentifierPrefix)local.sshmon.watch.shared</string>
 	</array>
 </dict>
 </plist>

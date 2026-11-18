@@ -1,3 +1,10 @@
+# 2026-11-18：0.6.0 工程体系全面重命名为 SSHMon（含 Xcode 工程、SwiftPM 模块与构建链路）
+
+- **工程与构建目标全面统一为 `SSHMon`**：
+  - Xcode 工程由 `ServerMonitor.xcodeproj` 迁移为 `SSHMon.xcodeproj`，共享 Scheme 迁移为 `SSHMon` 与 `SSHMonWatch`；全新克隆仓库无 `.build` 目录时直接打开 `SSHMon.xcodeproj` 编译通过。
+  - SwiftPM 包名与全部模块/目录统一重命名为 `SSHMon`、`SSHMonApp`、`SSHMonCore`、`SSHMonShared`、`SSHMonPersistence`、`SSHMonAskpass`、`SSHMonWidget`、`SSHMonWatch`、`SSHMonWatchWidget` 及对应 `*Tests` 测试模块。
+  - Bundle ID、URL Scheme、App Group 构建变量、本地 IPC 环境变量、应用支持目录（`~/Library/Application Support/SSHMon`）、钥匙串服务标识（`local.sshmon.*`）及 Watch 采集端（`watch-agent/sshmon_agent.py`）全部统一为 `SSHMon` / `sshmon` 命名空间。
+
 # 2026-11-18：0.6.0 六项运维与产品关键体验补齐（build 26）
 
 - **应用级独立 `known_hosts` 与一键主机指纹信任重置**（`SSHRuntimeServices.swift`、`SSHCoordinator.swift`、`SSHInteractiveConnection.swift`、`AppModel.swift`、`SettingsView.swift`、`GlobalSettingsView.swift`、`PanelView.swift`）：新增 `SSHKnownHostsStore`，通过 OpenSSH 双路径 `UserKnownHostsFile` 兼容读取用户 `~/.ssh/known_hosts` 的同时，将新接受的主机公钥及 `sshmon-<sha256>` 跳板内网隔离别名写入 App 私有 `known_hosts`，避免污染全局 `~/.ssh/known_hosts`。当远端重装系统或迁移 IP 触发 `SSHError.hostKeyChanged` 时，服务器配置页、跳板通道配置页及悬浮面板诊断栏均提供一键「重置主机指纹信任并重连」，调用 `ssh-keygen -R` 精确剔除对应 `host` / `[host]:port` / `HostKeyAlias` 条目。

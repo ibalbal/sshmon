@@ -1,0 +1,597 @@
+import SwiftUI
+import SSHMonCore
+
+struct PanelPreviewActions {
+    let detach: () -> Void
+    let dismiss: () -> Void
+    let openTerminal: () -> Void
+    var resetPosition: (() -> Void)? = nil
+}
+
+struct PanelView: View {
+    @ObservedObject var model: HostState
+    var previewActions: PanelPreviewActions? = nil
+    var terminalExpanded = false
+    var terminalCompression: CGFloat = 0
+    private var horizontalInset: CGFloat { 15 - 3 * terminalCompression }
+    @State private var cpuExpanded = false
+    @State private var networkExpanded = false
+    @State private var containersExpanded = false
+    @State private var processesExpanded = false
+    @State private var processQuery = ""
+    @State private var containerQuery = ""
+    @State private var processSort: ResourceSort = .cpu
+    @State private var containerSort: ResourceSort = .cpu
+    @State private var runningOnly = false
+    private enum SearchField: Hashable { case containers, processes }
+    @FocusState private var searchFocus: SearchField?
+    private var demo: Bool { model.isDemo }
+    private var demoCPU: String { model.demoMaximum ? "100.0%" : "24.6%" }
+    private var demoMemory: String { model.demoMaximum ? "100.0%" : "38.2%" }
+    private var demoUpload: String { model.demoMaximum ? "999 MB/s" : "1.2 MB/s" }
+    private var demoDownload: String { model.demoMaximum ? "999 MB/s" : "8.6 MB/s" }
+    private var visibleGroups: [[PanelModule]] {
+        PanelModuleGrouping.groups(order: model.preferences.moduleOrder, hidden: model.preferences.hiddenModules)
+    }
+    private var memory: LinuxMemoryUsage? { model.snapshot?.memory.flatMap { $0.totalBytes > 0 ? $0 : nil } }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1, paused: !model.isMonitoring && !model.connecting)) { context in
+            VStack(spacing: 0) {
+                header(at: context.date)
+                if model.preferences.compact && previewActions == nil && !terminalExpanded { compactContent }
+                else {
+                    ScrollView(showsIndicators: true) {
+                        VStack(spacing: 0) {
+                            if model.historyVisible { storedHistorySection }
+                            if model.hostKeyChanged {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.shield.fill")
+                                    Text("主机密钥已变化")
+                                    Spacer(minLength: 4)
+                                    Button("核对重置…") { model.showSettings?() }
+                                        .buttonStyle(.plain)
+                                        .underline()
+                                }
+                                .foregroundStyle(MonitorColor.copper)
+                                .font(.system(size: 10, weight: .medium))
+                                .padding(.vertical, 8)
+                            }
+                            if !model.alertMessage.isEmpty {
+                                Label(model.alertMessage, systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(MonitorColor.copper).font(.system(size: 10)).padding(.vertical, 8)
+                            }
+                            ForEach(Array(visibleGroups.enumerated()), id: \.offset) { _, group in
+                                if group.count == 2 { resourceOverview(group) }
+                                else if let module = group.first {
+                                    switch module {
+                                    case .cpu: cpuSection
+                                    case .memory: memorySection
+                                    case .network: networkSection
+                                    case .disks: diskSection
+                                    case .containers: containerSection
+                                    case .processes: processSection
+                                    }
+                                }
+                            }
+                            if model.preferences.hiddenModules.count == PanelModule.allCases.count { emptyNote("所有模块已隐藏，可在设置中恢复。") }
+                        }.padding(.horizontal, horizontalInset)
+                    }
+                }
+                footer(at: context.date)
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(MonitorColor.text)
+            .background(MonitorColor.background)
+            .clipShape(RoundedRectangle(cornerRadius: terminalExpanded ? 0 : 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(terminalExpanded ? .clear : MonitorColor.border, lineWidth: 0.75))
+            .preferredColorScheme(model.preferences.appearance.colorScheme)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func header(at date: Date) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7 - 4 * terminalCompression) {
+                Circle().fill(statusColor(at: date)).frame(width: 6, height: 6)
+                    .accessibilityLabel(demo ? "演示数据" : model.connectionMessage)
+                if previewActions != nil {
+                    Text(cleanLabel(model.title)).font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle).help(model.title)
+                } else {
+                    Menu {
+                        ForEach(model.servers) { server in Button(cleanLabel(server.displayName)) { model.selectServer(server.id) } }
+                        Divider(); Button("添加服务器…") { model.showSettings?() }
+                    } label: {
+                        Text(cleanLabel(model.title)).font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1).truncationMode(.middle).help(model.title)
+                    }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    if let previewActions { previewActions.openTerminal() }
+                    else { model.openTerminal?() }
+                } label: {
+                    Image(systemName: "terminal").frame(width: 20, height: 22)
+                        .foregroundStyle(terminalExpanded ? MonitorColor.mint : MonitorColor.secondary)
+                }.help(terminalExpanded ? "收起终端，保留会话" : (model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端"))
+                    .accessibilityLabel(terminalExpanded ? "收起 SSH 终端" : "打开 \(cleanLabel(model.title)) SSH 终端")
+                Button {
+                    if let previewActions { previewActions.detach() }
+                    else { model.updatePreferences { $0.alwaysOnTop.toggle() } }
+                } label: {
+                    Image(systemName: previewActions == nil && model.preferences.alwaysOnTop ? "pin.fill" : "pin")
+                        .frame(width: 18, height: 22)
+                }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
+                    .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
+                Menu {
+                    Button("CPU / 内存历史…") { showHistory() }
+                    Button(model.isMonitoring ? "断开连接" : "开始监控") {
+                        if model.isMonitoring { model.disconnect() } else { model.connectSelected?() }
+                    }.disabled(demo || model.connecting || model.isManagingCredentials || model.isShuttingDown)
+                    if let previewActions { Button("独立显示", action: previewActions.detach) }
+                    Button("设置…") { model.showSettings?() }
+                    Button("复位窗口位置") { resetPosition() }
+                    if previewActions == nil {
+                        Button(model.preferences.clickThrough ? "恢复交互" : "启用鼠标穿透") { model.updatePreferences { $0.clickThrough.toggle() } }
+                    }
+                } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
+                Button { if let previewActions { previewActions.dismiss() } else { model.hidePanel?() } } label: {
+                    Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 22)
+                }.help(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                    .accessibilityLabel(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+            }
+            HStack(spacing: 5) {
+                Text(hostSummary).lineLimit(1).help(hostSummary)
+                Spacer(minLength: 2)
+                if demo {
+                    Text(model.demoMaximum ? "DEMO 100%" : "DEMO").font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(MonitorColor.copper).fixedSize()
+                }
+            }.font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
+        }.padding(.horizontal, horizontalInset).padding(.top, 14).padding(.bottom, 12).buttonStyle(MonitorControlStyle(icon: true))
+    }
+
+    private var hostSummary: String {
+        if demo { return "Ubuntu · 8 核 · 32 GB" }
+        guard let host = model.snapshot?.host else { return "SSH · 等待系统信息" }
+        return "\(cleanLabel(host.operatingSystem)) · \(host.coreCount) 核" + (memory.map { " · \(MetricFormat.bytes($0.totalBytes))" } ?? "")
+    }
+
+    private func statusColor(at date: Date) -> Color {
+        if demo { return MonitorColor.copper }
+        if model.connecting { return MonitorColor.copper }
+        if model.isMonitoring { return model.isStale(at: date) ? MonitorColor.copper : MonitorColor.mint }
+        return .gray
+    }
+
+    private func resourceOverview(_ modules: [PanelModule]) -> some View {
+        module {
+            HStack(alignment: .top, spacing: 14 - 4 * terminalCompression) {
+                ForEach(modules, id: \.self) { item in
+                    if item == .cpu { cpuOverview.frame(maxWidth: .infinity, alignment: .leading) }
+                    else { memoryOverview.frame(maxWidth: .infinity, alignment: .leading) }
+                }
+            }
+            if cpuExpanded { cpuDetails }
+            moduleNote("cpu"); moduleNote("temperatures"); moduleNote("memory")
+        }
+    }
+    private var cpuSection: some View {
+        module { cpuOverview; if cpuExpanded { cpuDetails }; moduleNote("cpu"); moduleNote("temperatures") }
+    }
+    private var memorySection: some View { module { memoryOverview; moduleNote("memory") } }
+    private var cpuOverview: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Button { cpuExpanded.toggle() } label: { sectionTitle("CPU", expanded: cpuExpanded) }
+                .buttonStyle(MonitorControlStyle()).font(.system(size: 11, weight: .medium)).foregroundStyle(MonitorColor.secondary)
+            Text(demo ? demoCPU : MetricFormat.percent(model.snapshot?.cpu?.overallPercent))
+                .font(.system(size: 23, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
+            Sparkline(points: demo ? demoPoints(model.demoMaximum ? [98,99,100,99,100,100] : [18,17,22,20,25,19,23,26,22,24.6]) : model.cpuHistory,
+                      color: MonitorColor.mint, ceiling: 100).frame(height: 23)
+            HStack(spacing: 3) {
+                let load = model.snapshot?.cpu?.loadAverages.first
+                Text(demo ? "负载 0.84" : "负载 " + (load.map { String(format: "%.2f", $0) } ?? "—"))
+                    .lineLimit(1).help("1 / 5 / 15 分钟负载：" + (model.snapshot?.cpu?.loadAverages.map { String(format: "%.2f", $0) }.joined(separator: " / ") ?? "尚未采样"))
+                Spacer(minLength: 2)
+                temperatureMenu
+            }.font(.system(size: 9)).foregroundStyle(MonitorColor.secondary)
+        }
+    }
+    private var cpuDetails: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if demo { Text("每核读数在获得服务器样本后显示").font(.system(size: 10)).foregroundStyle(MonitorColor.secondary) }
+            else if let cpu = model.snapshot?.cpu {
+                Text("1 / 5 / 15 分钟负载：" + cpu.loadAverages.map { String(format: "%.2f", $0) }.joined(separator: " / "))
+                    .font(.system(size: 9.5)).foregroundStyle(MonitorColor.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                    ForEach(cpu.perCore.keys.sorted(), id: \.self) { core in
+                        HStack { Text(core); Spacer(); Text(MetricFormat.percent(cpu.perCore[core])).monospacedDigit() }
+                            .font(.system(size: 10))
+                    }
+                }
+            }
+        }.padding(.top, 5)
+    }
+    private var temperatureMenu: some View {
+        Menu {
+            if model.snapshot?.temperatures.isEmpty ?? true { Text(model.moduleDescription("temperatures")) }
+            ForEach(model.snapshot?.temperatures ?? []) { sensor in
+                Button("\(cleanLabel(sensor.device)) · \(cleanLabel(sensor.label))") { model.temperatureID = sensor.id }
+            }
+        } label: {
+            HStack(spacing: 3 * (1 - terminalCompression)) {
+                Image(systemName: "thermometer.medium")
+                    .opacity(1 - terminalCompression)
+                    .frame(width: 10 * (1 - terminalCompression)).clipped()
+                Text(demo ? "56°C" : (terminalExpanded && model.selectedTemperature == nil ? "—" : temperatureText)).lineLimit(1)
+            }
+        }
+            .menuStyle(.borderlessButton).fixedSize()
+            .accessibilityLabel("CPU 温度 " + (demo ? "56°C" : temperatureText))
+            .help(model.selectedTemperature.map { cleanLabel($0.device + " · " + $0.label) } ?? model.moduleDescription("temperatures"))
+    }
+    private var temperatureText: String {
+        guard let sensor = model.selectedTemperature else { return "不可用" }
+        return String(format: "%.0f°C", sensor.celsius)
+    }
+    private var memoryOverview: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("内存").font(.system(size: 11, weight: .medium)).foregroundStyle(MonitorColor.secondary)
+            Text(demo ? demoMemory : MetricFormat.percent(memory?.usedPercent))
+                .font(.system(size: 23, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
+            Text(demo ? (model.demoMaximum ? "32 / 32 GB" : "12.2 / 32 GB") : memory.map { "\(MetricFormat.bytes($0.usedBytes)) / \(MetricFormat.bytes($0.totalBytes))" } ?? "—")
+                .font(.system(size: 10)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
+                .help(demo ? "示例数据" : "可用 \(MetricFormat.bytes(memory?.availableBytes)) · 缓存 \(MetricFormat.bytes(memory?.cachedBytes))")
+            usageBar(value: demo ? (model.demoMaximum ? 1 : 0.382) : memory.map { $0.usedPercent / 100 }).padding(.vertical, 2)
+            HStack(spacing: 3) {
+                Text(demo ? (model.demoMaximum ? "可用 0 B" : "可用 19.8 GB") : "可用 \(MetricFormat.bytes(memory?.availableBytes))")
+                Spacer(minLength: 1)
+                Text(demo ? "Swap 0 B" : "Swap \(MetricFormat.bytes(memory?.swapUsedBytes))")
+            }.font(.system(size: 8.5)).foregroundStyle(MonitorColor.secondary).lineLimit(1).minimumScaleFactor(0.85)
+        }
+    }
+
+    private var networkSection: some View {
+        module {
+            HStack(spacing: 9) {
+                Button { networkExpanded.toggle() } label: { sectionTitle("网络", expanded: networkExpanded) }
+                    .buttonStyle(MonitorControlStyle()).font(.system(size: 11, weight: .semibold))
+                Menu {
+                    ForEach(model.snapshot?.networks ?? []) { network in Button(cleanLabel(network.name)) { model.selectNetwork(network.name) } }
+                } label: { Text(demo ? "eth0" : (model.networkName ?? "接口待检测")).lineLimit(1) }
+                    .menuStyle(.borderlessButton).fixedSize().font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
+                Spacer()
+                Text("60 秒").font(.system(size: 8.5)).foregroundStyle(MonitorColor.secondary)
+            }
+            HStack(spacing: 12) {
+                rateReadout("arrow.up", text: demo ? demoUpload : MetricFormat.rate(model.selectedNetwork?.transmitBytesPerSecond), color: MonitorColor.mint)
+                rateReadout("arrow.down", text: demo ? demoDownload : MetricFormat.rate(model.selectedNetwork?.receiveBytesPerSecond), color: MonitorColor.blue)
+            }
+            ZStack {
+                Sparkline(points: uploadPoints, color: MonitorColor.mint, ceiling: networkCeiling)
+                Sparkline(points: downloadPoints, color: MonitorColor.blue, ceiling: networkCeiling)
+            }.frame(height: 30).help("所选网卡最近 60 秒上下行；两条曲线使用相同刻度")
+            moduleNote("network")
+            if networkExpanded, let network = model.selectedNetwork {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(network.addresses, id: \.self) { Text(cleanLabel($0)).textSelection(.enabled) }
+                    Text("累计 ↑ \(MetricFormat.bytes(network.transmittedBytes))  ↓ \(MetricFormat.bytes(network.receivedBytes))")
+                    Text("错误 ↑ \(network.transmitErrors) / ↓ \(network.receiveErrors) · 丢包 ↑ \(network.transmitDrops) / ↓ \(network.receiveDrops)")
+                }.font(.system(size: 9.5)).foregroundStyle(MonitorColor.secondary)
+            }
+        }
+    }
+    private var uploadPoints: [MetricPoint] { demo ? demoPoints([1,1.3,1.1,1.4,1.2,1.1,1.3,1.2]) : model.uploadHistory }
+    private var downloadPoints: [MetricPoint] { demo ? demoPoints([5,6,5.5,7,6.4,8.6,7.8,8.6]) : model.downloadHistory }
+    private var networkCeiling: Double {
+        let maximum = (uploadPoints + downloadPoints).compactMap(\.value).filter { $0.isFinite && $0 >= 0 }.max() ?? 1
+        return pow(2, ceil(log2(max(1, maximum * 1.1))))
+    }
+    private func rateReadout(_ symbol: String, text: String, color: Color) -> some View {
+        Label(text, systemImage: symbol).font(.system(size: 13, weight: .medium)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.85).foregroundStyle(color).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var diskSection: some View {
+        module {
+            HStack {
+                Text("磁盘").font(.system(size: 11, weight: .semibold))
+                Spacer()
+                Menu {
+                    ForEach(model.snapshot?.volumes ?? []) { volume in Button(cleanLabel(volume.mountPoint)) { model.volumeID = volume.id } }
+                } label: {
+                    Text(demo ? "根目录" : model.selectedVolume.map { $0.mountPoint == "/" ? "根目录" : cleanLabel($0.mountPoint) } ?? "挂载点")
+                        .font(.system(size: 9)).lineLimit(1).truncationMode(.middle)
+                }.menuStyle(.borderlessButton).frame(maxWidth: 100).foregroundStyle(MonitorColor.secondary)
+                    .help(model.selectedVolume.map { cleanLabel($0.mountPoint) } ?? "选择容量挂载点")
+            }
+            HStack {
+                Text(demo ? (model.demoMaximum ? "已用 240 GB · 总量 240 GB" : "已用 148 GB · 总量 240 GB") : model.selectedVolume.map { "已用 \(MetricFormat.bytes($0.usedBytes)) · 总量 \(MetricFormat.bytes($0.totalBytes))" } ?? model.moduleDescription("volumes"))
+                    .font(.system(size: 10)).foregroundStyle(MonitorColor.secondary).lineLimit(1).minimumScaleFactor(0.9)
+                Spacer(minLength: 4)
+                Text(demo ? (model.demoMaximum ? "100%" : "62%") : MetricFormat.percent(model.selectedVolume?.capacityPercent))
+                    .font(.system(size: 11, weight: .medium)).monospacedDigit().fixedSize()
+            }
+            usageBar(value: demo ? (model.demoMaximum ? 1 : 0.62) : model.selectedVolume.map { $0.capacityPercent / 100 })
+            HStack(spacing: 10) {
+                Menu {
+                    ForEach(model.snapshot?.disks ?? []) { disk in Button(cleanLabel(disk.name)) { model.selectDisk(disk.id) } }
+                } label: { Text(demo ? "nvme0n1" : (model.selectedDisk?.name ?? (model.snapshot?.modules["disks"]?.availability == .unavailable ? "I/O 不可用" : "设备待检测"))).lineLimit(1).font(.system(size: 9)) }
+                    .menuStyle(.borderlessButton).frame(width: 70).foregroundStyle(MonitorColor.secondary).help("选择 IO 块设备")
+                ioReadout("读", text: demo ? "18 MB/s" : MetricFormat.rate(model.selectedDisk?.readBytesPerSecond),
+                          points: demo ? demoPoints([1,3,2,4,2,5,3,4]) : model.diskReadHistory, color: MonitorColor.mint)
+                ioReadout("写", text: demo ? "4.2 MB/s" : MetricFormat.rate(model.selectedDisk?.writeBytesPerSecond),
+                          points: demo ? demoPoints([1,1,2,1,3,2,4,3]) : model.diskWriteHistory, color: MonitorColor.copper)
+            }.padding(.top, 3)
+            moduleNote("disks"); moduleNote("volumes")
+        }
+    }
+    private func ioReadout(_ title: String, text: String, points: [MetricPoint], color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("\(title) \(text)").font(.system(size: 9.5)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+            Sparkline(points: points, color: color).frame(height: 14)
+        }.frame(maxWidth: .infinity, alignment: .leading).help("\(title) IO · 最近 60 秒")
+    }
+
+    private var containerSection: some View {
+        module {
+            HStack(spacing: 7) {
+                Button { containersExpanded.toggle() } label: { sectionTitle("容器", expanded: containersExpanded) }
+                    .buttonStyle(MonitorControlStyle()).font(.system(size: 11, weight: .semibold))
+                let items = model.snapshot?.containers ?? []
+                Text(demo ? "18 运行 · 2 停止" : items.isEmpty ? "" : "\(items.filter { $0.state == "running" }.count) 运行 · \(items.filter { $0.state != "running" }.count) 停止")
+                    .font(.system(size: 9.5)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                Button { containersExpanded = true; searchFocus = .containers } label: { Image(systemName: "magnifyingglass").frame(width: 20, height: 20) }
+                    .buttonStyle(MonitorControlStyle()).accessibilityLabel("搜索容器")
+            }
+            if containersExpanded {
+                TextField("搜索容器", text: $containerQuery).textFieldStyle(.roundedBorder).font(.system(size: 10))
+                    .focused($searchFocus, equals: .containers).onAppear { searchFocus = .containers }
+                    .onExitCommand { if containerQuery.isEmpty { containersExpanded = false } else { containerQuery = "" } }
+                HStack {
+                    Picker("容器排序", selection: $containerSort) { ForEach(ResourceSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().pickerStyle(.segmented)
+                    Toggle("仅运行", isOn: $runningOnly).toggleStyle(.checkbox).font(.system(size: 10))
+                }
+            }
+            VStack(spacing: 0) {
+                if demo {
+                    ForEach(Array(sampleContainers.prefix(containersExpanded ? 100 : 3))) { item in
+                        resourceRow(item.name, percent: MetricFormat.percent(item.cpu), memory: MetricFormat.bytes(item.memory), running: item.running)
+                    }
+                    if sampleContainers.isEmpty { emptyNote("没有匹配的容器").padding(.vertical, 6) }
+                } else {
+                    ForEach(Array(filteredContainers.prefix(containersExpanded ? 100 : 3))) { item in
+                        resourceRow(cleanLabel(item.name), percent: MetricFormat.percent(item.cpuPercent), memory: MetricFormat.bytes(item.memoryBytes), running: item.state == "running")
+                            .help(cleanLabel(item.status))
+                    }
+                    if filteredContainers.isEmpty { emptyNote(model.moduleDescription("containers")).padding(.vertical, 6) }
+                }
+            }
+            if !demo, containersExpanded && filteredContainers.count > 100 { emptyNote("显示资源占用最高的 100 项，可通过搜索定位") }
+            if model.snapshot?.containers.isEmpty == false { moduleNote("containers") }
+        }
+    }
+    private var sampleContainers: [PanelSampleResource] {
+        let samples = [PanelSampleResource(name: "api-server", cpu: 6.8, memory: 680 * 1_048_576),
+                       PanelSampleResource(name: "postgres", cpu: 12.4, memory: 2_254_857_830),
+                       PanelSampleResource(name: "redis", cpu: 1.6, memory: 128 * 1_048_576),
+                       PanelSampleResource(name: "nginx", cpu: 0.4, memory: 42 * 1_048_576, running: false)]
+        return samples.filter { (!runningOnly || $0.running) && (containerQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(containerQuery)) }
+            .sorted { containerSort == .cpu ? $0.cpu > $1.cpu : $0.memory > $1.memory }
+    }
+
+    private var filteredContainers: [LinuxContainerUsage] {
+        (model.snapshot?.containers ?? []).filter { (!runningOnly || $0.state == "running") && (containerQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(containerQuery)) }
+            .sorted { first, second in
+                let a = containerSort == .cpu ? first.cpuPercent ?? -1 : first.memoryBytes.map(Double.init) ?? -1
+                let b = containerSort == .cpu ? second.cpuPercent ?? -1 : second.memoryBytes.map(Double.init) ?? -1
+                return a == b ? first.id < second.id : a > b
+            }
+    }
+
+    private var processSection: some View {
+        module(showSeparator: false) {
+            HStack(spacing: 8) {
+                Button { processesExpanded.toggle() } label: { sectionTitle("进程", expanded: processesExpanded) }
+                    .buttonStyle(MonitorControlStyle()).font(.system(size: 11, weight: .semibold))
+                Menu {
+                    ForEach(ResourceSort.allCases, id: \.self) { item in Button(item.rawValue) { processSort = item } }
+                } label: { Text(processSort.rawValue).font(.system(size: 10)) }
+                    .menuStyle(.borderlessButton).fixedSize().foregroundStyle(MonitorColor.secondary)
+                Spacer()
+                Button { processesExpanded = true; searchFocus = .processes } label: { Image(systemName: "magnifyingglass").frame(width: 20, height: 20) }
+                    .buttonStyle(MonitorControlStyle()).accessibilityLabel("搜索进程")
+            }
+            if processesExpanded {
+                TextField("搜索名称或 PID", text: $processQuery).textFieldStyle(.roundedBorder).font(.system(size: 10))
+                    .focused($searchFocus, equals: .processes).onAppear { searchFocus = .processes }
+                    .onExitCommand { if processQuery.isEmpty { processesExpanded = false } else { processQuery = "" } }
+            }
+            VStack(spacing: 0) {
+                if demo {
+                    ForEach(Array(sampleProcesses.prefix(processesExpanded ? 100 : 3))) { item in
+                        resourceRow(item.name, percent: MetricFormat.percent(item.cpu), memory: MetricFormat.bytes(item.memory), running: nil)
+                    }
+                    if sampleProcesses.isEmpty { emptyNote("没有匹配的进程").padding(.vertical, 6) }
+                } else {
+                    ForEach(Array(filteredProcesses.prefix(processesExpanded ? 100 : 3))) { process in
+                        VStack(alignment: .leading, spacing: 3) {
+                            resourceRow(cleanLabel(process.name), percent: MetricFormat.percent(process.cpuPercent), memory: MetricFormat.bytes(process.residentBytes), running: nil)
+                            if processesExpanded { Text("PID \(process.pid) · \(cleanLabel(process.state))")
+                                .font(.system(size: 9)).foregroundStyle(MonitorColor.secondary).padding(.bottom, 4) }
+                        }.help("PID \(process.pid) · \(cleanLabel(process.state))")
+                    }
+                    if filteredProcesses.isEmpty { emptyNote(model.moduleDescription("processes")).padding(.vertical, 6) }
+                }
+            }
+            if !demo, processesExpanded && filteredProcesses.count > 100 { emptyNote("显示资源占用最高的 100 项，可通过搜索定位") }
+            if model.snapshot?.processes.isEmpty == false { moduleNote("processes") }
+        }
+    }
+    private var sampleProcesses: [PanelSampleResource] {
+        let samples = [PanelSampleResource(name: "postgres", cpu: 12.4, memory: 2_254_857_830),
+                       PanelSampleResource(name: "api-server", cpu: 6.8, memory: 680 * 1_048_576),
+                       PanelSampleResource(name: "kernel", cpu: 0.9, memory: 48 * 1_048_576)]
+        return samples.filter { processQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(processQuery) }
+            .sorted { processSort == .cpu ? $0.cpu > $1.cpu : $0.memory > $1.memory }
+    }
+
+    private var filteredProcesses: [LinuxProcessUsage] {
+        (model.snapshot?.processes ?? []).filter { processQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(processQuery) || String($0.pid).contains(processQuery) }
+            .sorted { first, second in
+                let a = processSort == .cpu ? first.cpuPercent ?? -1 : Double(first.residentBytes)
+                let b = processSort == .cpu ? second.cpuPercent ?? -1 : Double(second.residentBytes)
+                return a == b ? first.pid < second.pid : a > b
+            }
+    }
+
+    private var compactContent: some View {
+        VStack(spacing: 11) {
+            HStack {
+                compactMetric("CPU", value: demo ? demoCPU : MetricFormat.percent(model.snapshot?.cpu?.overallPercent)); Spacer()
+                compactMetric("内存", value: demo ? demoMemory : MetricFormat.percent(memory?.usedPercent)); Spacer()
+                compactMetric("温度", value: demo ? "56°C" : temperatureText)
+            }
+            HStack {
+                Label(demo ? demoUpload : MetricFormat.rate(model.selectedNetwork?.transmitBytesPerSecond), systemImage: "arrow.up").foregroundStyle(MonitorColor.mint)
+                Spacer()
+                Label(demo ? demoDownload : MetricFormat.rate(model.selectedNetwork?.receiveBytesPerSecond), systemImage: "arrow.down").foregroundStyle(MonitorColor.blue)
+            }.monospacedDigit()
+        }.padding(15)
+    }
+
+    private func footer(at date: Date) -> some View {
+        HStack(spacing: 5) {
+            if demo { Text("DEMO · 静态示例数据").foregroundStyle(MonitorColor.copper) }
+            else if let sampledAt = model.lastChecked {
+                let seconds = max(0, Int(date.timeIntervalSince(sampledAt)))
+                Text("\(model.isStale(at: date) ? "已过期 · " : "")\(seconds) 秒前采样").foregroundStyle(model.isStale(at: date) ? MonitorColor.copper : MonitorColor.secondary)
+            } else { Text(model.connecting ? "正在等待服务器数据" : "通过菜单开始监控").foregroundStyle(MonitorColor.secondary) }
+            Spacer(minLength: 2)
+            Button(action: resetPosition) { Image(systemName: "arrow.counterclockwise") }
+                .buttonStyle(MonitorControlStyle(icon: true)).help("复位窗口位置").accessibilityLabel("复位窗口位置")
+            Button(action: showHistory) { Image(systemName: "clock.arrow.circlepath") }.buttonStyle(MonitorControlStyle()).help("CPU / 内存历史").accessibilityLabel("查看 CPU 和内存历史")
+            if !model.diagnostic.isEmpty {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(MonitorColor.copper).help(model.diagnostic).accessibilityLabel(model.diagnostic)
+            }
+            if !model.persistenceWarning.isEmpty {
+                Image(systemName: "externaldrive.badge.exclamationmark").foregroundStyle(MonitorColor.copper)
+                    .help(model.persistenceWarning).accessibilityLabel(model.persistenceWarning)
+            }
+            if previewActions != nil {
+                Image(systemName: "network").foregroundStyle(MonitorColor.secondary).help(model.connectionMessage)
+            } else {
+                Button { model.updatePreferences { $0.compact.toggle() } } label: { HStack(spacing: 3) { Text(model.preferences.compact ? "展开" : "收起"); chevron(!model.preferences.compact) } }
+                    .buttonStyle(MonitorControlStyle()).accessibilityLabel(model.preferences.compact ? "展开面板" : "收起面板")
+            }
+        }.font(.system(size: 9.5)).lineLimit(1).padding(.horizontal, horizontalInset).padding(.vertical, 6)
+            .overlay(alignment: .top) { separator.padding(.horizontal, horizontalInset) }
+    }
+
+    private func resetPosition() {
+        if let previewActions { previewActions.resetPosition?() } else { model.resetPosition?() }
+    }
+    private var separator: some View { Rectangle().fill(MonitorColor.line).frame(height: 0.5) }
+    private func showHistory() {
+        if model.preferences.compact && previewActions == nil { model.updatePreferences { $0.compact = false } }
+        model.historyVisible = true; model.refreshStoredHistory()
+    }
+    private var storedHistorySection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("本地历史", systemImage: "clock").fontWeight(.medium)
+                Spacer()
+                Button { model.refreshStoredHistory() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(MonitorControlStyle()).disabled(model.loadingHistory).accessibilityLabel("刷新历史")
+                Button { model.historyVisible = false } label: { Image(systemName: "xmark") }.buttonStyle(MonitorControlStyle()).accessibilityLabel("关闭历史")
+            }
+            Picker("指标", selection: $model.historyMetric) {
+                ForEach(HistoryMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden()
+            Picker("历史范围", selection: $model.historyPeriod) {
+                ForEach(HistoryPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().onChange(of: model.historyPeriod) { _, _ in model.refreshStoredHistory() }
+            StoredHistoryChart(points: model.storedHistory, metric: model.historyMetric, period: model.historyPeriod)
+                .frame(height: 100)
+            HStack { Text(Date().addingTimeInterval(-model.historyPeriod.duration), style: .time); Spacer(); Text("现在") }
+                .font(.system(size: 8.5)).foregroundStyle(MonitorColor.secondary)
+            HStack(spacing: 5) {
+                if model.loadingHistory { ProgressView().controlSize(.mini) }
+                Text(model.historyMessage).font(.system(size: 9)).foregroundStyle(MonitorColor.secondary)
+            }
+        }.padding(.vertical, 12).overlay(alignment: .bottom) { separator }
+    }
+    private func chevron(_ expanded: Bool) -> some View { Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 8)) }
+    private func sectionTitle(_ title: String, expanded: Bool) -> some View { HStack(spacing: 4) { Text(title).fontWeight(.medium); chevron(expanded) } }
+    private func emptyNote(_ text: String) -> some View { Text(text).font(.system(size: 10)).foregroundStyle(MonitorColor.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+    @ViewBuilder private func moduleNote(_ key: String) -> some View {
+        if !demo, let status = model.snapshot?.modules[key], status.availability != .available || status.message?.isEmpty == false {
+            emptyNote(model.moduleDescription(key)).help(status.sampledAt.map { "采样于 \($0.formatted())" } ?? "")
+        }
+    }
+    private func module<Content: View>(showSeparator: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 7, content: content).padding(.vertical, 11).frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) { if showSeparator { separator } }
+    }
+    private func usageBar(value: Double?) -> some View {
+        GeometryReader { proxy in
+            Capsule().fill(MonitorColor.line).overlay(alignment: .leading) {
+                if let value, value.isFinite { Capsule().fill(MonitorColor.mint).frame(width: proxy.size.width * min(1, max(0, value))) }
+            }.overlay(Capsule().stroke(MonitorColor.line, lineWidth: 0.5))
+        }.frame(height: 4).accessibilityHidden(true)
+    }
+    private func resourceRow(_ name: String, percent: String, memory: String, running: Bool?) -> some View {
+        HStack(spacing: 7) {
+            if let running { Circle().fill(running ? MonitorColor.mint : MonitorColor.secondary).frame(width: 5, height: 5) }
+            Text(name).lineLimit(1).truncationMode(.middle); Spacer(minLength: 3)
+            Text(percent).monospacedDigit().frame(width: 49, alignment: .trailing)
+            Text(memory).monospacedDigit().frame(width: 65, alignment: .trailing).foregroundStyle(MonitorColor.secondary)
+        }.font(.system(size: 11)).frame(height: 23).help(name)
+    }
+    private func compactMetric(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) { Text(title).font(.system(size: 10)).foregroundStyle(MonitorColor.secondary); Text(value).font(.system(size: 19, weight: .semibold, design: .rounded)).monospacedDigit() }
+    }
+    private func demoPoints(_ values: [Double]) -> [MetricPoint] {
+        let end = Date()
+        return values.enumerated().map { MetricPoint(date: end.addingTimeInterval(Double($0.offset - values.count + 1) * 3), value: $0.element) }
+    }
+}
+
+private struct PanelSampleResource: Identifiable {
+    let name: String
+    let cpu: Double
+    let memory: UInt64
+    var running = true
+    var id: String { name }
+}
+
+struct Sparkline: View {
+    let points: [MetricPoint]
+    let color: Color
+    var ceiling: Double? = nil
+    var body: some View {
+        Canvas { context, size in
+            let values = points.compactMap(\.value).filter(\.isFinite)
+            guard values.count > 1, let end = points.last?.date else {
+                var baseline = Path(); baseline.move(to: CGPoint(x: 0, y: size.height * 0.7)); baseline.addLine(to: CGPoint(x: size.width, y: size.height * 0.7))
+                context.stroke(baseline, with: .color(MonitorColor.line), style: StrokeStyle(lineWidth: 1, dash: [3, 4])); return
+            }
+            // Round variable-rate scales to a stable power of two; CPU uses 100%.
+            let observed = max(values.max() ?? 1, 1)
+            let maximum = ceiling ?? pow(2, ceil(log2(observed * 1.1)))
+            var line = Path(); var previous: Date?
+            for point in points {
+                guard let value = point.value, value.isFinite else { previous = nil; continue }
+                let age = end.timeIntervalSince(point.date)
+                guard age <= 60 else { continue }
+                let position = CGPoint(x: size.width * max(0, 1 - age / 60), y: size.height - 2 - (size.height - 4) * min(1, max(0, value / maximum)))
+                if let previous, point.date.timeIntervalSince(previous) <= 6 { line.addLine(to: position) }
+                else { line.move(to: position) }
+                previous = point.date
+            }
+            context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+        }.accessibilityHidden(true)
+    }
+}
+

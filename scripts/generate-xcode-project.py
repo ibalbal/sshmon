@@ -12,7 +12,7 @@ from pathlib import Path
 import plistlib
 
 ROOT = Path(__file__).resolve().parent.parent
-PROJECT = ROOT / 'ServerMonitor.xcodeproj'
+PROJECT = ROOT / 'SSHMon.xcodeproj'
 
 def uid(name):
     return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
@@ -49,20 +49,20 @@ MACOSX_DEPLOYMENT_TARGET = 15.0
 SWIFT_VERSION = 6.0
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
-SERVERMONITOR_APP_GROUP =
-SERVERMONITOR_WATCH_GROUP = group.local.servermonitor.watch
-SERVERMONITOR_APP_ENTITLEMENTS = Xcode/App.entitlements
-SERVERMONITOR_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements
+SSHMON_APP_GROUP =
+SSHMON_WATCH_GROUP = group.local.sshmon.watch
+SSHMON_APP_ENTITLEMENTS = Xcode/App.entitlements
+SSHMON_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements
 #include? "Local.xcconfig"
 #include? "../.build/XcodeConfig/Signing.xcconfig"
 ''')
 
 plists = {
     'App': {'CFBundleDisplayName': 'SSH Mon', 'CFBundleIconFile': 'AppIcon', 'LSUIElement': True, 'NSPrincipalClass': 'NSApplication',
-            'NSHighResolutionCapable': True, 'ServerMonitorAppGroup': '$(SERVERMONITOR_APP_GROUP)',
+            'NSHighResolutionCapable': True, 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
             'NSLocalNetworkUsageDescription': '通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。',
-            'CFBundleURLTypes': [{'CFBundleURLName': 'local.servermonitor.prototype.host', 'CFBundleURLSchemes': ['servermonitor']}]},
-    'Widget': {'CFBundleDisplayName': 'SSH Mon', 'ServerMonitorAppGroup': '$(SERVERMONITOR_APP_GROUP)',
+            'CFBundleURLTypes': [{'CFBundleURLName': 'local.sshmon.app.host', 'CFBundleURLSchemes': ['sshmon']}]},
+    'Widget': {'CFBundleDisplayName': 'SSH Mon', 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
                'NSExtension': {'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'}},
 }
 for name, extra in plists.items():
@@ -81,9 +81,9 @@ for name, extra in plists.items():
     'WKPrefersNetworkUponForeground': True,
     'NSLocalNetworkUsageDescription': '读取你开启的 Mac 监控共享服务。',
     'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
-    'WatchAppGroup': '$(SERVERMONITOR_WATCH_GROUP)',
-    'WatchKeychainGroup': '$(AppIdentifierPrefix)local.servermonitor.watch.shared',
-    'CFBundleURLTypes': [{'CFBundleURLName': 'local.servermonitor.watch.host', 'CFBundleURLSchemes': ['servermonitor-watch']}],
+    'WatchAppGroup': '$(SSHMON_WATCH_GROUP)',
+    'WatchKeychainGroup': '$(AppIdentifierPrefix)local.sshmon.watch.shared',
+    'CFBundleURLTypes': [{'CFBundleURLName': 'local.sshmon.watch.host', 'CFBundleURLSchemes': ['sshmon-watch']}],
 }, sort_keys=False))
 
 (ROOT / 'Xcode' / 'WatchWidget-Info.plist').write_bytes(plistlib.dumps({
@@ -93,8 +93,8 @@ for name, extra in plists.items():
     'NSExtension': {'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'},
     'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
     'NSLocalNetworkUsageDescription': '读取你开启的 Mac 监控共享服务。',
-    'WatchAppGroup': '$(SERVERMONITOR_WATCH_GROUP)',
-    'WatchKeychainGroup': '$(AppIdentifierPrefix)local.servermonitor.watch.shared',
+    'WatchAppGroup': '$(SSHMON_WATCH_GROUP)',
+    'WatchKeychainGroup': '$(AppIdentifierPrefix)local.sshmon.watch.shared',
 }, sort_keys=False))
 
 # Checked-in entitlement baselines contain no team-specific identifiers.
@@ -111,11 +111,11 @@ def local_setting(key):
         if match:
             return match.group(1).strip().strip('"')
     return ''
-team, group = local_setting('DEVELOPMENT_TEAM'), local_setting('SERVERMONITOR_APP_GROUP')
+team, group = local_setting('DEVELOPMENT_TEAM'), local_setting('SSHMON_APP_GROUP')
 if group and (not re.fullmatch(r'[A-Z0-9]{10}', team) or not group.startswith(team + '.') or '$' in group):
-    raise SystemExit('macOS App Group 必须使用你的真实 Team ID 前缀；请配置 DEVELOPMENT_TEAM 和 SERVERMONITOR_APP_GROUP。')
+    raise SystemExit('macOS App Group 必须使用你的真实 Team ID 前缀；请配置 DEVELOPMENT_TEAM 和 SSHMON_APP_GROUP。')
 if os.environ.get('CODE_SIGNING_ALLOWED') == 'YES' and (not team or not group):
-    raise SystemExit('签名小组件构建需要真实 DEVELOPMENT_TEAM 与 SERVERMONITOR_APP_GROUP；先配置 Xcode/Local.xcconfig。')
+    raise SystemExit('签名小组件构建需要真实 DEVELOPMENT_TEAM 与 SSHMON_APP_GROUP；先配置 Xcode/Local.xcconfig。')
 entitlement_directory = ROOT / '.build' / 'XcodeConfig'
 entitlement_directory.mkdir(parents=True, exist_ok=True)
 signing_xcconfig = entitlement_directory / 'Signing.xcconfig'
@@ -128,31 +128,31 @@ for name, sandbox in [('App', False), ('Widget', True)]:
     (entitlement_directory / f'{name}.entitlements').write_bytes(plistlib.dumps(values))
 if group:
     signing_xcconfig.write_text('''// Generated team App Group entitlement overrides (gitignored).
-SERVERMONITOR_APP_ENTITLEMENTS = .build/XcodeConfig/App.entitlements
-SERVERMONITOR_WIDGET_ENTITLEMENTS = .build/XcodeConfig/Widget.entitlements
+SSHMON_APP_ENTITLEMENTS = .build/XcodeConfig/App.entitlements
+SSHMON_WIDGET_ENTITLEMENTS = .build/XcodeConfig/Widget.entitlements
 ''')
 elif signing_xcconfig.exists():
     signing_xcconfig.unlink()
 
 for name in ['Watch', 'WatchWidget']:
     (ROOT / 'Xcode' / f'{name}.entitlements').write_bytes(plistlib.dumps({
-        'com.apple.security.application-groups': ['$(SERVERMONITOR_WATCH_GROUP)'],
-        'keychain-access-groups': ['$(AppIdentifierPrefix)local.servermonitor.watch.shared'],
+        'com.apple.security.application-groups': ['$(SSHMON_WATCH_GROUP)'],
+        'keychain-access-groups': ['$(AppIdentifierPrefix)local.sshmon.watch.shared'],
     }))
 
 specs = [
-    ('ServerMonitorApp', 'Sources/ServerMonitorApp', 'SSH Mon.app', 'wrapper.application', 'com.apple.product-type.application', ['ServerMonitorCore', 'ServerMonitorShared', 'ServerMonitorPersistence', 'SwiftTerm']),
-    ('ServerMonitorAskpass', 'Sources/ServerMonitorAskpass', 'ServerMonitorAskpass', 'compiled.mach-o.executable', 'com.apple.product-type.tool', ['ServerMonitorCore']),
-    ('ServerMonitorWidget', 'Sources/ServerMonitorWidget', 'ServerMonitorWidget.appex', 'wrapper.app-extension', 'com.apple.product-type.app-extension', ['ServerMonitorShared']),
-    ('ServerMonitorWatch', 'Watch/ServerMonitorWatch', 'ServerMonitorWatch.app', 'wrapper.application', 'com.apple.product-type.application', ['ServerMonitorShared']),
-    ('ServerMonitorWatchWidget', 'Watch/ServerMonitorWatchWidget', 'ServerMonitorWatchWidget.appex', 'wrapper.app-extension', 'com.apple.product-type.app-extension', ['ServerMonitorShared']),
+    ('SSHMonApp', 'Sources/SSHMonApp', 'SSH Mon.app', 'wrapper.application', 'com.apple.product-type.application', ['SSHMonCore', 'SSHMonShared', 'SSHMonPersistence', 'SwiftTerm']),
+    ('SSHMonAskpass', 'Sources/SSHMonAskpass', 'SSHMonAskpass', 'compiled.mach-o.executable', 'com.apple.product-type.tool', ['SSHMonCore']),
+    ('SSHMonWidget', 'Sources/SSHMonWidget', 'SSHMonWidget.appex', 'wrapper.app-extension', 'com.apple.product-type.app-extension', ['SSHMonShared']),
+    ('SSHMonWatch', 'Watch/SSHMonWatch', 'SSHMonWatch.app', 'wrapper.application', 'com.apple.product-type.application', ['SSHMonShared']),
+    ('SSHMonWatchWidget', 'Watch/SSHMonWatchWidget', 'SSHMonWatchWidget.appex', 'wrapper.app-extension', 'com.apple.product-type.app-extension', ['SSHMonShared']),
 ]
 targets = []
 source_references = {}
 for name, source_path, product, file_type, product_type, libraries in specs:
     sources = []
     paths = list((ROOT / source_path).glob('*.swift'))
-    if name in ('ServerMonitorWatch', 'ServerMonitorWatchWidget'):
+    if name in ('SSHMonWatch', 'SSHMonWatchWidget'):
         paths += list((ROOT / 'Watch' / 'Shared').glob('*.swift'))
     for path in sorted(paths):
         relative = path.relative_to(ROOT).as_posix()
@@ -172,33 +172,33 @@ for name, source_path, product, file_type, product_type, libraries in specs:
     framework_phase = obj('frameworks:' + name, 'PBXFrameworksBuildPhase', f'buildActionMask = 2147483647; files = {refs(frameworks)}; runOnlyForDeploymentPostprocessing = 0;')
     phases = [source_phase, framework_phase]
     native_dependencies = []
-    if name == 'ServerMonitorApp':
+    if name == 'SSHMonApp':
         if (ROOT / 'Xcode' / 'AppIcon.icns').exists():
             icon_ref = obj('file:Xcode/AppIcon.icns', 'PBXFileReference', 'lastKnownFileType = image.icns; path = Xcode/AppIcon.icns; sourceTree = SOURCE_ROOT;')
             file_refs.append(icon_ref)
-            icon_build = obj('build:ServerMonitorApp:AppIcon.icns', 'PBXBuildFile', f'fileRef = {icon_ref};')
-            phases.append(obj('resources:ServerMonitorApp', 'PBXResourcesBuildPhase', f'buildActionMask = 2147483647; files = ({icon_build},); runOnlyForDeploymentPostprocessing = 0;'))
-        for child, destination, subfolder in [('ServerMonitorAskpass', 'Contents/Helpers', '1'), ('ServerMonitorWidget', '', '13')]:
+            icon_build = obj('build:SSHMonApp:AppIcon.icns', 'PBXBuildFile', f'fileRef = {icon_ref};')
+            phases.append(obj('resources:SSHMonApp', 'PBXResourcesBuildPhase', f'buildActionMask = 2147483647; files = ({icon_build},); runOnlyForDeploymentPostprocessing = 0;'))
+        for child, destination, subfolder in [('SSHMonAskpass', 'Contents/Helpers', '1'), ('SSHMonWidget', '', '13')]:
             proxy = obj('proxy:' + child, 'PBXContainerItemProxy', f'containerPortal = {project_id}; proxyType = 1; remoteGlobalIDString = {uid("target:" + child)}; remoteInfo = {child};')
             native_dependencies.append(obj('dependency:' + child, 'PBXTargetDependency', f'target = {uid("target:" + child)}; targetProxy = {proxy};'))
             embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
             phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = {q(destination)}; dstSubfolderSpec = {subfolder}; files = ({embed},); name = {q("Embed " + child)}; runOnlyForDeploymentPostprocessing = 0;'))
-    if name == 'ServerMonitorWatch':
-        child = 'ServerMonitorWatchWidget'
+    if name == 'SSHMonWatch':
+        child = 'SSHMonWatchWidget'
         proxy = obj('proxy:' + child, 'PBXContainerItemProxy', f'containerPortal = {project_id}; proxyType = 1; remoteGlobalIDString = {uid("target:" + child)}; remoteInfo = {child};')
         native_dependencies.append(obj('dependency:' + child, 'PBXTargetDependency', f'target = {uid("target:" + child)}; targetProxy = {proxy};'))
         embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
         phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = ({embed},); name = "Embed Watch Widgets"; runOnlyForDeploymentPostprocessing = 0;'))
-    base = {'PRODUCT_NAME': 'SSH Mon' if name == 'ServerMonitorApp' else name,
-            'PRODUCT_BUNDLE_IDENTIFIER': {'ServerMonitorApp': 'local.servermonitor.prototype', 'ServerMonitorAskpass': 'local.servermonitor.askpass', 'ServerMonitorWidget': 'local.servermonitor.prototype.widgets', 'ServerMonitorWatch': 'local.servermonitor.watch', 'ServerMonitorWatchWidget': 'local.servermonitor.watch.widgets'}[name],
+    base = {'PRODUCT_NAME': 'SSH Mon' if name == 'SSHMonApp' else name,
+            'PRODUCT_BUNDLE_IDENTIFIER': {'SSHMonApp': 'local.sshmon.app', 'SSHMonAskpass': 'local.sshmon.askpass', 'SSHMonWidget': 'local.sshmon.app.widgets', 'SSHMonWatch': 'local.sshmon.watch', 'SSHMonWatchWidget': 'local.sshmon.watch.widgets'}[name],
             'SWIFT_STRICT_CONCURRENCY': 'complete', 'ALWAYS_SEARCH_USER_PATHS': 'NO', 'ENABLE_HARDENED_RUNTIME': 'YES', 'SDKROOT': 'macosx',
-            'SKIP_INSTALL': 'NO' if name == 'ServerMonitorApp' else 'YES'}
-    if name == 'ServerMonitorApp':
-        base.update({'INFOPLIST_FILE': 'Xcode/App-Info.plist', 'EXECUTABLE_NAME': 'ServerMonitorApp', 'ENABLE_APP_SANDBOX': 'NO', 'CODE_SIGN_ENTITLEMENTS': '$(SERVERMONITOR_APP_ENTITLEMENTS)'})
-    elif name == 'ServerMonitorWidget':
-        base.update({'INFOPLIST_FILE': 'Xcode/Widget-Info.plist', 'ENABLE_APP_SANDBOX': 'YES', 'CODE_SIGN_ENTITLEMENTS': '$(SERVERMONITOR_WIDGET_ENTITLEMENTS)', 'APPLICATION_EXTENSION_API_ONLY': 'YES', 'SWIFT_EMIT_LOC_STRINGS': 'YES'})
-    elif name in ('ServerMonitorWatch', 'ServerMonitorWatchWidget'):
-        watch_kind = 'Watch' if name == 'ServerMonitorWatch' else 'WatchWidget'
+            'SKIP_INSTALL': 'NO' if name == 'SSHMonApp' else 'YES'}
+    if name == 'SSHMonApp':
+        base.update({'INFOPLIST_FILE': 'Xcode/App-Info.plist', 'EXECUTABLE_NAME': 'SSHMonApp', 'ENABLE_APP_SANDBOX': 'NO', 'CODE_SIGN_ENTITLEMENTS': '$(SSHMON_APP_ENTITLEMENTS)'})
+    elif name == 'SSHMonWidget':
+        base.update({'INFOPLIST_FILE': 'Xcode/Widget-Info.plist', 'ENABLE_APP_SANDBOX': 'YES', 'CODE_SIGN_ENTITLEMENTS': '$(SSHMON_WIDGET_ENTITLEMENTS)', 'APPLICATION_EXTENSION_API_ONLY': 'YES', 'SWIFT_EMIT_LOC_STRINGS': 'YES'})
+    elif name in ('SSHMonWatch', 'SSHMonWatchWidget'):
+        watch_kind = 'Watch' if name == 'SSHMonWatch' else 'WatchWidget'
         base.update({'INFOPLIST_FILE': f'Xcode/{watch_kind}-Info.plist', 'SDKROOT': 'watchos',
                      'WATCHOS_DEPLOYMENT_TARGET': '10.0', 'SUPPORTED_PLATFORMS': 'watchos watchsimulator',
                      'TARGETED_DEVICE_FAMILY': '4', 'SKIP_INSTALL': 'NO' if watch_kind == 'Watch' else 'YES', 'ENABLE_HARDENED_RUNTIME': 'NO',
@@ -227,10 +227,10 @@ PROJECT.mkdir(exist_ok=True)
 (PROJECT / 'project.pbxproj').write_text('// !$*UTF8*$!\n{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {\n' + '\n'.join(objects) + f'\n\t}}; rootObject = {project_id};\n}}\n')
 scheme_directory = PROJECT / 'xcshareddata' / 'xcschemes'
 scheme_directory.mkdir(parents=True, exist_ok=True)
-(scheme_directory / 'ServerMonitor.xcscheme').write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
+(scheme_directory / 'SSHMon.xcscheme').write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2600" version="1.3">
-  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForArchiving="YES" buildForAnalyzing="YES" buildForProfiling="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{uid('target:ServerMonitorApp')}" BuildableName="SSH Mon.app" BlueprintName="ServerMonitorApp" ReferencedContainer="container:ServerMonitor.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction>
-  <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="NO"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{uid('target:ServerMonitorApp')}" BuildableName="SSH Mon.app" BlueprintName="ServerMonitorApp" ReferencedContainer="container:ServerMonitor.xcodeproj"/></BuildableProductRunnable></LaunchAction>
+  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForArchiving="YES" buildForAnalyzing="YES" buildForProfiling="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{uid('target:SSHMonApp')}" BuildableName="SSH Mon.app" BlueprintName="SSHMonApp" ReferencedContainer="container:SSHMon.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction>
+  <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="NO"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{uid('target:SSHMonApp')}" BuildableName="SSH Mon.app" BlueprintName="SSHMonApp" ReferencedContainer="container:SSHMon.xcodeproj"/></BuildableProductRunnable></LaunchAction>
   <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"/>
   <AnalyzeAction buildConfiguration="Debug"/>
   <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/>
@@ -239,7 +239,7 @@ scheme_directory.mkdir(parents=True, exist_ok=True)
 print(PROJECT)
 
 # Watch is a separate watch-only app. It is never embedded into the macOS app.
-mac_scheme = (scheme_directory / 'ServerMonitor.xcscheme').read_text()
-watch_scheme = mac_scheme.replace(uid('target:ServerMonitorApp'), uid('target:ServerMonitorWatch'))
-watch_scheme = watch_scheme.replace('SSH Mon.app', 'ServerMonitorWatch.app').replace('BlueprintName="ServerMonitorApp"', 'BlueprintName="ServerMonitorWatch"')
-(scheme_directory / 'ServerMonitorWatch.xcscheme').write_text(watch_scheme)
+mac_scheme = (scheme_directory / 'SSHMon.xcscheme').read_text()
+watch_scheme = mac_scheme.replace(uid('target:SSHMonApp'), uid('target:SSHMonWatch'))
+watch_scheme = watch_scheme.replace('SSH Mon.app', 'SSHMonWatch.app').replace('BlueprintName="SSHMonApp"', 'BlueprintName="SSHMonWatch"')
+(scheme_directory / 'SSHMonWatch.xcscheme').write_text(watch_scheme)

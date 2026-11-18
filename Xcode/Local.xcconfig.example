@@ -1,7 +1,7 @@
 // Copy to Local.xcconfig and use your own Apple Developer team's values.
 // macOS groups use the real Team ID prefix; do not paste a placeholder Team ID.
 DEVELOPMENT_TEAM = YOUR_REAL_TEAM_ID
-SERVERMONITOR_APP_GROUP = YOUR_REAL_TEAM_ID.local.servermonitor.shared
+SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.local.sshmon.shared
 // Optional for direct distribution: choose an installed Developer ID identity.
 // CODE_SIGN_STYLE = Manual
 // CODE_SIGN_IDENTITY = Developer ID Application: Your Name (YOUR_REAL_TEAM_ID)

@@ -13,7 +13,7 @@ case "$(uname -m)" in
   *) printf '%s\n' 'Unsupported build host architecture.' >&2; exit 1 ;;
 esac
 other_scratch="$PWD/.build/cross-$other_arch"
-for product in ServerMonitorApp ServerMonitorAskpass; do
+for product in SSHMonApp SSHMonAskpass; do
   swift build --disable-sandbox --configuration "$configuration" \
     --scratch-path "$other_scratch" --triple "$other_arch-apple-macosx15.0" --product "$product"
 done
@@ -22,16 +22,16 @@ other_dir="$(swift build --disable-sandbox --configuration "$configuration" \
 app_dir="$PWD/build/SSH Mon.app"
 staging="$PWD/.build/universal-stage"
 mkdir -p "$staging"
-for product in ServerMonitorApp ServerMonitorAskpass; do
+for product in SSHMonApp SSHMonAskpass; do
   /usr/bin/lipo -create "$native_dir/$product" "$other_dir/$product" -output "$staging/$product"
 done
-cp "$staging/ServerMonitorApp" "$app_dir/Contents/MacOS/ServerMonitorApp"
-cp "$staging/ServerMonitorAskpass" "$app_dir/Contents/Helpers/ServerMonitorAskpass"
-/usr/bin/codesign --force --sign - --identifier local.servermonitor.askpass "$app_dir/Contents/Helpers/ServerMonitorAskpass"
-/usr/bin/codesign --force --sign - --identifier local.servermonitor.prototype "$app_dir"
-/usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/ServerMonitorAskpass"
+cp "$staging/SSHMonApp" "$app_dir/Contents/MacOS/SSHMonApp"
+cp "$staging/SSHMonAskpass" "$app_dir/Contents/Helpers/SSHMonAskpass"
+/usr/bin/codesign --force --sign - --identifier local.sshmon.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+/usr/bin/codesign --force --sign - --identifier local.sshmon.app "$app_dir"
+/usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/SSHMonAskpass"
 /usr/bin/codesign --verify --strict --all-architectures "$app_dir"
-/usr/bin/lipo -archs "$app_dir/Contents/MacOS/ServerMonitorApp"
+/usr/bin/lipo -archs "$app_dir/Contents/MacOS/SSHMonApp"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")"
 zip_path="$PWD/build/SSH-Mon-${version}-macOS-universal.zip"
 rm -f "$zip_path"

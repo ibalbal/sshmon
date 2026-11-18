@@ -30,17 +30,17 @@
 		<true/>
 	</dict>
 	<key>WatchAppGroup</key>
-	<string>$(SERVERMONITOR_WATCH_GROUP)</string>
+	<string>$(SSHMON_WATCH_GROUP)</string>
 	<key>WatchKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)local.servermonitor.watch.shared</string>
+	<string>$(AppIdentifierPrefix)local.sshmon.watch.shared</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>local.servermonitor.watch.host</string>
+			<string>local.sshmon.watch.host</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>servermonitor-watch</string>
+				<string>sshmon-watch</string>
 			</array>
 		</dict>
 	</array>

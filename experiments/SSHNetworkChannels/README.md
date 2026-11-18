@@ -54,4 +54,4 @@
 - 用户在本机输入凭据后，预览版已观察到真实 Mac 目标进入“监控中”，随后同一跳板通道下的两台内网 Linux 服务器同时显示“监控中”。用户另确认独立终端可用。终端交互结果为用户现场反馈；多条不同跳板通道同时在线、不同网络重叠 IP 的真实互通仍需完成，不把参数测试当作该项通过。
 - 本阶段只支持应用内单跳 SSH 通道，不创建系统 TUN、不修改 VPN/分流规则，也未实现网络节点共享、浏览器映射或多级跳板链。
 
-开发预览构建：`bash scripts/build-jump-preview.sh`。产物为 `build/SSH Mon Jump Preview.app`，独立 bundle ID 为 `local.servermonitor.jump-preview`，当前仅构建本机架构、ad-hoc 签名；不替换正式 App 的签名和配置。首次使用路径：通道 → 新建并保存 → 测试跳板 → 添加服务器并选择通道 → 添加并监控 → 在悬浮详情打开终端。
+开发预览构建：`bash scripts/build-jump-preview.sh`。产物为 `build/SSH Mon Jump Preview.app`，独立 bundle ID 为 `local.sshmon.jump-preview`，当前仅构建本机架构、ad-hoc 签名；不替换正式 App 的签名和配置。首次使用路径：通道 → 新建并保存 → 测试跳板 → 添加服务器并选择通道 → 添加并监控 → 在悬浮详情打开终端。

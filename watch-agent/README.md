@@ -6,11 +6,11 @@ Linux、Python 3.10+，仅标准库。只读 `/proc`、CPU 温度传感器和指
 
 ## 使用现有 HTTPS 反向代理
 
-将 `server_monitor_agent.py` 放到服务器的应用目录，以运行服务的普通用户创建令牌文件：
+将 `sshmon_agent.py` 放到服务器的应用目录，以运行服务的普通用户创建令牌文件：
 
 ```sh
-python3 server_monitor_agent.py --token-file ./watch-token --init-token
-python3 server_monitor_agent.py --token-file ./watch-token --name production-01
+python3 sshmon_agent.py --token-file ./watch-token --init-token
+python3 sshmon_agent.py --token-file ./watch-token --name production-01
 ```
 
 第一条只创建权限为 0600 的文件，不打印令牌，不覆盖已有文件。第二条默认仅监听 `127.0.0.1:18766`。用你现有的受信任 HTTPS 入口代理 `/v1/snapshots` 到该地址；保留 `Authorization` 请求头并关闭该路径缓存。不能将该 HTTP 端口直接发布到公网。
@@ -34,7 +34,7 @@ location = /v1/snapshots {
 若不使用反向代理，提供证书链及私钥：
 
 ```sh
-python3 server_monitor_agent.py \
+python3 sshmon_agent.py \
   --bind 0.0.0.0 --port 18766 \
   --token-file ./watch-token --name production-01 \
   --cert /path/to/fullchain.pem --key /path/to/privkey.pem

@@ -109,7 +109,7 @@ open 'build/SSH Mon Demo.app' --args --terminal-preview
 
 点击面板底部的时钟按钮，在面板内查看 CPU 与内存的 1 小时或 24 小时历史。1 小时读取细粒度样本，24 小时使用分钟摘要；网络与磁盘图仍为最近 60 秒，不跟随该历史范围。不同采集会话、缺失样本和断线之间保留缺口，不能补回 Mac 未采集的数据。
 
-历史数据库位于 `~/Library/Application Support/ServerMonitor/history.sqlite3`，默认保留最近 24 小时细粒度样本及 7 天分钟摘要。删除主机移除其快照目录项，已有历史按同一保留策略到期清理；维护在 App 启动、查询或新写入时执行，App 退出期间不运行清理任务。后台写入使用有界邮箱和单个消费者；磁盘异常仅显示诊断，实时监控继续，未保存区间留空。
+历史数据库位于 `~/Library/Application Support/SSHMon/history.sqlite3`，默认保留最近 24 小时细粒度样本及 7 天分钟摘要。删除主机移除其快照目录项，已有历史按同一保留策略到期清理；维护在 App 启动、查询或新写入时执行，App 退出期间不运行清理任务。后台写入使用有界邮箱和单个消费者；磁盘异常仅显示诊断，实时监控继续，未保存区间留空。
 
 左下角“设置”→“运行与通知”可配置 CPU / 内存阈值、连续异常样本数和冷却时间。面板内有异常提示；只有主动开启“发送系统通知”才申请系统通知权限。恢复需连续样本低于阈值 5 个百分点。断线、过期、缺失和重复样本不累积异常计数，App 退出时不会提供服务器端持续告警。
 
@@ -142,7 +142,7 @@ open 'build/SSH Mon Demo.app' --args --terminal-preview
 ## 视觉验收
 
 ```sh
-"build/SSH Mon.app/Contents/MacOS/ServerMonitorApp" --demo
+"build/SSH Mon.app/Contents/MacOS/SSHMonApp" --demo
 bash scripts/build-demo.sh
 open "build/SSH Mon Demo.app"
 ```
@@ -151,14 +151,14 @@ open "build/SSH Mon Demo.app"
 
 ## 工程结构
 
-- `Sources/ServerMonitorApp`：窗口、视图、认证交互、指标展示及生命周期。
-- `Sources/ServerMonitorCore`：SSH 认证/复用、Linux 采集协议、解析与差分、重连与认证队列策略。
-- `Sources/ServerMonitorShared`：脱敏快照、历史样本和纯逻辑阈值状态机。
-- `Sources/ServerMonitorPersistence`：后台 SQLite 历史与原子 JSON 快照存储。
-- `Sources/ServerMonitorAskpass`：随 App 打包签名的本地认证辅助程序。
-- `Sources/ServerMonitorWidget`：仅依赖 Shared 的原生 WidgetKit 扩展。
-- `ServerMonitor.xcodeproj`、`Xcode`：App/helper/Widget 工程、签名配置与使用说明。
-- `Tests/ServerMonitorCoreTests`：布局、认证、指标格式和计算用例。
+- `Sources/SSHMonApp`：窗口、视图、认证交互、指标展示及生命周期。
+- `Sources/SSHMonCore`：SSH 认证/复用、Linux 采集协议、解析与差分、重连与认证队列策略。
+- `Sources/SSHMonShared`：脱敏快照、历史样本和纯逻辑阈值状态机。
+- `Sources/SSHMonPersistence`：后台 SQLite 历史与原子 JSON 快照存储。
+- `Sources/SSHMonAskpass`：随 App 打包签名的本地认证辅助程序。
+- `Sources/SSHMonWidget`：仅依赖 Shared 的原生 WidgetKit 扩展。
+- `SSHMon.xcodeproj`、`Xcode`：App/helper/Widget 工程、签名配置与使用说明。
+- `Tests/SSHMonCoreTests`：布局、认证、指标格式和计算用例。
 - [PRODUCT.md](PRODUCT.md)、[DESIGN.md](DESIGN.md)、[PLAN.md](PLAN.md)：产品、视觉与分阶段约定。
 
 实现依据包括 [Apple NSPanel](https://developer.apple.com/documentation/appkit/nspanel)、[OpenSSH 手册](https://man.openbsd.org/ssh) 和 [Linux proc 文档](https://docs.kernel.org/filesystems/proc.html)。
@@ -187,4 +187,4 @@ open "build/SSH Mon Demo.app"
 - **启动孤儿会话清道夫（`SSHOrphanSweeper`）**：在 `/tmp/sm-*` 写入 `owner.json`，App 启动时自动识别已崩溃旧实例残留的临时目录与孤儿 `ssh -N` 复用进程并安全清理。
 - **专属应用图标、全局快捷键与脱敏配置归档**：配备定制多分辨率 `AppIcon.icns`，新增全局快捷键 `⌥⌘M`（可在「系统与工作台 → 历史与告警策略」开关）快速切换悬浮监控，支持导出/无损去重合并导入不含任何密码与令牌的 JSON 配置包。
 
-主应用 `build/SSH Mon.app` 与 `build/SSH-Mon-0.6.0-macOS-universal.zip` 已集成全部上述能力；如需在独立配置域隔离验证，仍可执行 `bash scripts/build-jump-preview.sh` 生成 `local.servermonitor.jump-preview` 预览包。173 项全量 Swift 测试与 7 项 Python 测试通过。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射；多条不同跳板同时在线与重叠内网 IP 的真实互通仍需目标网络实测，见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。
+主应用 `build/SSH Mon.app` 与 `build/SSH-Mon-0.6.0-macOS-universal.zip` 已集成全部上述能力；如需在独立配置域隔离验证，仍可执行 `bash scripts/build-jump-preview.sh` 生成 `local.sshmon.jump-preview` 预览包。173 项全量 Swift 测试与 7 项 Python 测试通过。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射；多条不同跳板同时在线与重叠内网 IP 的真实互通仍需目标网络实测，见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。

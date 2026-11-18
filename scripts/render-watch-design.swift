@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import ServerMonitorShared
+import SSHMonShared
 
 @main
 struct RenderWatch {
