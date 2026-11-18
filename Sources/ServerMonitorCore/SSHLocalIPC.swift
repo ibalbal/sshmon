@@ -167,6 +167,7 @@ final class SSHAskpassServer: @unchecked Sendable {
 
     func start(sshPID: pid_t) {
         lock.lock(); self.sshPID = sshPID; let descriptor = listener; lock.unlock()
+        SSHOrphanSweeper.recordOwner(directory: directory, sshPID: sshPID)
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             while true {
                 let client = Darwin.accept(descriptor, nil, nil)
@@ -204,8 +205,10 @@ final class SSHAskpassServer: @unchecked Sendable {
             // The SDK's PROC_PIDPATHINFO_MAXSIZE macro is 4 * MAXPATHLEN but is
             // not imported into Swift because of the parenthesized C macro.
             var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-            guard proc_pidpath(peer.pid, &buffer, UInt32(buffer.count)) > 0,
-                  String(cString: buffer) == helperPath,
+            guard proc_pidpath(peer.pid, &buffer, UInt32(buffer.count)) > 0 else { throw SSHError.ipcFailure }
+            let nullIndex = buffer.firstIndex(of: 0) ?? buffer.endIndex
+            let peerPath = String(decoding: buffer[..<nullIndex].map(UInt8.init(bitPattern:)), as: UTF8.self)
+            guard peerPath == helperPath,
                   SSHCodeIdentity.verify(pid: peer.pid, expectedHash: helperHash) else { throw SSHError.ipcFailure }
             let request = try SSHLocalWire.read(SSHAskpassRequest.self, from: descriptor)
             guard request.token == token, request.prompt.utf8.count <= 8_192 else { throw SSHError.ipcFailure }

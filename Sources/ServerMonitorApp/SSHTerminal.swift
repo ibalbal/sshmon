@@ -12,6 +12,7 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     enum Status { case idle, preview, connecting, connected, ended, failed }
     let server: ServerDefinition
     private let jumpHost: SSHJumpChannel?
+    private let useSavedCredentials: () -> Bool
     let isDemo: Bool
     let terminal: SSHShellView
     @Published private(set) var status: Status
@@ -33,8 +34,8 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     private var generation = UUID()
     private var previewShown = false
 
-    init(server: ServerDefinition, isDemo: Bool, presenter: AuthenticationPresenter, jumpHost: SSHJumpChannel? = nil) {
-        self.server = server; self.isDemo = isDemo; self.presenter = presenter; self.jumpHost = jumpHost
+    init(server: ServerDefinition, isDemo: Bool, presenter: AuthenticationPresenter, jumpHost: SSHJumpChannel? = nil, useSavedCredentials: @escaping () -> Bool = { true }) {
+        self.server = server; self.isDemo = isDemo; self.presenter = presenter; self.jumpHost = jumpHost; self.useSavedCredentials = useSavedCredentials
         status = .idle
         terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))
         terminal.processDelegate = self
@@ -98,7 +99,10 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
             do {
                 guard let helper = SSHAppSupport.helperURL() else { throw SSHError.helperUnavailable }
                 let presenter = self.presenter, scope = authenticationScope
-                let transport = try SSHInteractiveConnection(configuration: server.sshConfiguration(jumpHost: jumpHost), helperURL: helper) { request in
+                let allowSaved = useSavedCredentials()
+                var configuration = server.sshConfiguration(useSavedCredentials: allowSaved, jumpHost: jumpHost)
+                configuration.jumpUsesSavedCredentials = allowSaved
+                let transport = try SSHInteractiveConnection(configuration: configuration, helperURL: helper) { request in
                     await presenter.respond(to: request, hostID: scope)
                 }
                 connection = transport

@@ -19,7 +19,7 @@ for product in ServerMonitorApp ServerMonitorAskpass; do
 done
 other_dir="$(swift build --disable-sandbox --configuration "$configuration" \
   --scratch-path "$other_scratch" --triple "$other_arch-apple-macosx15.0" --show-bin-path)"
-app_dir="$PWD/build/Server Monitor.app"
+app_dir="$PWD/build/SSH Mon.app"
 staging="$PWD/.build/universal-stage"
 mkdir -p "$staging"
 for product in ServerMonitorApp ServerMonitorAskpass; do
@@ -32,4 +32,9 @@ cp "$staging/ServerMonitorAskpass" "$app_dir/Contents/Helpers/ServerMonitorAskpa
 /usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/ServerMonitorAskpass"
 /usr/bin/codesign --verify --strict --all-architectures "$app_dir"
 /usr/bin/lipo -archs "$app_dir/Contents/MacOS/ServerMonitorApp"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")"
+zip_path="$PWD/build/SSH-Mon-${version}-macOS-universal.zip"
+rm -f "$zip_path"
+/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app_dir" "$zip_path"
 printf '%s\n' "Built universal development app: $app_dir"
+printf '%s\n' "Built universal archive: $zip_path"

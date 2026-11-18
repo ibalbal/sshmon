@@ -6,6 +6,7 @@ public actor SSHCoordinator {
     private let helperURL: URL
     private let credentialStore: any CredentialsStoring
     private var active: (any SSHCancelable)?
+    private var detailActive = false
 
     public init(helperURL: URL, credentialStore: any CredentialsStoring = CredentialsStore()) {
         self.helperURL = helperURL; self.credentialStore = credentialStore
@@ -21,6 +22,8 @@ public actor SSHCoordinator {
         guard script.utf8.count <= 262_144, timeout.isFinite, timeout > 0, timeout <= 600 else {
             throw SSHError.invalidConfiguration("采集脚本或任务时限无效。")
         }
+        let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
+        SSHKnownHostsStore.ensurePrepared(at: appKnownHosts)
         let runner = try SSHProcessRunner(configuration: configuration, helperURL: helperURL,
                                           script: script, timeout: timeout,
                                           credentialStore: credentialStore, interaction: interaction)
@@ -33,19 +36,36 @@ public actor SSHCoordinator {
 
     public func cancel() { active?.cancel(reason: .cancelled) }
 
+    public func setDetailActive(_ isActive: Bool) {
+        detailActive = isActive
+        (active as? SSHMonitorRunner)?.setDetailActive(isActive)
+    }
+
     public func monitor(configuration: SSHConnectionConfiguration,
+                        detailInitiallyActive: Bool = true,
+                        onFirstFrame: (@Sendable () -> Void)? = nil,
                         onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) -> Void,
                         interaction: @escaping SSHInteraction) async throws -> SSHCommandResult {
         guard active == nil else { throw SSHError.alreadyRunning }
         try SSHArguments.validate(configuration)
         guard FileManager.default.isExecutableFile(atPath: helperURL.path) else { throw SSHError.helperUnavailable }
+        let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
+        SSHKnownHostsStore.ensurePrepared(at: appKnownHosts)
         let runner = try SSHMonitorRunner(configuration: configuration, helperURL: helperURL,
-                                          credentialStore: credentialStore, onSnapshot: onSnapshot, interaction: interaction)
+                                          credentialStore: credentialStore,
+                                          detailInitiallyActive: detailInitiallyActive || detailActive,
+                                          onFirstFrame: onFirstFrame,
+                                          onSnapshot: onSnapshot, interaction: interaction)
         active = runner
         defer { active = nil }
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) { try runner.execute() }.value
         } onCancel: { runner.cancel(reason: .cancelled) }
+    }
+
+    public func resetHostTrust(configuration: SSHConnectionConfiguration, includeUserKnownHosts: Bool = true) throws {
+        let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
+        try SSHKnownHostsStore.resetHostTrust(for: configuration, appFile: appKnownHosts, includeUserKnownHosts: includeUserKnownHosts)
     }
 
     public func forgetSavedCredentials(configuration: SSHConnectionConfiguration) throws {
@@ -101,6 +121,8 @@ enum SSHArguments {
                          "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no",
                          "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
                          "-o", "PermitLocalCommand=no", "-o", "LogLevel=ERROR"]
+        let appKnownHosts = value.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
+        arguments += ["-o", "UserKnownHostsFile=" + SSHKnownHostsStore.optionValue(appFile: appKnownHosts, includeUserDefault: value.knownHostsPath == nil)]
         if !value.usesSSHConfig || value.jumpChannelID != nil { arguments += ["-F", "/dev/null"] }
         if value.jumpChannelID != nil {
             // No authenticated jump master means no network fallback.
@@ -267,7 +289,10 @@ final class SSHAuthenticationBroker: @unchecked Sendable {
         value.utf8.count <= 1_023 && !value.contains("\n") && !value.contains("\r") && !value.contains("\0")
     }
 
-    private func rememberTransient(_ value: String) { lock.lock(); secrets.append(value); lock.unlock() }
+    private func rememberTransient(_ value: String) {
+        guard !value.isEmpty else { return }
+        lock.lock(); if !secrets.contains(value) { secrets.append(value) }; lock.unlock()
+    }
     private func clean(_ input: String) -> String { SSHOutputSanitizer.clean(input) }
 }
 
@@ -304,9 +329,19 @@ private final class SSHResponseBox: @unchecked Sendable {
 }
 
 public enum SSHOutputSanitizer {
+    private static let ansiRegex = try! NSRegularExpression(pattern: "\u{001B}\\[[0-?]*[ -/]*[@-~]")
     public static func clean(_ input: String) -> String {
-        let withoutANSI = input.replacingOccurrences(of: "\u{001B}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
-        return String(String.UnicodeScalarView(withoutANSI.unicodeScalars.filter {
+        if input.utf8.allSatisfy({ ($0 >= 0x20 && $0 != 0x7F) || $0 == 0x0A || $0 == 0x09 }) {
+            return input
+        }
+        let stripped: String
+        if input.utf8.contains(0x1B) {
+            let range = NSRange(input.startIndex..., in: input)
+            stripped = ansiRegex.stringByReplacingMatches(in: input, range: range, withTemplate: "")
+        } else {
+            stripped = input
+        }
+        return String(String.UnicodeScalarView(stripped.unicodeScalars.filter {
             $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0)
         }))
     }
@@ -356,22 +391,40 @@ private final class SSHProcessRunner: SSHCancelable, @unchecked Sendable {
             process.arguments = SSHArguments.make(prepared)
         }
         let output = Pipe(); let error = Pipe(); let input = Pipe()
+        let outRead = output.fileHandleForReading, errRead = error.fileHandleForReading
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardOutput = output; process.standardError = error; process.standardInput = input
         lock.lock()
-        if let reason = stopReason { lock.unlock(); throw reason }
-        do { try process.run(); started = true } catch { lock.unlock(); throw SSHError.localPreparationFailure(error) }
+        if let reason = stopReason {
+            lock.unlock()
+            try? output.fileHandleForWriting.close(); try? error.fileHandleForWriting.close()
+            try? outRead.close(); try? errRead.close()
+            try? input.fileHandleForReading.close(); try? input.fileHandleForWriting.close()
+            throw reason
+        }
+        do {
+            try process.run()
+            started = true
+        } catch let launchError {
+            lock.unlock()
+            try? output.fileHandleForWriting.close(); try? error.fileHandleForWriting.close()
+            try? outRead.close(); try? errRead.close()
+            try? input.fileHandleForReading.close(); try? input.fileHandleForWriting.close()
+            throw SSHError.localPreparationFailure(launchError)
+        }
         lock.unlock()
+        // Release parent copies of child-side pipe ends so process exit delivers EOF immediately.
+        try? output.fileHandleForWriting.close()
+        try? error.fileHandleForWriting.close()
+        try? input.fileHandleForReading.close()
         server.start(sshPID: process.processIdentifier)
         let readers = DispatchGroup()
-        for (pipe, destination) in [(output, stdout), (error, stderr)] {
+        for (handle, destination) in [(outRead, stdout), (errRead, stderr)] {
             readers.enter()
-            DispatchQueue.global(qos: .utility).async { [self] in
-                defer { readers.leave() }
-                while true {
-                    let data = pipe.fileHandleForReading.availableData
-                    if data.isEmpty { break }
-                    if !destination.append(data) { cancel(reason: .outputLimitExceeded); break }
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                defer { try? handle.close(); readers.leave() }
+                while let data = try? handle.read(upToCount: 65_536), !data.isEmpty {
+                    if !destination.append(data) { self?.cancel(reason: .outputLimitExceeded); break }
                 }
             }
         }
@@ -406,9 +459,9 @@ private final class SSHProcessRunner: SSHCancelable, @unchecked Sendable {
         broker.stop(); server.stop()
         if shouldTerminate {
             process.terminate()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [self] in
-                lock.lock(); defer { lock.unlock() }
-                if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+            let proc = process
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                if proc.isRunning { _ = Darwin.kill(proc.processIdentifier, SIGKILL) }
             }
         }
         jump?.cancel()

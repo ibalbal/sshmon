@@ -1,3 +1,31 @@
+# 2026-11-18：0.6.0 六项运维与产品关键体验补齐（build 26）
+
+- **应用级独立 `known_hosts` 与一键主机指纹信任重置**（`SSHRuntimeServices.swift`、`SSHCoordinator.swift`、`SSHInteractiveConnection.swift`、`AppModel.swift`、`SettingsView.swift`、`GlobalSettingsView.swift`、`PanelView.swift`）：新增 `SSHKnownHostsStore`，通过 OpenSSH 双路径 `UserKnownHostsFile` 兼容读取用户 `~/.ssh/known_hosts` 的同时，将新接受的主机公钥及 `sshmon-<sha256>` 跳板内网隔离别名写入 App 私有 `known_hosts`，避免污染全局 `~/.ssh/known_hosts`。当远端重装系统或迁移 IP 触发 `SSHError.hostKeyChanged` 时，服务器配置页、跳板通道配置页及悬浮面板诊断栏均提供一键「重置主机指纹信任并重连」，调用 `ssh-keygen -R` 精确剔除对应 `host` / `[host]:port` / `HostKeyAlias` 条目。
+- **远端慢采集按需休眠（On-Demand Slow Collector Hibernation）**（`LinuxCollectorScript.swift`、`SSHMonitorRunner.swift`、`ConnectionController.swift`、`AppModel.swift`）：将 30 秒一次的轻量 `df -Pk` 磁盘容量采样迁入基础流以维持全天容量展示与磁盘告警；高开销的慢采集流（`docker stats` + 最多 4096 个 `/proc/[pid]/stat` 遍历 + 传感器扫描）在主机未处于悬停详情或独立浮窗展示达 12 秒后自动挂起退出，悬停或打开详情时通过既有 `ControlMaster` 复用通道毫秒级拉起，显著降低多机常驻时远端服务器与本机 CPU 消耗。
+- **跳板与唤醒并发建连限流器（`SSHHandshakeLimiter`）**（`SSHRuntimeServices.swift`、`SSHMonitorRunner.swift`、`SSHInteractiveConnection.swift`）：限制全局并发初始 SSH 握手最多 3 路、同一跳板通道（或直连域）最多 2 路，并施加 250 ms 最小错峰间隔，防止 Mac 休眠唤醒或多内网主机集中重连时触发堡垒机 OpenSSH `MaxStartups` 拒绝或 Fail2Ban 封禁。
+- **Linux 虚拟文件系统过滤与磁盘容量阈值告警**（`LinuxCollectorScript.swift`、`LinuxMetricsProcessor.swift`、`AlertEvaluator.swift`、`RuntimeOptions.swift`、`MonitoringServices.swift`、`MonitoringSettingsView.swift`）：过滤 `squashfs`、`tmpfs`、`devtmpfs`、`overlay`、`nsfs`、`/snap/*`、`/run/*` 及容器 overlay 挂载点；新增 `AlertMetric.disk` 与可配置磁盘容量阈值（默认 90%，支持滞回恢复），自动评估主机上占用率最高的真实挂载点（如 `/data` 满载而面板当前查看 `/` 时仍可靠告警）。
+- **启动孤儿会话与临时目录清道夫（`SSHOrphanSweeper`）**（`SSHRuntimeServices.swift`、`SSHLocalIPC.swift`、`AppModel.swift`）：在 `/tmp/sm-*` 私有目录写入包含 PID 与启动时间的 `owner.json`，App 启动时自动扫描并仅对已终止旧进程遗留的孤儿 `ssh -N` `ControlMaster` 与临时目录执行安全回收，不影响正在并发运行的其他实例。
+- **定制 macOS 应用图标、全局快捷键 `⌥⌘M` 与脱敏 JSON 配置导入导出**（`scripts/generate-app-icon.swift`、`Xcode/AppIcon.icns`、`WorkspaceUtilities.swift`、`MonitoringSettingsView.swift`、`ApplicationMain.swift`）：生成包含 16–1024px 共 11 组 Retina 图层的原生 `.icns` 图标并接入打包脚本与 Xcode 工程；基于 Carbon `RegisterEventHotKey` 实现可开关的全局快捷键 `⌥⌘M` 一键唤起/收纳悬浮监控；支持将服务器、跳板通道、监控坞与告警运行策略导出为脱敏 `.json` 归档（严禁包含密码、私钥内容或 Watch Bearer Token）及无损去重合并导入。
+- **测试与构建验证**：全量 **173 项 Swift 单元测试**（新增覆盖双路径带空格 `ssh -G` 参数与 `ssh-keygen -R` 精确剔除、孤儿目录回收、单跳板并发限流上限、虚拟文件系统过滤、磁盘阈值滞回告警、脱敏 JSON 配置导入导出与去重合并）及 **7 项 `watch-agent` Python 测试** 全部通过（0 失败，无新增并发警告）。重新生成并校验 `0.6.0（build 26）` 通用包 `build/SSH Mon.app`、`build/SSH Mon Demo.app` 及 `build/SSH-Mon-0.6.0-macOS-universal.zip`。
+
+# 2026-11-18：0.5.0 核心运行时内存泄漏修复与 CPU / 能耗优化
+
+- **修复 SSH 管道句柄与后台读线程引用环泄漏**（`SSHMonitorRunner`、`SSHInteractiveConnection`、`SSHCoordinator`）：子进程启动后立即关闭父进程持有的 `Pipe` 写端（及输入管道读端），确保远端断开或进程终止时立即触发内核 EOF；GCD 读取闭包改为 `[weak self]` + `read(upToCount:)` + `defer` 关闭读端，并避免在会话存活期内无限累积 `ssh -O check` 探测 `Process` 实例，根除重连场景下泄露阻塞线程、文件描述符与 `LinuxMetricsProcessor` 内存的问题。
+- **消除未显示独立浮窗的后台视图内存与每秒唤醒**（`FloatingPanelController`）：初始化和未显示状态下不再提前创建 `NSHostingView(ServerDetailWorkspace)`，仅在实际 `show()` 或快照导出时挂载，并在无终端会话 `hide()` 时释放视图树。
+- **消除 `O(N × 16 Hz)` 全局 `AppModel.objectWillChange` 重绘风暴**（`AppModel`、`HostState`、`MonitorDockView`、`PanelView`）：`HostState.apply()` 对未变化状态字段去重并合并短历史数组赋值；`AppModel` 仅中继连接状态、告警与偏好变更（常态每秒指标更新不再触发全局 `AppModel` 重绘，由新增回归用例断言为 0 次）；展开监控坞合并单一定时上下文，所有 `TimelineView` 在无监控连接时自动 `paused` 休眠。
+- **采集解码与解析热路径加速**（`LinuxFrameDecoder`、`LinuxMetricsProcessor`、`SSHOutputSanitizer`）：分帧器由逐字节 `append` 改为分片换行扫描并跳过无必要的双份 JSON 拷贝；`SSHOutputSanitizer.clean` 与 `LinuxMetricsProcessor.clean` 增加纯可打印 UTF-8 零正则零拷贝快速路径（消除数千个进程名的逐次正则开销），并将 `df` 正则与容器 `JSONDecoder` 提升为预编译/批复用。
+- **SQLite 批处理与桌面定时器低功耗优化**（`HistoryStore`、`MultiHostStripController`、`MonitoringServices`）：`HistoryStore.append(samples:)` 将 `samples` 与 `minutes` 预编译语句提升至事务循环外复用（`sqlite3_reset`）；监控坞定时器去除每秒 10 次无结构 `Task` 分配，增加系统 `tolerance` 合并，空闲轮播自动降频至 `0.45s`、仅悬停交互期升至 `0.08s`，休眠时彻底停止；`MonitoringServices.shutdown()` 补齐 `widgetReloadTask` 取消。
+- 全量 **167 项 Swift 单元测试**（含新增分片/非 UTF-8 解码快速路径、隐藏浮窗零挂载与常态零全局重绘回归测试）与 7 项 Python 测试全部通过，重新生成并校验 `build/SSH Mon.app`、`build/SSH Mon Demo.app` 及 `build/SSH-Mon-0.5.0-macOS-universal.zip`。
+
+# 2026-11-18：0.5.0 正式更名 SSH Mon、跳板收版与苹果企业级控制台重构
+
+- 统一全项目软件名称为 **SSH Mon**（涵盖 macOS 主程序包 `SSH Mon.app`、演示包 `SSH Mon Demo.app`、跳板预览包 `SSH Mon Jump Preview.app`、应用菜单栏/窗口标题、控制台品牌区、桌面 Widget、Apple Watch 应用与表盘组件及 `watch-agent`），同时保持原有 `CFBundleIdentifier`、Keychain 服务名与本地历史目录兼容，不丢失既有服务器配置或凭据。
+- 完成单跳 SSH 跳板通道正式收版（0.5.0 / build 25）：补齐已绑定通道在不解绑前提下单独清除钥匙串凭据（`forgetJumpChannelCredentials`）、交互式终端同步遵循单机“使用已保存的凭据”开关、跳板模式下目标用户名缺失提示文案，以及多跳板通道重叠内网 IP 信任与凭据清理隔离测试。
+- 全面重构管理控制台（`SettingsView`、`SettingsComponents`、`GlobalSettingsView`、`PanelPreferencesEditor`、`MonitorDockSettingsView`、`MonitoringSettingsView`、`WatchBridgeSettingsView`）：采用 macOS 统一无分割线标题栏（`fullSizeContentView` + `.unified` toolbar）、256 pt 三段式侧边栏（服务器资产 / 网络与拓扑 / 系统与工作台一级直达）、连续圆角分组卡片（Inset Grouped Cards）、链路拓扑提示条、无刻度步进滑块与深浅色自适应高对比度主按钮。
+- 真实 `NSWindow` + `NSHostingView` 离屏渲染检查覆盖深/浅色服务器连接页、新建服务器页、SSH 跳板通道页、默认悬浮面板、统一监控坞、历史与告警策略、Apple Watch 共享共 8 张快照，确认排版、图标、对比度与按钮层级正常。
+- 全量 165 项 Swift 单元测试与 7 项 `watch-agent` Python 单元测试全部通过（0 失败）；`ServerMonitor.xcodeproj` 与四份 `Xcode/*-Info.plist` 重新生成并通过 `plutil -lint`。受当前沙箱嵌套限制，`xcodebuild` 的 `swift-plugin-server` 宏插件未在沙箱内完成编译，需在常规本机环境复跑 `scripts/build-xcode.sh`。
+- 生成 `build/SSH Mon.app`、`build/SSH Mon Demo.app` 及通用归档 `build/SSH-Mon-0.5.0-macOS-universal.zip`（0.5.0 / build 25）；解压验证 `ServerMonitorApp` 与 `ServerMonitorAskpass` 均含 `x86_64 + arm64`，全架构 `codesign --verify --strict --all-architectures` 与 `Info.plist` 校验通过。仍为本地 ad-hoc 签名，未做 Developer ID 公证；多跳板真实并发网络互通仍待目标环境实测。
+
 # 2026-11-17：0.4.2 闪烁光标与紧凑上下留白
 
 - 将初始常亮竖线（DECSCUSR 6）改为原生 blinkBar，保留远端 TUI 的光标控制。

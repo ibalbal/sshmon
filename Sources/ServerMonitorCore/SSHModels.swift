@@ -21,6 +21,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var jumpHost: SSHJumpChannel?
     // Runtime-only, constructed from an authenticated, app-owned jump master.
     public var jumpUsesSavedCredentials: Bool?
+    public var knownHostsPath: String?
     var jumpProxyCommand: String?
 
     public init(identifier: String = UUID().uuidString, host: String, username: String? = nil,
@@ -33,7 +34,8 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.usesSSHConfig = usesSSHConfig
         self.allowsAuthenticationInteraction = allowsAuthenticationInteraction
         self.connectionTimeoutSeconds = connectionTimeoutSeconds
-        self.jumpChannelID = nil; self.jumpHost = nil; self.jumpProxyCommand = nil; self.jumpUsesSavedCredentials = nil
+        self.jumpChannelID = nil; self.jumpHost = nil; self.jumpProxyCommand = nil
+        self.jumpUsesSavedCredentials = nil; self.knownHostsPath = nil
     }
 
     enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost }
@@ -52,7 +54,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         connectionTimeoutSeconds = (5...300).contains(timeout) ? timeout : 30
         jumpChannelID = try c.decodeIfPresent(UUID.self, forKey: .jumpChannelID)
         jumpHost = try c.decodeIfPresent(SSHJumpChannel.self, forKey: .jumpHost)
-        jumpProxyCommand = nil; jumpUsesSavedCredentials = nil
+        jumpProxyCommand = nil; jumpUsesSavedCredentials = nil; knownHostsPath = nil
     }
 }
 

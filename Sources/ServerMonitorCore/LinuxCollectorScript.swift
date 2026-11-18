@@ -29,6 +29,24 @@ public enum LinuxCollectorScript {
         }
         close("/proc/diskstats"); printf "]}\n";
       }' || exit
+      if [ $((seq % 30)) -eq 0 ]; then
+        volumes=$(df -Pk 2>/dev/null)
+        volume_status=$?
+        ips=''
+        if command -v ip >/dev/null 2>&1; then ips=$(ip -o address show 2>/dev/null); fi
+        if [ "$volume_status" -eq 0 ] && [ -n "$volumes" ]; then
+          printf '@VOLUMES\n%s\n@ADDRESSES\n%s\n' "$volumes" "$ips" | awk -v seq="$seq" -v boot="$boot" '
+    """# + awkFunctions + #"""
+          BEGIN {
+            getline up < "/proc/uptime";split(up,u," ");
+            printf "SM2\t{\"kind\":\"volumes\",\"sequence\":%d,\"uptime\":%s,\"bootID\":%s,\"volumeLines\":[",seq,u[1],q(boot);n=0;
+          }
+          /^@VOLUMES$/ {next}
+          /^@ADDRESSES$/ {printf "],\"interfaceLines\":[";n=0;next}
+          NF {if(n++)printf ",";printf "%s",q($0)}
+          END {printf "]}\n";}'
+        fi
+      fi
       seq=$((seq + 1))
       sleep 1 || exit
     done

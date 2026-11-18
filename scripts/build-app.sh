@@ -8,7 +8,7 @@ configuration="${CONFIGURATION:-debug}"
 swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --product ServerMonitorApp
 swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --product ServerMonitorAskpass
 binary_dir="$(swift build --disable-sandbox --cache-path "$PWD/.build/cache" --configuration "$configuration" --show-bin-path)"
-app_dir="${APP_OUTPUT:-$PWD/build/Server Monitor.app}"
+app_dir="${APP_OUTPUT:-$PWD/build/SSH Mon.app}"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Helpers" "$app_dir/Contents/Resources"
 cp "$binary_dir/ServerMonitorApp" "$app_dir/Contents/MacOS/ServerMonitorApp"
 cp "$binary_dir/ServerMonitorAskpass" "$app_dir/Contents/Helpers/ServerMonitorAskpass"
@@ -16,17 +16,21 @@ cp "$binary_dir/ServerMonitorAskpass" "$app_dir/Contents/Helpers/ServerMonitorAs
 ditto "$binary_dir/SwiftTerm_SwiftTerm.bundle" "$app_dir/Contents/Resources/SwiftTerm_SwiftTerm.bundle"
 mkdir -p "$app_dir/Contents/Resources/ThirdPartyNotices"
 cp Vendor/SwiftTerm/LICENSE "$app_dir/Contents/Resources/ThirdPartyNotices/SwiftTerm-LICENSE.txt"
+if [[ -f Xcode/AppIcon.icns ]]; then
+  cp Xcode/AppIcon.icns "$app_dir/Contents/Resources/AppIcon.icns"
+fi
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.servermonitor.prototype</string>
 <key>CFBundleExecutable</key><string>ServerMonitorApp</string>
-<key>CFBundleName</key><string>Server Monitor</string>
-<key>CFBundleDisplayName</key><string>服务器悬浮监控</string>
+<key>CFBundleName</key><string>SSH Mon</string>
+<key>CFBundleDisplayName</key><string>SSH Mon</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.4.2</string>
-<key>CFBundleVersion</key><string>22</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string>
+<key>CFBundleVersion</key><string>26</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

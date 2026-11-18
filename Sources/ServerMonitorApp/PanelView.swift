@@ -36,7 +36,7 @@ struct PanelView: View {
     private var memory: LinuxMemoryUsage? { model.snapshot?.memory.flatMap { $0.totalBytes > 0 ? $0 : nil } }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(.animation(minimumInterval: 1, paused: !model.isMonitoring && !model.connecting)) { context in
             VStack(spacing: 0) {
                 header(at: context.date)
                 if model.preferences.compact && previewActions == nil && !terminalExpanded { compactContent }
@@ -44,6 +44,19 @@ struct PanelView: View {
                     ScrollView(showsIndicators: true) {
                         VStack(spacing: 0) {
                             if model.historyVisible { storedHistorySection }
+                            if model.hostKeyChanged {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.shield.fill")
+                                    Text("主机密钥已变化")
+                                    Spacer(minLength: 4)
+                                    Button("核对重置…") { model.showSettings?() }
+                                        .buttonStyle(.plain)
+                                        .underline()
+                                }
+                                .foregroundStyle(MonitorColor.copper)
+                                .font(.system(size: 10, weight: .medium))
+                                .padding(.vertical, 8)
+                            }
                             if !model.alertMessage.isEmpty {
                                 Label(model.alertMessage, systemImage: "exclamationmark.triangle")
                                     .foregroundStyle(MonitorColor.copper).font(.system(size: 10)).padding(.vertical, 8)

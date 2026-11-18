@@ -117,6 +117,7 @@ public struct MonitorDockInteraction: Equatable, Sendable {
         if focused { pendingHover = nil; hoverDue = nil }
     }
     public var paused: Bool { overDock || overPreview || held || menuOpen || dragging }
+    public var hasPendingTransition: Bool { hoverDue != nil || closeDue != nil }
     public mutating func tick(ids: [UUID], preferences: MonitorDockPreferences, now: TimeInterval) {
         if !preferences.hoverPreview { pendingHover = nil; hoverDue = nil; if !held { previewID = nil } }
         if let due = hoverDue, now >= due, let id = pendingHover, ids.contains(id), (!held || terminalExpanded), !terminalInputFocused, !dragging, !menuOpen {

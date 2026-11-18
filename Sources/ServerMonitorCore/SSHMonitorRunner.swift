@@ -2,16 +2,19 @@ import Foundation
 import Darwin
 
 /// One app-owned authentication master, with two independent remote command
-/// sessions. Slow Docker/process sampling cannot stall the 1 s base channel.
+/// sessions. Slow Docker/process sampling cannot stall the 1 s base channel,
+/// and automatically hibernates when no detail panel is open for this host.
 final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
     private let configuration: SSHConnectionConfiguration
     private let jump: SSHJumpTransport?
     private let master = Process()
     private let basic = Process()
-    private let slow = Process()
+    private var slowProcess: Process?
+    private var slowGeneration = UUID()
     private let broker: SSHAuthenticationBroker
     private let server: SSHAskpassServer
     private let controlPath: String
+    private let onFirstFrame: (@Sendable () -> Void)?
     private let onSnapshot: @Sendable (LinuxMetricsSnapshot) -> Void
     private let lock = NSLock()
     private var reason: SSHError?
@@ -19,6 +22,11 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
     private var processor = LinuxMetricsProcessor()
     private var lastBasic = Date()
     private var hasBasic = false
+    private var firedFirstFrame = false
+    private var hasSlowSample = false
+    private var detailActive: Bool
+    private var lastDetailChange = Date()
+    private var slowPaused = false
     private var keychainWarning = false
     private var startedStreaming = false
     private var slowFailure: String?
@@ -30,9 +38,14 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
 
     init(configuration: SSHConnectionConfiguration, helperURL: URL,
          credentialStore: any CredentialsStoring,
+         detailInitiallyActive: Bool = true,
+         onFirstFrame: (@Sendable () -> Void)? = nil,
          onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) -> Void,
          interaction: @escaping SSHInteraction) throws {
-        self.configuration = configuration; self.onSnapshot = onSnapshot
+        self.configuration = configuration
+        self.detailActive = detailInitiallyActive
+        self.onFirstFrame = onFirstFrame
+        self.onSnapshot = onSnapshot
         jump = try SSHJumpTransport.make(configuration: configuration, helperURL: helperURL, credentialStore: credentialStore, interaction: interaction)
         broker = SSHAuthenticationBroker(configuration: configuration, store: credentialStore, interaction: interaction)
         server = try SSHAskpassServer(helperURL: helperURL) { [broker] in broker.handle($0) }
@@ -54,13 +67,26 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         broker.setCancellationHandler { [weak self] reason in self?.cancel(reason: reason) }
     }
 
+    func setDetailActive(_ isActive: Bool) {
+        lock.lock()
+        let changed = detailActive != isActive
+        detailActive = isActive
+        if changed { lastDetailChange = Date() }
+        let shouldWakeSlow = isActive && startedStreaming && reason == nil && slowPaused && master.isRunning
+        lock.unlock()
+        if shouldWakeSlow {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.spawnSlowSessionIfNeeded()
+            }
+        }
+    }
+
     func execute() throws -> SSHCommandResult {
         defer { stopOwnedProcesses(); server.stop(); broker.stop(); broker.finishPersistence() }
         do { return try executeSessions() }
         catch let failure as SSHError {
             guard failure != .cancelled else { throw failure }
             stopOwnedProcesses()
-            // On process exit, drain stderr before classifying/reporting a failure.
             _ = errorReaders.wait(timeout: .now() + 0.3)
             var detail = [masterError.string, basicError.string, slowError.string]
                 .filter { !$0.isEmpty }.joined(separator: "\n")
@@ -77,9 +103,16 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
             master.arguments = SSHArguments.monitorMaster(prepared, controlPath: controlPath)
         }
         let masterStderr = Pipe(); master.standardError = masterStderr
-        try launch(master)
+        do {
+            try launch(master)
+        } catch {
+            try? masterStderr.fileHandleForWriting.close()
+            try? masterStderr.fileHandleForReading.close()
+            throw error
+        }
+        try? masterStderr.fileHandleForWriting.close()
         server.start(sshPID: master.processIdentifier)
-        readError(masterStderr, into: masterError)
+        readError(masterStderr.fileHandleForReading, into: masterError)
         let authDeadline = Date().addingTimeInterval(SSHTimeoutPolicy(seconds: configuration.connectionTimeoutSeconds).authenticationDeadline)
         while !FileManager.default.fileExists(atPath: controlPath) {
             try throwIfStopped()
@@ -94,16 +127,16 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
             Thread.sleep(forTimeInterval: 0.05)
         }
         guard ready else { throw SSHError.connectionFailed }
-        // A ready, app-owned mux master has completed SSH authentication. A
-        // later collector failure must not discard an explicitly remembered login.
         keychainWarning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
         stage = .multiplexing
         let baseOutput = try startSession(basic, script: RemoteCollectorScript.basic, errorBuffer: basicError)
-        let slowOutput = try startSession(slow, script: RemoteCollectorScript.slow, errorBuffer: slowError)
         stage = .collection
-        lock.lock(); startedStreaming = true; lastBasic = Date(); lock.unlock()
-        readFrames(baseOutput, isBasic: true)
-        readFrames(slowOutput, isBasic: false)
+        lock.lock(); startedStreaming = true; lastBasic = Date(); lastDetailChange = Date(); slowPaused = true; lock.unlock()
+        readFrames(baseOutput, isBasic: true, generation: nil)
+        // Always launch one initial slow pass so capabilities & initial snapshot populate;
+        // checkHealth() will hibernate it once idle if no detail panel is open.
+        spawnSlowSessionIfNeeded()
+
         let watchdog = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         watchdog.schedule(deadline: .now() + 1, repeating: 1)
         watchdog.setEventHandler { [weak self] in self?.checkHealth() }
@@ -118,7 +151,54 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
                                 exitCode: basic.terminationStatus)
     }
 
-    private func startSession(_ process: Process, script: String, errorBuffer: SSHMonitorBuffer) throws -> Pipe {
+    private func spawnSlowSessionIfNeeded() {
+        lock.lock()
+        guard reason == nil, startedStreaming, master.isRunning else { lock.unlock(); return }
+        if let existing = slowProcess, existing.isRunning {
+            slowPaused = false
+            lock.unlock()
+            return
+        }
+        let nextSlow = Process()
+        let generation = UUID()
+        slowProcess = nextSlow
+        slowGeneration = generation
+        slowPaused = false
+        slowFailure = nil
+        lock.unlock()
+
+        do {
+            let slowOutput = try startSession(nextSlow, script: RemoteCollectorScript.slow, errorBuffer: slowError, retainInList: false)
+            readFrames(slowOutput, isBasic: false, generation: generation)
+        } catch {
+            lock.lock()
+            if slowGeneration == generation { slowProcess = nil; slowPaused = true }
+            lock.unlock()
+        }
+    }
+
+    private func pauseSlowSessionIfIdle() {
+        lock.lock()
+        guard reason == nil, startedStreaming, !detailActive, hasSlowSample, !slowPaused,
+              Date().timeIntervalSince(lastDetailChange) >= 12,
+              let proc = slowProcess else {
+            lock.unlock()
+            return
+        }
+        slowPaused = true
+        slowGeneration = UUID()
+        slowProcess = nil
+        lock.unlock()
+
+        if proc.isRunning {
+            proc.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.8) {
+                if proc.isRunning { _ = Darwin.kill(proc.processIdentifier, SIGKILL) }
+            }
+        }
+    }
+
+    private func startSession(_ process: Process, script: String, errorBuffer: SSHMonitorBuffer, retainInList: Bool = true) throws -> FileHandle {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         process.arguments = SSHArguments.monitorSession(configuration, controlPath: controlPath)
         var environment = ProcessInfo.processInfo.environment
@@ -129,19 +209,30 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         let output = Pipe(); let error = Pipe(); let input = Pipe()
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardOutput = output; process.standardError = error; process.standardInput = input
-        try launch(process)
-        readError(error, into: errorBuffer)
-        DispatchQueue.global(qos: .utility).async {
-            try? input.fileHandleForWriting.write(contentsOf: Data(script.utf8))
-            try? input.fileHandleForWriting.close()
+        do {
+            try launch(process, retainOwned: retainInList)
+        } catch let launchError {
+            try? output.fileHandleForWriting.close(); try? output.fileHandleForReading.close()
+            try? error.fileHandleForWriting.close(); try? error.fileHandleForReading.close()
+            try? input.fileHandleForReading.close(); try? input.fileHandleForWriting.close()
+            throw launchError
         }
-        return output
+        try? output.fileHandleForWriting.close()
+        try? error.fileHandleForWriting.close()
+        try? input.fileHandleForReading.close()
+        readError(error.fileHandleForReading, into: errorBuffer)
+        let stdinWriter = input.fileHandleForWriting
+        DispatchQueue.global(qos: .utility).async {
+            try? stdinWriter.write(contentsOf: Data(script.utf8))
+            try? stdinWriter.close()
+        }
+        return output.fileHandleForReading
     }
 
-    private func launch(_ process: Process) throws {
+    private func launch(_ process: Process, retainOwned: Bool = true) throws {
         lock.lock(); defer { lock.unlock() }
         if let reason { throw reason }
-        do { try process.run(); processes.append(process) } catch { throw SSHError.localPreparationFailure(error) }
+        do { try process.run(); if retainOwned { processes.append(process) } } catch { throw SSHError.localPreparationFailure(error) }
     }
 
     private func checkMasterReady() throws -> Bool {
@@ -152,10 +243,14 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         checker.standardOutput = FileHandle.nullDevice
         checker.standardError = FileHandle.nullDevice
         checker.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
-        try launch(checker)
+        try launch(checker, retainOwned: false)
         let deadline = Date().addingTimeInterval(1)
         while checker.isRunning && Date() < deadline {
-            try throwIfStopped(); Thread.sleep(forTimeInterval: 0.01)
+            do { try throwIfStopped() } catch {
+                checker.terminate()
+                throw error
+            }
+            Thread.sleep(forTimeInterval: 0.01)
         }
         if checker.isRunning {
             checker.terminate()
@@ -167,41 +262,61 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         return checker.terminationStatus == 0
     }
 
-    private func readFrames(_ pipe: Pipe, isBasic: Bool) {
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+    private func readFrames(_ handle: FileHandle, isBasic: Bool, generation: UUID?) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer { try? handle.close() }
             var decoder = LinuxFrameDecoder()
             do {
-                while true {
-                    let data = pipe.fileHandleForReading.availableData
-                    if data.isEmpty { break }
+                while let data = try? handle.read(upToCount: 65_536), !data.isEmpty {
+                    guard let self else { return }
                     for frame in try decoder.append(data) {
-                        // Do not let a slow session spoof the base-channel liveness.
-                        guard isBasic == (frame.kind == "basic") else { throw LinuxFrameError.invalidFrame }
-                        accept(frame)
+                        // Base channel may carry 1 s basic + 30 s volumes; slow channel carries slow kinds only.
+                        let validKind = isBasic ? (frame.kind == "basic" || frame.kind == "volumes") : (frame.kind != "basic")
+                        guard validKind else { throw LinuxFrameError.invalidFrame }
+                        self.accept(frame)
                     }
                 }
-                try decoder.finish()
-                if !isBasic { reportSlowFailure("慢指标采集会话已结束；基础指标仍在更新，请重新连接恢复慢模块。") }
+                guard let self else { return }
+                let intentionallyPaused: Bool = {
+                    self.lock.lock(); defer { self.lock.unlock() }
+                    return !isBasic && (self.slowPaused || generation != self.slowGeneration || self.reason != nil)
+                }()
+                if !intentionallyPaused {
+                    try decoder.finish()
+                    if !isBasic { self.reportSlowFailure("慢指标采集会话已结束；基础指标仍在更新，展开详情将自动尝试恢复。") }
+                }
             } catch {
-                if isBasic { cancel(reason: .invalidMetrics) }
+                guard let self else { return }
+                if isBasic { self.cancel(reason: .invalidMetrics) }
                 else {
-                    if slow.isRunning { slow.terminate() }
-                    reportSlowFailure("慢指标采集帧无效或超出大小限制；基础指标仍在更新。")
+                    let intentionallyPaused: Bool = {
+                        self.lock.lock(); defer { self.lock.unlock() }
+                        return self.slowPaused || generation != self.slowGeneration || self.reason != nil
+                    }()
+                    guard !intentionallyPaused else { return }
+                    self.lock.lock(); let proc = self.slowProcess; self.lock.unlock()
+                    if proc?.isRunning == true { proc?.terminate() }
+                    self.reportSlowFailure("慢指标采集帧无效或超出大小限制；基础指标仍在更新。")
                 }
             }
         }
     }
 
     private func accept(_ frame: LinuxRawFrame) {
+        var shouldFireFirstFrame = false
         lock.lock()
-        guard reason == nil, var snapshot = processor.process(frame) else { lock.unlock(); return }
+        guard reason == nil, var snapshot = processor.process(frame, slowHibernated: slowPaused) else { lock.unlock(); return }
         if keychainWarning, let updated = processor.addDiagnostic("本次 SSH 已认证，凭据未能保存到钥匙串。") { snapshot = updated }
         if let message = slowFailure, let updated = processor.slowChannelEnded(message) { snapshot = updated }
-        if frame.kind == "basic" { hasBasic = true; lastBasic = Date() }
-        // Callback contract: synchronous, lightweight enqueue/yield only. Keeping
-        // it serialized prevents slow/base snapshots arriving out of order.
+        if frame.kind == "basic" {
+            hasBasic = true; lastBasic = Date()
+            if !firedFirstFrame { firedFirstFrame = true; shouldFireFirstFrame = true }
+        } else if frame.kind != "volumes" {
+            hasSlowSample = true
+        }
         onSnapshot(snapshot)
         lock.unlock()
+        if shouldFireFirstFrame { onFirstFrame?() }
     }
 
     private func reportSlowFailure(_ message: String) {
@@ -211,19 +326,19 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         if let snapshot = processor.slowChannelEnded(message) { onSnapshot(snapshot) }
     }
 
-    private func readError(_ pipe: Pipe, into buffer: SSHMonitorBuffer) {
-        errorReaders.enter()
-        DispatchQueue.global(qos: .utility).async { [self] in
-            defer { errorReaders.leave() }
-            while true {
-                let data = pipe.fileHandleForReading.availableData
-                if data.isEmpty { break }
-                if !buffer.append(data) { cancel(reason: .outputLimitExceeded); break }
+    private func readError(_ handle: FileHandle, into buffer: SSHMonitorBuffer) {
+        let group = errorReaders
+        group.enter()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            defer { try? handle.close(); group.leave() }
+            while let data = try? handle.read(upToCount: 16_384), !data.isEmpty {
+                if !buffer.append(data) { self?.cancel(reason: .outputLimitExceeded); break }
             }
         }
     }
 
     private func checkHealth() {
+        pauseSlowSessionIfIdle()
         lock.lock()
         let stopped = reason != nil
         let timeout = startedStreaming
@@ -248,7 +363,12 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
 
     private func stopOwnedProcesses() {
         jump?.cancel()
-        lock.lock(); let owned = processes; lock.unlock()
+        lock.lock()
+        var list = processes
+        if let slow = slowProcess { list.append(slow); slowProcess = nil }
+        let owned = list
+        slowPaused = true
+        lock.unlock()
         for process in owned where process.isRunning { process.terminate() }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
             for process in owned where process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }

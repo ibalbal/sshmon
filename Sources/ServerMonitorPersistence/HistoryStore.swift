@@ -61,11 +61,20 @@ private final class SQLiteConnection: @unchecked Sendable {
 /// create one unstructured Task per sample. Sources/session remain aggregation
 /// keys, so changing NIC/device or reconnecting never merges unrelated curves.
 public actor HistoryStore {
+    private static let metricColumns = ["cpu", "memory", "receive", "send", "read", "write", "temperature", "volume"]
+    private static let insertSampleSQL = "INSERT OR IGNORE INTO samples VALUES (" + Array(repeating: "?", count: 13).joined(separator: ",") + ")"
+    private static let upsertMinuteSQL: String = {
+        let names = metricColumns.flatMap { ["\($0)_sum", "\($0)_count"] }
+        let updates = names.map { "\($0)=\($0)+excluded.\($0)" }.joined(separator: ",")
+        return "INSERT INTO minutes (host,bucket,session,network_source,disk_source," + names.joined(separator: ",") +
+            ") VALUES (" + Array(repeating: "?", count: 21).joined(separator: ",") +
+            ") ON CONFLICT(host,bucket,session,network_source,disk_source) DO UPDATE SET " + updates
+    }()
     private let connection: SQLiteConnection
     private let retention: HistoryRetention
     private var lastCleanup: Date?
     private var insertsSinceCleanup = 0
-    private let metricColumns = ["cpu", "memory", "receive", "send", "read", "write", "temperature", "volume"]
+    private var metricColumns: [String] { Self.metricColumns }
 
     public init(url: URL, retention: HistoryRetention = .default) throws {
         guard retention.isValid else { throw HistoryStoreError.invalidRetention }
@@ -114,25 +123,26 @@ public actor HistoryStore {
         guard !samples.isEmpty else { return }
         try execute("BEGIN IMMEDIATE", db)
         do {
+            let raw = try prepare(Self.insertSampleSQL, db)
+            defer { sqlite3_finalize(raw) }
+            let minute = try prepare(Self.upsertMinuteSQL, db)
+            defer { sqlite3_finalize(minute) }
+
             for sample in samples {
                 let stamp = sample.sampledAt.timeIntervalSince1970
                 guard stamp <= now.timeIntervalSince1970 + 5 else { throw HistoryStoreError.invalidSample }
                 // No backfill: a replay after raw deduplication rows expired
                 // must not double-count an already retained minute aggregate.
                 if stamp < now.timeIntervalSince1970 - retention.rawInterval { continue }
-                let raw = try prepare("INSERT OR IGNORE INTO samples VALUES (" + Array(repeating: "?", count: 13).joined(separator: ",") + ")", db)
-                defer { sqlite3_finalize(raw) }
+                sqlite3_reset(raw)
+                sqlite3_clear_bindings(raw)
                 try bindIdentity(sample, timestamp: stamp, to: raw)
                 for (offset, value) in sample.numericValues.enumerated() { try bind(value, at: Int32(offset + 6), to: raw) }
                 try done(raw, db)
                 if sqlite3_changes(db) == 0 { continue }
-                let names = metricColumns.flatMap { ["\($0)_sum", "\($0)_count"] }
-                let updates = names.map { "\($0)=\($0)+excluded.\($0)" }.joined(separator: ",")
-                let sql = "INSERT INTO minutes (host,bucket,session,network_source,disk_source," + names.joined(separator: ",") +
-                    ") VALUES (" + Array(repeating: "?", count: 21).joined(separator: ",") +
-                    ") ON CONFLICT(host,bucket,session,network_source,disk_source) DO UPDATE SET " + updates
-                let minute = try prepare(sql, db)
-                defer { sqlite3_finalize(minute) }
+
+                sqlite3_reset(minute)
+                sqlite3_clear_bindings(minute)
                 try bindIdentity(sample, timestamp: floor(stamp / 60) * 60, to: minute)
                 for (offset, value) in sample.numericValues.enumerated() {
                     try bind(value ?? 0, at: Int32(6 + offset * 2), to: minute)

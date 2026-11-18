@@ -1,8 +1,9 @@
 import AppKit
 import XCTest
 import SwiftTerm
+import Combine
 @testable import ServerMonitorApp
-import ServerMonitorCore
+@testable import ServerMonitorCore
 
 final class SSHTerminalTests: XCTestCase {
     @MainActor
@@ -293,6 +294,83 @@ final class SSHTerminalTests: XCTestCase {
         session.changeFont(by: 1)
         XCTAssertTrue(session.terminal.getTerminal().options.cursorStyle == .blinkBar)
         XCTAssertNotNil(blinkAnimation(), "Resizing the font must keep the caret blinking")
+    }
+
+    @MainActor
+    func testHiddenDetachedPanelsStayUnmountedAndSteadyMetricsDoNotInvalidateAppModel() throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let firstID = try XCTUnwrap(model.servers.first?.id)
+        let state = try XCTUnwrap(model.states[firstID])
+
+        // Hidden detached panels must not instantiate NSHostingView at launch.
+        let panelController = FloatingPanelController(model: state)
+        XCTAssertFalse(panelController.isContentMounted, "Hidden panels must not mount SwiftUI views or timers")
+        panelController.show()
+        XCTAssertTrue(panelController.isContentMounted)
+        panelController.hide()
+        XCTAssertFalse(panelController.isContentMounted, "Hiding a detached panel without a terminal must release its view hierarchy")
+
+        // Steady-state 1 Hz metric frames must not spam AppModel.objectWillChange.
+        var appInvalidations = 0
+        let cancellable = model.objectWillChange.sink { _ in appInvalidations += 1 }
+        defer { cancellable.cancel() }
+
+        let now = Date()
+        func makeSnapshot(seq: Int64, cpu: Double) -> LinuxMetricsSnapshot {
+            let status = LinuxModuleStatus(.available, sampledAt: now.addingTimeInterval(Double(seq)))
+            return LinuxMetricsSnapshot(
+                receivedAt: now.addingTimeInterval(Double(seq)),
+                serverUptime: 100 + Double(seq),
+                sequence: seq,
+                host: nil,
+                cpu: LinuxCPUUsage(overallPercent: cpu, perCore: [:], loadAverages: [0.2, 0.2, 0.2]),
+                memory: LinuxMemoryUsage(totalBytes: 1024, availableBytes: 512, usedBytes: 512, swapTotalBytes: 0, swapUsedBytes: 0, cachedBytes: 0),
+                networks: [], disks: [], volumes: [], temperatures: [], processes: [], containers: [],
+                modules: ["cpu": status, "memory": status]
+            )
+        }
+
+        // First sample transitions isMonitoring false -> true and connectionMessage -> "SSH · 实时".
+        state.apply(makeSnapshot(seq: 1, cpu: 15))
+        appInvalidations = 0
+
+        // Subsequent 20 steady-state metric frames must trigger ZERO AppModel invalidations.
+        for tick in 2...21 {
+            state.apply(makeSnapshot(seq: Int64(tick), cpu: Double(tick)))
+        }
+        XCTAssertEqual(appInvalidations, 0, "Steady per-second metric frames must not broadcast global AppModel invalidations")
+
+        // Genuine alert/connection transitions must still propagate immediately.
+        state.alertMessage = "CPU 连续超过阈值"
+        XCTAssertGreaterThan(appInvalidations, 0)
+    }
+
+    @MainActor
+    func testSanitizedConfigurationArchiveRoundTripsAndDeduplicatesWithoutSecrets() throws {
+        let source = AppModel(isDemo: true)
+        let channel = SSHJumpChannel(name: "Office Bastion", host: "bastion.example.invalid", port: 2222, username: "ops")
+        let jumpedServer = ServerDefinition(name: "db-internal", host: "10.20.0.8", port: 22, username: "postgres",
+                                            authentication: .password, usesSSHConfig: false, jumpChannelID: channel.id)
+        let archive = SSHMonConfigurationArchive(
+            jumpChannels: [channel],
+            servers: [jumpedServer],
+            defaultPanelPreferences: source.defaultPanelPreferences,
+            dockPreferences: source.dockPreferences
+        )
+        let data = try archive.encoded()
+        let jsonText = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(jsonText.localizedCaseInsensitiveContains("secret"))
+
+        let target = AppModel(isDemo: true)
+        let firstImport = try target.importConfigurationData(data)
+        XCTAssertEqual(firstImport.addedChannels, 1)
+        XCTAssertEqual(firstImport.addedServers, 1)
+
+        // Re-importing the exact same archive must deduplicate cleanly.
+        let secondImport = try target.importConfigurationData(data)
+        XCTAssertEqual(secondImport.addedChannels, 0)
+        XCTAssertEqual(secondImport.addedServers, 0)
     }
 
     @MainActor private func settle(_ presentation: ServerDetailPresentation) async throws {

@@ -2,18 +2,34 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDisplayName</key>
-	<string>服务器悬浮监控</string>
-	<key>CFBundleExecutable</key>
-	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.4.2</string>
+	<string>0.6.0</string>
+	<key>CFBundleVersion</key>
+	<string>26</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>CFBundleDisplayName</key>
+	<string>SSH Mon</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>ServerMonitorAppGroup</key>
+	<string>$(SERVERMONITOR_APP_GROUP)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -25,19 +41,5 @@
 			</array>
 		</dict>
 	</array>
-	<key>CFBundleVersion</key>
-	<string>22</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>15.0</string>
-	<key>LSUIElement</key>
-	<true/>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。</string>
-	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
-	<key>ServerMonitorAppGroup</key>
-	<string>$(SERVERMONITOR_APP_GROUP)</string>
 </dict>
 </plist>

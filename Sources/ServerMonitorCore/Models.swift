@@ -74,7 +74,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         guard (1...65535).contains(port) else { return "端口应为 1–65535。" }
         guard (5...300).contains(connectionTimeoutSeconds) else { return "SSH 超时应为 5–300 秒。" }
         if (!usesSSHConfig || jumpChannelID != nil) && username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "直接连接时请输入 Linux 用户名。"
+            return jumpChannelID != nil ? "通过跳板连接时请输入目标服务器用户名。" : "直接连接时请输入 Linux 用户名。"
         }
         if authentication == .privateKey && privateKeyPath.isEmpty { return "请选择私钥文件。" }
         return nil

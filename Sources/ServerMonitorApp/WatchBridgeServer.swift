@@ -151,33 +151,104 @@ final class WatchBridgeServer: ObservableObject {
 struct WatchBridgeSettingsView: View {
     @ObservedObject var bridge: WatchBridgeServer
     let isDemo: Bool
-    @State private var copied = false
+    @State private var copiedToken = false
+    @State private var copiedAddress = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Toggle("向 Apple Watch 共享监控数据", isOn: Binding(get: { bridge.enabled }, set: { $0 ? bridge.start() : bridge.stop() }))
-                .disabled(isDemo)
-            Text(isDemo ? "Mac 演示模式不对外共享数据。" : bridge.message).foregroundStyle(MonitorColor.secondary)
-            if bridge.enabled {
-                LabeledContent("连接地址") { Text(bridge.address).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
-                HStack {
-                    Text("访问令牌"); Spacer()
-                    Text(String(repeating: "•", count: 12)).foregroundStyle(MonitorColor.secondary)
-                    Button(copied ? "已复制" : "复制令牌") {
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(bridge.token, forType: .string)
-                        copied = true
-                    }
-                    Button("重置令牌") { bridge.rotateToken(); copied = false }
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsSection(
+                title: "局域网快照共享网关",
+                subtitle: "开启后允许同一局域网内的 Apple Watch 拉取脱敏指标快照，不暴露任何 SSH 地址、用户名或密码。",
+                badge: bridge.enabled ? "端口 18765 运行中" : "默认关闭"
+            ) {
+                SettingsRow(
+                    title: "向 Apple Watch 共享监控快照",
+                    subtitle: isDemo ? "Mac 演示模式不启动外部监听端口。" : bridge.message,
+                    icon: "applewatch.radiowaves.left.and.right"
+                ) {
+                    Toggle("向 Apple Watch 共享监控数据", isOn: Binding(get: { bridge.enabled }, set: { $0 ? bridge.start() : bridge.stop() }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(isDemo)
                 }
-                Text("在手表「连接设置」选择「Mac 共享」，填入上述地址和令牌。若主机名无法访问，可改用 Mac 的局域网 IP，端口保持 18765。")
-                    .foregroundStyle(MonitorColor.secondary)
+
+                if bridge.enabled {
+                    SettingsCardDivider()
+                    SettingsRow(title: "局域网服务地址", subtitle: "若 .local 域名解析受限，可替换为本机私有 IPv4 地址（端口 18765）。", icon: "network") {
+                        HStack(spacing: 8) {
+                            Text(bridge.address)
+                                .font(.system(size: 12, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(SettingsPalette.fieldBorder, lineWidth: 1) }
+
+                            Button(copiedAddress ? "已复制" : "复制地址") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(bridge.address, forType: .string)
+                                copiedAddress = true
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+
+                    SettingsCardDivider()
+                    SettingsRow(title: "只读访问令牌 (Keychain)", subtitle: "存储于本机钥匙串，重置令牌会立即使旧手表连接失效。", icon: "key.horizontal") {
+                        HStack(spacing: 8) {
+                            Text(String(repeating: "•", count: 14))
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(MonitorColor.secondary)
+                            Button(copiedToken ? "已复制" : "复制令牌") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(bridge.token, forType: .string)
+                                copiedToken = true
+                            }
+                            .controlSize(.small)
+                            Button("重置令牌") {
+                                bridge.rotateToken()
+                                copiedToken = false
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+
+                    SettingsCallout(
+                        text: "在手表端打开「连接设置」→ 选择「Mac 共享」，填入上方地址与令牌即可。此 HTTP 通道仅限可信局域网使用，请勿配置公网端口转发。",
+                        icon: "lock.trianglebadge.exclamationmark",
+                        tint: MonitorColor.blue
+                    )
+                }
             }
-            Divider()
-            Text("Mac 共享").font(.headline)
-            Text("复用已配置的 SSH 采集，仅共享主机名称、指标与采样时间。Mac 必须在线并保持监控；此 HTTP 接口仅用于可信局域网，不要映射到公网。共享开关每次启动默认关闭。")
-                .foregroundStyle(MonitorColor.secondary)
-            Text("服务器直连").font(.headline)
-            Text("在 Linux 服务器运行项目中的 watch-agent，配置受信任的 HTTPS 地址。手表切换到「服务器直连」后直接获取数据，无需 Mac 在线。两种连接分别保存地址和令牌。")
-                .foregroundStyle(MonitorColor.secondary)
-        }.font(.system(size: 13)).textSelection(.enabled)
+
+            SettingsSection(title: "Apple Watch 双数据源架构", subtitle: "手表端支持分别保存两套独立数据源配置，切换时不覆盖已有凭据。") {
+                SettingsRow(
+                    title: "模式一 · Mac 局域网共享",
+                    subtitle: "零服务端部署，直接复用当前 Mac 已建立的 SSH 采集会话；要求 Mac 保持在线并运行监控。",
+                    icon: "laptopcomputer"
+                ) {
+                    SettingsTagPill(text: "LAN 只读", tint: MonitorColor.mint)
+                }
+                SettingsCardDivider()
+                SettingsRow(
+                    title: "模式二 · 服务器 HTTPS 直连",
+                    subtitle: "在 Linux 主机部署项目附带的轻量 watch-agent 并配置受信任 HTTPS，手表可在蜂窝或外网独立刷新，无需 Mac 在线。",
+                    icon: "server.rack"
+                ) {
+                    SettingsTagPill(text: "全天候独立", tint: MonitorColor.blue)
+                }
+            }
+        }
+        .task(id: copiedToken) {
+            guard copiedToken else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copiedToken = false
+        }
+        .task(id: copiedAddress) {
+            guard copiedAddress else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copiedAddress = false
+        }
     }
 }

@@ -10,7 +10,7 @@
 ./scripts/build-xcode.sh
 ```
 
-脚本仅使用 Python 标准库生成工程，再调用 `xcodebuild`；无需 XcodeGen 或外部依赖。默认 `CODE_SIGNING_ALLOWED=NO`、当前 Mac 架构。产物在 `.build/XcodeDerivedData/Build/Products/Debug/Server Monitor.app`，不覆盖 `build/Server Monitor.app`。无签名构建只能检查编译与嵌入结构，不能证明共享容器或 Widget gallery 可用；普通开发 App 继续使用 `scripts/build-app.sh`。
+脚本仅使用 Python 标准库生成工程，再调用 `xcodebuild`；无需 XcodeGen 或外部依赖。默认 `CODE_SIGNING_ALLOWED=NO`、当前 Mac 架构。产物在 `.build/XcodeDerivedData/Build/Products/Debug/SSH Mon.app`，不覆盖 `build/SSH Mon.app`。无签名构建只能检查编译与嵌入结构，不能证明共享容器或 Widget gallery 可用；普通开发 App 继续使用 `scripts/build-app.sh`。
 
 构建数据、模块缓存、包缓存与默认无签名构建的 Foundation 缓存均位于 `.build`。`IDEPackageSupportDisableManifestSandbox=YES` 与 SwiftPM 的 `--disable-sandbox` 用途相同，仅让本地 package manifest 构建工具在受限环境中运行，不改变 App/Widget 的 sandbox entitlement。CoreSimulator/XPC 警告不代表桌面小组件测试通过。
 

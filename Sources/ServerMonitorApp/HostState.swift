@@ -40,6 +40,9 @@ final class HostState: ObservableObject {
     @Published var isMonitoring = false
     @Published var isShuttingDown = false
     @Published var isManagingCredentials = false
+    @Published var hostKeyChanged = false
+    var isDetailVisible = false
+    var resetHostTrust: (() -> Void)?
     @Published private(set) var snapshot: LinuxMetricsSnapshot?
     var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
     var connectionStateDidChange: ((UUID) -> Void)?
@@ -93,6 +96,7 @@ final class HostState: ObservableObject {
     var selectedNetwork: LinuxNetworkInterface? { snapshot?.networks.first { $0.name == networkName } }
     var selectedDisk: LinuxDiskUsage? { snapshot?.disks.first { $0.id == diskID } }
     var selectedVolume: LinuxVolumeUsage? { snapshot?.volumes.first { $0.id == volumeID } }
+    var highestVolume: LinuxVolumeUsage? { snapshot?.volumes.max { $0.capacityPercent < $1.capacityPercent } }
     var selectedTemperature: LinuxTemperature? { snapshot?.temperatures.first { $0.id == temperatureID } }
     func selectServer(_ id: UUID?) { if let id { showHost?(id) } }
 
@@ -115,6 +119,7 @@ final class HostState: ObservableObject {
         connectionGeneration = UUID()
         connecting = true
         isMonitoring = false
+        if hostKeyChanged { hostKeyChanged = false }
         connectionMessage = "正在连接 SSH"
         diagnostic = ""
         credentialMessage = ""
@@ -125,11 +130,14 @@ final class HostState: ObservableObject {
     func apply(_ value: LinuxMetricsSnapshot) {
         if let old = snapshot, value.serverUptime < old.serverUptime { resetHistory() }
         snapshot = value
-        diagnostic = value.diagnostics.map(cleanLabel).joined(separator: "\n")
-        lastChecked = value.modules["cpu"]?.sampledAt ?? value.modules["memory"]?.sampledAt
-        connecting = false
-        isMonitoring = true
-        connectionMessage = "SSH · 实时"
+        if hostKeyChanged { hostKeyChanged = false }
+        let nextDiagnostic = value.diagnostics.isEmpty ? "" : value.diagnostics.map(cleanLabel).joined(separator: "\n")
+        if diagnostic != nextDiagnostic { diagnostic = nextDiagnostic }
+        let nextChecked = value.modules["cpu"]?.sampledAt ?? value.modules["memory"]?.sampledAt
+        if lastChecked != nextChecked { lastChecked = nextChecked }
+        if connecting { connecting = false }
+        if !isMonitoring { isMonitoring = true }
+        if connectionMessage != "SSH · 实时" { connectionMessage = "SSH · 实时" }
         if value.networks.first(where: { $0.name == networkName }) == nil {
             selectNetwork(value.networks.first(where: { !$0.isVirtual && $0.name != "lo" })?.name
                 ?? value.networks.first(where: { $0.name != "lo" })?.name)
@@ -138,23 +146,25 @@ final class HostState: ObservableObject {
             selectDisk(value.disks.first(where: { !$0.isPartition })?.id ?? value.disks.first?.id)
         }
         if value.volumes.first(where: { $0.id == volumeID }) == nil {
-            volumeID = value.volumes.first(where: { $0.mountPoint == "/" })?.id ?? value.volumes.first?.id
+            let nextVolume = value.volumes.first(where: { $0.mountPoint == "/" })?.id ?? value.volumes.first?.id
+            if volumeID != nextVolume { volumeID = nextVolume }
         }
         if value.temperatures.first(where: { $0.id == temperatureID }) == nil {
-            temperatureID = value.temperatures.first(where: { $0.isCPUCandidate })?.id
+            let nextTemp = value.temperatures.first(where: { $0.isCPUCandidate })?.id
+            if temperatureID != nextTemp { temperatureID = nextTemp }
         }
         if let date = value.modules["cpu"]?.sampledAt, date != lastCPUAt {
-            append(value.cpu?.overallPercent, at: date, to: &cpuHistory)
+            cpuHistory = updatedHistory(cpuHistory, adding: value.cpu?.overallPercent, at: date)
             lastCPUAt = date
         }
         if let date = value.modules["network"]?.sampledAt, date != lastNetworkAt {
-            append(selectedNetwork?.transmitBytesPerSecond, at: date, to: &uploadHistory)
-            append(selectedNetwork?.receiveBytesPerSecond, at: date, to: &downloadHistory)
+            uploadHistory = updatedHistory(uploadHistory, adding: selectedNetwork?.transmitBytesPerSecond, at: date)
+            downloadHistory = updatedHistory(downloadHistory, adding: selectedNetwork?.receiveBytesPerSecond, at: date)
             lastNetworkAt = date
         }
         if let date = value.modules["disks"]?.sampledAt, date != lastDiskAt {
-            append(selectedDisk?.readBytesPerSecond, at: date, to: &diskReadHistory)
-            append(selectedDisk?.writeBytesPerSecond, at: date, to: &diskWriteHistory)
+            diskReadHistory = updatedHistory(diskReadHistory, adding: selectedDisk?.readBytesPerSecond, at: date)
+            diskWriteHistory = updatedHistory(diskWriteHistory, adding: selectedDisk?.writeBytesPerSecond, at: date)
             lastDiskAt = date
         }
         snapshotDidChange?(server.id, value)
@@ -210,6 +220,7 @@ final class HostState: ObservableObject {
 
     private func resetMetrics() {
         snapshot = nil; lastChecked = nil
+        if hostKeyChanged { hostKeyChanged = false }
         storedHistory = []; lastHistoryRefresh = nil; alertMessage = ""
         networkName = nil; diskID = nil; volumeID = nil; temperatureID = nil
         connectionMessage = "尚未连接"; diagnostic = ""
@@ -245,10 +256,16 @@ final class HostState: ObservableObject {
         }
     }
 
-    private func append(_ value: Double?, at date: Date, to history: inout [MetricPoint]) {
-        history.append(MetricPoint(date: date, value: value.flatMap { $0.isFinite ? $0 : nil }))
-        history.removeAll { date.timeIntervalSince($0.date) > 60 }
-        if history.count > 120 { history.removeFirst(history.count - 120) }
+    private func updatedHistory(_ existing: [MetricPoint], adding value: Double?, at date: Date) -> [MetricPoint] {
+        var next = existing
+        next.append(MetricPoint(date: date, value: value.flatMap { $0.isFinite ? $0 : nil }))
+        if let firstValid = next.firstIndex(where: { date.timeIntervalSince($0.date) <= 60 }) {
+            if firstValid > 0 { next.removeFirst(firstValid) }
+        } else {
+            next.removeAll()
+        }
+        if next.count > 120 { next.removeFirst(next.count - 120) }
+        return next
     }
 
 }

@@ -23,79 +23,84 @@ struct MonitorDockView: View {
             .contextMenu { dockMenu }
     }
 
+    private var anyMonitoring: Bool {
+        model.servers.contains { model.states[$0.id]?.isMonitoring == true || model.states[$0.id]?.connecting == true }
+    }
+
     private var expanded: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("服务器").font(.system(size: 14, weight: .semibold))
-                Text("\(model.servers.count) 台").font(.system(size: 11)).foregroundStyle(MonitorColor.secondary)
-                if model.isDemo { Text("DEMO").font(.system(size: 7, weight: .medium)).foregroundStyle(MonitorColor.copper) }
-                Spacer(minLength: 0)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let count = model.servers.filter { session.isAlert($0.id, at: context.date) }.count
-                    if count > 0 || session.alertsOnly {
+        TimelineView(.animation(minimumInterval: 1, paused: !anyMonitoring)) { context in
+            let now = context.date
+            let alertCount = model.servers.filter { session.isAlert($0.id, at: now) }.count
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("服务器").font(.system(size: 14, weight: .semibold))
+                    Text("\(model.servers.count) 台").font(.system(size: 11)).foregroundStyle(MonitorColor.secondary)
+                    if model.isDemo { Text("DEMO").font(.system(size: 7, weight: .medium)).foregroundStyle(MonitorColor.copper) }
+                    Spacer(minLength: 0)
+                    if alertCount > 0 || session.alertsOnly {
                         Button { session.alertsOnly.toggle() } label: {
-                            Label(session.alertsOnly ? "仅看异常" : "\(count) 台异常", systemImage: session.alertsOnly ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            Label(session.alertsOnly ? "仅看异常" : "\(alertCount) 台异常", systemImage: session.alertsOnly ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                 .font(.system(size: 10, weight: .medium)).fixedSize().padding(.horizontal, 7).padding(.vertical, 4)
                                 .foregroundStyle(session.alertsOnly ? MonitorColor.background : MonitorColor.copper)
                                 .background(session.alertsOnly ? MonitorColor.copper : MonitorColor.copper.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
                         }.buttonStyle(MonitorControlStyle()).help(session.alertsOnly ? "清除异常筛选，显示全部服务器" : "只看异常服务器")
                             .accessibilityLabel(session.alertsOnly ? "异常筛选已开启，点击清除" : "只看异常服务器")
                     }
-                }
-                DockIconButton(title: "收起并轮播", symbol: "chevron.down", action: session.toggleExpanded)
-            }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(MonitorColor.secondary)
-                TextField("搜索服务器", text: $session.query, prompt: Text("搜索服务器").foregroundStyle(MonitorColor.secondary))
-                    .textFieldStyle(.plain).onExitCommand {
-                        if session.query.isEmpty { session.dismiss() } else { session.query = "" }
-                    }
-                if !session.query.isEmpty {
-                    Button { session.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(MonitorControlStyle(icon: true)).accessibilityLabel("清除搜索")
-                }
-            }.font(.system(size: 11)).padding(.horizontal, 10).frame(height: 32)
-                .background(MonitorColor.line.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
-                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(MonitorColor.line) }
-                .padding(.horizontal, 14).padding(.bottom, 10)
-            if session.alertsOnly {
-                HStack {
-                    Label("正在仅显示异常服务器", systemImage: "line.3.horizontal.decrease.circle.fill")
-                    Spacer(minLength: 0)
-                    Button("清除") { session.alertsOnly = false }.buttonStyle(.plain).fontWeight(.medium)
-                }.font(.system(size: 10)).foregroundStyle(MonitorColor.copper)
-                    .padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            DockTableHeader(columns: .expanded, showsSelection: true).padding(.bottom, 8)
-            Divider().overlay(MonitorColor.line).padding(.horizontal, 14)
-            ScrollViewReader { reader in
-                ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(spacing: 3) {
-                        ForEach(servers) { server in
-                            if let state = model.states[server.id] {
-                                DockServerRow(state: state, selected: selectedID == server.id, selection: selection,
-                                              favorite: model.dockPreferences.favorites.contains(server.id),
-                                              open: { session.open(server.id) },
-                                              hover: { session.hover(server.id, entered: $0) })
-                                .contextMenu { serverMenu(server, state: state) }.id(server.id)
-                            }
+                    DockIconButton(title: "收起并轮播", symbol: "chevron.down", action: session.toggleExpanded)
+                }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(MonitorColor.secondary)
+                    TextField("搜索服务器", text: $session.query, prompt: Text("搜索服务器").foregroundStyle(MonitorColor.secondary))
+                        .textFieldStyle(.plain).onExitCommand {
+                            if session.query.isEmpty { session.dismiss() } else { session.query = "" }
                         }
-                        if servers.isEmpty { emptyList }
-                    }.padding(.horizontal, 6).padding(.vertical, 7)
-                        .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.38), value: selectedID)
-                }.onChange(of: session.currentID) { _, id in
-                    if session.query.isEmpty, !session.alertsOnly, let id { reader.scrollTo(id, anchor: .center) }
+                    if !session.query.isEmpty {
+                        Button { session.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(MonitorControlStyle(icon: true)).accessibilityLabel("清除搜索")
+                    }
+                }.font(.system(size: 11)).padding(.horizontal, 10).frame(height: 32)
+                    .background(MonitorColor.line.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(MonitorColor.line) }
+                    .padding(.horizontal, 14).padding(.bottom, 10)
+                if session.alertsOnly {
+                    HStack {
+                        Label("正在仅显示异常服务器", systemImage: "line.3.horizontal.decrease.circle.fill")
+                        Spacer(minLength: 0)
+                        Button("清除") { session.alertsOnly = false }.buttonStyle(.plain).fontWeight(.medium)
+                    }.font(.system(size: 10)).foregroundStyle(MonitorColor.copper)
+                        .padding(.horizontal, 14).padding(.bottom, 10)
                 }
+                DockTableHeader(columns: .expanded, showsSelection: true).padding(.bottom, 8)
+                Divider().overlay(MonitorColor.line).padding(.horizontal, 14)
+                ScrollViewReader { reader in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVStack(spacing: 3) {
+                            ForEach(servers) { server in
+                                if let state = model.states[server.id] {
+                                    DockServerRow(state: state, now: now, selected: selectedID == server.id, selection: selection,
+                                                  favorite: model.dockPreferences.favorites.contains(server.id),
+                                                  open: { session.open(server.id) },
+                                                  hover: { session.hover(server.id, entered: $0) })
+                                    .contextMenu { serverMenu(server, state: state) }.id(server.id)
+                                }
+                            }
+                            if servers.isEmpty { emptyList }
+                        }.padding(.horizontal, 6).padding(.vertical, 7)
+                            .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.38), value: selectedID)
+                    }.onChange(of: session.currentID) { _, id in
+                        if session.query.isEmpty, !session.alertsOnly, let id { reader.scrollTo(id, anchor: .center) }
+                    }
+                }
+                Divider().overlay(MonitorColor.line).padding(.horizontal, 12)
+                HStack(spacing: 10) {
+                    Button(action: session.addServer) { Label("添加服务器", systemImage: "plus") }
+                        .font(.system(size: 11)).buttonStyle(MonitorControlStyle())
+                    Spacer()
+                    FloatingDragHandle().frame(width: 18, height: 24).help("按住拖动监控坞")
+                    Menu { dockMenu } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
+                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("监控坞操作")
+                }.padding(.horizontal, 16).frame(height: 42)
             }
-            Divider().overlay(MonitorColor.line).padding(.horizontal, 12)
-            HStack(spacing: 10) {
-                Button(action: session.addServer) { Label("添加服务器", systemImage: "plus") }
-                    .font(.system(size: 11)).buttonStyle(MonitorControlStyle())
-                Spacer()
-                FloatingDragHandle().frame(width: 18, height: 24).help("按住拖动监控坞")
-                Menu { dockMenu } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
-                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("监控坞操作")
-            }.padding(.horizontal, 16).frame(height: 42)
         }
     }
     private var collapsed: some View {
@@ -173,6 +178,7 @@ private struct DockTableHeader: View {
 
 private struct DockServerRow: View {
     @ObservedObject var state: HostState
+    let now: Date
     let selected: Bool
     let selection: Namespace.ID
     let favorite: Bool
@@ -183,49 +189,47 @@ private struct DockServerRow: View {
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let readings = DockReadings(state: state, at: context.date)
-            Button(action: open) {
-                HStack(spacing: 6) {
-                    if showsSelection {
-                        ZStack {
-                            if selected {
-                                if reduceMotion { selectionMarker.transition(.opacity) }
-                                else { selectionMarker.matchedGeometryEffect(id: "active-server", in: selection) }
-                            }
-                        }.frame(width: 7).accessibilityHidden(true)
-                    }
-                    HStack(alignment: .top, spacing: columns.gap) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 4) {
-                                Circle().fill(dockStatusColor(state, at: context.date)).frame(width: 4, height: 4)
-                                Text(cleanLabel(state.title)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                                if favorite { Image(systemName: "star.fill").font(.system(size: 6)).foregroundStyle(MonitorColor.copper) }
-                            }
-                            Text(state.isDemo ? "示例数据" : dockStatusText(state, at: context.date))
-                                .font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                networkRate(readings.upload, symbol: "arrow.up", color: MonitorColor.mint, fresh: readings.fresh)
-                                networkRate(readings.download, symbol: "arrow.down", color: MonitorColor.blue, fresh: readings.fresh)
-                            }
-                            DockDisk(readings: readings)
-                        }.frame(width: columns.network, alignment: .leading)
-                        VStack(spacing: 7) {
-                            resourceMetric("CPU", value: readings.cpu)
-                            resourceMetric("内存", value: readings.memory)
-                        }.frame(width: columns.resources)
-                    }
-                }.monospacedDigit()
-                    .foregroundStyle(readings.fresh ? MonitorColor.text : MonitorColor.secondary)
-                    .padding(.leading, 5).padding(.trailing, 6).frame(height: 56)
-                    .background(selected ? MonitorColor.mint.opacity(0.12) : (hovered ? MonitorColor.line : .clear), in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(RoundedRectangle(cornerRadius: 7))
-            }.buttonStyle(.plain).help("\(state.title) · \(dockStatusText(state, at: context.date))；网卡 \(readings.interface)，磁盘 \(readings.mount)；点击保持详情")
-                .onHover { hovered = $0; hover($0) }
-                .accessibilityLabel("\(state.title)，\(dockStatusText(state, at: context.date))，CPU \(readings.cpu)，内存 \(readings.memory)，下载 \(readings.download)，上传 \(readings.upload)，磁盘 \(readings.disk)")
-        }
+        let readings = DockReadings(state: state, at: now)
+        Button(action: open) {
+            HStack(spacing: 6) {
+                if showsSelection {
+                    ZStack {
+                        if selected {
+                            if reduceMotion { selectionMarker.transition(.opacity) }
+                            else { selectionMarker.matchedGeometryEffect(id: "active-server", in: selection) }
+                        }
+                    }.frame(width: 7).accessibilityHidden(true)
+                }
+                HStack(alignment: .top, spacing: columns.gap) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 4) {
+                            Circle().fill(dockStatusColor(state, at: now)).frame(width: 4, height: 4)
+                            Text(cleanLabel(state.title)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                            if favorite { Image(systemName: "star.fill").font(.system(size: 6)).foregroundStyle(MonitorColor.copper) }
+                        }
+                        Text(state.isDemo ? "示例数据" : dockStatusText(state, at: now))
+                            .font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            networkRate(readings.upload, symbol: "arrow.up", color: MonitorColor.mint, fresh: readings.fresh)
+                            networkRate(readings.download, symbol: "arrow.down", color: MonitorColor.blue, fresh: readings.fresh)
+                        }
+                        DockDisk(readings: readings)
+                    }.frame(width: columns.network, alignment: .leading)
+                    VStack(spacing: 7) {
+                        resourceMetric("CPU", value: readings.cpu)
+                        resourceMetric("内存", value: readings.memory)
+                    }.frame(width: columns.resources)
+                }
+            }.monospacedDigit()
+                .foregroundStyle(readings.fresh ? MonitorColor.text : MonitorColor.secondary)
+                .padding(.leading, 5).padding(.trailing, 6).frame(height: 56)
+                .background(selected ? MonitorColor.mint.opacity(0.12) : (hovered ? MonitorColor.line : .clear), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+        }.buttonStyle(.plain).help("\(state.title) · \(dockStatusText(state, at: now))；网卡 \(readings.interface)，磁盘 \(readings.mount)；点击保持详情")
+            .onHover { hovered = $0; hover($0) }
+            .accessibilityLabel("\(state.title)，\(dockStatusText(state, at: now))，CPU \(readings.cpu)，内存 \(readings.memory)，下载 \(readings.download)，上传 \(readings.upload)，磁盘 \(readings.disk)")
     }
     private func resourceMetric(_ title: String, value: String) -> some View {
         HStack(spacing: 4) {
@@ -247,8 +251,11 @@ private struct DockMiniCard: View {
     @ObservedObject var model: AppModel
     @ObservedObject var session: MonitorDockSession
     @ObservedObject var state: HostState
+    private var anyMonitoring: Bool {
+        model.servers.contains { model.states[$0.id]?.isMonitoring == true || model.states[$0.id]?.connecting == true }
+    }
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(.animation(minimumInterval: 1, paused: !anyMonitoring)) { context in
             let readings = DockReadings(state: state, at: context.date)
             let position = session.ids.firstIndex(of: state.server.id).map { $0 + 1 } ?? 0
             let alerts = model.servers.filter { session.isAlert($0.id, at: context.date) }.count

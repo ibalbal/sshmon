@@ -22,4 +22,4 @@ xcodebuild -project ServerMonitor.xcodeproj -scheme ServerMonitor -configuration
   -packageCachePath "$PWD/.build/xcode-package-cache" \
   -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED="$signing" ONLY_ACTIVE_ARCH="${ONLY_ACTIVE_ARCH:-YES}" \
   "${arguments[@]}" build
-printf '%s\n' "Xcode product: $PWD/.build/XcodeDerivedData/Build/Products/${CONFIGURATION:-Debug}/Server Monitor.app"
+printf '%s\n' "Xcode product: $PWD/.build/XcodeDerivedData/Build/Products/${CONFIGURATION:-Debug}/SSH Mon.app"

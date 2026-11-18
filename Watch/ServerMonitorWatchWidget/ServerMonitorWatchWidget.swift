@@ -55,7 +55,7 @@ struct ComplicationHostQuery: EntityQuery {
 }
 
 struct MonitorComplicationIntent: WidgetConfigurationIntent {
-    static let title: LocalizedStringResource = "服务器监控"
+    static let title: LocalizedStringResource = "SSH Mon"
     static let description = IntentDescription("选择一台服务器与核心指标。可在表盘和智能叠放中添加多个监控组件。")
     @Parameter(title: "服务器") var host: ComplicationHost?
     @Parameter(title: "圆形首项", default: .cpu) var metric: ComplicationMetric
@@ -123,7 +123,7 @@ struct MonitorWatchProvider: AppIntentTimelineProvider {
     func recommendations() -> [AppIntentRecommendation<MonitorComplicationIntent>] {
         let hosts = Array(ComplicationHostQuery.all().prefix(12))
         if hosts.isEmpty {
-            return [AppIntentRecommendation(intent: MonitorComplicationIntent(), description: "服务器监控")]
+            return [AppIntentRecommendation(intent: MonitorComplicationIntent(), description: "SSH Mon")]
         }
         return hosts.map { host in
             let intent = MonitorComplicationIntent()
@@ -227,7 +227,7 @@ struct MonitorComplicationView: View {
                 return "\(host.name)，\(stale ? "旧快照，" : "")CPU \(WatchFormat.percent(host.cpuPercent))，内存 \(WatchFormat.percent(host.memoryPercent))，磁盘 \(WatchFormat.percent(host.diskPercent))，采样于 \(WatchFormat.time(host.sampledAt))"
             }.joined(separator: "；")
         }
-        return "\(entry.host?.name ?? "服务器监控")，\(entry.status)，CPU \(WatchFormat.percent(entry.host?.cpuPercent))，内存 \(WatchFormat.percent(entry.host?.memoryPercent))，磁盘 \(WatchFormat.percent(entry.host?.diskPercent))，下载 \(WatchFormat.rate(entry.host?.receiveBytesPerSecond))，上传 \(WatchFormat.rate(entry.host?.sendBytesPerSecond))，采样于 \(WatchFormat.time(entry.host?.sampledAt))"
+        return "\(entry.host?.name ?? "SSH Mon")，\(entry.status)，CPU \(WatchFormat.percent(entry.host?.cpuPercent))，内存 \(WatchFormat.percent(entry.host?.memoryPercent))，磁盘 \(WatchFormat.percent(entry.host?.diskPercent))，下载 \(WatchFormat.rate(entry.host?.receiveBytesPerSecond))，上传 \(WatchFormat.rate(entry.host?.sendBytesPerSecond))，采样于 \(WatchFormat.time(entry.host?.sampledAt))"
     }
 }
 

@@ -1,4 +1,4 @@
-# 服务器悬浮监控
+# SSH Mon
 
 原生 macOS 15+ 桌面悬浮工具，通过系统 SSH 连接 Linux，服务器无需安装 Agent。
 
@@ -13,7 +13,7 @@
 | Phase 3：统一监控坞、共享详情、可选独立浮窗 | 已实现，六主机演示版原生窗口交互检查通过；真实服务器并发待测 |
 | Phase 4：本地持久历史、阈值与通知 | 已实现，SQLite、快照与告警测试通过；系统权限仍待实机验证 |
 | Phase 5：原生 WidgetKit 小组件 | 已实现，三 target Xcode 构建通过；有效 Team/App Group 与系统组件库待验证 |
-| Phase 6：全面目标机验收、正式分发 | 122 项测试、双架构 Release 开发包和签名检查通过；目标机与正式公证待完成 |
+| Phase 6：全面目标机验收、正式分发 | 173 项测试、双架构 Release 开发包和签名检查通过；目标机与正式公证待完成 |
 
 当前是开发版本。本轮已通过桌面自动化检查隔离演示版的监控坞、详情和设置；真实服务器连接仍受工具网络限制，采集性能、多屏和系统签名权限尚待目标机验证。具体证据见 [VERIFICATION.md](VERIFICATION.md)。
 
@@ -23,12 +23,12 @@
 
 ```sh
 ./scripts/build-app.sh
-open "build/Server Monitor.app"
+open "build/SSH Mon.app"
 ```
 
-`build/Server Monitor.app` 使用本地 ad-hoc 开发签名，没有 Developer ID 公证。正式分发的签名、公证与安装包尚未完成。构建脚本不改 Gatekeeper 设置。
+`build/SSH Mon.app` 使用本地 ad-hoc 开发签名，没有 Developer ID 公证。正式分发的签名、公证与安装包尚未完成。构建脚本不改 Gatekeeper 设置。
 
-当前交付的 `build/Server Monitor.app` 为 0.3.0（build 11）、macOS 15+ 的 Apple Silicon / Intel 通用 Release 开发包；同目录的 `ServerMonitor-0.3.0-universal.zip` 可用于复制。它包含悬浮 App 和认证 helper，原生 Widget 请使用下方 Xcode 工程配置真实团队签名。重新生成通用包：
+当前交付的 `build/SSH Mon.app` 为 0.6.0（build 26）、macOS 15+ 的 Apple Silicon / Intel 通用 Release 开发包（含定制 `AppIcon.icns`）；同目录的 `SSH-Mon-0.6.0-macOS-universal.zip` 可用于复制。它包含悬浮 App、企业级控制台与认证 helper，原生 Widget 请使用下方 Xcode 工程配置真实团队签名。重新生成通用包：
 
 ```sh
 ./scripts/build-universal.sh
@@ -96,7 +96,7 @@ swift test --disable-sandbox --cache-path "$PWD/.build/cache"
 ```sh
 ./scripts/build-app.sh
 ./scripts/build-demo.sh
-open 'build/Server Monitor Demo.app' --args --terminal-preview
+open 'build/SSH Mon Demo.app' --args --terminal-preview
 ```
 
 演示明确标为 `DEMO · 仅预览`，无真实服务器连接，不运行本机 shell，也不执行输入。已在本机 localhost 完成真实 SSH 登录、命令输入、PTY 尺寸和自动实时监控验证。跳板机与复杂交互程序仍需目标环境验收。
@@ -142,12 +142,12 @@ open 'build/Server Monitor Demo.app' --args --terminal-preview
 ## 视觉验收
 
 ```sh
-"build/Server Monitor.app/Contents/MacOS/ServerMonitorApp" --demo
+"build/SSH Mon.app/Contents/MacOS/ServerMonitorApp" --demo
 bash scripts/build-demo.sh
-open "build/Server Monitor Demo.app"
+open "build/SSH Mon Demo.app"
 ```
 
-`--demo` 与单独的 `Server Monitor Demo.app` 均使用明确标记的六台示例主机，不读取或改写真实主机配置，不建立 SSH 连接。Demo App 使用独立 bundle ID，可从 Finder 打开；其中 staging 带一条明确的模拟异常，便于预览筛选。已通过实际原生窗口检查列表、搜索、轮播、详情、独立浮窗和设置；精确悬停时序由状态机测试覆盖，尚未完成真实鼠标悬停时序及多屏验收。
+`--demo` 与单独的 `SSH Mon Demo.app` 均使用明确标记的六台示例主机，不读取或改写真实主机配置，不建立 SSH 连接。Demo App 使用独立 bundle ID，可从 Finder 打开；其中 staging 带一条明确的模拟异常，便于预览筛选。已通过实际原生窗口检查列表、搜索、轮播、详情、独立浮窗和设置；精确悬停时序由状态机测试覆盖，尚未完成真实鼠标悬停时序及多屏验收。
 
 ## 工程结构
 
@@ -175,10 +175,16 @@ open "build/Server Monitor Demo.app"
 
 
 
-## SSH 跳板通道开发预览（0.5.0 / build 24）
+## SSH 跳板通道与运维增强（0.6.0 / build 26）
 
-设置侧边栏进入“通道”，新建 SSH 跳板并保存，可测试跳板认证。随后在服务器连接页选择通道，填写目标实际内网地址、端口和用户名。监控与终端分别建立独立跳板/目标 SSH 连接，密码和口令只由认证窗口输入，可选择保存到本机钥匙串。通道可供多台服务器复用；显式选择的通道失败时不回退系统直连。
+控制台侧边栏进入「网络与拓扑 → SSH 跳板通道」，新建可复用 SSH 跳板并保存，可一键测试跳板认证，或在不删除通道与绑定关系的前提下单独「清除保存的凭据…」。随后在服务器连接页「访问通道」中选择该跳板，填写目标实际内网地址、端口和用户名。监控与交互式终端分别建立独立的跳板/目标 SSH 连接并同步遵循「使用已保存的凭据」开关；密码和口令只由安全认证窗口输入，可选择保存到本机钥匙串。显式选择跳板通道失败时严格阻断，不静默回退本机直连。
 
-`bash scripts/build-jump-preview.sh` 生成当前 Mac 架构的独立本地签名预览包，使用 `local.servermonitor.jump-preview` 配置域；正式版配置与签名不变。164 项测试通过，真实跳板上的多机监控已观察通过，独立终端由用户现场确认可用。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射。完整状态见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。
+0.6.0 新增关键工程与产品能力：
+- **应用级独立 `known_hosts` 与一键主机指纹重置**：兼容读取 `~/.ssh/known_hosts`，新信任记录与 `sshmon-*` 跳板内网别名写入 App 私有 `known_hosts`（不污染用户全局 `~/.ssh/known_hosts`）；服务器重装系统或更换主机密钥触发 `hostKeyChanged` 时，可在服务器设置、跳板通道设置或悬浮面板内一键重置主机指纹信任并重连。
+- **远端慢采集按需休眠（Slow Collector Hibernation）**：30 秒轻量的 `df -Pk` 磁盘容量采样并入基础流保持全天更新与告警；重开销的 `docker stats` 与 `/proc/[pid]/stat` 进程扫描在无详情/独立浮窗展示 12 秒后自动暂停，悬停或打开详情时基于现有 `ControlMaster` 复用连接即时唤醒，大幅降低多机后台远端与本机负载。
+- **跳板与唤醒并发建连限流（`SSHHandshakeLimiter`）**：限制全局最多 3 路、单跳板通道最多 2 路并发初始握手并附带 250 ms 错峰间隔，避免笔记本唤醒或多内网主机同时重连触发堡垒机 `MaxStartups` 丢包或 Fail2Ban 封禁。
+- **虚拟挂载过滤与磁盘容量告警**：自动过滤 `squashfs`、`tmpfs`、`devtmpfs`、`overlay`、`/snap/*`、`/run/*` 及容器层挂载噪音；新增磁盘容量阈值告警（默认 90%），即使当前查看 `/` 也会对 `/data` 等最高占用真实分区告警。
+- **启动孤儿会话清道夫（`SSHOrphanSweeper`）**：在 `/tmp/sm-*` 写入 `owner.json`，App 启动时自动识别已崩溃旧实例残留的临时目录与孤儿 `ssh -N` 复用进程并安全清理。
+- **专属应用图标、全局快捷键与脱敏配置归档**：配备定制多分辨率 `AppIcon.icns`，新增全局快捷键 `⌥⌘M`（可在「系统与工作台 → 历史与告警策略」开关）快速切换悬浮监控，支持导出/无损去重合并导入不含任何密码与令牌的 JSON 配置包。
 
-修正版更换了目标信任命名空间，首次重新连接可能需要再次核对指纹；没有删除旧 known_hosts 或关闭主机身份校验。升级时先退出旧跳板预览，再打开新包，两者使用相同预览配置域，可保留已保存的通道和服务器。
+主应用 `build/SSH Mon.app` 与 `build/SSH-Mon-0.6.0-macOS-universal.zip` 已集成全部上述能力；如需在独立配置域隔离验证，仍可执行 `bash scripts/build-jump-preview.sh` 生成 `local.servermonitor.jump-preview` 预览包。173 项全量 Swift 测试与 7 项 Python 测试通过。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射；多条不同跳板同时在线与重叠内网 IP 的真实互通仍需目标网络实测，见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。

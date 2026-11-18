@@ -55,6 +55,14 @@ enum DarwinCollectorScript {
         /^@NETWORK$/ {printf "],\"network\":[";n=0;next}
         NF {if(n++)printf ",";printf "%s",q($0)}
         END {printf "]}\n";}'
+      if [ $((seq % 30)) -eq 0 ]; then
+        df -Pk / /System/Volumes/Data 2>/dev/null |
+        awk -v seq="$seq" -v up="$(($(date +%s) - boot))" -v boot="$boot" '
+    """# + LinuxCollectorScript.awkFunctions + #"""
+          BEGIN {printf "SM2\t{\"kind\":\"volumes\",\"sequence\":%d,\"uptime\":%d,\"bootID\":%s,\"volumeLines\":[",seq,up,q(boot);n=0}
+          NF {if(n++)printf ",";printf "%s",q($0)}
+          END {printf "]}\n";}'
+      fi
       seq=$((seq + 1))
     done
     """# }

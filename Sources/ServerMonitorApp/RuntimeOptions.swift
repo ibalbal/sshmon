@@ -14,6 +14,7 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     @Published private(set) var loginBusy = false
     @Published private(set) var cpuThreshold: Double = 85
     @Published private(set) var memoryThreshold: Double = 90
+    @Published private(set) var diskThreshold: Double = 90
     @Published private(set) var consecutiveSamples: Int = 5
     @Published private(set) var cooldownSeconds: Double = 300
     var policyDidChange: (() -> Void)?
@@ -27,6 +28,7 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
         notificationsEnabled = defaults.bool(forKey: "alerts.enabled.v1")
         cpuThreshold = min(100, max(1, defaults.object(forKey: "alerts.cpu.v1") as? Double ?? 85))
         memoryThreshold = min(100, max(1, defaults.object(forKey: "alerts.memory.v1") as? Double ?? 90))
+        diskThreshold = min(100, max(50, defaults.object(forKey: "alerts.disk.v1") as? Double ?? 90))
         consecutiveSamples = min(60, max(2, defaults.object(forKey: "alerts.samples.v1") as? Int ?? 5))
         cooldownSeconds = min(3600, max(60, defaults.object(forKey: "alerts.cooldown.v1") as? Double ?? 300))
         UNUserNotificationCenter.current().delegate = self
@@ -36,6 +38,7 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
 
     func setCPUThreshold(_ value: Double) { guard !isDemo else { return }; cpuThreshold = min(100, max(1, value)); defaults.set(cpuThreshold, forKey: "alerts.cpu.v1"); policyDidChange?() }
     func setMemoryThreshold(_ value: Double) { guard !isDemo else { return }; memoryThreshold = min(100, max(1, value)); defaults.set(memoryThreshold, forKey: "alerts.memory.v1"); policyDidChange?() }
+    func setDiskThreshold(_ value: Double) { guard !isDemo else { return }; diskThreshold = min(100, max(50, value)); defaults.set(diskThreshold, forKey: "alerts.disk.v1"); policyDidChange?() }
     func setConsecutiveSamples(_ value: Int) { guard !isDemo else { return }; consecutiveSamples = min(60, max(2, value)); defaults.set(consecutiveSamples, forKey: "alerts.samples.v1"); policyDidChange?() }
     func setCooldown(_ value: Double) { guard !isDemo else { return }; cooldownSeconds = min(3600, max(60, value)); defaults.set(cooldownSeconds, forKey: "alerts.cooldown.v1"); policyDidChange?() }
 

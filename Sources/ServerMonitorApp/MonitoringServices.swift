@@ -122,7 +122,8 @@ final class MonitoringServices: ObservableObject {
         alertPolicyGeneration = UUID()
         evaluator = AlertEvaluator(rules: [
             AlertRule(metric: .cpu, threshold: options.cpuThreshold, consecutiveSamples: options.consecutiveSamples, cooldown: options.cooldownSeconds, maximumSampleAge: 6),
-            AlertRule(metric: .memory, threshold: options.memoryThreshold, consecutiveSamples: options.consecutiveSamples, cooldown: options.cooldownSeconds, maximumSampleAge: 6)
+            AlertRule(metric: .memory, threshold: options.memoryThreshold, consecutiveSamples: options.consecutiveSamples, cooldown: options.cooldownSeconds, maximumSampleAge: 6),
+            AlertRule(metric: .disk, threshold: options.diskThreshold, consecutiveSamples: options.consecutiveSamples, cooldown: options.cooldownSeconds, maximumSampleAge: 6)
         ])
         pendingAlerts = []
         for id in activeAlerts.keys { alertDidChange?(id, "") }
@@ -142,20 +143,34 @@ final class MonitoringServices: ObservableObject {
         let network = snapshot.modules["network"]?.availability == .available ? state.selectedNetwork : nil
         let disk = snapshot.modules["disks"]?.availability == .available ? state.selectedDisk : nil
         let temperature = snapshot.modules["temperatures"]?.availability == .available ? state.selectedTemperature?.celsius : nil
-        let volume = snapshot.modules["volumes"]?.availability == .available ? state.selectedVolume?.capacityPercent : nil
+        let selectedVolumePercent = snapshot.modules["volumes"]?.availability == .available ? state.selectedVolume?.capacityPercent : nil
+        let highestVolume = snapshot.modules["volumes"]?.availability == .available ? state.highestVolume : nil
+        let alertVolumePercent = highestVolume?.capacityPercent ?? selectedVolumePercent
         let sample = BasicHistorySample(hostID: id, sampledAt: sampledAt, sessionID: state.connectionGeneration,
             cpuPercent: cpu, memoryPercent: memory,
             networkSourceID: network?.name,
             receiveBytesPerSecond: network?.receiveBytesPerSecond, sendBytesPerSecond: network?.transmitBytesPerSecond,
             diskSourceID: disk?.id, readBytesPerSecond: disk?.readBytesPerSecond, writeBytesPerSecond: disk?.writeBytesPerSecond,
-            temperatureCelsius: temperature, volumePercent: volume)
+            temperatureCelsius: temperature, volumePercent: selectedVolumePercent)
         pendingSamples.append(sample)
         if pendingSamples.count > 512 {
             let count = pendingSamples.count - 512; pendingSamples.removeFirst(count); droppedSamples += count
             persistenceMessage = "本地存储繁忙，已跳过 \(droppedSamples) 个排队样本；历史保留缺口。"
         }
-        for event in evaluator.evaluate(sample) {
-            let metric = event.metric == .cpu ? "CPU" : "内存"
+        var alertSample = sample
+        alertSample.volumePercent = alertVolumePercent
+        for event in evaluator.evaluate(alertSample) {
+            let metric: String
+            switch event.metric {
+            case .cpu: metric = "CPU"
+            case .memory: metric = "内存"
+            case .disk:
+                if let mount = highestVolume?.mountPoint, !mount.isEmpty {
+                    metric = "磁盘(\(cleanLabel(mount)))"
+                } else {
+                    metric = "磁盘"
+                }
+            }
             if event.kind == .triggered { activeAlerts[id, default: [:]][event.metric] = "\(metric) 连续超过阈值" }
             else { activeAlerts[id]?[event.metric] = nil }
             alertDidChange?(id, activeAlerts[id]?.values.sorted().joined(separator: " · ") ?? "")
@@ -167,7 +182,7 @@ final class MonitoringServices: ObservableObject {
         let value = HostSnapshot(hostID: id, name: publicName(hostID: id, name: state.server.name), status: .connected, sampledAt: sampledAt,
             cpuPercent: cpu, memoryPercent: memory, temperatureCelsius: temperature,
             receiveBytesPerSecond: network?.receiveBytesPerSecond, sendBytesPerSecond: network?.transmitBytesPerSecond,
-            diskPercent: volume,
+            diskPercent: selectedVolumePercent,
             cpuHistory: state.cpuHistory.map { SnapshotPoint(sampledAt: $0.date, value: $0.value) }, memoryHistory: memoryCurve)
         if cachedSnapshots.count < 128 || cachedSnapshots[id] != nil {
             let statusChanged = cachedSnapshots[id]?.status != value.status
@@ -237,7 +252,12 @@ final class MonitoringServices: ObservableObject {
                 persistenceWarning = persistenceMessage; persistenceWarningDidChange?(persistenceWarning)
             }
             for (event, name) in alerts where !deletedHosts.contains(event.hostID) && Date().timeIntervalSince(event.sampledAt) <= 6 && cachedSnapshots[event.hostID]?.status == .connected && latestSessions[event.hostID] == sessions[event.hostID] && policyGeneration == alertPolicyGeneration {
-                let metric = event.metric == .cpu ? "CPU" : "内存"
+                let metric: String
+                switch event.metric {
+                case .cpu: metric = "CPU"
+                case .memory: metric = "内存"
+                case .disk: metric = "磁盘容量"
+                }
                 await options.deliverNotification(hostID: event.hostID, hostName: name,
                     title: event.kind == .triggered ? "\(metric) 异常" : "\(metric) 已恢复",
                     body: "\(metric) \(MetricFormat.percent(event.value))。仅依据 Mac 在线期间收到的样本。")
@@ -297,6 +317,7 @@ final class MonitoringServices: ObservableObject {
     func shutdown() async {
         guard !isDemo, accepting else { return }
         accepting = false
+        widgetReloadTask?.cancel(); widgetReloadTask = nil
         // Final status and recent values are flushed even inside the 30 s throttle.
         for (id, var value) in cachedSnapshots { value.status = .disconnected; pendingSnapshots[id] = value }
         mailboxRevision += 1

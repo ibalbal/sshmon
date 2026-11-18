@@ -152,6 +152,35 @@ final class LinuxMetricsTests: XCTestCase {
         XCTAssertEqual(errno, EPIPE)
     }
 
+    func testSliceFrameDecoderAndSanitizerFastPathsHandleSplitAndInvalidUTF8() throws {
+        var decoder = LinuxFrameDecoder()
+        let encoded = try JSONEncoder().encode(base(uptime: 10))
+        var line = Data("banner before frame\nSM2\t".utf8)
+        line.append(encoded)
+        line.append(10)
+        // Feed in 3 arbitrary slices across newline boundaries.
+        let part1 = line.prefix(12)
+        let part2 = line.dropFirst(12).prefix(35)
+        let part3 = line.dropFirst(47)
+        XCTAssertTrue(try decoder.append(Data(part1)).isEmpty)
+        XCTAssertTrue(try decoder.append(Data(part2)).isEmpty)
+        let frames = try decoder.append(Data(part3))
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames.first?.hostname, "fixture")
+
+        // Verify non-UTF8 byte fallback inside JSON string still repairs cleanly.
+        var nonUTF8 = Data("SM2\t{\"kind\":\"basic\",\"sequence\":2,\"uptime\":12,\"bootID\":\"boot\",\"hostname\":\"host".utf8)
+        nonUTF8.append(contentsOf: [0xFF, 0xFE])
+        nonUTF8.append(Data("\"}\n".utf8))
+        let repaired = try decoder.append(nonUTF8)
+        XCTAssertEqual(repaired.count, 1)
+        XCTAssertTrue(repaired[0].hostname?.hasPrefix("host") == true)
+        try decoder.finish()
+
+        XCTAssertEqual(SSHOutputSanitizer.clean("plain-process-name_01"), "plain-process-name_01")
+        XCTAssertEqual(SSHOutputSanitizer.clean("\u{001B}[31malert\u{001B}[0m\u{0007}\nok"), "alert\nok")
+    }
+
     private func base(uptime: Double, cpu: String = "cpu 100 0 0 100 0 0 0 0 0 0") -> LinuxRawFrame {
         .init(kind: "basic", sequence: Int64(uptime), uptime: uptime, bootID: "boot", hostname: "fixture", coreCount: 8,
               clockTicks: 100, pageSize: 4_096, cpu: [cpu, "cpu0 1 0 0 1 0 0 0 0"], load: "0.1 0.2 0.3 1/20 1",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Linux metrics for Server Monitor Watch. Python 3.10+, standard library only."""
+"""Read-only Linux metrics for SSH Mon Watch. Python 3.10+, standard library only."""
 import argparse
 from collections import deque
 import hmac
@@ -243,7 +243,7 @@ def main():
     stopped = threading.Event()
     worker = threading.Thread(target=collector.run, args=(stopped,), daemon=True)
     worker.start()
-    print('Server Monitor read-only collector started.')
+    print('SSH Mon read-only collector started.')
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

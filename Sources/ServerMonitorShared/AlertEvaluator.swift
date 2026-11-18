@@ -1,6 +1,6 @@
 import Foundation
 
-public enum AlertMetric: String, Codable, CaseIterable, Sendable { case cpu, memory }
+public enum AlertMetric: String, Codable, CaseIterable, Sendable { case cpu, memory, disk }
 public enum AlertEventKind: String, Codable, Sendable { case triggered, recovered }
 
 public struct AlertRule: Codable, Equatable, Sendable {
@@ -63,7 +63,12 @@ public struct AlertEvaluator: Sendable {
             }
             // Duplicate and late samples never extend a streak or repeat events.
             guard state.lastSample.map({ sample.sampledAt > $0 }) ?? true else { continue }
-            let value = rule.metric == .cpu ? sample.cpuPercent : sample.memoryPercent
+            let value: Double?
+            switch rule.metric {
+            case .cpu: value = sample.cpuPercent
+            case .memory: value = sample.memoryPercent
+            case .disk: value = sample.volumePercent
+            }
             let continuous = state.lastSample.map { sample.sampledAt.timeIntervalSince($0) <= rule.maximumSampleAge } ?? true
             if !continuous { state.above = 0; state.below = 0 }
             state.lastSample = sample.sampledAt

@@ -57,27 +57,42 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
 
     func authenticate() throws -> Launch {
         do {
+            let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
+            SSHKnownHostsStore.ensurePrepared(at: appKnownHosts)
             if let jump {
                 var prepared = configuration
                 prepared.jumpProxyCommand = try jump.prepare(target: configuration)
                 master.arguments = SSHArguments.monitorMaster(prepared, controlPath: controlPath)
             }
             let error = Pipe()
+            let errRead = error.fileHandleForReading
             master.standardError = error
             lock.lock()
-            guard !stopped, !started else { lock.unlock(); throw SSHError.cancelled }
-            do { try master.run(); started = true } catch { lock.unlock(); throw SSHError.localPreparationFailure(error) }
+            guard !stopped, !started else {
+                lock.unlock()
+                try? error.fileHandleForWriting.close(); try? errRead.close()
+                throw SSHError.cancelled
+            }
+            do {
+                try master.run()
+                started = true
+            } catch let launchError {
+                lock.unlock()
+                try? error.fileHandleForWriting.close(); try? errRead.close()
+                throw SSHError.localPreparationFailure(launchError)
+            }
             lock.unlock()
+            try? error.fileHandleForWriting.close()
             server.start(sshPID: master.processIdentifier)
-            errorReader.enter()
-            DispatchQueue.global(qos: .utility).async { [self] in
-                defer { errorReader.leave() }
-                while true {
-                    let bytes = error.fileHandleForReading.availableData
-                    if bytes.isEmpty { break }
-                    lock.lock()
-                    if diagnostic.count < 32_768 { diagnostic.append(bytes.prefix(32_768 - diagnostic.count)) }
-                    lock.unlock()
+            let readerGroup = errorReader
+            readerGroup.enter()
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                defer { try? errRead.close(); readerGroup.leave() }
+                while let bytes = try? errRead.read(upToCount: 16_384), !bytes.isEmpty {
+                    guard let self else { break }
+                    self.lock.lock()
+                    if self.diagnostic.count < 32_768 { self.diagnostic.append(bytes.prefix(32_768 - self.diagnostic.count)) }
+                    self.lock.unlock()
                 }
             }
             let deadline = Date().addingTimeInterval(SSHTimeoutPolicy(seconds: configuration.connectionTimeoutSeconds).authenticationDeadline)

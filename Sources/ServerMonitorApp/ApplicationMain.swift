@@ -16,6 +16,10 @@ enum ApplicationMain {
             }
             return
         }
+        if CommandLine.arguments.contains("--render-settings"), let index = CommandLine.arguments.firstIndex(of: "--output"), index + 1 < CommandLine.arguments.count {
+            renderSettingsGallery(to: URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true))
+            return
+        }
         let app = NSApplication.shared, delegate = ApplicationDelegate()
         app.delegate = delegate; app.setActivationPolicy(.accessory); app.run()
         withExtendedLifetime(delegate) {}
@@ -41,6 +45,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
         }
         model = AppModel(isDemo: ApplicationMain.demoMode, sharedDirectory: sharedDirectory)
+        if !model.isDemo {
+            DispatchQueue.global(qos: .utility).async { SSHOrphanSweeper.sweep() }
+        }
         model.openSettings = { [weak self] in self?.openSettings() }
         createStatusItem(); model.showInitialPanels()
         if model.isDemo && CommandLine.arguments.contains("--terminal-preview") { model.showTerminalPreview() }
@@ -92,13 +99,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationWillTerminate(_ notification: Notification) { model?.presenter.cancelAll() }
     private func createStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "服务器悬浮监控")
+        statusItem.button?.image = NSImage(systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "SSH Mon")
         let menu = NSMenu(); menu.delegate = self; statusItem.menu = menu; rebuildMenu(menu)
     }
     func menuWillOpen(_ menu: NSMenu) { rebuildMenu(menu) }
     private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
-        let title = NSMenuItem(title: model.isDemo ? "服务器悬浮监控 · DEMO" : "服务器悬浮监控", action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
+        let title = NSMenuItem(title: model.isDemo ? "SSH Mon · DEMO" : "SSH Mon", action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
         for server in model.servers {
             let entry = NSMenuItem(title: cleanLabel(server.displayName), action: nil, keyEquivalent: "")
             let submenu = NSMenu()
@@ -109,6 +116,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             entry.submenu = submenu; menu.addItem(entry)
         }
         menu.addItem(.separator())
+        let toggleWorkspace = NSMenuItem(title: "显示 / 隐藏监控工作台", action: #selector(toggleWorkspaceShortcut), keyEquivalent: "m")
+        toggleWorkspace.keyEquivalentModifierMask = [.command, .option]
+        toggleWorkspace.target = self
+        menu.addItem(toggleWorkspace)
         add(menu, "显示 / 隐藏独立浮窗", #selector(togglePanels))
         add(menu, "收纳全部浮窗到监控坞", #selector(collectPanels))
         add(menu, "恢复全部鼠标交互", #selector(restoreInteraction))
@@ -116,6 +127,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         add(menu, "多服务器监控坞", #selector(toggleStrip), checked: model.stripVisible)
         menu.addItem(.separator())
         add(menu, "添加服务器…", #selector(addServer))
+        if !model.isDemo {
+            add(menu, "导出脱敏配置…", #selector(exportConfiguration))
+            add(menu, "导入配置文件…", #selector(importConfiguration))
+        }
         add(menu, "设置…", #selector(openGlobalSettings), key: ",")
         add(menu, "退出", #selector(quit), key: "q")
     }
@@ -128,6 +143,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         state.isMonitoring || state.connecting ? model.stop(id) : model.start(id)
     }
     @objc private func togglePanels() { model.toggleAllPanels() }
+    @objc private func toggleWorkspaceShortcut() { model.toggleWorkspaceVisibility() }
+    @objc private func exportConfiguration() { model.exportConfigurationInteractive() }
+    @objc private func importConfiguration() { model.importConfigurationInteractive() }
     @objc private func collectPanels() { model.collectPanels() }
     @objc private func restoreInteraction() { model.restoreInteraction() }
     @objc private func resetPanels() { model.resetAllPositions() }
@@ -137,12 +155,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func openGlobalSettings() { model.showGlobalSettings(); openSettings() }
     private func installMainMenu() {
         let main = NSMenu()
-        let application = NSMenuItem(title: "服务器悬浮监控", action: nil, keyEquivalent: "")
-        let applicationMenu = NSMenu(title: "服务器悬浮监控")
+        let application = NSMenuItem(title: "SSH Mon", action: nil, keyEquivalent: "")
+        let applicationMenu = NSMenu(title: "SSH Mon")
         let preferences = NSMenuItem(title: "设置…", action: #selector(openGlobalSettings), keyEquivalent: ",")
         preferences.target = self; applicationMenu.addItem(preferences)
         applicationMenu.addItem(.separator())
-        let quit = NSMenuItem(title: "退出服务器悬浮监控", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "退出 SSH Mon", action: #selector(quit), keyEquivalent: "q")
         quit.target = self; applicationMenu.addItem(quit)
         application.submenu = applicationMenu; main.addItem(application)
         let edit = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
@@ -159,12 +177,59 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
-            window.title = "服务器与悬浮面板设置"; window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            let availableHeight = NSScreen.main?.visibleFrame.height ?? 850
-            window.setContentSize(NSSize(width: 980, height: min(800, max(640, availableHeight - 70))))
-            window.contentMinSize = NSSize(width: 900, height: 640)
+            window.title = "SSH Mon"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.toolbarStyle = .unified
+            window.titlebarSeparatorStyle = .none
+            window.toolbar = NSToolbar(identifier: "ServerMonitorSettingsToolbar")
+            window.isMovableByWindowBackground = false
+            let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
+            window.setContentSize(NSSize(width: 1040, height: min(820, max(660, availableHeight - 60))))
+            window.contentMinSize = NSSize(width: 940, height: 640)
             window.isReleasedWhenClosed = false; window.center(); settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+@MainActor
+private func renderSettingsGallery(to directory: URL) {
+    _ = NSApplication.shared
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let model = AppModel(isDemo: true)
+    let rect = NSRect(x: 0, y: 0, width: 1040, height: 780)
+    let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.toolbarStyle = .unified
+    window.titlebarSeparatorStyle = .none
+    window.isReleasedWhenClosed = false
+
+    let pages: [(String, ColorScheme, () -> Void)] = [
+        ("01-server-connection-dark", .dark, { model.selectServer(model.servers.first?.id) }),
+        ("02-server-connection-light", .light, { model.selectServer(model.servers.first?.id) }),
+        ("03-add-server-dark", .dark, { model.selectServer(nil) }),
+        ("04-channels-dark", .dark, { model.settingsRoute = .channels }),
+        ("05-global-panels-dark", .dark, { model.showGlobalSettings(page: .panels) }),
+        ("06-global-dock-dark", .dark, { model.showGlobalSettings(page: .strip) }),
+        ("07-global-monitoring-dark", .dark, { model.showGlobalSettings(page: .monitoring) }),
+        ("08-global-watch-dark", .dark, { model.showGlobalSettings(page: .watch) })
+    ]
+    for (name, scheme, configure) in pages {
+        configure()
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let hosting = NSHostingView(rootView: SettingsView(model: model).environment(\.colorScheme, scheme))
+        hosting.frame = rect
+        window.contentView = hosting
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        hosting.layoutSubtreeIfNeeded()
+        if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: directory.appendingPathComponent("\(name).png"))
+            }
+        }
     }
 }

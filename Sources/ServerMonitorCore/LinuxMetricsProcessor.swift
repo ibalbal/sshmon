@@ -33,6 +33,21 @@ enum LinuxUnitParser {
 }
 
 struct LinuxMetricsProcessor {
+    private static let volumeRegex = try! NSRegularExpression(pattern: #"^(.+?)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(.+)$"#)
+    private static let excludedFilesystems: Set<String> = [
+        "tmpfs", "devtmpfs", "squashfs", "overlay", "aufs", "ramfs", "efivarfs",
+        "devfs", "autofs", "nsfs", "proc", "sysfs", "cgroup", "cgroup2",
+        "fuse.portal", "fuse.gvfsd-fuse", "none", "shm"
+    ]
+    private static let excludedMountPrefixes: [String] = [
+        "/snap/", "/run/", "/dev/", "/proc/", "/sys/", "/boot/efi",
+        "/var/lib/docker/overlay2/", "/var/lib/docker/containers/",
+        "/var/lib/containers/storage/overlay", "/var/lib/kubelet/pods/",
+        "/System/Volumes/VM", "/System/Volumes/Preboot", "/System/Volumes/Update",
+        "/System/Volumes/xarts", "/System/Volumes/iSCPreboot", "/System/Volumes/Hardware"
+    ]
+    private static let cpuThermalDrivers: Set<String> = ["coretemp", "k10temp", "zenpower", "cpu_thermal", "cpu-thermal"]
+    private static let virtualInterfacePrefixes = ["veth", "docker", "br-", "virbr", "tun", "tap", "lo0", "ap", "awdl", "llw", "utun", "bridge"]
     private var bootID: String?
     private var basicUptime: Double?
     private var cpuCounters: [String: [UInt64]] = [:]
@@ -47,7 +62,7 @@ struct LinuxMetricsProcessor {
     private var pageSize = 0
     private var snapshot: LinuxMetricsSnapshot?
 
-    mutating func process(_ frame: LinuxRawFrame, receivedAt: Date = Date()) -> LinuxMetricsSnapshot? {
+    mutating func process(_ frame: LinuxRawFrame, receivedAt: Date = Date(), slowHibernated: Bool = false) -> LinuxMetricsSnapshot? {
         if frame.kind == "basic" {
             let cpu = frame.cpu ?? []
             let memory = frame.memory ?? []
@@ -104,7 +119,7 @@ struct LinuxMetricsProcessor {
                         let celsius = raw / 1_000
                         guard (-100...250).contains(celsius) else { return nil }
                         let driver = value.device.lowercased()
-                        let cpu = ["coretemp", "k10temp", "zenpower", "cpu_thermal", "cpu-thermal"].contains(driver)
+                        let cpu = Self.cpuThermalDrivers.contains(driver)
                         return LinuxTemperature(id: clean(value.id), device: clean(value.device), label: clean(value.label),
                                                 celsius: celsius, isCPUCandidate: cpu)
                     }
@@ -135,7 +150,9 @@ struct LinuxMetricsProcessor {
                 if let last = moduleUptimes[name], current - last > limit,
                    snapshot?.modules[name]?.availability == .available {
                     snapshot?.modules[name]?.availability = .stale
-                    snapshot?.modules[name]?.message = "慢模块数据已过期，等待下一次采样"
+                    snapshot?.modules[name]?.message = (slowHibernated && name != "volumes")
+                        ? "面板收起时慢指标自动休眠，悬停或展开详情即刻恢复"
+                        : "慢模块数据已过期，等待下一次采样"
                 }
             }
         }
@@ -225,7 +242,7 @@ struct LinuxMetricsProcessor {
             result.append(.init(name: clean(name), receivedBytes: fields[0], transmittedBytes: fields[8],
                 receiveBytesPerSecond: rate(fields[0], previous?[0], elapsed), transmitBytesPerSecond: rate(fields[8], previous?[8], elapsed),
                 receiveErrors: fields[2], transmitErrors: fields[10], receiveDrops: fields[3], transmitDrops: fields[11],
-                addresses: addresses[name] ?? [], isVirtual: name == "lo" || ["veth", "docker", "br-", "virbr", "tun", "tap", "lo0", "ap", "awdl", "llw", "utun", "bridge"].contains(where: name.hasPrefix)))
+                addresses: addresses[name] ?? [], isVirtual: name == "lo" || Self.virtualInterfacePrefixes.contains(where: name.hasPrefix)))
         }
         networkCounters = next; return result.sorted { $0.name < $1.name }
     }
@@ -272,14 +289,20 @@ struct LinuxMetricsProcessor {
 
     private func parseVolume(_ line: String) -> LinuxVolumeUsage? {
         // POSIX df -P places the percentage immediately before the mount path.
-        let pattern = #"^(.+?)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(.+)$"#
-        guard let expression = try? NSRegularExpression(pattern: pattern),
-              let match = expression.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+        guard let match = Self.volumeRegex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
         let strings = (1...6).compactMap { Range(match.range(at: $0), in: line).map { String(line[$0]) } }
         guard strings.count == 6, let total = UInt64(strings[1]), let used = UInt64(strings[2]),
               let available = UInt64(strings[3]), let percent = Double(strings[4]),
+              total > 0,
               [total, used, available].allSatisfy({ $0 <= UInt64.max / 1_024 }) else { return nil }
-        return .init(filesystem: clean(strings[0]), mountPoint: clean(strings[5]), totalBytes: total * 1_024,
+        let fs = clean(strings[0])
+        let mount = clean(strings[5])
+        let fsLower = fs.lowercased()
+        if Self.excludedFilesystems.contains(fsLower) { return nil }
+        if fsLower.hasPrefix("/dev/loop") && mount != "/" { return nil }
+        if mount == "/dev" || mount == "/run" || mount == "/proc" || mount == "/sys" { return nil }
+        if Self.excludedMountPrefixes.contains(where: { mount.hasPrefix($0) }) { return nil }
+        return .init(filesystem: fs, mountPoint: mount, totalBytes: total * 1_024,
                      usedBytes: used * 1_024, availableBytes: available * 1_024, capacityPercent: percent)
     }
 
@@ -296,14 +319,15 @@ struct LinuxMetricsProcessor {
     }
 
     private func parseContainers(_ frame: LinuxRawFrame) -> [LinuxContainerUsage] {
+        let decoder = JSONDecoder()
         var stats: [String: [String: String]] = [:]
         for line in frame.containerStats ?? [] {
-            if let object = try? JSONDecoder().decode([String: String].self, from: Data(line.utf8)), let id = object["ID"] {
+            if let object = try? decoder.decode([String: String].self, from: Data(line.utf8)), let id = object["ID"] {
                 stats[id] = object
             }
         }
         return (frame.containerList ?? []).compactMap { line in
-            guard let value = try? JSONDecoder().decode([String: String].self, from: Data(line.utf8)), let id = value["ID"] else { return nil }
+            guard let value = try? decoder.decode([String: String].self, from: Data(line.utf8)), let id = value["ID"] else { return nil }
             let current = stats[id] ?? stats.first(where: { id.hasPrefix($0.key) || $0.key.hasPrefix(id) })?.value
             let memory = current?["MemUsage"]?.components(separatedBy: "/")
             let cpu = current?["CPUPerc"].flatMap(LinuxUnitParser.percent).map { min(100, $0 / Double(coreCount)) }
@@ -318,5 +342,10 @@ struct LinuxMetricsProcessor {
         guard let previous, let elapsed, elapsed.isFinite, elapsed > 0, value >= previous else { return nil }
         return Double(value - previous) / elapsed
     }
-    private func clean(_ text: String) -> String { SSHOutputSanitizer.clean(text).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ") }
+    private func clean(_ text: String) -> String {
+        if text.utf8.allSatisfy({ $0 >= 0x20 && $0 != 0x7F }) { return text }
+        return SSHOutputSanitizer.clean(text)
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+    }
 }

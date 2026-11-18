@@ -27,6 +27,8 @@ final class ConnectionController {
         model.beginMonitoring()
         if automatic { model.diagnostic = previousDiagnostic }
         let generation = model.connectionGeneration
+        let initialDetailVisible = model.isDetailVisible
+        let handshakeScope = configuration.jumpChannelID.map { "jump:\($0.uuidString)" } ?? "direct:\(server.host.lowercased())"
         let presenter = presenter
         let (updates, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let previous = model.connectionTask
@@ -52,7 +54,11 @@ final class ConnectionController {
             }
             defer { mailbox.finish(); consumer.cancel() }
             do {
+                let releaseHandshake = try await SSHHandshakeLimiter.shared.acquire(scope: handshakeScope)
+                defer { releaseHandshake() }
                 let result = try await coordinator.monitor(configuration: configuration,
+                    detailInitiallyActive: initialDetailVisible,
+                    onFirstFrame: { releaseHandshake() },
                     onSnapshot: { mailbox.yield($0) }, interaction: { request in
                         // Background reconnect can use already approved Keychain/agent
                         // credentials, but never repeatedly opens authentication windows.
@@ -72,6 +78,9 @@ final class ConnectionController {
                 model.finishConnection()
                 model.diagnostic = Task.isCancelled ? "" : String(SSHOutputSanitizer.clean(error.localizedDescription).prefix(5_000))
                 let sshError = (error as? SSHConnectionFailure)?.reason ?? (error as? SSHError) ?? SSHError.localPreparationFailure(error)
+                if model.hostKeyChanged != (sshError == .hostKeyChanged) {
+                    model.hostKeyChanged = (sshError == .hostKeyChanged)
+                }
                 model.connectionMessage = Task.isCancelled ? "已断开" : "连接失败"
                 if !Task.isCancelled {
                     switch sshError {
@@ -143,6 +152,28 @@ final class ConnectionController {
         if let coordinator { await coordinator.cancel() }
         await pending?.value
     }
+    func setDetailActive(_ active: Bool) {
+        model?.isDetailVisible = active
+        if let coordinator { Task { await coordinator.setDetailActive(active) } }
+    }
+    func resetHostTrust() async -> (success: Bool, message: String) {
+        guard let model else { return (false, "连接已移除。") }
+        let server = model.server
+        let pending = model.connectionTask
+        disconnect()
+        if let coordinator { await coordinator.cancel() }
+        await pending?.value
+        let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ServerMonitorAskpass"))
+        do {
+            try await store.resetHostTrust(configuration: server.sshConfiguration(useSavedCredentials: false, jumpHost: model.jumpHostProvider?()))
+            model.hostKeyChanged = false
+            model.connectionMessage = "旧主机指纹已清除"
+            model.diagnostic = "已移除「\(cleanLabel(server.displayName))」的旧 SSH 主机密钥记录。点击「开始监控」或「保存并监控」即可重新核对新主机 SHA256 指纹。"
+            return (true, "已清除“\(cleanLabel(server.displayName))”的旧主机指纹，下次连接将提示核对新指纹。")
+        } catch {
+            return (false, "无法更新本地 known_hosts 文件：\(cleanLabel(error.localizedDescription))")
+        }
+    }
     func deleteCredentials() async -> (success: Bool, message: String) {
         guard let model else { return (false, "连接已移除。") }
         let server = model.server
@@ -152,7 +183,7 @@ final class ConnectionController {
         await pending?.value
         let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ServerMonitorAskpass"))
         do {
-            try await store.forgetSavedCredentials(configuration: server.sshConfiguration(useSavedCredentials: false))
+            try await store.forgetSavedCredentials(configuration: server.sshConfiguration(useSavedCredentials: false, jumpHost: model.jumpHostProvider?()))
             return (true, "已删除“\(cleanLabel(server.displayName))”保存的凭据。")
         } catch { return (false, "无法删除“\(cleanLabel(server.displayName))”的凭据，已保留服务器配置以便重试；请在钥匙串访问中检查权限。") }
     }

@@ -60,7 +60,7 @@ SERVERMONITOR_WATCH_GROUP = group.com.yourcompany.servermonitor.watch
 
 在 Xcode 为两个 Watch target 使用同一个团队、相同 App Group 和 Keychain Sharing 权限；必要时将两个 bundle identifier 一并改为你的唯一标识（修改工程生成脚本，避免下次生成覆盖）。Watch App 与组件通过 App Group 分享连接偏好与脱敏快照，通过共同的 Keychain access group 分享访问令牌，令牌不写入 UserDefaults、JSON 缓存或 URL。正式签名、权限配置和真机验证是组件可独立联网的必要步骤；无签名编译不能验证这些能力。
 
-手表上首次打开 App 配置连接、刷新并选择默认服务器。随后长按表盘 → 编辑 → 复杂功能，或在智能叠放添加「服务器监控」。推荐先添加「综合监控」和「多机总览」，需要突出网络时再添加「网络监控」。
+手表上首次打开 App 配置连接、刷新并选择默认服务器。随后长按表盘 → 编辑 → 复杂功能，或在智能叠放添加「SSH Mon」。推荐先添加「综合监控」和「多机总览」，需要突出网络时再添加「网络监控」。
 
 ## 文件
 

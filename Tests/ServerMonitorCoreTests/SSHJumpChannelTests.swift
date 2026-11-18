@@ -94,6 +94,40 @@ final class SSHJumpChannelTests: XCTestCase {
         let alias = SSHArguments.hostKeyAlias(value)!
         XCTAssertEqual(broker.handle(.init(token: "test", prompt: "operator@\(alias)'s password: ", hint: nil)).value, "synthetic")
     }
+    func testMultipleJumpChannelsWithOverlappingTargetsIsolateTrustAndCredentialCleanup() async throws {
+        let channelA = SSHJumpChannel(name: "Office-A", host: "jump-a.example.invalid", port: 22, username: "relay")
+        let channelB = SSHJumpChannel(name: "Office-B", host: "jump-b.example.invalid", port: 22, username: "relay")
+        var serverA = SSHConnectionConfiguration(identifier: "server-a", host: "10.0.0.10", username: "ubuntu", port: 22, usesSSHConfig: false)
+        serverA.jumpChannelID = channelA.id; serverA.jumpHost = channelA
+        var serverB = SSHConnectionConfiguration(identifier: "server-b", host: "10.0.0.10", username: "ubuntu", port: 22, usesSSHConfig: false)
+        serverB.jumpChannelID = channelB.id; serverB.jumpHost = channelB
+
+        // Identical inner IP/port across two channels never share HostKeyAlias.
+        XCTAssertNotEqual(SSHArguments.hostKeyAlias(serverA), SSHArguments.hostKeyAlias(serverB))
+        XCTAssertNotEqual(SSHArguments.hostKeyAlias(channelA.configuration()), SSHArguments.hostKeyAlias(channelB.configuration()))
+
+        let store = InMemoryJumpCredentials()
+        let refJumpA = SSHCredentialReference.make(channelA.configuration(), prompt: "relay@jump-a's password: ")
+        let refJumpB = SSHCredentialReference.make(channelB.configuration(), prompt: "relay@jump-b's password: ")
+        let refTargetA = SSHCredentialReference.make(serverA, prompt: "ubuntu@10.0.0.10's password: ")
+        try store.save("secret-jump-a", reference: refJumpA)
+        var editedChannelA = channelA; editedChannelA.host = "jump-a2.example.invalid"; editedChannelA.port = 2222
+        let refEditedJumpA = SSHCredentialReference.make(editedChannelA.configuration(), prompt: "relay@jump-a2's password: ")
+        try store.save("secret-jump-a2", reference: refEditedJumpA)
+        try store.save("secret-jump-b", reference: refJumpB)
+        try store.save("secret-target-a", reference: refTargetA)
+
+        let coordinator = SSHCoordinator(helperURL: URL(fileURLWithPath: "/usr/bin/true"), credentialStore: store)
+        try await coordinator.forgetSavedCredentials(configuration: editedChannelA.configuration(useSavedCredentials: false))
+
+        XCTAssertNil(try store.read(reference: refJumpA))
+        XCTAssertNil(try store.read(reference: refEditedJumpA))
+        XCTAssertEqual(try store.read(reference: refJumpB), "secret-jump-b")
+        XCTAssertEqual(try store.read(reference: refTargetA), "secret-target-a")
+
+        let invalidTarget = ServerDefinition(host: "10.0.0.10", port: 22, username: "", authentication: .password, usesSSHConfig: false, jumpChannelID: channelA.id)
+        XCTAssertEqual(invalidTarget.validationMessage, "通过跳板连接时请输入目标服务器用户名。")
+    }
     private func effective(_ arguments: [String]) throws -> [String: String] { parse(try run("/usr/bin/ssh", ["-G"] + arguments)) }
     private func parse(_ text: String) -> [String: String] {
         var result: [String: String] = [:]
@@ -120,4 +154,16 @@ private struct JumpTestCredentials: CredentialsStoring {
     func save(_ secret: String, reference: String) throws {}
     func delete(reference: String) throws {}
     func delete(prefix: String) throws {}
+}
+
+private final class InMemoryJumpCredentials: CredentialsStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: String] = [:]
+    func read(reference: String) throws -> String? { lock.lock(); defer { lock.unlock() }; return entries[reference] }
+    func save(_ secret: String, reference: String) throws { lock.lock(); defer { lock.unlock() }; entries[reference] = secret }
+    func delete(reference: String) throws { lock.lock(); defer { lock.unlock() }; entries.removeValue(forKey: reference) }
+    func delete(prefix: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        for key in entries.keys where key.hasPrefix(prefix) { entries.removeValue(forKey: key) }
+    }
 }

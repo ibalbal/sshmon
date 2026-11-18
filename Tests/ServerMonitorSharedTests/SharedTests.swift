@@ -107,4 +107,24 @@ final class SharedTests: XCTestCase {
         XCTAssertTrue(evaluator.evaluate(first, now: first.sampledAt).isEmpty)
         XCTAssertEqual(evaluator.evaluate(second, now: second.sampledAt).map(\.kind), [.triggered])
     }
+
+    func testDiskCapacityAlertTriggersAndRecoversWithHysteresis() {
+        var evaluator = AlertEvaluator(rules: [AlertRule(metric: .disk, threshold: 90, consecutiveSamples: 2, cooldown: 60)])
+        let s1 = BasicHistorySample(hostID: host, sampledAt: base, volumePercent: 93)
+        let s2 = BasicHistorySample(hostID: host, sampledAt: base.addingTimeInterval(1), volumePercent: 94)
+        XCTAssertTrue(evaluator.evaluate(s1, now: s1.sampledAt).isEmpty)
+        let triggered = evaluator.evaluate(s2, now: s2.sampledAt)
+        XCTAssertEqual(triggered.map(\.metric), [.disk])
+        XCTAssertEqual(triggered.map(\.kind), [.triggered])
+
+        // 87% is below 90% but above hysteresis recoveryThreshold (85%), so must not recover yet.
+        let s3 = BasicHistorySample(hostID: host, sampledAt: base.addingTimeInterval(2), volumePercent: 87)
+        XCTAssertTrue(evaluator.evaluate(s3, now: s3.sampledAt).isEmpty)
+
+        // Two consecutive samples <= 85% recover cleanly.
+        let s4 = BasicHistorySample(hostID: host, sampledAt: base.addingTimeInterval(3), volumePercent: 84)
+        let s5 = BasicHistorySample(hostID: host, sampledAt: base.addingTimeInterval(4), volumePercent: 82)
+        XCTAssertTrue(evaluator.evaluate(s4, now: s4.sampledAt).isEmpty)
+        XCTAssertEqual(evaluator.evaluate(s5, now: s5.sampledAt).map(\.kind), [.recovered])
+    }
 }

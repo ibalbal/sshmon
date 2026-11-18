@@ -45,7 +45,6 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "43EE7D2D07358EB038C61BF7"
             BuildableName = "ServerMonitorWatch.app"
-            BlueprintName = "ServerMonitorWatch"
             ReferencedContainer = "container:ServerMonitor.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

@@ -11,6 +11,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
     let presentation = ServerDetailPresentation()
     private var contentInstalled = false
+    var isContentMounted: Bool { contentInstalled }
 
     init(model: HostState) {
         self.model = model
@@ -43,8 +44,22 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    func show() { terminalSession?.isPresented = true; panel.orderFrontRegardless() }
-    func hide() { presentation.finish(); terminalSession?.isPresented = false; terminalSession?.inputFocused = false; panel.orderOut(nil) }
+    func show() {
+        applyPreferences()
+        renderContent()
+        terminalSession?.isPresented = true
+        panel.orderFrontRegardless()
+    }
+    func hide() {
+        presentation.finish()
+        terminalSession?.isPresented = false
+        terminalSession?.inputFocused = false
+        panel.orderOut(nil)
+        if terminalSession == nil, contentInstalled {
+            panel.contentView = NSView(frame: .zero)
+            contentInstalled = false
+        }
+    }
     func toggle() { panel.isVisible ? hide() : show() }
 
     func applyPreferences(animated: Bool = false) {
@@ -62,7 +77,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         let columnWidth = ServerDetailLayout.monitorColumnWidth(model.preferences.width, terminalExpanded: terminalSession != nil)
         let desired = CGRect(x: oldFrame.minX, y: oldFrame.maxY - size.height, width: size.width, height: size.height)
         applyingFrame = true
-        renderContent()
+        if panel.isVisible || terminalSession != nil { renderContent() }
         presentation.transition(window: panel,
             frame: PanelLayout.clampedFrame(desired, visibleFrames: MonitorScreenGeometry.visibleFrames),
             monitorWidth: columnWidth, terminal: terminalSession,
@@ -135,6 +150,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
 
     /// Captures this app's own rendered view only; it never reads other windows.
     func writeSnapshot(to url: URL) throws {
+        renderContent()
         guard let view = panel.contentView else { throw SnapshotError.noView }
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw SnapshotError.noView }

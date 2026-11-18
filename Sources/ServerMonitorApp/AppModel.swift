@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     @Published var stripVisible = true
     @Published var stripOpacity: Double = 0.96
     @Published var stripAppearance: PanelAppearance = .dark
+    @Published private(set) var globalHotKeyEnabled = true
+    @Published var backupMessage = ""
     @Published private(set) var dockPreferences = MonitorDockPreferences()
     @Published private(set) var detachedHostIDs: Set<UUID> = []
     @Published private(set) var demoMaximum = false
@@ -55,6 +57,7 @@ final class AppModel: ObservableObject {
            let saved = try? JSONDecoder().decode([SSHJumpChannel].self, from: data) { jumpChannels = saved }
         stripOpacity = defaults.object(forKey: "strip.opacity.v1") as? Double ?? 0.96
         stripAppearance = defaults.string(forKey: "strip.appearance.v1").flatMap(PanelAppearance.init(rawValue:)) ?? .dark
+        globalHotKeyEnabled = isDemo ? false : (defaults.object(forKey: "shortcut.toggle-workspace.enabled.v1") as? Bool ?? true)
         selectedID = servers.first?.id
         if !isDemo {
             let saved = defaults.stringArray(forKey: "monitoring.restore-hosts.v1") ?? []
@@ -98,6 +101,7 @@ final class AppModel: ObservableObject {
     var isMonitoring: Bool { selectedState?.isMonitoring ?? false }
     var isShuttingDown = false
     var isManagingCredentials: Bool { isUpdatingServers || (selectedState?.isManagingCredentials ?? false) }
+    var hostKeyChanged: Bool { selectedState?.hostKeyChanged ?? false }
     var diagnostic: String { selectedState?.diagnostic ?? "" }
     var lastChecked: Date? { selectedState?.lastChecked }
     var connectionMessage: String { selectedState?.connectionMessage ?? "尚未连接" }
@@ -143,6 +147,10 @@ final class AppModel: ObservableObject {
         }
         state.resetPosition = { [weak self] in self?.panels[server.id]?.resetPosition(show: false); self?.showPanel(for: server.id) }
         state.hidePanel = { [weak self] in self?.hidePanel(for: server.id) }
+        state.resetHostTrust = { [weak self] in
+            guard let self, let current = self.states[server.id]?.server else { return }
+            self.resetHostTrust(for: current)
+        }
         state.connectSelected = { [weak self] in self?.start(server.id) }
         state.cancelConnection = { [weak connection] in connection?.disconnect() }
         state.snapshotDidChange = { [weak self, weak state] id, value in
@@ -156,8 +164,22 @@ final class AppModel: ObservableObject {
             services.connecting(hostID: server.id, name: state.server.name)
         }
         state.requestHistory = { [weak self] period in try await self?.services.history(hostID: server.id, period: period) ?? [] }
-        observations[server.id] = state.objectWillChange.sink { [weak self] _ in
-            // HostState is MainActor-isolated; relay changes to the strip/settings.
+        // Relay only connection/alert/preference transitions to AppModel; per-second
+        // metric snapshots are observed directly by each visible HostState view.
+        let statusRelay = Publishers.MergeMany(
+            state.$connecting.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$isMonitoring.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$connectionMessage.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$diagnostic.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$credentialMessage.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$alertMessage.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$persistenceWarning.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$isManagingCredentials.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$hostKeyChanged.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$useSavedCredentials.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            state.$preferences.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
+        ).dropFirst(11)
+        observations[server.id] = statusRelay.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.objectWillChange.send() }
         }
     }
@@ -166,7 +188,42 @@ final class AppModel: ObservableObject {
         for id in detachedHostIDs { panels[id]?.show() }
         if servers.isEmpty { openSettings?() }
         if stripVisible { showStrip() }
-        if !isDemo { for id in restoreHostIDs { start(id, automatic: true) } }
+        refreshDetailVisibility()
+        if !isDemo {
+            GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
+            GlobalHotKeyCenter.shared.setEnabled(globalHotKeyEnabled)
+            for id in restoreHostIDs { start(id, automatic: true) }
+        }
+    }
+    func refreshDetailVisibility() {
+        let previewID = strip?.session.previewID
+        for id in servers.map(\.id) {
+            let visible = (previewID == id) || (panels[id]?.panel.isVisible == true)
+            connections[id]?.setDetailActive(visible)
+        }
+    }
+    func setGlobalHotKeyEnabled(_ enabled: Bool) {
+        guard !isDemo else { return }
+        globalHotKeyEnabled = enabled
+        defaults.set(enabled, forKey: "shortcut.toggle-workspace.enabled.v1")
+        GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
+        GlobalHotKeyCenter.shared.setEnabled(enabled)
+    }
+    func toggleWorkspaceVisibility() {
+        let anyDetachedVisible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
+        if stripVisible || anyDetachedVisible {
+            if stripVisible {
+                stripVisible = false
+                if !isDemo { defaults.set(false, forKey: "strip.visible.v1") }
+                strip?.hide()
+            }
+            for id in detachedHostIDs { panels[id]?.hide() }
+            refreshDetailVisibility()
+        } else {
+            showDock()
+            for id in detachedHostIDs { panels[id]?.show() }
+            refreshDetailVisibility()
+        }
     }
     func selectServer(_ id: UUID?) { selectedID = id; settingsRoute = .connection }
     func showGlobalSettings(page: GlobalSettingsPage? = nil) {
@@ -199,14 +256,16 @@ final class AppModel: ObservableObject {
         panel.show()
         panel.panel.makeKeyAndOrderFront(nil)
         persistDetachedPanels()
+        refreshDetailVisibility()
     }
     func hidePanel(for id: UUID) {
         panels[id]?.hide(); detachedHostIDs.remove(id); persistDetachedPanels()
+        refreshDetailVisibility()
     }
     func terminalSession(for id: UUID) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[id] else { return nil }
         if let session = terminals[id] { return session }
-        let session = SSHTerminalSession(server: state.server, isDemo: isDemo, presenter: presenter, jumpHost: jumpChannel(for: state.server))
+        let session = SSHTerminalSession(server: state.server, isDemo: isDemo, presenter: presenter, jumpHost: jumpChannel(for: state.server), useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true })
         session.didConnect = { [weak self] in self?.start(id, reveal: false) }
         terminals[id] = session
         return session
@@ -254,6 +313,7 @@ final class AppModel: ObservableObject {
         strip?.closePreview()
         for panel in panels.values { panel.hide() }
         detachedHostIDs.removeAll(); persistDetachedPanels(); showDock()
+        refreshDetailVisibility()
     }
     func moveDockServer(_ id: UUID, by offset: Int) {
         var ids = orderedDockServers.map(\.id)
@@ -378,10 +438,39 @@ final class AppModel: ObservableObject {
         isUpdatingServers = true
         Task { credentialMessage = await connection.deleteCredentials().message; isUpdatingServers = false }
     }
-    func suspendAll() { for connection in connections.values { connection.suspend() } }
-    func resumeAll() { for connection in connections.values { connection.resume() } }
+    func resetHostTrust(for server: ServerDefinition) {
+        guard !isUpdatingServers, !isShuttingDown, let connection = connections[server.id] else { return }
+        discardTerminal(for: server.id)
+        isUpdatingServers = true
+        Task {
+            credentialMessage = await connection.resetHostTrust().message
+            isUpdatingServers = false
+        }
+    }
+    func resetJumpChannelHostTrust(_ channel: SSHJumpChannel) {
+        guard !isUpdatingServers, !isShuttingDown else { return }
+        isUpdatingServers = true
+        Task {
+            let attached = servers.filter { $0.jumpChannelID == channel.id }
+            for server in attached {
+                discardTerminal(for: server.id)
+                await connections[server.id]?.shutdown()
+            }
+            guard !isShuttingDown else { isUpdatingServers = false; return }
+            for server in attached { states[server.id]?.isShuttingDown = false }
+            do {
+                let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL)
+                try await store.resetHostTrust(configuration: channel.configuration(useSavedCredentials: false))
+                channelMessage = "已清除跳板「\(cleanLabel(channel.displayName))」的旧主机指纹记录，下次连接或测试时将提示重新核对。"
+            } catch {
+                channelMessage = "无法清除跳板指纹记录：\(cleanLabel(error.localizedDescription))"
+            }
+            isUpdatingServers = false
+        }
+    }
     func shutdown() async {
         isShuttingDown = true
+        GlobalHotKeyCenter.shared.unregister()
         watchBridge.stop()
         strip?.shutdown()
         for terminal in terminals.values { terminal.stop() }
@@ -422,6 +511,25 @@ final class AppModel: ObservableObject {
             isUpdatingServers = false
         }
     }
+    func forgetJumpChannelCredentials(_ channel: SSHJumpChannel) {
+        guard !isUpdatingServers, !isShuttingDown else { return }
+        isUpdatingServers = true
+        Task {
+            let attached = servers.filter { $0.jumpChannelID == channel.id }
+            for server in attached {
+                discardTerminal(for: server.id)
+                await connections[server.id]?.shutdown()
+            }
+            guard !isShuttingDown else { isUpdatingServers = false; return }
+            for server in attached { states[server.id]?.isShuttingDown = false }
+            do {
+                let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL)
+                try await store.forgetSavedCredentials(configuration: channel.configuration(useSavedCredentials: false))
+                channelMessage = "已删除“\(cleanLabel(channel.displayName))”保存的跳板凭据。下次连接需重新输入。"
+            } catch { channelMessage = "无法删除“\(cleanLabel(channel.displayName))”的凭据，请在钥匙串访问中检查权限后重试。" }
+            isUpdatingServers = false
+        }
+    }
     func deleteJumpChannel(_ channel: SSHJumpChannel) {
         guard !isUpdatingServers, !isShuttingDown else { return }
         guard channelUseCount(channel.id) == 0 else { channelMessage = "请先为关联服务器改选其他通道，再删除。"; return }
@@ -436,6 +544,98 @@ final class AppModel: ObservableObject {
             isUpdatingServers = false
         }
     }
+    func suspendAll() { strip?.setSuspended(true); for connection in connections.values { connection.suspend() } }
+    func resumeAll() { strip?.setSuspended(false); for connection in connections.values { connection.resume() } }
+
+    func exportConfigurationData() throws -> Data {
+        let archive = SSHMonConfigurationArchive(
+            jumpChannels: jumpChannels,
+            servers: servers,
+            defaultPanelPreferences: defaultPanelPreferences,
+            dockPreferences: dockPreferences
+        )
+        return try archive.encoded()
+    }
+
+    @discardableResult
+    func importConfigurationData(_ data: Data) throws -> (addedServers: Int, addedChannels: Int) {
+        let archive = try SSHMonConfigurationArchive.decode(from: data)
+        var addedChannels = 0
+        var channelIDMap: [UUID: UUID] = [:]
+        for incoming in archive.jumpChannels {
+            if let existing = jumpChannels.first(where: { $0.id == incoming.id || ($0.host == incoming.host && $0.port == incoming.port && $0.username == incoming.username) }) {
+                channelIDMap[incoming.id] = existing.id
+            } else {
+                jumpChannels.append(incoming)
+                channelIDMap[incoming.id] = incoming.id
+                addedChannels += 1
+            }
+        }
+        persistJumpChannels()
+
+        var addedServers = 0
+        for var incoming in archive.servers {
+            if let oldJump = incoming.jumpChannelID {
+                incoming.jumpChannelID = channelIDMap[oldJump] ?? oldJump
+            }
+            let duplicate = servers.contains {
+                $0.id == incoming.id || ($0.host == incoming.host && $0.port == incoming.port && $0.username == incoming.username && $0.jumpChannelID == incoming.jumpChannelID)
+            }
+            guard !duplicate else { continue }
+            createSession(incoming)
+            servers.append(incoming)
+            addedServers += 1
+        }
+        if selectedID == nil { selectedID = servers.first?.id }
+        persist()
+        synchronizeStripIfNeeded()
+        return (addedServers, addedChannels)
+    }
+
+    private func synchronizeStripIfNeeded() {
+        objectWillChange.send()
+        refreshDetailVisibility()
+    }
+
+    func exportConfigurationInteractive() {
+        guard !isDemo else { backupMessage = "演示模式不导出真实配置。"; return }
+        let panel = NSSavePanel()
+        panel.title = "导出 SSH Mon 脱敏配置"
+        panel.message = "导出全部服务器与跳板拓扑配置（不含任何密码、私钥或访问令牌）。"
+        panel.nameFieldStringValue = "ssh-mon-config.json"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try exportConfigurationData()
+            try data.write(to: url, options: .atomic)
+            backupMessage = "已成功导出 \(servers.count) 台服务器与 \(jumpChannels.count) 条跳板配置（不含敏感凭据）。"
+        } catch {
+            backupMessage = "导出失败：\(cleanLabel(error.localizedDescription))"
+        }
+    }
+
+    func importConfigurationInteractive() {
+        guard !isDemo, !isUpdatingServers, !isShuttingDown else { return }
+        let picker = NSOpenPanel()
+        picker.title = "导入 SSH Mon 配置文件"
+        picker.message = "合并导入服务器与跳板拓扑（已有同地址连接会自动去重，不会覆盖现有配置）。"
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        do {
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey])
+            guard values.isSymbolicLink != true else { backupMessage = "拒绝导入符号链接文件。"; return }
+            if let size = values.fileSize, size > SSHMonConfigurationArchive.maximumBytes {
+                backupMessage = "配置文件过大，已停止导入。"; return
+            }
+            let data = try Data(contentsOf: url)
+            let result = try importConfigurationData(data)
+            backupMessage = "导入完成：新增 \(result.addedServers) 台服务器、\(result.addedChannels) 条跳板通道。"
+        } catch {
+            backupMessage = "导入失败：\(cleanLabel(error.localizedDescription))"
+        }
+    }
+
     private func persistJumpChannels() {
         if !isDemo, let data = try? JSONEncoder().encode(jumpChannels) { defaults.set(data, forKey: "ssh.jump-channels.v1") }
     }

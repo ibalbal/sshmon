@@ -125,6 +125,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     let session: MonitorDockSession
     private var subscriptions: Set<AnyCancellable> = []
     private var timer: Timer?
+    private var timerFast = false
+    private var suspended = false
     private var notifications: [NSObjectProtocol] = []
     private var localMouse: Any?
     private var globalMouse: Any?
@@ -183,8 +185,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                       app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
                 MainActor.assumeIsolated { self?.applicationActivated(processIdentifier: app.processIdentifier) }
             }
-        session.changedPreview = { [weak self] in self?.renderPreview() }
-        session.changedWorkspace = { [weak self] in self?.renderPreview() }
+        session.changedPreview = { [weak self] in self?.renderPreview(); self?.updateTimerCadence() }
+        session.changedWorkspace = { [weak self] in self?.renderPreview(); self?.updateTimerCadence() }
         session.terminalInputIsFocused = { [weak self] in
             guard let self, self.session.terminalExpanded, self.preview.isVisible, self.preview.isKeyWindow,
                   let terminal = self.presentedTerminal else { return false }
@@ -235,16 +237,45 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         guard !stopped else { return }
         panel.orderFrontRegardless()
         updateDemoPositionTitle()
-        guard timer == nil else { return }
+        guard timer == nil, !suspended else { return }
         session.interactionClockReset()
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        RunLoop.main.add(timer, forMode: .common); self.timer = timer
+        scheduleTimer(fast: true)
     }
     func hide() {
         timer?.invalidate(); timer = nil
         session.dismiss(); preview.orderOut(nil); panel.orderOut(nil)
+    }
+    func setSuspended(_ value: Bool) {
+        guard suspended != value else { return }
+        suspended = value
+        if value {
+            timer?.invalidate(); timer = nil
+        } else if !stopped, panel.isVisible {
+            session.interactionClockReset()
+            scheduleTimer(fast: false)
+        }
+    }
+    private func scheduleTimer(fast: Bool) {
+        guard !stopped, !suspended, panel.isVisible else {
+            timer?.invalidate(); timer = nil; return
+        }
+        if timer != nil && timerFast == fast { return }
+        timer?.invalidate()
+        timerFast = fast
+        let interval: TimeInterval = fast ? 0.08 : 0.45
+        let next = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        next.tolerance = fast ? 0.02 : 0.12
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+    }
+    private func updateTimerCadence() {
+        let needsFast = session.interaction.overDock
+            || session.interaction.overPreview
+            || session.interaction.hasPendingTransition
+            || session.previewID != nil
+        scheduleTimer(fast: needsFast)
     }
     func closePreview() { session.dismiss() }
     func openTerminal(for id: UUID) {
@@ -338,6 +369,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         session.tick()
         let focused = session.terminalInputFocused
         if let terminal = presentedTerminal, terminal.inputFocused != focused { terminal.inputFocused = focused }
+        updateTimerCadence()
     }
     func applicationActivated(processIdentifier: pid_t) {
         if processIdentifier != ProcessInfo.processInfo.processIdentifier { session.dismiss() }
@@ -369,7 +401,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         guard !stopped, panel.isVisible, let id = session.previewID, let state = model.states[id] else {
             presentation.prepare(terminal: nil, monitorWidth: 320)
             preview.orderOut(nil); preview.contentView = nil; renderedHostID = nil
-            layoutWasExpanded = false; narrowFrameBeforeExpansion = nil; return
+            layoutWasExpanded = false; narrowFrameBeforeExpansion = nil
+            model.refreshDetailVisibility()
+            return
         }
         let sameHost = renderedHostID == id && preview.contentView != nil
         let switching = !sameHost && preview.isVisible && preview.contentView != nil && !session.terminalExpanded && !wasExpanded
@@ -443,6 +477,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         preview.ignoresMouseEvents = false
         positionPreview(animated: modeChanged)
         preview.orderFrontRegardless()
+        model.refreshDetailVisibility()
         DispatchQueue.main.async { [weak self] in
             self?.preview.contentView?.layoutSubtreeIfNeeded()
             self?.presentedTerminal?.refreshDimensions()
