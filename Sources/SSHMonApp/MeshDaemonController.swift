@@ -10,6 +10,7 @@ import SSHMonCore
 final class MeshDaemonController: ObservableObject {
     static let defaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
+    static let snapshotSyncDefaultsKey = "mesh.sync-snapshots.v1"
 
     @Published private(set) var status: MeshDaemonStatus
     @Published private(set) var isBusy = false
@@ -28,16 +29,47 @@ final class MeshDaemonController: ObservableObject {
     @Published private(set) var preventSleepWhenConnector: Bool
     @Published private(set) var sleepAssertionActive = false
 
+    @Published var cloudSnapshotSyncEnabled: Bool {
+        didSet {
+            guard oldValue != cloudSnapshotSyncEnabled else { return }
+            if !isDemo {
+                defaults.set(cloudSnapshotSyncEnabled, forKey: Self.snapshotSyncDefaultsKey)
+            } else if cloudSnapshotSyncEnabled {
+                lastSnapshotSyncAt = Date()
+            }
+            updateSnapshotSyncLoop()
+        }
+    }
+    @Published private(set) var lastSnapshotSyncAt: Date?
+    @Published private(set) var syncedHostCount: Int = 0
+    @Published private(set) var snapshotSyncError: String = ""
+    @Published private(set) var currentSnapshotSyncIntervalSeconds: Int = MeshSnapshotReportResponse.defaultIntervalSeconds
+
+    var snapshotCollector: (@MainActor () -> [MeshScalarHostSnapshot])? {
+        didSet {
+            if isDemo, let snapshotCollector {
+                syncedHostCount = snapshotCollector().count
+            }
+            updateSnapshotSyncLoop()
+        }
+    }
+
     let isDemo: Bool
     let stateDirectory: URL
     let controlSocketPath: String
 
-    private let client: MeshIPCClient
+    private let client: any MeshIPCClientProtocol
     private let defaults: UserDefaults
     private let autoLaunchDaemon: Bool
+    private let snapshotDebounceDuration: Duration
+    private let syncSleepHandler: (@Sendable (Int) async throws -> Void)?
     private var ownerAuthenticator: @Sendable (String) async throws -> Bool
     private var daemonProcess: Process?
     private var pollTask: Task<Void, Never>?
+    private var snapshotSyncTask: Task<Void, Never>?
+    private var syncSleepTask: Task<Void, Never>?
+    private var snapshotDebounceTask: Task<Void, Never>?
+    private var pendingImmediateResync = false
     private var isSettingsVisible = false
     private var isShuttingDown = false
     private var sleepAssertionID: IOPMAssertionID = IOPMAssertionID(0)
@@ -46,12 +78,16 @@ final class MeshDaemonController: ObservableObject {
          autoLaunchDaemon: Bool = true,
          customSocketPath: String? = nil,
          customStateDirectory: URL? = nil,
-         ipcClient: MeshIPCClient? = nil,
+         ipcClient: (any MeshIPCClientProtocol)? = nil,
          defaults: UserDefaults = .standard,
+         snapshotDebounceDuration: Duration = .milliseconds(350),
+         syncSleepHandler: (@Sendable (Int) async throws -> Void)? = nil,
          ownerAuthenticator: (@Sendable (String) async throws -> Bool)? = nil) {
         self.isDemo = isDemo
         self.autoLaunchDaemon = autoLaunchDaemon
         self.defaults = defaults
+        self.snapshotDebounceDuration = snapshotDebounceDuration
+        self.syncSleepHandler = syncSleepHandler
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -63,6 +99,7 @@ final class MeshDaemonController: ObservableObject {
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")
         self.serverURLInput = (savedURL?.isEmpty == false) ? savedURL! : Self.defaultServerURL
         self.preventSleepWhenConnector = isDemo ? true : (defaults.object(forKey: "mesh.prevent-sleep-connector.v1") as? Bool ?? false)
+        self.cloudSnapshotSyncEnabled = isDemo ? true : (defaults.object(forKey: Self.snapshotSyncDefaultsKey) as? Bool ?? true)
 
         if let ownerAuthenticator {
             self.ownerAuthenticator = ownerAuthenticator
@@ -80,6 +117,8 @@ final class MeshDaemonController: ObservableObject {
         if isDemo {
             self.status = Self.makeDemoStatus()
             self.sleepAssertionActive = true
+            self.syncedHostCount = 6
+            self.lastSnapshotSyncAt = Date()
         } else {
             self.status = MeshDaemonStatus()
         }
@@ -186,6 +225,7 @@ final class MeshDaemonController: ObservableObject {
         }
         updateSleepAssertion()
         updatePollingLoop()
+        updateSnapshotSyncLoop()
     }
 
     @discardableResult
@@ -284,6 +324,7 @@ final class MeshDaemonController: ObservableObject {
         isShuttingDown = true
         pollTask?.cancel()
         pollTask = nil
+        cancelSnapshotSyncTasks()
         releaseSleepAssertion()
         guard let proc = daemonProcess else { return }
         daemonProcess = nil
@@ -298,6 +339,145 @@ final class MeshDaemonController: ObservableObject {
                     _ = Darwin.kill(proc.processIdentifier, SIGKILL)
                 }
             }
+        }
+    }
+
+    // MARK: - Plan A Adaptive Cloud Snapshot Sync
+
+    var isSnapshotSyncActive: Bool {
+        !isDemo && !isShuttingDown && status.loggedIn && cloudSnapshotSyncEnabled && snapshotCollector != nil
+    }
+
+    func setCloudSnapshotSyncEnabled(_ enabled: Bool) {
+        cloudSnapshotSyncEnabled = enabled
+    }
+
+    func createWatchToken() async throws -> MeshWatchTokenResponse {
+        try await client.createWatchToken(timeout: 15)
+    }
+
+    /// Triggers an immediate debounced push when server connection state or inventory changes.
+    func notifyServerStateChanged() {
+        if isDemo, let snapshotCollector {
+            syncedHostCount = snapshotCollector().count
+            if cloudSnapshotSyncEnabled && status.loggedIn {
+                lastSnapshotSyncAt = Date()
+            }
+            return
+        }
+        guard isSnapshotSyncActive else { return }
+        snapshotDebounceTask?.cancel()
+        let delay = snapshotDebounceDuration
+        snapshotDebounceTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self, self.isSnapshotSyncActive else { return }
+            self.triggerImmediateSnapshotSync()
+        }
+    }
+
+    func triggerImmediateSnapshotSync() {
+        if isDemo {
+            if let snapshotCollector {
+                syncedHostCount = snapshotCollector().count
+            }
+            if cloudSnapshotSyncEnabled && status.loggedIn {
+                lastSnapshotSyncAt = Date()
+            }
+            return
+        }
+        guard isSnapshotSyncActive else { return }
+        if snapshotSyncTask == nil {
+            updateSnapshotSyncLoop()
+        } else if let sleeper = syncSleepTask {
+            syncSleepTask = nil
+            sleeper.cancel()
+        } else {
+            pendingImmediateResync = true
+        }
+    }
+
+    private func updateSnapshotSyncLoop() {
+        guard isSnapshotSyncActive else {
+            cancelSnapshotSyncTasks()
+            if !status.loggedIn || !cloudSnapshotSyncEnabled {
+                snapshotSyncError = ""
+                currentSnapshotSyncIntervalSeconds = MeshSnapshotReportResponse.defaultIntervalSeconds
+            }
+            return
+        }
+        guard snapshotSyncTask == nil else { return }
+        snapshotSyncTask = Task { [weak self] in
+            await self?.runSnapshotSyncLoop()
+        }
+    }
+
+    private func cancelSnapshotSyncTasks() {
+        snapshotDebounceTask?.cancel()
+        snapshotDebounceTask = nil
+        syncSleepTask?.cancel()
+        syncSleepTask = nil
+        snapshotSyncTask?.cancel()
+        snapshotSyncTask = nil
+        pendingImmediateResync = false
+    }
+
+    private func runSnapshotSyncLoop() async {
+        while !Task.isCancelled && isSnapshotSyncActive {
+            let nextInterval = await performSingleSnapshotSync()
+            guard !Task.isCancelled && isSnapshotSyncActive else { break }
+            if pendingImmediateResync {
+                pendingImmediateResync = false
+                continue
+            }
+            await sleepUntilNextSyncOrWake(seconds: nextInterval)
+        }
+        snapshotSyncTask = nil
+    }
+
+    private func performSingleSnapshotSync() async -> Int {
+        guard let snapshotCollector else {
+            return MeshSnapshotReportResponse.defaultIntervalSeconds
+        }
+        let hosts = snapshotCollector()
+        let request = MeshSnapshotReportRequest(
+            sourceNodeId: status.selfNodeId,
+            hosts: hosts
+        )
+        do {
+            let response = try await client.reportSnapshots(request, timeout: 10)
+            let clamped = response.clampedNextIntervalSeconds
+            syncedHostCount = hosts.count
+            lastSnapshotSyncAt = Date()
+            snapshotSyncError = ""
+            currentSnapshotSyncIntervalSeconds = clamped
+            return clamped
+        } catch is CancellationError {
+            return currentSnapshotSyncIntervalSeconds
+        } catch {
+            snapshotSyncError = cleanLabel(error.localizedDescription)
+            currentSnapshotSyncIntervalSeconds = MeshSnapshotReportResponse.defaultIntervalSeconds
+            return MeshSnapshotReportResponse.defaultIntervalSeconds
+        }
+    }
+
+    private func sleepUntilNextSyncOrWake(seconds: Int) async {
+        let clamped = MeshSnapshotReportResponse.clampIntervalSeconds(seconds)
+        let sleepFn = syncSleepHandler
+        let sleeper = Task<Void, Never> {
+            if let sleepFn {
+                try? await sleepFn(clamped)
+            } else {
+                try? await Task.sleep(for: .seconds(clamped))
+            }
+        }
+        syncSleepTask = sleeper
+        await sleeper.value
+        if syncSleepTask == sleeper {
+            syncSleepTask = nil
         }
     }
 
