@@ -5,7 +5,7 @@
 //
 //  Created by Miguel de Icaza on 4/21/20.
 //
-#if os(macOS) || os(iOS) || os(visionOS)
+#if os(macOS)
 import Foundation
 import CoreGraphics
 import CoreText

@@ -1,4 +1,4 @@
-#if os(macOS) || os(iOS) || os(visionOS)
+#if os(macOS)
 import Foundation
 #if canImport(os)
 import os

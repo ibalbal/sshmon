@@ -1,9 +1,11 @@
 // Generated defaults; edit Local.xcconfig for your own signing team.
 MACOSX_DEPLOYMENT_TARGET = 15.0
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
 SWIFT_VERSION = 6.0
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 SSHMON_APP_GROUP =
+SSHMON_IOS_GROUP = group.local.sshmon.ios
 SSHMON_WATCH_GROUP = group.local.sshmon.watch
 SSHMON_APP_ENTITLEMENTS = Xcode/App.entitlements
 SSHMON_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements

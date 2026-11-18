@@ -1,0 +1,169 @@
+import Foundation
+import Security
+
+/// Strict iOS Keychain store for all sensitive tokens, SSH passwords, PEM private keys, and passphrases.
+/// Secrets are NEVER written to UserDefaults or uploaded to sshmon-server.
+public struct MobileKeychainStore: Sendable {
+    public static let shared = MobileKeychainStore(service: "local.sshmon.ios.secrets")
+    public let service: String
+
+    public init(service: String) {
+        self.service = service
+    }
+
+    private static let authSessionKey = "mesh.auth.bundle.v1"
+    private static let watchTokenKey = "mesh.watch.token.v1"
+
+    // MARK: - Raw Keychain Operations
+
+    public func readData(account: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return data
+    }
+
+    public func readString(account: String) -> String? {
+        guard let data = readData(account: account) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public func saveData(_ data: Data, account: String) throws {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+        ]
+        let status = SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            guard addStatus == errSecSuccess else { throw KeychainStoreError.osStatus(addStatus) }
+        } else if status != errSecSuccess {
+            throw KeychainStoreError.osStatus(status)
+        }
+    }
+
+    public func saveString(_ secret: String, account: String) throws {
+        if secret.isEmpty {
+            delete(account: account)
+            return
+        }
+        try saveData(Data(secret.utf8), account: account)
+    }
+
+    public func delete(account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    // MARK: - Typed Secret Helpers
+
+    public struct StoredSSHSecrets: Sendable, Equatable {
+        public var password: String = ""
+        public var privateKeyPEM: String = ""
+        public var passphrase: String = ""
+
+        public init(password: String = "", privateKeyPEM: String = "", passphrase: String = "") {
+            self.password = password
+            self.privateKeyPEM = privateKeyPEM
+            self.passphrase = passphrase
+        }
+    }
+
+    public func readServerSecrets(serverID: UUID) -> StoredSSHSecrets {
+        let prefix = "server.\(serverID.uuidString.lowercased())"
+        return StoredSSHSecrets(
+            password: readString(account: "\(prefix).password") ?? "",
+            privateKeyPEM: readString(account: "\(prefix).privateKey") ?? "",
+            passphrase: readString(account: "\(prefix).passphrase") ?? ""
+        )
+    }
+
+    public func saveServerSecrets(_ secrets: StoredSSHSecrets, serverID: UUID) throws {
+        let prefix = "server.\(serverID.uuidString.lowercased())"
+        try saveString(secrets.password, account: "\(prefix).password")
+        try saveString(secrets.privateKeyPEM, account: "\(prefix).privateKey")
+        try saveString(secrets.passphrase, account: "\(prefix).passphrase")
+    }
+
+    public func deleteServerSecrets(serverID: UUID) {
+        let prefix = "server.\(serverID.uuidString.lowercased())"
+        delete(account: "\(prefix).password")
+        delete(account: "\(prefix).privateKey")
+        delete(account: "\(prefix).passphrase")
+    }
+
+    public func readJumpSecrets(jumpID: UUID) -> StoredSSHSecrets {
+        let prefix = "jump.\(jumpID.uuidString.lowercased())"
+        return StoredSSHSecrets(
+            password: readString(account: "\(prefix).password") ?? "",
+            privateKeyPEM: readString(account: "\(prefix).privateKey") ?? "",
+            passphrase: readString(account: "\(prefix).passphrase") ?? ""
+        )
+    }
+
+    public func saveJumpSecrets(_ secrets: StoredSSHSecrets, jumpID: UUID) throws {
+        let prefix = "jump.\(jumpID.uuidString.lowercased())"
+        try saveString(secrets.password, account: "\(prefix).password")
+        try saveString(secrets.privateKeyPEM, account: "\(prefix).privateKey")
+        try saveString(secrets.passphrase, account: "\(prefix).passphrase")
+    }
+
+    public func deleteJumpSecrets(jumpID: UUID) {
+        let prefix = "jump.\(jumpID.uuidString.lowercased())"
+        delete(account: "\(prefix).password")
+        delete(account: "\(prefix).privateKey")
+        delete(account: "\(prefix).passphrase")
+    }
+
+    public func readWatchToken() -> String {
+        readString(account: Self.watchTokenKey) ?? ""
+    }
+
+    public func saveWatchToken(_ token: String) throws {
+        try saveString(token, account: Self.watchTokenKey)
+    }
+
+    public func clearWatchToken() {
+        delete(account: Self.watchTokenKey)
+    }
+
+    public func readAuthBundleData() -> Data? {
+        readData(account: Self.authSessionKey)
+    }
+
+    public func saveAuthBundleData(_ data: Data) throws {
+        try saveData(data, account: Self.authSessionKey)
+    }
+
+    public func clearAuthBundle() {
+        delete(account: Self.authSessionKey)
+    }
+
+    public enum KeychainStoreError: Error, LocalizedError {
+        case osStatus(OSStatus)
+        public var errorDescription: String? {
+            switch self {
+            case .osStatus(let code):
+                return "iOS 钥匙串写入失败（状态码 \(code)）。"
+            }
+        }
+    }
+}

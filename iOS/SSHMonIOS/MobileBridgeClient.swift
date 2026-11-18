@@ -1,0 +1,381 @@
+import Foundation
+import SSHMonMobileCore
+import SSHMonShared
+
+// MARK: - Go Bridge Wire Structs
+
+public struct MobileAuthBundle: Codable, Equatable, Sendable {
+    public var serverUrl: String
+    public var accessToken: String
+    public var refreshToken: String
+    public var expiresAt: Int64
+    public var serverPublicKey: String?
+    public var deviceName: String?
+    public var user: MeshUserInfo
+    public var status: MeshDaemonStatus?
+}
+
+public struct MobileHostKeyCheck: Codable, Equatable, Sendable {
+    public var scopeKey: String
+    public var target: String
+    public var keyType: String
+    public var fingerprint: String
+    public var isJumpHost: Bool
+    public var changed: Bool
+    public var previousKeyType: String?
+    public var previousFingerprint: String?
+}
+
+public struct MobilePromptEvent: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var check: MobileHostKeyCheck
+}
+
+public struct MobileTrustedHostKey: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { scopeKey }
+    public var scopeKey: String
+    public var target: String
+    public var keyType: String
+    public var fingerprint: String
+    public var trustedAt: String?
+}
+
+public enum MobileChannelTransport: String, Codable, CaseIterable, Sendable, Identifiable {
+    case direct = "direct"
+    case jump = "jump"
+    case meshPeer = "mesh_peer"
+    case meshSubnet = "mesh_subnet"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .direct: return "SSH 直连"
+        case .jump: return "SSH 跳板隧道"
+        case .meshPeer: return "组网免 SSHD (PEER_PTY)"
+        case .meshSubnet: return "组网内网穿透 (SUBNET_TCP)"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .direct: return "SSH 直连"
+        case .jump: return "跳板机"
+        case .meshPeer: return "免 SSHD"
+        case .meshSubnet: return "内网穿透"
+        }
+    }
+}
+
+public struct MobileBridgeSSHAuth: Codable, Sendable {
+    public var method: String
+    public var username: String
+    public var password: String?
+    public var privateKeyPem: String?
+    public var passphrase: String?
+
+    public init(method: String, username: String, password: String? = nil, privateKeyPem: String? = nil, passphrase: String? = nil) {
+        self.method = method
+        self.username = username
+        self.password = (password?.isEmpty == false) ? password : nil
+        self.privateKeyPem = (privateKeyPem?.isEmpty == false) ? privateKeyPem : nil
+        self.passphrase = (passphrase?.isEmpty == false) ? passphrase : nil
+    }
+}
+
+public struct MobileBridgeJumpEndpoint: Codable, Sendable {
+    public var id: String
+    public var host: String
+    public var port: Int
+    public var auth: MobileBridgeSSHAuth
+}
+
+public struct MobileBridgeSSHConfig: Codable, Sendable {
+    public var identifier: String
+    public var host: String
+    public var port: Int
+    public var timeoutSeconds: Int
+    public var transport: MobileChannelTransport
+    public var auth: MobileBridgeSSHAuth
+    public var jump: MobileBridgeJumpEndpoint?
+    public var peerNodeId: String?
+}
+
+struct MobileCollectorStartPayload: Codable, Sendable {
+    var transport: MobileChannelTransport
+    var ssh: MobileBridgeSSHConfig
+    var peerNodeId: String?
+    var basicScript: String?
+    var slowScript: String?
+}
+
+struct MobileCollectorPollPayload: Decodable, Sendable {
+    var state: String
+    var lines: [String]?
+    var prompt: MobilePromptEvent?
+    var error: String?
+}
+
+struct MobileTerminalOpenPayload: Codable, Sendable {
+    var transport: MobileChannelTransport
+    var ssh: MobileBridgeSSHConfig
+    var peerNodeId: String?
+    var cols: Int
+    var rows: Int
+    var term: String
+}
+
+struct MobileTerminalMetaPayload: Decodable, Sendable {
+    var state: String
+    var prompt: MobilePromptEvent?
+    var exitCode: Int?
+    var error: String?
+}
+
+// MARK: - Bridge Client Actor
+
+public final class MobileBridgeClient: Sendable {
+    public static let shared = MobileBridgeClient()
+
+    public init() {}
+
+    public func initializeIfNeeded() throws {
+        let stateURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("SSHMonMobileMesh", isDirectory: true)
+        try FileManager.default.createDirectory(at: stateURL, withIntermediateDirectories: true)
+        let res = callCString {
+            stateURL.path.withCString { SMMobile_Init($0) }
+        }
+        try checkOK(res)
+    }
+
+    private func callCString(_ body: () -> UnsafeMutablePointer<CChar>?) -> String {
+        guard let ptr = body() else { return #"{"ok":false,"error":"bridge returned null"}"# }
+        defer { SMMobile_FreeString(ptr) }
+        return String(cString: ptr)
+    }
+
+    private func meshRPC(_ payload: [String: Any]) async throws -> Data {
+        try initializeIfNeeded()
+        let reqData = try JSONSerialization.data(withJSONObject: payload)
+        let reqString = String(decoding: reqData, as: UTF8.self)
+        let rawResp = await Task.detached(priority: .userInitiated) { () -> String in
+            guard let ptr = reqString.withCString({ SMMobile_MeshCall($0) }) else {
+                return #"{"ok":false,"error":"null bridge response"}"#
+            }
+            defer { SMMobile_FreeString(ptr) }
+            return String(cString: ptr)
+        }.value
+        try checkOK(rawResp)
+        return Data(rawResp.utf8)
+    }
+
+    private func checkOK(_ rawJSON: String) throws {
+        struct BaseEnvelope: Decodable {
+            var ok: Bool?
+            var error: String?
+        }
+        let data = Data(rawJSON.utf8)
+        if let env = try? JSONDecoder().decode(BaseEnvelope.self, from: data), env.ok == false {
+            throw MobileBridgeError.message(env.error ?? "操作失败")
+        }
+    }
+
+    // MARK: - Mesh Auth, Peers & Host Key Store
+
+    public func login(serverURL: String, username: String, password: String, deviceName: String) async throws -> MobileAuthBundle {
+        let data = try await meshRPC([
+            "action": "login",
+            "serverUrl": serverURL,
+            "username": username,
+            "password": password,
+            "deviceName": deviceName,
+        ])
+        struct Resp: Decodable { var bundle: MobileAuthBundle }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).bundle
+    }
+
+    public func register(serverURL: String, username: String, password: String, deviceName: String) async throws -> MobileAuthBundle {
+        let data = try await meshRPC([
+            "action": "register",
+            "serverUrl": serverURL,
+            "username": username,
+            "password": password,
+            "deviceName": deviceName,
+        ])
+        struct Resp: Decodable { var bundle: MobileAuthBundle }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).bundle
+    }
+
+    public func restoreSession(_ bundle: MobileAuthBundle) async throws -> MobileAuthBundle {
+        try initializeIfNeeded()
+        struct Req: Encodable {
+            var action = "restoreSession"
+            var bundle: MobileAuthBundle
+        }
+        let reqData = try MeshJSON.makeEncoder().encode(Req(bundle: bundle))
+        let reqString = String(decoding: reqData, as: UTF8.self)
+        let rawResp = await Task.detached(priority: .userInitiated) { () -> String in
+            guard let ptr = reqString.withCString({ SMMobile_MeshCall($0) }) else {
+                return #"{"ok":false,"error":"null bridge response"}"#
+            }
+            defer { SMMobile_FreeString(ptr) }
+            return String(cString: ptr)
+        }.value
+        try checkOK(rawResp)
+        struct Resp: Decodable { var bundle: MobileAuthBundle }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: Data(rawResp.utf8)).bundle
+    }
+
+    public func refreshToken() async throws -> MobileAuthBundle {
+        let data = try await meshRPC(["action": "refreshToken"])
+        struct Resp: Decodable { var bundle: MobileAuthBundle }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).bundle
+    }
+
+    public func logout() async throws -> MeshDaemonStatus {
+        let data = try await meshRPC(["action": "logout"])
+        struct Resp: Decodable { var status: MeshDaemonStatus }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).status
+    }
+
+    public func status() async throws -> MeshDaemonStatus {
+        let data = try await meshRPC(["action": "status"])
+        struct Resp: Decodable { var status: MeshDaemonStatus }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).status
+    }
+
+    public func refreshPeers() async throws -> MeshDaemonStatus {
+        let data = try await meshRPC(["action": "refreshPeers"])
+        struct Resp: Decodable { var status: MeshDaemonStatus }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).status
+    }
+
+    public func pingPeer(peerID: String) async throws -> MeshPeerRuntimeStatus {
+        let data = try await meshRPC(["action": "pingPeer", "peerId": peerID])
+        struct Resp: Decodable { var peerStatus: MeshPeerRuntimeStatus }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).peerStatus
+    }
+
+    public func redeemShare(serverURL: String, code: String) async throws -> MeshShareGrantInfo {
+        let data = try await meshRPC(["action": "redeemShare", "serverUrl": serverURL, "code": code])
+        struct Resp: Decodable { var grant: MeshShareGrantInfo }
+        return try MeshJSON.makeDecoder().decode(Resp.self, from: data).grant
+    }
+
+    public func listTrustedHostKeys() async -> [MobileTrustedHostKey] {
+        guard let data = try? await meshRPC(["action": "listHostKeys"]) else { return [] }
+        struct Resp: Decodable { var hostKeys: [MobileTrustedHostKey]? }
+        return (try? JSONDecoder().decode(Resp.self, from: data).hostKeys) ?? []
+    }
+
+    public func resetTrustedHostKey(scopeKey: String) async throws {
+        _ = try await meshRPC(["action": "resetHostKey", "scopeKey": scopeKey])
+    }
+
+    public func respondToPrompt(promptID: String, approved: Bool) {
+        _ = promptID.withCString { SMMobile_RespondPrompt($0, approved ? 1 : 0) }
+    }
+
+    // MARK: - Live SM2 Collector Stream (Docker Containers & Top Processes)
+
+    public enum CollectorStreamEvent: Sendable {
+        case connecting
+        case prompt(MobilePromptEvent)
+        case snapshot(LinuxMetricsSnapshot)
+        case error(String)
+        case stopped
+    }
+
+    public func streamLiveMetrics(
+        transport: MobileChannelTransport,
+        sshConfig: MobileBridgeSSHConfig,
+        peerNodeID: String?,
+        includeSlow: Bool = true
+    ) -> AsyncStream<CollectorStreamEvent> {
+        AsyncStream { continuation in
+            let worker = Task.detached(priority: .utility) {
+                do {
+                    try self.initializeIfNeeded()
+                } catch {
+                    continuation.yield(.error(error.localizedDescription))
+                    continuation.finish()
+                    return
+                }
+
+                let payload = MobileCollectorStartPayload(
+                    transport: transport,
+                    ssh: sshConfig,
+                    peerNodeId: peerNodeID,
+                    basicScript: transport == .meshPeer ? nil : RemoteCollectorScript.basic,
+                    slowScript: (transport == .meshPeer || !includeSlow) ? nil : RemoteCollectorScript.slow
+                )
+                guard let reqData = try? JSONEncoder().encode(payload) else {
+                    continuation.yield(.error("编码采集参数失败"))
+                    continuation.finish()
+                    return
+                }
+                let reqStr = String(decoding: reqData, as: UTF8.self)
+                let handle = reqStr.withCString { SMMobile_StartCollector($0) }
+                continuation.yield(.connecting)
+
+                var decoder = LinuxFrameDecoder()
+                var processor = LinuxMetricsProcessor()
+
+                defer {
+                    SMMobile_StopCollector(handle)
+                }
+
+                while !Task.isCancelled {
+                    guard let ptr = SMMobile_PollCollector(handle, 400) else { break }
+                    let rawJSON = String(cString: ptr)
+                    SMMobile_FreeString(ptr)
+
+                    guard let poll = try? JSONDecoder().decode(MobileCollectorPollPayload.self, from: Data(rawJSON.utf8)) else {
+                        continue
+                    }
+                    if let prompt = poll.prompt {
+                        continuation.yield(.prompt(prompt))
+                    }
+                    if let lines = poll.lines, !lines.isEmpty {
+                        let chunk = lines.joined(separator: "\n") + "\n"
+                        if let frames = try? decoder.append(Data(chunk.utf8)) {
+                            var latest: LinuxMetricsSnapshot?
+                            let now = Date()
+                            for frame in frames {
+                                if let snap = processor.process(frame, receivedAt: now, slowHibernated: false) {
+                                    latest = snap
+                                }
+                            }
+                            if let latest {
+                                continuation.yield(.snapshot(latest))
+                            }
+                        }
+                    }
+                    if poll.state == "error" {
+                        continuation.yield(.error(poll.error ?? "采集连接中断"))
+                        break
+                    }
+                    if poll.state == "stopped" {
+                        continuation.yield(.stopped)
+                        break
+                    }
+                }
+                continuation.finish()
+            }
+
+            continuation.onTermination = { _ in
+                worker.cancel()
+            }
+        }
+    }
+}
+
+public enum MobileBridgeError: Error, LocalizedError, Sendable {
+    case message(String)
+    public var errorDescription: String? {
+        switch self {
+        case .message(let msg): return msg
+        }
+    }
+}

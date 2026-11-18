@@ -5,7 +5,7 @@ import PackageDescription
 // programs, benchmarks and documentation plugins are intentionally not required.
 let package = Package(
     name: "SwiftTerm",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13), .iOS(.v17)],
     products: [.library(name: "SwiftTerm", targets: ["SwiftTerm"])],
     targets: [.target(name: "SwiftTerm", path: ".", exclude: ["UPSTREAM.md", "Sources/SwiftTerm/Apple/Metal/Shaders.metal"],
                       sources: ["Sources/SwiftTerm"], resources: [.copy("Resources/Shaders.metal.txt"), .copy("LICENSE")])],
