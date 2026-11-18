@@ -184,21 +184,29 @@ for name, source_path, product, file_type, product_type, libraries in specs:
             embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
             phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = {q(destination)}; dstSubfolderSpec = {subfolder}; files = ({embed},); name = {q("Embed " + child)}; runOnlyForDeploymentPostprocessing = 0;'))
         netd_script = '''set -euo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
-if command -v go >/dev/null 2>&1 && [[ -f "$SRCROOT/mesh/netd/cmd/sshmon-netd/main.go" ]]; then
+export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin; do
+  if [[ -d "$sdk_bin" ]]; then export PATH="$sdk_bin:$PATH"; fi
+done
+if [[ -f "$SRCROOT/mesh/netd/cmd/sshmon-netd/main.go" ]]; then
+  if ! command -v go >/dev/null 2>&1; then
+    echo "error: Go toolchain not found in PATH (/opt/homebrew/bin, /usr/local/go/bin, ~/sdk/go*)." >&2
+    exit 1
+  fi
   helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
   mkdir -p "$helper_dir" "$SRCROOT/.build/gocache"
   export GOSUMDB="${GOSUMDB:-off}"
-  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
   export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
   export GOCACHE="$SRCROOT/.build/gocache"
   if [[ -d "$SRCROOT/.build/gopath/pkg/mod" ]]; then
+    export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
     export GOPATH="$SRCROOT/.build/gopath"
     export GOMODCACHE="$SRCROOT/.build/gopath/pkg/mod"
   fi
   (cd "$SRCROOT/mesh" && CGO_ENABLED=0 go build -trimpath -o "$helper_dir/sshmon-netd" ./netd/cmd/sshmon-netd)
-  if [[ "${CODE_SIGNING_ALLOWED:-NO}" == "YES" ]] && [[ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
-    /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$helper_dir/sshmon-netd"
+  if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ]]; then
+    sign_id="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+    /usr/bin/codesign --force --sign "$sign_id" --timestamp=none "$helper_dir/sshmon-netd"
   fi
 fi
 '''

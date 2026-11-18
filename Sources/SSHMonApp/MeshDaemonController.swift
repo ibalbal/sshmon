@@ -207,6 +207,7 @@ final class MeshDaemonController: ObservableObject {
             }
             return false
         }
+        var errPipe: Pipe?
         if daemonProcess?.isRunning != true {
             do {
                 try prepareDirectories()
@@ -222,8 +223,11 @@ final class MeshDaemonController: ObservableObject {
                 proc.environment = env
                 proc.standardInput = FileHandle.nullDevice
                 proc.standardOutput = FileHandle.nullDevice
-                proc.standardError = FileHandle.nullDevice
+                let stderr = Pipe()
+                proc.standardError = stderr
                 try proc.run()
+                try? stderr.fileHandleForWriting.close()
+                errPipe = stderr
                 daemonProcess = proc
             } catch {
                 if !silent {
@@ -245,7 +249,13 @@ final class MeshDaemonController: ObservableObject {
             try? await Task.sleep(for: .milliseconds(80))
         }
         if !silent {
-            setBanner("等待本地组网守护进程就绪超时。", isError: true)
+            var detail = ""
+            if let errPipe, let data = try? errPipe.fileHandleForReading.readToEnd(), !data.isEmpty {
+                detail = "（" + String(decoding: data.prefix(240), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) + "）"
+            } else if let proc = daemonProcess, !proc.isRunning {
+                detail = "（进程退出码 \(proc.terminationStatus)，请重新通过 scripts/build-app.sh 或最新 Xcode 工程编译签名）"
+            }
+            setBanner("本地组网守护进程启动失败\(detail)", isError: true)
         }
         return false
     }

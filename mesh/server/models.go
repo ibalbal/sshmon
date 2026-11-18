@@ -13,8 +13,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ncruces/go-sqlite3/gormlite"
+	_ "github.com/ncruces/go-sqlite3/embed"
 	"gorm.io/driver/mysql"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -312,7 +313,7 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 				}
 			}
 		}
-		db, err = gorm.Open(sqlite.Open(dbDSN), gormCfg)
+		db, err = gorm.Open(gormlite.Open(dbDSN), gormCfg)
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite db: %w", err)
 		}
@@ -323,12 +324,14 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 		// Keep a single writer/connection for SQLite to guarantee :memory: consistency
 		// and prevent SQLITE_BUSY races across concurrent goroutines.
 		sqlDB.SetMaxOpenConns(1)
-		if err := db.Exec("PRAGMA journal_mode=WAL;").Error; err != nil {
-			return nil, fmt.Errorf("sqlite pragma journal_mode=WAL: %w", err)
-		}
 		if err := db.Exec("PRAGMA busy_timeout=5000;").Error; err != nil {
 			return nil, fmt.Errorf("sqlite pragma busy_timeout: %w", err)
 		}
+		// Enable WAL when supported by kernel/filesystem; fall back cleanly on legacy mounts.
+		if err := db.Exec("PRAGMA journal_mode=WAL;").Error; err != nil {
+			_ = db.Exec("PRAGMA journal_mode=TRUNCATE;").Error
+		}
+		_ = db.Exec("PRAGMA synchronous=NORMAL;").Error
 		_ = db.Exec("PRAGMA foreign_keys=ON;").Error
 
 	case "mysql":
