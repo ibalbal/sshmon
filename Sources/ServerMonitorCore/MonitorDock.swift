@@ -1,0 +1,158 @@
+import Foundation
+
+public struct MonitorDockPreferences: Codable, Equatable, Sendable {
+    public var expanded = true
+    public var carouselEnabled = true
+    public var carouselInterval: Double = 5
+    public var hoverPreview = true
+    public var selectedHostID: UUID?
+    public var favorites: Set<UUID> = []
+    public var rotationExcluded: Set<UUID> = []
+    public var order: [UUID] = []
+    public init() {}
+    enum CodingKeys: CodingKey { case expanded, carouselEnabled, carouselInterval, hoverPreview, selectedHostID, favorites, rotationExcluded, order }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        expanded = try c.decodeIfPresent(Bool.self, forKey: .expanded) ?? true
+        carouselEnabled = try c.decodeIfPresent(Bool.self, forKey: .carouselEnabled) ?? true
+        let interval = try c.decodeIfPresent(Double.self, forKey: .carouselInterval) ?? 5
+        carouselInterval = interval.isFinite ? min(60, max(2, interval)) : 5
+        hoverPreview = try c.decodeIfPresent(Bool.self, forKey: .hoverPreview) ?? true
+        selectedHostID = try c.decodeIfPresent(UUID.self, forKey: .selectedHostID)
+        favorites = try c.decodeIfPresent(Set<UUID>.self, forKey: .favorites) ?? []
+        rotationExcluded = try c.decodeIfPresent(Set<UUID>.self, forKey: .rotationExcluded) ?? []
+        order = try c.decodeIfPresent([UUID].self, forKey: .order) ?? []
+    }
+    public mutating func sanitize() {
+        carouselInterval = carouselInterval.isFinite ? min(60, max(2, carouselInterval)) : 5
+        var seen = Set<UUID>(); order = order.filter { seen.insert($0).inserted }
+    }
+    public func orderedIDs(_ ids: [UUID]) -> [UUID] {
+        let known = Set(ids)
+        var seen = Set<UUID>()
+        let base = (order + ids).filter { known.contains($0) && seen.insert($0).inserted }
+        return base.filter { favorites.contains($0) } + base.filter { !favorites.contains($0) }
+    }
+}
+
+/// Deterministic interaction policy. Times are monotonic uptime, not wall-clock.
+public struct MonitorDockInteraction: Equatable, Sendable {
+    public private(set) var currentID: UUID?
+    public private(set) var previewID: UUID?
+    public private(set) var held = false
+    public private(set) var overDock = false
+    public private(set) var overPreview = false
+    public private(set) var menuOpen = false
+    public private(set) var dragging = false
+    public private(set) var terminalExpanded = false
+    public private(set) var terminalInputFocused = false
+    public private(set) var lastAdvance: TimeInterval = 0
+    private var pendingHover: UUID?
+    private var hoverDue: TimeInterval?
+    private var closeDue: TimeInterval?
+    public init() {}
+
+    public mutating func synchronize(ids: [UUID], preferred: UUID?, now: TimeInterval) {
+        if currentID.map({ !ids.contains($0) }) ?? true {
+            currentID = preferred.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+            lastAdvance = now
+        }
+        if let id = previewID, !ids.contains(id) { dismiss(now: now) }
+        if let id = pendingHover, !ids.contains(id) { pendingHover = nil; hoverDue = nil }
+    }
+    public mutating func choose(_ id: UUID, hold: Bool, now: TimeInterval) {
+        currentID = id; lastAdvance = now
+        if hold { previewID = id; held = true; terminalInputFocused = false; pendingHover = nil; hoverDue = nil; closeDue = nil }
+    }
+    public mutating func step(_ delta: Int, ids: [UUID], now: TimeInterval) {
+        guard !ids.isEmpty else { return }
+        let index = currentID.flatMap { ids.firstIndex(of: $0) } ?? (delta > 0 ? -1 : 0)
+        currentID = ids[((index + delta) % ids.count + ids.count) % ids.count]
+        if previewID != nil { previewID = currentID }
+        terminalInputFocused = false
+        pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
+    }
+    public mutating func hover(_ id: UUID, entered: Bool, now: TimeInterval) {
+        guard (!held || terminalExpanded), !terminalInputFocused, !dragging else { return }
+        if entered {
+            if previewID == id { closeDue = nil; return }
+            pendingHover = id; hoverDue = now + 0.25; closeDue = nil
+        } else if pendingHover == id { pendingHover = nil; hoverDue = nil }
+    }
+    public mutating func pointer(dock: Bool? = nil, preview: Bool? = nil, now: TimeInterval) {
+        if let dock { overDock = dock; if !dock { pendingHover = nil; hoverDue = nil } }
+        if let preview { overPreview = preview }
+        lastAdvance = now
+        if overDock || overPreview { closeDue = nil }
+        else if !held && !menuOpen && previewID != nil { closeDue = now + 0.35 }
+    }
+    public mutating func setMenuOpen(_ value: Bool, now: TimeInterval) {
+        menuOpen = value; lastAdvance = now
+        if value { closeDue = nil }
+        else if !overDock && !overPreview && !held && previewID != nil { closeDue = now + 0.35 }
+    }
+    public mutating func setDragging(_ value: Bool, now: TimeInterval, dismissPreview: Bool = true) {
+        dragging = value; lastAdvance = now
+        if value {
+            pendingHover = nil; hoverDue = nil; closeDue = nil
+            if dismissPreview { dismiss(now: now) }
+        }
+    }
+    public mutating func dismiss(now: TimeInterval) {
+        previewID = nil; held = false; overPreview = false
+        terminalExpanded = false; terminalInputFocused = false
+        pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
+    }
+    public mutating func resetClock(now: TimeInterval) { lastAdvance = now }
+    public mutating func setTerminalExpanded(_ value: Bool, now: TimeInterval) {
+        guard previewID != nil, terminalExpanded != value else { return }
+        terminalExpanded = value; terminalInputFocused = false
+        if value { held = true }
+        pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
+    }
+    public mutating func setTerminalInputFocused(_ value: Bool, now: TimeInterval) {
+        let focused = terminalExpanded && value
+        guard terminalInputFocused != focused else { return }
+        terminalInputFocused = focused; lastAdvance = now
+        if focused { pendingHover = nil; hoverDue = nil }
+    }
+    public var paused: Bool { overDock || overPreview || held || menuOpen || dragging }
+    public mutating func tick(ids: [UUID], preferences: MonitorDockPreferences, now: TimeInterval) {
+        if !preferences.hoverPreview { pendingHover = nil; hoverDue = nil; if !held { previewID = nil } }
+        if let due = hoverDue, now >= due, let id = pendingHover, ids.contains(id), (!held || terminalExpanded), !terminalInputFocused, !dragging, !menuOpen {
+            previewID = id; pendingHover = nil; hoverDue = nil
+        }
+        if let due = closeDue, now >= due, !overDock, !overPreview, !held, !menuOpen {
+            dismiss(now: now)
+        }
+        let rotation = ids.filter { !preferences.rotationExcluded.contains($0) }
+        guard !preferences.expanded, preferences.carouselEnabled, !paused, rotation.count > 1,
+              now - lastAdvance >= preferences.carouselInterval else { return }
+        step(1, ids: rotation, now: now)
+    }
+}
+
+public enum MonitorDockLayout {
+    public static func size(expanded: Bool, hostCount: Int, screen: CGSize) -> CGSize {
+        let width = expanded ? 284.0 : 252.0
+        let height = expanded ? min(600, max(240, 162 + Double(hostCount) * 59)) : 40
+        return CGSize(width: min(width, max(1, screen.width)), height: min(height, max(1, screen.height - 32)))
+    }
+    public static func previewFrame(anchor: CGRect, size: CGSize, screens: [CGRect]) -> CGRect {
+        guard let first = screens.first else { return CGRect(origin: anchor.origin, size: size) }
+        let screen = screens.max { area(anchor, $0) < area(anchor, $1) } ?? first
+        let width = min(size.width, screen.width), height = min(size.height, screen.height)
+        var frame = CGRect(x: anchor.maxX + 8, y: anchor.maxY - height, width: width, height: height)
+        if frame.maxX > screen.maxX {
+            frame.origin.x = anchor.minX - width - 8
+            if frame.minX < screen.minX {
+                frame.origin.x = anchor.minX
+                frame.origin.y = anchor.maxY + height + 8 <= screen.maxY ? anchor.maxY + 8 : anchor.minY - height - 8
+            }
+        }
+        return PanelLayout.clampedFrame(frame, visibleFrames: [screen], minimumSize: CGSize(width: 1, height: 1))
+    }
+    private static func area(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
+        let overlap = lhs.intersection(rhs); return overlap.isNull ? 0 : overlap.width * overlap.height
+    }
+}

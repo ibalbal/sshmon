@@ -1,0 +1,159 @@
+import Foundation
+import ServerMonitorCore
+
+@MainActor
+final class ConnectionController {
+    private weak var model: HostState?
+    private let presenter: AuthenticationPresenter
+    private var coordinator: SSHCoordinator?
+    private var retryTask: Task<Void, Never>?
+    private var retry = ReconnectPolicy()
+    init(model: HostState, presenter: AuthenticationPresenter) { self.model = model; self.presenter = presenter }
+
+    func connect(automatic: Bool = false, password: PasswordSubmission? = nil) {
+        guard let model, !model.connecting, !model.isMonitoring, !model.isShuttingDown, !model.isDemo else { return }
+        retryTask?.cancel(); retry.startManually(); runAttempt(automatic: automatic, password: password)
+    }
+    private func runAttempt(automatic: Bool, password: PasswordSubmission? = nil) {
+        guard let model, retry.desired, !retry.suspended, !model.isShuttingDown, !model.connecting, !model.isMonitoring else { return }
+        let server = model.server
+        guard server.validationMessage == nil else { model.diagnostic = server.validationMessage ?? "配置无效"; retry.stopManually(); return }
+        guard let helper = SSHAppSupport.helperURL() else { model.diagnostic = "请使用完整 App 包运行。"; retry.stopManually(); return }
+        let coordinator = SSHCoordinator(helperURL: helper, credentialStore: CredentialsStore(allowInteraction: !automatic))
+        self.coordinator = coordinator
+        var configuration = server.sshConfiguration(useSavedCredentials: password == nil && model.useSavedCredentials, allowsAuthenticationInteraction: !automatic, jumpHost: model.jumpHostProvider?())
+        configuration.jumpUsesSavedCredentials = model.useSavedCredentials
+        let previousDiagnostic = automatic ? model.diagnostic : ""
+        model.beginMonitoring()
+        if automatic { model.diagnostic = previousDiagnostic }
+        let generation = model.connectionGeneration
+        let presenter = presenter
+        let (updates, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let previous = model.connectionTask
+        model.connectionTask = Task { [weak self, weak model] in
+            defer { password?.discard() }
+            // A rapid suspend/wake cannot leave two sessions alive for one host.
+            await previous?.value
+            guard !Task.isCancelled, model?.connectionGeneration == generation else { mailbox.finish(); return }
+            let consumer = Task { @MainActor [weak self, weak model] in
+                var stableSince: Date?
+                var lastBasicAt: Date?
+                for await snapshot in updates {
+                    guard !Task.isCancelled, let model, model.connectionGeneration == generation else { break }
+                    password?.discard()
+                    model.apply(snapshot)
+                    // A single frame followed by disconnect must not reset the retry budget.
+                    if let sampledAt = snapshot.modules["cpu"]?.sampledAt ?? snapshot.modules["memory"]?.sampledAt {
+                        if stableSince == nil || lastBasicAt.map({ sampledAt.timeIntervalSince($0) > 6 }) == true { stableSince = sampledAt }
+                        if let stableSince, sampledAt.timeIntervalSince(stableSince) >= 30 { self?.retry.stableConnection() }
+                        lastBasicAt = sampledAt
+                    }
+                }
+            }
+            defer { mailbox.finish(); consumer.cancel() }
+            do {
+                let result = try await coordinator.monitor(configuration: configuration,
+                    onSnapshot: { mailbox.yield($0) }, interaction: { request in
+                        // Background reconnect can use already approved Keychain/agent
+                        // credentials, but never repeatedly opens authentication windows.
+                        if automatic { return .requireUserInteraction }
+                        if let response = password?.response(for: request) { return response }
+                        return await presenter.respond(to: request, hostID: server.id)
+                    })
+                mailbox.finish(); await consumer.value
+                guard !Task.isCancelled, let self, let model, model.connectionGeneration == generation else { return }
+                model.finishConnection()
+                model.diagnostic = SSHOutputSanitizer.clean(result.standardError)
+                model.connectionMessage = "采集会话已结束"
+                self.scheduleRetry(error: .connectionFailed, generation: generation)
+            } catch {
+                mailbox.finish(); await consumer.value
+                guard let self, let model, model.connectionGeneration == generation else { return }
+                model.finishConnection()
+                model.diagnostic = Task.isCancelled ? "" : String(SSHOutputSanitizer.clean(error.localizedDescription).prefix(5_000))
+                let sshError = (error as? SSHConnectionFailure)?.reason ?? (error as? SSHError) ?? SSHError.localPreparationFailure(error)
+                model.connectionMessage = Task.isCancelled ? "已断开" : "连接失败"
+                if !Task.isCancelled {
+                    switch sshError {
+                    case .authenticationFailed: model.connectionMessage = "账号或密码认证失败"
+                    case .hostKeyChanged: model.connectionMessage = "主机密钥变化 · 已暂停"
+                    case .hostTrustFailed: model.connectionMessage = "服务器身份未获信任"
+                    case .invalidMetrics: model.connectionMessage = "采集数据无效"
+                    case .ipcFailure, .ipcPermissionDenied, .helperUnavailable: model.connectionMessage = "本地认证通道异常"
+                    case .cancelled: model.connectionMessage = "已取消连接"
+                    case .localStorageFull: model.connectionMessage = "Mac 磁盘空间不足"
+                    case .localPreparationFailed: model.connectionMessage = "本地连接准备失败"
+                    case .authenticationRequired: model.connectionMessage = "需要认证，点击开始监控"
+                    case .firstSampleTimedOut: model.connectionMessage = "等待首帧指标超时"
+                    case .sampleStreamTimedOut: model.connectionMessage = "监控数据中断"
+                    default:
+                        if let failure = error as? SSHConnectionFailure { model.connectionMessage = failure.stage.rawValue + "失败" }
+                    }
+                }
+                if automatic {
+                    switch sshError {
+                    case .authenticationRequired:
+                        model.connectionMessage = "需要认证，点击开始监控"
+                        if !previousDiagnostic.isEmpty {
+                            model.diagnostic = "自动重连需要认证。上次连接诊断：\n" + previousDiagnostic
+                        }
+                    case .hostKeyChanged: model.connectionMessage = "主机密钥变化 · 已暂停"
+                    default: break
+                    }
+                }
+                if !Task.isCancelled { self.scheduleRetry(error: sshError, generation: generation) }
+            }
+        }
+    }
+    private func scheduleRetry(error: SSHError, generation: UUID) {
+        guard let model, let delay = retry.nextDelay(for: error) else { return }
+        model.connectionMessage = "\(Int(delay)) 秒后重连（\(retry.attempts)/5）"
+        retryTask?.cancel()
+        retryTask = Task { [weak self, weak model] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, let model, model.connectionGeneration == generation else { return }
+            self.runAttempt(automatic: true)
+        }
+    }
+    func disconnect() {
+        retry.stopManually(); retryTask?.cancel(); retryTask = nil
+        cancelOwnedSession()
+    }
+    func suspend() {
+        retry.suspend(); retryTask?.cancel(); retryTask = nil
+        cancelOwnedSession()
+        if retry.desired { model?.connectionMessage = "已暂停 · 等待网络或唤醒" }
+    }
+    func resume() {
+        retry.resume()
+        guard retry.desired, model?.isShuttingDown == false else { return }
+        runAttempt(automatic: true)
+    }
+    private func cancelOwnedSession() {
+        guard let model else { return }
+        model.invalidateConnection()
+        presenter.cancel(hostID: model.server.id)
+        if let coordinator { Task { await coordinator.cancel() } }
+    }
+    func shutdown() async {
+        guard let model else { return }
+        model.isShuttingDown = true
+        let pending = model.connectionTask
+        disconnect()
+        if let coordinator { await coordinator.cancel() }
+        await pending?.value
+    }
+    func deleteCredentials() async -> (success: Bool, message: String) {
+        guard let model else { return (false, "连接已移除。") }
+        let server = model.server
+        let pending = model.connectionTask
+        disconnect()
+        if let coordinator { await coordinator.cancel() }
+        await pending?.value
+        let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ServerMonitorAskpass"))
+        do {
+            try await store.forgetSavedCredentials(configuration: server.sshConfiguration(useSavedCredentials: false))
+            return (true, "已删除“\(cleanLabel(server.displayName))”保存的凭据。")
+        } catch { return (false, "无法删除“\(cleanLabel(server.displayName))”的凭据，已保留服务器配置以便重试；请在钥匙串访问中检查权限。") }
+    }
+}

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>服务器监控</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.3.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>local.servermonitor.watch.host</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>servermonitor-watch</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>12</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>读取你开启的 Mac 监控共享服务。</string>
+	<key>WKApplication</key>
+	<true/>
+	<key>WKPrefersNetworkUponForeground</key>
+	<true/>
+	<key>WKWatchOnly</key>
+	<true/>
+	<key>WatchAppGroup</key>
+	<string>$(SERVERMONITOR_WATCH_GROUP)</string>
+	<key>WatchKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)local.servermonitor.watch.shared</string>
+</dict>
+</plist>

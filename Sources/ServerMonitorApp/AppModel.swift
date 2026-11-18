@@ -1,0 +1,442 @@
+import AppKit
+import Combine
+import Foundation
+import ServerMonitorCore
+import ServerMonitorShared
+
+enum SettingsRoute: Hashable { case connection, hostPanel, global, channels }
+
+/// App-owned registry. Selecting a settings row never tears down another host.
+@MainActor
+final class AppModel: ObservableObject {
+    @Published private(set) var servers: [ServerDefinition] = []
+    @Published private(set) var jumpChannels: [SSHJumpChannel] = []
+    @Published var channelMessage = ""
+    @Published private(set) var selectedID: UUID?
+    @Published var settingsRoute: SettingsRoute = .connection
+    @Published var globalSettingsPage: GlobalSettingsPage = .panels
+    @Published private(set) var defaultPanelPreferences = PanelPreferences()
+    private let panelPreferences: PanelPreferencesStore
+    private let pendingPasswords = PendingPasswordStore()
+    @Published private(set) var restoreHostIDs: Set<UUID> = []
+    @Published var credentialMessage = ""
+    @Published private(set) var isUpdatingServers = false
+    @Published var stripVisible = true
+    @Published var stripOpacity: Double = 0.96
+    @Published var stripAppearance: PanelAppearance = .dark
+    @Published private(set) var dockPreferences = MonitorDockPreferences()
+    @Published private(set) var detachedHostIDs: Set<UUID> = []
+    @Published private(set) var demoMaximum = false
+    let isDemo: Bool
+    let services: MonitoringServices
+    let watchBridge = WatchBridgeServer()
+    let presenter = AuthenticationPresenter()
+    private(set) var states: [UUID: HostState] = [:]
+    private var connections: [UUID: ConnectionController] = [:]
+    private var panels: [UUID: FloatingPanelController] = [:]
+    private var terminals: [UUID: SSHTerminalSession] = [:]
+    private var observations: [UUID: AnyCancellable] = [:]
+    private var strip: MultiHostStripController?
+    private let defaults = UserDefaults.standard
+    var openSettings: (() -> Void)?
+    var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
+
+    init(isDemo: Bool, sharedDirectory: URL? = nil) {
+        self.isDemo = isDemo
+        panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : .standard)
+        defaultPanelPreferences = panelPreferences.defaultPreferences
+        services = MonitoringServices(isDemo: isDemo, sharedDirectory: sharedDirectory)
+        if isDemo {
+            servers = ["production-01", "production-02", "mysql-01", "cache-01", "worker-01", "staging"].enumerated().map {
+                ServerDefinition(id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", $0.offset + 1))!, name: $0.element, host: "demo.invalid")
+            }
+        } else if let data = defaults.data(forKey: "servers.v1"), let saved = try? JSONDecoder().decode([ServerDefinition].self, from: data) { servers = saved }
+        if !isDemo, let data = defaults.data(forKey: "ssh.jump-channels.v1"),
+           let saved = try? JSONDecoder().decode([SSHJumpChannel].self, from: data) { jumpChannels = saved }
+        stripOpacity = defaults.object(forKey: "strip.opacity.v1") as? Double ?? 0.96
+        stripAppearance = defaults.string(forKey: "strip.appearance.v1").flatMap(PanelAppearance.init(rawValue:)) ?? .dark
+        selectedID = servers.first?.id
+        if !isDemo {
+            let saved = defaults.stringArray(forKey: "monitoring.restore-hosts.v1") ?? []
+            restoreHostIDs = Set(saved.compactMap(UUID.init(uuidString:))).intersection(Set(servers.map(\.id)))
+        }
+        let savedDock = isDemo ? nil : defaults.data(forKey: "dock.preferences.v1")
+        dockPreferences = savedDock.flatMap { try? JSONDecoder().decode(MonitorDockPreferences.self, from: $0) } ?? MonitorDockPreferences()
+        dockPreferences.sanitize()
+        stripVisible = isDemo || savedDock == nil || (defaults.object(forKey: "strip.visible.v1") as? Bool ?? true)
+        if !isDemo {
+            detachedHostIDs = Set((defaults.stringArray(forKey: "panel.detached.v2") ?? []).compactMap(UUID.init(uuidString:)))
+                .intersection(Set(servers.map(\.id)))
+            if let data = try? JSONEncoder().encode(dockPreferences) { defaults.set(data, forKey: "dock.preferences.v1") }
+        }
+        for server in servers { createSession(server, existing: true) }
+        services.alertDidChange = { [weak self] id, message in self?.states[id]?.alertMessage = message }
+        services.persistenceWarningDidChange = { [weak self] message in
+            guard let self else { return }
+            for state in states.values { state.persistenceWarning = message }
+        }
+        watchBridge.catalog = { [weak self] in
+            guard let self else { return WatchCatalog(hosts: []) }
+            return WatchCatalog(hosts: Array(self.servers.prefix(128)).map { server in
+                self.services.watchSnapshot(hostID: server.id) ?? HostSnapshot(hostID: server.id,
+                    name: server.name, status: .disconnected, sampledAt: nil)
+            })
+        }
+    }
+
+    func setDemoMaximum(_ value: Bool) {
+        guard isDemo else { return }
+        demoMaximum = value
+        for state in states.values { state.demoMaximum = value }
+    }
+
+    var selectedServer: ServerDefinition? { servers.first { $0.id == selectedID } }
+    var selectedState: HostState? { selectedID.flatMap { states[$0] } }
+    var hasPendingPassword: Bool { selectedID.map { pendingPasswords.contains($0) } ?? false }
+    var preferences: PanelPreferences { selectedState?.preferences ?? defaultPanelPreferences }
+    var connecting: Bool { selectedState?.connecting ?? false }
+    var isMonitoring: Bool { selectedState?.isMonitoring ?? false }
+    var isShuttingDown = false
+    var isManagingCredentials: Bool { isUpdatingServers || (selectedState?.isManagingCredentials ?? false) }
+    var diagnostic: String { selectedState?.diagnostic ?? "" }
+    var lastChecked: Date? { selectedState?.lastChecked }
+    var connectionMessage: String { selectedState?.connectionMessage ?? "尚未连接" }
+    var useSavedCredentials: Bool {
+        get { selectedState?.useSavedCredentials ?? true }
+        set { selectedState?.useSavedCredentials = newValue }
+    }
+    var connectSelected: (() -> Void)? { { [weak self] in self?.startSelected() } }
+    var resetPosition: (() -> Void)? { { [weak self] in
+        guard let self, let id = selectedID else { return }
+        panels[id]?.resetPosition(show: false); showPanel(for: id)
+    } }
+    var forgetCredentials: ((ServerDefinition) -> Void)? { { [weak self] in self?.forget(for: $0) } }
+
+    private func createSession(_ server: ServerDefinition, existing: Bool = false) {
+        panelPreferences.register(hostID: server.id, existing: existing)
+        let state = HostState(server: server, isDemo: isDemo)
+        if isDemo, server.name == "staging" { state.alertMessage = "演示异常 · 用于预览筛选效果" }
+        var initialPreferences = panelPreferences.preferences(hostID: server.id)
+        initialPreferences.clickThrough = false
+        state.preferences = initialPreferences
+        state.preferencesDidChange = { [weak self] value in self?.panelPreferences.setOverride(value, hostID: server.id) }
+        state.persistenceWarning = services.persistenceWarning
+        let connection = ConnectionController(model: state, presenter: presenter)
+        let panel = FloatingPanelController(model: state)
+        if !isDemo, defaults.string(forKey: "panel.frame.\(server.id).v1") == nil, let screen = NSScreen.main?.visibleFrame {
+            let offset = CGFloat(states.count % 5) * 24
+            var frame = panel.panel.frame
+            frame.origin = CGPoint(x: screen.maxX - frame.width - 22 - offset, y: screen.maxY - frame.height - 20 - offset)
+            panel.panel.setFrame(PanelLayout.clampedFrame(frame, visibleFrames: NSScreen.screens.map(\.visibleFrame)), display: false)
+        }
+        states[server.id] = state; connections[server.id] = connection; panels[server.id] = panel
+        state.availableServers = { [weak self] in self?.servers ?? [] }
+        state.jumpHostProvider = { [weak self, weak state] in
+            guard let state else { return nil }
+            return self?.jumpChannel(for: state.server)
+        }
+        state.showHost = { [weak self] in self?.showPanel(for: $0) }
+        state.showSettings = { [weak self] in self?.showPanelSettings(for: server.id); self?.openSettings?() }
+        state.openTerminal = { [weak self] in self?.openTerminal(for: server.id) }
+        state.applyPanelPreferences = { [weak self, weak panel] in
+            panel?.applyPreferences(); self?.strip?.refreshPreview(for: server.id)
+        }
+        state.resetPosition = { [weak self] in self?.panels[server.id]?.resetPosition(show: false); self?.showPanel(for: server.id) }
+        state.hidePanel = { [weak self] in self?.hidePanel(for: server.id) }
+        state.connectSelected = { [weak self] in self?.start(server.id) }
+        state.cancelConnection = { [weak connection] in connection?.disconnect() }
+        state.snapshotDidChange = { [weak self, weak state] id, value in
+            guard let self, let state else { return }
+            services.ingest(state: state, snapshot: value)
+            snapshotDidChange?(id, value)
+        }
+        state.connectionStateDidChange = { [weak self] id in self?.services.disconnected(hostID: id) }
+        state.connectionAttemptDidBegin = { [weak self, weak state] in
+            guard let self, let state else { return }
+            services.connecting(hostID: server.id, name: state.server.name)
+        }
+        state.requestHistory = { [weak self] period in try await self?.services.history(hostID: server.id, period: period) ?? [] }
+        observations[server.id] = state.objectWillChange.sink { [weak self] _ in
+            // HostState is MainActor-isolated; relay changes to the strip/settings.
+            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        }
+    }
+
+    func showInitialPanels() {
+        for id in detachedHostIDs { panels[id]?.show() }
+        if servers.isEmpty { openSettings?() }
+        if stripVisible { showStrip() }
+        if !isDemo { for id in restoreHostIDs { start(id, automatic: true) } }
+    }
+    func selectServer(_ id: UUID?) { selectedID = id; settingsRoute = .connection }
+    func showGlobalSettings(page: GlobalSettingsPage? = nil) {
+        if let page { globalSettingsPage = page }
+        settingsRoute = .global
+    }
+    func showPanelSettings(for id: UUID) {
+        guard states[id] != nil else { return }
+        selectedID = id; settingsRoute = .hostPanel
+    }
+    var selectedPanelUsesDefaults: Bool { selectedID.map { panelPreferences.usesDefaults(hostID: $0) } ?? true }
+    func setSelectedPanelUsesDefaults(_ enabled: Bool) {
+        guard let id = selectedID, let state = states[id] else { return }
+        if enabled {
+            panelPreferences.useDefaults(hostID: id)
+            state.applyPreferences(panelPreferences.preferences(hostID: id))
+        } else { panelPreferences.setOverride(state.preferences, hostID: id) }
+        objectWillChange.send()
+    }
+    func updateDefaultPanelPreferences(_ update: (inout PanelPreferences) -> Void) {
+        panelPreferences.updateDefaults(update)
+        defaultPanelPreferences = panelPreferences.defaultPreferences
+        for (id, state) in states where panelPreferences.usesDefaults(hostID: id) {
+            state.applyPreferences(panelPreferences.preferences(hostID: id))
+        }
+    }
+    func showPanel(for id: UUID) {
+        guard let panel = panels[id] else { return }
+        detachedHostIDs.insert(id)
+        panel.show()
+        panel.panel.makeKeyAndOrderFront(nil)
+        persistDetachedPanels()
+    }
+    func hidePanel(for id: UUID) {
+        panels[id]?.hide(); detachedHostIDs.remove(id); persistDetachedPanels()
+    }
+    func terminalSession(for id: UUID) -> SSHTerminalSession? {
+        guard !isShuttingDown, let state = states[id] else { return nil }
+        if let session = terminals[id] { return session }
+        let session = SSHTerminalSession(server: state.server, isDemo: isDemo, presenter: presenter, jumpHost: jumpChannel(for: state.server))
+        session.didConnect = { [weak self] in self?.start(id, reveal: false) }
+        terminals[id] = session
+        return session
+    }
+    func existingTerminalSession(for id: UUID) -> SSHTerminalSession? { terminals[id] }
+    func prepareSharedTerminal(for id: UUID) -> SSHTerminalSession? {
+        panels[id]?.collapseTerminal()
+        return terminalSession(for: id)
+    }
+    func openTerminal(for id: UUID) {
+        guard !isUpdatingServers, let session = terminalSession(for: id), let panel = panels[id] else { return }
+        strip?.collapseTerminal(for: id)
+        panel.toggleTerminal(session)
+    }
+    private func discardTerminal(for id: UUID) {
+        panels[id]?.collapseTerminal()
+        strip?.collapseTerminal(for: id)
+        terminals.removeValue(forKey: id)?.stop()
+    }
+    func showTerminalPreview() {
+        guard isDemo, let id = selectedID else { return }
+        showStrip()
+        strip?.openTerminal(for: id)
+    }
+    private func persistDetachedPanels() {
+        if !isDemo { defaults.set(detachedHostIDs.map(\.uuidString).sorted(), forKey: "panel.detached.v2") }
+    }
+    var orderedDockServers: [ServerDefinition] {
+        let indexed = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return dockPreferences.orderedIDs(servers.map(\.id)).compactMap { indexed[$0] }
+    }
+    func updateDockPreferences(_ update: (inout MonitorDockPreferences) -> Void) {
+        var value = dockPreferences; update(&value); value.sanitize()
+        guard value != dockPreferences else { return }
+        dockPreferences = value
+        if !isDemo, let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: "dock.preferences.v1") }
+    }
+    func showDock(focus id: UUID? = nil) {
+        if let id { updateDockPreferences { $0.selectedHostID = id } }
+        stripVisible = true
+        if !isDemo { defaults.set(true, forKey: "strip.visible.v1") }
+        showStrip()
+    }
+    func collectPanels() {
+        strip?.closePreview()
+        for panel in panels.values { panel.hide() }
+        detachedHostIDs.removeAll(); persistDetachedPanels(); showDock()
+    }
+    func moveDockServer(_ id: UUID, by offset: Int) {
+        var ids = orderedDockServers.map(\.id)
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
+        guard dockPreferences.favorites.contains(id) == dockPreferences.favorites.contains(ids[index + offset]) else { return }
+        ids.swapAt(index, index + offset)
+        updateDockPreferences { $0.order = ids }
+    }
+    func startSelected() { if let id = selectedID { start(id) } }
+    func start(_ id: UUID, automatic: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
+        guard !isUpdatingServers, !isShuttingDown, !isDemo, let state = states[id],
+              !state.connecting, !state.isMonitoring, !state.isShuttingDown else { return }
+        if let password { pendingPasswords.set(password, for: id) }
+        let submission = automatic ? nil : pendingPasswords.take(for: id)
+        connections[id]?.connect(automatic: automatic, password: submission)
+        if !automatic && reveal { showDock(focus: id) }
+        objectWillChange.send()
+    }
+    func setRestoreAtLaunch(hostID: UUID, enabled: Bool) {
+        guard !isDemo, states[hostID] != nil else { return }
+        if enabled { restoreHostIDs.insert(hostID) } else { restoreHostIDs.remove(hostID) }
+        defaults.set(restoreHostIDs.map(\.uuidString).sorted(), forKey: "monitoring.restore-hosts.v1")
+    }
+    func stop(_ id: UUID) { connections[id]?.disconnect() }
+    func disconnect() { if let id = selectedID { stop(id) } }
+    func updatePreferences(_ update: (inout PanelPreferences) -> Void) { selectedState?.updatePreferences(update) }
+    func toggleAllPanels() {
+        guard !detachedHostIDs.isEmpty else { showDock(); return }
+        let visible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
+        for id in detachedHostIDs { if visible { panels[id]?.hide() } else { panels[id]?.show() } }
+    }
+    func restoreInteraction() {
+        for state in states.values where state.preferences.clickThrough { state.updatePreferences { $0.clickThrough = false } }
+        strip?.restoreInteraction()
+    }
+    func resetAllPositions() {
+        restoreInteraction()
+        for panel in panels.values { panel.resetPosition(show: false) }
+        showDock(); strip?.resetPreviewPosition(); strip?.resetPosition()
+    }
+    func toggleStrip() {
+        stripVisible.toggle()
+        if !isDemo { defaults.set(stripVisible, forKey: "strip.visible.v1") }
+        if stripVisible { showStrip() } else { strip?.hide() }
+    }
+    func updateStripOpacity(_ value: Double) { stripOpacity = min(1, max(0.5, value)); strip?.setOpacity(stripOpacity); if !isDemo { defaults.set(stripOpacity, forKey: "strip.opacity.v1") } }
+    func updateStripAppearance(_ value: PanelAppearance) {
+        stripAppearance = value; strip?.setAppearance(value)
+        if !isDemo { defaults.set(value.rawValue, forKey: "strip.appearance.v1") }
+    }
+    func writeSelectedSnapshot(to url: URL) throws { if let id = selectedID { try panels[id]?.writeSnapshot(to: url) } }
+    private func showStrip() { if strip == nil { strip = MultiHostStripController(model: self) }; strip?.show() }
+
+    func save(server: ServerDefinition, connect: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
+        guard !isUpdatingServers, !isShuttingDown else { return }
+        isUpdatingServers = true
+        Task {
+            discardTerminal(for: server.id)
+            if let existing = connections[server.id] { await existing.shutdown() }
+            guard !isShuttingDown else { isUpdatingServers = false; return }
+            if let previous = states[server.id]?.server, !previous.hasSameAuthenticationTarget(as: server) {
+                pendingPasswords.discard(for: server.id)
+            }
+            if let password { pendingPasswords.set(password, for: server.id) }
+            if let state = states[server.id] { state.updateServer(server) }
+            else { createSession(server) }
+            services.resetHost(hostID: server.id, name: server.name)
+            if let index = servers.firstIndex(where: { $0.id == server.id }) { servers[index] = server }
+            else { servers.append(server) }
+            selectedID = server.id
+            persist(); isUpdatingServers = false
+            showDock(focus: server.id)
+            if connect { start(server.id) }
+        }
+    }
+    func delete(server: ServerDefinition) {
+        guard !isUpdatingServers, !isShuttingDown else { return }
+        pendingPasswords.discard(for: server.id)
+        isUpdatingServers = true
+        Task {
+            discardTerminal(for: server.id)
+            if let connection = connections[server.id] {
+                await connection.shutdown()
+                let result = await connection.deleteCredentials()
+                credentialMessage = result.message
+                guard result.success else {
+                    states[server.id]?.isShuttingDown = isShuttingDown
+                    isUpdatingServers = false
+                    return
+                }
+            }
+            guard await services.removeHost(hostID: server.id) else {
+                states[server.id]?.isShuttingDown = isShuttingDown
+                credentialMessage = "凭据已清理，但脱敏快照清理失败；已保留服务器，请检查本地目录权限后重试。"
+                isUpdatingServers = false
+                return
+            }
+            panels.removeValue(forKey: server.id)?.hide()
+            observations.removeValue(forKey: server.id)
+            connections.removeValue(forKey: server.id); states.removeValue(forKey: server.id)
+            servers.removeAll { $0.id == server.id }
+            detachedHostIDs.remove(server.id); persistDetachedPanels()
+            updateDockPreferences {
+                $0.favorites.remove(server.id); $0.rotationExcluded.remove(server.id); $0.order.removeAll { $0 == server.id }
+                if $0.selectedHostID == server.id { $0.selectedHostID = nil }
+            }
+            restoreHostIDs.remove(server.id)
+            if !isDemo { defaults.set(restoreHostIDs.map(\.uuidString).sorted(), forKey: "monitoring.restore-hosts.v1") }
+            if selectedID == server.id { selectedID = servers.first?.id }
+            panelPreferences.remove(hostID: server.id)
+            if !isDemo {
+                defaults.removeObject(forKey: "panel.frame.\(server.id).v1")
+                defaults.removeObject(forKey: "panel.visible.\(server.id)")
+            }
+            persist(); isUpdatingServers = false
+        }
+    }
+    private func forget(for server: ServerDefinition) {
+        guard !isUpdatingServers, !isShuttingDown, let connection = connections[server.id] else { return }
+        pendingPasswords.discard(for: server.id)
+        discardTerminal(for: server.id)
+        isUpdatingServers = true
+        Task { credentialMessage = await connection.deleteCredentials().message; isUpdatingServers = false }
+    }
+    func suspendAll() { for connection in connections.values { connection.suspend() } }
+    func resumeAll() { for connection in connections.values { connection.resume() } }
+    func shutdown() async {
+        isShuttingDown = true
+        watchBridge.stop()
+        strip?.shutdown()
+        for terminal in terminals.values { terminal.stop() }
+        terminals.removeAll()
+        pendingPasswords.discardAll()
+        for state in states.values { state.isShuttingDown = true }
+        for connection in connections.values { connection.disconnect() }
+        presenter.cancelAll()
+        for connection in connections.values { await connection.shutdown() }
+        presenter.cancelAll()
+        await services.shutdown()
+    }
+    private func persist() { if !isDemo, let data = try? JSONEncoder().encode(servers) { defaults.set(data, forKey: "servers.v1") } }
+
+    func jumpChannel(for server: ServerDefinition) -> SSHJumpChannel? {
+        jumpChannels.first { $0.id == server.jumpChannelID }
+    }
+    func channelUseCount(_ id: UUID) -> Int { servers.filter { $0.jumpChannelID == id }.count }
+    func saveJumpChannel(_ channel: SSHJumpChannel) {
+        guard !isUpdatingServers, !isShuttingDown else { return }
+        if let error = channel.validationMessage { channelMessage = error; return }
+        isUpdatingServers = true
+        Task {
+            let attached = servers.filter { $0.jumpChannelID == channel.id }
+            for server in attached {
+                pendingPasswords.discard(for: server.id)
+                discardTerminal(for: server.id)
+                await connections[server.id]?.shutdown()
+            }
+            guard !isShuttingDown else { isUpdatingServers = false; return }
+            if let index = jumpChannels.firstIndex(where: { $0.id == channel.id }) { jumpChannels[index] = channel }
+            else { jumpChannels.append(channel) }
+            for server in attached {
+                states[server.id]?.isShuttingDown = false
+                states[server.id]?.diagnostic = "跳板通道已更新，请重新连接。"
+            }
+            persistJumpChannels(); channelMessage = attached.isEmpty ? "通道已保存，可在服务器连接配置中选择。" : "通道已更新，关联服务器已断开，请重新连接。"
+            isUpdatingServers = false
+        }
+    }
+    func deleteJumpChannel(_ channel: SSHJumpChannel) {
+        guard !isUpdatingServers, !isShuttingDown else { return }
+        guard channelUseCount(channel.id) == 0 else { channelMessage = "请先为关联服务器改选其他通道，再删除。"; return }
+        isUpdatingServers = true
+        Task {
+            do {
+                let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL)
+                try await store.forgetSavedCredentials(configuration: channel.configuration())
+                jumpChannels.removeAll { $0.id == channel.id }
+                persistJumpChannels(); channelMessage = "通道及其保存的凭据已删除。"
+            } catch { channelMessage = "无法清理通道凭据，已保留通道，请重试。" }
+            isUpdatingServers = false
+        }
+    }
+    private func persistJumpChannels() {
+        if !isDemo, let data = try? JSONEncoder().encode(jumpChannels) { defaults.set(data, forKey: "ssh.jump-channels.v1") }
+    }
+}

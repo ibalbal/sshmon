@@ -1,0 +1,8 @@
+// Generated defaults; edit Local.xcconfig for your own signing team.
+MACOSX_DEPLOYMENT_TARGET = 15.0
+SWIFT_VERSION = 6.0
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+SERVERMONITOR_APP_GROUP =
+SERVERMONITOR_WATCH_GROUP = group.local.servermonitor.watch
+#include? "Local.xcconfig"

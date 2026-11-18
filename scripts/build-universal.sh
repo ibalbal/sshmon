@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache"
+export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/module-cache"
+configuration="${CONFIGURATION:-release}"
+CONFIGURATION="$configuration" bash scripts/build-app.sh
+native_dir="$(swift build --disable-sandbox --configuration "$configuration" --show-bin-path)"
+case "$(uname -m)" in
+  arm64) other_arch="x86_64" ;;
+  x86_64) other_arch="arm64" ;;
+  *) printf '%s\n' 'Unsupported build host architecture.' >&2; exit 1 ;;
+esac
+other_scratch="$PWD/.build/cross-$other_arch"
+for product in ServerMonitorApp ServerMonitorAskpass; do
+  swift build --disable-sandbox --configuration "$configuration" \
+    --scratch-path "$other_scratch" --triple "$other_arch-apple-macosx15.0" --product "$product"
+done
+other_dir="$(swift build --disable-sandbox --configuration "$configuration" \
+  --scratch-path "$other_scratch" --triple "$other_arch-apple-macosx15.0" --show-bin-path)"
+app_dir="$PWD/build/Server Monitor.app"
+staging="$PWD/.build/universal-stage"
+mkdir -p "$staging"
+for product in ServerMonitorApp ServerMonitorAskpass; do
+  /usr/bin/lipo -create "$native_dir/$product" "$other_dir/$product" -output "$staging/$product"
+done
+cp "$staging/ServerMonitorApp" "$app_dir/Contents/MacOS/ServerMonitorApp"
+cp "$staging/ServerMonitorAskpass" "$app_dir/Contents/Helpers/ServerMonitorAskpass"
+/usr/bin/codesign --force --sign - --identifier local.servermonitor.askpass "$app_dir/Contents/Helpers/ServerMonitorAskpass"
+/usr/bin/codesign --force --sign - --identifier local.servermonitor.prototype "$app_dir"
+/usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/ServerMonitorAskpass"
+/usr/bin/codesign --verify --strict --all-architectures "$app_dir"
+/usr/bin/lipo -archs "$app_dir/Contents/MacOS/ServerMonitorApp"
+printf '%s\n' "Built universal development app: $app_dir"

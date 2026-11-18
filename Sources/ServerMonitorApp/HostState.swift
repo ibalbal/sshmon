@@ -1,0 +1,282 @@
+import AppKit
+import Combine
+import Foundation
+import ServerMonitorCore
+
+struct MetricPoint: Identifiable {
+    let id = UUID()
+    let date: Date
+    let value: Double?
+}
+
+enum ResourceSort: String, CaseIterable { case cpu = "CPU", memory = "内存" }
+enum HistoryPeriod: String, CaseIterable, Sendable {
+    case hour = "1 小时", day = "24 小时"
+    var duration: TimeInterval { self == .hour ? 3600 : 86400 }
+}
+enum HistoryMetric: String, CaseIterable { case cpu = "CPU", memory = "内存" }
+struct HistoryChartPoint: Sendable {
+    let date: Date
+    let sessionID: UUID?
+    let cpu: Double?
+    let memory: Double?
+}
+
+@MainActor
+final class HostState: ObservableObject {
+    @Published var server: ServerDefinition
+    var availableServers: (() -> [ServerDefinition])?
+    var jumpHostProvider: (() -> SSHJumpChannel?)?
+    var showHost: ((UUID) -> Void)?
+    var servers: [ServerDefinition] { availableServers?() ?? [server] }
+    var selectedID: UUID? { server.id }
+    @Published var preferences = PanelPreferences()
+    @Published var connecting = false
+    @Published var connectionMessage = "尚未连接"
+    @Published var diagnostic = ""
+    @Published var credentialMessage = ""
+    @Published var lastChecked: Date?
+    @Published var useSavedCredentials = true
+    @Published var isMonitoring = false
+    @Published var isShuttingDown = false
+    @Published var isManagingCredentials = false
+    @Published private(set) var snapshot: LinuxMetricsSnapshot?
+    var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
+    var connectionStateDidChange: ((UUID) -> Void)?
+    var connectionAttemptDidBegin: (() -> Void)?
+    var requestHistory: ((HistoryPeriod) async throws -> [HistoryChartPoint])?
+    @Published private(set) var storedHistory: [HistoryChartPoint] = []
+    @Published private(set) var historyMessage = "仅记录 Mac 连接期间的数据；断线留空。"
+    @Published private(set) var loadingHistory = false
+    @Published var historyVisible = false
+    @Published var historyPeriod: HistoryPeriod = .hour
+    @Published var historyMetric: HistoryMetric = .cpu
+    @Published var alertMessage = ""
+    @Published var persistenceWarning = ""
+    private var historyQueryTask: Task<Void, Never>?
+    private var historyQueryGeneration = UUID()
+    private var lastHistoryRefresh: Date?
+    @Published private(set) var cpuHistory: [MetricPoint] = []
+    @Published private(set) var uploadHistory: [MetricPoint] = []
+    @Published private(set) var downloadHistory: [MetricPoint] = []
+    @Published private(set) var diskReadHistory: [MetricPoint] = []
+    @Published private(set) var diskWriteHistory: [MetricPoint] = []
+    @Published private(set) var networkName: String?
+    @Published private(set) var diskID: String?
+    @Published var volumeID: String?
+    @Published var temperatureID: String?
+    @Published var demoMaximum = false
+    let isDemo: Bool
+    var showSettings: (() -> Void)?
+    var openTerminal: (() -> Void)?
+    var applyPanelPreferences: (() -> Void)?
+    var resetPosition: (() -> Void)?
+    var hidePanel: (() -> Void)?
+    var connectionTask: Task<Void, Never>?
+    private(set) var connectionGeneration = UUID()
+    var cancelConnection: (() -> Void)?
+    var connectSelected: (() -> Void)?
+    var forgetCredentials: ((ServerDefinition) -> Void)?
+    var preferencesDidChange: ((PanelPreferences) -> Void)?
+    private var lastCPUAt: Date?
+    private var lastNetworkAt: Date?
+    private var lastDiskAt: Date?
+
+    init(server: ServerDefinition, isDemo: Bool = false) {
+        self.server = server
+        self.isDemo = isDemo
+        preferences.clickThrough = false
+    }
+
+    var selectedServer: ServerDefinition? { server }
+    var title: String { server.displayName }
+    var selectedNetwork: LinuxNetworkInterface? { snapshot?.networks.first { $0.name == networkName } }
+    var selectedDisk: LinuxDiskUsage? { snapshot?.disks.first { $0.id == diskID } }
+    var selectedVolume: LinuxVolumeUsage? { snapshot?.volumes.first { $0.id == volumeID } }
+    var selectedTemperature: LinuxTemperature? { snapshot?.temperatures.first { $0.id == temperatureID } }
+    func selectServer(_ id: UUID?) { if let id { showHost?(id) } }
+
+    func updateServer(_ value: ServerDefinition) {
+        server = value; isShuttingDown = false; resetMetrics()
+    }
+
+    func updatePreferences(_ update: (inout PanelPreferences) -> Void) {
+        update(&preferences)
+        preferencesDidChange?(preferences)
+        applyPanelPreferences?()
+    }
+
+    func applyPreferences(_ value: PanelPreferences) {
+        preferences = value
+        applyPanelPreferences?()
+    }
+
+    func beginMonitoring() {
+        connectionGeneration = UUID()
+        connecting = true
+        isMonitoring = false
+        connectionMessage = "正在连接 SSH"
+        diagnostic = ""
+        credentialMessage = ""
+        resetHistory()
+        connectionAttemptDidBegin?()
+    }
+
+    func apply(_ value: LinuxMetricsSnapshot) {
+        if let old = snapshot, value.serverUptime < old.serverUptime { resetHistory() }
+        snapshot = value
+        diagnostic = value.diagnostics.map(cleanLabel).joined(separator: "\n")
+        lastChecked = value.modules["cpu"]?.sampledAt ?? value.modules["memory"]?.sampledAt
+        connecting = false
+        isMonitoring = true
+        connectionMessage = "SSH · 实时"
+        if value.networks.first(where: { $0.name == networkName }) == nil {
+            selectNetwork(value.networks.first(where: { !$0.isVirtual && $0.name != "lo" })?.name
+                ?? value.networks.first(where: { $0.name != "lo" })?.name)
+        }
+        if value.disks.first(where: { $0.id == diskID }) == nil {
+            selectDisk(value.disks.first(where: { !$0.isPartition })?.id ?? value.disks.first?.id)
+        }
+        if value.volumes.first(where: { $0.id == volumeID }) == nil {
+            volumeID = value.volumes.first(where: { $0.mountPoint == "/" })?.id ?? value.volumes.first?.id
+        }
+        if value.temperatures.first(where: { $0.id == temperatureID }) == nil {
+            temperatureID = value.temperatures.first(where: { $0.isCPUCandidate })?.id
+        }
+        if let date = value.modules["cpu"]?.sampledAt, date != lastCPUAt {
+            append(value.cpu?.overallPercent, at: date, to: &cpuHistory)
+            lastCPUAt = date
+        }
+        if let date = value.modules["network"]?.sampledAt, date != lastNetworkAt {
+            append(selectedNetwork?.transmitBytesPerSecond, at: date, to: &uploadHistory)
+            append(selectedNetwork?.receiveBytesPerSecond, at: date, to: &downloadHistory)
+            lastNetworkAt = date
+        }
+        if let date = value.modules["disks"]?.sampledAt, date != lastDiskAt {
+            append(selectedDisk?.readBytesPerSecond, at: date, to: &diskReadHistory)
+            append(selectedDisk?.writeBytesPerSecond, at: date, to: &diskWriteHistory)
+            lastDiskAt = date
+        }
+        snapshotDidChange?(server.id, value)
+        if historyVisible, lastHistoryRefresh.map({ value.receivedAt.timeIntervalSince($0) >= 30 }) ?? true { refreshStoredHistory() }
+    }
+
+    func selectNetwork(_ name: String?) {
+        guard name != networkName else { return }
+        networkName = name
+        uploadHistory = []; downloadHistory = []; lastNetworkAt = nil
+    }
+
+    func selectDisk(_ id: String?) {
+        guard id != diskID else { return }
+        diskID = id
+        diskReadHistory = []; diskWriteHistory = []; lastDiskAt = nil
+    }
+
+    func disconnect() { cancelConnection?() }
+
+    func invalidateConnection() {
+        connectionGeneration = UUID()
+        connectionTask?.cancel()
+        finishConnection()
+        connectionMessage = "已断开"
+        // Retain the last snapshot and its timestamp. Missing samples are never zero-filled.
+    }
+
+    func finishConnection() {
+        connecting = false
+        isMonitoring = false
+        connectionStateDidChange?(server.id)
+    }
+
+    func isStale(at date: Date) -> Bool {
+        guard let lastChecked else { return true }
+        return !isMonitoring || date.timeIntervalSince(lastChecked) > 6
+    }
+
+    func moduleDescription(_ key: String) -> String {
+        guard let status = snapshot?.modules[key] else { return connecting ? "等待采样" : "尚未采样" }
+        if let message = status.message, !message.isEmpty { return cleanLabel(message) }
+        switch status.availability {
+        case .available: return "暂无记录"
+        case .warmingUp: return "采样中"
+        case .unavailable: return "不可用"
+        case .permissionDenied: return "无读取权限"
+        case .notInstalled: return "未安装"
+        case .stale: return "数据过期"
+        case .error: return "采集失败"
+        }
+    }
+
+    private func resetMetrics() {
+        snapshot = nil; lastChecked = nil
+        storedHistory = []; lastHistoryRefresh = nil; alertMessage = ""
+        networkName = nil; diskID = nil; volumeID = nil; temperatureID = nil
+        connectionMessage = "尚未连接"; diagnostic = ""
+        resetHistory()
+    }
+
+    private func resetHistory() {
+        cpuHistory = []; uploadHistory = []; downloadHistory = []; diskReadHistory = []; diskWriteHistory = []
+        lastCPUAt = nil; lastNetworkAt = nil; lastDiskAt = nil
+    }
+
+    func refreshStoredHistory() {
+        historyQueryTask?.cancel()
+        historyQueryGeneration = UUID()
+        let generation = historyQueryGeneration, period = historyPeriod
+        lastHistoryRefresh = Date()
+        guard !isDemo, let requestHistory else {
+            storedHistory = []
+            historyMessage = isDemo ? "DEMO 不读取或写入真实历史。" : "历史存储尚未就绪。"
+            return
+        }
+        loadingHistory = true
+        historyQueryTask = Task { [weak self] in
+            do {
+                let points = try await requestHistory(period)
+                guard !Task.isCancelled, let self, historyQueryGeneration == generation else { return }
+                storedHistory = points; loadingHistory = false
+                historyMessage = points.isEmpty ? "所选范围暂无已保存数据。" : "\(period.rawValue) · 仅连接期间采样 · 断线留空"
+            } catch {
+                guard !Task.isCancelled, let self, historyQueryGeneration == generation else { return }
+                loadingHistory = false; historyMessage = "历史读取失败：\(cleanLabel(error.localizedDescription))"
+            }
+        }
+    }
+
+    private func append(_ value: Double?, at date: Date, to history: inout [MetricPoint]) {
+        history.append(MetricPoint(date: date, value: value.flatMap { $0.isFinite ? $0 : nil }))
+        history.removeAll { date.timeIntervalSince($0.date) > 60 }
+        if history.count > 120 { history.removeFirst(history.count - 120) }
+    }
+
+}
+
+func cleanLabel(_ text: String) -> String {
+    String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(200))
+}
+
+// Explicit units keep memory and capacity readings independent of host locale.
+enum MetricFormat {
+    static func percent(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return String(format: "%.1f%%", locale: Locale(identifier: "en_US_POSIX"), value)
+    }
+    static func bytes(_ value: UInt64?) -> String {
+        guard let value else { return "—" }
+        return size(Double(value), binary: true)
+    }
+    static func rate(_ value: Double?) -> String {
+        guard let value, value.isFinite, value >= 0 else { return "—" }
+        return size(value, binary: false) + "/s"
+    }
+    private static func size(_ value: Double, binary: Bool) -> String {
+        let base = binary ? 1024.0 : 1000.0
+        let units = binary ? ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] : ["B", "KB", "MB", "GB", "TB", "PB"]
+        var amount = value; var index = 0
+        while amount >= base && index < units.count - 1 { amount /= base; index += 1 }
+        let format = index == 0 || amount >= 100 ? "%.0f %@" : "%.1f %@"
+        return String(format: format, locale: Locale(identifier: "en_US_POSIX"), amount, units[index])
+    }
+}

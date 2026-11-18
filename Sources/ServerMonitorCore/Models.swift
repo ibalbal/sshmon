@@ -1,0 +1,132 @@
+import Foundation
+
+public enum AuthenticationMethod: String, Codable, CaseIterable, Sendable {
+    case password
+    case privateKey
+    case agent
+
+    public var title: String {
+        switch self {
+        case .password: return "账号密码"
+        case .privateKey: return "SSH 私钥"
+        case .agent: return "SSH 配置 / Agent"
+        }
+    }
+}
+
+/// Connection metadata only. Credentials are deliberately excluded from persistence.
+public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var host: String
+    public var port: Int
+    public var username: String
+    public var authentication: AuthenticationMethod
+    public var privateKeyPath: String
+    public var usesSSHConfig: Bool
+    public var connectionTimeoutSeconds: Int
+    public var jumpChannelID: UUID?
+
+    public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
+                username: String = "", authentication: AuthenticationMethod = .agent,
+                privateKeyPath: String = "", usesSSHConfig: Bool = true, connectionTimeoutSeconds: Int = 30, jumpChannelID: UUID? = nil) {
+        self.id = id
+        self.name = name
+        self.host = host
+        self.port = port
+        self.username = username
+        self.authentication = authentication
+        self.privateKeyPath = privateKeyPath
+        self.usesSSHConfig = usesSSHConfig
+        self.connectionTimeoutSeconds = connectionTimeoutSeconds
+        self.jumpChannelID = jumpChannelID
+    }
+
+    enum CodingKeys: CodingKey { case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        host = try c.decode(String.self, forKey: .host)
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 22
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        authentication = try c.decodeIfPresent(AuthenticationMethod.self, forKey: .authentication) ?? .agent
+        privateKeyPath = try c.decodeIfPresent(String.self, forKey: .privateKeyPath) ?? ""
+        usesSSHConfig = try c.decodeIfPresent(Bool.self, forKey: .usesSSHConfig) ?? true
+        let timeout = try c.decodeIfPresent(Int.self, forKey: .connectionTimeoutSeconds) ?? 30
+        connectionTimeoutSeconds = (5...300).contains(timeout) ? timeout : 30
+        jumpChannelID = try c.decodeIfPresent(UUID.self, forKey: .jumpChannelID)
+    }
+
+    public var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? host : name }
+
+    public func hasSameAuthenticationTarget(as other: Self) -> Bool {
+        id == other.id && host == other.host && port == other.port && username == other.username
+            && authentication == other.authentication && privateKeyPath == other.privateKeyPath && usesSSHConfig == other.usesSSHConfig && jumpChannelID == other.jumpChannelID
+    }
+
+    public var validationMessage: String? {
+        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else { return "请输入服务器地址或 SSH Host 别名。" }
+        guard !address.hasPrefix("-"), !address.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) else {
+            return "地址不能以连字符开头，也不能包含空白字符。"
+        }
+        guard (1...65535).contains(port) else { return "端口应为 1–65535。" }
+        guard (5...300).contains(connectionTimeoutSeconds) else { return "SSH 超时应为 5–300 秒。" }
+        if (!usesSSHConfig || jumpChannelID != nil) && username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "直接连接时请输入 Linux 用户名。"
+        }
+        if authentication == .privateKey && privateKeyPath.isEmpty { return "请选择私钥文件。" }
+        return nil
+    }
+}
+
+public enum PanelModule: String, Codable, CaseIterable, Sendable, Identifiable {
+    case cpu, memory, network, disks, containers, processes
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .cpu: return "CPU / 温度"
+        case .memory: return "内存"
+        case .network: return "网络"
+        case .disks: return "磁盘"
+        case .containers: return "容器"
+        case .processes: return "进程"
+        }
+    }
+}
+
+public enum PanelAppearance: String, Codable, CaseIterable, Sendable {
+    case system, dark, light
+    public var title: String {
+        switch self { case .system: return "跟随系统"; case .dark: return "深色"; case .light: return "浅色" }
+    }
+}
+
+public struct PanelPreferences: Codable, Equatable, Sendable {
+    public var appearance: PanelAppearance = .dark
+    public var alwaysOnTop = true
+    public var allSpaces = true
+    public var clickThrough = false
+    public var compact = false
+    public var width: Double = 320
+    public var opacity: Double = 0.96
+    public var moduleOrder: [PanelModule] = PanelModule.allCases
+    public var hiddenModules: Set<PanelModule> = []
+    public init() {}
+    enum CodingKeys: CodingKey { case appearance, alwaysOnTop, allSpaces, clickThrough, compact, width, opacity, moduleOrder, hiddenModules }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        appearance = try c.decodeIfPresent(PanelAppearance.self, forKey: .appearance) ?? .dark
+        alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? true
+        allSpaces = try c.decodeIfPresent(Bool.self, forKey: .allSpaces) ?? true
+        clickThrough = try c.decodeIfPresent(Bool.self, forKey: .clickThrough) ?? false
+        compact = try c.decodeIfPresent(Bool.self, forKey: .compact) ?? false
+        width = min(440, max(280, try c.decodeIfPresent(Double.self, forKey: .width) ?? 320))
+        opacity = min(1, max(0.75, try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.96))
+        let saved = try c.decodeIfPresent([PanelModule].self, forKey: .moduleOrder) ?? []
+        moduleOrder = saved.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        moduleOrder += PanelModule.allCases.filter { !moduleOrder.contains($0) }
+        hiddenModules = try c.decodeIfPresent(Set<PanelModule>.self, forKey: .hiddenModules) ?? []
+    }
+}

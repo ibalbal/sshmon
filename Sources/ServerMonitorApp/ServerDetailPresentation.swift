@@ -1,0 +1,102 @@
+import AppKit
+import Combine
+
+/// One clock drives the native window, the metric column and the shell reveal.
+/// It can reverse from its current position without rebuilding the terminal.
+@MainActor
+final class ServerDetailPresentation: ObservableObject {
+    @Published private(set) var monitorWidth: CGFloat = 320
+    @Published private(set) var terminal: SSHTerminalSession?
+    @Published private(set) var terminalOpacity: Double = 0
+    @Published private(set) var isAnimating = false
+    private var timer: Timer?
+    private var finishAction: (() -> Void)?
+    private weak var frozenTerminal: SSHShellView?
+    private var startedAt: TimeInterval?
+
+    func prepare(terminal: SSHTerminalSession?, monitorWidth: CGFloat) {
+        cancel()
+        self.terminal = terminal
+        self.monitorWidth = monitorWidth
+        terminalOpacity = terminal == nil ? 0 : 1
+    }
+
+    func transition(window: NSWindow, frame target: CGRect, monitorWidth targetWidth: CGFloat,
+                    terminal targetTerminal: SSHTerminalSession?, minimumSize: CGSize, maximumSize: CGSize,
+                    animated: Bool, completion: (() -> Void)? = nil) {
+        cancel()
+        let startFrame = window.frame, startWidth = monitorWidth
+        let startOpacity = terminalOpacity
+        if let targetTerminal { terminal = targetTerminal }
+        let endOpacity: Double = targetTerminal == nil ? 0 : 1
+        let complete = { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.monitorWidth = targetWidth
+            self.terminalOpacity = endOpacity
+            window.setFrame(target, display: true)
+            self.terminal = targetTerminal
+            window.minSize = NSSize(width: 1, height: 1)
+            window.maxSize = maximumSize
+            window.minSize = minimumSize
+            self.releaseGeometry()
+            window.contentView?.layoutSubtreeIfNeeded()
+            targetTerminal?.refreshDimensions()
+            completion?()
+        }
+        let shouldAnimate = animated && window.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && (startFrame != target || abs(startWidth - targetWidth) > 0.5)
+        guard shouldAnimate else { complete(); return }
+
+        // Destination limits must not snap the start frame before it animates.
+        window.minSize = NSSize(width: 1, height: 1)
+        window.maxSize = NSSize(width: max(maximumSize.width, startFrame.width, target.width),
+                                height: max(maximumSize.height, startFrame.height, target.height))
+        frozenTerminal = terminal?.terminal
+        frozenTerminal?.beginGeometryTransition()
+        isAnimating = true
+        finishAction = complete
+        startedAt = nil
+        let duration = 0.28
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak window] animationTimer in
+            guard self != nil, window != nil else { animationTimer.invalidate(); return }
+            MainActor.assumeIsolated {
+                guard let self, let window else { return }
+                // Begin after the first layout/render, so creating a cold native
+                // terminal view cannot consume most of the visible transition.
+                let now = ProcessInfo.processInfo.systemUptime
+                if self.startedAt == nil { self.startedAt = now }
+                let progress = min(1, (now - (self.startedAt ?? now)) / duration)
+                let eased = progress < 0.5 ? 4 * progress * progress * progress : 1 - pow(-2 * progress + 2, 3) / 2
+                self.monitorWidth = startWidth + (targetWidth - startWidth) * eased
+                self.terminalOpacity = startOpacity + (endOpacity - startOpacity) * eased
+                window.setFrame(CGRect(
+                    x: startFrame.minX + (target.minX - startFrame.minX) * eased,
+                    y: startFrame.minY + (target.minY - startFrame.minY) * eased,
+                    width: startFrame.width + (target.width - startFrame.width) * eased,
+                    height: startFrame.height + (target.height - startFrame.height) * eased), display: true)
+                if progress >= 1 { self.finish() }
+            }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func finish() {
+        timer?.invalidate(); timer = nil
+        let action = finishAction; finishAction = nil
+        isAnimating = false
+        action?()
+    }
+
+    func cancel() {
+        timer?.invalidate(); timer = nil; finishAction = nil
+        isAnimating = false
+        releaseGeometry()
+    }
+
+    private func releaseGeometry() {
+        frozenTerminal?.endGeometryTransition()
+        frozenTerminal?.superview?.needsLayout = true
+        frozenTerminal = nil
+    }
+}

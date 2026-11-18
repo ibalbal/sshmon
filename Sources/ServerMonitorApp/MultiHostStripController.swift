@@ -1,0 +1,512 @@
+import AppKit
+import Combine
+import QuartzCore
+import SwiftUI
+import ServerMonitorCore
+
+@MainActor
+final class MonitorDockSession: ObservableObject {
+    unowned let model: AppModel
+    @Published private(set) var currentID: UUID?
+    @Published private(set) var previewID: UUID?
+    @Published private(set) var held = false
+    @Published private(set) var paused = false
+    @Published private(set) var terminalExpanded = false
+    @Published private(set) var terminalInputFocused = false
+    @Published private(set) var lastAdvance: TimeInterval = 0
+    @Published var query = "" { didSet { changedFilter?() } }
+    @Published var alertsOnly = false { didSet { changedFilter?() } }
+    var resetDockPosition: (() -> Void)?
+    var changedFilter: (() -> Void)?
+    var visibleServers: [ServerDefinition] {
+        model.orderedDockServers.filter { server in
+            (query.isEmpty || server.displayName.localizedCaseInsensitiveContains(query) || server.host.localizedCaseInsensitiveContains(query))
+                && (!alertsOnly || isAlert(server.id))
+        }
+    }
+    private(set) var interaction = MonitorDockInteraction()
+    private(set) var preferences = MonitorDockPreferences()
+    private(set) var ids: [UUID] = []
+    var changedPreview: (() -> Void)?
+    var focusPreview: (() -> Void)?
+    var changedWorkspace: (() -> Void)?
+    var terminalInputIsFocused: (() -> Bool)?
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    init(model: AppModel) { self.model = model }
+    func configure(ids: [UUID], preferences: MonitorDockPreferences) {
+        let selectedChanged = self.preferences.selectedHostID != preferences.selectedHostID
+        let behaviorChanged = self.preferences.expanded != preferences.expanded
+            || self.preferences.carouselEnabled != preferences.carouselEnabled
+            || self.preferences.carouselInterval != preferences.carouselInterval
+        self.ids = preferences.orderedIDs(ids); self.preferences = preferences
+        interaction.synchronize(ids: self.ids, preferred: preferences.selectedHostID, now: now)
+        if selectedChanged, let id = preferences.selectedHostID, ids.contains(id) {
+            interaction.choose(id, hold: false, now: now)
+        }
+        if behaviorChanged { interaction.resetClock(now: now) }
+        interaction.tick(ids: self.ids, preferences: preferences, now: now)
+        publish()
+    }
+    func tick() {
+        refreshTerminalFocus()
+        interaction.tick(ids: ids, preferences: preferences, now: now); publish()
+    }
+    func interactionClockReset() { interaction.resetClock(now: now); publish() }
+    func hover(_ id: UUID, entered: Bool) {
+        guard preferences.hoverPreview else { return }
+        refreshTerminalFocus()
+        interaction.hover(id, entered: entered, now: now); publish()
+    }
+    func refreshTerminalFocus() { interaction.setTerminalInputFocused(terminalInputIsFocused?() ?? false, now: now) }
+    func setTerminalExpanded(_ value: Bool) { interaction.setTerminalExpanded(value, now: now); publish() }
+    func pointer(dock: Bool? = nil, preview: Bool? = nil) {
+        interaction.pointer(dock: dock, preview: preview, now: now); publish()
+    }
+    func open(_ id: UUID) {
+        guard ids.contains(id) else { return }
+        interaction.choose(id, hold: true, now: now); publish()
+        model.updateDockPreferences { $0.selectedHostID = id }
+        focusPreview?()
+    }
+    func keepOpen() { if !held, let id = previewID { open(id) } }
+    func dismiss() { interaction.dismiss(now: now); publish() }
+    func step(_ delta: Int) {
+        interaction.step(delta, ids: ids, now: now); publish()
+        let selected = interaction.currentID
+        model.updateDockPreferences { $0.selectedHostID = selected }
+    }
+    func select(_ id: UUID) {
+        guard let destination = ids.firstIndex(of: id), let currentID,
+              let current = ids.firstIndex(of: currentID) else { return }
+        step(destination - current)
+    }
+    func setMenuOpen(_ value: Bool) { interaction.setMenuOpen(value, now: now); publish() }
+    func drag(_ value: Bool, dismissPreview: Bool = true) { interaction.setDragging(value, now: now, dismissPreview: dismissPreview); publish() }
+    func toggleExpanded() {
+        if let id = previewID { interaction.choose(id, hold: false, now: now) }
+        dismiss(); query = ""; alertsOnly = false
+        model.updateDockPreferences { $0.expanded.toggle(); $0.selectedHostID = interaction.currentID }
+    }
+    func detach(_ id: UUID) { model.showPanel(for: id); dismiss() }
+    func favorite(_ id: UUID) {
+        model.updateDockPreferences { if !$0.favorites.insert(id).inserted { $0.favorites.remove(id) } }
+    }
+    func addServer() { model.selectServer(nil); model.openSettings?() }
+    func showSettings() { model.showGlobalSettings(page: .strip); model.openSettings?() }
+    func showAlerts() {
+        dismiss(); query = ""; alertsOnly = true
+        model.updateDockPreferences { $0.expanded = true }
+    }
+    func isAlert(_ id: UUID, at date: Date = .now) -> Bool {
+        guard let state = model.states[id] else { return false }
+        return !state.alertMessage.isEmpty || (state.isMonitoring && state.isStale(at: date))
+    }
+    private func publish() {
+        let previewChanged = previewID != interaction.previewID
+        let workspaceChanged = terminalExpanded != interaction.terminalExpanded
+        if currentID != interaction.currentID { currentID = interaction.currentID }
+        if previewChanged { previewID = interaction.previewID }
+        if held != interaction.held { held = interaction.held }
+        if paused != interaction.paused { paused = interaction.paused }
+        if lastAdvance != interaction.lastAdvance { lastAdvance = interaction.lastAdvance }
+        if workspaceChanged { terminalExpanded = interaction.terminalExpanded }
+        if terminalInputFocused != interaction.terminalInputFocused { terminalInputFocused = interaction.terminalInputFocused }
+        if previewChanged { changedPreview?() }
+        else if workspaceChanged { changedWorkspace?() }
+    }
+}
+
+@MainActor
+final class MultiHostStripController: NSObject, NSWindowDelegate {
+    let panel: DockPanel
+    let preview = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+    private unowned let model: AppModel
+    let session: MonitorDockSession
+    private var subscriptions: Set<AnyCancellable> = []
+    private var timer: Timer?
+    private var notifications: [NSObjectProtocol] = []
+    private var localMouse: Any?
+    private var globalMouse: Any?
+    private var stopped = false
+    private var sizing = false
+    private var detailPlacement = FloatingDetailPlacement()
+    private var workspaceObserver: NSObjectProtocol?
+    private var draggingPreview = false
+    private var hostIDs: [UUID] = []
+    private var presentedTerminal: SSHTerminalSession?
+    private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
+    private var previewHeight: CGFloat = 680
+    private var layoutWasExpanded = false
+    private var narrowFrameBeforeExpansion: CGRect?
+    let presentation = ServerDetailPresentation()
+    private var renderedHostID: UUID?
+
+    init(model: AppModel) {
+        self.model = model; session = MonitorDockSession(model: model)
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let size = MonitorDockLayout.size(expanded: model.dockPreferences.expanded, hostCount: model.servers.count, screen: screen.size)
+        let initial = CGRect(x: screen.maxX - size.width - 24, y: screen.minY + 24, width: size.width, height: size.height)
+        panel = DockPanel(contentRect: initial, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init()
+        for window in [panel, preview] {
+            window.hidesOnDeactivate = false; window.isReleasedWhenClosed = false
+            window.isFloatingPanel = true; window.becomesKeyOnlyIfNeeded = true
+            window.level = .floating; window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true; window.delegate = self
+            window.onEscape = { [weak self] in
+                self?.session.dismiss()
+                self?.panel.makeKeyAndOrderFront(nil)
+                self?.panel.makeFirstResponder(nil)
+            }
+        }
+        preview.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+        panel.title = "多服务器监控坞"; preview.title = "服务器详情"
+        panel.onStep = { [weak self] delta in self?.session.step(delta) }
+        panel.onOpen = { [weak self] in if let id = self?.session.currentID { self?.session.open(id) } }
+        let hosting = floatingHostingView(rootView: MonitorDockView(model: model, session: session),
+            drag: { [weak self] moving in
+                self?.session.drag(moving)
+                if !moving { self?.persist(); self?.updateDemoPositionTitle() }
+            })
+        hosting.sizingOptions = []
+        panel.contentView = hosting
+        if !model.isDemo, let saved = UserDefaults.standard.string(forKey: "dock.frame.v2") {
+            let old = NSRectFromString(saved)
+            panel.setFrameOrigin(CGPoint(x: old.maxX - size.width, y: old.minY))
+        }
+        if !model.isDemo, let data = UserDefaults.standard.data(forKey: "dock.detail-placement.v1"),
+           let saved = try? JSONDecoder().decode(FloatingDetailPlacement.self, from: data) { detailPlacement = saved }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+                MainActor.assumeIsolated { self?.applicationActivated(processIdentifier: app.processIdentifier) }
+            }
+        session.changedPreview = { [weak self] in self?.renderPreview() }
+        session.changedWorkspace = { [weak self] in self?.renderPreview() }
+        session.terminalInputIsFocused = { [weak self] in
+            guard let self, self.session.terminalExpanded, self.preview.isVisible, self.preview.isKeyWindow,
+                  let terminal = self.presentedTerminal else { return false }
+            return terminal.terminal.ownsInputResponder
+        }
+        preview.onInputFocusChanged = { [weak self] _ in
+            guard let self, let terminal = self.presentedTerminal else { return }
+            let focused = self.preview.isKeyWindow && terminal.terminal.ownsInputResponder
+            if terminal.inputFocused != focused { terminal.inputFocused = focused }
+            self.session.refreshTerminalFocus()
+        }
+        session.resetDockPosition = { [weak self] in self?.resetPosition() }
+        session.changedFilter = { [weak self] in self?.resize() }
+        session.focusPreview = { [weak self] in
+            guard let self, self.preview.isVisible, !self.preview.isKeyWindow else { return }
+            self.preview.makeKeyAndOrderFront(nil)
+        }
+        synchronizeModel()
+        // @Published emits in willSet. Resizing synchronously there can force
+        // NSHostingView to render the previous mode inside the new window size.
+        model.$servers.sink { [weak self] _ in
+            Task { @MainActor in self?.synchronizeModel() }
+        }.store(in: &subscriptions)
+        model.$dockPreferences.sink { [weak self] _ in
+            Task { @MainActor in self?.synchronizeModel() }
+        }.store(in: &subscriptions)
+        let center = NotificationCenter.default
+        notifications.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.resize(); self?.persist() }
+        })
+        notifications.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session.setMenuOpen(true) }
+        })
+        notifications.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session.setMenuOpen(false) }
+        })
+        localMouse = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.closeIfOutside(event: event) }
+            return event
+        }
+        globalMouse = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.closeIfOutside() }
+        }
+        setOpacity(model.stripOpacity); setAppearance(model.stripAppearance); resize()
+    }
+
+    func show() {
+        guard !stopped else { return }
+        panel.orderFrontRegardless()
+        updateDemoPositionTitle()
+        guard timer == nil else { return }
+        session.interactionClockReset()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common); self.timer = timer
+    }
+    func hide() {
+        timer?.invalidate(); timer = nil
+        session.dismiss(); preview.orderOut(nil); panel.orderOut(nil)
+    }
+    func closePreview() { session.dismiss() }
+    func openTerminal(for id: UUID) {
+        session.open(id)
+        session.setTerminalExpanded(true)
+        presentedTerminal?.activate(in: preview, focus: true)
+    }
+    func collapseTerminal(for id: UUID) {
+        if session.previewID == id { session.setTerminalExpanded(false) }
+    }
+    private func toggleTerminal() {
+        if session.terminalExpanded { session.setTerminalExpanded(false) }
+        else {
+            session.setTerminalExpanded(true)
+            presentedTerminal?.activate(in: preview, focus: true)
+        }
+    }
+    func refreshPreview(for id: UUID) {
+        guard session.previewID == id, let state = model.states[id] else { return }
+        preview.appearance = state.preferences.appearance.nativeAppearance
+        preview.alphaValue = state.preferences.opacity
+        positionPreview()
+    }
+    func shutdown() {
+        stopped = true; hide(); subscriptions.removeAll()
+        for observer in notifications { NotificationCenter.default.removeObserver(observer) }
+        notifications.removeAll()
+        if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }; workspaceObserver = nil
+        if let localMouse { NSEvent.removeMonitor(localMouse) }; localMouse = nil
+        if let globalMouse { NSEvent.removeMonitor(globalMouse) }; globalMouse = nil
+        preview.contentView = nil; panel.contentView = nil
+    }
+    func setOpacity(_ value: Double) { panel.alphaValue = value; preview.alphaValue = value }
+    func setAppearance(_ value: PanelAppearance) { panel.appearance = value.nativeAppearance }
+    func restoreInteraction() { panel.ignoresMouseEvents = false; preview.ignoresMouseEvents = false }
+    func resetPosition() {
+        session.dismiss()
+        let screen = MonitorScreenGeometry.visibleFrame(for: panel)
+        panel.setFrameOrigin(CGPoint(x: screen.maxX - panel.frame.width - 24, y: screen.minY + 24))
+        resize(); persist(); show()
+    }
+    func resetPreviewPosition() {
+        detailPlacement.reset(); persistDetailPlacement()
+        narrowFrameBeforeExpansion = nil
+        positionPreview(animated: true, resetAnchor: true)
+    }
+    private func persistDetailPlacement() {
+        if !model.isDemo, let data = try? JSONEncoder().encode(detailPlacement) {
+            UserDefaults.standard.set(data, forKey: "dock.detail-placement.v1")
+        }
+    }
+    func windowDidMove(_ notification: Notification) {
+        guard !sizing, (notification.object as? NSWindow) === panel else { return }
+        positionPreview()
+        updateDemoPositionTitle()
+        if !session.interaction.dragging { persist() }
+    }
+    func windowDidBecomeKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === preview { session.keepOpen() }
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === preview { presentedTerminal?.inputFocused = false; session.refreshTerminalFocus() }
+    }
+    func windowWillStartLiveResize(_ notification: Notification) {
+        if (notification.object as? NSWindow) === preview { presentation.finish() }
+    }
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === preview else { return }
+        detailPlacement.pin(preview.frame); persistDetailPlacement()
+        previewHeight = preview.frame.height
+        if session.terminalExpanded, let id = session.previewID {
+            terminalWidth = max(400, preview.frame.width - (model.states[id]?.preferences.width ?? 320) - 1)
+        }
+        presentedTerminal?.refreshDimensions()
+    }
+    private func synchronizeModel() {
+        guard !stopped else { return }
+        hostIDs = model.servers.map(\.id)
+        session.configure(ids: hostIDs, preferences: model.dockPreferences)
+        resize()
+    }
+    private func tick() {
+        guard !stopped, panel.isVisible else { return }
+        // Coordinate-only hit testing keeps the card alive across the 8 pt gap,
+        // scrolling and nested native controls, without observing keyboard input.
+        let point = NSEvent.mouseLocation
+        let dockInside = panel.frame.contains(point)
+        let previewInside = preview.isVisible && preview.frame.contains(point)
+        if dockInside != session.interaction.overDock { session.pointer(dock: dockInside) }
+        if previewInside != session.interaction.overPreview { session.pointer(preview: previewInside) }
+        session.tick()
+        let focused = session.terminalInputFocused
+        if let terminal = presentedTerminal, terminal.inputFocused != focused { terminal.inputFocused = focused }
+    }
+    func applicationActivated(processIdentifier: pid_t) {
+        if processIdentifier != ProcessInfo.processInfo.processIdentifier { session.dismiss() }
+    }
+    func closeIfOutside(event: NSEvent? = nil) {
+        guard session.previewID != nil, !session.interaction.menuOpen, !draggingPreview else { return }
+        // Native authentication is a separate window owned by this app.
+        if let window = event?.window, window === panel || window === preview || window.level == .modalPanel { return }
+        let point = NSEvent.mouseLocation
+        if !panel.frame.contains(point) && !(preview.isVisible && preview.frame.contains(point)) { session.dismiss() }
+    }
+    private func resize() {
+        guard !stopped else { return }
+        let screen = MonitorScreenGeometry.visibleFrame(for: panel)
+        var size = MonitorDockLayout.size(expanded: session.preferences.expanded, hostCount: session.preferences.expanded ? session.visibleServers.count : hostIDs.count, screen: screen.size)
+        if session.preferences.expanded && session.alertsOnly { size.height = min(600, screen.height - 32, size.height + 24) }
+        let frame = CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height)
+        sizing = true
+        panel.setFrame(PanelLayout.clampedFrame(frame, visibleFrames: MonitorScreenGeometry.visibleFrames, minimumSize: CGSize(width: 1, height: 1)), display: true)
+        sizing = false; positionPreview()
+    }
+    private func renderPreview() {
+        let modeChanged = layoutWasExpanded != session.terminalExpanded
+        presentedTerminal?.isPresented = false
+        presentedTerminal?.inputFocused = false
+        if preview.firstResponder is any FloatingDragExcluding { preview.makeFirstResponder(nil) }
+        let wasExpanded = presentedTerminal != nil
+        presentedTerminal = nil
+        guard !stopped, panel.isVisible, let id = session.previewID, let state = model.states[id] else {
+            presentation.prepare(terminal: nil, monitorWidth: 320)
+            preview.orderOut(nil); preview.contentView = nil; renderedHostID = nil
+            layoutWasExpanded = false; narrowFrameBeforeExpansion = nil; return
+        }
+        let sameHost = renderedHostID == id && preview.contentView != nil
+        let switching = !sameHost && preview.isVisible && preview.contentView != nil && !session.terminalExpanded && !wasExpanded
+        let terminal = session.terminalExpanded ? model.prepareSharedTerminal(for: id) : nil
+        presentedTerminal = terminal
+        terminal?.isPresented = true
+        if sameHost, let container = preview.contentView {
+            // A previous narrow host fade must not retain a second observer of
+            // this presentation when the shell starts expanding.
+            for child in container.subviews.dropLast() { child.removeFromSuperview() }
+            container.subviews.last?.alphaValue = 1
+        }
+        if !sameHost {
+            presentation.prepare(terminal: terminal,
+                monitorWidth: ServerDetailLayout.monitorColumnWidth(state.preferences.width, terminalExpanded: session.terminalExpanded))
+            let actions = PanelPreviewActions(detach: { [weak self] in self?.session.detach(id) },
+                                              dismiss: { [weak self] in self?.session.dismiss() },
+                                              openTerminal: { [weak self] in
+                                                  guard let self else { return }
+                                                  self.toggleTerminal()
+                                              }, resetPosition: { [weak self] in self?.resetPreviewPosition() })
+            let content = ServerDetailWorkspace(state: state, presentation: presentation, previewActions: actions,
+                connectTerminal: { [weak self] in
+                    guard let self else { return }
+                    self.presentedTerminal?.activate(in: self.preview, focus: true)
+                }, collapseTerminal: { [weak self] in self?.session.setTerminalExpanded(false) })
+            let hosting = floatingHostingView(rootView: content
+                .onHover { [weak self] entered in self?.session.pointer(preview: entered) }
+                .simultaneousGesture(TapGesture().onEnded { [weak self] in self?.session.keepOpen() }),
+                drag: { [weak self] moving in
+                    guard let self else { return }
+                    self.draggingPreview = moving
+                    self.session.drag(moving, dismissPreview: false)
+                    if moving { self.presentation.cancel(); self.session.keepOpen() }
+                    else {
+                        self.detailPlacement.pin(self.preview.frame); self.persistDetailPlacement()
+                        self.narrowFrameBeforeExpansion = nil
+                        self.positionPreview()
+                    }
+                })
+            hosting.sizingOptions = []
+            let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let duration = reduced ? 0.12 : 0.34
+            let container = preview.contentView ?? NSView(frame: NSRect(x: 0, y: 0, width: state.preferences.width, height: 680))
+            container.wantsLayer = true
+            // Keep the previous opaque card underneath. Fading the entire hosting
+            // view against the desktop was producing a flash on each host change.
+            let previous = container.subviews.last
+            for child in container.subviews where !switching || child !== previous { child.removeFromSuperview() }
+            previous?.alphaValue = 1
+            hosting.frame = container.bounds
+            hosting.autoresizingMask = [.width, .height]
+            hosting.alphaValue = switching ? 0 : 1
+            container.addSubview(hosting)
+            if preview.contentView == nil { preview.contentView = container }
+            if switching {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = duration
+                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    hosting.animator().alphaValue = 1
+                }
+                Task { @MainActor [weak previous] in
+                    try? await Task.sleep(for: .seconds(duration))
+                    previous?.removeFromSuperview()
+                }
+            }
+            renderedHostID = id
+        }
+        preview.appearance = state.preferences.appearance.nativeAppearance
+        preview.alphaValue = state.preferences.opacity
+        preview.ignoresMouseEvents = false
+        positionPreview(animated: modeChanged)
+        preview.orderFrontRegardless()
+        DispatchQueue.main.async { [weak self] in
+            self?.preview.contentView?.layoutSubtreeIfNeeded()
+            self?.presentedTerminal?.refreshDimensions()
+        }
+    }
+    private func positionPreview(animated: Bool = false, resetAnchor: Bool = false) {
+        guard session.previewID != nil, !presentation.isAnimating || animated else { return }
+        let screen = MonitorScreenGeometry.visibleFrame(for: panel)
+        let width = session.previewID.flatMap { model.states[$0]?.preferences.width } ?? 340
+        let size = ServerDetailLayout.size(monitorWidth: width, terminalExpanded: session.terminalExpanded,
+            terminalWidth: terminalWidth, height: previewHeight, screen: screen.size)
+        let columnWidth = ServerDetailLayout.monitorColumnWidth(width, terminalExpanded: session.terminalExpanded)
+        if session.terminalExpanded && !layoutWasExpanded && preview.isVisible && narrowFrameBeforeExpansion == nil { narrowFrameBeforeExpansion = preview.frame }
+        let manual = detailPlacement.topLeft != nil
+        let keepPosition = !resetAnchor && preview.isVisible && (session.terminalExpanded || layoutWasExpanded)
+        var frame = keepPosition
+            ? ServerDetailLayout.resizedFrame(preview.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
+            : MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
+        if !manual && !resetAnchor, !session.terminalExpanded, layoutWasExpanded, let narrow = narrowFrameBeforeExpansion {
+            frame = ServerDetailLayout.resizedFrame(narrow, size: size, screens: MonitorScreenGeometry.visibleFrames)
+        }
+        // Keep the monitor bar reachable: clamping a rightward expansion at
+        // the screen edge must not cover the very hosts used for switching.
+        if manual { frame = detailPlacement.frame(size: size, dock: panel.frame, screens: MonitorScreenGeometry.visibleFrames) }
+        if !manual && session.terminalExpanded && frame.intersects(panel.frame) {
+            frame = MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
+        }
+        presentation.transition(window: preview, frame: frame, monitorWidth: columnWidth, terminal: presentedTerminal,
+            minimumSize: NSSize(width: session.terminalExpanded ? columnWidth + 401 : width, height: 280),
+            maximumSize: NSSize(width: session.terminalExpanded ? screen.width : width, height: screen.height),
+            animated: animated) { [weak self] in
+                guard let self else { return }
+                if !self.session.terminalExpanded { self.narrowFrameBeforeExpansion = nil }
+            }
+        layoutWasExpanded = session.terminalExpanded
+    }
+    private func updateDemoPositionTitle() {
+        if model.isDemo {
+            let top = (NSScreen.screens.first?.frame.maxY ?? 900) - panel.frame.maxY
+            panel.title = "多服务器监控坞 · 演示位置 x\(Int(panel.frame.minX)) top\(Int(top))"
+        }
+    }
+    private func persist() {
+        if !model.isDemo { UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: "dock.frame.v2") }
+    }
+}
+
+@MainActor
+final class DockPanel: FloatingMonitorPanel {
+    var onEscape: (() -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onOpen: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) {
+        if firstResponder is any FloatingDragExcluding { return }
+        onEscape?()
+    }
+    override func keyDown(with event: NSEvent) {
+        if !(firstResponder is NSTextView), !(firstResponder is any FloatingDragExcluding), event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            if event.keyCode == 123 || event.keyCode == 126 { onStep?(-1); return }
+            if event.keyCode == 124 || event.keyCode == 125 { onStep?(1); return }
+            if event.keyCode == 36 { onOpen?(); return }
+        }
+        super.keyDown(with: event)
+    }
+}

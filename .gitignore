@@ -1,0 +1,11 @@
+.build/
+build/
+.swiftpm/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+Xcode/Local.xcconfig
+experiments/AppleVPNProbe/Local.xcconfig
+experiments/AppleVPNProbe/.build/
+__pycache__/
+*.pyc

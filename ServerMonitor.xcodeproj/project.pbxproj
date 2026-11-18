@@ -1,0 +1,871 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		02A08C7AC6D96BC060A1DAAC /* ServerMonitorWatchWidget.appex in Embed Watch Widgets */ = {isa = PBXBuildFile; fileRef = 19032D324C282113CA69E234 /* ServerMonitorWatchWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		06C9EE2C060AC20FC7DC79CC /* Sources/ServerMonitorApp/PasteableSecureField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EE105D712EA306BDBC53BD0 /* Sources/ServerMonitorApp/PasteableSecureField.swift */; };
+		08AED37DCC0358CDC110A73B /* Sources/ServerMonitorApp/FloatingWindowDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1678E50EBB1CF59B8DF61E24 /* Sources/ServerMonitorApp/FloatingWindowDrag.swift */; };
+		0F7E83ED0F99C1EC5BD36FC6 /* Sources/ServerMonitorApp/ConnectionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4BE603E4D86AE0E138FF1E /* Sources/ServerMonitorApp/ConnectionController.swift */; };
+		18931A0B956CEFD86BFE9509 /* Sources/ServerMonitorApp/StoredHistoryChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A30E78CAA6F0A22292A5303 /* Sources/ServerMonitorApp/StoredHistoryChart.swift */; };
+		1AF82FC15BCC2208CB305CEB /* Sources/ServerMonitorApp/SSHTerminalAppearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FFADC56286A6D45E8DC6685 /* Sources/ServerMonitorApp/SSHTerminalAppearance.swift */; };
+		2B364292FBBCA6B94800498D /* Sources/ServerMonitorApp/RuntimeOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3FB17C5CB21C5B69BA250C9 /* Sources/ServerMonitorApp/RuntimeOptions.swift */; };
+		2B5BD120F9F88F99B05D68A1 /* Watch/ServerMonitorWatch/WatchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10BF983259EAF5C38B31C7C1 /* Watch/ServerMonitorWatch/WatchViews.swift */; };
+		2B76DA61E302CE3EC4E3FAD7 /* Sources/ServerMonitorApp/ServerDetailWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19339CD2429D73973C7A3CEB /* Sources/ServerMonitorApp/ServerDetailWorkspace.swift */; };
+		2FA06DFC43C94A78343B5324 /* ServerMonitorWidget.appex in Embed ServerMonitorWidget */ = {isa = PBXBuildFile; fileRef = 716DEE3292BF52F98881E087 /* ServerMonitorWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		309323E7ACA4B934856D348F /* Sources/ServerMonitorApp/PanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3CA9B08AB4016E99C6D62B9 /* Sources/ServerMonitorApp/PanelView.swift */; };
+		33BD4B591DF97F5C338CF533 /* Sources/ServerMonitorApp/GlobalSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCE0E12162A1CF10F16FE165 /* Sources/ServerMonitorApp/GlobalSettingsView.swift */; };
+		387877BDED03953AB176E787 /* Sources/ServerMonitorApp/MonitorDockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4647A9AA5FCC94B5B98A44 /* Sources/ServerMonitorApp/MonitorDockView.swift */; };
+		46EDEB7B887E366245722F78 /* Watch/Shared/WatchConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130DD369BFE583FCE6F504E5 /* Watch/Shared/WatchConnection.swift */; };
+		51ADFB9A8EE8FE6B88A9D65E /* ServerMonitorShared in Frameworks */ = {isa = PBXBuildFile; productRef = 28D27A29B5EFFBC1B2690814 /* ServerMonitorShared */; };
+		5594E1227DA29A387EDCEFAE /* Sources/ServerMonitorApp/FloatingPanelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B7068C47B1C4C9FBEB0311F /* Sources/ServerMonitorApp/FloatingPanelController.swift */; };
+		56F91775DAA5EF00F02FB430 /* Watch/ServerMonitorWatch/ServerMonitorWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F551ABD105AE8B4BA4AE707E /* Watch/ServerMonitorWatch/ServerMonitorWatchApp.swift */; };
+		57CB1B46FA33376D2121F1C4 /* Watch/Shared/WatchConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 130DD369BFE583FCE6F504E5 /* Watch/Shared/WatchConnection.swift */; };
+		5AB83F5B4BA2C87EC54B5852 /* Sources/ServerMonitorApp/MonitoringSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1850BFEC482A866407DD0EEF /* Sources/ServerMonitorApp/MonitoringSettingsView.swift */; };
+		605FEE5A74E30B30EE581E63 /* Sources/ServerMonitorApp/MonitorDockSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16C886B10E379A614CD3ED4A /* Sources/ServerMonitorApp/MonitorDockSettingsView.swift */; };
+		63103F7F72E6662B016AE466 /* ServerMonitorAskpass in Embed ServerMonitorAskpass */ = {isa = PBXBuildFile; fileRef = D315A8E147BBC1BB7D435BB8 /* ServerMonitorAskpass */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		7611942DF1FE7DA90C71DF7E /* ServerMonitorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7BFA32C471B472C8DB76A956 /* ServerMonitorCore */; };
+		7B106719961631ED08CE2672 /* Sources/ServerMonitorWidget/ServerMonitorWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1264DD0EC5998AFE5D4EF74 /* Sources/ServerMonitorWidget/ServerMonitorWidget.swift */; };
+		7C7631EB15B0BF4E1A6ED5E0 /* Sources/ServerMonitorApp/SSHTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56E626FD13EF6DF609CF641F /* Sources/ServerMonitorApp/SSHTerminal.swift */; };
+		7EF8456141D8987BFEE5B6D8 /* Sources/ServerMonitorApp/ServerDetailPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E55AC82522FB2305CEB7B769 /* Sources/ServerMonitorApp/ServerDetailPresentation.swift */; };
+		81D3704A89D5E5CDB8BB4A5C /* Sources/ServerMonitorApp/ApplicationMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74CA254909AF55A4B7ECB4F5 /* Sources/ServerMonitorApp/ApplicationMain.swift */; };
+		846323C3F4D817C2B87DAA28 /* Sources/ServerMonitorApp/AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF45060C3DF3F8374AC178F /* Sources/ServerMonitorApp/AppModel.swift */; };
+		892414ECF70302D6D491A921 /* Sources/ServerMonitorApp/SSHAppSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE5B70044DBA05291033256C /* Sources/ServerMonitorApp/SSHAppSupport.swift */; };
+		893B4ECBC510B3F688A55179 /* Sources/ServerMonitorApp/AuthenticationPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05259CD7668274424E01C377 /* Sources/ServerMonitorApp/AuthenticationPresenter.swift */; };
+		8B60F1F585BEB54763D05179 /* Sources/ServerMonitorAskpass/main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9FC36034355A62C739F8BD6 /* Sources/ServerMonitorAskpass/main.swift */; };
+		9208C4DB42AB465835108C25 /* Sources/ServerMonitorApp/WatchBridgeServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F5241872A5D51F0FBAE7C5 /* Sources/ServerMonitorApp/WatchBridgeServer.swift */; };
+		9318D4BB3903766C512F590A /* ServerMonitorShared in Frameworks */ = {isa = PBXBuildFile; productRef = 070CFF8AD9077843EC95519C /* ServerMonitorShared */; };
+		935A5EA336324FC19E9F0517 /* ServerMonitorShared in Frameworks */ = {isa = PBXBuildFile; productRef = 394ED9A71BDDC3AD11672876 /* ServerMonitorShared */; };
+		974DED51C94840114CF9FAC1 /* Watch/ServerMonitorWatchWidget/ServerMonitorWatchWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 815BC1D4C6E17AE1B83CF5E7 /* Watch/ServerMonitorWatchWidget/ServerMonitorWatchWidget.swift */; };
+		A4DBA6EC83C63E7FD4AB0AA8 /* Watch/Shared/WatchDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = B48FC7F770B3192F18163669 /* Watch/Shared/WatchDesign.swift */; };
+		AA5BE6B70431A75F6E72CD13 /* Sources/ServerMonitorApp/PanelPreferencesEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0A8465A0A4E9108887CD8F /* Sources/ServerMonitorApp/PanelPreferencesEditor.swift */; };
+		B27105DC4C77420F0B6912F3 /* Sources/ServerMonitorApp/HostState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EDEB1DEEBD74ABD183A158B /* Sources/ServerMonitorApp/HostState.swift */; };
+		B3116701B0CDFF0A494F625D /* Watch/ServerMonitorWatch/WatchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3819741B646DDBD09C51A2C /* Watch/ServerMonitorWatch/WatchModel.swift */; };
+		B71A986C005DDFE68898368B /* ServerMonitorShared in Frameworks */ = {isa = PBXBuildFile; productRef = D4B26047304E4D303449E31B /* ServerMonitorShared */; };
+		BE8A6F0B69E9F79F6D486C84 /* Sources/ServerMonitorApp/MonitoringServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F2CC455B99BA4783EBCEA7E /* Sources/ServerMonitorApp/MonitoringServices.swift */; };
+		CE23EB45EEE4E69CAB8A9333 /* Sources/ServerMonitorApp/SSHShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA61B034FB32E62F42D3AD7E /* Sources/ServerMonitorApp/SSHShellView.swift */; };
+		CF770A4F468655F2A4C84FD7 /* Sources/ServerMonitorApp/Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = B93D04481688A10A92884923 /* Sources/ServerMonitorApp/Appearance.swift */; };
+		DC4DC19A2FB37426117E342A /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = DBA2BCC712BBD4157E4E263C /* SwiftTerm */; };
+		E7012C95BEB41B59556CB1EE /* ServerMonitorPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = EE1C1480A5034E2E4DD662BB /* ServerMonitorPersistence */; };
+		E981AD3108C09E8585FB19FB /* ServerMonitorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 987E7CC75882E46ADD968849 /* ServerMonitorCore */; };
+		F2DB9B435096365F89A034C8 /* Watch/Shared/WatchDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = B48FC7F770B3192F18163669 /* Watch/Shared/WatchDesign.swift */; };
+		F8CB3AAF8C92AFE32AD3FA8F /* Sources/ServerMonitorApp/SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C85D80B5EB3D225EFAA5CE /* Sources/ServerMonitorApp/SettingsView.swift */; };
+		FD3AAF5C42CCFC045F65099C /* Sources/ServerMonitorApp/SettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761762EC73B42D8C6B7E9651 /* Sources/ServerMonitorApp/SettingsComponents.swift */; };
+		FDBD12454342F856C6021B1B /* Sources/ServerMonitorApp/InteractionStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D04072164A0ED0C60D2B592F /* Sources/ServerMonitorApp/InteractionStyle.swift */; };
+		FDC07218D871BAC846BB901F /* Sources/ServerMonitorApp/MultiHostStripController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5680324F065C46F68229885 /* Sources/ServerMonitorApp/MultiHostStripController.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		77327507ADF8F1B54C51D4B0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 54B92A9175F922BD0F210250;
+			remoteInfo = ServerMonitorWidget;
+		};
+		C49CF8D95A01BB3236230785 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6EC422505EBCADFE792BF00B;
+			remoteInfo = ServerMonitorWatchWidget;
+		};
+		F8F18C7B7E6FAE6250EEDC12 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BD987D4D91BCEA15A50206D4;
+			remoteInfo = ServerMonitorAskpass;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		0CF5D69743F98D692F704F86 /* Embed ServerMonitorWidget */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				2FA06DFC43C94A78343B5324 /* ServerMonitorWidget.appex in Embed ServerMonitorWidget */,
+			);
+			name = "Embed ServerMonitorWidget";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CD57AB808D4C84359D3909C2 /* Embed Watch Widgets */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				02A08C7AC6D96BC060A1DAAC /* ServerMonitorWatchWidget.appex in Embed Watch Widgets */,
+			);
+			name = "Embed Watch Widgets";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DEC6470AE645D39AAAF89383 /* Embed ServerMonitorAskpass */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				63103F7F72E6662B016AE466 /* ServerMonitorAskpass in Embed ServerMonitorAskpass */,
+			);
+			name = "Embed ServerMonitorAskpass";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		05259CD7668274424E01C377 /* Sources/ServerMonitorApp/AuthenticationPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/AuthenticationPresenter.swift; sourceTree = SOURCE_ROOT; };
+		10BF983259EAF5C38B31C7C1 /* Watch/ServerMonitorWatch/WatchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Watch/ServerMonitorWatch/WatchViews.swift; sourceTree = SOURCE_ROOT; };
+		130DD369BFE583FCE6F504E5 /* Watch/Shared/WatchConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Watch/Shared/WatchConnection.swift; sourceTree = SOURCE_ROOT; };
+		1678E50EBB1CF59B8DF61E24 /* Sources/ServerMonitorApp/FloatingWindowDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/FloatingWindowDrag.swift; sourceTree = SOURCE_ROOT; };
+		16C886B10E379A614CD3ED4A /* Sources/ServerMonitorApp/MonitorDockSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/MonitorDockSettingsView.swift; sourceTree = SOURCE_ROOT; };
+		1850BFEC482A866407DD0EEF /* Sources/ServerMonitorApp/MonitoringSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/MonitoringSettingsView.swift; sourceTree = SOURCE_ROOT; };
+		19032D324C282113CA69E234 /* ServerMonitorWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ServerMonitorWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		19339CD2429D73973C7A3CEB /* Sources/ServerMonitorApp/ServerDetailWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/ServerDetailWorkspace.swift; sourceTree = SOURCE_ROOT; };
+		1EDEB1DEEBD74ABD183A158B /* Sources/ServerMonitorApp/HostState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/HostState.swift; sourceTree = SOURCE_ROOT; };
+		2F4647A9AA5FCC94B5B98A44 /* Sources/ServerMonitorApp/MonitorDockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/MonitorDockView.swift; sourceTree = SOURCE_ROOT; };
+		2FFADC56286A6D45E8DC6685 /* Sources/ServerMonitorApp/SSHTerminalAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/SSHTerminalAppearance.swift; sourceTree = SOURCE_ROOT; };
+		3B7068C47B1C4C9FBEB0311F /* Sources/ServerMonitorApp/FloatingPanelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/FloatingPanelController.swift; sourceTree = SOURCE_ROOT; };
+		46C85D80B5EB3D225EFAA5CE /* Sources/ServerMonitorApp/SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/SettingsView.swift; sourceTree = SOURCE_ROOT; };
+		56E626FD13EF6DF609CF641F /* Sources/ServerMonitorApp/SSHTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/SSHTerminal.swift; sourceTree = SOURCE_ROOT; };
+		5C4BE603E4D86AE0E138FF1E /* Sources/ServerMonitorApp/ConnectionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/ConnectionController.swift; sourceTree = SOURCE_ROOT; };
+		716DEE3292BF52F98881E087 /* ServerMonitorWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ServerMonitorWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		74CA254909AF55A4B7ECB4F5 /* Sources/ServerMonitorApp/ApplicationMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/ApplicationMain.swift; sourceTree = SOURCE_ROOT; };
+		761762EC73B42D8C6B7E9651 /* Sources/ServerMonitorApp/SettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/SettingsComponents.swift; sourceTree = SOURCE_ROOT; };
+		7F2CC455B99BA4783EBCEA7E /* Sources/ServerMonitorApp/MonitoringServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/MonitoringServices.swift; sourceTree = SOURCE_ROOT; };
+		815BC1D4C6E17AE1B83CF5E7 /* Watch/ServerMonitorWatchWidget/ServerMonitorWatchWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Watch/ServerMonitorWatchWidget/ServerMonitorWatchWidget.swift; sourceTree = SOURCE_ROOT; };
+		8A30E78CAA6F0A22292A5303 /* Sources/ServerMonitorApp/StoredHistoryChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/StoredHistoryChart.swift; sourceTree = SOURCE_ROOT; };
+		9EE105D712EA306BDBC53BD0 /* Sources/ServerMonitorApp/PasteableSecureField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/PasteableSecureField.swift; sourceTree = SOURCE_ROOT; };
+		A5680324F065C46F68229885 /* Sources/ServerMonitorApp/MultiHostStripController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/MultiHostStripController.swift; sourceTree = SOURCE_ROOT; };
+		B3819741B646DDBD09C51A2C /* Watch/ServerMonitorWatch/WatchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Watch/ServerMonitorWatch/WatchModel.swift; sourceTree = SOURCE_ROOT; };
+		B3CA9B08AB4016E99C6D62B9 /* Sources/ServerMonitorApp/PanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/PanelView.swift; sourceTree = SOURCE_ROOT; };
+		B48FC7F770B3192F18163669 /* Watch/Shared/WatchDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Watch/Shared/WatchDesign.swift; sourceTree = SOURCE_ROOT; };
+		B93D04481688A10A92884923 /* Sources/ServerMonitorApp/Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/Appearance.swift; sourceTree = SOURCE_ROOT; };
+		B9FC36034355A62C739F8BD6 /* Sources/ServerMonitorAskpass/main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorAskpass/main.swift; sourceTree = SOURCE_ROOT; };
+		BA61B034FB32E62F42D3AD7E /* Sources/ServerMonitorApp/SSHShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/SSHShellView.swift; sourceTree = SOURCE_ROOT; };
+		BE5B70044DBA05291033256C /* Sources/ServerMonitorApp/SSHAppSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/SSHAppSupport.swift; sourceTree = SOURCE_ROOT; };
+		C4F5241872A5D51F0FBAE7C5 /* Sources/ServerMonitorApp/WatchBridgeServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/WatchBridgeServer.swift; sourceTree = SOURCE_ROOT; };
+		CCE0E12162A1CF10F16FE165 /* Sources/ServerMonitorApp/GlobalSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/GlobalSettingsView.swift; sourceTree = SOURCE_ROOT; };
+		D04072164A0ED0C60D2B592F /* Sources/ServerMonitorApp/InteractionStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/InteractionStyle.swift; sourceTree = SOURCE_ROOT; };
+		D1264DD0EC5998AFE5D4EF74 /* Sources/ServerMonitorWidget/ServerMonitorWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorWidget/ServerMonitorWidget.swift; sourceTree = SOURCE_ROOT; };
+		D315A8E147BBC1BB7D435BB8 /* ServerMonitorAskpass */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ServerMonitorAskpass; sourceTree = BUILT_PRODUCTS_DIR; };
+		D3FB17C5CB21C5B69BA250C9 /* Sources/ServerMonitorApp/RuntimeOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/RuntimeOptions.swift; sourceTree = SOURCE_ROOT; };
+		DCF45060C3DF3F8374AC178F /* Sources/ServerMonitorApp/AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/AppModel.swift; sourceTree = SOURCE_ROOT; };
+		DF0A8465A0A4E9108887CD8F /* Sources/ServerMonitorApp/PanelPreferencesEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/PanelPreferencesEditor.swift; sourceTree = SOURCE_ROOT; };
+		E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Xcode/Config.xcconfig; sourceTree = SOURCE_ROOT; };
+		E44C09DF413D2D637B17AE40 /* Server Monitor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Server Monitor.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		E55AC82522FB2305CEB7B769 /* Sources/ServerMonitorApp/ServerDetailPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ServerMonitorApp/ServerDetailPresentation.swift; sourceTree = SOURCE_ROOT; };
+		F3900912C3FCBF0D86A7DB4C /* ServerMonitorWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ServerMonitorWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F551ABD105AE8B4BA4AE707E /* Watch/ServerMonitorWatch/ServerMonitorWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Watch/ServerMonitorWatch/ServerMonitorWatchApp.swift; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		062B959F22482FA11F003A35 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E981AD3108C09E8585FB19FB /* ServerMonitorCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		14DA0209EB1C65EDDCC25AF4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B71A986C005DDFE68898368B /* ServerMonitorShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3BF757843D515C9E51F3DCFD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9318D4BB3903766C512F590A /* ServerMonitorShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4A4A504A7D94C1CE9693DDF8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				51ADFB9A8EE8FE6B88A9D65E /* ServerMonitorShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E1EF6179AD774BE6B51C4A6E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7611942DF1FE7DA90C71DF7E /* ServerMonitorCore in Frameworks */,
+				935A5EA336324FC19E9F0517 /* ServerMonitorShared in Frameworks */,
+				E7012C95BEB41B59556CB1EE /* ServerMonitorPersistence in Frameworks */,
+				DC4DC19A2FB37426117E342A /* SwiftTerm in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B28B7AF69320201D1CF206EB = {
+			isa = PBXGroup;
+			children = (
+				E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */,
+				DCF45060C3DF3F8374AC178F /* Sources/ServerMonitorApp/AppModel.swift */,
+				B93D04481688A10A92884923 /* Sources/ServerMonitorApp/Appearance.swift */,
+				74CA254909AF55A4B7ECB4F5 /* Sources/ServerMonitorApp/ApplicationMain.swift */,
+				05259CD7668274424E01C377 /* Sources/ServerMonitorApp/AuthenticationPresenter.swift */,
+				5C4BE603E4D86AE0E138FF1E /* Sources/ServerMonitorApp/ConnectionController.swift */,
+				3B7068C47B1C4C9FBEB0311F /* Sources/ServerMonitorApp/FloatingPanelController.swift */,
+				1678E50EBB1CF59B8DF61E24 /* Sources/ServerMonitorApp/FloatingWindowDrag.swift */,
+				CCE0E12162A1CF10F16FE165 /* Sources/ServerMonitorApp/GlobalSettingsView.swift */,
+				1EDEB1DEEBD74ABD183A158B /* Sources/ServerMonitorApp/HostState.swift */,
+				D04072164A0ED0C60D2B592F /* Sources/ServerMonitorApp/InteractionStyle.swift */,
+				16C886B10E379A614CD3ED4A /* Sources/ServerMonitorApp/MonitorDockSettingsView.swift */,
+				2F4647A9AA5FCC94B5B98A44 /* Sources/ServerMonitorApp/MonitorDockView.swift */,
+				7F2CC455B99BA4783EBCEA7E /* Sources/ServerMonitorApp/MonitoringServices.swift */,
+				1850BFEC482A866407DD0EEF /* Sources/ServerMonitorApp/MonitoringSettingsView.swift */,
+				A5680324F065C46F68229885 /* Sources/ServerMonitorApp/MultiHostStripController.swift */,
+				DF0A8465A0A4E9108887CD8F /* Sources/ServerMonitorApp/PanelPreferencesEditor.swift */,
+				B3CA9B08AB4016E99C6D62B9 /* Sources/ServerMonitorApp/PanelView.swift */,
+				9EE105D712EA306BDBC53BD0 /* Sources/ServerMonitorApp/PasteableSecureField.swift */,
+				D3FB17C5CB21C5B69BA250C9 /* Sources/ServerMonitorApp/RuntimeOptions.swift */,
+				BE5B70044DBA05291033256C /* Sources/ServerMonitorApp/SSHAppSupport.swift */,
+				BA61B034FB32E62F42D3AD7E /* Sources/ServerMonitorApp/SSHShellView.swift */,
+				56E626FD13EF6DF609CF641F /* Sources/ServerMonitorApp/SSHTerminal.swift */,
+				2FFADC56286A6D45E8DC6685 /* Sources/ServerMonitorApp/SSHTerminalAppearance.swift */,
+				E55AC82522FB2305CEB7B769 /* Sources/ServerMonitorApp/ServerDetailPresentation.swift */,
+				19339CD2429D73973C7A3CEB /* Sources/ServerMonitorApp/ServerDetailWorkspace.swift */,
+				761762EC73B42D8C6B7E9651 /* Sources/ServerMonitorApp/SettingsComponents.swift */,
+				46C85D80B5EB3D225EFAA5CE /* Sources/ServerMonitorApp/SettingsView.swift */,
+				8A30E78CAA6F0A22292A5303 /* Sources/ServerMonitorApp/StoredHistoryChart.swift */,
+				C4F5241872A5D51F0FBAE7C5 /* Sources/ServerMonitorApp/WatchBridgeServer.swift */,
+				B9FC36034355A62C739F8BD6 /* Sources/ServerMonitorAskpass/main.swift */,
+				D1264DD0EC5998AFE5D4EF74 /* Sources/ServerMonitorWidget/ServerMonitorWidget.swift */,
+				F551ABD105AE8B4BA4AE707E /* Watch/ServerMonitorWatch/ServerMonitorWatchApp.swift */,
+				B3819741B646DDBD09C51A2C /* Watch/ServerMonitorWatch/WatchModel.swift */,
+				10BF983259EAF5C38B31C7C1 /* Watch/ServerMonitorWatch/WatchViews.swift */,
+				130DD369BFE583FCE6F504E5 /* Watch/Shared/WatchConnection.swift */,
+				B48FC7F770B3192F18163669 /* Watch/Shared/WatchDesign.swift */,
+				815BC1D4C6E17AE1B83CF5E7 /* Watch/ServerMonitorWatchWidget/ServerMonitorWatchWidget.swift */,
+				FBDC4F23F93125BBEEAE800C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FBDC4F23F93125BBEEAE800C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				E44C09DF413D2D637B17AE40 /* Server Monitor.app */,
+				D315A8E147BBC1BB7D435BB8 /* ServerMonitorAskpass */,
+				716DEE3292BF52F98881E087 /* ServerMonitorWidget.appex */,
+				F3900912C3FCBF0D86A7DB4C /* ServerMonitorWatch.app */,
+				19032D324C282113CA69E234 /* ServerMonitorWatchWidget.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		43EE7D2D07358EB038C61BF7 /* ServerMonitorWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 87D4AF077B8A6DC3300D99C0 /* Build configuration list for PBXNativeTarget "ServerMonitorWatch" */;
+			buildPhases = (
+				BB941CD5AA9E6143514C9A7B /* Sources */,
+				3BF757843D515C9E51F3DCFD /* Frameworks */,
+				CD57AB808D4C84359D3909C2 /* Embed Watch Widgets */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6380CBB84F4DA9F412E8F371 /* PBXTargetDependency */,
+			);
+			name = ServerMonitorWatch;
+			packageProductDependencies = (
+				070CFF8AD9077843EC95519C /* ServerMonitorShared */,
+			);
+			productName = ServerMonitorWatch.app;
+			productReference = F3900912C3FCBF0D86A7DB4C /* ServerMonitorWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4FEB286F4308BCCF3AF59A92 /* ServerMonitorApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 53E3A8D5D899BFD76F8EDF2D /* Build configuration list for PBXNativeTarget "ServerMonitorApp" */;
+			buildPhases = (
+				41F1911599FCF17ED625A863 /* Sources */,
+				E1EF6179AD774BE6B51C4A6E /* Frameworks */,
+				DEC6470AE645D39AAAF89383 /* Embed ServerMonitorAskpass */,
+				0CF5D69743F98D692F704F86 /* Embed ServerMonitorWidget */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				011F686FC02C7E9E62358583 /* PBXTargetDependency */,
+				F7F471AD6845C5D402836238 /* PBXTargetDependency */,
+			);
+			name = ServerMonitorApp;
+			packageProductDependencies = (
+				7BFA32C471B472C8DB76A956 /* ServerMonitorCore */,
+				394ED9A71BDDC3AD11672876 /* ServerMonitorShared */,
+				EE1C1480A5034E2E4DD662BB /* ServerMonitorPersistence */,
+				DBA2BCC712BBD4157E4E263C /* SwiftTerm */,
+			);
+			productName = "Server Monitor.app";
+			productReference = E44C09DF413D2D637B17AE40 /* Server Monitor.app */;
+			productType = "com.apple.product-type.application";
+		};
+		54B92A9175F922BD0F210250 /* ServerMonitorWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 502FFF7FBEEE95D4B627868E /* Build configuration list for PBXNativeTarget "ServerMonitorWidget" */;
+			buildPhases = (
+				F1F4C6902553FC5C9B7638FC /* Sources */,
+				4A4A504A7D94C1CE9693DDF8 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ServerMonitorWidget;
+			packageProductDependencies = (
+				28D27A29B5EFFBC1B2690814 /* ServerMonitorShared */,
+			);
+			productName = ServerMonitorWidget.appex;
+			productReference = 716DEE3292BF52F98881E087 /* ServerMonitorWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		6EC422505EBCADFE792BF00B /* ServerMonitorWatchWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 23765B68249E17563460D90B /* Build configuration list for PBXNativeTarget "ServerMonitorWatchWidget" */;
+			buildPhases = (
+				DDCFF6531995E6CED107EAE1 /* Sources */,
+				14DA0209EB1C65EDDCC25AF4 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ServerMonitorWatchWidget;
+			packageProductDependencies = (
+				D4B26047304E4D303449E31B /* ServerMonitorShared */,
+			);
+			productName = ServerMonitorWatchWidget.appex;
+			productReference = 19032D324C282113CA69E234 /* ServerMonitorWatchWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		BD987D4D91BCEA15A50206D4 /* ServerMonitorAskpass */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2694324BBC48270601C42BF8 /* Build configuration list for PBXNativeTarget "ServerMonitorAskpass" */;
+			buildPhases = (
+				FA22C9994486504C46BE3AC2 /* Sources */,
+				062B959F22482FA11F003A35 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ServerMonitorAskpass;
+			packageProductDependencies = (
+				987E7CC75882E46ADD968849 /* ServerMonitorCore */,
+			);
+			productName = ServerMonitorAskpass;
+			productReference = D315A8E147BBC1BB7D435BB8 /* ServerMonitorAskpass */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = 640DC9EFD529235A8D9E2727 /* Build configuration list for PBXProject "ServerMonitor" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = B28B7AF69320201D1CF206EB;
+			packageReferences = (
+				582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */,
+				768E06A95B70C9663E1E6A27 /* XCLocalSwiftPackageReference "Vendor/SwiftTerm" */,
+			);
+			productRefGroup = FBDC4F23F93125BBEEAE800C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4FEB286F4308BCCF3AF59A92 /* ServerMonitorApp */,
+				BD987D4D91BCEA15A50206D4 /* ServerMonitorAskpass */,
+				54B92A9175F922BD0F210250 /* ServerMonitorWidget */,
+				43EE7D2D07358EB038C61BF7 /* ServerMonitorWatch */,
+				6EC422505EBCADFE792BF00B /* ServerMonitorWatchWidget */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		41F1911599FCF17ED625A863 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				846323C3F4D817C2B87DAA28 /* Sources/ServerMonitorApp/AppModel.swift in Sources */,
+				CF770A4F468655F2A4C84FD7 /* Sources/ServerMonitorApp/Appearance.swift in Sources */,
+				81D3704A89D5E5CDB8BB4A5C /* Sources/ServerMonitorApp/ApplicationMain.swift in Sources */,
+				893B4ECBC510B3F688A55179 /* Sources/ServerMonitorApp/AuthenticationPresenter.swift in Sources */,
+				0F7E83ED0F99C1EC5BD36FC6 /* Sources/ServerMonitorApp/ConnectionController.swift in Sources */,
+				5594E1227DA29A387EDCEFAE /* Sources/ServerMonitorApp/FloatingPanelController.swift in Sources */,
+				08AED37DCC0358CDC110A73B /* Sources/ServerMonitorApp/FloatingWindowDrag.swift in Sources */,
+				33BD4B591DF97F5C338CF533 /* Sources/ServerMonitorApp/GlobalSettingsView.swift in Sources */,
+				B27105DC4C77420F0B6912F3 /* Sources/ServerMonitorApp/HostState.swift in Sources */,
+				FDBD12454342F856C6021B1B /* Sources/ServerMonitorApp/InteractionStyle.swift in Sources */,
+				605FEE5A74E30B30EE581E63 /* Sources/ServerMonitorApp/MonitorDockSettingsView.swift in Sources */,
+				387877BDED03953AB176E787 /* Sources/ServerMonitorApp/MonitorDockView.swift in Sources */,
+				BE8A6F0B69E9F79F6D486C84 /* Sources/ServerMonitorApp/MonitoringServices.swift in Sources */,
+				5AB83F5B4BA2C87EC54B5852 /* Sources/ServerMonitorApp/MonitoringSettingsView.swift in Sources */,
+				FDC07218D871BAC846BB901F /* Sources/ServerMonitorApp/MultiHostStripController.swift in Sources */,
+				AA5BE6B70431A75F6E72CD13 /* Sources/ServerMonitorApp/PanelPreferencesEditor.swift in Sources */,
+				309323E7ACA4B934856D348F /* Sources/ServerMonitorApp/PanelView.swift in Sources */,
+				06C9EE2C060AC20FC7DC79CC /* Sources/ServerMonitorApp/PasteableSecureField.swift in Sources */,
+				2B364292FBBCA6B94800498D /* Sources/ServerMonitorApp/RuntimeOptions.swift in Sources */,
+				892414ECF70302D6D491A921 /* Sources/ServerMonitorApp/SSHAppSupport.swift in Sources */,
+				CE23EB45EEE4E69CAB8A9333 /* Sources/ServerMonitorApp/SSHShellView.swift in Sources */,
+				7C7631EB15B0BF4E1A6ED5E0 /* Sources/ServerMonitorApp/SSHTerminal.swift in Sources */,
+				1AF82FC15BCC2208CB305CEB /* Sources/ServerMonitorApp/SSHTerminalAppearance.swift in Sources */,
+				7EF8456141D8987BFEE5B6D8 /* Sources/ServerMonitorApp/ServerDetailPresentation.swift in Sources */,
+				2B76DA61E302CE3EC4E3FAD7 /* Sources/ServerMonitorApp/ServerDetailWorkspace.swift in Sources */,
+				FD3AAF5C42CCFC045F65099C /* Sources/ServerMonitorApp/SettingsComponents.swift in Sources */,
+				F8CB3AAF8C92AFE32AD3FA8F /* Sources/ServerMonitorApp/SettingsView.swift in Sources */,
+				18931A0B956CEFD86BFE9509 /* Sources/ServerMonitorApp/StoredHistoryChart.swift in Sources */,
+				9208C4DB42AB465835108C25 /* Sources/ServerMonitorApp/WatchBridgeServer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB941CD5AA9E6143514C9A7B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				56F91775DAA5EF00F02FB430 /* Watch/ServerMonitorWatch/ServerMonitorWatchApp.swift in Sources */,
+				B3116701B0CDFF0A494F625D /* Watch/ServerMonitorWatch/WatchModel.swift in Sources */,
+				2B5BD120F9F88F99B05D68A1 /* Watch/ServerMonitorWatch/WatchViews.swift in Sources */,
+				46EDEB7B887E366245722F78 /* Watch/Shared/WatchConnection.swift in Sources */,
+				A4DBA6EC83C63E7FD4AB0AA8 /* Watch/Shared/WatchDesign.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DDCFF6531995E6CED107EAE1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				974DED51C94840114CF9FAC1 /* Watch/ServerMonitorWatchWidget/ServerMonitorWatchWidget.swift in Sources */,
+				57CB1B46FA33376D2121F1C4 /* Watch/Shared/WatchConnection.swift in Sources */,
+				F2DB9B435096365F89A034C8 /* Watch/Shared/WatchDesign.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F1F4C6902553FC5C9B7638FC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7B106719961631ED08CE2672 /* Sources/ServerMonitorWidget/ServerMonitorWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA22C9994486504C46BE3AC2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8B60F1F585BEB54763D05179 /* Sources/ServerMonitorAskpass/main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		011F686FC02C7E9E62358583 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BD987D4D91BCEA15A50206D4 /* ServerMonitorAskpass */;
+			targetProxy = F8F18C7B7E6FAE6250EEDC12 /* PBXContainerItemProxy */;
+		};
+		6380CBB84F4DA9F412E8F371 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6EC422505EBCADFE792BF00B /* ServerMonitorWatchWidget */;
+			targetProxy = C49CF8D95A01BB3236230785 /* PBXContainerItemProxy */;
+		};
+		F7F471AD6845C5D402836238 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 54B92A9175F922BD0F210250 /* ServerMonitorWidget */;
+			targetProxy = 77327507ADF8F1B54C51D4B0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0B5E5CF490E411523BD52391 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = Xcode/Watch.entitlements;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = KFP79FTT2F;
+				ENABLE_HARDENED_RUNTIME = NO;
+				INFOPLIST_FILE = "Xcode/Watch-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch;
+				PRODUCT_NAME = ServerMonitorWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		395C776507207EB7190D9CF7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.askpass;
+				PRODUCT_NAME = ServerMonitorAskpass;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Release;
+		};
+		3C743BE8406416E0B47BF45D /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = "$(PROJECT_DIR)/.build/XcodeConfig/Widget.entitlements";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Xcode/Widget-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.prototype.widgets;
+				PRODUCT_NAME = ServerMonitorWidget;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Release;
+		};
+		3D553B551D2688E2E7A15153 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		4BE59F559BD29E868AE2A03F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.askpass;
+				PRODUCT_NAME = ServerMonitorAskpass;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Debug;
+		};
+		5BE7E7BA174CB8FC18D2CC20 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = Xcode/WatchWidget.entitlements;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = KFP79FTT2F;
+				ENABLE_HARDENED_RUNTIME = NO;
+				INFOPLIST_FILE = "Xcode/WatchWidget-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.widgets;
+				PRODUCT_NAME = ServerMonitorWatchWidget;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		89D8A28389E7F2C198D1FAC0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = "$(PROJECT_DIR)/.build/XcodeConfig/App.entitlements";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXECUTABLE_NAME = ServerMonitorApp;
+				INFOPLIST_FILE = "Xcode/App-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.prototype;
+				PRODUCT_NAME = "Server Monitor";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Debug;
+		};
+		8D9EDF49800FBCE3E5C1F135 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = "$(PROJECT_DIR)/.build/XcodeConfig/App.entitlements";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXECUTABLE_NAME = ServerMonitorApp;
+				INFOPLIST_FILE = "Xcode/App-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.prototype;
+				PRODUCT_NAME = "Server Monitor";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Release;
+		};
+		949BA6F7077982C7EFC51D60 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = Xcode/Watch.entitlements;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = KFP79FTT2F;
+				ENABLE_HARDENED_RUNTIME = NO;
+				INFOPLIST_FILE = "Xcode/Watch-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch;
+				PRODUCT_NAME = ServerMonitorWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		9565C35ABD56CBCCF5411BBD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = "$(PROJECT_DIR)/.build/XcodeConfig/Widget.entitlements";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Xcode/Widget-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.prototype.widgets;
+				PRODUCT_NAME = ServerMonitorWidget;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Debug;
+		};
+		AA60E62D3E7BAEF305ADABEA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		EC53DC898C82DF532D3EEE08 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E01A37539DD44DE20F00A582 /* Xcode/Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_MODULE_CACHE_PATH = "$(PROJECT_DIR)/.build/xcode-module-cache";
+				CODE_SIGN_ENTITLEMENTS = Xcode/WatchWidget.entitlements;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = KFP79FTT2F;
+				ENABLE_HARDENED_RUNTIME = NO;
+				INFOPLIST_FILE = "Xcode/WatchWidget-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.watch.widgets;
+				PRODUCT_NAME = ServerMonitorWatchWidget;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		23765B68249E17563460D90B /* Build configuration list for PBXNativeTarget "ServerMonitorWatchWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EC53DC898C82DF532D3EEE08 /* Debug */,
+				5BE7E7BA174CB8FC18D2CC20 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2694324BBC48270601C42BF8 /* Build configuration list for PBXNativeTarget "ServerMonitorAskpass" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4BE59F559BD29E868AE2A03F /* Debug */,
+				395C776507207EB7190D9CF7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		502FFF7FBEEE95D4B627868E /* Build configuration list for PBXNativeTarget "ServerMonitorWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9565C35ABD56CBCCF5411BBD /* Debug */,
+				3C743BE8406416E0B47BF45D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		53E3A8D5D899BFD76F8EDF2D /* Build configuration list for PBXNativeTarget "ServerMonitorApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				89D8A28389E7F2C198D1FAC0 /* Debug */,
+				8D9EDF49800FBCE3E5C1F135 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		640DC9EFD529235A8D9E2727 /* Build configuration list for PBXProject "ServerMonitor" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA60E62D3E7BAEF305ADABEA /* Debug */,
+				3D553B551D2688E2E7A15153 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		87D4AF077B8A6DC3300D99C0 /* Build configuration list for PBXNativeTarget "ServerMonitorWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				949BA6F7077982C7EFC51D60 /* Debug */,
+				0B5E5CF490E411523BD52391 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+		768E06A95B70C9663E1E6A27 /* XCLocalSwiftPackageReference "Vendor/SwiftTerm" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Vendor/SwiftTerm;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		070CFF8AD9077843EC95519C /* ServerMonitorShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */;
+			productName = ServerMonitorShared;
+		};
+		28D27A29B5EFFBC1B2690814 /* ServerMonitorShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */;
+			productName = ServerMonitorShared;
+		};
+		394ED9A71BDDC3AD11672876 /* ServerMonitorShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */;
+			productName = ServerMonitorShared;
+		};
+		7BFA32C471B472C8DB76A956 /* ServerMonitorCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */;
+			productName = ServerMonitorCore;
+		};
+		987E7CC75882E46ADD968849 /* ServerMonitorCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */;
+			productName = ServerMonitorCore;
+		};
+		D4B26047304E4D303449E31B /* ServerMonitorShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */;
+			productName = ServerMonitorShared;
+		};
+		DBA2BCC712BBD4157E4E263C /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 768E06A95B70C9663E1E6A27 /* XCLocalSwiftPackageReference "Vendor/SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+		EE1C1480A5034E2E4DD662BB /* ServerMonitorPersistence */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 582681C2EAE02B3F3D399C0C /* XCLocalSwiftPackageReference "." */;
+			productName = ServerMonitorPersistence;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+}
