@@ -355,12 +355,14 @@ struct MeshNetworkView: View {
             HStack(alignment: .top, spacing: 12) {
                 SettingsField(title: "用户名") {
                     SettingsTextInput(title: "admin / ops", text: $authUsername, monospaced: true)
+                        .onSubmit { authenticateNow() }
                 }
                 SettingsField(title: "密码") {
-                    SettingsPasswordInput(text: $authPassword)
+                    SettingsPasswordInput(text: $authPassword, onSubmit: { authenticateNow() })
                 }
                 SettingsField(title: "本机名称") {
                     SettingsTextInput(title: "MacBook Pro", text: $authDeviceName)
+                        .onSubmit { authenticateNow() }
                 }
             }
             .padding(.top, 4)
@@ -370,7 +372,7 @@ struct MeshNetworkView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsPalette.tertiaryText)
                 Spacer()
-                Button(isRegisterMode ? "注册并接入" : "登录并接入") {
+                Button(mesh.isBusy ? "正在连接…" : (isRegisterMode ? "注册并接入" : "登录并接入")) {
                     authenticateNow()
                 }
                 .buttonStyle(SettingsPrimaryButtonStyle())
@@ -760,15 +762,18 @@ struct MeshNetworkView: View {
     }
 
     private func authenticateNow() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         let pwd = authPassword
-        authPassword = ""
-        Task {
+        Task { @MainActor in
             await mesh.authenticate(
                 isRegister: isRegisterMode,
                 username: authUsername,
                 password: pwd,
                 deviceName: authDeviceName
             )
+            if mesh.status.loggedIn {
+                authPassword = ""
+            }
         }
     }
 
