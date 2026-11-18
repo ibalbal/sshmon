@@ -52,16 +52,20 @@ elif [[ -f "$PWD/mesh/netd/main.go" ]]; then
   netd_pkg="./netd"
 fi
 
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
 if [[ -n "$netd_pkg" ]] && command -v go >/dev/null 2>&1; then
-  mkdir -p "$PWD/.build/mesh" "$PWD/.build/gopath" "$PWD/.build/gocache"
+  mkdir -p "$PWD/.build/mesh" "$PWD/.build/gocache"
   (
     cd "$PWD/mesh"
-    GOSUMDB=off \
-    GOTOOLCHAIN=local \
-    GOPATH="$OLDPWD/.build/gopath" \
-    GOMODCACHE="$OLDPWD/.build/gopath/pkg/mod" \
-    GOCACHE="$OLDPWD/.build/gocache" \
-    go build -o "$app_dir/Contents/Helpers/sshmon-netd" "$netd_pkg"
+    export GOSUMDB="${GOSUMDB:-off}"
+    export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+    export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
+    export GOCACHE="$OLDPWD/.build/gocache"
+    if [[ -d "$OLDPWD/.build/gopath/pkg/mod" ]]; then
+      export GOPATH="$OLDPWD/.build/gopath"
+      export GOMODCACHE="$OLDPWD/.build/gopath/pkg/mod"
+    fi
+    CGO_ENABLED=0 go build -trimpath -o "$app_dir/Contents/Helpers/sshmon-netd" "$netd_pkg"
   )
   cp "$app_dir/Contents/Helpers/sshmon-netd" "$PWD/.build/mesh/sshmon-netd"
 elif [[ -x "$PWD/.build/mesh/sshmon-netd" ]]; then

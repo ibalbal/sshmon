@@ -27,9 +27,30 @@ for product in SSHMonApp SSHMonAskpass; do
 done
 cp "$staging/SSHMonApp" "$app_dir/Contents/MacOS/SSHMonApp"
 cp "$staging/SSHMonAskpass" "$app_dir/Contents/Helpers/SSHMonAskpass"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+if [[ -f "$PWD/mesh/netd/cmd/sshmon-netd/main.go" ]] && command -v go >/dev/null 2>&1; then
+  (
+    cd "$PWD/mesh"
+    export GOSUMDB="${GOSUMDB:-off}"
+    export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+    export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
+    export GOCACHE="$OLDPWD/.build/gocache"
+    if [[ -d "$OLDPWD/.build/gopath/pkg/mod" ]]; then
+      export GOPATH="$OLDPWD/.build/gopath"
+      export GOMODCACHE="$OLDPWD/.build/gopath/pkg/mod"
+    fi
+    CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$staging/sshmon-netd-arm64" ./netd/cmd/sshmon-netd
+    CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o "$staging/sshmon-netd-x86_64" ./netd/cmd/sshmon-netd
+  )
+  /usr/bin/lipo -create "$staging/sshmon-netd-arm64" "$staging/sshmon-netd-x86_64" -output "$app_dir/Contents/Helpers/sshmon-netd"
+  /usr/bin/codesign --force --sign - --identifier local.sshmon.netd "$app_dir/Contents/Helpers/sshmon-netd"
+fi
 /usr/bin/codesign --force --sign - --identifier local.sshmon.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
 /usr/bin/codesign --force --sign - --identifier local.sshmon.app "$app_dir"
 /usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/SSHMonAskpass"
+if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
+  /usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/sshmon-netd"
+fi
 /usr/bin/codesign --verify --strict --all-architectures "$app_dir"
 /usr/bin/lipo -archs "$app_dir/Contents/MacOS/SSHMonApp"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")"

@@ -183,6 +183,26 @@ for name, source_path, product, file_type, product_type, libraries in specs:
             native_dependencies.append(obj('dependency:' + child, 'PBXTargetDependency', f'target = {uid("target:" + child)}; targetProxy = {proxy};'))
             embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
             phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = {q(destination)}; dstSubfolderSpec = {subfolder}; files = ({embed},); name = {q("Embed " + child)}; runOnlyForDeploymentPostprocessing = 0;'))
+        netd_script = '''set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+if command -v go >/dev/null 2>&1 && [[ -f "$SRCROOT/mesh/netd/cmd/sshmon-netd/main.go" ]]; then
+  helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+  mkdir -p "$helper_dir" "$SRCROOT/.build/gocache"
+  export GOSUMDB="${GOSUMDB:-off}"
+  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+  export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
+  export GOCACHE="$SRCROOT/.build/gocache"
+  if [[ -d "$SRCROOT/.build/gopath/pkg/mod" ]]; then
+    export GOPATH="$SRCROOT/.build/gopath"
+    export GOMODCACHE="$SRCROOT/.build/gopath/pkg/mod"
+  fi
+  (cd "$SRCROOT/mesh" && CGO_ENABLED=0 go build -trimpath -o "$helper_dir/sshmon-netd" ./netd/cmd/sshmon-netd)
+  if [[ "${CODE_SIGNING_ALLOWED:-NO}" == "YES" ]] && [[ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
+    /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$helper_dir/sshmon-netd"
+  fi
+fi
+'''
+        phases.append(obj('script:SSHMonNetd', 'PBXShellScriptBuildPhase', f'alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Build and Embed sshmon-netd"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = {q(netd_script)};'))
     if name == 'SSHMonWatch':
         child = 'SSHMonWatchWidget'
         proxy = obj('proxy:' + child, 'PBXContainerItemProxy', f'containerPortal = {project_id}; proxyType = 1; remoteGlobalIDString = {uid("target:" + child)}; remoteInfo = {child};')
@@ -191,7 +211,7 @@ for name, source_path, product, file_type, product_type, libraries in specs:
         phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = ({embed},); name = "Embed Watch Widgets"; runOnlyForDeploymentPostprocessing = 0;'))
     base = {'PRODUCT_NAME': 'SSH Mon' if name == 'SSHMonApp' else name,
             'PRODUCT_BUNDLE_IDENTIFIER': {'SSHMonApp': 'local.sshmon.app', 'SSHMonAskpass': 'local.sshmon.askpass', 'SSHMonWidget': 'local.sshmon.app.widgets', 'SSHMonWatch': 'local.sshmon.watch', 'SSHMonWatchWidget': 'local.sshmon.watch.widgets'}[name],
-            'SWIFT_STRICT_CONCURRENCY': 'complete', 'ALWAYS_SEARCH_USER_PATHS': 'NO', 'ENABLE_HARDENED_RUNTIME': 'YES', 'SDKROOT': 'macosx',
+            'SWIFT_STRICT_CONCURRENCY': 'complete', 'ALWAYS_SEARCH_USER_PATHS': 'NO', 'ENABLE_HARDENED_RUNTIME': 'YES', 'ENABLE_USER_SCRIPT_SANDBOXING': 'NO', 'SDKROOT': 'macosx',
             'SKIP_INSTALL': 'NO' if name == 'SSHMonApp' else 'YES'}
     if name == 'SSHMonApp':
         base.update({'INFOPLIST_FILE': 'Xcode/App-Info.plist', 'EXECUTABLE_NAME': 'SSHMonApp', 'ENABLE_APP_SANDBOX': 'NO', 'CODE_SIGN_ENTITLEMENTS': '$(SSHMON_APP_ENTITLEMENTS)'})
