@@ -1,4 +1,4 @@
-#if os(macOS) || os(iOS) || os(visionOS)
+#if os(macOS)
 import Foundation
 
 /// Errors thrown when initializing or configuring the Metal rendering pipeline.

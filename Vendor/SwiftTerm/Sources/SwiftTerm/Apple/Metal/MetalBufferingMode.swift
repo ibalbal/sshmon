@@ -1,4 +1,4 @@
-#if os(macOS) || os(iOS) || os(visionOS)
+#if os(macOS)
 /// Controls how the Metal renderer builds and caches GPU buffers each frame.
 ///
 /// The buffering mode affects the trade-off between memory usage and redraw

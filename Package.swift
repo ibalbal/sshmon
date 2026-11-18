@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SSHMon",
-    platforms: [.macOS(.v15), .watchOS(.v10)],
+    platforms: [.macOS(.v15), .iOS(.v17), .watchOS(.v10)],
     products: [
         .library(name: "SSHMonCore", targets: ["SSHMonCore"]),
         .library(name: "SSHMonShared", targets: ["SSHMonShared"]),

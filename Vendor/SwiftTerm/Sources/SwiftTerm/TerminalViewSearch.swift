@@ -5,7 +5,7 @@
 //  Search integration for TerminalView.
 //
 
-#if os(macOS) || os(iOS) || os(visionOS)
+#if os(macOS)
 import Foundation
 
 extension TerminalView {

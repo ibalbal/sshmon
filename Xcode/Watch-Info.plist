@@ -18,12 +18,14 @@
 	<string>12</string>
 	<key>WKApplication</key>
 	<true/>
-	<key>WKWatchOnly</key>
+	<key>WKCompanionAppBundleIdentifier</key>
+	<string>local.sshmon.ios</string>
+	<key>WKRunsIndependentlyOfCompanionApp</key>
 	<true/>
 	<key>WKPrefersNetworkUponForeground</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>读取你开启的 Mac 监控共享服务。</string>
+	<string>读取你开启的监控共享服务。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

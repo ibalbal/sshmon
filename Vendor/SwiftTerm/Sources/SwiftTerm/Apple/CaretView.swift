@@ -5,6 +5,7 @@
 //  Created by Miguel de Icaza on 4/16/23.
 //
 
+#if os(macOS)
 import Foundation
 import CoreText
 
@@ -66,4 +67,5 @@ extension CaretView {
         context.restoreGState()
     }
 }
+#endif
 
