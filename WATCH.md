@@ -1,8 +1,8 @@
-# Apple Watch：以表盘和智能叠放为主要入口
+# Apple Watch：零输入蓝牙直推 + 云端多机自动回退
 
-日常抬腕看组件。App 用于首次连接、选择主机和偶尔查看详情，不要求先打开 App 才能刷新组件。
+日常抬腕看表盘与智能叠放。手表端无需手动输入任何 IP、端口或长令牌——在 iPhone 打开 **SSH Mon** 登录账号后，手表通过蓝牙点对点自动完成配对并同步全部服务器；当手机不在身边时，手表自动切换至云端多机聚合只读接口回退拉取，表盘复杂功能全程无缝衔接。
 
-## 展示
+## 展示与组件库
 
 | 位置 | 内容 |
 | --- | --- |
@@ -11,68 +11,61 @@
 | 行内复杂功能 | C / M / D 三项百分比，旧数据前带感叹号 |
 | 表盘角落 | 三项读数，外侧标注 C / M / D %；旧数据优先标记状态 |
 
-组件库中有六个独立类型：**综合监控、资源趋势、网络监控、磁盘监控、多机总览、异常优先**。每款至少同时显示 CPU、内存和磁盘，缺失项保留「—」。综合监控保留原来的 kind，已有组件无需重建配置。
+组件库包含六个独立类型：**综合监控、资源趋势、网络监控、磁盘监控、多机总览、异常优先**。每款至少同时显示 CPU、内存和磁盘，缺失项保留「—」。`SSHMonWatchHost` 保留既有 kind，并且 `ComplicationHost` 统一采用纯 `UUID` 标识（同时向后兼容旧版 `mac:<uuid>` 与 `server:<uuid>` 复杂功能标识），无论是旧版升级还是在室内蓝牙 / 户外蜂窝之间切换，已安装的表盘组件都不会失效或静默切机。
 
-视觉采用用户确认的 [A 精密仪表](assets/watch/approved-instrument-a.png)，借鉴 [B 连续曲线与网络排布](assets/watch/reference-flow-b.png)：石墨黑、黄绿主强调、白色资源读数、青色网络、琥珀异常。轨迹仅使用真实 CPU/内存短期样本；磁盘容量显示刻度，不伪造磁盘或网络历史。
+视觉采用 [A 精密仪表](assets/watch/approved-instrument-a.png)，结合 [B 连续曲线与网络排布](assets/watch/reference-flow-b.png)：石墨黑底色、黄绿主强调、白色资源读数、青色网络、琥珀异常。轨迹仅绘制真实 CPU / 内存短期样本；磁盘容量显示刻度，绝不伪造历史曲线。
 
-长按组件选择服务器；综合监控可保留旧版的矩形布局配置，圆形首项可排序。新组件只呈现有用的服务器选项。可以添加多个组件看不同主机。多机总览最多显示三台，明确选中的主机优先；异常优先在未指定主机时选择断线/过期或资源占用最高的主机，并突出 CPU、内存、磁盘中占用最高的指标。固定主机组件删除主机后不会静默改看其他机器。
+点按组件直达单机详情（`sshmon-watch://host/<uuid>`）；尚未配对时打开「跨端同步状态」引导页（`sshmon-watch://settings`）。演示数据仅用于 App 演示模式和系统组件预览，绝不覆盖真实组件缓存。
 
-App 的「管理组件」提供六种样式预览与添加说明；预览使用当前来源的数据或明确标记的演示数据，不会修改已安装的组件。单机详情可设置默认组件主机。
+## 双轨自动同步架构（L1 蓝牙直推 + L2 云端回退）
 
-点组件跳到对应数据来源的单机详情；尚未配置时跳到连接设置。演示数据仅在 App 的演示模式和系统组件预览中出现，绝不覆盖真实组件缓存。
+手表彻底移除了旧版手工区分「Mac 18765 端口」与「单机 48 位令牌」的输入表单，统一使用 App Group 共享快照缓存（`watch-unified-snapshots-v2.json`，首次升级时自动迁移旧缓存），并按优先级自动双轨运行：
 
-## 两种数据来源
+1. **L1 · iPhone 蓝牙直推（`WatchConnectivity` / `WCSession`）**
+   - `SSHMonIOS` 登录后自动向手表下发 `serverURL`、只读范围令牌 `watchToken`（`smw_<48hex>`）、多机快照 `catalogData`（`WatchCatalog`）及毫秒级 `syncedAt`。
+   - 支持 `updateApplicationContext`、`transferCurrentComplicationUserInfo`（表盘高优推送）与实时消息。手表收到推送后立即将 `serverURL` 存入 App Group `UserDefaults`、将 `watchToken` 存入共享 Keychain（`WatchCredential`，**绝不写入 `UserDefaults`**），落盘 `WatchCatalog` 并触发 `WidgetCenter.shared.reloadAllTimelines()`。
+   - 手表 App 在前台刷新或用户点击「立即同步」时，若 `WCSession.default.isReachable` 为真，优先通过 `sendMessage(["action": "requestSync"])`（2.5 秒超时）向 iPhone 拉取最新快照，状态标记为 **「iPhone 蓝牙同步」**。
+   - 当 iPhone 端退出登录并清空凭据时，手表自动擦除本地 Keychain 令牌与共享快照缓存。
 
-**Mac 共享**：Mac 设置 → Apple Watch → 开启共享。手表连接设置选「Mac 共享」，输入地址和令牌。Mac 使用原有 SSH 会话采集，接口只输出脱敏快照；不向手表提供 SSH 地址、密码、私钥、命令行或完整进程信息。
+2. **L2 · `sshmon-server` 云端多机聚合回退（`GET /v1/snapshots`）**
+   - 当 iPhone 不在身边、蓝牙不可达或 2.5 秒超时时，若手表已持有配对下发的 `serverURL` 与 Keychain `watchToken`，App 自动回退请求 `<serverURL>/v1/snapshots`（`Authorization: Bearer smw_...`），一次获取账号下全部在线/离线主机的聚合脱敏快照，状态标记为 **「云端多机聚合」**。
+   - 严守隐私与传输安全：公网地址强制校验 HTTPS、禁止 HTTP 重定向、限制响应体积上限（4 MB），且传输内容仅含 CPU / 内存 / 磁盘 / 网速 / 温度脱敏读数，零 SSH 地址、账号密码或私钥。
 
-- 默认关闭，每次启动 Mac App 后手动开启；端口 `18765`。
-- 在可信局域网使用 `http://Mac名称.local:18765`，也支持私有 IPv4 地址。HTTP 令牌与指标不加密，不能做公网端口映射。
-- Mac 必须在线且正在采集；退出、休眠、断开后没有新数据。
-- 令牌存储于 Mac Keychain，可复制、重置。关闭共享会取消已有客户端。
+## 刷新与省电策略
 
-**服务器直连**：在 Linux 上部署 [watch-agent](watch-agent/README.md)，手表直接通过受信任的 HTTPS 地址拉取。无需 Mac 在线；此模式不在手表上建立 SSH 会话。当前每个直连地址对应一台 Linux 主机，多机可使用 Mac 共享；协议允许自建服务返回多机目录。两种来源分别保存地址、令牌及快照，切换不会覆盖另一套配置。
+- **WidgetKit 12 分钟 L1 缓存直读（零射频唤醒）**：表盘扩展 `MonitorWatchProvider` 每次生成时间线时优先检查 App Group 缓存；若最近 **12 分钟**内刚收到 iPhone `WCSession` 推送（或刚完成一次云端刷新），直接使用本地缓存渲染，完全不唤醒手表 Wi-Fi / 蜂窝基带。
+- **超期自动 L2 云端兜底**：仅当本地缓存超过 12 分钟且已配置 `serverURL` + `watchToken` 时，组件扩展才自动发起一次 `GET /v1/snapshots` 拉取并更新共享缓存。
+- 时间线建议刷新间隔为 15 分钟（实际调度由 watchOS 预算决定）。快照超过 **20 分钟**或主机非连接状态时标记过期/断开，时间线预先写入过期时间点以保证离线时状态诚实更新。
+- App 前台每 15 秒自动同步一次，退至后台立即停止轮询；App 内过期阈值为 30 秒。
 
-## 刷新规则
+## 构建与验证
 
-- 组件扩展可以自行请求当前组件配置的数据源，不依赖 App 常驻。
-- 请求下一次 timeline 的建议间隔是 15 分钟；实际刷新由 watchOS / WidgetKit 的预算与调度决定，可能更晚，不能承诺每分钟或秒级实时。
-- 每份组件快照显示采样时间。超过 **20 分钟**，或服务返回非连接状态时，显示过期/断开；连接请求失败时保留旧读数并显示失败状态。时间线预先包含过期项，即使后台请求未及时执行，也会按已知采样时间改变状态。
-- App 前台每 15 秒读取一次，退到后台停止轮询；App 里的过期阈值为 30 秒。App 请求组件 reload 至少间隔 5 分钟，配置/默认主机改变时立即请求。
-- 缺失读数保留「—」，不填 0；趋势对断线缺口保留中断。高占用提示使用 90% 固定展示阈值，不是服务器持续告警或手表推送服务。
-
-## 构建与安装
-
-需要 Xcode、watchOS 10+。生成工程和编译（不签名）：
+需要 Xcode 与 watchOS 10+ SDK。生成工程并编译验证（无签名编译 + SwiftPM 协议测试）：
 
 ```sh
 bash scripts/build-watch.sh
 WATCH_DESTINATION='generic/platform=watchOS' bash scripts/build-watch.sh
+CLANG_MODULE_CACHE_PATH="/tmp/sm-clang-watch" SWIFTPM_MODULECACHE_OVERRIDE="/tmp/sm-clang-watch" swift test --disable-sandbox --scratch-path "/tmp/sm-spm-watch"
 ```
 
-打开 `SSHMon.xcodeproj`，选择 **SSHMonWatch** Scheme。该 Scheme 会同时构建并嵌入 **SSHMonWatchWidget**。macOS Scheme 不会嵌入手表 App。
-
-安装到真机前，在 `Xcode/Local.xcconfig` 设置自己的开发团队及唯一的 Watch App Group，例如：
+真机安装前，在 `Xcode/Local.xcconfig` 配置开发团队与共享 App Group：
 
 ```xcconfig
 DEVELOPMENT_TEAM = YOURTEAMID
 SSHMON_WATCH_GROUP = group.com.yourcompany.sshmon.watch
 ```
 
-在 Xcode 为两个 Watch target 使用同一个团队、相同 App Group 和 Keychain Sharing 权限；必要时将两个 bundle identifier 一并改为你的唯一标识（修改工程生成脚本，避免下次生成覆盖）。Watch App 与组件通过 App Group 分享连接偏好与脱敏快照，通过共同的 Keychain access group 分享访问令牌，令牌不写入 UserDefaults、JSON 缓存或 URL。正式签名、权限配置和真机验证是组件可独立联网的必要步骤；无签名编译不能验证这些能力。
+确保 `SSHMonWatch` 与 `SSHMonWatchWidget` 使用同一团队、相同 App Group 与共同的 Keychain Sharing 权限（`WatchKeychainGroup`），以使主 App 与表盘组件共享脱敏快照缓存及只读 `watchToken`。
 
-手表上首次打开 App 配置连接、刷新并选择默认服务器。随后长按表盘 → 编辑 → 复杂功能，或在智能叠放添加「SSH Mon」。推荐先添加「综合监控」和「多机总览」，需要突出网络时再添加「网络监控」。
+## 文件结构
 
-## 文件
-
-- `Watch/SSHMonWatch/`：轻量配置、主机选择、详情与演示。
-- `Watch/SSHMonWatchWidget/`：四种 WidgetKit 复杂功能及 Smart Stack。
-- `Watch/Shared/`：两 target 共用的网络请求、共享缓存和 Keychain 访问。
-- `Sources/SSHMonShared/WatchSnapshotContract.swift`：版本化快照协议、验证及 LAN 请求解析。
-- `Sources/SSHMonApp/WatchBridgeServer.swift`：Mac 只读共享服务及设置入口。
-- `watch-agent/`：服务器直连采集服务及测试。
-
-Apple 参考：[复杂功能与附件组件](https://developer.apple.com/documentation/WidgetKit/Creating-accessory-widgets-and-watch-complications)、[组件刷新调度](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date)、[watchOS 网络限制](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)。
+- `Watch/Shared/WatchPhoneSync.swift`：`WCSession` 生命周期激活、iPhone 推送接收、2.5s 主动拉取与组件刷新联动。
+- `Watch/Shared/WatchConnection.swift`：统一快照缓存（`watch-unified-snapshots-v2.json`）、旧版平滑迁移、共享 Keychain 令牌存储与 HTTPS 多机拉取。
+- `Watch/Shared/WatchDesign.swift`：App、表盘组件与原生排版预览共用的精密仪表绘制组件。
+- `Watch/SSHMonWatch/`：零输入蓝牙配对引导、「跨端同步状态」面板、异常优先多机列表、单机详情与组件样式预览。
+- `Watch/SSHMonWatchWidget/`：六款 WidgetKit 表盘复杂功能 / 智能叠放组件、纯 UUID `ComplicationHost`（兼容旧版前缀）及 12 分钟省电缓存回退策略。
+- `Sources/SSHMonShared/WatchSnapshotContract.swift`：`WatchCatalog` 快照契约、`WatchSyncContract` 跨端同步载荷解析与安全端点校验。
 
 ## 原生视图排版检查
 
-执行 `bash scripts/render-watch-design.sh` 可用与 App / 组件相同的 SwiftUI 绘制代码导出 156×72、172×76、188×84 pt 三种尺寸，以及 100%、长主机名、高速率、离线和缺失值样例。导出目录 `build/watch-design-preview/`，总览为 `widget-gallery.png`。这不是 ImageGen 样张，也不能替代 WidgetKit 系统着色与真机验收。
+执行 `bash scripts/render-watch-design.sh` 可使用同一套 SwiftUI 仪表绘制代码导出 156×72、172×76、188×84 pt 多尺寸与多状态原生渲染样张至 `build/watch-design-preview/`（总览为 `widget-gallery.png`）。
