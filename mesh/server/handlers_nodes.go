@@ -78,6 +78,7 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				writeError(w, http.StatusInternalServerError, "failed to update node")
 				return
 			}
+			s.signal.UpdateNodeMeta(existing.ID, existing.Name, existing.AllowHostMetrics)
 			s.broadcastPeerUpdate(existing.ID)
 			writeJSON(w, http.StatusOK, existing.ToProto(user.Username, s.signal.IsOnline(existing.ID)))
 			return
@@ -160,6 +161,7 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "failed to update node policy")
 		return
 	}
+	s.signal.UpdateNodeMeta(node.ID, node.Name, node.AllowHostMetrics)
 
 	ownerName := user.Username
 	if node.OwnerUserID != user.ID {
@@ -213,6 +215,7 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request, user *
 		writeError(w, http.StatusInternalServerError, "failed to update node")
 		return
 	}
+	s.signal.UpdateNodeMeta(node.ID, node.Name, node.AllowHostMetrics)
 
 	ownerName := user.Username
 	if node.OwnerUserID != user.ID {
@@ -268,6 +271,12 @@ func (s *Server) deleteNodeAndCascade(node *NodeModel) error {
 	s.relay.InvalidateAuthCache()
 	s.signal.DisconnectNode(node.ID)
 	s.relay.DisconnectNode(node.ID)
+	if s.snapshots != nil {
+		s.snapshots.RemoveNodeHost(node.OwnerUserID, node.ID)
+	}
+	if s.alerts != nil {
+		s.alerts.RemoveNode(node.OwnerUserID, node.ID)
+	}
 
 	for i := range activeGrants {
 		g := &activeGrants[i]

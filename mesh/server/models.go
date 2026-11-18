@@ -249,12 +249,22 @@ type ServerSettingModel struct {
 	PublicServerURL       string    `gorm:"type:varchar(512)"`
 	STUNPort1             int       `gorm:"not null;default:3478"`
 	STUNPort2             int       `gorm:"not null;default:3479"`
+	APNsEnabled           bool      `gorm:"not null;default:false"`
+	APNsTeamID            string    `gorm:"type:varchar(64)"`
+	APNsKeyID             string    `gorm:"type:varchar(64)"`
+	APNsBundleID          string    `gorm:"type:varchar(255)"`
+	APNsEnvironment       string    `gorm:"type:varchar(32);not null;default:'production'"`
+	APNsPrivateKeyPEM     string    `gorm:"type:text"`
 	UpdatedAt             time.Time `gorm:"not null"`
 }
 
 func (ServerSettingModel) TableName() string { return "server_settings" }
 
 func (m *ServerSettingModel) ToProto() proto.ServerSettings {
+	env := strings.TrimSpace(m.APNsEnvironment)
+	if env == "" {
+		env = "production"
+	}
 	return proto.ServerSettings{
 		AllowOpenRegistration: m.AllowOpenRegistration,
 		DefaultMaxNodes:       m.DefaultMaxNodes,
@@ -262,6 +272,12 @@ func (m *ServerSettingModel) ToProto() proto.ServerSettings {
 		PublicServerURL:       m.PublicServerURL,
 		STUNPort1:             m.STUNPort1,
 		STUNPort2:             m.STUNPort2,
+		APNsEnabled:           m.APNsEnabled,
+		APNsTeamID:            m.APNsTeamID,
+		APNsKeyID:             m.APNsKeyID,
+		APNsBundleID:          m.APNsBundleID,
+		APNsEnvironment:       env,
+		APNsKeyConfigured:     strings.TrimSpace(m.APNsPrivateKeyPEM) != "",
 	}
 }
 
@@ -284,6 +300,69 @@ type ServerKeyModel struct {
 }
 
 func (ServerKeyModel) TableName() string { return "server_keys" }
+
+type WatchTokenModel struct {
+	ID        string    `gorm:"primaryKey;type:varchar(64)"`
+	UserID    string    `gorm:"type:varchar(64);not null;index"`
+	TokenHash string    `gorm:"type:varchar(64);uniqueIndex;not null"`
+	Revoked   bool      `gorm:"not null;default:false;index"`
+	CreatedAt time.Time `gorm:"not null"`
+}
+
+func (WatchTokenModel) TableName() string { return "watch_tokens" }
+
+type PushDeviceTokenModel struct {
+	ID          string    `gorm:"primaryKey;type:varchar(64)"`
+	UserID      string    `gorm:"type:varchar(64);not null;index"`
+	DeviceToken string    `gorm:"type:varchar(255);uniqueIndex;not null"`
+	BundleID    string    `gorm:"type:varchar(255);not null"`
+	Platform    string    `gorm:"type:varchar(32);not null;default:'ios'"`
+	Environment string    `gorm:"type:varchar(32);not null;default:'production'"`
+	DeviceName  string    `gorm:"type:varchar(128)"`
+	CreatedAt   time.Time `gorm:"not null"`
+	UpdatedAt   time.Time `gorm:"not null"`
+}
+
+func (PushDeviceTokenModel) TableName() string { return "push_device_tokens" }
+
+type AlertRuleConfigModel struct {
+	UserID     string    `gorm:"primaryKey;type:varchar(64)"`
+	ConfigJSON string    `gorm:"type:text;not null"`
+	UpdatedAt  time.Time `gorm:"not null"`
+}
+
+func (AlertRuleConfigModel) TableName() string { return "alert_rule_configs" }
+
+type AlertEventModel struct {
+	ID        string    `gorm:"primaryKey;type:varchar(64)"`
+	UserID    string    `gorm:"type:varchar(64);not null;index:idx_alert_events_user_created,priority:1"`
+	HostID    string    `gorm:"type:varchar(64);not null;index"`
+	HostName  string    `gorm:"type:varchar(128);not null"`
+	Metric    string    `gorm:"type:varchar(32);not null"`
+	Kind      string    `gorm:"type:varchar(32);not null"`
+	Value     float64   `gorm:"not null;default:0"`
+	Threshold float64   `gorm:"not null;default:0"`
+	Message   string    `gorm:"type:varchar(512)"`
+	SampledAt int64     `gorm:"not null"`
+	CreatedAt time.Time `gorm:"not null;index:idx_alert_events_user_created,priority:2"`
+}
+
+func (AlertEventModel) TableName() string { return "alert_events" }
+
+func (e *AlertEventModel) ToProto() proto.AlertEventInfo {
+	return proto.AlertEventInfo{
+		ID:        e.ID,
+		HostID:    e.HostID,
+		HostName:  e.HostName,
+		Metric:    e.Metric,
+		Kind:      e.Kind,
+		Value:     e.Value,
+		Threshold: e.Threshold,
+		Message:   e.Message,
+		SampledAt: e.SampledAt,
+		CreatedAt: e.CreatedAt,
+	}
+}
 
 // OpenDB opens SQLite (with WAL + busy_timeout) or MySQL based strictly on dbDriver,
 // runs AutoMigrate on all 7 GORM models, and resets stale Online flags.
@@ -369,6 +448,10 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 		&ServerSettingModel{},
 		&RefreshTokenModel{},
 		&ServerKeyModel{},
+		&WatchTokenModel{},
+		&PushDeviceTokenModel{},
+		&AlertRuleConfigModel{},
+		&AlertEventModel{},
 	); err != nil {
 		return nil, fmt.Errorf("auto-migrate schema: %w", err)
 	}

@@ -215,9 +215,13 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, _ 
 	}
 	if target.Disabled {
 		_ = s.db.Model(&RefreshTokenModel{}).Where("user_id = ?", target.ID).Update("revoked", true).Error
+		_ = s.db.Model(&WatchTokenModel{}).Where("user_id = ?", target.ID).Update("revoked", true).Error
 		s.relay.InvalidateAuthCache()
 		s.signal.DisconnectUserNodes(target.ID)
 		s.relay.DisconnectUserNodes(target.ID)
+		if s.alerts != nil {
+			s.alerts.RemoveUser(target.ID)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, target.ToProto())
@@ -240,6 +244,10 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, _
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		_ = tx.Where("user_id = ?", target.ID).Delete(&RefreshTokenModel{}).Error
+		_ = tx.Where("user_id = ?", target.ID).Delete(&WatchTokenModel{}).Error
+		_ = tx.Where("user_id = ?", target.ID).Delete(&PushDeviceTokenModel{}).Error
+		_ = tx.Where("user_id = ?", target.ID).Delete(&AlertRuleConfigModel{}).Error
+		_ = tx.Where("user_id = ?", target.ID).Delete(&AlertEventModel{}).Error
 		_ = tx.Where("owner_user_id = ? OR grantee_user_id = ?", target.ID, target.ID).Delete(&ShareGrantModel{}).Error
 		_ = tx.Where("owner_user_id = ?", target.ID).Delete(&ShareCodeModel{}).Error
 		_ = tx.Where("owner_user_id = ?", target.ID).Delete(&NodeModel{}).Error
@@ -256,6 +264,12 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, _
 	for i := range userNodes {
 		s.signal.DisconnectNode(userNodes[i].ID)
 		s.relay.DisconnectNode(userNodes[i].ID)
+	}
+	if s.snapshots != nil {
+		s.snapshots.RemoveUser(target.ID)
+	}
+	if s.alerts != nil {
+		s.alerts.RemoveUser(target.ID)
 	}
 
 	now := time.Now().UTC()
@@ -356,7 +370,36 @@ func (s *Server) handleAdminPutSettings(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	apnsEnv := strings.ToLower(strings.TrimSpace(req.APNsEnvironment))
+	if apnsEnv == "" {
+		apnsEnv = "production"
+	}
+	if apnsEnv != "production" && apnsEnv != "sandbox" {
+		writeError(w, http.StatusBadRequest, "apnsEnvironment must be 'production' or 'sandbox'")
+		return
+	}
+
 	st := s.getSettings()
+	newPrivKey := strings.TrimSpace(req.APNsPrivateKey)
+	if newPrivKey != "" {
+		if _, err := ParseAPNsPrivateKey(newPrivKey); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		st.APNsPrivateKeyPEM = newPrivKey
+	}
+
+	teamID := strings.TrimSpace(req.APNsTeamID)
+	keyID := strings.TrimSpace(req.APNsKeyID)
+	bundleID := strings.TrimSpace(req.APNsBundleID)
+
+	if req.APNsEnabled {
+		if teamID == "" || keyID == "" || bundleID == "" || strings.TrimSpace(st.APNsPrivateKeyPEM) == "" {
+			writeError(w, http.StatusBadRequest, "apnsTeamId, apnsKeyId, apnsBundleId, and apnsPrivateKey are required when apnsEnabled is true")
+			return
+		}
+	}
+
 	st.AllowOpenRegistration = req.AllowOpenRegistration
 	st.DefaultMaxNodes = req.DefaultMaxNodes
 	st.DefaultRelayKbpsCap = req.DefaultRelayKbpsCap
@@ -367,11 +410,19 @@ func (s *Server) handleAdminPutSettings(w http.ResponseWriter, r *http.Request, 
 	if req.STUNPort2 > 0 {
 		st.STUNPort2 = req.STUNPort2
 	}
+	st.APNsEnabled = req.APNsEnabled
+	st.APNsTeamID = teamID
+	st.APNsKeyID = keyID
+	st.APNsBundleID = bundleID
+	st.APNsEnvironment = apnsEnv
 	st.UpdatedAt = time.Now().UTC()
 
 	if err := s.db.Save(&st).Error; err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save settings")
 		return
+	}
+	if s.apns != nil {
+		s.apns.InvalidateTokenCache()
 	}
 	writeJSON(w, http.StatusOK, st.ToProto())
 }

@@ -26,16 +26,60 @@ type signalConn struct {
 	sendCh    chan proto.SignalEnvelope
 	closeCh   chan struct{}
 	closeOnce sync.Once
+
+	metaMu           sync.Mutex
+	nodeName         string
+	allowHostMetrics bool
+	lastMetricsRate  int
 }
 
-func newSignalConn(nodeID, userID string, ws *websocket.Conn) *signalConn {
+func newSignalConn(nodeID, userID, nodeName string, allowHostMetrics bool, ws *websocket.Conn) *signalConn {
 	return &signalConn{
-		nodeID:  nodeID,
-		userID:  userID,
-		ws:      ws,
-		sendCh:  make(chan proto.SignalEnvelope, 128),
-		closeCh: make(chan struct{}),
+		nodeID:           nodeID,
+		userID:           userID,
+		ws:               ws,
+		sendCh:           make(chan proto.SignalEnvelope, 128),
+		closeCh:          make(chan struct{}),
+		nodeName:         nodeName,
+		allowHostMetrics: allowHostMetrics,
+		lastMetricsRate:  idleSyncIntervalSeconds,
 	}
+}
+
+func (c *signalConn) getNodeName() string {
+	c.metaMu.Lock()
+	name := c.nodeName
+	c.metaMu.Unlock()
+	return name
+}
+
+func (c *signalConn) isAllowHostMetrics() bool {
+	c.metaMu.Lock()
+	ok := c.allowHostMetrics
+	c.metaMu.Unlock()
+	return ok
+}
+
+func (c *signalConn) updateMeta(name string, allowMetrics bool) {
+	c.metaMu.Lock()
+	if name != "" {
+		c.nodeName = name
+	}
+	c.allowHostMetrics = allowMetrics
+	c.metaMu.Unlock()
+}
+
+func (c *signalConn) setMetricsRateIfChanged(rate int) bool {
+	if rate <= 0 {
+		return false
+	}
+	c.metaMu.Lock()
+	changed := c.lastMetricsRate != rate
+	if changed {
+		c.lastMetricsRate = rate
+	}
+	c.metaMu.Unlock()
+	return changed
 }
 
 func (c *signalConn) Send(env proto.SignalEnvelope) bool {
@@ -152,6 +196,49 @@ func (h *SignalHub) CloseAll() {
 	}
 }
 
+func (h *SignalHub) UpdateNodeMeta(nodeID string, name string, allowMetrics bool) {
+	h.mu.RLock()
+	c := h.conns[nodeID]
+	h.mu.RUnlock()
+	if c != nil {
+		c.updateMeta(name, allowMetrics)
+	}
+}
+
+func (h *SignalHub) NotifyNodeMetricsRate(nodeID string, intervalSec int) {
+	h.mu.RLock()
+	c := h.conns[nodeID]
+	h.mu.RUnlock()
+	if c != nil && c.setMetricsRateIfChanged(intervalSec) {
+		c.Send(proto.SignalEnvelope{
+			Type:            "metrics_rate",
+			ToNodeID:        c.nodeID,
+			IntervalSeconds: intervalSec,
+		})
+	}
+}
+
+func (h *SignalHub) NotifyUserMetricsRate(userID string, intervalSec int) {
+	h.mu.RLock()
+	var targets []*signalConn
+	for _, c := range h.conns {
+		if c.userID == userID {
+			targets = append(targets, c)
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, c := range targets {
+		if c.setMetricsRateIfChanged(intervalSec) {
+			c.Send(proto.SignalEnvelope{
+				Type:            "metrics_rate",
+				ToNodeID:        c.nodeID,
+				IntervalSeconds: intervalSec,
+			})
+		}
+	}
+}
+
 func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	user, err := h.srv.authenticateRequest(r)
 	if err != nil {
@@ -180,7 +267,7 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(256 * 1024)
 
-	sc := newSignalConn(nodeID, user.ID, ws)
+	sc := newSignalConn(nodeID, user.ID, node.Name, node.AllowHostMetrics, ws)
 
 	now := time.Now().UTC()
 	// Enqueue initial peers_snapshot BEFORE publishing sc into h.conns so peers_snapshot
@@ -192,6 +279,16 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		Peers:     peers,
 		Timestamp: now.Unix(),
 	})
+
+	if h.srv.snapshots != nil {
+		if recRate := h.srv.snapshots.RecommendedIntervalSeconds(user.ID, now); sc.setMetricsRateIfChanged(recRate) {
+			sc.Send(proto.SignalEnvelope{
+				Type:            "metrics_rate",
+				ToNodeID:        nodeID,
+				IntervalSeconds: recRate,
+			})
+		}
+	}
 
 	h.mu.Lock()
 	prev := h.conns[nodeID]
@@ -207,6 +304,10 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		"online":       true,
 		"last_seen_at": now,
 	}).Error
+
+	if h.srv.alerts != nil {
+		h.srv.alerts.OnNodeConnected(user.ID, nodeID, node.Name, now)
+	}
 
 	// Notify authorized peers that this node is now online.
 	h.srv.broadcastPeerUpdate(nodeID)
@@ -226,6 +327,12 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				"online":       false,
 				"last_seen_at": discTime,
 			}).Error
+			if h.srv.snapshots != nil {
+				h.srv.snapshots.MarkNodeDisconnected(user.ID, nodeID, discTime)
+			}
+			if h.srv.alerts != nil {
+				h.srv.alerts.OnNodeDisconnected(user.ID, nodeID, sc.getNodeName(), discTime)
+			}
 			h.srv.broadcastPeerUpdate(nodeID)
 		}
 	}()
@@ -249,6 +356,25 @@ func (h *SignalHub) handleEnvelope(sc *signalConn, env proto.SignalEnvelope) {
 			ToNodeID:  sc.nodeID,
 			Timestamp: now.Unix(),
 		})
+
+	case "metrics":
+		// Strictly zero DB reads and zero DB writes for live metrics!
+		if env.Metrics != nil && sc.isAllowHostMetrics() && h.srv.snapshots != nil {
+			snap := h.srv.snapshots.UpsertNodeMetrics(sc.userID, sc.nodeID, sc.getNodeName(), *env.Metrics, now)
+			if h.srv.alerts != nil {
+				h.srv.alerts.IngestSnapshot(sc.userID, snap, now)
+			}
+		}
+		if h.srv.snapshots != nil {
+			desired := h.srv.snapshots.RecommendedIntervalSeconds(sc.userID, now)
+			if sc.setMetricsRateIfChanged(desired) {
+				sc.Send(proto.SignalEnvelope{
+					Type:            "metrics_rate",
+					ToNodeID:        sc.nodeID,
+					IntervalSeconds: desired,
+				})
+			}
+		}
 
 	case "hello":
 		var node NodeModel

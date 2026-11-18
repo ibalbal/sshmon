@@ -29,9 +29,12 @@ type Server struct {
 	serverPrivKey ed25519.PrivateKey
 	serverPubB64  string
 
-	signal *SignalHub
-	relay  *RelayHub
-	stun   *STUNServer
+	signal    *SignalHub
+	relay     *RelayHub
+	stun      *STUNServer
+	snapshots *SnapshotPool
+	alerts    *AlertEngine
+	apns      *APNsNotifier
 
 	httpHandler http.Handler
 	httpServer  *http.Server
@@ -84,11 +87,30 @@ func New(cfg Config) (*Server, error) {
 		serverPrivKey: priv,
 		serverPubB64:  base64.StdEncoding.EncodeToString(pub),
 		stun:          stunSrv,
+		snapshots:     NewSnapshotPool(),
+		alerts:        NewAlertEngine(db, true),
 	}
+	s.apns = NewAPNsNotifier(s)
+	s.alerts.RegisterNotifier(s.apns)
 	s.signal = newSignalHub(s)
 	s.relay = newRelayHub(s)
 	s.httpHandler = s.buildHandler()
 	return s, nil
+}
+
+// SnapshotPool returns the in-memory multi-host snapshot store.
+func (s *Server) SnapshotPool() *SnapshotPool {
+	return s.snapshots
+}
+
+// AlertEngine returns the 7x24 alert evaluator & notifier engine.
+func (s *Server) AlertEngine() *AlertEngine {
+	return s.alerts
+}
+
+// APNsNotifier returns the built-in official APNs HTTP/2 notifier.
+func (s *Server) APNsNotifier() *APNsNotifier {
+	return s.apns
 }
 
 // Handler returns the root http.Handler (useful for httptest.Server or custom listeners).
@@ -161,6 +183,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.httpServer != nil {
 		_ = s.httpServer.Shutdown(ctx)
 	}
+	if s.alerts != nil {
+		s.alerts.Close()
+	}
 	if s.db != nil {
 		if sqlDB, err := s.db.DB(); err == nil {
 			_ = sqlDB.Close()
@@ -204,6 +229,18 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/shares/redeem", s.withAuth(s.handleRedeemShare))
 	mux.HandleFunc("POST /api/v1/shares/{id}/revoke", s.withAuth(s.handleRevokeShare))
 	mux.HandleFunc("POST /api/v1/grants/{id}/revoke", s.withAuth(s.handleRevokeGrant))
+
+	// Cross-Device Multi-Host Snapshots, Watch Scoped Token & 7x24 Alerts / APNs Endpoints
+	mux.HandleFunc("GET /v1/snapshots", s.handleGetSnapshots)
+	mux.HandleFunc("GET /api/v1/watch/snapshots", s.handleGetSnapshots)
+	mux.HandleFunc("POST /api/v1/snapshots/report", s.withAuth(s.handleReportSnapshots))
+	mux.HandleFunc("POST /api/v1/watch/token", s.withAuth(s.handleCreateWatchToken))
+	mux.HandleFunc("DELETE /api/v1/watch/token", s.withAuth(s.handleDeleteWatchToken))
+	mux.HandleFunc("POST /api/v1/devices/push-token", s.withAuth(s.handleRegisterPushToken))
+	mux.HandleFunc("DELETE /api/v1/devices/push-token", s.withAuth(s.handleDeletePushToken))
+	mux.HandleFunc("GET /api/v1/alerts/rules", s.withAuth(s.handleGetAlertRules))
+	mux.HandleFunc("PUT /api/v1/alerts/rules", s.withAuth(s.handlePutAlertRules))
+	mux.HandleFunc("GET /api/v1/alerts/events", s.withAuth(s.handleGetAlertEvents))
 
 	// 2.5 Admin-Only Endpoints
 	mux.HandleFunc("GET /api/v1/admin/stats", s.withAdmin(s.handleAdminStats))

@@ -29,12 +29,13 @@ import (
 )
 
 type Config struct {
-	StateDir        string
-	ControlSocket   string
-	UDPPort         int
-	STUNAddr1       string        // Optional override; defaults to <serverHost>:3478
-	STUNAddr2       string        // Optional override; defaults to <serverHost>:3479
-	MetricsInterval time.Duration // Defaults to 1s
+	StateDir              string
+	ControlSocket         string
+	UDPPort               int
+	STUNAddr1             string        // Optional override; defaults to <serverHost>:3478
+	STUNAddr2             string        // Optional override; defaults to <serverHost>:3479
+	MetricsInterval       time.Duration // Defaults to 1s (QUIC PEER_METRICS stream)
+	SignalMetricsInterval time.Duration // Defaults to 15s (/ws/signal scalar piggyback)
 }
 
 type peerConnEntry struct {
@@ -158,13 +159,16 @@ type Daemon struct {
 	revokedShares map[string]bool
 	grantStreams  map[uint64]*activeGrantStream
 
-	sigMu           sync.Mutex
-	sigWriteMu      sync.Mutex
-	sigConn         *websocket.Conn
-	sigLoopCancel   context.CancelFunc
-	signalConnected atomic.Bool
+	sigMu               sync.Mutex
+	sigWriteMu          sync.Mutex
+	sigConn             *websocket.Conn
+	sigLoopCancel       context.CancelFunc
+	signalConnected     atomic.Bool
+	signalMetricsNs     atomic.Int64
+	signalMetricsWakeCh chan struct{}
 
 	httpClient *http.Client
+	wsDialer   *websocket.Dialer
 	controlLn  net.Listener
 	controlSrv *http.Server
 }
@@ -180,6 +184,9 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	}
 	if cfg.MetricsInterval <= 0 {
 		cfg.MetricsInterval = time.Second
+	}
+	if cfg.SignalMetricsInterval <= 0 {
+		cfg.SignalMetricsInterval = 15 * time.Second
 	}
 
 	id, pub, priv, err := loadOrCreateIdentity(cfg.StateDir)
@@ -197,28 +204,31 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Daemon{
-		cfg:             cfg,
-		metricsInterval: cfg.MetricsInterval,
-		ctx:             ctx,
-		cancel:          cancel,
-		identity:        id,
-		pubKey:          pub,
-		privKey:         priv,
-		tlsCert:         tlsCert,
-		session:         sess,
-		selfNAT:         proto.NATUnknown,
-		peers:           make(map[string]proto.NodeInfo),
-		peerMeta:        make(map[string]*peerRuntimeMeta),
-		myShares:        []proto.ShareCodeInfo{},
-		receivedGrants:  []proto.ShareGrantInfo{},
-		activeConns:     make(map[string]*peerConnEntry),
-		dialLocks:       make(map[string]*sync.Mutex),
-		upgradingPeers:  make(map[string]bool),
-		revokedGrants:   make(map[string]bool),
-		revokedShares:   make(map[string]bool),
-		grantStreams:    make(map[uint64]*activeGrantStream),
-		httpClient:      &http.Client{Timeout: 12 * time.Second},
+		cfg:                 cfg,
+		metricsInterval:     cfg.MetricsInterval,
+		ctx:                 ctx,
+		cancel:              cancel,
+		identity:            id,
+		pubKey:              pub,
+		privKey:             priv,
+		tlsCert:             tlsCert,
+		session:             sess,
+		selfNAT:             proto.NATUnknown,
+		peers:               make(map[string]proto.NodeInfo),
+		peerMeta:            make(map[string]*peerRuntimeMeta),
+		myShares:            []proto.ShareCodeInfo{},
+		receivedGrants:      []proto.ShareGrantInfo{},
+		activeConns:         make(map[string]*peerConnEntry),
+		dialLocks:           make(map[string]*sync.Mutex),
+		upgradingPeers:      make(map[string]bool),
+		revokedGrants:       make(map[string]bool),
+		revokedShares:       make(map[string]bool),
+		grantStreams:        make(map[uint64]*activeGrantStream),
+		signalMetricsWakeCh: make(chan struct{}, 1),
+		httpClient:          &http.Client{Timeout: 12 * time.Second},
+		wsDialer:            &websocket.Dialer{HandshakeTimeout: 8 * time.Second},
 	}
+	d.signalMetricsNs.Store(int64(cfg.SignalMetricsInterval))
 
 	if sess.ServerPublicKey != "" {
 		if spk, err := DecodeEd25519PublicKey(sess.ServerPublicKey); err == nil {
@@ -386,10 +396,42 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 		policy.SubnetPolicy.Mode = proto.SubnetNone
 	}
 	d.stateMu.Lock()
+	wasMetrics := d.identity.SelfPolicy.AllowHostMetrics
 	d.identity.SelfPolicy = cloneSelfPolicy(policy)
 	idCopy := *d.identity
 	d.stateMu.Unlock()
-	return saveIdentity(d.cfg.StateDir, &idCopy)
+	err := saveIdentity(d.cfg.StateDir, &idCopy)
+	if !wasMetrics && policy.AllowHostMetrics {
+		d.wakeSignalMetricsLoop()
+	}
+	return err
+}
+
+func (d *Daemon) CurrentSignalMetricsInterval() time.Duration {
+	ns := d.signalMetricsNs.Load()
+	if ns <= 0 {
+		return 15 * time.Second
+	}
+	return time.Duration(ns)
+}
+
+func (d *Daemon) wakeSignalMetricsLoop() {
+	select {
+	case d.signalMetricsWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) SetHTTPClientForTest(cli *http.Client) {
+	if cli != nil {
+		d.httpClient = cli
+	}
+}
+
+func (d *Daemon) SetWebSocketDialerForTest(dialer *websocket.Dialer) {
+	if dialer != nil {
+		d.wsDialer = dialer
+	}
 }
 
 func (d *Daemon) GetSelfNATType() proto.NATType {
@@ -1399,19 +1441,82 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 	return nil
 }
 
+func (d *Daemon) forceRefreshToken(ctx context.Context, serverURL string) (string, error) {
+	d.stateMu.RLock()
+	refresh := d.session.RefreshToken
+	d.stateMu.RUnlock()
+	if strings.TrimSpace(refresh) == "" {
+		return "", errors.New("missing refresh token")
+	}
+
+	var authResp proto.AuthResponse
+	if _, err := d.doServerJSONWithStatus(ctx, serverURL, "", http.MethodPost, "/api/v1/auth/refresh", map[string]string{
+		"refreshToken": refresh,
+	}, &authResp); err != nil {
+		return "", err
+	}
+	if authResp.AccessToken == "" {
+		return "", errors.New("empty access token in refresh response")
+	}
+
+	d.stateMu.Lock()
+	d.session.AccessToken = authResp.AccessToken
+	if authResp.RefreshToken != "" {
+		d.session.RefreshToken = authResp.RefreshToken
+	}
+	if authResp.ExpiresAt > 0 {
+		d.session.ExpiresAt = authResp.ExpiresAt
+	}
+	if authResp.ServerPublicKey != "" {
+		d.session.ServerPublicKey = authResp.ServerPublicKey
+		if spk, derr := DecodeEd25519PublicKey(authResp.ServerPublicKey); derr == nil {
+			d.serverPubKey = spk
+		}
+	}
+	u := authResp.User
+	if u.ID != "" {
+		d.session.User = &u
+	}
+	sessCopy := *d.session
+	newToken := d.session.AccessToken
+	d.stateMu.Unlock()
+
+	_ = saveSession(d.cfg.StateDir, &sessCopy)
+	return newToken, nil
+}
+
+func (d *Daemon) doAuthedServerJSON(ctx context.Context, method, path string, reqBody any, respOut any) (int, error) {
+	serverURL, token, err := d.ensureFreshToken(ctx)
+	if err != nil {
+		return http.StatusUnauthorized, err
+	}
+	status, err := d.doServerJSONWithStatus(ctx, serverURL, token, method, path, reqBody, respOut)
+	if err != nil && status == http.StatusUnauthorized {
+		if refreshedToken, rerr := d.forceRefreshToken(ctx, serverURL); rerr == nil && refreshedToken != "" {
+			return d.doServerJSONWithStatus(ctx, serverURL, refreshedToken, method, path, reqBody, respOut)
+		}
+	}
+	return status, err
+}
+
 func (d *Daemon) doServerJSON(ctx context.Context, serverURL, bearerToken, method, path string, reqBody any, respOut any) error {
+	_, err := d.doServerJSONWithStatus(ctx, serverURL, bearerToken, method, path, reqBody, respOut)
+	return err
+}
+
+func (d *Daemon) doServerJSONWithStatus(ctx context.Context, serverURL, bearerToken, method, path string, reqBody any, respOut any) (int, error) {
 	var bodyReader io.Reader
 	if reqBody != nil {
 		raw, err := json.Marshal(reqBody)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		bodyReader = bytes.NewReader(raw)
 	}
 	fullURL := strings.TrimRight(serverURL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -1423,29 +1528,29 @@ func (d *Daemon) doServerJSON(ctx context.Context, serverURL, bearerToken, metho
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return err
+		return http.StatusBadGateway, err
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
-		return err
+		return resp.StatusCode, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var errEnv struct {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(respBytes, &errEnv) == nil && errEnv.Error != "" {
-			return errors.New(errEnv.Error)
+			return resp.StatusCode, errors.New(errEnv.Error)
 		}
-		return fmt.Errorf("server HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return resp.StatusCode, fmt.Errorf("server HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
 	if respOut != nil && len(bytes.TrimSpace(respBytes)) > 0 {
 		if err := json.Unmarshal(respBytes, respOut); err != nil {
-			return fmt.Errorf("decode response from %s: %w", path, err)
+			return resp.StatusCode, fmt.Errorf("decode response from %s: %w", path, err)
 		}
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 func (d *Daemon) ensureSignalLoop() {
@@ -1483,7 +1588,6 @@ func (d *Daemon) stopSignalLoop() {
 }
 
 func (d *Daemon) runSignalLoop(ctx context.Context) {
-	dialer := websocket.Dialer{HandshakeTimeout: 8 * time.Second}
 	backoff := 400 * time.Millisecond
 
 	for {
@@ -1505,7 +1609,20 @@ func (d *Daemon) runSignalLoop(ctx context.Context) {
 			if uerr == nil {
 				hdr := http.Header{}
 				hdr.Set("Authorization", "Bearer "+token)
-				conn, _, derr := dialer.DialContext(ctx, wsURL, hdr)
+				dialer := d.wsDialer
+				if dialer == nil {
+					dialer = &websocket.Dialer{HandshakeTimeout: 8 * time.Second}
+				}
+				conn, wsResp, derr := dialer.DialContext(ctx, wsURL, hdr)
+				if derr != nil && wsResp != nil && wsResp.StatusCode == http.StatusUnauthorized {
+					if refreshed, rerr := d.forceRefreshToken(ctx, serverURL); rerr == nil && refreshed != "" {
+						q.Set("token", refreshed)
+						if retryURL, uerr2 := toWebSocketURL(serverURL, "/ws/signal", q); uerr2 == nil {
+							hdr.Set("Authorization", "Bearer "+refreshed)
+							conn, _, derr = dialer.DialContext(ctx, retryURL, hdr)
+						}
+					}
+				}
 				if derr == nil {
 					backoff = 400 * time.Millisecond
 					d.handleSignalSession(ctx, conn)
@@ -1531,6 +1648,7 @@ func (d *Daemon) handleSignalSession(ctx context.Context, conn *websocket.Conn) 
 	d.sigConn = conn
 	d.sigMu.Unlock()
 	d.signalConnected.Store(true)
+	d.signalMetricsNs.Store(int64(d.cfg.SignalMetricsInterval))
 
 	defer func() {
 		d.signalConnected.Store(false)
@@ -1565,12 +1683,57 @@ func (d *Daemon) handleSignalSession(ctx context.Context, conn *websocket.Conn) 
 		}
 	}()
 
+	// Lightweight adaptive host metrics piggyback over /ws/signal (~100 bytes)
+	go d.runSignalMetricsPiggyback(ctx, done)
+
 	for {
 		var env proto.SignalEnvelope
 		if err := conn.ReadJSON(&env); err != nil {
 			return
 		}
 		d.processSignalEnvelope(env)
+	}
+}
+
+func (d *Daemon) runSignalMetricsPiggyback(ctx context.Context, done <-chan struct{}) {
+	sampler := newScalarMetricsSampler()
+
+	emitIfAllowed := func() {
+		if !d.GetSelfPolicy().AllowHostMetrics {
+			return
+		}
+		sample := sampler.Sample(time.Now().UTC())
+		_ = d.sendSignalEnvelope(proto.SignalEnvelope{
+			Type:    "metrics",
+			Metrics: &sample,
+		})
+	}
+
+	// Send initial snapshot promptly after joining /ws/signal when AllowHostMetrics is enabled
+	emitIfAllowed()
+
+	timer := time.NewTimer(d.CurrentSignalMetricsInterval())
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			return
+		case <-d.signalMetricsWakeCh:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			emitIfAllowed()
+			timer.Reset(d.CurrentSignalMetricsInterval())
+		case <-timer.C:
+			emitIfAllowed()
+			timer.Reset(d.CurrentSignalMetricsInterval())
+		}
 	}
 }
 
@@ -1642,6 +1805,22 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 				})
 			} else {
 				d.UpsertPeer(*env.Node)
+			}
+		}
+
+	case "metrics_rate":
+		if env.IntervalSeconds > 0 {
+			sec := env.IntervalSeconds
+			if sec < 1 {
+				sec = 1
+			}
+			if sec > 120 {
+				sec = 120
+			}
+			newDur := time.Duration(sec) * time.Second
+			prev := d.signalMetricsNs.Swap(int64(newDur))
+			if prev != int64(newDur) {
+				d.wakeSignalMetricsLoop()
 			}
 		}
 

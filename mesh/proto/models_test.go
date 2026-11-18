@@ -3,6 +3,7 @@ package proto
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"net/netip"
 	"testing"
 	"time"
@@ -71,5 +72,52 @@ func TestSubnetPolicy(t *testing.T) {
 	}
 	if err := custom.AllowsAddrPort(otherHost, 443, nil); err != nil {
 		t.Fatalf("expected 10.0.0.8:443 allowed: %v", err)
+	}
+}
+
+func TestEpochMillisAndSignalMetricsCompact(t *testing.T) {
+	rawFloatJSON := `{"hostID":"11111111-2222-3333-4444-555555555555","name":"mac-ssh","status":"connected","sampledAt":1731945598123.6,"cpuPercent":23.4}`
+	var hs ScalarHostSnapshot
+	if err := json.Unmarshal([]byte(rawFloatJSON), &hs); err != nil {
+		t.Fatalf("unmarshal float sampledAt failed: %v", err)
+	}
+	if hs.SampledAt == nil || hs.SampledAt.Int64() != 1731945598124 {
+		t.Fatalf("expected rounded int64 ms 1731945598124, got %v", hs.SampledAt)
+	}
+	outBytes, err := json.Marshal(hs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal(outBytes, &rawMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rawMap["hostID"]; !ok {
+		t.Fatalf("expected exact key 'hostID' in JSON: %s", string(outBytes))
+	}
+
+	cpu := 23.4
+	mem := 61.2
+	disk := 48.2
+	rx := 2400000.0
+	tx := 186000.0
+	temp := 52.0
+	env := SignalEnvelope{
+		Type: "metrics",
+		Metrics: &NodeMetricsPayload{
+			CPUPercent:            &cpu,
+			MemoryPercent:         &mem,
+			DiskPercent:           &disk,
+			ReceiveBytesPerSecond: &rx,
+			SendBytesPerSecond:    &tx,
+			TemperatureCelsius:    &temp,
+		},
+	}
+	encoded, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > 130 {
+		t.Fatalf("expected compact ~100 byte metrics envelope, got %d bytes: %s", len(encoded), string(encoded))
 	}
 }

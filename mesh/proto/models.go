@@ -1,11 +1,14 @@
 package proto
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 )
 
@@ -249,19 +252,32 @@ func VerifyGrantTicket(ticket string, pub ed25519.PublicKey, now time.Time) (*Gr
 	return &payload, nil
 }
 
+// NodeMetricsPayload carries compact scalar host telemetry (~100 bytes) over /ws/signal.
+type NodeMetricsPayload struct {
+	CPUPercent            *float64 `json:"cpu,omitempty"`
+	MemoryPercent         *float64 `json:"mem,omitempty"`
+	DiskPercent           *float64 `json:"disk,omitempty"`
+	ReceiveBytesPerSecond *float64 `json:"rx,omitempty"`
+	SendBytesPerSecond    *float64 `json:"tx,omitempty"`
+	TemperatureCelsius    *float64 `json:"temp,omitempty"`
+	SampledAt             int64    `json:"ts,omitempty"`
+}
+
 // SignalEnvelope is exchanged over WSS /ws/signal.
 type SignalEnvelope struct {
-	Type       string              `json:"type"` // "hello", "peers_snapshot", "peer_update", "punch_request", "punch_start", "grant_revoked", "policy_updated", "ping", "pong"
-	FromNodeID string              `json:"fromNodeId,omitempty"`
-	ToNodeID   string              `json:"toNodeId,omitempty"`
-	NATType    NATType             `json:"natType,omitempty"`
-	Endpoints  []CandidateEndpoint `json:"endpoints,omitempty"`
-	LANSubnets []string            `json:"lanSubnets,omitempty"`
-	Peers      []NodeInfo          `json:"peers,omitempty"`
-	Node       *NodeInfo           `json:"node,omitempty"`
-	GrantID    string              `json:"grantId,omitempty"`
-	ShareID    string              `json:"shareId,omitempty"`
-	Timestamp  int64               `json:"timestamp,omitempty"`
+	Type            string              `json:"type"` // "hello", "peers_snapshot", "peer_update", "punch_request", "punch_start", "grant_revoked", "policy_updated", "ping", "pong", "metrics", "metrics_rate"
+	FromNodeID      string              `json:"fromNodeId,omitempty"`
+	ToNodeID        string              `json:"toNodeId,omitempty"`
+	NATType         NATType             `json:"natType,omitempty"`
+	Endpoints       []CandidateEndpoint `json:"endpoints,omitempty"`
+	LANSubnets      []string            `json:"lanSubnets,omitempty"`
+	Peers           []NodeInfo          `json:"peers,omitempty"`
+	Node            *NodeInfo           `json:"node,omitempty"`
+	GrantID         string              `json:"grantId,omitempty"`
+	ShareID         string              `json:"shareId,omitempty"`
+	Metrics         *NodeMetricsPayload `json:"metrics,omitempty"`
+	IntervalSeconds int                 `json:"intervalSeconds,omitempty"`
+	Timestamp       int64               `json:"timestamp,omitempty"`
 }
 
 // StreamOpenRequest is the length-prefixed / newline JSON header sent first on every QUIC stream.
@@ -302,6 +318,13 @@ type ServerSettings struct {
 	PublicServerURL       string `json:"publicServerUrl"`
 	STUNPort1             int    `json:"stunPort1"`
 	STUNPort2             int    `json:"stunPort2"`
+	APNsEnabled           bool   `json:"apnsEnabled"`
+	APNsTeamID            string `json:"apnsTeamId"`
+	APNsKeyID             string `json:"apnsKeyId"`
+	APNsBundleID          string `json:"apnsBundleId"`
+	APNsEnvironment       string `json:"apnsEnvironment"`
+	APNsPrivateKey        string `json:"apnsPrivateKey,omitempty"`
+	APNsKeyConfigured     bool   `json:"apnsKeyConfigured"`
 }
 
 type DashboardStats struct {
@@ -337,4 +360,151 @@ type DaemonStatus struct {
 	Peers           []PeerRuntimeStatus `json:"peers"`
 	MyShares        []ShareCodeInfo     `json:"myShares"`
 	ReceivedGrants  []ShareGrantInfo    `json:"receivedGrants"`
+}
+
+// EpochMillis decodes JSON numbers represented as either integer or floating-point milliseconds
+// since 1970 (as emitted by Swift Foundation's .millisecondsSince1970 or Double) and always
+// marshals as an integer int64 millisecond timestamp.
+type EpochMillis int64
+
+func (m EpochMillis) Int64() int64 {
+	return int64(m)
+}
+
+func (m EpochMillis) MarshalJSON() ([]byte, error) {
+	return []byte(strconv.FormatInt(int64(m), 10)), nil
+}
+
+func (m *EpochMillis) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*m = 0
+		return nil
+	}
+	s := string(trimmed)
+	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+		*m = EpochMillis(i)
+		return nil
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return fmt.Errorf("invalid millisecond timestamp %s", s)
+	}
+	*m = EpochMillis(math.Round(f))
+	return nil
+}
+
+// Snapshot status values matching Sources/SSHMonShared/HostSnapshot.swift.
+const (
+	SnapshotStatusConnecting   = "connecting"
+	SnapshotStatusConnected    = "connected"
+	SnapshotStatusDisconnected = "disconnected"
+	SnapshotStatusError        = "error"
+)
+
+// SnapshotPoint matches Sources/SSHMonShared/HostSnapshot.swift SnapshotPoint.
+type SnapshotPoint struct {
+	SampledAt int64    `json:"sampledAt"`
+	Value     *float64 `json:"value,omitempty"`
+}
+
+// HostSnapshot matches Sources/SSHMonShared/HostSnapshot.swift byte-for-byte.
+type HostSnapshot struct {
+	SchemaVersion         int             `json:"schemaVersion"`
+	HostID                string          `json:"hostID"`
+	Name                  string          `json:"name"`
+	Status                string          `json:"status"`
+	SampledAt             *int64          `json:"sampledAt,omitempty"`
+	CPUPercent            *float64        `json:"cpuPercent,omitempty"`
+	MemoryPercent         *float64        `json:"memoryPercent,omitempty"`
+	TemperatureCelsius    *float64        `json:"temperatureCelsius,omitempty"`
+	ReceiveBytesPerSecond *float64        `json:"receiveBytesPerSecond,omitempty"`
+	SendBytesPerSecond    *float64        `json:"sendBytesPerSecond,omitempty"`
+	DiskPercent           *float64        `json:"diskPercent,omitempty"`
+	CPUHistory            []SnapshotPoint `json:"cpuHistory"`
+	MemoryHistory         []SnapshotPoint `json:"memoryHistory"`
+}
+
+// WatchCatalog matches Sources/SSHMonShared/WatchSnapshotContract.swift byte-for-byte.
+type WatchCatalog struct {
+	SchemaVersion int            `json:"schemaVersion"`
+	GeneratedAt   int64          `json:"generatedAt"`
+	Hosts         []HostSnapshot `json:"hosts"`
+}
+
+// ScalarHostSnapshot is reported by macOS Plan A sync via POST /v1/snapshots/report -> /api/v1/snapshots/report.
+type ScalarHostSnapshot struct {
+	HostID                string       `json:"hostID"`
+	Name                  string       `json:"name"`
+	Status                string       `json:"status"`
+	SampledAt             *EpochMillis `json:"sampledAt,omitempty"`
+	CPUPercent            *float64     `json:"cpuPercent,omitempty"`
+	MemoryPercent         *float64     `json:"memoryPercent,omitempty"`
+	TemperatureCelsius    *float64     `json:"temperatureCelsius,omitempty"`
+	ReceiveBytesPerSecond *float64     `json:"receiveBytesPerSecond,omitempty"`
+	SendBytesPerSecond    *float64     `json:"sendBytesPerSecond,omitempty"`
+	DiskPercent           *float64     `json:"diskPercent,omitempty"`
+}
+
+type SnapshotReportRequest struct {
+	SourceNodeID string               `json:"sourceNodeId,omitempty"`
+	Hosts        []ScalarHostSnapshot `json:"hosts"`
+}
+
+type SnapshotReportResponse struct {
+	OK                  bool `json:"ok"`
+	NextIntervalSeconds int  `json:"nextIntervalSeconds"`
+}
+
+type WatchTokenResponse struct {
+	Token     string    `json:"token"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// PushTokenRegisterRequest registers an iOS/watchOS APNs device token.
+type PushTokenRegisterRequest struct {
+	DeviceToken string `json:"deviceToken"`
+	BundleID    string `json:"bundleId"`
+	Platform    string `json:"platform"`    // e.g. "ios"
+	Environment string `json:"environment"` // "sandbox" | "production"
+	DeviceName  string `json:"deviceName"`
+}
+
+// AlertRuleItem represents one metric threshold rule for a user.
+type AlertRuleItem struct {
+	Metric             string  `json:"metric"` // "cpu" | "memory" | "disk"
+	Enabled            bool    `json:"enabled"`
+	Threshold          float64 `json:"threshold"`
+	RecoveryThreshold  float64 `json:"recoveryThreshold"`
+	ConsecutiveSamples int     `json:"consecutiveSamples"`
+	CooldownSeconds    int     `json:"cooldownSeconds"`
+}
+
+// AlertRulesConfig is returned by GET /api/v1/alerts/rules and accepted by PUT /api/v1/alerts/rules.
+type AlertRulesConfig struct {
+	Enabled                bool            `json:"enabled"`
+	CPUThreshold           float64         `json:"cpuThreshold"`
+	MemoryThreshold        float64         `json:"memoryThreshold"`
+	DiskThreshold          float64         `json:"diskThreshold"`
+	RecoveryDelta          float64         `json:"recoveryDelta"`
+	ConsecutiveSamples     int             `json:"consecutiveSamples"`
+	CooldownSeconds        int             `json:"cooldownSeconds"`
+	OfflineEnabled         bool            `json:"offlineEnabled"`
+	OfflineSeconds         int             `json:"offlineSeconds"`
+	OfflineRecoverySeconds int             `json:"offlineRecoverySeconds"`
+	Rules                  []AlertRuleItem `json:"rules"`
+}
+
+// AlertEventInfo represents a persisted alert event in GET /api/v1/alerts/events.
+type AlertEventInfo struct {
+	ID        string    `json:"id"`
+	HostID    string    `json:"hostID"`
+	HostName  string    `json:"hostName"`
+	Metric    string    `json:"metric"` // "cpu" | "memory" | "disk" | "offline"
+	Kind      string    `json:"kind"`   // "triggered" | "recovered"
+	Value     float64   `json:"value"`
+	Threshold float64   `json:"threshold"`
+	Message   string    `json:"message"`
+	SampledAt int64     `json:"sampledAt"`
+	CreatedAt time.Time `json:"createdAt"`
 }

@@ -55,14 +55,15 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 - `DELETE /api/v1/admin/nodes/:id` -> resp `{"ok": true}`
 - `GET /api/v1/admin/shares` -> resp `{"shares": []proto.ShareCodeInfo, "grants": []proto.ShareGrantInfo}`
 - `POST /api/v1/admin/shares/:id/revoke` -> resp `{"ok": true}`
-- `GET /api/v1/admin/settings` -> resp `proto.ServerSettings`
-- `PUT /api/v1/admin/settings` -> req `proto.ServerSettings` -> resp `proto.ServerSettings`
+- `GET /api/v1/admin/settings` -> resp `proto.ServerSettings` (includes `apnsEnabled`, `apnsTeamId`, `apnsKeyId`, `apnsBundleId`, `apnsEnvironment`, `apnsKeyConfigured`; masks write-only `apnsPrivateKey`)
+- `PUT /api/v1/admin/settings` -> req `proto.ServerSettings` (accepts optional write-only `.p8` `apnsPrivateKey`) -> resp `proto.ServerSettings`
 
 ### 2.6 Signaling WebSocket (`GET /ws/signal?token=<accessToken>&nodeId=<nodeID>`)
 - Exchanges JSON `proto.SignalEnvelope`.
-- On connect: marks node `Online = true`, sends `peers_snapshot` to connecting node, broadcasts `peer_update` to authorized peers.
+- On connect: marks node `Online = true`, sends `peers_snapshot` to connecting node, broadcasts `peer_update` to authorized peers, and registers node online state in `AlertEngine`.
 - On `hello`: updates node's `natType`, `endpoints`, `lanSubnets`, broadcasts `peer_update`.
 - On `punch_request` (`toNodeId`): verifies caller is authorized to reach `toNodeId` (same owner OR active non-expired grant), then sends `punch_start` simultaneously to BOTH `fromNodeId` and `toNodeId` with each other's latest `endpoints` and `natType`!
+- On `metrics` (`metrics: proto.NodeMetricsPayload`): when node `AllowHostMetrics` is true, updates the in-memory `SnapshotPool` (zero DB disk writes!) and evaluates `AlertEngine` rules; server dynamically sends `{"type": "metrics_rate", "intervalSeconds": 3|15}` when mobile/watch viewer activity changes.
 
 ### 2.7 Dual-Port STUN (`UDP :3478` and `:3479`, configurable)
 - Responds to RFC 5389 Binding Request (`0x0001`, magic cookie `0x2112A442`) with Binding Success Response (`0x0101`) containing `XOR-MAPPED-ADDRESS` (`0x0020`).
@@ -71,6 +72,17 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 - Upgrades to WebSocket binary framing (each WS binary message: `[36-byte padded dest/src NodeID UTF-8][ciphertext packet bytes]`).
 - Relay forwards opaque encrypted UDP/QUIC datagrams between `selfNodeID` and `peerNodeID` ONLY if authorized (same owner or active grant), enforcing per-user `relayKbpsCap` token bucket rate limit and counting `RelayBytesForwarded` for `DashboardStats`!
 - Server NEVER decrypts inner QUIC/mTLS traffic.
+
+### 2.9 Multi-Host In-Memory Snapshot Pool, Watch Token & 7x24 Alerts / Official APNs
+- `POST /api/v1/snapshots/report` (Bearer JWT) -> req `proto.SnapshotReportRequest` (`{"sourceNodeId": "...", "hosts": [...]}`) -> updates sharded in-memory `SnapshotPool` (30-point `cpuHistory`/`memoryHistory` ring buffer per `hostID`, zero DB writes) & feeds `AlertEngine` -> resp `proto.SnapshotReportResponse` (`{"ok": true, "nextIntervalSeconds": 15|3}`).
+- `POST /api/v1/watch/token` (Bearer JWT) -> creates/rotates read-only scoped token `smw_<48hex>` (stored SHA-256 hashed in `WatchTokenModel`) -> resp `proto.WatchTokenResponse` (`{"token": "smw_...", "createdAt": "..."}`).
+- `DELETE /api/v1/watch/token` (Bearer JWT) -> revokes watch token -> resp `{"ok": true}`.
+- `GET /v1/snapshots` and `GET /api/v1/watch/snapshots` (accepts EITHER `Bearer <JWT>` OR `Bearer smw_<48hex>`) -> records viewer poll (`nextIntervalSeconds = 3` for 30s) and returns `proto.WatchCatalog` (`schemaVersion: 1`, `generatedAt` ms int64, `hosts` with `"hostID"` UUID, `"sampledAt"` ms, `"cpuHistory"`, `"memoryHistory"`, merging reported SSH hosts + owned/shared `netd` nodes).
+- `POST /api/v1/devices/push-token` (Bearer JWT) -> req `proto.PushTokenRegisterRequest` -> resp `{"ok": true}`.
+- `DELETE /api/v1/devices/push-token` (Bearer JWT) -> revokes device token -> resp `{"ok": true}`.
+- `GET /api/v1/alerts/rules` & `PUT /api/v1/alerts/rules` (Bearer JWT) -> `proto.AlertRulesConfig` (CPU/Memory/Disk thresholds, consecutiveSamples, cooldownSeconds, offlineSeconds, offlineRecoverySeconds).
+- `GET /api/v1/alerts/events` (Bearer JWT) -> `{"events": []proto.AlertEventInfo}`.
+- Official HTTP/2 `APNsNotifier`: signs ES256 JWT with `.p8` key (cached 50m), posts `apns-push-type: alert`, `apns-priority: 10`, `interruption-level: time-sensitive` with `"hostID"`, `"hostName"`, `"metric"`, `"kind"`, and auto-cleans `410 Unregistered` tokens.
 
 ---
 
@@ -97,6 +109,8 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 - `POST /v1/shares/redeem` -> req `{"serverUrl": "...", "code": "..."}` -> resp `proto.ShareGrantInfo`
 - `POST /v1/peers/ping` -> req `{"nodeId": "..."}` -> resp `proto.PeerRuntimeStatus`
 - `POST /v1/peers/refresh` -> resp `proto.DaemonStatus`
+- `POST /v1/snapshots/report` -> req `proto.SnapshotReportRequest` -> forwards to `sshmon-server` `/api/v1/snapshots/report` using logged-in JWT (auto-refreshing on 401) -> resp `proto.SnapshotReportResponse`
+- `POST /v1/watch/token` -> proxies `POST /api/v1/watch/token` to `sshmon-server` (auto-refreshing on 401) -> resp `proto.WatchTokenResponse`
 
 ### 3.3 Bridge CLI Subcommands (Used directly by Swift `SSHCoordinator` & `SSHTerminalSession`)
 1. **Subnet Connector TCP Bridge (for OpenSSH `ProxyCommand`)**:

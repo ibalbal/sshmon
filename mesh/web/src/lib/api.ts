@@ -3,6 +3,9 @@ import type {
   AdminSharesListResponse,
   AdminUpdateUserRequest,
   AdminUsersListResponse,
+  AlertEventInfo,
+  AlertEventsListResponse,
+  AlertRulesConfig,
   AuthRequest,
   AuthResponse,
   ChangePasswordRequest,
@@ -282,5 +285,18 @@ export const api = {
         method: 'PUT',
         body: payload,
       }),
+  },
+
+  alerts: {
+    getRules: () => apiRequest<AlertRulesConfig>('/alerts/rules'),
+    updateRules: (payload: Partial<AlertRulesConfig>) =>
+      apiRequest<AlertRulesConfig>('/alerts/rules', {
+        method: 'PUT',
+        body: payload,
+      }),
+    listEvents: async (limit = 50): Promise<AlertEventInfo[]> => {
+      const res = await apiRequest<AlertEventsListResponse>(`/alerts/events?limit=${limit}`)
+      return res.events ?? []
+    },
   },
 }

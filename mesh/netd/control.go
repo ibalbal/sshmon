@@ -56,6 +56,13 @@ func (d *Daemon) startControlServer(socketPath string) error {
 	return nil
 }
 
+// ControlHandler builds and returns the HTTP handler for the local control API.
+func (d *Daemon) ControlHandler() http.Handler {
+	mux := http.NewServeMux()
+	d.registerControlRoutes(mux)
+	return mux
+}
+
 func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/status", d.handleControlStatus)
 	mux.HandleFunc("/v1/auth/login", d.handleControlLogin)
@@ -68,6 +75,8 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/shares/redeem", d.handleControlRedeemShare)
 	mux.HandleFunc("/v1/peers/ping", d.handleControlPingPeer)
 	mux.HandleFunc("/v1/peers/refresh", d.handleControlRefreshPeers)
+	mux.HandleFunc("/v1/snapshots/report", d.handleControlSnapshotsReport)
+	mux.HandleFunc("/v1/watch/token", d.handleControlWatchToken)
 
 	// Multiplexed CLI stream bridge endpoints over Unix Domain Socket
 	mux.HandleFunc("/v1/bridge/tcp", d.handleBridgeTCP)
@@ -333,6 +342,57 @@ func (d *Daemon) handleControlRefreshPeers(w http.ResponseWriter, r *http.Reques
 		})
 	}
 	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+}
+
+func (d *Daemon) handleControlSnapshotsReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	var req proto.SnapshotReportRequest
+	if err := decodeControlBody(r, &req); err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(req.SourceNodeID) == "" {
+		req.SourceNodeID = d.SelfNodeID()
+	}
+	if req.Hosts == nil {
+		req.Hosts = []proto.ScalarHostSnapshot{}
+	}
+
+	var resp proto.SnapshotReportResponse
+	status, err := d.doAuthedServerJSON(r.Context(), http.MethodPost, "/api/v1/snapshots/report", req, &resp)
+	if err != nil {
+		if status < 400 || status >= 600 {
+			status = http.StatusBadGateway
+		}
+		writeControlError(w, status, err)
+		return
+	}
+	writeControlJSON(w, http.StatusOK, resp)
+}
+
+func (d *Daemon) handleControlWatchToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	if r.Body != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 4096))
+		_ = r.Body.Close()
+	}
+
+	var resp proto.WatchTokenResponse
+	status, err := d.doAuthedServerJSON(r.Context(), http.MethodPost, "/api/v1/watch/token", map[string]any{}, &resp)
+	if err != nil {
+		if status < 400 || status >= 600 {
+			status = http.StatusBadGateway
+		}
+		writeControlError(w, status, err)
+		return
+	}
+	writeControlJSON(w, http.StatusOK, resp)
 }
 
 // ============================================================================

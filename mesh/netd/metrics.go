@@ -6,14 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"sshmon/mesh/proto"
 )
 
 // SM2RawFrame matches Sources/SSHMonCore/LinuxMetrics.swift (LinuxRawFrame) 1-for-1.
@@ -729,4 +733,219 @@ func runCmdQuick(name string, args ...string) string {
 		return ""
 	}
 	return string(out)
+}
+
+// ============================================================================
+// Compact Scalar Metrics Sampler for /ws/signal Piggyback (~100 bytes)
+// ============================================================================
+
+type scalarMetricsSampler struct {
+	collector *metricsCollector
+	seq       int64
+	prevNetAt time.Time
+	prevRx    uint64
+	prevTx    uint64
+}
+
+func newScalarMetricsSampler() *scalarMetricsSampler {
+	return &scalarMetricsSampler{
+		collector: newMetricsCollector(),
+	}
+}
+
+func (s *scalarMetricsSampler) Sample(now time.Time) proto.NodeMetricsPayload {
+	basic := s.collector.collectBasicFrame(s.seq)
+	vol := s.collector.collectVolumesFrame(s.seq, basic.Uptime)
+	s.seq++
+
+	var out proto.NodeMetricsPayload
+	out.SampledAt = now.UTC().UnixMilli()
+
+	if basic.CPUPercent != nil && !math.IsNaN(*basic.CPUPercent) && !math.IsInf(*basic.CPUPercent, 0) {
+		v := roundOneDecimal(clampPercent(*basic.CPUPercent))
+		out.CPUPercent = &v
+	}
+
+	if memPct, ok := parseMemoryUsedPercent(basic.Memory); ok {
+		v := roundOneDecimal(memPct)
+		out.MemoryPercent = &v
+	}
+
+	if diskPct, ok := parseRootDiskUsedPercent(vol.VolumeLines); ok {
+		v := roundOneDecimal(diskPct)
+		out.DiskPercent = &v
+	}
+
+	rxBytes, txBytes, hasNet := sumNonLoopbackNetworkBytes(basic.Network)
+	if hasNet {
+		if !s.prevNetAt.IsZero() {
+			dt := now.Sub(s.prevNetAt).Seconds()
+			if dt >= 0.05 && rxBytes >= s.prevRx && txBytes >= s.prevTx {
+				rxRate := math.Round(float64(rxBytes-s.prevRx) / dt)
+				txRate := math.Round(float64(txBytes-s.prevTx) / dt)
+				out.ReceiveBytesPerSecond = &rxRate
+				out.SendBytesPerSecond = &txRate
+			}
+		} else {
+			zero := 0.0
+			out.ReceiveBytesPerSecond = &zero
+			out.SendBytesPerSecond = &zero
+		}
+		s.prevNetAt = now
+		s.prevRx = rxBytes
+		s.prevTx = txBytes
+	}
+
+	if runtime.GOOS == "linux" {
+		if tempC, ok := sampleLinuxTemperatureCelsius(); ok {
+			v := roundOneDecimal(tempC)
+			out.TemperatureCelsius = &v
+		}
+	}
+
+	return out
+}
+
+func roundOneDecimal(v float64) float64 {
+	return math.Round(v*10.0) / 10.0
+}
+
+func parseMemoryUsedPercent(lines []string) (float64, bool) {
+	var totalKB, availKB, freeKB, buffersKB, cachedKB uint64
+	var hasAvail bool
+	for _, line := range lines {
+		parts := strings.SplitN(line, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		key := strings.TrimSpace(parts[0])
+		fields := strings.Fields(parts[1])
+		if len(fields) == 0 {
+			continue
+		}
+		val, err := strconv.ParseUint(fields[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		switch key {
+		case "MemTotal":
+			totalKB = val
+		case "MemAvailable":
+			availKB = val
+			hasAvail = true
+		case "MemFree":
+			freeKB = val
+		case "Buffers":
+			buffersKB = val
+		case "Cached":
+			cachedKB = val
+		}
+	}
+	if totalKB == 0 {
+		return 0, false
+	}
+	if !hasAvail {
+		availKB = freeKB + buffersKB + cachedKB
+	}
+	if availKB > totalKB {
+		availKB = totalKB
+	}
+	usedPct := float64(totalKB-availKB) / float64(totalKB) * 100.0
+	return clampPercent(usedPct), true
+}
+
+func sumNonLoopbackNetworkBytes(lines []string) (rxTotal uint64, txTotal uint64, ok bool) {
+	for _, line := range lines {
+		colon := strings.IndexByte(line, ':')
+		if colon <= 0 {
+			continue
+		}
+		iface := strings.TrimSpace(line[:colon])
+		lower := strings.ToLower(iface)
+		if lower == "lo" || strings.HasPrefix(lower, "lo0") || strings.HasPrefix(lower, "utun") || strings.HasPrefix(lower, "awdl") || strings.HasPrefix(lower, "llw") {
+			continue
+		}
+		fields := strings.Fields(line[colon+1:])
+		if len(fields) < 9 {
+			continue
+		}
+		rx, err1 := strconv.ParseUint(fields[0], 10, 64)
+		tx, err2 := strconv.ParseUint(fields[8], 10, 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		rxTotal += rx
+		txTotal += tx
+		ok = true
+	}
+	return rxTotal, txTotal, ok
+}
+
+func parseRootDiskUsedPercent(lines []string) (float64, bool) {
+	type diskRow struct {
+		mount string
+		pct   float64
+	}
+	var rows []diskRow
+	for i, line := range lines {
+		if i == 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "filesystem") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			continue
+		}
+		mount := fields[len(fields)-1]
+		usedKB, err1 := strconv.ParseUint(fields[len(fields)-4], 10, 64)
+		availKB, err2 := strconv.ParseUint(fields[len(fields)-3], 10, 64)
+		if err1 == nil && err2 == nil && (usedKB+availKB) > 0 {
+			pct := float64(usedKB) / float64(usedKB+availKB) * 100.0
+			rows = append(rows, diskRow{mount: mount, pct: clampPercent(pct)})
+			continue
+		}
+		capStr := strings.TrimSuffix(fields[len(fields)-2], "%")
+		if pctVal, err := strconv.ParseFloat(capStr, 64); err == nil && pctVal >= 0 && pctVal <= 100 {
+			rows = append(rows, diskRow{mount: mount, pct: pctVal})
+		}
+	}
+	for _, r := range rows {
+		if r.mount == "/System/Volumes/Data" {
+			return r.pct, true
+		}
+	}
+	for _, r := range rows {
+		if r.mount == "/" {
+			return r.pct, true
+		}
+	}
+	if len(rows) > 0 {
+		return rows[0].pct, true
+	}
+	return 0, false
+}
+
+func sampleLinuxTemperatureCelsius() (float64, bool) {
+	paths, _ := filepath.Glob("/sys/class/thermal/thermal_zone*/temp")
+	best := -1000.0
+	found := false
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+		if err != nil {
+			continue
+		}
+		if v > 250 {
+			v = v / 1000.0
+		}
+		if v > -40 && v < 150 {
+			if !found || v > best {
+				best = v
+				found = true
+			}
+		}
+	}
+	return best, found
 }

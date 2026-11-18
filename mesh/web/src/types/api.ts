@@ -147,6 +147,8 @@ export interface SharesListResponse {
   grantsReceived: ShareGrantInfo[] | null
 }
 
+export type APNsEnvironment = 'production' | 'sandbox'
+
 export interface ServerSettings {
   allowOpenRegistration: boolean
   defaultMaxNodes: number
@@ -154,6 +156,13 @@ export interface ServerSettings {
   publicServerUrl: string
   stunPort1: number
   stunPort2: number
+  apnsEnabled: boolean
+  apnsTeamId: string
+  apnsKeyId: string
+  apnsBundleId: string
+  apnsEnvironment: APNsEnvironment | string
+  apnsPrivateKey?: string
+  apnsKeyConfigured: boolean
 }
 
 export interface DashboardStats {
@@ -194,4 +203,44 @@ export interface AdminSharesListResponse {
 
 export interface OkResponse {
   ok: boolean
+}
+
+export interface AlertRuleItem {
+  metric: 'cpu' | 'memory' | 'disk' | string
+  enabled: boolean
+  threshold: number
+  recoveryThreshold: number
+  consecutiveSamples: number
+  cooldownSeconds: number
+}
+
+export interface AlertRulesConfig {
+  enabled: boolean
+  cpuThreshold: number
+  memoryThreshold: number
+  diskThreshold: number
+  recoveryDelta: number
+  consecutiveSamples: number
+  cooldownSeconds: number
+  offlineEnabled: boolean
+  offlineSeconds: number
+  offlineRecoverySeconds: number
+  rules: AlertRuleItem[]
+}
+
+export interface AlertEventInfo {
+  id: string
+  hostID: string
+  hostName: string
+  metric: string
+  kind: string
+  value: number
+  threshold: number
+  message: string
+  sampledAt: number
+  createdAt: string
+}
+
+export interface AlertEventsListResponse {
+  events: AlertEventInfo[] | null
 }
