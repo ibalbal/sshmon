@@ -2,14 +2,14 @@ import SwiftUI
 import SSHMonCore
 
 enum GlobalSettingsPage: String, CaseIterable {
-    case panels = "默认面板", strip = "监控坞", monitoring = "运行与通知", watch = "Apple Watch"
+    case panels = "默认面板", strip = "监控坞", monitoring = "运行与通知", watch = "跨端与系统"
 
     var pageTitle: String {
         switch self {
         case .panels: return "默认悬浮面板"
         case .strip: return "统一监控坞"
         case .monitoring: return "告警与历史"
-        case .watch: return "系统与跨端"
+        case .watch: return "跨端协同与系统"
         }
     }
 
@@ -18,7 +18,7 @@ enum GlobalSettingsPage: String, CaseIterable {
         case .panels: return "配置新建与默认模板主机的桌面浮窗材质、层级与模块编排。"
         case .strip: return "管理桌面常驻监控坞的展开列表、单行胶囊轮播与服务器顺序。"
         case .monitoring: return "管理异常告警阈值、通知冷却抑制与本机 SQLite 时序保留。"
-        case .watch: return "管理 Apple Watch 局域网网关、系统登录自启与脱敏拓扑备份。"
+        case .watch: return "管理 iPhone 与 Apple Watch 多端实时云同步、系统登录自启与脱敏拓扑备份。"
         }
     }
 
@@ -27,7 +27,7 @@ enum GlobalSettingsPage: String, CaseIterable {
         case .panels: return "全局默认模板"
         case .strip: return "桌面常驻入口"
         case .monitoring: return "本机守护策略"
-        case .watch: return "系统与跨端集成"
+        case .watch: return "跨端协同与系统"
         }
     }
 }
@@ -44,7 +44,7 @@ struct GlobalSettingsView: View {
         case .watch:
             SystemAndCrossDevicePageView(
                 model: model,
-                bridge: model.watchBridge,
+                meshController: model.meshController,
                 options: model.services.options
             )
         }
@@ -606,20 +606,20 @@ private struct AlertsAndHistoryPageView: View {
 
 private struct SystemAndCrossDevicePageView: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var bridge: WatchBridgeServer
+    @ObservedObject var meshController: MeshDaemonController
     @ObservedObject var options: RuntimeOptions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsCalmHeader(title: "通用与跨端") {
-                Text("管理登录自启、Apple Watch 局域网快照网关与脱敏配置归档")
+            SettingsCalmHeader(title: "跨端协同与系统") {
+                Text("管理 iPhone 与 Apple Watch 多端实时云同步、登录自启与脱敏配置归档")
                     .font(.system(size: 12.5))
                     .foregroundStyle(MonitorColor.secondary)
             }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    WatchBridgeSettingsView(bridge: bridge, isDemo: model.isDemo)
+                    WatchBridgeSettingsView(model: model, meshController: meshController)
 
                     SettingsSection(
                         title: "系统登录启动",

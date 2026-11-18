@@ -36,7 +36,77 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-public struct MeshIPCClient: Sendable {
+public protocol MeshIPCClientProtocol: Sendable {
+    func status(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo
+    func revokeShare(shareID: String, timeout: TimeInterval) async throws
+    func revokeGrant(grantID: String, timeout: TimeInterval) async throws
+    func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo
+    func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
+    func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse
+    func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse
+}
+
+public extension MeshIPCClientProtocol {
+    func status() async throws -> MeshDaemonStatus {
+        try await status(timeout: 5)
+    }
+
+    func login(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
+        try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: 20)
+    }
+
+    func register(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
+        try await register(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: 20)
+    }
+
+    func logout() async throws -> MeshDaemonStatus {
+        try await logout(timeout: 10)
+    }
+
+    func updateSelfPolicy(_ policy: MeshNodeSelfPolicy) async throws -> MeshDaemonStatus {
+        try await updateSelfPolicy(policy, timeout: 15)
+    }
+
+    func createShare(_ createRequest: MeshCreateShareRequest) async throws -> MeshShareCodeInfo {
+        try await createShare(createRequest, timeout: 15)
+    }
+
+    func revokeShare(shareID: String) async throws {
+        try await revokeShare(shareID: shareID, timeout: 15)
+    }
+
+    func revokeGrant(grantID: String) async throws {
+        try await revokeGrant(grantID: grantID, timeout: 15)
+    }
+
+    func redeemShare(serverURL: String, code: String) async throws -> MeshShareGrantInfo {
+        try await redeemShare(serverURL: serverURL, code: code, timeout: 20)
+    }
+
+    func pingPeer(nodeID: String) async throws -> MeshPeerRuntimeStatus {
+        try await pingPeer(nodeID: nodeID, timeout: 15)
+    }
+
+    func refreshPeers() async throws -> MeshDaemonStatus {
+        try await refreshPeers(timeout: 15)
+    }
+
+    func reportSnapshots(_ request: MeshSnapshotReportRequest) async throws -> MeshSnapshotReportResponse {
+        try await reportSnapshots(request, timeout: 10)
+    }
+
+    func createWatchToken() async throws -> MeshWatchTokenResponse {
+        try await createWatchToken(timeout: 15)
+    }
+}
+
+public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     public static let maximumResponseBytes = 4 * 1_024 * 1_024
     public let socketPath: String
     private let connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?
@@ -99,6 +169,14 @@ public struct MeshIPCClient: Sendable {
 
     public func refreshPeers(timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
         try await request(method: "POST", path: "/v1/peers/refresh", body: EmptyBody(), timeout: timeout)
+    }
+
+    public func reportSnapshots(_ reportRequest: MeshSnapshotReportRequest, timeout: TimeInterval = 10) async throws -> MeshSnapshotReportResponse {
+        try await request(method: "POST", path: "/v1/snapshots/report", body: reportRequest, timeout: timeout)
+    }
+
+    public func createWatchToken(timeout: TimeInterval = 15) async throws -> MeshWatchTokenResponse {
+        try await request(method: "POST", path: "/v1/watch/token", body: EmptyBody(), timeout: timeout)
     }
 
     // MARK: - HTTP-over-Unix-Socket Transport
