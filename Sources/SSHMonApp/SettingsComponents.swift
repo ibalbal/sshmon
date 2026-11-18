@@ -5,65 +5,70 @@ import SwiftUI
 /// contextual inspector surface, inset continuous-corner grouped cards, and calibrated semantic accents.
 enum SettingsPalette {
     static let sidebar = adaptive(
-        dark: NSColor(srgbRed: 0.114, green: 0.130, blue: 0.156, alpha: 1),
-        light: NSColor(srgbRed: 0.925, green: 0.938, blue: 0.958, alpha: 1)
+        dark: NSColor(srgbRed: 0.105, green: 0.116, blue: 0.134, alpha: 1),
+        light: NSColor(srgbRed: 0.935, green: 0.942, blue: 0.955, alpha: 1)
     )
     static let canvas = adaptive(
-        dark: NSColor(srgbRed: 0.082, green: 0.094, blue: 0.114, alpha: 1),
-        light: NSColor(srgbRed: 0.960, green: 0.968, blue: 0.980, alpha: 1)
+        dark: NSColor(srgbRed: 0.078, green: 0.086, blue: 0.100, alpha: 1),
+        light: NSColor(srgbRed: 0.968, green: 0.972, blue: 0.980, alpha: 1)
     )
     static let inspector = adaptive(
-        dark: NSColor(srgbRed: 0.098, green: 0.112, blue: 0.136, alpha: 1),
-        light: NSColor(srgbRed: 0.945, green: 0.954, blue: 0.970, alpha: 1)
+        dark: NSColor(srgbRed: 0.092, green: 0.102, blue: 0.118, alpha: 1),
+        light: NSColor(srgbRed: 0.948, green: 0.954, blue: 0.966, alpha: 1)
     )
     static let toolbar = adaptive(
-        dark: NSColor(srgbRed: 0.096, green: 0.110, blue: 0.132, alpha: 1),
-        light: NSColor(srgbRed: 0.968, green: 0.974, blue: 0.984, alpha: 1)
+        dark: NSColor(srgbRed: 0.088, green: 0.098, blue: 0.114, alpha: 1),
+        light: NSColor(srgbRed: 0.968, green: 0.972, blue: 0.980, alpha: 1)
     )
     static let headerBar = toolbar
     static let card = adaptive(
-        dark: NSColor(srgbRed: 0.126, green: 0.144, blue: 0.172, alpha: 1),
+        dark: NSColor(srgbRed: 0.112, green: 0.124, blue: 0.144, alpha: 1),
+        light: NSColor.white
+    )
+    static let elevatedControl = adaptive(
+        dark: NSColor(srgbRed: 0.155, green: 0.170, blue: 0.196, alpha: 1),
         light: NSColor.white
     )
     static let cardBorder = adaptive(
-        dark: NSColor.white.withAlphaComponent(0.085),
-        light: NSColor.black.withAlphaComponent(0.08)
+        dark: NSColor.white.withAlphaComponent(0.075),
+        light: NSColor.black.withAlphaComponent(0.075)
     )
     static let subtleFill = adaptive(
-        dark: NSColor.white.withAlphaComponent(0.05),
-        light: NSColor.black.withAlphaComponent(0.04)
+        dark: NSColor.white.withAlphaComponent(0.045),
+        light: NSColor.black.withAlphaComponent(0.038)
     )
     static let field = adaptive(
-        dark: NSColor(srgbRed: 0.074, green: 0.085, blue: 0.104, alpha: 1),
-        light: NSColor(srgbRed: 0.948, green: 0.956, blue: 0.968, alpha: 1)
+        dark: NSColor(srgbRed: 0.074, green: 0.082, blue: 0.096, alpha: 1),
+        light: NSColor(srgbRed: 0.948, green: 0.954, blue: 0.966, alpha: 1)
     )
     static let fieldBorder = adaptive(
-        dark: NSColor.white.withAlphaComponent(0.13),
-        light: NSColor.black.withAlphaComponent(0.12)
+        dark: NSColor.white.withAlphaComponent(0.11),
+        light: NSColor.black.withAlphaComponent(0.11)
     )
     static let segmentThumb = adaptive(
-        dark: NSColor(srgbRed: 0.188, green: 0.214, blue: 0.252, alpha: 1),
+        dark: NSColor(srgbRed: 0.172, green: 0.190, blue: 0.220, alpha: 1),
         light: NSColor.white
     )
     static let selectedRow = adaptive(
-        dark: NSColor(srgbRed: 0.49, green: 0.89, blue: 0.68, alpha: 0.11),
-        light: NSColor(srgbRed: 0.08, green: 0.51, blue: 0.34, alpha: 0.09)
-    )
-    static let selectedRowBorder = adaptive(
-        dark: NSColor(srgbRed: 0.49, green: 0.89, blue: 0.68, alpha: 0.32),
-        light: NSColor(srgbRed: 0.08, green: 0.51, blue: 0.34, alpha: 0.26)
-    )
-    static let hover = adaptive(
         dark: NSColor.white.withAlphaComponent(0.06),
-        light: NSColor.black.withAlphaComponent(0.05)
+        light: NSColor.black.withAlphaComponent(0.045)
+    )
+    static let selectedRowBorder = Color.clear
+    static let hover = adaptive(
+        dark: NSColor.white.withAlphaComponent(0.05),
+        light: NSColor.black.withAlphaComponent(0.038)
     )
     static let selectedSidebar = adaptive(
-        dark: NSColor.white.withAlphaComponent(0.105),
-        light: NSColor.black.withAlphaComponent(0.075)
+        dark: NSColor.white.withAlphaComponent(0.075),
+        light: NSColor.black.withAlphaComponent(0.065)
     )
     static let divider = adaptive(
-        dark: NSColor.white.withAlphaComponent(0.08),
-        light: NSColor.black.withAlphaComponent(0.075)
+        dark: NSColor.white.withAlphaComponent(0.06),
+        light: NSColor.black.withAlphaComponent(0.065)
+    )
+    static let tertiaryText = adaptive(
+        dark: NSColor(srgbRed: 0.40, green: 0.45, blue: 0.52, alpha: 1),
+        light: NSColor(srgbRed: 0.52, green: 0.56, blue: 0.62, alpha: 1)
     )
     static let onAccent = adaptive(
         dark: NSColor(srgbRed: 0.04, green: 0.11, blue: 0.07, alpha: 1),
@@ -78,14 +83,14 @@ enum SettingsPalette {
 }
 
 enum SettingsMetrics {
-    static let sidebarWidth: CGFloat = 196
+    static let sidebarWidth: CGFloat = 184
     static let inspectorWidth: CGFloat = 368
     static let toolbarHeight: CGFloat = 44
     static let compactRowHeight: CGFloat = 36
     static let maxContentWidth: CGFloat = 760
     static let fieldHeight: CGFloat = 28
     static let fieldRadius: CGFloat = 6.5
-    static let cardRadius: CGFloat = 10
+    static let cardRadius: CGFloat = 11
     static let controlWidth: CGFloat = 220
 }
 
@@ -517,23 +522,19 @@ struct SettingsMiniMetricBar: View {
     }
 }
 
-/// Apple System Settings style rounded-square icon badge.
+/// Calm monochrome SF Symbol glyph (removes colorful app-store badge boxes).
 struct SettingsNavIcon: View {
     let symbol: String
-    var tint: Color = MonitorColor.mint
+    var tint: Color = MonitorColor.secondary
     var active: Bool = false
-    var size: CGFloat = 22
+    var size: CGFloat = 18
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(active ? tint : tint.opacity(0.15))
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.52, weight: .semibold))
-                .foregroundStyle(active ? SettingsPalette.onAccent : tint)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image(systemName: symbol)
+            .font(.system(size: min(14, max(12, size * 0.62)), weight: active ? .semibold : .regular))
+            .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
+            .frame(width: max(18, size * 0.85), height: max(18, size * 0.85))
+            .accessibilityHidden(true)
     }
 }
 
@@ -1135,5 +1136,173 @@ struct SettingsDiagnosticView: View {
             copied = false
         }
         .onChange(of: detail) { _, _ in copied = false }
+    }
+}
+
+// MARK: - Calm Hierarchy Components (Direction A: Strong Anchor + Neutral Controls + Sheet Disclosure)
+
+struct SettingsCalmHeader<Subtitle: View, Actions: View>: View {
+    let title: String
+    @ViewBuilder var subtitle: Subtitle
+    @ViewBuilder var actions: Actions
+
+    init(
+        title: String,
+        @ViewBuilder subtitle: () -> Subtitle,
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
+    ) {
+        self.title = title
+        self.subtitle = subtitle()
+        self.actions = actions()
+    }
+
+    var body: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(MonitorColor.text)
+                    .lineLimit(1)
+                subtitle
+            }
+            Spacer(minLength: 12)
+            actions
+        }
+        .padding(.horizontal, 40)
+        .padding(.top, 32)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SettingsUnderlineTab: View {
+    let title: String
+    let active: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? MonitorColor.text : (hovered ? MonitorColor.text.opacity(0.85) : MonitorColor.secondary))
+                    .lineLimit(1)
+                Rectangle()
+                    .fill(active ? MonitorColor.text : .clear)
+                    .frame(height: 1.5)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+struct SettingsNeutralButtonStyle: ButtonStyle {
+    var compact: Bool = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 11.5 : 12, weight: .medium))
+            .lineLimit(1)
+            .foregroundStyle(MonitorColor.text)
+            .padding(.horizontal, compact ? 9.5 : 12)
+            .frame(height: compact ? 26 : 30)
+            .background(
+                SettingsPalette.elevatedControl.opacity(configuration.isPressed ? 0.78 : (hovered ? 0.94 : 1.0)),
+                in: RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
+                    .strokeBorder(hovered && enabled ? SettingsPalette.fieldBorder.opacity(1.3) : SettingsPalette.fieldBorder, lineWidth: 1)
+            }
+            .opacity(enabled ? 1 : 0.45)
+            .onHover { hovered = enabled && $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+    }
+}
+
+struct SettingsModalSheet<HeaderAccessory: View, Content: View, Footer: View>: View {
+    let title: String
+    var width: CGFloat = 560
+    let onClose: () -> Void
+    @ViewBuilder var headerAccessory: HeaderAccessory
+    @ViewBuilder var content: Content
+    @ViewBuilder var footer: Footer
+
+    init(
+        title: String,
+        width: CGFloat = 560,
+        onClose: @escaping () -> Void,
+        @ViewBuilder headerAccessory: () -> HeaderAccessory = { EmptyView() },
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        self.title = title
+        self.width = width
+        self.onClose = onClose
+        self.headerAccessory = headerAccessory()
+        self.content = content()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.46)
+                .ignoresSafeArea()
+                .onTapGesture { onClose() }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(MonitorColor.text)
+                        .lineLimit(1)
+                    headerAccessory
+                    Spacer(minLength: 8)
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(MonitorColor.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(SettingsPalette.subtleFill, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("关闭")
+                }
+                .padding(.horizontal, 20)
+                .frame(height: 50)
+                .background(SettingsPalette.toolbar)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(SettingsPalette.divider).frame(height: 1)
+                }
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        content
+                    }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .frame(maxHeight: 480)
+                .background(SettingsPalette.canvas)
+
+                footer
+            }
+            .frame(width: width)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(SettingsPalette.fieldBorder, lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
+        }
     }
 }

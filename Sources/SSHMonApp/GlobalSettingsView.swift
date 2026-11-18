@@ -57,40 +57,35 @@ private struct WorkspaceStudioView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            SettingsUnifiedToolbar(
-                title: "监控坞与面板",
-                center: {
-                    SettingsSegmentedBar(
-                        options: [
-                            (label: "默认悬浮面板", value: GlobalSettingsPage.panels),
-                            (label: "统一监控坞", value: GlobalSettingsPage.strip)
-                        ],
-                        selection: Binding(
-                            get: { model.globalSettingsPage == .strip ? .strip : .panels },
-                            set: { model.globalSettingsPage = $0 }
-                        )
-                    )
-                    .frame(width: 216)
-                },
-                trailing: {
-                    HStack(spacing: 8) {
-                        WorkspaceToolbarButton(title: "重置全部坐标", symbol: "scope") {
-                            model.resetAllPositions()
-                        }
-                        WorkspaceToolbarButton(
-                            title: "收纳全部浮窗",
-                            symbol: "arrow.down.and.line.horizontal.and.arrow.up"
-                        ) {
-                            model.collectPanels()
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsCalmHeader(title: "悬浮外观") {
+                Text("调整桌面监控坞与单机浮窗的默认视觉材质、层级及模块编排")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(MonitorColor.secondary)
+            } actions: {
+                HStack(spacing: 8) {
+                    Button("重置坐标") { model.resetAllPositions() }
+                        .buttonStyle(SettingsNeutralButtonStyle())
+                    Button("收纳全部浮窗") { model.collectPanels() }
+                        .buttonStyle(SettingsNeutralButtonStyle())
                 }
-            )
+            }
 
-            HStack(spacing: 0) {
+            HStack(spacing: 22) {
+                SettingsUnderlineTab(title: "默认悬浮面板", active: model.globalSettingsPage != .strip) {
+                    model.globalSettingsPage = .panels
+                }
+                SettingsUnderlineTab(title: "统一监控坞", active: model.globalSettingsPage == .strip) {
+                    model.globalSettingsPage = .strip
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 40)
+            .padding(.bottom, 12)
+
+            HStack(alignment: .top, spacing: 24) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         if model.globalSettingsPage == .strip {
                             MonitorDockSettingsView(model: model)
                         } else {
@@ -106,23 +101,17 @@ private struct WorkspaceStudioView: View {
                             )
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                    .padding(.bottom, 24)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(SettingsPalette.canvas)
-
-                Rectangle()
-                    .fill(SettingsPalette.divider)
-                    .frame(width: 1)
 
                 WorkspaceLivePreviewStage(model: model)
-                    .frame(width: 372)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .background(SettingsPalette.inspector)
+                    .frame(width: 344)
             }
+            .padding(.horizontal, 40)
         }
+        .background(SettingsPalette.canvas)
     }
 }
 
@@ -215,29 +204,25 @@ private struct WorkspaceLivePreviewStage: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("桌面实时形态预览")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(MonitorColor.text)
+                    Text("实时预览")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(MonitorColor.secondary)
                     Spacer(minLength: 4)
-                    SettingsTagPill(text: "实时联动预览", tint: MonitorColor.mint)
+                    Text("示意数据")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
                 }
+                .padding(.horizontal, 2)
 
                 VStack(alignment: .leading, spacing: 13) {
                     // 1. Collapsed / Expanded Monitor Dock Preview
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text(dockEyebrowText)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(MonitorColor.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("示意预览")
-                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(MonitorColor.secondary.opacity(0.85))
-                                .fixedSize()
-                        }
+                        Text(dockEyebrowText)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(SettingsPalette.tertiaryText)
+                            .lineLimit(1)
 
                         dockStageCard
                     }
@@ -245,8 +230,8 @@ private struct WorkspaceLivePreviewStage: View {
                     // 2. Floating Host Panel Preview
                     VStack(alignment: .leading, spacing: 6) {
                         Text(panelEyebrowText)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(MonitorColor.secondary)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(SettingsPalette.tertiaryText)
                             .lineLimit(1)
 
                         LiveFloatingPanelStageCard(
@@ -257,49 +242,20 @@ private struct WorkspaceLivePreviewStage: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background {
-                    ZStack {
-                        SettingsPalette.field
-                        LinearGradient(
-                            colors: [
-                                MonitorColor.mint.opacity(0.04),
-                                MonitorColor.blue.opacity(0.03)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
+                .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
-                }
-
-                let prefs = model.defaultPanelPreferences
-                HStack(spacing: 6) {
-                    SettingsTagPill(
-                        text: prefs.compact ? "紧凑摘要" : "完整展开",
-                        tint: MonitorColor.mint
-                    )
-                    SettingsTagPill(
-                        text: "\(Int(prefs.width)) pt · \(Int((prefs.opacity * 100).rounded()))%",
-                        tint: MonitorColor.blue
-                    )
-                    SettingsTagPill(
-                        text: prefs.alwaysOnTop ? (prefs.allSpaces ? "置顶 · 全桌面" : "浮窗置顶") : "标准窗口层",
-                        tint: MonitorColor.secondary
-                    )
                 }
 
                 Text(stageSummaryCaption)
                     .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .lineSpacing(2)
+                    .foregroundStyle(SettingsPalette.tertiaryText)
+                    .lineSpacing(1.8)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
+            .padding(.bottom, 20)
         }
         .accessibilityElement(children: .contain)
     }
@@ -627,32 +583,22 @@ private struct AlertsAndHistoryPageView: View {
     @ObservedObject var options: RuntimeOptions
 
     var body: some View {
-        VStack(spacing: 0) {
-            SettingsUnifiedToolbar(
-                title: "告警与历史",
-                center: { EmptyView() },
-                trailing: {
-                    SettingsTagPill(
-                        text: "CPU \(Int(options.cpuThreshold))% · 内存 \(Int(options.memoryThreshold))% · 磁盘 \(Int(options.diskThreshold))%",
-                        tint: MonitorColor.copper
-                    )
-                }
-            )
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsCalmHeader(title: "告警与历史") {
+                Text("阈值 CPU \(Int(options.cpuThreshold))%  ·  内存 \(Int(options.memoryThreshold))%  ·  磁盘 \(Int(options.diskThreshold))%")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(MonitorColor.secondary)
+            }
 
             ScrollView {
                 MonitoringSettingsView(services: services)
-                    .frame(maxWidth: 700, alignment: .leading)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 20)
-                    .frame(maxWidth: .infinity, alignment: .top)
-            }
-            .background(SettingsPalette.canvas)
-
-            SettingsFooterBar {
-                SettingsSaveNote()
-                Spacer()
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding(.horizontal, 40)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
+        .background(SettingsPalette.canvas)
     }
 }
 
@@ -664,31 +610,26 @@ private struct SystemAndCrossDevicePageView: View {
     @ObservedObject var options: RuntimeOptions
 
     var body: some View {
-        VStack(spacing: 0) {
-            SettingsUnifiedToolbar(
-                title: "系统与跨端",
-                center: { EmptyView() },
-                trailing: {
-                    SettingsTagPill(
-                        text: bridge.enabled ? "Watch 网关运行中" : "本机与跨端集成",
-                        tint: bridge.enabled ? MonitorColor.mint : MonitorColor.secondary
-                    )
-                }
-            )
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsCalmHeader(title: "通用与跨端") {
+                Text("管理登录自启、Apple Watch 局域网快照网关与脱敏配置归档")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(MonitorColor.secondary)
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     WatchBridgeSettingsView(bridge: bridge, isDemo: model.isDemo)
 
                     SettingsSection(
-                        title: "系统登录启动集成",
-                        subtitle: "通过 Apple SMAppService 注册原生登录项，无需额外守护脚本。",
-                        badge: options.launchAtLogin ? "已开启自启" : "SMAppService"
+                        title: "系统登录启动",
+                        subtitle: nil,
+                        badge: nil
                     ) {
                         SettingsRow(
                             title: "登录 macOS 时自动启动 SSH Mon",
                             subtitle: options.loginMessage,
-                            icon: "power.circle"
+                            icon: nil
                         ) {
                             Toggle(
                                 "登录时启动",
@@ -705,43 +646,39 @@ private struct SystemAndCrossDevicePageView: View {
                         SettingsCardDivider()
                         SettingsRow(
                             title: "登录项与通知授权同步",
-                            subtitle: "在系统设置变更权限后，可一键刷新当前状态",
-                            icon: "checkmark.shield"
+                            subtitle: nil,
+                            icon: nil
                         ) {
                             HStack(spacing: 8) {
-                                Button("打开系统登录项设置…") { options.openLoginSettings() }
-                                    .controlSize(.small)
-                                    .fixedSize()
+                                Button("系统登录项设置…") { options.openLoginSettings() }
+                                    .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                                     .disabled(options.isDemo)
-                                Button("刷新授权状态") {
+                                Button("刷新状态") {
                                     options.refreshLoginStatus()
                                     Task { await options.refreshNotificationStatus() }
                                 }
-                                .controlSize(.small)
-                                .fixedSize()
+                                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                                 .disabled(options.isDemo)
                             }
                         }
                     }
 
                     SettingsSection(
-                        title: "拓扑备份与跨机迁移",
-                        subtitle: "导出服务器、SSH 跳板通道与面板布局为脱敏 JSON（不含密码、私钥或令牌）。",
-                        badge: "零明文凭据"
+                        title: "配置备份与迁移",
+                        subtitle: nil,
+                        badge: nil
                     ) {
                         SettingsRow(
-                            title: "服务器与通道配置归档",
-                            subtitle: "导入时自动按标识或地址去重合并，不会覆盖现有主机",
-                            icon: "externaldrive.badge.checkmark"
+                            title: "脱敏 JSON 配置归档",
+                            subtitle: "包含服务器、跳板与面板布局，不含任何密码或私钥",
+                            icon: nil
                         ) {
                             HStack(spacing: 8) {
-                                Button("导入配置…") { model.importConfigurationInteractive() }
-                                    .controlSize(.small)
-                                    .fixedSize()
+                                Button("导入…") { model.importConfigurationInteractive() }
+                                    .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                                     .disabled(model.isDemo || model.isUpdatingServers)
-                                Button("导出配置…") { model.exportConfigurationInteractive() }
-                                    .controlSize(.small)
-                                    .fixedSize()
+                                Button("导出…") { model.exportConfigurationInteractive() }
+                                    .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                                     .disabled(model.isDemo)
                             }
                         }
@@ -750,17 +687,12 @@ private struct SystemAndCrossDevicePageView: View {
                         }
                     }
                 }
-                .frame(maxWidth: 700, alignment: .leading)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 20)
-                .frame(maxWidth: .infinity, alignment: .top)
-            }
-            .background(SettingsPalette.canvas)
-
-            SettingsFooterBar {
-                SettingsSaveNote()
-                Spacer()
+                .frame(maxWidth: 720, alignment: .leading)
+                .padding(.horizontal, 40)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
+        .background(SettingsPalette.canvas)
     }
 }

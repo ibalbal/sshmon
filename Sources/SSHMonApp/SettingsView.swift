@@ -61,7 +61,7 @@ struct SettingsView: View {
     @State private var rememberPassword = false
     @State private var serverQuery = ""
     @State private var fleetFilter: FleetFilter = .all
-    @State private var inspectorVisible = true
+    @State private var editorPresented: Bool
     @State private var connectionSubTab: ConnectionSubTab = .auth
     @State private var invalidInput: ConnectionInput?
     @State private var saveFeedback: ConnectionSaveFeedback = .idle
@@ -69,6 +69,12 @@ struct SettingsView: View {
 
     init(model: AppModel) {
         self.model = model
+        let shouldOpenInitially = (
+            model.settingsRoute == .connection
+            && model.selectedServer == nil
+            && (!model.servers.isEmpty || model.pendingPeerNodeIDForNewServer != nil)
+        ) || model.settingsRoute == .hostPanel
+        _editorPresented = State(initialValue: shouldOpenInitially)
         if let existing = model.selectedServer {
             _draft = State(initialValue: existing)
         } else {
@@ -97,7 +103,15 @@ struct SettingsView: View {
 
     private func isServerAttention(_ server: ServerDefinition) -> Bool {
         let state = model.states[server.id]
-        return state?.hostKeyChanged == true || !(state?.alertMessage.isEmpty ?? true)
+        if state?.hostKeyChanged == true || !(state?.alertMessage.isEmpty ?? true) {
+            return true
+        }
+        let cpu = state?.snapshot?.cpu?.overallPercent
+            ?? (model.isDemo ? DemoServerProfile.resolve(for: server, demoMaximum: model.demoMaximum)?.cpu : nil)
+        if let cpu, cpu >= model.services.options.cpuThreshold {
+            return true
+        }
+        return false
     }
 
     private func isServerOffline(_ server: ServerDefinition) -> Bool {
@@ -186,6 +200,15 @@ struct SettingsView: View {
             }
             return false
         }
+        .sorted { lhs, rhs in
+            let lWarn = isServerAttention(lhs)
+            let rWarn = isServerAttention(rhs)
+            if lWarn != rWarn { return lWarn && !rWarn }
+            let lOnline = isServerOnline(lhs)
+            let rOnline = isServerOnline(rhs)
+            if lOnline != rOnline { return lOnline && !rOnline }
+            return false
+        }
     }
 
     var body: some View {
@@ -200,7 +223,7 @@ struct SettingsView: View {
                 } else if model.settingsRoute == .global {
                     GlobalSettingsView(model: model)
                 } else {
-                    fleetMasterInspectorConsole
+                    fleetCalmWorkspace
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -211,17 +234,19 @@ struct SettingsView: View {
         .tint(MonitorColor.mint)
         .onAppear {
             loadDraft()
-            if model.pendingPeerNodeIDForNewServer != nil || model.settingsRoute == .hostPanel {
-                inspectorVisible = true
+            if model.pendingPeerNodeIDForNewServer != nil || model.settingsRoute == .hostPanel || (model.selectedID == nil && !model.servers.isEmpty) {
+                editorPresented = true
             }
         }
-        .onChange(of: model.selectedID) { _, _ in
-            inspectorVisible = true
+        .onChange(of: model.selectedID) { _, newID in
             loadDraft()
+            if newID == nil {
+                editorPresented = true
+            }
         }
         .onChange(of: model.pendingPeerNodeIDForNewServer) { _, peerID in
             if peerID != nil {
-                inspectorVisible = true
+                editorPresented = true
                 connectionSubTab = .auth
                 if model.selectedServer == nil { loadDraft() }
             }
@@ -255,7 +280,7 @@ struct SettingsView: View {
         .onChange(of: model.settingsRoute) { _, newRoute in
             clearPassword()
             if newRoute == .hostPanel {
-                inspectorVisible = true
+                editorPresented = true
             }
         }
         .task(id: saveFeedback) {
@@ -286,166 +311,119 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Column 1: Clean Fixed 6-Item Sidebar
+    // MARK: - Column 1: Monochrome Minimalist Sidebar (Direction A)
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 44pt traffic-light aligned top clearance header
-            HStack(spacing: 6) {
-                Spacer(minLength: 76)
-                Text(model.isDemo ? "SSH Mon · DEMO" : "SSH Mon")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(model.isDemo ? MonitorColor.copper : MonitorColor.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(SettingsPalette.subtleFill, in: Capsule())
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.horizontal, 12)
-            .frame(height: SettingsMetrics.toolbarHeight)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
-            }
+            // Serene 48pt traffic-light clearance
+            Color.clear
+                .frame(height: 48)
 
-            // Section 1: Infrastructure
-            SettingsSidebarSectionHeader("基础设施")
             VStack(alignment: .leading, spacing: 2) {
                 let fleetActive = model.settingsRoute == .connection || model.settingsRoute == .hostPanel
-                SettingsSidebarButton(selected: fleetActive, action: {
+                sidebarRow(
+                    symbol: "server.rack",
+                    title: "服务器",
+                    count: model.servers.isEmpty ? nil : "\(model.servers.count)",
+                    selected: fleetActive,
+                    hasAlert: attentionCount > 0
+                ) {
                     connectionSubTab = .auth
+                    editorPresented = false
                     if let targetID = model.selectedID ?? model.servers.first?.id {
                         model.selectServer(targetID)
                     } else {
                         model.settingsRoute = .connection
                     }
-                }) {
-                    HStack(spacing: 6) {
-                        SettingsNavIcon(symbol: "server.rack", tint: MonitorColor.mint, active: fleetActive, size: 20)
-                        Text("服务器集群")
-                            .font(.system(size: 12, weight: fleetActive ? .semibold : .regular))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.92)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        SettingsTagPill(
-                            text: "\(onlineCount)/\(model.servers.count)",
-                            tint: onlineCount > 0 ? MonitorColor.mint : MonitorColor.secondary
-                        )
-                    }
                 }
 
                 let meshActive = model.settingsRoute == .mesh
-                SettingsSidebarButton(selected: meshActive, action: { model.settingsRoute = .mesh }) {
-                    HStack(spacing: 6) {
-                        SettingsNavIcon(symbol: "network.badge.shield.half.filled", tint: MonitorColor.mint, active: meshActive, size: 20)
-                        Text("组网与设备中心")
-                            .font(.system(size: 12, weight: meshActive ? .semibold : .regular))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.92)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if model.meshController.status.loggedIn {
-                            let onlinePeers = model.meshController.onlinePeerCount
-                            SettingsTagPill(
-                                text: onlinePeers > 0 ? "\(onlinePeers) 在线" : "已登录",
-                                tint: MonitorColor.mint
-                            )
-                        }
-                    }
+                let peerCount = model.meshController.status.peers.count
+                sidebarRow(
+                    symbol: "network.badge.shield.half.filled",
+                    title: "组网与协作",
+                    count: peerCount > 0 ? "\(peerCount)" : nil,
+                    selected: meshActive,
+                    hasAlert: false
+                ) {
+                    editorPresented = false
+                    model.settingsRoute = .mesh
                 }
 
                 let channelsActive = model.settingsRoute == .channels
-                SettingsSidebarButton(selected: channelsActive, action: { model.settingsRoute = .channels }) {
-                    HStack(spacing: 6) {
-                        SettingsNavIcon(symbol: "point.3.connected.trianglepath.dotted", tint: MonitorColor.blue, active: channelsActive, size: 20)
-                        Text("SSH 跳板通道")
-                            .font(.system(size: 12, weight: channelsActive ? .semibold : .regular))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.92)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if !model.jumpChannels.isEmpty {
-                            SettingsTagPill(text: "\(model.jumpChannels.count)", tint: MonitorColor.secondary)
-                        }
-                    }
+                sidebarRow(
+                    symbol: "point.3.connected.trianglepath.dotted",
+                    title: "跳板通道",
+                    count: model.jumpChannels.isEmpty ? nil : "\(model.jumpChannels.count)",
+                    selected: channelsActive,
+                    hasAlert: false
+                ) {
+                    editorPresented = false
+                    model.settingsRoute = .channels
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
 
-            // Section 2: Workspace & Policies
-            SettingsSidebarSectionHeader("工作台与策略")
+            Text("偏好设置")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(SettingsPalette.tertiaryText)
+                .padding(.horizontal, 20)
+                .padding(.top, 22)
+                .padding(.bottom, 6)
+
             VStack(alignment: .leading, spacing: 2) {
                 let workspaceActive = model.settingsRoute == .global && (model.globalSettingsPage == .panels || model.globalSettingsPage == .strip)
-                SettingsSidebarButton(selected: workspaceActive, action: {
+                sidebarRow(
+                    symbol: "macwindow.on.rectangle",
+                    title: "悬浮外观",
+                    count: nil,
+                    selected: workspaceActive,
+                    hasAlert: false
+                ) {
+                    editorPresented = false
                     model.showGlobalSettings(page: model.globalSettingsPage == .strip ? .strip : .panels)
-                }) {
-                    HStack(spacing: 6) {
-                        SettingsNavIcon(symbol: "macwindow.on.rectangle", tint: MonitorColor.mint, active: workspaceActive, size: 20)
-                        Text("监控坞与面板")
-                            .font(.system(size: 12, weight: workspaceActive ? .semibold : .regular))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.92)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                 }
 
                 let alertsActive = model.settingsRoute == .global && model.globalSettingsPage == .monitoring
-                SettingsSidebarButton(selected: alertsActive, action: {
+                sidebarRow(
+                    symbol: "bell",
+                    title: "告警与历史",
+                    count: nil,
+                    selected: alertsActive,
+                    hasAlert: false
+                ) {
+                    editorPresented = false
                     model.showGlobalSettings(page: .monitoring)
-                }) {
-                    HStack(spacing: 6) {
-                        SettingsNavIcon(symbol: "bell.badge", tint: MonitorColor.copper, active: alertsActive, size: 20)
-                        Text("告警与历史")
-                            .font(.system(size: 12, weight: alertsActive ? .semibold : .regular))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.92)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if attentionCount > 0 {
-                            SettingsTagPill(text: "\(attentionCount)", tint: MonitorColor.copper)
-                        }
-                    }
                 }
 
                 let systemActive = model.settingsRoute == .global && model.globalSettingsPage == .watch
-                SettingsSidebarButton(selected: systemActive, action: {
+                sidebarRow(
+                    symbol: "gearshape",
+                    title: "通用与跨端",
+                    count: nil,
+                    selected: systemActive,
+                    hasAlert: false
+                ) {
+                    editorPresented = false
                     model.showGlobalSettings(page: .watch)
-                }) {
-                    HStack(spacing: 6) {
-                        SettingsNavIcon(symbol: "applewatch.radiowaves.left.and.right", tint: MonitorColor.blue, active: systemActive, size: 20)
-                        Text("系统与跨端")
-                            .font(.system(size: 12, weight: systemActive ? .semibold : .regular))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.92)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if model.watchBridge.enabled {
-                            SettingsTagPill(text: "LAN", tint: MonitorColor.mint)
-                        }
-                    }
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 16)
 
-            // Quiet non-interactive daemon status footer (48pt aligned)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(model.isDemo ? MonitorColor.copper : MonitorColor.mint)
-                        .frame(width: 6, height: 6)
-                    Text(model.isDemo ? "演示环境 · 样例集群" : "OpenSSH 复用池就绪")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(MonitorColor.text.opacity(0.9))
-                        .lineLimit(1)
-                }
-                Text("钥匙串保护 · 快捷键 ⌥⌘M")
-                    .font(.system(size: 10))
-                    .foregroundStyle(MonitorColor.secondary)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(onlineCount > 0 ? MonitorColor.mint.opacity(0.82) : SettingsPalette.tertiaryText.opacity(0.6))
+                    .frame(width: 5.5, height: 5.5)
+                Text("\(onlineCount) 台采集中  ·  ⌥⌘M")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsPalette.tertiaryText)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48, alignment: .leading)
-            .overlay(alignment: .top) {
-                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
-            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
             .accessibilityElement(children: .combine)
         }
         .frame(width: SettingsMetrics.sidebarWidth)
@@ -453,192 +431,214 @@ struct SettingsView: View {
         .disabled(model.isUpdatingServers || model.isShuttingDown)
     }
 
-    // MARK: - Column 2 & 3: Server Fleet Master-Inspector Console
+    private func sidebarRow(
+        symbol: String,
+        title: String,
+        count: String?,
+        selected: Bool,
+        hasAlert: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        SettingsSidebarButton(selected: selected, action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? MonitorColor.text : MonitorColor.secondary)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
 
-    private var fleetMasterInspectorConsole: some View {
-        HStack(spacing: 0) {
-            fleetMasterColumn
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(SettingsPalette.canvas)
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? MonitorColor.text : MonitorColor.secondary)
+                    .lineLimit(1)
 
-            if inspectorVisible {
-                Rectangle().fill(SettingsPalette.divider).frame(width: 1)
-                serverInspectorColumn
-                    .frame(width: SettingsMetrics.inspectorWidth)
-                    .frame(maxHeight: .infinity)
-                    .background(SettingsPalette.inspector)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                Spacer(minLength: 4)
+
+                if hasAlert {
+                    Circle()
+                        .fill(MonitorColor.copper)
+                        .frame(width: 5.5, height: 5.5)
+                }
+
+                if let count {
+                    Text(count)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                }
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: inspectorVisible)
     }
 
-    private var fleetMasterColumn: some View {
-        VStack(spacing: 0) {
-            SettingsUnifiedToolbar(title: "服务器集群", trailing: {
-                HStack(spacing: 8) {
-                    SettingsSearchInput(text: $serverQuery, placeholder: "搜索主机、IP 或通道")
-                        .frame(minWidth: 136, idealWidth: 196, maxWidth: 196)
+    // MARK: - Direction A: Spacious Calm Fleet List + On-Demand Sheet Editor
 
-                    Button(action: addServer) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("添加")
+    private var fleetCalmWorkspace: some View {
+        ZStack {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsCalmHeader(title: "服务器") {
+                    HStack(spacing: 6) {
+                        Text("\(onlineCount) 台监控中")
+                            .foregroundStyle(MonitorColor.secondary)
+                        if attentionCount > 0 {
+                            Text("·")
+                                .foregroundStyle(SettingsPalette.tertiaryText)
+                            Text("\(attentionCount) 台负载或状态异常")
+                                .foregroundStyle(MonitorColor.copper)
+                        } else if !model.servers.isEmpty {
+                            Text("· 共 \(model.servers.count) 台")
+                                .foregroundStyle(SettingsPalette.tertiaryText)
                         }
                     }
-                    .buttonStyle(SettingsPrimaryButtonStyle())
-                    .fixedSize()
-                    .keyboardShortcut("n", modifiers: .command)
-                    .disabled(model.isUpdatingServers || model.isShuttingDown)
-                    .help("添加新服务器（⌘N）")
+                    .font(.system(size: 12.5))
+                } actions: {
+                    HStack(spacing: 10) {
+                        SettingsSearchInput(text: $serverQuery, placeholder: "搜索…")
+                            .frame(width: 172)
 
-                    SettingsIconActionButton(
-                        symbol: "sidebar.right",
-                        helpText: "显示/隐藏检视器（⌘I）",
-                        active: inspectorVisible
-                    ) {
-                        inspectorVisible.toggle()
-                    }
-                    .keyboardShortcut("i", modifiers: .command)
-                }
-            })
-
-            // Sub-toolbar filter bar
-            HStack(spacing: 6) {
-                SettingsFilterChip(title: "全部 \(model.servers.count)", active: fleetFilter == .all) {
-                    fleetFilter = .all
-                }
-                SettingsFilterChip(title: "监控中 \(onlineCount)", active: fleetFilter == .online, dotColor: MonitorColor.mint) {
-                    fleetFilter = .online
-                }
-                SettingsFilterChip(title: "需关注 \(attentionCount)", active: fleetFilter == .attention, dotColor: MonitorColor.copper) {
-                    fleetFilter = .attention
-                }
-                SettingsFilterChip(title: "未连接 \(offlineCount)", active: fleetFilter == .offline) {
-                    fleetFilter = .offline
-                }
-
-                Spacer(minLength: 6)
-
-                if !model.detachedHostIDs.isEmpty {
-                    Button {
-                        model.collectPanels()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "rectangle.compress.vertical")
-                                .font(.system(size: 10, weight: .medium))
-                            Text("收纳独立浮窗 (\(model.detachedHostIDs.count))")
-                                .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(MonitorColor.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(SettingsPalette.subtleFill, in: Capsule())
-                        .overlay { Capsule().strokeBorder(SettingsPalette.divider, lineWidth: 1) }
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .help("将全部桌面独立浮窗收纳回监控坞")
-                }
-            }
-            .padding(.horizontal, 13)
-            .padding(.top, 11)
-            .padding(.bottom, 8)
-
-            // Scrollable Fleet Card & Host-Key Callout
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if model.servers.isEmpty {
-                        emptyFleetCard
-                    } else if filteredServers.isEmpty {
-                        filteredEmptyCard
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(filteredServers.enumerated()), id: \.element.id) { index, server in
-                                if let state = model.states[server.id] {
-                                    FleetServerRowView(
-                                        model: model,
-                                        state: state,
-                                        server: server,
-                                        selected: editingExisting && model.selectedID == server.id,
-                                        onSelect: { selectFleetServer(server.id) },
-                                        onRequestResetTrust: {
-                                            selectFleetServer(server.id)
-                                            pendingTrustResetServer = server
-                                            confirmResetHostTrust = true
-                                        },
-                                        onRequestForgetCredentials: {
-                                            selectFleetServer(server.id)
-                                            pendingForgetServer = server
-                                            confirmForgetCredentials = true
-                                        }
-                                    )
-                                }
-                                if index < filteredServers.count - 1 {
-                                    Rectangle()
-                                        .fill(SettingsPalette.divider)
-                                        .frame(height: 1)
-                                        .padding(.leading, 26)
-                                        .padding(.trailing, 8)
-                                }
+                        Button(action: addServer) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("添加服务器")
                             }
                         }
-                        .padding(3)
-                        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
-                                .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
-                        }
-                    }
-
-                    if let flaggedServer = model.servers.first(where: { model.states[$0.id]?.hostKeyChanged == true }) {
-                        hostKeyAttentionBanner(for: flaggedServer)
+                        .buttonStyle(SettingsNeutralButtonStyle())
+                        .fixedSize()
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(model.isUpdatingServers || model.isShuttingDown)
+                        .help("添加新服务器（⌘N）")
                     }
                 }
-                .padding(.horizontal, 13)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
+
+                // Quiet underline filter tabs — zero pill borders, zero colored dots
+                HStack(spacing: 20) {
+                    SettingsUnderlineTab(title: "全部 \(model.servers.count)", active: fleetFilter == .all) {
+                        fleetFilter = .all
+                    }
+                    SettingsUnderlineTab(title: "运行中 \(onlineCount)", active: fleetFilter == .online) {
+                        fleetFilter = .online
+                    }
+                    SettingsUnderlineTab(title: "异常 \(attentionCount)", active: fleetFilter == .attention) {
+                        fleetFilter = .attention
+                    }
+                    SettingsUnderlineTab(title: "未连接 \(offlineCount)", active: fleetFilter == .offline) {
+                        fleetFilter = .offline
+                    }
+
+                    Spacer(minLength: 12)
+
+                    if !model.detachedHostIDs.isEmpty {
+                        Button("收纳独立浮窗 (\(model.detachedHostIDs.count))") {
+                            model.collectPanels()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MonitorColor.secondary)
+                    } else {
+                        Text("点击任意主机编辑配置，右键查看更多操作")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsPalette.tertiaryText)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 40)
+                .padding(.bottom, 12)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if model.servers.isEmpty {
+                            emptyFleetCard
+                        } else if filteredServers.isEmpty {
+                            filteredEmptyCard
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(filteredServers.enumerated()), id: \.element.id) { index, server in
+                                    if let state = model.states[server.id] {
+                                        FleetServerRowView(
+                                            model: model,
+                                            state: state,
+                                            server: server,
+                                            onEdit: { openServerEditor(server.id) },
+                                            onRequestResetTrust: {
+                                                model.selectServer(server.id)
+                                                pendingTrustResetServer = server
+                                                confirmResetHostTrust = true
+                                            },
+                                            onRequestForgetCredentials: {
+                                                model.selectServer(server.id)
+                                                pendingForgetServer = server
+                                                confirmForgetCredentials = true
+                                            }
+                                        )
+                                    }
+                                    if index < filteredServers.count - 1 {
+                                        Rectangle()
+                                            .fill(SettingsPalette.divider)
+                                            .frame(height: 1)
+                                            .padding(.leading, 42)
+                                    }
+                                }
+                            }
+                            .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
+                                    .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
+                            }
+                        }
+
+                        if let flaggedServer = model.servers.first(where: { model.states[$0.id]?.hostKeyChanged == true }) {
+                            hostKeyAttentionBanner(for: flaggedServer)
+                        }
+                    }
+                    .padding(.horizontal, 40)
+                    .padding(.bottom, 28)
+                }
             }
 
-            // Quiet 48pt bottom hint strip
-            HStack(spacing: 8) {
-                Text("⏎ 检视配置 · 右键更多运维操作")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text("与桌面监控坞共享同一采集连接")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 13)
-            .frame(height: 48)
-            .background(SettingsPalette.toolbar)
-            .overlay(alignment: .top) {
-                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
+            if editorPresented {
+                serverEditorSheet
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: editorPresented)
     }
 
     private var emptyFleetCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                SettingsNavIcon(symbol: "server.rack", tint: MonitorColor.mint, size: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("尚未添加任何服务器")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("通过系统标准 OpenSSH 或组网通道只读采集实时指标，远端服务器零 Agent 侵入。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(MonitorColor.secondary)
-                }
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("尚未添加任何服务器")
+                .font(.system(size: 14, weight: .semibold))
+            Text("通过系统标准 OpenSSH 或组网通道只读采集实时指标，远端服务器无需安装 Agent。")
+                .font(.system(size: 12))
+                .foregroundStyle(MonitorColor.secondary)
             Button(action: addServer) {
                 Label("添加第一台服务器", systemImage: "plus")
             }
             .buttonStyle(SettingsPrimaryButtonStyle())
+            .fixedSize()
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
+                .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
+        }
+    }
+
+    private var filteredEmptyCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("没有匹配的服务器")
+                    .font(.system(size: 13.5, weight: .medium))
+                Text("请尝试调整筛选标签或搜索关键字。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(MonitorColor.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("清除筛选") {
+                serverQuery = ""
+                fleetFilter = .all
+            }
+            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
             .fixedSize()
         }
         .padding(18)
@@ -650,74 +650,64 @@ struct SettingsView: View {
         }
     }
 
-    private var filteredEmptyCard: some View {
-        HStack(spacing: 12) {
-            SettingsNavIcon(symbol: "magnifyingglass", tint: MonitorColor.secondary, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("没有匹配的服务器")
-                    .font(.system(size: 13, weight: .medium))
-                Text("请尝试调整筛选胶囊或搜索主机名、IP 与通道名称。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(MonitorColor.secondary)
-            }
-            Spacer(minLength: 8)
-            Button("重置筛选") {
-                serverQuery = ""
-                fleetFilter = .all
-            }
-            .controlSize(.small)
-            .fixedSize()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
-                .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
-        }
-    }
-
     private func hostKeyAttentionBanner(for server: ServerDefinition) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.shield.fill")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(MonitorColor.copper)
             Text("\(cleanLabel(server.displayName)) 远端指纹已变化，已暂停自动重连以防中间人风险")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(MonitorColor.text.opacity(0.92))
-                .lineLimit(2)
+                .font(.system(size: 12))
+                .foregroundStyle(MonitorColor.secondary)
+                .lineLimit(1)
             Spacer(minLength: 8)
-            Button {
+            Button("核对新指纹 →") {
                 connectionSubTab = .auth
-                selectFleetServer(server.id)
-            } label: {
-                Text("核对新指纹 →")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(MonitorColor.copper)
+                openServerEditor(server.id)
             }
             .buttonStyle(.plain)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(MonitorColor.copper)
             .fixedSize()
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(MonitorColor.copper.opacity(0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(MonitorColor.copper.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(MonitorColor.copper.opacity(0.26), lineWidth: 1)
+                .strokeBorder(MonitorColor.copper.opacity(0.24), lineWidth: 1)
         }
     }
 
-    private func selectFleetServer(_ id: UUID) {
-        inspectorVisible = true
+    private func openServerEditor(_ id: UUID) {
         model.selectServer(id)
+        editorPresented = true
     }
 
-    // MARK: - Column 3: Trailing Contextual Inspector
+    private func closeServerEditor() {
+        clearPassword()
+        validation = nil
+        invalidInput = nil
+        editorPresented = false
+        if model.selectedID == nil, let first = model.servers.first?.id {
+            model.selectServer(first)
+            editorPresented = false
+        }
+    }
 
-    private var serverInspectorColumn: some View {
-        VStack(spacing: 0) {
-            inspectorHeader
+    // MARK: - On-Demand Server Configuration Sheet
 
+    private var serverEditorSheet: some View {
+        SettingsModalSheet(
+            title: editingExisting ? cleanLabel(model.selectedServer?.displayName ?? draft.displayName) : "添加服务器",
+            width: 540,
+            onClose: closeServerEditor
+        ) {
+            if editingExisting {
+                Text(isSelectedServerOnline ? "运行中" : (model.connecting ? "连接中" : "未连接"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(MonitorColor.secondary)
+            }
+        } content: {
             if editingExisting {
                 SettingsSegmentedBar(
                     options: [
@@ -727,84 +717,18 @@ struct SettingsView: View {
                     ],
                     selection: inspectorTabBinding
                 )
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
             }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    switch activeInspectorTab {
-                    case .connection:
-                        inspectorConnectionTab
-                    case .panel:
-                        inspectorPanelTab
-                    case .security:
-                        inspectorSecurityTab
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, editingExisting ? 6 : 12)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+            switch activeInspectorTab {
+            case .connection:
+                inspectorConnectionTab
+            case .panel:
+                inspectorPanelTab
+            case .security:
+                inspectorSecurityTab
             }
-
+        } footer: {
             inspectorStickyFooter
-        }
-    }
-
-    private var inspectorHeader: some View {
-        HStack(spacing: 8) {
-            Text(editingExisting ? cleanLabel(model.selectedServer?.displayName ?? draft.displayName) : "新建服务器")
-                .font(.system(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(editingExisting ? (model.selectedServer?.displayName ?? draft.displayName) : "新建服务器")
-
-            if editingExisting {
-                SettingsConnectionBadge(connected: isSelectedServerOnline, connecting: model.connecting)
-            } else {
-                SettingsTagPill(text: draft.peerNodeID != nil ? "组网草稿" : "新建草稿", tint: MonitorColor.mint)
-            }
-
-            Spacer(minLength: 4)
-
-            if editingExisting {
-                Menu {
-                    Button("独立显示悬浮面板") {
-                        if let id = model.selectedID { model.showPanel(for: id) }
-                    }
-                    Button("重置面板位置") {
-                        model.resetPosition?()
-                    }
-                    Divider()
-                    Button("删除此服务器", role: .destructive) {
-                        model.delete(server: draft)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(MonitorColor.secondary)
-                        .frame(width: 26, height: 25)
-                        .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(SettingsPalette.divider, lineWidth: 1)
-                        }
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(busy)
-                .accessibilityLabel("服务器更多操作")
-                .help("更多操作")
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: SettingsMetrics.toolbarHeight)
-        .background(SettingsPalette.toolbar)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(SettingsPalette.divider).frame(height: 1)
         }
     }
 
@@ -1433,12 +1357,12 @@ struct SettingsView: View {
         serverQuery = ""
         fleetFilter = .all
         connectionSubTab = .auth
-        inspectorVisible = true
         model.selectServer(nil)
         draft = ServerDefinition(authentication: .password, usesSSHConfig: false)
         validation = nil
         invalidInput = nil
         saveFeedback = .idle
+        editorPresented = true
     }
 
     private func loadDraft() {
@@ -1485,6 +1409,7 @@ struct SettingsView: View {
         clearPassword()
         saveFeedback = .saving(server.id)
         model.save(server: server, connect: connect, password: submission)
+        editorPresented = false
     }
 
     private func clearPassword() {
@@ -1505,14 +1430,13 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - Fleet Server Row (Observes HostState directly without invalidating AppModel on 1Hz ticks)
+// MARK: - Direction A: Calm Fleet Server Row (Anomaly-Only Color, Hover-Only Actions)
 
 private struct FleetServerRowView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: HostState
     let server: ServerDefinition
-    let selected: Bool
-    let onSelect: () -> Void
+    let onEdit: () -> Void
     let onRequestResetTrust: () -> Void
     let onRequestForgetCredentials: () -> Void
 
@@ -1527,218 +1451,212 @@ private struct FleetServerRowView: View {
         return DemoServerProfile.resolve(for: server, demoMaximum: model.demoMaximum)
     }
     private var online: Bool { state.isMonitoring || (demoProfile?.online == true) }
-    private var hasAttention: Bool { state.hostKeyChanged || !state.alertMessage.isEmpty || state.connecting }
+    private var cpuPercent: Double? { state.snapshot?.cpu?.overallPercent ?? demoProfile?.cpu }
+    private var memPercent: Double? { state.snapshot?.memory?.usedPercent ?? demoProfile?.memory }
+    private var cpuWarn: Bool {
+        let opts = model.services.options
+        return (cpuPercent ?? 0) >= opts.cpuThreshold || state.alertMessage.contains("CPU")
+    }
+    private var memWarn: Bool {
+        let opts = model.services.options
+        return (memPercent ?? 0) >= opts.memoryThreshold || state.alertMessage.contains("内存")
+    }
+    private var hasAttention: Bool {
+        state.hostKeyChanged || !state.alertMessage.isEmpty || state.connecting || cpuWarn || memWarn
+    }
 
     private var statusDotColor: Color {
         if hasAttention { return MonitorColor.copper }
-        if online { return MonitorColor.mint }
-        return MonitorColor.secondary.opacity(0.45)
+        if online { return MonitorColor.mint.opacity(0.88) }
+        return SettingsPalette.tertiaryText.opacity(0.45)
     }
 
-    private var cpuPercent: Double? { state.snapshot?.cpu?.overallPercent ?? demoProfile?.cpu }
-    private var memPercent: Double? { state.snapshot?.memory?.usedPercent ?? demoProfile?.memory }
-    private var diskPercent: Double? { (state.highestVolume ?? state.selectedVolume)?.capacityPercent ?? demoProfile?.disk }
-
-    private var endpointText: String {
-        if isPeerSelf {
-            return "组网对端本机 · 免 sshd"
-        } else if let demo = demoProfile {
-            return demo.endpoint
-        } else if server.username.isEmpty {
-            return server.usesSSHConfig && server.port == 22 ? server.host : "\(server.host):\(String(server.port))"
-        } else {
-            return "\(server.username)@\(server.host):\(String(server.port))"
+    private var anomalyPillText: String? {
+        if state.hostKeyChanged { return "指纹变更" }
+        if !state.alertMessage.isEmpty {
+            return state.alertMessage.contains("演示") ? "负载偏高" : cleanLabel(state.alertMessage)
         }
-    }
-
-    private var osSummaryText: String? {
-        if let os = state.snapshot?.host?.operatingSystem.trimmingCharacters(in: .whitespacesAndNewlines), !os.isEmpty {
-            return cleanLabel(os)
-        }
-        if let demoOS = demoProfile?.osSummary, !demoOS.isEmpty {
-            return demoOS
-        }
+        if cpuWarn { return "CPU 持续偏高" }
+        if memWarn { return "内存偏高" }
         return nil
     }
 
+    private var secondaryMetaLine: String {
+        let base: String
+        if isPeerSelf {
+            base = "组网本机直连 · 免 sshd"
+        } else if let demo = demoProfile {
+            base = demo.endpoint.replacingOccurrences(of: ":22", with: "")
+        } else if server.username.isEmpty {
+            base = server.usesSSHConfig && server.port == 22 ? server.host : "\(server.host):\(String(server.port))"
+        } else {
+            let portSuffix = server.port == 22 ? "" : ":\(String(server.port))"
+            base = "\(server.username)@\(server.host)\(portSuffix)"
+        }
+
+        if let jump = model.jumpChannel(for: server) {
+            return "\(base) · 经\(cleanLabel(jump.displayName))"
+        } else if server.jumpChannelID != nil {
+            return "\(base) · 跳板缺失"
+        } else if !isPeerSelf, let peerID = server.peerNodeID {
+            let peerName = model.meshController.peer(for: peerID)?.node.displayName ?? peerID
+            return "\(base) · 经\(cleanLabel(peerName))"
+        } else if server.usesSSHConfig && server.host != "demo.invalid" {
+            return "\(base) · SSH 配置"
+        }
+        return base
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
-            Button(action: onSelect) {
-                HStack(spacing: 8) {
+        HStack(spacing: 14) {
+            Button(action: onEdit) {
+                HStack(spacing: 14) {
                     Circle()
                         .fill(statusDotColor)
-                        .frame(width: 7.5, height: 7.5)
+                        .frame(width: 7, height: 7)
                         .accessibilityLabel(state.hostKeyChanged ? "指纹变更" : (state.connecting ? "连接中" : (online ? "监控中" : "未连接")))
 
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 8) {
                             Text(cleanLabel(server.displayName))
-                                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(MonitorColor.text)
                                 .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
 
-                            if starred {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 9.5))
+                            if let pill = anomalyPillText {
+                                Text(pill)
+                                    .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(MonitorColor.copper)
-                                    .accessibilityLabel("已星标")
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(MonitorColor.copper.opacity(0.13), in: Capsule())
                             }
-
-                            routePill
                         }
 
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 4) {
-                                Text(endpointText)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(MonitorColor.secondary)
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                if let osSummaryText {
-                                    Text("· \(osSummaryText)")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(MonitorColor.secondary)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                            }
-                            HStack(spacing: 4) {
-                                Text(endpointText)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(MonitorColor.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                if let osSummaryText {
-                                    Text("· \(osSummaryText)")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(MonitorColor.secondary)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                            }
-                        }
+                        Text(secondaryMetaLine)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsPalette.tertiaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    telemetryCell
+                    if !hovered {
+                        restingTelemetryText
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? .isSelected : [])
 
-            quickActionButtons
+            if hovered {
+                hoverActionCluster
+            }
         }
-        .padding(.horizontal, 10)
-        .frame(minHeight: 56)
-        .background(
-            selected ? SettingsPalette.selectedRow : (hovered ? SettingsPalette.hover : .clear),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(selected ? SettingsPalette.selectedRowBorder : .clear, lineWidth: 1)
-        }
+        .padding(.horizontal, 18)
+        .frame(height: 60)
+        .background(hovered ? SettingsPalette.hover : .clear)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
         .contextMenu { rowContextMenu }
     }
 
     @ViewBuilder
-    private var routePill: some View {
-        if let jump = model.jumpChannel(for: server) {
-            SettingsTagPill(text: "跳板 · \(cleanLabel(jump.displayName))", tint: MonitorColor.blue)
-        } else if server.jumpChannelID != nil {
-            SettingsTagPill(text: "跳板缺失", tint: MonitorColor.copper)
-        } else if isPeerSelf {
-            SettingsTagPill(text: "组网直连", tint: MonitorColor.mint)
-        } else if let peerID = server.peerNodeID {
-            let peerName = model.meshController.peer(for: peerID)?.node.displayName ?? peerID
-            SettingsTagPill(text: "组网 · \(cleanLabel(peerName))", tint: MonitorColor.blue)
-        } else if server.usesSSHConfig && server.host != "demo.invalid" {
-            SettingsTagPill(text: "SSH Config", tint: MonitorColor.secondary)
-        }
-    }
-
-    @ViewBuilder
-    private var telemetryCell: some View {
+    private var restingTelemetryText: some View {
         if state.hostKeyChanged {
-            SettingsTagPill(text: "⚠ 指纹变更", tint: MonitorColor.copper)
+            Text("待核对指纹")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(MonitorColor.copper)
+                .fixedSize()
         } else if state.connecting {
             Text("连接中…")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12))
                 .foregroundStyle(MonitorColor.copper)
                 .fixedSize()
         } else if online {
-            let opts = model.services.options
-            let hasAlert = !state.alertMessage.isEmpty
-            let cpuWarn = (cpuPercent ?? 0) >= opts.cpuThreshold || (hasAlert && (state.alertMessage.contains("CPU") || !state.alertMessage.contains("内存") && !state.alertMessage.contains("磁盘")))
-            let memWarn = (memPercent ?? 0) >= opts.memoryThreshold || (hasAlert && state.alertMessage.contains("内存"))
-            let diskWarn = (diskPercent ?? 0) >= opts.diskThreshold || (hasAlert && state.alertMessage.contains("磁盘"))
-
-            ViewThatFits(in: .horizontal) {
+            HStack(spacing: 22) {
                 HStack(spacing: 5) {
-                    SettingsMiniMetricBar(label: "C", percent: cpuPercent, warning: cpuWarn, accent: MonitorColor.mint)
-                    SettingsMiniMetricBar(label: "M", percent: memPercent, warning: memWarn, accent: MonitorColor.blue)
-                    SettingsMiniMetricBar(label: "D", percent: diskPercent, warning: diskWarn, accent: MonitorColor.mint)
+                    Text("CPU")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                    Text(cpuPercent.map { String(format: "%2d%%", Int($0.rounded())) } ?? "—")
+                        .font(.system(size: 12.5, weight: cpuWarn ? .semibold : .regular, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(cpuWarn ? MonitorColor.copper : MonitorColor.secondary)
                 }
-                HStack(spacing: 4) {
-                    SettingsMiniMetricBar(label: "C", percent: cpuPercent, warning: cpuWarn, accent: MonitorColor.mint)
-                    SettingsMiniMetricBar(label: "M", percent: memPercent, warning: memWarn, accent: MonitorColor.blue)
+                .frame(width: 72, alignment: .trailing)
+
+                HStack(spacing: 5) {
+                    Text("内存")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                    Text(memPercent.map { String(format: "%2d%%", Int($0.rounded())) } ?? "—")
+                        .font(.system(size: 12.5, weight: memWarn ? .semibold : .regular, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(memWarn ? MonitorColor.copper : MonitorColor.secondary)
                 }
+                .frame(width: 72, alignment: .trailing)
             }
+            .fixedSize()
         } else {
             Text("未连接")
-                .font(.system(size: 11))
-                .foregroundStyle(MonitorColor.secondary.opacity(0.75))
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsPalette.tertiaryText)
                 .fixedSize()
         }
     }
 
-    private var quickActionButtons: some View {
+    private var hoverActionCluster: some View {
         let running = state.isMonitoring || state.connecting
-        return HStack(spacing: 3) {
-            SettingsIconActionButton(
-                symbol: "terminal",
-                helpText: "打开交互式终端",
-                disabled: model.isUpdatingServers || model.isShuttingDown
-            ) {
-                model.openTerminal(for: server.id)
-            }
-
-            SettingsIconActionButton(
-                symbol: "macwindow.on.rectangle",
-                helpText: detached ? "收纳独立浮窗" : "独立显示浮窗",
-                active: detached
-            ) {
-                if detached {
-                    model.hidePanel(for: server.id)
-                } else {
-                    model.showPanel(for: server.id)
-                }
-            }
-
+        return HStack(spacing: 7) {
             if !model.isDemo {
-                SettingsIconActionButton(
-                    symbol: running ? "stop.fill" : "play.fill",
-                    helpText: running ? "断开监控" : "开始监控",
-                    active: running,
-                    tint: running ? MonitorColor.copper : MonitorColor.mint,
-                    disabled: model.isUpdatingServers || model.isShuttingDown
-                ) {
-                    if running {
-                        model.stop(server.id)
-                    } else {
-                        model.start(server.id)
-                    }
+                Button(running ? "断开" : "连接") {
+                    if running { model.stop(server.id) } else { model.start(server.id) }
+                }
+                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                .disabled(model.isUpdatingServers || model.isShuttingDown)
+            }
+
+            Button {
+                model.openTerminal(for: server.id)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 10.5))
+                    Text("终端")
                 }
             }
+            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+            .disabled(model.isUpdatingServers || model.isShuttingDown)
+
+            Button {
+                if detached { model.hidePanel(for: server.id) } else { model.showPanel(for: server.id) }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "macwindow.on.rectangle")
+                        .font(.system(size: 10.5))
+                    Text(detached ? "收起浮窗" : "浮窗")
+                }
+            }
+            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+
+            Button(action: onEdit) {
+                HStack(spacing: 4) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 10.5))
+                    Text("编辑…")
+                }
+            }
+            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
         }
+        .fixedSize()
     }
 
     @ViewBuilder
     private var rowContextMenu: some View {
+        Button("编辑服务器配置…") { onEdit() }
+
         let running = state.isMonitoring || state.connecting
         Button(running ? "断开监控连接" : "开始实时监控") {
             if running { model.stop(server.id) } else { model.start(server.id) }
@@ -1783,11 +1701,12 @@ private struct FleetServerRowView: View {
     }
 }
 
-// MARK: - SSH Jump Channels Master-Inspector Console
+// MARK: - Direction A: Calm SSH Jump Channels Console + Modal Sheet Editor
 
 private struct SSHJumpChannelsView: View {
     @ObservedObject var model: AppModel
-    @State private var draft: SSHJumpChannel
+    @State private var draft = SSHJumpChannel()
+    @State private var editorPresented = false
     @State private var validation: String?
     @State private var deleting: SSHJumpChannel?
     @State private var forgettingCredentials: SSHJumpChannel?
@@ -1799,11 +1718,7 @@ private struct SSHJumpChannelsView: View {
     @State private var testConnection: SSHInteractiveConnection?
     @State private var testScope = UUID()
     @State private var hoveredID: UUID?
-
-    init(model: AppModel) {
-        self.model = model
-        _draft = State(initialValue: model.jumpChannels.first ?? SSHJumpChannel())
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var busy: Bool { model.isUpdatingServers || model.isShuttingDown || testing }
     private var existing: Bool { model.jumpChannels.contains { $0.id == draft.id } }
@@ -1819,21 +1734,73 @@ private struct SSHJumpChannelsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            channelsMasterColumn
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(SettingsPalette.canvas)
+        ZStack {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsCalmHeader(title: "跳板通道") {
+                    Text(
+                        model.jumpChannels.isEmpty
+                            ? "复用企业堡垒机或公网跳板安全连接内网主机"
+                            : "\(model.jumpChannels.count) 条通道  ·  关联 \(totalBoundCount) 台内网主机"
+                    )
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(MonitorColor.secondary)
+                } actions: {
+                    Button {
+                        draft = SSHJumpChannel()
+                        validation = nil
+                        testResult = ""
+                        model.channelMessage = ""
+                        editorPresented = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("新建通道")
+                        }
+                    }
+                    .buttonStyle(SettingsNeutralButtonStyle())
+                    .fixedSize()
+                    .disabled(busy)
+                }
 
-            Rectangle().fill(SettingsPalette.divider).frame(width: 1)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !model.channelMessage.isEmpty {
+                            SettingsCallout(text: model.channelMessage, icon: "info.circle", tint: MonitorColor.secondary)
+                        }
 
-            channelInspectorColumn
-                .frame(width: SettingsMetrics.inspectorWidth)
-                .frame(maxHeight: .infinity)
-                .background(SettingsPalette.inspector)
+                        if model.jumpChannels.isEmpty {
+                            emptyChannelsCard
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(model.jumpChannels.enumerated()), id: \.element.id) { index, channel in
+                                    channelRow(channel)
+                                    if index < model.jumpChannels.count - 1 {
+                                        Rectangle()
+                                            .fill(SettingsPalette.divider)
+                                            .frame(height: 1)
+                                            .padding(.leading, 42)
+                                    }
+                                }
+                            }
+                            .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
+                                    .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 40)
+                    .padding(.bottom, 28)
+                }
+            }
+
+            if editorPresented {
+                channelEditorSheet
+                    .transition(.opacity)
+            }
         }
-        .onAppear {
-            if draft.host.isEmpty, let first = model.jumpChannels.first { draft = first }
-        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: editorPresented)
         .onChange(of: draft) { _, _ in
             validation = nil
             testResult = ""
@@ -1845,7 +1812,7 @@ private struct SSHJumpChannelsView: View {
             Button("删除", role: .destructive) {
                 if let value = deleting {
                     model.deleteJumpChannel(value)
-                    draft = model.jumpChannels.first { $0.id != value.id } ?? SSHJumpChannel()
+                    editorPresented = false
                 }
                 deleting = nil
             }
@@ -1872,131 +1839,28 @@ private struct SSHJumpChannelsView: View {
         }
     }
 
-    // MARK: - Left Master Column
-
-    private var channelsMasterColumn: some View {
-        VStack(spacing: 0) {
-            SettingsUnifiedToolbar(title: "SSH 跳板通道", trailing: {
-                Button {
-                    draft = SSHJumpChannel()
-                    validation = nil
-                    testResult = ""
-                    model.channelMessage = ""
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .bold))
-                        Text("新建通道")
-                    }
-                }
-                .buttonStyle(SettingsPrimaryButtonStyle())
-                .fixedSize()
-                .disabled(busy)
-            })
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if !model.channelMessage.isEmpty {
-                        SettingsCallout(text: model.channelMessage, icon: "info.circle.fill", tint: MonitorColor.mint)
-                    }
-
-                    if model.jumpChannels.isEmpty {
-                        emptyChannelsCard
-                    } else {
-                        HStack(spacing: 8) {
-                            SettingsTagPill(text: "已注册 \(model.jumpChannels.count) 条", tint: MonitorColor.blue)
-                            if totalBoundCount > 0 {
-                                SettingsTagPill(text: "承载 \(totalBoundCount) 台内网主机", tint: MonitorColor.mint)
-                            }
-                            Spacer(minLength: 0)
-                        }
-
-                        VStack(spacing: 0) {
-                            ForEach(Array(model.jumpChannels.enumerated()), id: \.element.id) { index, channel in
-                                channelRow(channel)
-                                if index < model.jumpChannels.count - 1 {
-                                    Rectangle()
-                                        .fill(SettingsPalette.divider)
-                                        .frame(height: 1)
-                                        .padding(.leading, 46)
-                                        .padding(.trailing, 10)
-                                }
-                            }
-                        }
-                        .padding(4)
-                        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
-                                .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
-                        }
-                    }
-                }
-                .padding(16)
-            }
-
-            HStack(spacing: 8) {
-                Text("监控与终端各自建立独立跳板 ControlMaster")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text("凭据与指纹按通道隔离")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 48)
-            .background(SettingsPalette.toolbar)
-            .overlay(alignment: .top) {
-                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
-            }
-        }
-    }
-
     private var emptyChannelsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                SettingsNavIcon(symbol: "point.3.connected.trianglepath.dotted", tint: MonitorColor.blue, size: 28)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("尚未创建 SSH 跳板通道")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("在右侧检视器填写企业堡垒机或公网跳板机，保存后即可在多台内网服务器中复用。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(MonitorColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            Text("尚未创建 SSH 跳板通道")
+                .font(.system(size: 14, weight: .semibold))
+            Text("配置一台本机可达的企业堡垒机或公网跳板机，保存后即可在多台内网服务器中直接复用，凭据与主机指纹严格隔离。")
+                .font(.system(size: 12))
+                .foregroundStyle(MonitorColor.secondary)
+                .lineSpacing(1.5)
 
-            HStack(spacing: 6) {
-                Image(systemName: "laptopcomputer")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                Text("本机 Mac")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                Text("──SSH──▶")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(MonitorColor.blue)
-                Text("公网跳板 / 堡垒机")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(MonitorColor.blue)
-                Text("──TCP──▶")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(MonitorColor.mint)
-                Text("内网目标服务器")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(MonitorColor.mint)
-                Spacer(minLength: 0)
+            Button {
+                draft = SSHJumpChannel()
+                validation = nil
+                testResult = ""
+                editorPresented = true
+            } label: {
+                Label("创建第一条跳板通道", systemImage: "plus")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(SettingsPalette.divider, lineWidth: 1)
-            }
+            .buttonStyle(SettingsNeutralButtonStyle())
+            .fixedSize()
+            .padding(.top, 2)
         }
-        .padding(18)
+        .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
         .overlay {
@@ -2006,160 +1870,147 @@ private struct SSHJumpChannelsView: View {
     }
 
     private func channelRow(_ channel: SSHJumpChannel) -> some View {
-        let isSelected = channel.id == draft.id
         let isHovered = hoveredID == channel.id
         let count = model.channelUseCount(channel.id)
 
-        return Button {
-            draft = channel
-            validation = nil
-            testResult = ""
-            model.channelMessage = ""
-        } label: {
-            HStack(spacing: 10) {
-                SettingsNavIcon(symbol: "point.3.connected.trianglepath.dotted", tint: MonitorColor.blue, active: isSelected, size: 24)
+        return HStack(spacing: 14) {
+            Button {
+                draft = channel
+                validation = nil
+                testResult = ""
+                model.channelMessage = ""
+                editorPresented = true
+            } label: {
+                HStack(spacing: 14) {
+                    Circle()
+                        .fill(count > 0 ? MonitorColor.mint.opacity(0.85) : SettingsPalette.tertiaryText.opacity(0.5))
+                        .frame(width: 7, height: 7)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(cleanLabel(channel.displayName))
-                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(MonitorColor.text)
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        SettingsTagPill(text: authLabel(channel.authentication), tint: MonitorColor.blue)
-                    }
-                    Text("\(channel.username)@\(channel.host):\(String(channel.port))")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(MonitorColor.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                SettingsTagPill(
-                    text: count > 0 ? "\(count) 台关联" : "未关联",
-                    tint: count > 0 ? MonitorColor.mint : MonitorColor.secondary
-                )
+                        Text("\(channel.username)@\(channel.host):\(String(channel.port))  ·  \(authLabel(channel.authentication))")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsPalette.tertiaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if !isHovered {
+                        Text(count > 0 ? "关联 \(count) 台" : "未关联")
+                            .font(.system(size: 12))
+                            .foregroundStyle(count > 0 ? MonitorColor.secondary : SettingsPalette.tertiaryText)
+                    }
+                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 54)
-            .background(
-                isSelected ? SettingsPalette.selectedRow : (isHovered ? SettingsPalette.hover : .clear),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isSelected ? SettingsPalette.selectedRowBorder : .clear, lineWidth: 1)
+            .buttonStyle(.plain)
+
+            if isHovered {
+                Button("编辑…") {
+                    draft = channel
+                    validation = nil
+                    testResult = ""
+                    editorPresented = true
+                }
+                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                .fixedSize()
             }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .disabled(busy)
+        .padding(.horizontal, 18)
+        .frame(height: 60)
+        .background(isHovered ? SettingsPalette.hover : .clear)
         .onHover { hoveredID = $0 ? channel.id : (hoveredID == channel.id ? nil : hoveredID) }
     }
 
-    // MARK: - Right Inspector Column
-
-    private var channelInspectorColumn: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(existing ? cleanLabel(draft.displayName) : "新建跳板通道")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                SettingsTagPill(
-                    text: existing ? "编辑通道" : "新建草稿",
-                    tint: existing ? MonitorColor.blue : MonitorColor.mint
-                )
-                Spacer(minLength: 0)
+    private var channelEditorSheet: some View {
+        SettingsModalSheet(
+            title: existing ? cleanLabel(draft.displayName) : "新建跳板通道",
+            width: 520,
+            onClose: {
+                stopTest()
+                editorPresented = false
             }
-            .padding(.horizontal, 14)
-            .frame(height: SettingsMetrics.toolbarHeight)
-            .background(SettingsPalette.toolbar)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
-            }
+        ) {
+            EmptyView()
+        } content: {
+            SettingsInspectorGroup("跳板端点参数") {
+                SettingsInspectorRow("通道名称") {
+                    SettingsTextInput(title: "如 北京生产堡垒", text: $draft.name)
+                        .frame(width: 210)
+                }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    SettingsInspectorGroup("跳板端点参数") {
-                        SettingsInspectorRow("通道名称") {
-                            SettingsTextInput(title: "如 北京生产堡垒", text: $draft.name)
-                                .frame(width: 192)
-                        }
+                SettingsCardDivider()
 
-                        SettingsCardDivider()
-
-                        SettingsInspectorRow("跳板地址 / 端口") {
-                            HStack(spacing: 6) {
-                                SettingsTextInput(title: "公网 IP 或域名", text: $draft.host, monospaced: true)
-                                    .frame(width: 132)
-                                SettingsPortInput(value: $draft.port)
-                                    .frame(width: 54)
-                            }
-                        }
-                    }
-                    .disabled(busy)
-
-                    SettingsInspectorGroup("认证方式 (OpenSSH)") {
-                        SettingsSegmentedBar(
-                            options: [
-                                (label: "账号密码", value: SSHAuthenticationMethod.password),
-                                (label: "SSH 私钥", value: SSHAuthenticationMethod.privateKey),
-                                (label: "Agent", value: SSHAuthenticationMethod.automatic)
-                            ],
-                            selection: $draft.authentication
-                        )
-
-                        SettingsCardDivider()
-
-                        SettingsInspectorRow("用户名") {
-                            SettingsTextInput(title: "例如 relay / ops", text: $draft.username, monospaced: true)
-                                .frame(width: 192)
-                        }
-
-                        if draft.authentication == .privateKey {
-                            SettingsCardDivider()
-
-                            SettingsInspectorRow("私钥路径") {
-                                HStack(spacing: 6) {
-                                    SettingsTextInput(title: "~/.ssh/id_ed25519", text: $draft.identityFile, monospaced: true)
-                                        .frame(width: 130)
-                                    Button("选择…") { chooseKey() }
-                                        .controlSize(.small)
-                                        .fixedSize()
-                                }
-                            }
-                        }
-
-                        SettingsNote(
-                            text: "密码或口令在测试或首次连接时安全弹出并可存入钥匙串；绝不把目标主机密码发给跳板。",
-                            icon: "key.horizontal"
-                        )
-                    }
-                    .disabled(busy)
-
-                    if model.channelUseCount(draft.id) > 0 {
-                        SettingsCallout(
-                            text: "当前有 \(model.channelUseCount(draft.id)) 台服务器绑定此通道。保存修改会自动断开已关联会话，重连后生效。",
-                            icon: "arrow.triangle.2.circlepath",
-                            tint: MonitorColor.copper
-                        )
-                    }
-
-                    if !testResult.isEmpty {
-                        SettingsCallout(
-                            text: testResult,
-                            icon: testing ? "network" : (testSucceeded ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"),
-                            tint: testing ? MonitorColor.blue : (testSucceeded ? MonitorColor.mint : MonitorColor.copper)
-                        )
+                SettingsInspectorRow("跳板地址 / 端口") {
+                    HStack(spacing: 6) {
+                        SettingsTextInput(title: "公网 IP 或域名", text: $draft.host, monospaced: true)
+                            .frame(width: 150)
+                        SettingsPortInput(value: $draft.port)
+                            .frame(width: 54)
                     }
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .disabled(busy)
+
+            SettingsInspectorGroup("认证方式 (OpenSSH)") {
+                SettingsSegmentedBar(
+                    options: [
+                        (label: "账号密码", value: SSHAuthenticationMethod.password),
+                        (label: "SSH 私钥", value: SSHAuthenticationMethod.privateKey),
+                        (label: "Agent", value: SSHAuthenticationMethod.automatic)
+                    ],
+                    selection: $draft.authentication
+                )
+
+                SettingsCardDivider()
+
+                SettingsInspectorRow("用户名") {
+                    SettingsTextInput(title: "例如 relay / ops", text: $draft.username, monospaced: true)
+                        .frame(width: 210)
+                }
+
+                if draft.authentication == .privateKey {
+                    SettingsCardDivider()
+
+                    SettingsInspectorRow("私钥路径") {
+                        HStack(spacing: 6) {
+                            SettingsTextInput(title: "~/.ssh/id_ed25519", text: $draft.identityFile, monospaced: true)
+                                .frame(width: 148)
+                            Button("选择…") { chooseKey() }
+                                .controlSize(.small)
+                                .fixedSize()
+                        }
+                    }
+                }
+
+                SettingsNote(
+                    text: "密码或口令在测试或首次连接时安全弹出并可存入钥匙串；绝不把目标主机密码发给跳板。",
+                    icon: "key.horizontal"
+                )
+            }
+            .disabled(busy)
+
+            if model.channelUseCount(draft.id) > 0 {
+                SettingsCallout(
+                    text: "当前有 \(model.channelUseCount(draft.id)) 台服务器绑定此通道。保存修改会自动断开已关联会话，重连后生效。",
+                    icon: "arrow.triangle.2.circlepath",
+                    tint: MonitorColor.copper
+                )
             }
 
-            // Sticky 48pt Inspector Footer
+            if !testResult.isEmpty {
+                SettingsCallout(
+                    text: testResult,
+                    icon: testing ? "network" : (testSucceeded ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"),
+                    tint: testing ? MonitorColor.secondary : (testSucceeded ? MonitorColor.mint : MonitorColor.copper)
+                )
+            }
+        } footer: {
             VStack(spacing: 0) {
                 if let validation {
                     HStack(spacing: 7) {
@@ -2172,7 +2023,7 @@ private struct SSHJumpChannelsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .background(MonitorColor.copper.opacity(0.09))
                     .overlay(alignment: .top) {
@@ -2180,7 +2031,7 @@ private struct SSHJumpChannelsView: View {
                     }
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if existing {
                         Menu {
                             Button("重置跳板主机指纹…") { resettingHostTrust = draft }
@@ -2198,30 +2049,20 @@ private struct SSHJumpChannelsView: View {
                         .controlSize(.regular)
                         .fixedSize()
                         .disabled(busy)
-                    } else {
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark.shield.fill")
-                                .foregroundStyle(MonitorColor.mint)
-                            Text("独立指纹隔离")
-                                .foregroundStyle(MonitorColor.secondary)
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
                     }
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 8)
 
                     if testing {
                         ProgressView().controlSize(.small)
                         Button("取消") { stopTest() }
                             .controlSize(.regular)
                             .fixedSize()
-                    } else {
+                    } else if existing {
                         Button("测试认证") { test() }
                             .controlSize(.regular)
                             .fixedSize()
                             .disabled(busy || model.isDemo || !model.jumpChannels.contains(prepared))
-                            .help("先保存通道配置，再验证跳板 SSH 登录")
                     }
 
                     Button(model.isUpdatingServers ? "保存中…" : (existing ? "保存修改" : "创建通道")) {
@@ -2229,6 +2070,7 @@ private struct SSHJumpChannelsView: View {
                         if validation == nil {
                             draft = prepared
                             model.saveJumpChannel(prepared)
+                            editorPresented = false
                         }
                     }
                     .buttonStyle(SettingsPrimaryButtonStyle())
@@ -2236,7 +2078,7 @@ private struct SSHJumpChannelsView: View {
                     .fixedSize()
                     .disabled(busy)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 18)
                 .frame(height: 48)
                 .background(SettingsPalette.toolbar)
                 .overlay(alignment: .top) {
@@ -2248,9 +2090,9 @@ private struct SSHJumpChannelsView: View {
 
     private func authLabel(_ method: SSHAuthenticationMethod) -> String {
         switch method {
-        case .password: return "密码"
-        case .privateKey: return "私钥"
-        case .automatic: return "Agent"
+        case .password: return "账号密码"
+        case .privateKey: return "SSH 私钥"
+        case .automatic: return "SSH Agent"
         }
     }
 
