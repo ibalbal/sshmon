@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { DialogClose as RekaDialogClose } from 'reka-ui'
+import type { DialogCloseProps } from "reka-ui"
+import { DialogClose } from "reka-ui"
 
-defineProps<{ asChild?: boolean }>()
+const props = defineProps<DialogCloseProps>()
 </script>
 
 <template>
-  <RekaDialogClose :as-child="asChild">
+  <DialogClose
+    data-slot="dialog-close"
+    v-bind="props"
+  >
     <slot />
-  </RekaDialogClose>
+  </DialogClose>
 </template>

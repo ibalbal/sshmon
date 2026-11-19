@@ -1,5 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  KeyRound,
+  Link2,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Smartphone,
+  Watch,
+} from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import type {
   AlertEventInfo,
@@ -8,14 +20,49 @@ import type {
   WatchTokenResponse,
 } from '@/types/api'
 import { useToast } from '@/composables/useToast'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 
 type EventFilterTab = 'all' | 'triggered' | 'recovered' | 'offline'
 
@@ -43,8 +90,6 @@ const loadingRules = ref(true)
 const loadingEvents = ref(true)
 const refreshing = ref(false)
 const saving = ref(false)
-const justSaved = ref(false)
-let savedTimer: number | undefined
 
 const rulesError = ref('')
 const eventsError = ref('')
@@ -71,7 +116,7 @@ const form = reactive<RuleFormState>(createDefaultForm())
 const savedSnapshot = ref<RuleFormState>(createDefaultForm())
 
 const events = ref<AlertEventInfo[]>([])
-const activeFilter = ref<EventFilterTab>('all')
+const kindFilter = ref<EventFilterTab>('all')
 const searchQuery = ref('')
 const currentPage = ref(1)
 
@@ -164,14 +209,15 @@ const isDirty = computed(() => {
 })
 
 function formatCleanNumber(val: number): string {
-  if (!Number.isFinite(val)) return '0'
-  const rounded = Math.round(val * 10) / 10
+  const num = Number(val)
+  if (!Number.isFinite(num)) return '0'
+  const rounded = Math.round(num * 10) / 10
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
 }
 
 function computeRecoveryThreshold(threshold: number, delta: number): number {
-  const th = Number.isFinite(threshold) ? threshold : 0
-  const dl = Number.isFinite(delta) ? Math.max(0, delta) : 0
+  const th = Number.isFinite(Number(threshold)) ? Number(threshold) : 0
+  const dl = Number.isFinite(Number(delta)) ? Math.max(0, Number(delta)) : 0
   return Math.max(0, Math.round((th - dl) * 10) / 10)
 }
 
@@ -207,7 +253,7 @@ async function loadEvents() {
     const list = await api.alerts.listEvents(100)
     events.value = Array.isArray(list) ? list : []
   } catch (err) {
-    eventsError.value = err instanceof Error ? err.message : '加载告警跃迁事件流失败'
+    eventsError.value = err instanceof Error ? err.message : '加载告警事件流失败'
   } finally {
     loadingEvents.value = false
   }
@@ -229,20 +275,16 @@ async function refreshAll(showFeedback = false) {
   }
 }
 
-function resetDirtyChanges() {
-  applyFormState(form, savedSnapshot.value)
-}
-
 function validateForm(): string | null {
   const checks: Array<[number, number, number, string]> = [
-    [Number(form.cpuThreshold), 1, 100, 'CPU 触发阈值需在 1% ~ 100% 之间'],
-    [Number(form.memoryThreshold), 1, 100, '内存触发阈值需在 1% ~ 100% 之间'],
-    [Number(form.diskThreshold), 1, 100, '磁盘触发阈值需在 1% ~ 100% 之间'],
-    [Number(form.recoveryDelta), 0, 50, '恢复回差 Δ 需在 0% ~ 50% 之间'],
-    [Number(form.consecutiveSamples), 1, 10000, '连续超限采样次数需在 1 ~ 10000 次之间'],
-    [Number(form.cooldownSeconds), 0, 604800, '通知冷却窗口需在 0 ~ 604800 秒之间'],
-    [Number(form.offlineSeconds), 1, 86400, '节点离线判定阈值需在 1 ~ 86400 秒之间'],
-    [Number(form.offlineRecoverySeconds), 1, 3600, '重连稳定确认时长需在 1 ~ 3600 秒之间'],
+    [Number(form.cpuThreshold), 1, 100, 'CPU 负载阈值需在 1% ~ 100% 之间'],
+    [Number(form.memoryThreshold), 1, 100, '内存占用阈值需在 1% ~ 100% 之间'],
+    [Number(form.diskThreshold), 1, 100, '磁盘空间阈值需在 1% ~ 100% 之间'],
+    [Number(form.recoveryDelta), 0, 50, '恢复回差 Δ% 需在 0% ~ 50% 之间'],
+    [Number(form.consecutiveSamples), 1, 10000, '连续采样次数需在 1 ~ 10000 次之间'],
+    [Number(form.cooldownSeconds), 0, 604800, '冷却窗口秒数需在 0 ~ 604800 秒之间'],
+    [Number(form.offlineSeconds), 1, 86400, '节点离线判定秒数需在 1 ~ 86400 秒之间'],
+    [Number(form.offlineRecoverySeconds), 1, 3600, '重连稳定秒数需在 1 ~ 3600 秒之间'],
   ]
 
   for (const [val, min, max, message] of checks) {
@@ -265,7 +307,6 @@ async function saveRules() {
   }
 
   saving.value = true
-  justSaved.value = false
   try {
     const cpuTh = Math.round(Number(form.cpuThreshold) * 10) / 10
     const memTh = Math.round(Number(form.memoryThreshold) * 10) / 10
@@ -322,12 +363,6 @@ async function saveRules() {
     applyFormState(form, normalized)
     savedSnapshot.value = { ...normalized }
 
-    justSaved.value = true
-    if (savedTimer) window.clearTimeout(savedTimer)
-    savedTimer = window.setTimeout(() => {
-      justSaved.value = false
-    }, 2800)
-
     toast({
       title: '告警策略已保存',
       description: '7×24 云端状态机已实时应用最新的迟滞防抖策略',
@@ -344,7 +379,7 @@ async function saveRules() {
   }
 }
 
-async function handleCreateWatchToken() {
+async function issueToken() {
   creatingToken.value = true
   try {
     const res = await api.watch.createToken()
@@ -375,7 +410,7 @@ async function confirmRevokeWatchToken() {
     revokeConfirmOpen.value = false
     toast({
       title: '现有 Watch 令牌已吊销',
-      description: '关联的只读快照令牌已失效，表盘直连轮询已阻断',
+      description: '关联的只读快照令牌已失效，表盘直连轮询已停止',
       variant: 'success',
     })
   } catch (err) {
@@ -441,10 +476,10 @@ const offlineCount = computed(
 )
 
 const filterTabs = computed<Array<{ key: EventFilterTab; label: string; count: number }>>(() => [
-  { key: 'all', label: '全部事件', count: events.value.length },
-  { key: 'triggered', label: '阈值触发', count: triggeredCount.value },
+  { key: 'all', label: '全部', count: events.value.length },
+  { key: 'triggered', label: '触发告警', count: triggeredCount.value },
   { key: 'recovered', label: '自动恢复', count: recoveredCount.value },
-  { key: 'offline', label: '仅节点离线', count: offlineCount.value },
+  { key: 'offline', label: '节点离线', count: offlineCount.value },
 ])
 
 function formatMetricBadgeLabel(metric?: string): string {
@@ -465,9 +500,9 @@ function formatMetricBadgeLabel(metric?: string): string {
 const filteredEvents = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return events.value.filter((ev) => {
-    if (activeFilter.value === 'triggered' && ev.kind !== 'triggered') return false
-    if (activeFilter.value === 'recovered' && ev.kind !== 'recovered') return false
-    if (activeFilter.value === 'offline' && ev.metric !== 'offline') return false
+    if (kindFilter.value === 'triggered' && ev.kind !== 'triggered') return false
+    if (kindFilter.value === 'recovered' && ev.kind !== 'recovered') return false
+    if (kindFilter.value === 'offline' && ev.metric !== 'offline') return false
 
     if (!q) return true
     const hostName = (ev.hostName || '').toLowerCase()
@@ -483,7 +518,7 @@ const filteredEvents = computed(() => {
   })
 })
 
-watch([activeFilter, searchQuery], () => {
+watch([kindFilter, searchQuery], () => {
   currentPage.value = 1
 })
 
@@ -498,7 +533,7 @@ const paginatedEvents = computed(() => {
 })
 
 function resetFilters() {
-  activeFilter.value = 'all'
+  kindFilter.value = 'all'
   searchQuery.value = ''
   currentPage.value = 1
 }
@@ -520,13 +555,13 @@ function formatMetricComparison(ev: AlertEventInfo): string {
     if (isRecovered) {
       return `稳定重连 ≥ ${thStr}s`
     }
-    return `失联 ${valStr}s / 阈值 > ${thStr}s`
+    return `失联 ${valStr}s vs 阈值 > ${thStr}s`
   }
 
   if (isRecovered) {
-    return `回落 ${valStr}% / 恢复线 ≤ ${thStr}%`
+    return `实测 ${valStr}% vs 恢复线 ≤ ${thStr}%`
   }
-  return `实测 ${valStr}% / 阈值 ≥ ${thStr}%`
+  return `实测 ${valStr}% vs 阈值 ≥ ${thStr}%`
 }
 
 function resolveEventDate(ev: AlertEventInfo): Date | null {
@@ -565,7 +600,6 @@ function formatEventRelative(ev: AlertEventInfo): string {
   if (diffSec < 60) return `${diffSec} 秒前`
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`
-  if (diffSec < 86400 * 30) return `${Math.floor(diffSec / 86400)} 天前`
   return `${Math.floor(diffSec / 86400)} 天前`
 }
 
@@ -574,1101 +608,651 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  if (savedTimer) window.clearTimeout(savedTimer)
   if (copiedTimer) window.clearTimeout(copiedTimer)
 })
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <!-- 1. Editorial Page Header -->
-    <header class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div class="min-w-0">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <h1
-            class="text-[21px] font-bold tracking-[-0.025em] text-[#0F172A] dark:text-[#F8FAFC]"
-          >
-            7×24 云端告警与多端凭证
-          </h1>
-          <span
-            v-if="isDirty"
-            class="inline-flex items-center gap-1.5 rounded-full border border-[#D97706]/25 bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-semibold text-[#D97706] dark:border-[#FBBF24]/25 dark:bg-amber-500/[0.13] dark:text-[#FBBF24]"
-          >
-            <span class="h-1.5 w-1.5 rounded-full bg-current" />
-            存在未保存修改
-          </span>
-          <span
-            v-else-if="justSaved"
-            class="inline-flex items-center gap-1 rounded-full border border-[#059669]/20 bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold text-[#059669] dark:border-[#34D399]/25 dark:bg-emerald-500/[0.12] dark:text-[#34D399]"
-          >
-            <svg
-              class="h-3 w-3"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M20 6 9 17l-5-5" />
-            </svg>
-            策略已同步生效
-          </span>
+  <TooltipProvider :delay-duration="200">
+    <div class="flex flex-col gap-6">
+      <!-- Tier 1: Page Header -->
+      <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="min-w-0 space-y-1">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h1 class="text-2xl font-semibold tracking-tight text-foreground">
+              7×24 云端告警与多端凭证
+            </h1>
+            <Badge v-if="isDirty" variant="secondary">
+              未保存更改
+            </Badge>
+          </div>
+          <p class="text-sm text-muted-foreground">
+            配置云端常驻迟滞防抖阈值策略，审阅状态跃迁记录，并管理 Apple Watch 只读凭证。
+          </p>
         </div>
-        <p class="mt-1 text-[12.5px] leading-relaxed text-[#475569] dark:text-[#94A3B8]">
-          配置云端常驻迟滞防抖阈值状态机（无需 Mac 开机）、审阅告警跃迁事件流，并管理 Apple Watch 独立只读快照令牌。
-        </p>
-      </div>
 
-      <div class="flex shrink-0 flex-wrap items-center gap-2">
-        <button
-          v-if="isDirty"
-          type="button"
-          class="h-[33px] rounded-[8px] px-2.5 text-[12px] font-medium whitespace-nowrap text-[#64748B] transition-colors hover:bg-slate-900/[0.04] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:bg-white/[0.05] dark:hover:text-[#F8FAFC]"
-          @click="resetDirtyChanges"
-        >
-          撤销修改
-        </button>
-
-        <button
-          type="button"
-          :disabled="refreshing"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-slate-900/[0.13] bg-white px-3 text-[12.5px] font-medium whitespace-nowrap text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-60 dark:border-white/[0.13] dark:bg-[#141820] dark:text-[#F1F5F9] dark:shadow-none dark:hover:bg-[#1A202C]"
-          @click="refreshAll(true)"
-        >
-          <svg
-            :class="['h-3.5 w-3.5 text-[#64748B] dark:text-[#94A3B8]', refreshing ? 'animate-spin' : '']"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+        <div class="flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            :disabled="refreshing"
+            @click="refreshAll(true)"
           >
-            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-            <path d="M21 3v5h-5" />
-          </svg>
-          <span>刷新数据</span>
-        </button>
-
-        <button
-          type="button"
-          :disabled="saving || loadingRules"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-[#0F172A] bg-[#0F172A] px-3.5 text-[12.5px] font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#1E293B] disabled:cursor-not-allowed disabled:opacity-55 dark:border-[#F8FAFC] dark:bg-[#F8FAFC] dark:text-[#090B0E] dark:hover:bg-[#E2E8F0]"
-          @click="saveRules"
-        >
-          <svg
-            v-if="saving"
-            class="h-3.5 w-3.5 animate-spin"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
+            <RefreshCw :class="['size-3.5', refreshing && 'animate-spin']" />
+            刷新
+          </Button>
+          <Button
+            size="sm"
+            :disabled="saving || !isDirty"
+            @click="saveRules"
           >
-            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-          </svg>
-          <svg
-            v-else
-            class="h-3.5 w-3.5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-            <polyline points="17 21 17 13 7 13 7 21" />
-            <polyline points="7 3 7 8 15 8" />
-          </svg>
-          <span>{{ saving ? '正在保存...' : '保存告警策略' }}</span>
-        </button>
-      </div>
-    </header>
+            {{ saving ? '保存中...' : '保存告警策略' }}
+          </Button>
+        </div>
+      </header>
 
-    <!-- Rules Load Error Callout (if initial rules load failed) -->
-    <div
-      v-if="rulesError"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#E11D48]/25 bg-[#FFF1F2] px-4 py-2.5 text-[12.5px] text-[#BE123C] dark:border-[#FB7185]/25 dark:bg-rose-500/[0.12] dark:text-[#FB7185]"
-    >
-      <div class="flex items-center gap-2">
-        <svg
-          class="h-4 w-4 shrink-0"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <circle cx="12" cy="12" r="10" />
-          <line x1="12" y1="8" x2="12" y2="12" />
-          <line x1="12" y1="16" x2="12.01" y2="16" />
-        </svg>
-        <span>告警规则加载异常：{{ rulesError }}</span>
-      </div>
-      <button
-        type="button"
-        class="rounded-[6px] border border-current/25 px-2.5 py-1 text-[11.5px] font-semibold whitespace-nowrap hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-        @click="loadRules"
-      >
-        重试读取规则
-      </button>
-    </div>
+      <!-- Rules Load Error Alert -->
+      <Alert v-if="rulesError" variant="destructive">
+        <AlertCircle />
+        <AlertTitle>加载云端告警策略失败</AlertTitle>
+        <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+          <span>{{ rulesError }}</span>
+          <Button variant="outline" size="xs" @click="loadRules">
+            重试
+          </Button>
+        </AlertDescription>
+      </Alert>
 
-    <!-- 2. 12-Column Asymmetric Bento Grid (7 + 5) -->
-    <section class="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
-      <!-- Span 7: 迟滞防抖阈值矩阵 -->
-      <div
-        class="flex flex-col justify-between rounded-[12px] border border-slate-900/[0.075] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.035)] sm:px-[18px] sm:py-4 xl:col-span-7 dark:border-white/[0.075] dark:bg-[#141820] dark:shadow-none"
-      >
-        <div>
-          <!-- Card Header -->
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="text-[13.5px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-                迟滞防抖阈值矩阵
-              </h2>
-              <span
-                v-if="form.enabled"
-                class="inline-flex items-center gap-1.5 rounded-full border border-[#059669]/20 bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#059669] dark:border-[#34D399]/25 dark:bg-emerald-500/[0.12] dark:text-[#34D399]"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-[#059669] dark:bg-[#34D399]" />
-                7×24 云端守护已启用
-              </span>
-              <span
-                v-else
-                class="inline-flex items-center gap-1.5 rounded-full border border-slate-900/[0.1] bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-[#64748B] dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-[#94A3B8]"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-current" />
-                全局指标守护已暂停
-              </span>
+      <!-- Tier 2: Clean 2-Card Grid (7 + 5) -->
+      <section class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <!-- Span 7: 告警阈值与防抖规则 -->
+        <Card class="xl:col-span-7">
+          <CardHeader>
+            <CardTitle class="text-base">告警阈值与防抖规则</CardTitle>
+            <CardDescription>
+              云端独立巡检遥测指标并按回差防抖，无需桌面端常驻在线。
+            </CardDescription>
+            <CardAction>
+              <div class="flex items-center gap-2">
+                <Label
+                  for="alerts-master-enabled"
+                  class="cursor-pointer text-xs text-muted-foreground"
+                >
+                  {{ form.enabled ? '全局已启用' : '全局已暂停' }}
+                </Label>
+                <Switch
+                  id="alerts-master-enabled"
+                  v-model="form.enabled"
+                  aria-label="启用全局云端告警"
+                />
+              </div>
+            </CardAction>
+          </CardHeader>
+
+          <CardContent>
+            <div v-if="loadingRules" class="space-y-3">
+              <Skeleton v-for="idx in 4" :key="idx" class="h-11 w-full" />
+              <Separator class="my-4" />
+              <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Skeleton v-for="idx in 4" :key="`param-${idx}`" class="h-12 w-full" />
+              </div>
             </div>
 
-            <!-- Master Toggle: 启用指标阈值告警 -->
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="form.enabled"
-              class="inline-flex items-center gap-2 rounded-[7px] px-1.5 py-0.5 text-[12px] font-medium text-[#475569] transition-colors hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]"
-              @click="form.enabled = !form.enabled"
-            >
-              <span>启用指标阈值告警</span>
-              <span
+            <template v-else>
+              <div
                 :class="[
-                  'relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors',
-                  form.enabled
-                    ? 'bg-[#059669] dark:bg-[#34D399]'
-                    : 'bg-slate-300 dark:bg-white/[0.16]',
+                  'divide-y divide-border transition-opacity',
+                  !form.enabled && 'opacity-60',
                 ]"
               >
-                <span
-                  :class="[
-                    'inline-block h-[14px] w-[14px] rounded-full bg-white shadow-xs transition-transform dark:bg-[#090B0E]',
-                    form.enabled ? 'translate-x-[16px]' : 'translate-x-[2px]',
-                  ]"
-                />
-              </span>
-            </button>
-          </div>
-
-          <!-- Loading Skeleton for Rules -->
-          <div
-            v-if="loadingRules"
-            class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4"
-          >
-            <div
-              v-for="idx in 4"
-              :key="idx"
-              class="h-[94px] animate-pulse rounded-[9px] border border-slate-900/[0.06] bg-[#F8FAFC] p-3 dark:border-white/[0.06] dark:bg-[#0B0E13]"
-            />
-          </div>
-
-          <!-- 4 Crisp Sub-Cards -->
-          <div
-            v-else
-            :class="[
-              'grid grid-cols-1 gap-2.5 tabular-nums transition-opacity sm:grid-cols-2 lg:grid-cols-4',
-              !form.enabled ? 'opacity-65' : '',
-            ]"
-          >
-            <!-- 1. CPU 负载 -->
-            <div
-              class="rounded-[9px] border border-slate-900/[0.075] bg-[#F8FAFC] p-3 dark:border-white/[0.075] dark:bg-[#0B0E13]"
-            >
-              <div class="mb-2 flex items-center justify-between gap-1">
-                <span class="text-[12px] font-semibold text-[#475569] dark:text-[#94A3B8]">
-                  CPU 负载
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="启用 CPU 负载告警"
-                  :aria-checked="form.cpuEnabled"
-                  :class="[
-                    'relative inline-flex h-[15px] w-[26px] shrink-0 items-center rounded-full transition-colors',
-                    form.cpuEnabled && form.enabled
-                      ? 'bg-[#059669] dark:bg-[#34D399]'
-                      : 'bg-slate-300 dark:bg-white/[0.16]',
-                  ]"
-                  @click="form.cpuEnabled = !form.cpuEnabled"
-                >
-                  <span
-                    :class="[
-                      'inline-block h-[11px] w-[11px] rounded-full bg-white transition-transform dark:bg-[#090B0E]',
-                      form.cpuEnabled ? 'translate-x-[13px]' : 'translate-x-[2px]',
-                    ]"
-                  />
-                </button>
-              </div>
-
-              <div class="flex items-baseline gap-1">
-                <span class="font-mono text-[14px] font-semibold text-[#64748B]">≥</span>
-                <input
-                  v-model.number="form.cpuThreshold"
-                  type="number"
-                  min="1"
-                  max="100"
-                  step="1"
-                  aria-label="CPU 负载告警阈值百分比"
-                  class="w-[64px] [appearance:textfield] rounded-[6px] border border-slate-900/[0.11] bg-white px-2 py-0.5 text-right font-mono text-[18px] font-bold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:outline-none dark:border-white/[0.11] dark:bg-[#141820] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                />
-                <span class="font-mono text-[13px] font-semibold text-[#64748B]">%</span>
-              </div>
-
-              <div class="mt-1.5 font-mono text-[11px] tabular-nums text-[#64748B]">
-                恢复线 ≤ {{ cpuRecoveryLine }}%
-              </div>
-            </div>
-
-            <!-- 2. 内存占用 -->
-            <div
-              class="rounded-[9px] border border-slate-900/[0.075] bg-[#F8FAFC] p-3 dark:border-white/[0.075] dark:bg-[#0B0E13]"
-            >
-              <div class="mb-2 flex items-center justify-between gap-1">
-                <span class="text-[12px] font-semibold text-[#475569] dark:text-[#94A3B8]">
-                  内存占用
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="启用内存占用告警"
-                  :aria-checked="form.memoryEnabled"
-                  :class="[
-                    'relative inline-flex h-[15px] w-[26px] shrink-0 items-center rounded-full transition-colors',
-                    form.memoryEnabled && form.enabled
-                      ? 'bg-[#059669] dark:bg-[#34D399]'
-                      : 'bg-slate-300 dark:bg-white/[0.16]',
-                  ]"
-                  @click="form.memoryEnabled = !form.memoryEnabled"
-                >
-                  <span
-                    :class="[
-                      'inline-block h-[11px] w-[11px] rounded-full bg-white transition-transform dark:bg-[#090B0E]',
-                      form.memoryEnabled ? 'translate-x-[13px]' : 'translate-x-[2px]',
-                    ]"
-                  />
-                </button>
-              </div>
-
-              <div class="flex items-baseline gap-1">
-                <span class="font-mono text-[14px] font-semibold text-[#64748B]">≥</span>
-                <input
-                  v-model.number="form.memoryThreshold"
-                  type="number"
-                  min="1"
-                  max="100"
-                  step="1"
-                  aria-label="内存占用告警阈值百分比"
-                  class="w-[64px] [appearance:textfield] rounded-[6px] border border-slate-900/[0.11] bg-white px-2 py-0.5 text-right font-mono text-[18px] font-bold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:outline-none dark:border-white/[0.11] dark:bg-[#141820] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                />
-                <span class="font-mono text-[13px] font-semibold text-[#64748B]">%</span>
-              </div>
-
-              <div class="mt-1.5 font-mono text-[11px] tabular-nums text-[#64748B]">
-                恢复线 ≤ {{ memoryRecoveryLine }}%
-              </div>
-            </div>
-
-            <!-- 3. 磁盘空间 -->
-            <div
-              class="rounded-[9px] border border-slate-900/[0.075] bg-[#F8FAFC] p-3 dark:border-white/[0.075] dark:bg-[#0B0E13]"
-            >
-              <div class="mb-2 flex items-center justify-between gap-1">
-                <span class="text-[12px] font-semibold text-[#475569] dark:text-[#94A3B8]">
-                  磁盘空间
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="启用磁盘空间告警"
-                  :aria-checked="form.diskEnabled"
-                  :class="[
-                    'relative inline-flex h-[15px] w-[26px] shrink-0 items-center rounded-full transition-colors',
-                    form.diskEnabled && form.enabled
-                      ? 'bg-[#059669] dark:bg-[#34D399]'
-                      : 'bg-slate-300 dark:bg-white/[0.16]',
-                  ]"
-                  @click="form.diskEnabled = !form.diskEnabled"
-                >
-                  <span
-                    :class="[
-                      'inline-block h-[11px] w-[11px] rounded-full bg-white transition-transform dark:bg-[#090B0E]',
-                      form.diskEnabled ? 'translate-x-[13px]' : 'translate-x-[2px]',
-                    ]"
-                  />
-                </button>
-              </div>
-
-              <div class="flex items-baseline gap-1">
-                <span class="font-mono text-[14px] font-semibold text-[#64748B]">≥</span>
-                <input
-                  v-model.number="form.diskThreshold"
-                  type="number"
-                  min="1"
-                  max="100"
-                  step="1"
-                  aria-label="磁盘空间告警阈值百分比"
-                  class="w-[64px] [appearance:textfield] rounded-[6px] border border-slate-900/[0.11] bg-white px-2 py-0.5 text-right font-mono text-[18px] font-bold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:outline-none dark:border-white/[0.11] dark:bg-[#141820] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                />
-                <span class="font-mono text-[13px] font-semibold text-[#64748B]">%</span>
-              </div>
-
-              <div class="mt-1.5 font-mono text-[11px] tabular-nums text-[#64748B]">
-                恢复线 ≤ {{ diskRecoveryLine }}%
-              </div>
-            </div>
-
-            <!-- 4. 节点离线 -->
-            <div
-              class="rounded-[9px] border border-slate-900/[0.075] bg-[#F8FAFC] p-3 dark:border-white/[0.075] dark:bg-[#0B0E13]"
-            >
-              <div class="mb-2 flex items-center justify-between gap-1">
-                <span class="text-[12px] font-semibold text-[#475569] dark:text-[#94A3B8]">
-                  节点离线
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="启用节点离线告警"
-                  :aria-checked="form.offlineEnabled"
-                  :class="[
-                    'relative inline-flex h-[15px] w-[26px] shrink-0 items-center rounded-full transition-colors',
-                    form.offlineEnabled && form.enabled
-                      ? 'bg-[#059669] dark:bg-[#34D399]'
-                      : 'bg-slate-300 dark:bg-white/[0.16]',
-                  ]"
-                  @click="form.offlineEnabled = !form.offlineEnabled"
-                >
-                  <span
-                    :class="[
-                      'inline-block h-[11px] w-[11px] rounded-full bg-white transition-transform dark:bg-[#090B0E]',
-                      form.offlineEnabled ? 'translate-x-[13px]' : 'translate-x-[2px]',
-                    ]"
-                  />
-                </button>
-              </div>
-
-              <div class="flex items-baseline gap-1">
-                <span class="font-mono text-[14px] font-semibold text-[#64748B]">&gt;</span>
-                <input
-                  v-model.number="form.offlineSeconds"
-                  type="number"
-                  min="1"
-                  max="86400"
-                  step="1"
-                  aria-label="节点离线触发秒数"
-                  class="w-[68px] [appearance:textfield] rounded-[6px] border border-slate-900/[0.11] bg-white px-2 py-0.5 text-right font-mono text-[18px] font-bold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:outline-none dark:border-white/[0.11] dark:bg-[#141820] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                />
-                <span class="text-[12px] font-semibold text-[#64748B]">秒</span>
-              </div>
-
-              <div class="mt-1.5 font-mono text-[11px] tabular-nums text-[#64748B]">
-                重连稳定 {{ form.offlineRecoverySeconds || 15 }}s 恢复
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Bottom Hysteresis & Debounce Strip -->
-        <div
-          class="mt-3.5 border-t border-[#EEF1F5] pt-3 tabular-nums dark:border-white/[0.06]"
-        >
-          <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <label class="flex flex-col gap-1">
-              <span class="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                恢复回差 Δ (%)
-              </span>
-              <input
-                v-model.number="form.recoveryDelta"
-                type="number"
-                min="0"
-                max="50"
-                step="1"
-                class="h-[30px] w-full [appearance:textfield] rounded-[6px] border border-slate-900/[0.1] bg-[#F8FAFC] px-2.5 font-mono text-[12.5px] font-semibold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              />
-            </label>
-
-            <label class="flex flex-col gap-1">
-              <span class="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                连续超限采样 (次)
-              </span>
-              <input
-                v-model.number="form.consecutiveSamples"
-                type="number"
-                min="1"
-                max="10000"
-                step="1"
-                class="h-[30px] w-full [appearance:textfield] rounded-[6px] border border-slate-900/[0.1] bg-[#F8FAFC] px-2.5 font-mono text-[12.5px] font-semibold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              />
-            </label>
-
-            <label class="flex flex-col gap-1">
-              <span class="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                通知冷却窗口 (秒)
-              </span>
-              <input
-                v-model.number="form.cooldownSeconds"
-                type="number"
-                min="0"
-                max="604800"
-                step="10"
-                class="h-[30px] w-full [appearance:textfield] rounded-[6px] border border-slate-900/[0.1] bg-[#F8FAFC] px-2.5 font-mono text-[12.5px] font-semibold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              />
-            </label>
-
-            <label class="flex flex-col gap-1">
-              <span class="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                重连稳定确认 (秒)
-              </span>
-              <input
-                v-model.number="form.offlineRecoverySeconds"
-                type="number"
-                min="1"
-                max="3600"
-                step="1"
-                class="h-[30px] w-full [appearance:textfield] rounded-[6px] border border-slate-900/[0.1] bg-[#F8FAFC] px-2.5 font-mono text-[12.5px] font-semibold tabular-nums text-[#0F172A] transition-colors focus:border-[#059669] focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-[#F8FAFC] dark:focus:border-[#34D399] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              />
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <!-- Span 5: Apple Watch 只读令牌与多端接入 -->
-      <div
-        class="flex flex-col justify-between rounded-[12px] border border-slate-900/[0.075] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.035)] sm:px-[18px] sm:py-4 xl:col-span-5 dark:border-white/[0.075] dark:bg-[#141820] dark:shadow-none"
-      >
-        <div>
-          <!-- Card Header -->
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-[13.5px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-              Watch 只读令牌与推送说明
-            </h2>
-            <span
-              class="rounded-[5px] border border-slate-900/[0.08] bg-[#F1F5F9] px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap text-[#475569] dark:border-white/[0.08] dark:bg-white/[0.05] dark:text-[#94A3B8]"
-            >
-              SHA-256 哈希托管
-            </span>
-          </div>
-
-          <!-- Token Issuance Box -->
-          <div
-            class="mb-3 rounded-[9px] border border-slate-900/[0.075] bg-[#F8FAFC] p-3 dark:border-white/[0.075] dark:bg-[#0B0E13]"
-          >
-            <!-- Before generating in current session -->
-            <template v-if="!issuedToken">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <div class="text-[12px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-                    Apple Watch 直连快照凭证（<span class="font-mono">smw_</span> 前缀）
+                <!-- Row 1: CPU -->
+                <div class="flex items-center justify-between gap-4 py-3 first:pt-0">
+                  <div class="min-w-0 space-y-0.5">
+                    <Label for="rule-cpu-threshold" class="text-sm font-medium">
+                      CPU 负载阈值 (%)
+                    </Label>
+                    <p class="text-xs text-muted-foreground tabular-nums">
+                      恢复线 ≤ {{ cpuRecoveryLine }}%
+                    </p>
                   </div>
-                  <p class="mt-1 text-[11.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
-                    明文令牌仅在签发当次展示一次，服务端仅保存 SHA-256 哈希摘要；签发新令牌将自动轮换并作废此前签发的旧令牌。
-                  </p>
+                  <div class="flex shrink-0 items-center gap-3">
+                    <Input
+                      id="rule-cpu-threshold"
+                      v-model.number="form.cpuThreshold"
+                      type="number"
+                      min="1"
+                      max="100"
+                      step="1"
+                      aria-label="CPU 负载阈值百分比"
+                      :class="[
+                        'h-8 w-20 text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                        !form.cpuEnabled && 'opacity-50',
+                      ]"
+                    />
+                    <Switch
+                      v-model="form.cpuEnabled"
+                      aria-label="启用 CPU 负载告警"
+                    />
+                  </div>
                 </div>
-                <span
-                  v-if="revokedInSession"
-                  class="shrink-0 rounded-full border border-[#E11D48]/25 bg-[#FFF1F2] px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap text-[#BE123C] dark:border-[#FB7185]/25 dark:bg-rose-500/[0.12] dark:text-[#FB7185]"
-                >
-                  已吊销旧凭证
-                </span>
+
+                <!-- Row 2: Memory -->
+                <div class="flex items-center justify-between gap-4 py-3">
+                  <div class="min-w-0 space-y-0.5">
+                    <Label for="rule-memory-threshold" class="text-sm font-medium">
+                      内存占用阈值 (%)
+                    </Label>
+                    <p class="text-xs text-muted-foreground tabular-nums">
+                      恢复线 ≤ {{ memoryRecoveryLine }}%
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-3">
+                    <Input
+                      id="rule-memory-threshold"
+                      v-model.number="form.memoryThreshold"
+                      type="number"
+                      min="1"
+                      max="100"
+                      step="1"
+                      aria-label="内存占用阈值百分比"
+                      :class="[
+                        'h-8 w-20 text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                        !form.memoryEnabled && 'opacity-50',
+                      ]"
+                    />
+                    <Switch
+                      v-model="form.memoryEnabled"
+                      aria-label="启用内存占用告警"
+                    />
+                  </div>
+                </div>
+
+                <!-- Row 3: Disk -->
+                <div class="flex items-center justify-between gap-4 py-3">
+                  <div class="min-w-0 space-y-0.5">
+                    <Label for="rule-disk-threshold" class="text-sm font-medium">
+                      磁盘空间阈值 (%)
+                    </Label>
+                    <p class="text-xs text-muted-foreground tabular-nums">
+                      恢复线 ≤ {{ diskRecoveryLine }}%
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-3">
+                    <Input
+                      id="rule-disk-threshold"
+                      v-model.number="form.diskThreshold"
+                      type="number"
+                      min="1"
+                      max="100"
+                      step="1"
+                      aria-label="磁盘空间阈值百分比"
+                      :class="[
+                        'h-8 w-20 text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                        !form.diskEnabled && 'opacity-50',
+                      ]"
+                    />
+                    <Switch
+                      v-model="form.diskEnabled"
+                      aria-label="启用磁盘空间告警"
+                    />
+                  </div>
+                </div>
+
+                <!-- Row 4: Offline -->
+                <div class="flex items-center justify-between gap-4 py-3 last:pb-0">
+                  <div class="min-w-0 space-y-0.5">
+                    <Label for="rule-offline-seconds" class="text-sm font-medium">
+                      节点离线判定 (秒)
+                    </Label>
+                    <p class="text-xs text-muted-foreground tabular-nums">
+                      恢复线 稳定重连 ≥ {{ formatCleanNumber(form.offlineRecoverySeconds || 15) }}s
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-3">
+                    <Input
+                      id="rule-offline-seconds"
+                      v-model.number="form.offlineSeconds"
+                      type="number"
+                      min="1"
+                      max="86400"
+                      step="1"
+                      aria-label="节点离线判定秒数"
+                      :class="[
+                        'h-8 w-20 text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                        !form.offlineEnabled && 'opacity-50',
+                      ]"
+                    />
+                    <Switch
+                      v-model="form.offlineEnabled"
+                      aria-label="启用节点离线告警"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div class="mt-2.5 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  :disabled="creatingToken"
-                  class="inline-flex h-[30px] items-center gap-1.5 rounded-[7px] border border-[#059669]/25 bg-[#ECFDF5] px-3 text-[12px] font-semibold whitespace-nowrap text-[#047857] transition-colors hover:bg-[#D1FAE5] disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#34D399]/30 dark:bg-emerald-500/[0.13] dark:text-[#34D399] dark:hover:bg-emerald-500/[0.2]"
-                  @click="handleCreateWatchToken"
-                >
-                  <svg
-                    class="h-3.5 w-3.5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.9"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <circle cx="7.5" cy="15.5" r="5.5" />
-                    <path d="m21 2-9.6 9.6" />
-                    <path d="m15.5 7.5 3 3L22 7l-3-3" />
-                  </svg>
-                  <span>{{ creatingToken ? '签发中...' : '签发新令牌' }}</span>
-                </button>
+              <Separator class="my-4" />
 
-                <button
-                  type="button"
-                  :disabled="revokingToken"
-                  class="inline-flex h-[30px] items-center gap-1.5 rounded-[7px] border border-slate-900/[0.12] bg-white px-2.5 text-[12px] font-medium whitespace-nowrap text-[#475569] transition-colors hover:border-[#E11D48]/35 hover:text-[#BE123C] disabled:cursor-not-allowed disabled:opacity-60 dark:border-white/[0.11] dark:bg-[#141820] dark:text-[#94A3B8] dark:hover:border-[#FB7185]/35 dark:hover:text-[#FB7185]"
-                  @click="revokeConfirmOpen = true"
-                >
-                  <span>吊销现有令牌</span>
-                </button>
+              <!-- 4-Column Compact Hysteresis & Debounce Parameters -->
+              <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div class="space-y-1.5">
+                  <Label for="param-recovery-delta" class="text-xs text-muted-foreground">
+                    恢复回差 Δ%
+                  </Label>
+                  <Input
+                    id="param-recovery-delta"
+                    v-model.number="form.recoveryDelta"
+                    type="number"
+                    min="0"
+                    max="50"
+                    step="1"
+                    class="h-8 font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                </div>
+
+                <div class="space-y-1.5">
+                  <Label for="param-consecutive-samples" class="text-xs text-muted-foreground">
+                    连续采样次数
+                  </Label>
+                  <Input
+                    id="param-consecutive-samples"
+                    v-model.number="form.consecutiveSamples"
+                    type="number"
+                    min="1"
+                    max="10000"
+                    step="1"
+                    class="h-8 font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                </div>
+
+                <div class="space-y-1.5">
+                  <Label for="param-cooldown-seconds" class="text-xs text-muted-foreground">
+                    冷却窗口秒数
+                  </Label>
+                  <Input
+                    id="param-cooldown-seconds"
+                    v-model.number="form.cooldownSeconds"
+                    type="number"
+                    min="0"
+                    max="604800"
+                    step="10"
+                    class="h-8 font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                </div>
+
+                <div class="space-y-1.5">
+                  <Label for="param-offline-recovery" class="text-xs text-muted-foreground">
+                    重连稳定秒数
+                  </Label>
+                  <Input
+                    id="param-offline-recovery"
+                    v-model.number="form.offlineRecoverySeconds"
+                    type="number"
+                    min="1"
+                    max="3600"
+                    step="1"
+                    class="h-8 font-mono tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                </div>
               </div>
             </template>
+          </CardContent>
+        </Card>
 
-            <!-- After createToken() succeeds -->
-            <template v-else>
-              <div class="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
-                <span
-                  class="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#059669] dark:text-[#34D399]"
-                >
-                  <span class="h-1.5 w-1.5 rounded-full bg-current" />
-                  新令牌已签发 · 请立即复制保存
-                </span>
-                <span class="font-mono text-[11px] tabular-nums text-[#64748B]">
-                  签发于 {{ formatDateTimeExact(issuedToken.createdAt) }}
-                </span>
-              </div>
+        <!-- Span 5: Apple Watch 只读令牌与推送终端 -->
+        <Card class="xl:col-span-5">
+          <CardHeader>
+            <CardTitle class="text-base">Apple Watch 只读令牌与推送终端</CardTitle>
+            <CardDescription>
+              签发独立只读快照凭证（<span class="font-mono">smw_</span> 前缀），轮换即作废旧令牌。
+            </CardDescription>
+            <CardAction>
+              <Badge variant="outline" class="font-mono">
+                SHA-256
+              </Badge>
+            </CardAction>
+          </CardHeader>
 
-              <div
-                class="rounded-[7px] border border-[#059669]/25 bg-[#ECFDF5]/75 px-2.5 py-2 font-mono text-[12px] font-semibold break-all text-[#047857] select-all dark:border-[#34D399]/25 dark:bg-emerald-500/[0.09] dark:text-[#34D399]"
-              >
-                {{ issuedToken.token }}
-              </div>
-
-              <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  class="inline-flex h-[29px] items-center gap-1.5 rounded-[6px] border border-[#059669]/25 bg-[#ECFDF5] px-2.5 text-[11.5px] font-semibold whitespace-nowrap text-[#047857] transition-colors hover:bg-[#D1FAE5] dark:border-[#34D399]/30 dark:bg-emerald-500/[0.14] dark:text-[#34D399] dark:hover:bg-emerald-500/[0.22]"
-                  @click="copyToClipboard(issuedToken.token, 'token', '只读令牌')"
-                >
-                  <svg
-                    v-if="copiedTarget === 'token'"
-                    class="h-3.5 w-3.5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="M20 6 9 17l-5-5" />
-                  </svg>
-                  <svg
-                    v-else
-                    class="h-3.5 w-3.5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.9"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <rect x="9" y="9" width="13" height="13" rx="2" />
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                  <span>{{ copiedTarget === 'token' ? '已复制令牌' : '复制令牌' }}</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="inline-flex h-[29px] items-center gap-1.5 rounded-[6px] border border-slate-900/[0.12] bg-white px-2.5 text-[11.5px] font-medium whitespace-nowrap text-[#0F172A] transition-colors hover:bg-[#F1F5F9] dark:border-white/[0.12] dark:bg-[#141820] dark:text-[#F1F5F9] dark:hover:bg-[#1C2331]"
-                  @click="copyToClipboard(snapshotsEndpointUrl, 'endpoint', '快照接口地址')"
-                >
-                  <svg
-                    v-if="copiedTarget === 'endpoint'"
-                    class="h-3.5 w-3.5 text-[#059669] dark:text-[#34D399]"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="M20 6 9 17l-5-5" />
-                  </svg>
-                  <svg
-                    v-else
-                    class="h-3.5 w-3.5 text-[#64748B]"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.9"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                  </svg>
-                  <span>复制快照接口地址</span>
-                  <span class="font-mono text-[10.5px] text-[#64748B]">/v1/snapshots</span>
-                </button>
-
-                <button
-                  type="button"
+          <CardContent class="space-y-4">
+            <!-- Token Issuance Controls -->
+            <div class="space-y-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
                   :disabled="creatingToken"
-                  class="inline-flex h-[29px] items-center rounded-[6px] px-2 text-[11.5px] font-medium whitespace-nowrap text-[#64748B] transition-colors hover:bg-slate-900/[0.05] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:bg-white/[0.06] dark:hover:text-[#F8FAFC]"
-                  @click="handleCreateWatchToken"
+                  @click="issueToken"
                 >
-                  重新轮换
-                </button>
-
-                <button
-                  type="button"
-                  class="inline-flex h-[29px] items-center rounded-[6px] px-2 text-[11.5px] font-medium whitespace-nowrap text-[#BE123C] transition-colors hover:bg-[#FFF1F2] dark:text-[#FB7185] dark:hover:bg-rose-500/[0.12]"
+                  <KeyRound class="size-3.5" />
+                  {{ creatingToken ? '签发中...' : '签发新令牌' }}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  :disabled="revokingToken"
                   @click="revokeConfirmOpen = true"
                 >
                   吊销现有令牌
-                </button>
+                </Button>
+                <Tooltip>
+                  <TooltipTrigger as-child>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="复制快照接口地址"
+                      @click="copyToClipboard(snapshotsEndpointUrl, 'endpoint', '快照接口地址')"
+                    >
+                      <Check v-if="copiedTarget === 'endpoint'" class="size-3.5" />
+                      <Link2 v-else class="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent class="font-mono text-xs">
+                    复制接口 {{ snapshotsEndpointUrl }}
+                  </TooltipContent>
+                </Tooltip>
+                <Badge v-if="revokedInSession && !issuedToken" variant="secondary">
+                  已吊销
+                </Badge>
               </div>
-            </template>
-          </div>
-        </div>
 
-        <!-- Multi-Device Status Info Rows (Clean Inline SVGs) -->
-        <div class="flex flex-col gap-2">
-          <!-- Row 1: iPhone 移动端推送 -->
-          <div
-            class="flex items-start gap-2.5 rounded-[8px] border border-[#EEF1F5] bg-[#F8FAFC]/65 px-3 py-2.5 dark:border-white/[0.06] dark:bg-white/[0.025]"
-          >
-            <span
-              class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-slate-900/[0.08] bg-white text-[#475569] dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-[#94A3B8]"
-            >
-              <svg
-                class="h-3.5 w-3.5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.9"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <rect x="5" y="2" width="14" height="20" rx="2.5" />
-                <path d="M12 18h.01" />
-              </svg>
-            </span>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center justify-between gap-1.5">
-                <span class="text-[12px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-                  iPhone 移动端推送
-                </span>
-                <span
-                  class="font-mono text-[10.5px] font-medium text-[#059669] dark:text-[#34D399]"
+              <div v-if="issuedToken" class="space-y-2">
+                <p class="text-xs text-muted-foreground">
+                  明文令牌仅在本次签发时展示一次，请立即复制保存（签发于
+                  <span class="font-mono tabular-nums">{{ formatDateTimeExact(issuedToken.createdAt) }}</span>）。
+                </p>
+                <div class="flex items-center gap-2">
+                  <Input
+                    readonly
+                    :model-value="issuedToken.token"
+                    aria-label="新签发的只读令牌"
+                    class="h-8 font-mono text-xs"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    class="shrink-0"
+                    @click="copyToClipboard(issuedToken.token, 'token', '只读令牌')"
+                  >
+                    <Check v-if="copiedTarget === 'token'" class="size-3.5" />
+                    <Copy v-else class="size-3.5" />
+                    {{ copiedTarget === 'token' ? '已复制' : '复制' }}
+                  </Button>
+                </div>
+              </div>
+              <p v-else class="text-xs leading-relaxed text-muted-foreground">
+                服务端仅保存令牌的 SHA-256 单向摘要；签发新令牌将自动轮换并使既有凭证立即失效。
+              </p>
+            </div>
+
+            <Separator />
+
+            <!-- Multi-Device Push & Watch Polling Guidance Rows -->
+            <div class="divide-y divide-border">
+              <div class="flex items-start gap-3 pb-3">
+                <Smartphone class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div class="min-w-0 flex-1 space-y-0.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-sm font-medium text-foreground">iPhone 时效性推送</span>
+                    <span class="font-mono text-xs text-muted-foreground">APNs Time-Sensitive</span>
+                  </div>
+                  <p class="text-xs leading-relaxed text-muted-foreground">
+                    在 iOS 客户端登录同一账号即自动绑定 APNs 推送通道，实时接收越限与恢复告警。
+                  </p>
+                </div>
+              </div>
+
+              <div class="flex items-start gap-3 pt-3">
+                <Watch class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <div class="min-w-0 flex-1 space-y-0.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-sm font-medium text-foreground">Apple Watch 表盘直连</span>
+                    <span class="font-mono text-xs text-muted-foreground tabular-nums">
+                      3s 轮询 · 零控制权
+                    </span>
+                  </div>
+                  <p class="text-xs leading-relaxed text-muted-foreground">
+                    配置 <span class="font-mono">smw_</span> 凭证后以 3s 周期直连拉取
+                    <span class="font-mono">/v1/snapshots</span> 快照，无任何 SSH / PTY 权限。
+                  </p>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+
+      <!-- Tier 3: Official Card Event Timeline Table -->
+      <Card class="gap-0 overflow-hidden py-0">
+        <CardHeader class="flex flex-col gap-3 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <div class="flex flex-wrap items-center gap-3">
+            <CardTitle class="text-base">告警跃迁事件流</CardTitle>
+            <Tabs v-model="kindFilter" class="w-auto">
+              <TabsList>
+                <TabsTrigger
+                  v-for="tab in filterTabs"
+                  :key="tab.key"
+                  :value="tab.key"
+                  class="text-xs"
                 >
-                  APNs Time-Sensitive
-                </span>
-              </div>
-              <p class="mt-0.5 text-[11.5px] leading-snug text-[#64748B] dark:text-[#94A3B8]">
-                在 SSH Mon iOS 客户端登录同一账号，即自动注册并绑定 APNs 时效性推送通知。
-              </p>
-            </div>
-          </div>
-
-          <!-- Row 2: Apple Watch 独立直连 -->
-          <div
-            class="flex items-start gap-2.5 rounded-[8px] border border-[#EEF1F5] bg-[#F8FAFC]/65 px-3 py-2.5 dark:border-white/[0.06] dark:bg-white/[0.025]"
-          >
-            <span
-              class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-slate-900/[0.08] bg-white text-[#475569] dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-[#94A3B8]"
-            >
-              <svg
-                class="h-3.5 w-3.5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.9"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <rect x="6" y="5" width="12" height="14" rx="3" />
-                <path d="M9 2h6" />
-                <path d="M9 22h6" />
-              </svg>
-            </span>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center justify-between gap-1.5">
-                <span class="text-[12px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-                  Apple Watch 独立直连
-                </span>
-                <span class="font-mono text-[10.5px] tabular-nums text-[#64748B] dark:text-[#94A3B8]">
-                  3s 表盘直连轮询 · 零控制权
-                </span>
-              </div>
-              <p class="mt-0.5 text-[11.5px] leading-snug text-[#64748B] dark:text-[#94A3B8]">
-                粘贴或同步 <span class="font-mono">smw_</span> 只读令牌即可开启表盘 3s 实时遥测拉取，零 SSH / PTY 权限。
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. Alert Event Timeline Data Table (告警触发与恢复事件流) -->
-    <section
-      class="flex flex-col overflow-hidden rounded-[12px] border border-slate-900/[0.075] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.035)] dark:border-white/[0.075] dark:bg-[#141820] dark:shadow-none"
-    >
-      <!-- Integrated Toolbar: Concentric Segmented Filter Tabs + Search Input -->
-      <div
-        class="flex flex-col gap-3 border-b border-[#EEF1F5] px-4 py-3 lg:flex-row lg:items-center lg:justify-between dark:border-white/[0.06]"
-      >
-        <div class="flex flex-wrap items-center gap-3">
-          <h2 class="text-[13.5px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-            告警触发与恢复事件流
-          </h2>
-
-          <!-- Concentric Segmented Tabs: outer 8px - padding 3px = inner 5px -->
-          <div
-            role="tablist"
-            aria-label="告警事件类型筛选"
-            class="inline-flex flex-wrap items-center gap-0.5 rounded-[8px] border border-slate-900/[0.05] bg-[#F1F5F9] p-[3px] tabular-nums dark:border-white/[0.06] dark:bg-[#0B0E13]"
-          >
-            <button
-              v-for="tab in filterTabs"
-              :key="tab.key"
-              type="button"
-              role="tab"
-              :aria-selected="activeFilter === tab.key"
-              :class="[
-                'inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12px] whitespace-nowrap transition-all',
-                activeFilter === tab.key
-                  ? 'bg-white font-semibold text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:bg-[#1E2430] dark:text-[#F8FAFC] dark:shadow-none'
-                  : 'font-medium text-[#475569] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#F1F5F9]',
-              ]"
-              @click="activeFilter = tab.key"
-            >
-              <span>{{ tab.label }}</span>
-              <span
-                :class="[
-                  'font-mono text-[11px]',
-                  activeFilter === tab.key
-                    ? 'text-[#059669] dark:text-[#34D399]'
-                    : 'text-[#64748B]',
-                ]"
-              >
-                {{ tab.count }}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Search Input -->
-        <div class="relative w-full sm:w-[260px]">
-          <svg
-            class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8] dark:text-[#64748B]"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.3-4.3" />
-          </svg>
-          <input
-            v-model="searchQuery"
-            type="text"
-            placeholder="搜索主机名或告警详情..."
-            aria-label="搜索告警事件"
-            class="h-[32px] w-full rounded-[7px] border border-slate-900/[0.09] bg-[#F8FAFC] pr-7 pl-8 text-[12.5px] text-[#0F172A] placeholder:text-[#94A3B8] transition-colors focus:border-[#059669] focus:bg-white focus:outline-none dark:border-white/[0.08] dark:bg-[#0B0E13] dark:text-[#F1F5F9] dark:placeholder:text-[#64748B] dark:focus:border-[#34D399]"
-          />
-          <button
-            v-if="searchQuery"
-            type="button"
-            aria-label="清除搜索关键词"
-            class="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-[#F8FAFC]"
-            @click="searchQuery = ''"
-          >
-            <svg
-              class="h-3.5 w-3.5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <!-- Loading Skeleton -->
-      <div v-if="loadingEvents && events.length === 0" class="divide-y divide-[#EEF1F5] dark:divide-white/[0.06]">
-        <div
-          v-for="rowIdx in 5"
-          :key="rowIdx"
-          class="flex h-[54px] items-center justify-between gap-4 px-4"
-        >
-          <div class="h-5 w-20 animate-pulse rounded-full bg-[#F1F5F9] dark:bg-white/[0.06]" />
-          <div class="h-4 w-36 animate-pulse rounded bg-[#F1F5F9] dark:bg-white/[0.06]" />
-          <div class="h-4 flex-1 animate-pulse rounded bg-[#F1F5F9] dark:bg-white/[0.06]" />
-          <div class="h-4 w-28 animate-pulse rounded bg-[#F1F5F9] dark:bg-white/[0.06]" />
-        </div>
-      </div>
-
-      <!-- Error Retry State -->
-      <div
-        v-else-if="eventsError && events.length === 0"
-        class="flex flex-col items-center justify-center px-6 py-12 text-center"
-      >
-        <div
-          class="mb-2.5 inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E11D48]/25 bg-[#FFF1F2] text-[#BE123C] dark:border-[#FB7185]/25 dark:bg-rose-500/[0.12] dark:text-[#FB7185]"
-        >
-          <svg
-            class="h-4 w-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-            <path d="M12 9v4" />
-            <path d="M12 17h.01" />
-          </svg>
-        </div>
-        <p class="text-[13px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-          无法读取告警跃迁事件流
-        </p>
-        <p class="mt-1 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
-          {{ eventsError }}
-        </p>
-        <button
-          type="button"
-          class="mt-3 inline-flex h-[31px] items-center gap-1.5 rounded-[7px] border border-slate-900/[0.13] bg-white px-3 text-[12px] font-medium whitespace-nowrap text-[#0F172A] hover:bg-[#F8FAFC] dark:border-white/[0.13] dark:bg-[#1A202C] dark:text-[#F1F5F9] dark:hover:bg-[#222A3A]"
-          @click="loadEvents"
-        >
-          重新加载事件流
-        </button>
-      </div>
-
-      <!-- Calm Empty State (No Events Recorded) -->
-      <div
-        v-else-if="events.length === 0"
-        class="flex flex-col items-center justify-center px-6 py-14 text-center"
-      >
-        <div
-          class="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#059669]/20 bg-[#ECFDF5] text-[#059669] dark:border-[#34D399]/25 dark:bg-emerald-500/[0.12] dark:text-[#34D399]"
-        >
-          <svg
-            class="h-5 w-5"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            <path d="m9 12 2 2 4-4" />
-          </svg>
-        </div>
-        <p class="text-[13.5px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-          暂无告警跃迁记录，云端状态机正在后台持续巡检
-        </p>
-        <p class="mt-1 max-w-md text-[12px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
-          当节点采样连续越过设定阈值或重新回落至安全恢复线以下时，跃迁事件将自动写入此处并异步派发通知。
-        </p>
-      </div>
-
-      <!-- Filtered Empty State -->
-      <div
-        v-else-if="filteredEvents.length === 0"
-        class="flex flex-col items-center justify-center px-6 py-12 text-center"
-      >
-        <p class="text-[13px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-          未找到符合当前筛选条件的告警事件
-        </p>
-        <p class="mt-1 text-[12px] text-[#64748B] dark:text-[#94A3B8]">
-          可切换事件分类标签或清空搜索关键词查看完整记录。
-        </p>
-        <button
-          type="button"
-          class="mt-3 inline-flex h-[30px] items-center rounded-[7px] border border-slate-900/[0.12] bg-white px-3 text-[12px] font-medium whitespace-nowrap text-[#0F172A] hover:bg-[#F8FAFC] dark:border-white/[0.12] dark:bg-[#1A202C] dark:text-[#F1F5F9]"
-          @click="resetFilters"
-        >
-          重置筛选条件
-        </button>
-      </div>
-
-      <!-- Crisp 1px Hairline Data Table -->
-      <template v-else>
-        <div class="overflow-x-auto">
-          <table class="w-full min-w-[720px] border-collapse text-left tabular-nums">
-            <thead>
-              <tr
-                class="h-[36px] border-b border-[#EEF1F5] bg-[#F8FAFC]/80 text-[11px] font-semibold text-[#64748B] dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-[#64748B]"
-              >
-                <th class="w-[140px] px-4 font-semibold">事件类型</th>
-                <th class="w-[220px] px-4 font-semibold">关联主机 / 节点</th>
-                <th class="px-4 font-semibold">指标详情与阈值判定</th>
-                <th class="w-[196px] px-4 text-right font-semibold">采样与发生时间</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-[#EEF1F5] text-[12.5px] dark:divide-white/[0.06]">
-              <tr
-                v-for="ev in paginatedEvents"
-                :key="ev.id"
-                class="min-h-[54px] transition-colors hover:bg-[#F8FAFC]/80 dark:hover:bg-white/[0.02]"
-              >
-                <!-- Col 1: 事件类型 -->
-                <td class="px-4 py-2.5 align-middle">
-                  <span
-                    v-if="ev.kind === 'recovered'"
-                    class="inline-flex items-center gap-1 rounded-full border border-[#059669]/20 bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#059669] dark:border-[#34D399]/25 dark:bg-emerald-500/[0.12] dark:text-[#34D399]"
-                  >
-                    ● 已恢复
+                  <span>{{ tab.label }}</span>
+                  <span class="font-mono text-xs text-muted-foreground tabular-nums">
+                    {{ tab.count }}
                   </span>
-                  <span
-                    v-else
-                    class="inline-flex items-center gap-1 rounded-full border border-[#D97706]/25 bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#D97706] dark:border-[#FBBF24]/25 dark:bg-amber-500/[0.13] dark:text-[#FBBF24]"
-                  >
-                    {{ ev.metric === 'offline' ? '▲ 离线告警' : '▲ 阈值触发' }}
-                  </span>
-                </td>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
 
-                <!-- Col 2: 关联主机 / 节点 -->
-                <td class="px-4 py-2.5 align-middle">
-                  <div class="font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-                    {{ ev.hostName || '未命名节点' }}
-                  </div>
-                  <div
-                    :title="ev.hostID"
-                    class="mt-0.5 font-mono text-[11px] tabular-nums text-[#64748B]"
-                  >
-                    {{ formatShortHostId(ev.hostID) }}
-                  </div>
-                </td>
+          <div class="relative w-full lg:w-64">
+            <Search
+              class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              v-model="searchQuery"
+              type="search"
+              placeholder="搜索主机名称或判定详情..."
+              aria-label="搜索告警事件"
+              class="h-8 pl-8 text-sm"
+            />
+          </div>
+        </CardHeader>
 
-                <!-- Col 3: 指标详情与阈值判定 -->
-                <td class="px-4 py-2.5 align-middle">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span
-                      :class="[
-                        'inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap',
-                        ev.metric === 'offline'
-                          ? 'border-slate-900/[0.12] bg-[#F1F5F9] text-[#334155] dark:border-white/[0.12] dark:bg-white/[0.06] dark:text-[#CBD5E1]'
-                          : 'border-slate-900/[0.1] bg-[#F8FAFC] font-mono text-[#0F172A] dark:border-white/[0.1] dark:bg-[#0B0E13] dark:text-[#E2E8F0]',
-                      ]"
-                    >
-                      {{ formatMetricBadgeLabel(ev.metric) }}
-                    </span>
+        <Separator />
 
-                    <span class="text-[#334155] dark:text-[#CBD5E1]">
-                      {{ ev.message }}
-                    </span>
+        <CardContent class="px-0">
+          <!-- Loading Skeleton -->
+          <div v-if="loadingEvents && events.length === 0" class="space-y-3 px-6 py-5">
+            <Skeleton v-for="rowIdx in 5" :key="rowIdx" class="h-10 w-full" />
+          </div>
 
-                    <span
-                      :class="[
-                        'rounded-[4px] px-1.5 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap tabular-nums',
-                        ev.kind === 'recovered'
-                          ? 'bg-[#ECFDF5] text-[#047857] dark:bg-emerald-500/[0.1] dark:text-[#34D399]'
-                          : 'bg-[#FFFBEB] text-[#B45309] dark:bg-amber-500/[0.11] dark:text-[#FBBF24]',
-                      ]"
-                    >
-                      {{ formatMetricComparison(ev) }}
-                    </span>
-                  </div>
-                </td>
+          <!-- Error State -->
+          <div v-else-if="eventsError && events.length === 0" class="px-6 py-6">
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertTitle>无法读取告警跃迁事件流</AlertTitle>
+              <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+                <span>{{ eventsError }}</span>
+                <Button variant="outline" size="xs" @click="loadEvents">
+                  重新加载
+                </Button>
+              </AlertDescription>
+            </Alert>
+          </div>
 
-                <!-- Col 4: 采样与发生时间 (right-aligned, mono) -->
-                <td class="px-4 py-2.5 text-right align-middle font-mono tabular-nums">
-                  <div class="text-[12px] text-[#334155] dark:text-[#CBD5E1]">
-                    {{ formatEventTimestamp(ev) }}
-                  </div>
-                  <div class="mt-0.5 font-sans text-[11px] text-[#64748B]">
-                    {{ formatEventRelative(ev) }}
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+          <!-- Empty State -->
+          <div
+            v-else-if="events.length === 0"
+            class="flex flex-col items-center justify-center px-6 py-14 text-center"
+          >
+            <ShieldCheck class="mb-2.5 size-8 text-muted-foreground/70" />
+            <p class="text-sm font-medium text-foreground">
+              暂无告警跃迁记录
+            </p>
+            <p class="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+              云端状态机正在后台持续巡检；当节点连续越过阈值或回落至恢复线以下时将自动记录并推送通知。
+            </p>
+          </div>
 
-        <!-- Table Footer -->
-        <div
-          class="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF1F5] px-4 py-2.5 text-[11.5px] tabular-nums text-[#64748B] dark:border-white/[0.06]"
+          <!-- Filtered Empty State -->
+          <div
+            v-else-if="filteredEvents.length === 0"
+            class="flex flex-col items-center justify-center px-6 py-12 text-center"
+          >
+            <p class="text-sm font-medium text-foreground">
+              未找到匹配的告警事件
+            </p>
+            <p class="mt-1 text-xs text-muted-foreground">
+              可切换状态分类或清空搜索关键词后查看全部记录。
+            </p>
+            <Button variant="outline" size="sm" class="mt-3" @click="resetFilters">
+              清空筛选条件
+            </Button>
+          </div>
+
+          <!-- Event Timeline Table wrapped in ScrollArea -->
+          <ScrollArea
+            v-else
+            class="w-full [&_[data-slot=table-container]]:overflow-visible"
+          >
+            <Table class="min-w-[680px]">
+              <TableHeader>
+                <TableRow class="hover:bg-transparent">
+                  <TableHead class="w-[132px] pl-6">状态</TableHead>
+                  <TableHead class="w-[220px]">主机名称</TableHead>
+                  <TableHead>判定详情</TableHead>
+                  <TableHead class="w-[188px] pr-6 text-right">时间</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow v-for="ev in paginatedEvents" :key="ev.id">
+                  <!-- Col 1: 状态 -->
+                  <TableCell class="pl-6 py-3">
+                    <Badge variant="outline" class="gap-1.5 font-normal">
+                      <span
+                        :class="[
+                          'size-1.5 rounded-full',
+                          ev.kind === 'recovered' ? 'bg-emerald-500' : 'bg-amber-500',
+                        ]"
+                      />
+                      <span>
+                        {{
+                          ev.kind === 'recovered'
+                            ? '已恢复'
+                            : ev.metric === 'offline'
+                              ? '离线触发'
+                              : '触发告警'
+                        }}
+                      </span>
+                    </Badge>
+                  </TableCell>
+
+                  <!-- Col 2: 主机名称 -->
+                  <TableCell class="py-3">
+                    <div class="font-medium text-foreground">
+                      {{ ev.hostName || '未命名节点' }}
+                    </div>
+                    <Tooltip v-if="ev.hostID">
+                      <TooltipTrigger as-child>
+                        <div class="w-fit cursor-default font-mono text-xs text-muted-foreground tabular-nums">
+                          {{ formatShortHostId(ev.hostID) }}
+                        </div>
+                      </TooltipTrigger>
+                      <TooltipContent class="font-mono text-xs">
+                        {{ ev.hostID }}
+                      </TooltipContent>
+                    </Tooltip>
+                  </TableCell>
+
+                  <!-- Col 3: 判定详情 -->
+                  <TableCell class="py-3 whitespace-normal">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Badge variant="secondary" class="px-1.5 py-0 font-mono text-[11px]">
+                        {{ formatMetricBadgeLabel(ev.metric) }}
+                      </Badge>
+                      <span class="text-sm text-foreground">
+                        {{ ev.message }}
+                      </span>
+                      <span class="font-mono text-xs text-muted-foreground tabular-nums">
+                        {{ formatMetricComparison(ev) }}
+                      </span>
+                    </div>
+                  </TableCell>
+
+                  <!-- Col 4: 时间 -->
+                  <TableCell class="pr-6 py-3 text-right tabular-nums">
+                    <div class="font-mono text-xs text-foreground">
+                      {{ formatEventTimestamp(ev) }}
+                    </div>
+                    <div class="text-xs text-muted-foreground">
+                      {{ formatEventRelative(ev) }}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+            <ScrollBar orientation="horizontal" />
+          </ScrollArea>
+        </CardContent>
+
+        <Separator v-if="filteredEvents.length > 0" />
+
+        <CardFooter
+          v-if="filteredEvents.length > 0"
+          class="flex flex-wrap items-center justify-between gap-2 py-3 text-xs text-muted-foreground tabular-nums"
         >
           <span>
-            显示 {{ paginatedEvents.length }} / {{ filteredEvents.length }} 条告警跃迁记录（单租户云端循环保留最新 200 条）
+            显示 {{ paginatedEvents.length }} / {{ filteredEvents.length }} 条记录（单租户循环保留最新 200 条）
           </span>
 
           <div v-if="totalPages > 1" class="flex items-center gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="xs"
               :disabled="currentPage <= 1"
-              class="rounded-[5px] border border-slate-900/[0.1] bg-white px-2 py-0.5 text-[11.5px] font-medium whitespace-nowrap text-[#0F172A] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-45 dark:border-white/[0.1] dark:bg-[#0B0E13] dark:text-[#F1F5F9]"
               @click="currentPage = Math.max(1, currentPage - 1)"
             >
               上一页
-            </button>
-            <span class="px-1 font-mono text-[11.5px] text-[#475569] dark:text-[#94A3B8]">
+            </Button>
+            <span class="px-1 font-mono">
               第 {{ currentPage }} / {{ totalPages }} 页
             </span>
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="xs"
               :disabled="currentPage >= totalPages"
-              class="rounded-[5px] border border-slate-900/[0.1] bg-white px-2 py-0.5 text-[11.5px] font-medium whitespace-nowrap text-[#0F172A] hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-45 dark:border-white/[0.1] dark:bg-[#0B0E13] dark:text-[#F1F5F9]"
               @click="currentPage = Math.min(totalPages, currentPage + 1)"
             >
               下一页
-            </button>
+            </Button>
           </div>
-          <span v-else class="font-mono text-[11px] text-[#94A3B8] dark:text-[#64748B]">
+          <span v-else class="font-mono">
             第 1 / 1 页
           </span>
-        </div>
-      </template>
-    </section>
+        </CardFooter>
+      </Card>
 
-    <!-- Revoke Watch Token Confirmation Dialog -->
-    <Dialog v-model:open="revokeConfirmOpen">
-      <DialogContent
-        class="max-w-[420px] border-slate-900/[0.1] bg-white p-5 shadow-xl dark:border-white/[0.1] dark:bg-[#141820]"
-      >
-        <DialogHeader>
-          <DialogTitle class="text-[15px] font-bold text-[#0F172A] dark:text-[#F8FAFC]">
-            确认吊销现有 Apple Watch 只读令牌？
-          </DialogTitle>
-          <DialogDescription class="mt-1.5 text-[12.5px] leading-relaxed text-[#475569] dark:text-[#94A3B8]">
-            吊销后，当前账号下已签发的 <span class="font-mono">smw_</span> 快照凭证将立即失效，所有依赖该凭证直连轮询 <span class="font-mono">/v1/snapshots</span> 的 Apple Watch 设备将停止同步，直至重新签发新令牌。
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter class="mt-4 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            :disabled="revokingToken"
-            class="inline-flex h-[32px] items-center rounded-[7px] border border-slate-900/[0.12] bg-white px-3 text-[12.5px] font-medium whitespace-nowrap text-[#0F172A] hover:bg-[#F8FAFC] dark:border-white/[0.12] dark:bg-[#0B0E13] dark:text-[#F1F5F9] dark:hover:bg-[#1A202C]"
-            @click="revokeConfirmOpen = false"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            :disabled="revokingToken"
-            class="inline-flex h-[32px] items-center rounded-[7px] border border-[#DC2626] bg-[#DC2626] px-3.5 text-[12.5px] font-semibold whitespace-nowrap text-white hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#E11D48] dark:bg-[#E11D48] dark:hover:bg-[#BE123C]"
-            @click="confirmRevokeWatchToken"
-          >
-            {{ revokingToken ? '正在吊销...' : '确认吊销令牌' }}
-          </button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  </div>
+      <!-- Official AlertDialog for Revoke Confirmation -->
+      <AlertDialog v-model:open="revokeConfirmOpen">
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认吊销现有 Apple Watch 只读令牌？</AlertDialogTitle>
+            <AlertDialogDescription>
+              吊销后，当前账号下已签发的 <span class="font-mono">smw_</span> 快照凭证将立即失效，所有依赖该凭证轮询
+              <span class="font-mono">/v1/snapshots</span> 的 Apple Watch 设备将停止同步，直至重新签发新令牌。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel :disabled="revokingToken">
+              取消
+            </AlertDialogCancel>
+            <AlertDialogAction
+              :disabled="revokingToken"
+              :class="buttonVariants({ variant: 'destructive' })"
+              @click="confirmRevokeWatchToken"
+            >
+              {{ revokingToken ? '正在吊销...' : '确认吊销' }}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  </TooltipProvider>
 </template>

@@ -1,22 +1,19 @@
 <script setup lang="ts">
-import { DialogRoot } from 'reka-ui'
+import type { DialogRootEmits, DialogRootProps } from "reka-ui"
+import { DialogRoot, useForwardPropsEmits } from "reka-ui"
 
-defineProps<{
-  open?: boolean
-  defaultOpen?: boolean
-}>()
+const props = defineProps<DialogRootProps>()
+const emits = defineEmits<DialogRootEmits>()
 
-const emit = defineEmits<{
-  'update:open': [value: boolean]
-}>()
+const forwarded = useForwardPropsEmits(props, emits)
 </script>
 
 <template>
   <DialogRoot
-    :open="open"
-    :default-open="defaultOpen"
-    @update:open="(val: boolean) => emit('update:open', val)"
+    v-slot="slotProps"
+    data-slot="dialog"
+    v-bind="forwarded"
   >
-    <slot />
+    <slot v-bind="slotProps" />
   </DialogRoot>
 </template>

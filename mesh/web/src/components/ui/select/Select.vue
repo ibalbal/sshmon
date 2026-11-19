@@ -1,24 +1,19 @@
 <script setup lang="ts">
-import { SelectRoot } from 'reka-ui'
+import type { SelectRootEmits, SelectRootProps } from "reka-ui"
+import { SelectRoot, useForwardPropsEmits } from "reka-ui"
 
-defineProps<{
-  modelValue?: string
-  defaultValue?: string
-  disabled?: boolean
-}>()
+const props = defineProps<SelectRootProps>()
+const emits = defineEmits<SelectRootEmits>()
 
-const emit = defineEmits<{
-  'update:modelValue': [value: string]
-}>()
+const forwarded = useForwardPropsEmits(props, emits)
 </script>
 
 <template>
   <SelectRoot
-    :model-value="modelValue"
-    :default-value="defaultValue"
-    :disabled="disabled"
-    @update:model-value="(val) => emit('update:modelValue', String(val ?? ''))"
+    v-slot="slotProps"
+    data-slot="select"
+    v-bind="forwarded"
   >
-    <slot />
+    <slot v-bind="slotProps" />
   </SelectRoot>
 </template>

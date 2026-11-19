@@ -2,18 +2,17 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  AlertTriangle,
+  ArrowUpRight,
   Ban,
   Check,
   Copy,
-  KeyRound,
   Link2,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
   Share2,
   ShieldCheck,
-  Sparkles,
   Ticket,
   UserMinus,
 } from 'lucide-vue-next'
@@ -31,22 +30,69 @@ import {
   parseShareInput,
 } from '@/lib/utils'
 import { useToast } from '@/composables/useToast'
-import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import { NativeSelect } from '@/components/ui/select'
+import { Progress } from '@/components/ui/progress'
+import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import SubnetRulesEditor from '@/components/SubnetRulesEditor.vue'
 
 type ShareTab = 'created' | 'given' | 'received'
+type MaxUsesPreset = '1' | '5' | '10' | '0' | 'custom'
+type MaxSessionsPreset = '0' | 'custom'
 
 interface RevokeConfirmState {
   kind: 'code' | 'grant-given' | 'grant-received'
@@ -78,7 +124,7 @@ const grantsReceived = ref<ShareGrantInfo[]>([])
 const nowMs = ref(Date.now())
 let countdownTimer: number | null = null
 
-// Inline Redeem Bar State
+// Inline Redeem Card State
 const redeemRawInput = ref('')
 const redeeming = ref(false)
 const parsedRedeemCode = computed(() => parseShareInput(redeemRawInput.value))
@@ -86,7 +132,7 @@ const isLinkInput = computed(
   () => /^sshmon:\/\//i.test(redeemRawInput.value.trim()) || redeemRawInput.value.includes('/share/'),
 )
 
-// Create Share Ticket Dialog State
+// Create Share Ticket Right Sheet State
 const createOpen = ref(false)
 const selectedNodeId = ref('')
 const shareNote = ref('')
@@ -95,17 +141,17 @@ const shareAllowPTY = ref(false)
 const shareSubnetMode = ref<SubnetMode>('none')
 const shareSubnetRules = ref<string[]>([])
 
-const maxUsesPreset = ref<'1' | '5' | '10' | '0' | 'custom'>('1')
+const maxUsesPreset = ref<MaxUsesPreset>('1')
 const customMaxUses = ref(3)
 
-const maxSessionsPreset = ref<'0' | 'custom'>('0')
+const maxSessionsPreset = ref<MaxSessionsPreset>('0')
 const customMaxSessions = ref(20)
 
 const expiresPreset = ref<number>(86400)
 const creating = ref(false)
 const newlyCreatedShare = ref<ShareCodeInfo | null>(null)
 
-// Copy & Revoke Confirmation State
+// Copy & Revoke AlertDialog State
 const copiedKey = ref<string | null>(null)
 const revokeDialogOpen = ref(false)
 const revokeState = ref<RevokeConfirmState | null>(null)
@@ -341,7 +387,7 @@ function askRevokeGrant(grant: ShareGrantInfo, isReceived: boolean) {
         id: grant.id,
         title: '确认吊销协作方访问票据',
         description: `吊销后 @${grant.granteeUsername} 对节点「${grant.nodeName}」的 Ed25519 授权票据与活跃会话将立即终止。`,
-        confirmLabel: '确认踢出并吊销',
+        confirmLabel: '确认吊销票据',
         grant,
       }
   revokeDialogOpen.value = true
@@ -390,34 +436,42 @@ async function confirmRevokeAction() {
 // Status, Scope & Expiry Countdown Helpers
 function getShareStatus(item: ShareCodeInfo): {
   label: string
-  tone: 'emerald' | 'amber' | 'rose' | 'slate'
+  dotClass: string
   active: boolean
 } {
-  if (item.revokedAt) return { label: '已吊销', tone: 'rose', active: false }
-  if (isExpired(item.expiresAt)) return { label: '已过期', tone: 'slate', active: false }
-  if (item.maxUses > 0 && item.usedCount >= item.maxUses) {
-    return { label: '已兑满', tone: 'amber', active: true }
+  if (item.revokedAt) {
+    return { label: '已吊销', dotClass: 'bg-muted-foreground/35', active: false }
   }
-  return { label: '生效中', tone: 'emerald', active: true }
+  if (isExpired(item.expiresAt)) {
+    return { label: '已过期', dotClass: 'bg-muted-foreground/35', active: false }
+  }
+  if (item.maxUses > 0 && item.usedCount >= item.maxUses) {
+    return { label: '已兑满', dotClass: 'bg-amber-500', active: true }
+  }
+  return { label: '生效中', dotClass: 'bg-emerald-500', active: true }
 }
 
 function getGrantStatus(grant: ShareGrantInfo): {
   label: string
-  tone: 'emerald' | 'rose' | 'slate'
+  dotClass: string
   active: boolean
 } {
-  if (grant.revokedAt) return { label: '已吊销', tone: 'rose', active: false }
-  if (isExpired(grant.expiresAt)) return { label: '已过期', tone: 'slate', active: false }
-  return { label: '有效票据', tone: 'emerald', active: true }
+  if (grant.revokedAt) {
+    return { label: '已吊销', dotClass: 'bg-muted-foreground/35', active: false }
+  }
+  if (isExpired(grant.expiresAt)) {
+    return { label: '已过期', dotClass: 'bg-muted-foreground/35', active: false }
+  }
+  return { label: '有效票据', dotClass: 'bg-emerald-500', active: true }
 }
 
 function formatExpiryCountdown(expiresAt?: string | null, revokedAt?: string | null): string {
   if (revokedAt) return `已于 ${formatDateTime(revokedAt)} 终止`
-  if (!expiresAt) return '长期有效 · 永不过期'
+  if (!expiresAt) return '长期有效'
 
   const date = new Date(expiresAt)
   if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1971) {
-    return '长期有效 · 永不过期'
+    return '长期有效'
   }
 
   const diffMs = date.getTime() - nowMs.value
@@ -426,7 +480,7 @@ function formatExpiryCountdown(expiresAt?: string | null, revokedAt?: string | n
   }
 
   const totalMinutes = Math.floor(diffMs / 60000)
-  if (totalMinutes < 1) return '即将到期 (< 1 分钟)'
+  if (totalMinutes < 1) return '即将到期 (<1 分钟)'
   if (totalMinutes < 60) return `剩余 ${totalMinutes} 分钟`
 
   const hours = Math.floor(totalMinutes / 60)
@@ -438,33 +492,32 @@ function formatExpiryCountdown(expiresAt?: string | null, revokedAt?: string | n
   return `剩余 ${days} 天 ${remHours} 小时`
 }
 
-function getScopePills(
+function getScopeBadges(
   allowMetrics: boolean,
   allowPTY: boolean,
   subnetPolicy?: SubnetPolicy | null,
-): Array<{ label: string; tone: 'emerald' | 'cidr' | 'amber' | 'muted' }> {
-  const pills: Array<{ label: string; tone: 'emerald' | 'cidr' | 'amber' | 'muted' }> = []
+): string[] {
+  const labels: string[] = []
   if (allowMetrics) {
-    pills.push({ label: '实时监控', tone: 'emerald' })
+    labels.push('实时监控')
   }
   if (subnetPolicy && subnetPolicy.mode !== 'none') {
     if (subnetPolicy.mode === 'lan_auto') {
-      pills.push({ label: 'LAN 自动路由', tone: 'cidr' })
+      labels.push('LAN 自动路由')
     } else {
       const count = subnetPolicy.allowedRules?.length ?? 0
-      pills.push({ label: count > 0 ? `CIDR 路由 (${count})` : 'CIDR 路由', tone: 'cidr' })
+      labels.push(count > 0 ? `CIDR 白名单 (${count})` : 'CIDR 白名单')
     }
   }
   if (allowPTY) {
-    pills.push({ label: 'PTY 终端', tone: 'amber' })
+    labels.push('PTY 终端')
   }
-  if (pills.length === 0) {
-    pills.push({ label: '无授权项', tone: 'muted' })
+  if (labels.length === 0) {
+    labels.push('无授权项')
   }
-  return pills
+  return labels
 }
 
-// Summary KPIs & Filtered Lists
 const summaryStats = computed(() => ({
   activeCodes: createdCodes.value.filter((c) => getShareStatus(c).active).length,
   activeGiven: grantsGiven.value.filter((g) => getGrantStatus(g).active).length,
@@ -510,998 +563,973 @@ const filteredGrantsReceived = computed(() => {
     )
   })
 })
-
-const segmentedTabs = computed<Array<{ key: ShareTab; label: string; count: number }>>(() => [
-  { key: 'created', label: '我签发的共享码', count: createdCodes.value.length },
-  { key: 'given', label: '已生效授权票据', count: grantsGiven.value.length },
-  { key: 'received', label: '他人共享给我', count: grantsReceived.value.length },
-])
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- Editorial Web Page Header -->
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <h1 class="text-[21px] font-bold tracking-[-0.025em] text-slate-900 dark:text-slate-50">
-          跨号共享票据
-        </h1>
-        <p class="mt-0.5 text-[12.5px] text-slate-500 dark:text-slate-400">
-          基于服务端 Ed25519 签名签发最小权限跨账号访问凭证，颗粒度管控实时监控、LAN/CIDR 路由与 PTY 终端授权，支持秒级吊销。
-        </p>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-slate-900/[0.13] bg-white px-3.5 text-[12.5px] font-semibold text-slate-900 whitespace-nowrap shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-white/[0.13] dark:bg-[#141820] dark:text-slate-100 dark:shadow-none dark:hover:bg-white/[0.05]"
-          :disabled="loading"
-          @click="loadAll"
-        >
-          <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'animate-spin' : ''" />
-          刷新记录
-        </button>
-
-        <button
-          type="button"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-[#0F172A] bg-[#0F172A] px-3.5 text-[12.5px] font-semibold text-white whitespace-nowrap shadow-[0_1px_2px_rgba(15,23,42,0.14)] transition-colors hover:bg-slate-800 dark:border-[#F8FAFC] dark:bg-[#F8FAFC] dark:text-[#090B0E] dark:shadow-none dark:hover:bg-slate-200"
-          @click="openCreateDialog()"
-        >
-          <Plus class="h-3.5 w-3.5 stroke-[2.2]" />
-          签发共享票据
-        </button>
-      </div>
-    </div>
-
-    <!-- Clean Inline SM-XXXX-XXXX / sshmon:// Redeem Bar -->
-    <section
-      class="rounded-[12px] border border-slate-900/[0.075] bg-white px-[17px] py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.035)] dark:border-white/[0.075] dark:bg-[#141820] dark:shadow-none"
-    >
-      <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <KeyRound class="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <span class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-              兑换共享码或唤醒链接
-            </span>
-            <span
-              v-if="isLinkInput && parsedRedeemCode"
-              class="inline-flex items-center gap-1 rounded-full border border-emerald-600/20 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/12 dark:text-emerald-300"
-            >
-              <Sparkles class="h-3 w-3" />
-              已识别 {{ parsedRedeemCode }}
-            </span>
-          </div>
-          <p class="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400">
-            粘贴协作方提供的
-            <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-white/[0.07] dark:text-slate-300">
-              SM-XXXX-XXXX
-            </code>
-            共享码或完整
-            <code class="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-white/[0.07] dark:text-slate-300">
-              sshmon://share/...
-            </code>
-            邀请链接即可立即接入节点。
+  <TooltipProvider :delay-duration="200">
+    <div class="space-y-6">
+      <!-- Clean Page Header -->
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="space-y-1">
+          <h1 class="text-2xl font-semibold tracking-tight text-foreground">
+            跨号共享票据
+          </h1>
+          <p class="text-sm text-muted-foreground">
+            基于服务端 Ed25519 签名签发最小权限跨账号访问凭证，精细管控实时监控、子网路由与 PTY 终端授权。
           </p>
         </div>
 
-        <form
-          class="flex w-full flex-col gap-2 sm:flex-row lg:w-auto lg:min-w-[460px]"
-          @submit.prevent="handleRedeem"
-        >
-          <input
-            v-model="redeemRawInput"
-            type="text"
-            placeholder="输入 SM-8K2P-9X4A 或粘贴 sshmon://share/..."
-            class="h-[34px] flex-1 rounded-[8px] border border-slate-900/[0.12] bg-[#F8FAFC] px-3 font-mono text-[12.5px] tabular-nums text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-slate-900/35 focus:bg-white focus:outline-none dark:border-white/[0.12] dark:bg-[#0B0E13] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-400/50"
-          />
-          <button
-            type="submit"
-            :disabled="redeeming || !parsedRedeemCode"
-            class="inline-flex h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-slate-900/[0.13] bg-white px-3.5 text-[12.5px] font-semibold text-slate-900 whitespace-nowrap transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-white/[0.15] dark:bg-[#1E2430] dark:text-slate-100 dark:hover:bg-white/[0.1]"
-          >
-            <Ticket class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            {{ redeeming ? '正在兑换...' : '立即兑换接入' }}
-          </button>
-        </form>
-      </div>
-
-      <!-- Subtle Tabular Summary Strip -->
-      <div
-        class="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#EEF1F5] pt-2.5 text-[11.5px] tabular-nums text-slate-500 dark:border-white/[0.06] dark:text-slate-400"
-      >
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <span>
-            可共享自有节点:
-            <strong class="font-mono font-semibold text-slate-900 dark:text-slate-100">
-              {{ ownedNodes.length }}
-            </strong>
-            台
-          </span>
-          <span>
-            生效中共享码:
-            <strong class="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-              {{ summaryStats.activeCodes }}
-            </strong>
-            个
-          </span>
-          <span>
-            已签发有效票据:
-            <strong class="font-mono font-semibold text-slate-900 dark:text-slate-100">
-              {{ summaryStats.activeGiven }}
-            </strong>
-            份
-          </span>
-          <span>
-            他人共享接入:
-            <strong class="font-mono font-semibold text-slate-900 dark:text-slate-100">
-              {{ summaryStats.activeReceived }}
-            </strong>
-            台
-          </span>
-        </div>
-        <span class="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-          Ed25519 零信任票据鉴权 · 吊销经 WSS 秒级生效
-        </span>
-      </div>
-    </section>
-
-    <!-- Error Alert -->
-    <div
-      v-if="errorMsg"
-      class="flex items-center justify-between gap-3 rounded-[10px] border border-rose-500/25 bg-rose-50/80 px-4 py-2.5 text-[12.5px] text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/10 dark:text-rose-300"
-    >
-      <span>{{ errorMsg }}</span>
-      <button
-        type="button"
-        class="rounded border border-rose-500/30 px-2.5 py-1 text-[11.5px] font-semibold whitespace-nowrap hover:bg-rose-100 dark:hover:bg-rose-500/20"
-        @click="loadAll"
-      >
-        重新加载
-      </button>
-    </div>
-
-    <!-- Unified Crisp Table Card -->
-    <section
-      class="overflow-hidden rounded-[12px] border border-slate-900/[0.075] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.035)] dark:border-white/[0.075] dark:bg-[#141820] dark:shadow-none"
-    >
-      <!-- Integrated Toolbar: Concentric Segmented Tabs + Search -->
-      <div
-        class="flex flex-col gap-2.5 border-b border-[#EEF1F5] px-4 py-2.5 lg:flex-row lg:items-center lg:justify-between dark:border-white/[0.06]"
-      >
-        <div
-          class="inline-flex flex-wrap items-center gap-[2px] rounded-[8px] bg-[#F1F5F9] p-[3px] tabular-nums dark:border dark:border-white/[0.06] dark:bg-[#0B0E13]"
-        >
-          <button
-            v-for="tab in segmentedTabs"
-            :key="tab.key"
-            type="button"
-            class="inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-[4.5px] text-[12px] whitespace-nowrap transition-colors"
-            :class="
-              activeTab === tab.key
-                ? 'bg-white font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:bg-[#1E2430] dark:text-slate-50 dark:shadow-none'
-                : 'font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-            "
-            @click="activeTab = tab.key"
-          >
-            <span>{{ tab.label }}</span>
-            <span
-              class="font-mono text-[10.5px]"
-              :class="
-                activeTab === tab.key
-                  ? 'text-slate-600 dark:text-slate-300'
-                  : 'text-slate-400 dark:text-slate-500'
-              "
-            >
-              {{ tab.count }}
-            </span>
-          </button>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="relative min-w-[200px] flex-1 sm:w-56 sm:flex-initial">
-            <Search
-              class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500"
-            />
-            <input
-              v-model="searchQuery"
-              type="text"
-              placeholder="搜索共享码、节点或协作账号..."
-              class="h-[30px] w-full rounded-[7px] border border-slate-900/[0.09] bg-[#F8FAFC] pr-3 pl-8 text-[12px] text-slate-900 placeholder:text-slate-400 focus:border-slate-900/30 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-400/40"
-            />
-          </div>
-
-          <button
-            type="button"
-            class="inline-flex h-[30px] items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors"
-            :class="
-              onlyActive
-                ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/12 dark:text-emerald-300'
-                : 'border-slate-900/[0.09] bg-white text-slate-600 hover:bg-slate-50 dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-slate-400 dark:hover:bg-white/[0.05]'
-            "
-            @click="onlyActive = !onlyActive"
-          >
-            <span
-              class="h-1.5 w-1.5 rounded-full"
-              :class="onlyActive ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'"
-            />
-            仅看有效
-          </button>
-        </div>
-      </div>
-
-      <!-- TAB 1: Created Share Codes -->
-      <div v-if="activeTab === 'created'" class="overflow-x-auto">
-        <table class="w-full min-w-[920px] border-collapse text-left tabular-nums">
-          <thead>
-            <tr
-              class="h-[36px] border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11px] font-semibold tracking-[0.02em] text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400"
-            >
-              <th class="w-[24%] px-4 whitespace-nowrap">共享码与一键唤醒链接</th>
-              <th class="w-[16%] px-4 whitespace-nowrap">目标组网节点</th>
-              <th class="w-[21%] px-4 whitespace-nowrap">颗粒度权限范围</th>
-              <th class="w-[14%] px-4 whitespace-nowrap">兑换用量 · 会话</th>
-              <th class="w-[15%] px-4 whitespace-nowrap">状态与到期倒计时</th>
-              <th class="w-[10%] px-4 text-right whitespace-nowrap">操作</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            <tr v-if="loading && createdCodes.length === 0">
-              <td colspan="6" class="px-4 py-12 text-center text-[13px] text-slate-500 dark:text-slate-400">
-                正在读取已签发的共享码列表...
-              </td>
-            </tr>
-
-            <tr v-else-if="filteredCreatedCodes.length === 0">
-              <td colspan="6" class="px-4 py-12 text-center">
-                <div class="mx-auto max-w-md space-y-1.5">
-                  <Share2 class="mx-auto h-6 w-6 text-slate-400 dark:text-slate-500" />
-                  <p class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                    {{ searchQuery || onlyActive ? '没有匹配筛选条件的共享码' : '暂未签发任何跨号共享码' }}
-                  </p>
-                  <p class="text-[12px] text-slate-500 dark:text-slate-400">
-                    点击右上角「+ 签发共享票据」可为任意自有节点生成限时、限次数的安全访问码。
-                  </p>
-                </div>
-              </td>
-            </tr>
-
-            <tr
-              v-for="item in filteredCreatedCodes"
-              :key="item.id"
-              class="h-[58px] border-b border-[#EEF1F5] transition-colors last:border-b-0 hover:bg-slate-50/70 dark:border-white/[0.06] dark:hover:bg-white/[0.02]"
-              :class="!getShareStatus(item).active ? 'opacity-70' : ''"
-            >
-              <!-- Code + Copy Code + Copy sshmon:// URL + Note -->
-              <td class="px-4 py-2.5 align-middle">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <code
-                    class="rounded-[5px] border border-slate-900/[0.09] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[12px] font-semibold text-slate-900 dark:border-white/[0.1] dark:bg-[#0B0E13] dark:text-emerald-300"
-                  >
-                    {{ item.code }}
-                  </code>
-
-                  <button
-                    type="button"
-                    class="inline-flex h-[24px] items-center gap-1 rounded-[5px] border border-slate-900/[0.08] bg-white px-1.5 text-[11px] font-medium text-slate-600 whitespace-nowrap transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-white/[0.08] dark:bg-[#141820] dark:text-slate-300 dark:hover:bg-white/[0.06]"
-                    title="复制共享码"
-                    @click="copyText(item.code, `code-${item.id}`, '共享码')"
-                  >
-                    <Check v-if="copiedKey === `code-${item.id}`" class="h-3 w-3 text-emerald-500" />
-                    <Copy v-else class="h-3 w-3" />
-                    <span>复制码</span>
-                  </button>
-
-                  <button
-                    v-if="item.shareUrl"
-                    type="button"
-                    class="inline-flex h-[24px] items-center gap-1 rounded-[5px] border border-slate-900/[0.08] bg-white px-1.5 text-[11px] font-medium text-slate-600 whitespace-nowrap transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-white/[0.08] dark:bg-[#141820] dark:text-slate-300 dark:hover:bg-white/[0.06]"
-                    title="复制 sshmon:// 客户端唤醒链接"
-                    @click="copyText(item.shareUrl, `url-${item.id}`, '唤醒链接')"
-                  >
-                    <Check v-if="copiedKey === `url-${item.id}`" class="h-3 w-3 text-emerald-500" />
-                    <Link2 v-else class="h-3 w-3" />
-                    <span>链接</span>
-                  </button>
-                </div>
-
-                <div
-                  v-if="item.note"
-                  class="mt-1 max-w-[260px] truncate text-[11.5px] text-slate-500 dark:text-slate-400"
-                  :title="item.note"
-                >
-                  {{ item.note }}
-                </div>
-              </td>
-
-              <!-- Target Node -->
-              <td class="px-4 py-2.5 align-middle">
-                <div class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                  {{ item.nodeName || item.nodeId.slice(0, 8) }}
-                </div>
-                <div class="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                  签发于 {{ formatDateTime(item.createdAt) }}
-                </div>
-              </td>
-
-              <!-- Granular Scope Pills -->
-              <td class="px-4 py-2.5 align-middle">
-                <div class="flex flex-wrap items-center gap-1">
-                  <span
-                    v-for="(pill, idx) in getScopePills(
-                      item.allowHostMetrics,
-                      item.allowHostPTY,
-                      item.subnetPolicy,
-                    )"
-                    :key="idx"
-                    class="rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
-                    :class="
-                      pill.tone === 'emerald'
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                        : pill.tone === 'amber'
-                          ? 'bg-amber-100/80 font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
-                          : pill.tone === 'cidr'
-                            ? 'border border-slate-900/[0.08] bg-[#F1F5F9] font-mono text-slate-700 dark:border-white/[0.09] dark:bg-white/[0.06] dark:text-slate-200'
-                            : 'bg-slate-100 text-slate-500 dark:bg-white/[0.05] dark:text-slate-400'
-                    "
-                  >
-                    {{ pill.label }}
-                  </span>
-                </div>
-                <div
-                  v-if="
-                    item.subnetPolicy?.mode === 'custom_list' &&
-                    (item.subnetPolicy.allowedRules?.length ?? 0) > 0
-                  "
-                  class="mt-1 max-w-[220px] truncate font-mono text-[11px] text-slate-500 dark:text-slate-400"
-                  :title="(item.subnetPolicy.allowedRules ?? []).join(', ')"
-                >
-                  {{ (item.subnetPolicy.allowedRules ?? []).join(', ') }}
-                </div>
-              </td>
-
-              <!-- Usage Ratio & Session Cap -->
-              <td class="px-4 py-2.5 align-middle">
-                <div class="space-y-1">
-                  <div class="flex items-center gap-2 font-mono text-[12px]">
-                    <span class="font-semibold text-slate-900 dark:text-slate-100">
-                      {{ item.usedCount }}
-                    </span>
-                    <span class="text-slate-400">/</span>
-                    <span class="text-slate-600 dark:text-slate-300">
-                      {{ item.maxUses === 0 ? '不限人数' : `${item.maxUses} 人` }}
-                    </span>
-                  </div>
-                  <div
-                    v-if="item.maxUses > 0"
-                    class="h-[4px] w-24 overflow-hidden rounded-full bg-[#EEF2F6] dark:bg-white/[0.08]"
-                  >
-                    <div
-                      class="h-full rounded-full"
-                      :class="
-                        item.usedCount >= item.maxUses
-                          ? 'bg-amber-500'
-                          : 'bg-slate-900 dark:bg-emerald-400'
-                      "
-                      :style="{
-                        width: `${Math.min(100, Math.round((item.usedCount / item.maxUses) * 100))}%`,
-                      }"
-                    />
-                  </div>
-                  <div class="text-[11px] text-slate-500 dark:text-slate-400">
-                    单票据会话: {{ item.maxSessions === 0 ? '不限次' : `上限 ${item.maxSessions} 次` }}
-                  </div>
-                </div>
-              </td>
-
-              <!-- Status & Expiry Countdown -->
-              <td class="px-4 py-2.5 align-middle">
-                <div class="space-y-1">
-                  <span
-                    class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap"
-                    :class="
-                      getShareStatus(item).tone === 'emerald'
-                        ? 'border border-emerald-600/20 bg-emerald-50 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/12 dark:text-emerald-300'
-                        : getShareStatus(item).tone === 'amber'
-                          ? 'border border-amber-500/25 bg-amber-50 text-amber-700 dark:border-amber-400/25 dark:bg-amber-500/12 dark:text-amber-300'
-                          : getShareStatus(item).tone === 'rose'
-                            ? 'border border-rose-500/25 bg-rose-50 text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/12 dark:text-rose-300'
-                            : 'bg-slate-100 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400'
-                    "
-                  >
-                    <span
-                      class="h-1.5 w-1.5 rounded-full"
-                      :class="
-                        getShareStatus(item).tone === 'emerald'
-                          ? 'bg-emerald-500'
-                          : getShareStatus(item).tone === 'amber'
-                            ? 'bg-amber-500'
-                            : getShareStatus(item).tone === 'rose'
-                              ? 'bg-rose-500'
-                              : 'bg-slate-400'
-                      "
-                    />
-                    {{ getShareStatus(item).label }}
-                  </span>
-
-                  <div class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                    {{ formatExpiryCountdown(item.expiresAt, item.revokedAt) }}
-                  </div>
-                </div>
-              </td>
-
-              <!-- Actions -->
-              <td class="px-4 py-2.5 text-right align-middle">
-                <button
-                  v-if="!item.revokedAt"
-                  type="button"
-                  class="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-slate-900/[0.13] bg-white px-2.5 text-[12px] font-medium text-slate-700 whitespace-nowrap transition-colors hover:border-rose-500/35 hover:bg-rose-50 hover:text-rose-600 dark:border-white/[0.13] dark:bg-[#141820] dark:text-slate-200 dark:hover:border-rose-400/35 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
-                  @click="askRevokeCode(item)"
-                >
-                  <Ban class="h-3 w-3" />
-                  吊销共享码
-                </button>
-                <span v-else class="text-[11.5px] text-slate-400 whitespace-nowrap dark:text-slate-500">
-                  已终止
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- TAB 2: Grants Given -->
-      <div v-else-if="activeTab === 'given'" class="overflow-x-auto">
-        <table class="w-full min-w-[900px] border-collapse text-left tabular-nums">
-          <thead>
-            <tr
-              class="h-[36px] border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11px] font-semibold tracking-[0.02em] text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400"
-            >
-              <th class="w-[20%] px-4 whitespace-nowrap">被授权协作方</th>
-              <th class="w-[20%] px-4 whitespace-nowrap">关联节点与来源码</th>
-              <th class="w-[22%] px-4 whitespace-nowrap">颗粒度权限范围</th>
-              <th class="w-[13%] px-4 whitespace-nowrap">累计会话用量</th>
-              <th class="w-[15%] px-4 whitespace-nowrap">状态与到期倒计时</th>
-              <th class="w-[10%] px-4 text-right whitespace-nowrap">操作</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            <tr v-if="filteredGrantsGiven.length === 0">
-              <td colspan="6" class="px-4 py-12 text-center text-[12.5px] text-slate-500 dark:text-slate-400">
-                {{ searchQuery || onlyActive ? '没有匹配筛选条件的已生效授权票据' : '暂无其他用户兑换您的共享码' }}
-              </td>
-            </tr>
-
-            <tr
-              v-for="grant in filteredGrantsGiven"
-              :key="grant.id"
-              class="h-[58px] border-b border-[#EEF1F5] transition-colors last:border-b-0 hover:bg-slate-50/70 dark:border-white/[0.06] dark:hover:bg-white/[0.02]"
-              :class="!getGrantStatus(grant).active ? 'opacity-70' : ''"
-            >
-              <td class="px-4 py-2.5 align-middle">
-                <div class="font-mono text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                  @{{ grant.granteeUsername }}
-                </div>
-                <div class="font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                  兑换于 {{ formatDateTime(grant.createdAt) }}
-                </div>
-              </td>
-
-              <td class="px-4 py-2.5 align-middle">
-                <div class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                  {{ grant.nodeName }}
-                </div>
-                <code class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                  {{ grant.code }}
-                </code>
-              </td>
-
-              <td class="px-4 py-2.5 align-middle">
-                <div class="flex flex-wrap items-center gap-1">
-                  <span
-                    v-for="(pill, idx) in getScopePills(
-                      grant.allowHostMetrics,
-                      grant.allowHostPTY,
-                      grant.subnetPolicy,
-                    )"
-                    :key="idx"
-                    class="rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
-                    :class="
-                      pill.tone === 'emerald'
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                        : pill.tone === 'amber'
-                          ? 'bg-amber-100/80 font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
-                          : pill.tone === 'cidr'
-                            ? 'border border-slate-900/[0.08] bg-[#F1F5F9] font-mono text-slate-700 dark:border-white/[0.09] dark:bg-white/[0.06] dark:text-slate-200'
-                            : 'bg-slate-100 text-slate-500 dark:bg-white/[0.05] dark:text-slate-400'
-                    "
-                  >
-                    {{ pill.label }}
-                  </span>
-                </div>
-                <div
-                  v-if="
-                    grant.subnetPolicy?.mode === 'custom_list' &&
-                    (grant.subnetPolicy.allowedRules?.length ?? 0) > 0
-                  "
-                  class="mt-1 max-w-[220px] truncate font-mono text-[11px] text-slate-500 dark:text-slate-400"
-                >
-                  {{ (grant.subnetPolicy.allowedRules ?? []).join(', ') }}
-                </div>
-              </td>
-
-              <td class="px-4 py-2.5 font-mono text-[12px] align-middle">
-                <span class="font-semibold text-slate-900 dark:text-slate-100">
-                  {{ grant.usedSessions }}
-                </span>
-                <span class="text-slate-400"> / </span>
-                <span class="text-slate-600 dark:text-slate-300">
-                  {{ grant.maxSessions === 0 ? '不限次' : `${grant.maxSessions} 次` }}
-                </span>
-              </td>
-
-              <td class="px-4 py-2.5 align-middle">
-                <div class="space-y-1">
-                  <span
-                    class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap"
-                    :class="
-                      getGrantStatus(grant).tone === 'emerald'
-                        ? 'border border-emerald-600/20 bg-emerald-50 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/12 dark:text-emerald-300'
-                        : getGrantStatus(grant).tone === 'rose'
-                          ? 'border border-rose-500/25 bg-rose-50 text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/12 dark:text-rose-300'
-                          : 'bg-slate-100 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400'
-                    "
-                  >
-                    <span
-                      class="h-1.5 w-1.5 rounded-full"
-                      :class="
-                        getGrantStatus(grant).tone === 'emerald'
-                          ? 'bg-emerald-500'
-                          : getGrantStatus(grant).tone === 'rose'
-                            ? 'bg-rose-500'
-                            : 'bg-slate-400'
-                      "
-                    />
-                    {{ getGrantStatus(grant).label }}
-                  </span>
-                  <div class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                    {{ formatExpiryCountdown(grant.expiresAt, grant.revokedAt) }}
-                  </div>
-                </div>
-              </td>
-
-              <td class="px-4 py-2.5 text-right align-middle">
-                <button
-                  v-if="!grant.revokedAt"
-                  type="button"
-                  class="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-slate-900/[0.13] bg-white px-2.5 text-[12px] font-medium text-slate-700 whitespace-nowrap transition-colors hover:border-rose-500/35 hover:bg-rose-50 hover:text-rose-600 dark:border-white/[0.13] dark:bg-[#141820] dark:text-slate-200 dark:hover:border-rose-400/35 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
-                  @click="askRevokeGrant(grant, false)"
-                >
-                  <UserMinus class="h-3 w-3" />
-                  吊销票据
-                </button>
-                <span v-else class="text-[11.5px] text-slate-400 whitespace-nowrap dark:text-slate-500">
-                  已吊销
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- TAB 3: Grants Received -->
-      <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[920px] border-collapse text-left tabular-nums">
-          <thead>
-            <tr
-              class="h-[36px] border-b border-[#EEF1F5] bg-[#FAFBFD] text-[11px] font-semibold tracking-[0.02em] text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400"
-            >
-              <th class="w-[22%] px-4 whitespace-nowrap">共享节点与归属账号</th>
-              <th class="w-[22%] px-4 whitespace-nowrap">获授权限范围</th>
-              <th class="w-[16%] px-4 whitespace-nowrap">签名授权凭证</th>
-              <th class="w-[12%] px-4 whitespace-nowrap">会话用量</th>
-              <th class="w-[15%] px-4 whitespace-nowrap">状态与到期倒计时</th>
-              <th class="w-[13%] px-4 text-right whitespace-nowrap">操作</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            <tr v-if="filteredGrantsReceived.length === 0">
-              <td colspan="6" class="px-4 py-12 text-center text-[12.5px] text-slate-500 dark:text-slate-400">
-                {{
-                  searchQuery || onlyActive
-                    ? '没有匹配筛选条件的外部共享节点'
-                    : '暂未接入外部共享设备，可在上方兑换栏输入 SM-XXXX-XXXX 共享码接入'
-                }}
-              </td>
-            </tr>
-
-            <tr
-              v-for="grant in filteredGrantsReceived"
-              :key="grant.id"
-              class="h-[58px] border-b border-[#EEF1F5] transition-colors last:border-b-0 hover:bg-slate-50/70 dark:border-white/[0.06] dark:hover:bg-white/[0.02]"
-              :class="!getGrantStatus(grant).active ? 'opacity-70' : ''"
-            >
-              <td class="px-4 py-2.5 align-middle">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                    {{ grant.nodeName }}
-                  </span>
-                  <span
-                    class="rounded-[5px] bg-indigo-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-indigo-600 whitespace-nowrap dark:bg-indigo-500/15 dark:text-indigo-300"
-                  >
-                    @{{ grant.ownerUsername }}
-                  </span>
-                </div>
-                <div class="mt-0.5 font-mono text-[11px] text-slate-400 dark:text-slate-500">
-                  来源码 {{ grant.code }}
-                </div>
-              </td>
-
-              <td class="px-4 py-2.5 align-middle">
-                <div class="flex flex-wrap items-center gap-1">
-                  <span
-                    v-for="(pill, idx) in getScopePills(
-                      grant.allowHostMetrics,
-                      grant.allowHostPTY,
-                      grant.subnetPolicy,
-                    )"
-                    :key="idx"
-                    class="rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
-                    :class="
-                      pill.tone === 'emerald'
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                        : pill.tone === 'amber'
-                          ? 'bg-amber-100/80 font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
-                          : pill.tone === 'cidr'
-                            ? 'border border-slate-900/[0.08] bg-[#F1F5F9] font-mono text-slate-700 dark:border-white/[0.09] dark:bg-white/[0.06] dark:text-slate-200'
-                            : 'bg-slate-100 text-slate-500 dark:bg-white/[0.05] dark:text-slate-400'
-                    "
-                  >
-                    {{ pill.label }}
-                  </span>
-                </div>
-                <div
-                  v-if="
-                    grant.subnetPolicy?.mode === 'custom_list' &&
-                    (grant.subnetPolicy.allowedRules?.length ?? 0) > 0
-                  "
-                  class="mt-1 max-w-[220px] truncate font-mono text-[11px] text-slate-500 dark:text-slate-400"
-                >
-                  {{ (grant.subnetPolicy.allowedRules ?? []).join(', ') }}
-                </div>
-              </td>
-
-              <td class="px-4 py-2.5 align-middle">
-                <span
-                  v-if="grant.grantTicket"
-                  class="inline-flex items-center gap-1 rounded-[5px] border border-slate-900/[0.08] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] text-slate-700 whitespace-nowrap dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-slate-300"
-                >
-                  <ShieldCheck class="h-3 w-3 text-emerald-500" />
-                  Ed25519 已签发
-                </span>
-                <span v-else class="font-mono text-[11.5px] text-slate-400">—</span>
-              </td>
-
-              <td class="px-4 py-2.5 font-mono text-[12px] align-middle">
-                <span class="font-semibold text-slate-900 dark:text-slate-100">
-                  {{ grant.usedSessions }}
-                </span>
-                <span class="text-slate-400"> / </span>
-                <span class="text-slate-600 dark:text-slate-300">
-                  {{ grant.maxSessions === 0 ? '不限次' : `${grant.maxSessions} 次` }}
-                </span>
-              </td>
-
-              <td class="px-4 py-2.5 align-middle">
-                <div class="space-y-1">
-                  <span
-                    class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap"
-                    :class="
-                      getGrantStatus(grant).tone === 'emerald'
-                        ? 'border border-emerald-600/20 bg-emerald-50 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/12 dark:text-emerald-300'
-                        : getGrantStatus(grant).tone === 'rose'
-                          ? 'border border-rose-500/25 bg-rose-50 text-rose-700 dark:border-rose-400/25 dark:bg-rose-500/12 dark:text-rose-300'
-                          : 'bg-slate-100 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400'
-                    "
-                  >
-                    <span
-                      class="h-1.5 w-1.5 rounded-full"
-                      :class="
-                        getGrantStatus(grant).tone === 'emerald'
-                          ? 'bg-emerald-500'
-                          : getGrantStatus(grant).tone === 'rose'
-                            ? 'bg-rose-500'
-                            : 'bg-slate-400'
-                      "
-                    />
-                    {{ getGrantStatus(grant).label }}
-                  </span>
-                  <div class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                    {{ formatExpiryCountdown(grant.expiresAt, grant.revokedAt) }}
-                  </div>
-                </div>
-              </td>
-
-              <td class="px-4 py-2.5 text-right align-middle">
-                <div class="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
-                  <button
-                    v-if="getGrantStatus(grant).active"
-                    type="button"
-                    class="inline-flex h-[28px] items-center rounded-[6px] border border-slate-900/[0.13] bg-white px-2.5 text-[12px] font-medium text-slate-900 whitespace-nowrap transition-colors hover:bg-slate-50 dark:border-white/[0.13] dark:bg-[#141820] dark:text-slate-100 dark:hover:bg-white/[0.06]"
-                    @click="router.push('/my-nodes')"
-                  >
-                    查看节点
-                  </button>
-                  <button
-                    v-if="!grant.revokedAt"
-                    type="button"
-                    class="inline-flex h-[28px] items-center rounded-[6px] border border-slate-900/[0.09] bg-[#F8FAFC] px-2.5 text-[12px] font-medium text-slate-600 whitespace-nowrap transition-colors hover:border-rose-500/35 hover:bg-rose-50 hover:text-rose-600 dark:border-white/[0.09] dark:bg-[#0B0E13] dark:text-slate-300 dark:hover:border-rose-400/35 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
-                    @click="askRevokeGrant(grant, true)"
-                  >
-                    退出共享
-                  </button>
-                  <span v-else class="text-[11.5px] text-slate-400 dark:text-slate-500">已失效</span>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- Create Share Ticket Modal -->
-    <Dialog v-model:open="createOpen">
-      <DialogContent class="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>签发跨号共享访问票据</DialogTitle>
-          <DialogDescription>
-            设定细粒度权限边界、兑换上限与到期时间，由服务端签发一次性或多人数可兑换的加密共享码。
-          </DialogDescription>
-        </DialogHeader>
-
-        <!-- Success Result View inside Modal -->
-        <div v-if="newlyCreatedShare" class="space-y-4 py-1">
-          <div
-            class="flex items-start gap-2.5 rounded-[9px] border border-emerald-600/25 bg-emerald-50/70 px-3.5 py-3 text-[12.5px] text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-500/12 dark:text-emerald-300"
-          >
-            <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              共享票据已签发成功！接收方可在 Web 控制台或客户端直接粘贴下方共享码或一键唤醒链接完成接入。
-            </span>
-          </div>
-
-          <div
-            class="space-y-3 rounded-[10px] border border-slate-900/[0.08] bg-[#F8FAFC] p-4 dark:border-white/[0.08] dark:bg-[#0B0E13]"
-          >
-            <div class="space-y-1.5">
-              <Label class="text-xs text-slate-500 dark:text-slate-400">跨账号共享码</Label>
-              <div class="flex items-center gap-2">
-                <Input
-                  :model-value="newlyCreatedShare.code"
-                  readonly
-                  class="font-mono font-bold text-emerald-700 dark:text-emerald-300"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  class="shrink-0 whitespace-nowrap"
-                  @click="copyText(newlyCreatedShare.code, 'modal-code', '共享码')"
-                >
-                  <Copy class="h-4 w-4" />
-                  复制共享码
-                </Button>
-              </div>
-            </div>
-
-            <div class="space-y-1.5">
-              <Label class="text-xs text-slate-500 dark:text-slate-400">客户端一键唤醒链接</Label>
-              <div class="flex items-center gap-2">
-                <Input
-                  :model-value="newlyCreatedShare.shareUrl"
-                  readonly
-                  class="font-mono text-xs"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  class="shrink-0 whitespace-nowrap"
-                  @click="copyText(newlyCreatedShare.shareUrl, 'modal-url', '共享链接')"
-                >
-                  <Link2 class="h-4 w-4" />
-                  复制链接
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" @click="newlyCreatedShare = null">
-              继续签发另一个
-            </Button>
-            <Button type="button" @click="createOpen = false">完成</Button>
-          </DialogFooter>
-        </div>
-
-        <!-- Creation Form -->
-        <form v-else class="space-y-4" @submit.prevent="handleCreateShare">
-          <div
-            v-if="ownedNodes.length === 0"
-            class="flex items-start gap-2 rounded-[8px] border border-amber-500/25 bg-amber-50/80 px-3.5 py-2.5 text-[12px] text-amber-800 dark:border-amber-400/25 dark:bg-amber-500/12 dark:text-amber-300"
-          >
-            <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
-            <span>当前账号下暂无已注册的自有节点，请先在客户端登录并接入组网节点后再签发共享票据。</span>
-          </div>
-
-          <div class="grid gap-3.5 sm:grid-cols-2">
-            <div class="space-y-1.5">
-              <Label>选择要共享的自有节点</Label>
-              <NativeSelect v-model="selectedNodeId" :disabled="ownedNodes.length === 0">
-                <option v-if="ownedNodes.length === 0" value="">暂无可用节点</option>
-                <option v-for="n in ownedNodes" :key="n.id" :value="n.id">
-                  {{ n.name }} ({{ n.online ? '在线' : '离线' }})
-                </option>
-              </NativeSelect>
-            </div>
-
-            <div class="space-y-1.5">
-              <Label for="share-note">协作备注说明</Label>
-              <Input
-                id="share-note"
-                v-model="shareNote"
-                placeholder="例如: 临时授权运维排查线上网关"
-              />
-            </div>
-          </div>
-
-          <!-- Independent Host Scope Switches -->
-          <div class="space-y-2">
-            <span class="text-[12px] font-semibold text-slate-800 dark:text-slate-200">
-              本机能力授权边界
-            </span>
-
-            <div
-              class="flex items-center justify-between gap-4 rounded-[9px] border border-slate-900/[0.08] bg-[#F8FAFC] p-3 dark:border-white/[0.08] dark:bg-[#0B0E13]"
-            >
-              <div>
-                <div class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                  授予实时监控只读权限
-                </div>
-                <p class="text-[11.5px] text-slate-500 dark:text-slate-400">
-                  允许协作方查看该节点的 CPU、内存、磁盘、温度与网络吞吐指标
-                </p>
-              </div>
-              <Switch v-model="shareAllowMetrics" />
-            </div>
-
-            <div
-              class="space-y-2 rounded-[9px] border border-slate-900/[0.08] bg-[#F8FAFC] p-3 dark:border-white/[0.08] dark:bg-[#0B0E13]"
-            >
-              <div class="flex items-center justify-between gap-4">
-                <div>
-                  <div class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                    授予本机 PTY 交互终端权限
-                  </div>
-                  <p class="text-[11.5px] text-slate-500 dark:text-slate-400">
-                    默认关闭；仅在完全信任协作方时才开启本机交互式 Shell 访问
-                  </p>
-                </div>
-                <Switch v-model="shareAllowPTY" />
-              </div>
-
-              <div
-                class="flex items-start gap-2 rounded-[7px] border px-3 py-2 text-[11.5px]"
-                :class="
-                  shareAllowPTY
-                    ? 'border-amber-500/30 bg-amber-50/90 text-amber-800 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300'
-                    : 'border-slate-900/[0.06] bg-white text-slate-500 dark:border-white/[0.06] dark:bg-[#141820] dark:text-slate-400'
-                "
-              >
-                <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {{
-                    shareAllowPTY
-                      ? '高危权限已开启：兑换此共享码的协作方将可直接打开该节点的本机交互式 Shell 终端。'
-                      : '最小权限建议：保持关闭时，对方仅能使用实时监控或下方限定的内网 CIDR 转发，无法进入本机 Shell。'
-                  }}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Subnet Access Selector -->
-          <SubnetRulesEditor
-            :mode="shareSubnetMode"
-            :rules="shareSubnetRules"
-            :lan-subnets="selectedNodeObj?.lanSubnets ?? []"
-            context="share"
-            @update:mode="(m) => (shareSubnetMode = m)"
-            @update:rules="(r) => (shareSubnetRules = r)"
-          />
-
-          <!-- Usage & Expiry Controls -->
-          <div class="grid gap-3 sm:grid-cols-3 pt-0.5 tabular-nums">
-            <div class="space-y-1.5">
-              <Label>最大兑换人数</Label>
-              <NativeSelect v-model="maxUsesPreset">
-                <option value="1">1 人（单人专属）</option>
-                <option value="5">5 人</option>
-                <option value="10">10 人</option>
-                <option value="0">不限兑换人数</option>
-                <option value="custom">自定义人数...</option>
-              </NativeSelect>
-              <Input
-                v-if="maxUsesPreset === 'custom'"
-                v-model="customMaxUses"
-                type="number"
-                min="1"
-                placeholder="输入人数上限"
-              />
-            </div>
-
-            <div class="space-y-1.5">
-              <Label>单票据会话上限</Label>
-              <NativeSelect v-model="maxSessionsPreset">
-                <option value="0">不限连接次数</option>
-                <option value="custom">自定义次数上限...</option>
-              </NativeSelect>
-              <Input
-                v-if="maxSessionsPreset === 'custom'"
-                v-model="customMaxSessions"
-                type="number"
-                min="1"
-                placeholder="输入最大会话数"
-              />
-            </div>
-
-            <div class="space-y-1.5">
-              <Label>票据有效期限</Label>
-              <NativeSelect
-                :model-value="String(expiresPreset)"
-                @update:model-value="(v) => (expiresPreset = Number(v))"
-              >
-                <option value="3600">1 小时</option>
-                <option value="86400">24 小时</option>
-                <option value="604800">7 天</option>
-                <option value="2592000">30 天</option>
-                <option value="0">长期有效（永不过期）</option>
-              </NativeSelect>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" @click="createOpen = false">取消</Button>
-            <Button type="submit" :disabled="creating || ownedNodes.length === 0">
-              {{ creating ? '签发中...' : '生成加密共享码' }}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-
-    <!-- Revoke Confirmation Modal -->
-    <Dialog v-model:open="revokeDialogOpen">
-      <DialogContent class="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{{ revokeState?.title }}</DialogTitle>
-          <DialogDescription>
-            {{ revokeState?.description }}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="revokeDialogOpen = false">取消</Button>
-          <Button
-            type="button"
-            variant="destructive"
-            :disabled="revoking"
-            @click="confirmRevokeAction"
-          >
-            {{ revoking ? '正在吊销...' : revokeState?.confirmLabel }}
+        <div class="flex items-center gap-2">
+          <Button variant="outline" size="sm" :disabled="loading" @click="loadAll">
+            <RefreshCw class="size-3.5" :class="loading ? 'animate-spin' : ''" />
+            刷新记录
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  </div>
+          <Button size="sm" @click="openCreateDialog()">
+            <Plus class="size-4" />
+            签发共享票据
+          </Button>
+        </div>
+      </div>
+
+      <!-- Inline Redeem Card -->
+      <Card class="py-4">
+        <CardContent
+          class="flex flex-col gap-3 px-5 lg:flex-row lg:items-center lg:justify-between"
+        >
+          <div class="min-w-0 space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium text-foreground">
+                兑换共享码或唤醒链接
+              </span>
+              <Badge
+                v-if="isLinkInput && parsedRedeemCode"
+                variant="secondary"
+                class="font-mono text-[11px] font-normal"
+              >
+                已提取 {{ parsedRedeemCode }}
+              </Badge>
+            </div>
+            <p class="text-xs tabular-nums text-muted-foreground">
+              支持 <code class="font-mono text-foreground">SM-XXXX-XXXX</code> 共享码或
+              <code class="font-mono text-foreground">sshmon://share/...</code> 链接 · 生效共享码
+              {{ summaryStats.activeCodes }} 个 · 已授权 {{ summaryStats.activeGiven }} 份 · 共享接入
+              {{ summaryStats.activeReceived }} 台
+            </p>
+          </div>
+
+          <form
+            class="flex w-full flex-col gap-2 sm:flex-row lg:w-auto lg:min-w-[440px]"
+            @submit.prevent="handleRedeem"
+          >
+            <Input
+              v-model="redeemRawInput"
+              type="text"
+              placeholder="SM-XXXX-XXXX 或 sshmon:// 链接"
+              class="font-mono text-xs tabular-nums placeholder:font-sans sm:flex-1"
+            />
+            <Button
+              type="submit"
+              variant="secondary"
+              class="shrink-0"
+              :disabled="redeeming || !parsedRedeemCode"
+            >
+              <Ticket class="size-4" />
+              {{ redeeming ? '兑换中...' : '立即兑换接入' }}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      <!-- Error Alert -->
+      <Alert v-if="errorMsg" variant="destructive">
+        <AlertTitle>加载共享票据失败</AlertTitle>
+        <AlertDescription class="flex items-center justify-between gap-4">
+          <span>{{ errorMsg }}</span>
+          <Button variant="outline" size="xs" @click="loadAll">重新加载</Button>
+        </AlertDescription>
+      </Alert>
+
+      <!-- Unified Tabs + ScrollArea + Table Card -->
+      <Card class="gap-0 overflow-hidden py-0">
+        <Tabs
+          :model-value="activeTab"
+          class="gap-0"
+          @update:model-value="(v) => (activeTab = String(v) as ShareTab)"
+        >
+          <!-- Toolbar -->
+          <div
+            class="flex flex-col gap-3 border-b px-4 py-3 lg:flex-row lg:items-center lg:justify-between"
+          >
+            <TabsList class="flex h-auto min-h-8 w-full flex-wrap justify-start sm:w-fit">
+              <TabsTrigger value="created" class="h-7 px-2.5 text-xs">
+                <span>我签发的共享码</span>
+                <span class="ml-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {{ createdCodes.length }}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="given" class="h-7 px-2.5 text-xs">
+                <span>已生效授权票据</span>
+                <span class="ml-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {{ grantsGiven.length }}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="received" class="h-7 px-2.5 text-xs">
+                <span>他人共享给我</span>
+                <span class="ml-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {{ grantsReceived.length }}
+                </span>
+              </TabsTrigger>
+            </TabsList>
+
+            <div class="flex flex-wrap items-center gap-3">
+              <div class="relative flex-1 sm:w-60 sm:flex-initial">
+                <Search
+                  class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  v-model="searchQuery"
+                  type="text"
+                  placeholder="搜索共享码、节点或账号..."
+                  class="h-8 pl-8 text-xs"
+                />
+              </div>
+
+              <div class="flex items-center gap-2">
+                <Switch id="shares-only-active" v-model="onlyActive" />
+                <Label
+                  for="shares-only-active"
+                  class="cursor-pointer text-xs font-normal text-muted-foreground"
+                >
+                  仅看有效
+                </Label>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 1: 我签发的共享码 -->
+          <TabsContent value="created" class="mt-0">
+            <ScrollArea class="w-full [&_[data-slot=table-container]]:overflow-visible">
+              <Table class="min-w-[860px] tabular-nums">
+                <TableHeader>
+                  <TableRow class="hover:bg-transparent">
+                    <TableHead class="w-[24%] pl-5 text-xs text-muted-foreground">
+                      共享码与备注
+                    </TableHead>
+                    <TableHead class="w-[18%] text-xs text-muted-foreground">
+                      目标组网节点
+                    </TableHead>
+                    <TableHead class="w-[24%] text-xs text-muted-foreground">
+                      权限范围
+                    </TableHead>
+                    <TableHead class="w-[15%] text-xs text-muted-foreground">
+                      兑换用量 · 会话
+                    </TableHead>
+                    <TableHead class="w-[14%] text-xs text-muted-foreground">
+                      状态与倒计时
+                    </TableHead>
+                    <TableHead class="w-12 pr-5 text-right text-xs text-muted-foreground">
+                      操作
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+
+                <TableBody>
+                  <template v-if="loading && createdCodes.length === 0">
+                    <TableRow v-for="i in 3" :key="i" class="h-14">
+                      <TableCell class="pl-5"><Skeleton class="h-4 w-32" /></TableCell>
+                      <TableCell><Skeleton class="h-4 w-28" /></TableCell>
+                      <TableCell><Skeleton class="h-4 w-36" /></TableCell>
+                      <TableCell><Skeleton class="h-4 w-24" /></TableCell>
+                      <TableCell><Skeleton class="h-4 w-24" /></TableCell>
+                      <TableCell class="pr-5 text-right">
+                        <Skeleton class="ml-auto size-8 rounded-md" />
+                      </TableCell>
+                    </TableRow>
+                  </template>
+
+                  <TableRow v-else-if="filteredCreatedCodes.length === 0" class="hover:bg-transparent">
+                    <TableCell colspan="6" class="py-12 text-center">
+                      <div class="mx-auto max-w-md space-y-1.5">
+                        <Share2 class="mx-auto size-6 text-muted-foreground" />
+                        <p class="text-sm font-medium text-foreground">
+                          {{ searchQuery || onlyActive ? '没有匹配筛选条件的共享码' : '暂未签发任何跨号共享码' }}
+                        </p>
+                        <p class="text-xs text-muted-foreground">
+                          点击右上角「签发共享票据」可为任意自有节点生成限时、限次数的安全访问码。
+                        </p>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+
+                  <TableRow
+                    v-for="item in filteredCreatedCodes"
+                    :key="item.id"
+                    class="h-14"
+                    :class="!getShareStatus(item).active ? 'opacity-65' : ''"
+                  >
+                    <TableCell class="pl-5">
+                      <div class="space-y-0.5">
+                        <Tooltip>
+                          <TooltipTrigger as-child>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              class="group -ml-1.5 h-6 gap-1.5 px-1.5 font-mono text-xs font-medium text-foreground hover:text-foreground"
+                              @click="copyText(item.code, `code-${item.id}`, '共享码')"
+                            >
+                              <span>{{ item.code }}</span>
+                              <Check
+                                v-if="copiedKey === `code-${item.id}`"
+                                class="size-3 text-foreground"
+                              />
+                              <Copy
+                                v-else
+                                class="size-3 text-muted-foreground opacity-70 group-hover:opacity-100"
+                              />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>点击复制共享码</TooltipContent>
+                        </Tooltip>
+
+                        <Tooltip v-if="item.note">
+                          <TooltipTrigger as-child>
+                            <p class="max-w-[200px] truncate text-xs text-muted-foreground">
+                              {{ item.note }}
+                            </p>
+                          </TooltipTrigger>
+                          <TooltipContent>{{ item.note }}</TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-0.5">
+                        <div class="text-sm font-medium text-foreground">
+                          {{ item.nodeName || item.nodeId.slice(0, 8) }}
+                        </div>
+                        <div class="font-mono text-xs text-muted-foreground">
+                          {{ formatDateTime(item.createdAt) }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-1">
+                        <div class="flex flex-wrap items-center gap-1">
+                          <Badge
+                            v-for="(badgeText, idx) in getScopeBadges(
+                              item.allowHostMetrics,
+                              item.allowHostPTY,
+                              item.subnetPolicy,
+                            )"
+                            :key="idx"
+                            variant="outline"
+                            class="text-[11px] font-normal"
+                          >
+                            {{ badgeText }}
+                          </Badge>
+                        </div>
+                        <Tooltip
+                          v-if="
+                            item.subnetPolicy?.mode === 'custom_list' &&
+                            (item.subnetPolicy.allowedRules?.length ?? 0) > 0
+                          "
+                        >
+                          <TooltipTrigger as-child>
+                            <p class="max-w-[200px] truncate font-mono text-[11px] text-muted-foreground">
+                              {{ (item.subnetPolicy.allowedRules ?? []).join(', ') }}
+                            </p>
+                          </TooltipTrigger>
+                          <TooltipContent class="font-mono text-xs">
+                            {{ (item.subnetPolicy.allowedRules ?? []).join(', ') }}
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-1">
+                        <div class="font-mono text-xs">
+                          <span class="font-medium text-foreground">{{ item.usedCount }}</span>
+                          <span class="text-muted-foreground">
+                            / {{ item.maxUses === 0 ? '不限' : `${item.maxUses} 人` }}
+                          </span>
+                        </div>
+                        <Progress
+                          v-if="item.maxUses > 0"
+                          :model-value="Math.min(100, Math.round((item.usedCount / item.maxUses) * 100))"
+                          class="h-1.5 w-20"
+                        />
+                        <div class="text-[11px] text-muted-foreground">
+                          会话: {{ item.maxSessions === 0 ? '不限次' : `上限 ${item.maxSessions} 次` }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-0.5">
+                        <div class="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                          <span class="size-2 rounded-full" :class="getShareStatus(item).dotClass" />
+                          <span>{{ getShareStatus(item).label }}</span>
+                        </div>
+                        <div class="font-mono text-xs text-muted-foreground">
+                          {{ formatExpiryCountdown(item.expiresAt, item.revokedAt) }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell class="w-12 pr-5 text-right">
+                      <DropdownMenu :modal="false">
+                        <DropdownMenuTrigger as-child>
+                          <Button variant="ghost" size="icon" class="size-8">
+                            <MoreHorizontal class="size-4" />
+                            <span class="sr-only">打开共享码操作菜单</span>
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" class="w-44">
+                          <DropdownMenuItem @select="copyText(item.code, `code-${item.id}`, '共享码')">
+                            <Copy class="size-4" />
+                            复制共享码
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            v-if="item.shareUrl"
+                            @select="copyText(item.shareUrl, `url-${item.id}`, '唤醒链接')"
+                          >
+                            <Link2 class="size-4" />
+                            复制唤醒链接
+                          </DropdownMenuItem>
+                          <template v-if="!item.revokedAt">
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              @select="askRevokeCode(item)"
+                            >
+                              <Ban class="size-4" />
+                              吊销共享码
+                            </DropdownMenuItem>
+                          </template>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+              <ScrollBar orientation="horizontal" />
+            </ScrollArea>
+          </TabsContent>
+
+          <!-- TAB 2: 已生效授权票据 -->
+          <TabsContent value="given" class="mt-0">
+            <ScrollArea class="w-full [&_[data-slot=table-container]]:overflow-visible">
+              <Table class="min-w-[840px] tabular-nums">
+                <TableHeader>
+                  <TableRow class="hover:bg-transparent">
+                    <TableHead class="w-[22%] pl-5 text-xs text-muted-foreground">
+                      被授权协作方
+                    </TableHead>
+                    <TableHead class="w-[20%] text-xs text-muted-foreground">
+                      关联节点与来源码
+                    </TableHead>
+                    <TableHead class="w-[24%] text-xs text-muted-foreground">
+                      权限范围
+                    </TableHead>
+                    <TableHead class="w-[14%] text-xs text-muted-foreground">
+                      会话用量
+                    </TableHead>
+                    <TableHead class="w-[15%] text-xs text-muted-foreground">
+                      状态与倒计时
+                    </TableHead>
+                    <TableHead class="w-12 pr-5 text-right text-xs text-muted-foreground">
+                      操作
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+
+                <TableBody>
+                  <TableRow v-if="filteredGrantsGiven.length === 0" class="hover:bg-transparent">
+                    <TableCell colspan="6" class="py-12 text-center text-xs text-muted-foreground">
+                      {{ searchQuery || onlyActive ? '没有匹配筛选条件的已生效授权票据' : '暂无其他用户兑换您的共享码' }}
+                    </TableCell>
+                  </TableRow>
+
+                  <TableRow
+                    v-for="grant in filteredGrantsGiven"
+                    :key="grant.id"
+                    class="h-14"
+                    :class="!getGrantStatus(grant).active ? 'opacity-65' : ''"
+                  >
+                    <TableCell class="pl-5">
+                      <div class="space-y-0.5">
+                        <div class="font-mono text-sm font-medium text-foreground">
+                          @{{ grant.granteeUsername }}
+                        </div>
+                        <div class="font-mono text-xs text-muted-foreground">
+                          兑换于 {{ formatDateTime(grant.createdAt) }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-0.5">
+                        <div class="text-sm font-medium text-foreground">
+                          {{ grant.nodeName }}
+                        </div>
+                        <div class="font-mono text-xs text-muted-foreground">
+                          {{ grant.code }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-1">
+                        <div class="flex flex-wrap items-center gap-1">
+                          <Badge
+                            v-for="(badgeText, idx) in getScopeBadges(
+                              grant.allowHostMetrics,
+                              grant.allowHostPTY,
+                              grant.subnetPolicy,
+                            )"
+                            :key="idx"
+                            variant="outline"
+                            class="text-[11px] font-normal"
+                          >
+                            {{ badgeText }}
+                          </Badge>
+                        </div>
+                        <Tooltip
+                          v-if="
+                            grant.subnetPolicy?.mode === 'custom_list' &&
+                            (grant.subnetPolicy.allowedRules?.length ?? 0) > 0
+                          "
+                        >
+                          <TooltipTrigger as-child>
+                            <p class="max-w-[200px] truncate font-mono text-[11px] text-muted-foreground">
+                              {{ (grant.subnetPolicy.allowedRules ?? []).join(', ') }}
+                            </p>
+                          </TooltipTrigger>
+                          <TooltipContent class="font-mono text-xs">
+                            {{ (grant.subnetPolicy.allowedRules ?? []).join(', ') }}
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </TableCell>
+
+                    <TableCell class="font-mono text-xs">
+                      <span class="font-medium text-foreground">{{ grant.usedSessions }}</span>
+                      <span class="text-muted-foreground">
+                        / {{ grant.maxSessions === 0 ? '不限次' : `${grant.maxSessions} 次` }}
+                      </span>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-0.5">
+                        <div class="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                          <span class="size-2 rounded-full" :class="getGrantStatus(grant).dotClass" />
+                          <span>{{ getGrantStatus(grant).label }}</span>
+                        </div>
+                        <div class="font-mono text-xs text-muted-foreground">
+                          {{ formatExpiryCountdown(grant.expiresAt, grant.revokedAt) }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell class="w-12 pr-5 text-right">
+                      <DropdownMenu :modal="false">
+                        <DropdownMenuTrigger as-child>
+                          <Button variant="ghost" size="icon" class="size-8">
+                            <MoreHorizontal class="size-4" />
+                            <span class="sr-only">打开票据操作菜单</span>
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" class="w-44">
+                          <DropdownMenuItem @select="copyText(grant.code, `grant-code-${grant.id}`, '来源共享码')">
+                            <Copy class="size-4" />
+                            复制来源共享码
+                          </DropdownMenuItem>
+                          <DropdownMenuItem @select="router.push('/my-nodes')">
+                            <ArrowUpRight class="size-4" />
+                            查看关联节点
+                          </DropdownMenuItem>
+                          <template v-if="!grant.revokedAt">
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              @select="askRevokeGrant(grant, false)"
+                            >
+                              <UserMinus class="size-4" />
+                              吊销授权票据
+                            </DropdownMenuItem>
+                          </template>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+              <ScrollBar orientation="horizontal" />
+            </ScrollArea>
+          </TabsContent>
+
+          <!-- TAB 3: 他人共享给我 -->
+          <TabsContent value="received" class="mt-0">
+            <ScrollArea class="w-full [&_[data-slot=table-container]]:overflow-visible">
+              <Table class="min-w-[860px] tabular-nums">
+                <TableHeader>
+                  <TableRow class="hover:bg-transparent">
+                    <TableHead class="w-[24%] pl-5 text-xs text-muted-foreground">
+                      共享节点与归属账号
+                    </TableHead>
+                    <TableHead class="w-[24%] text-xs text-muted-foreground">
+                      获授权限范围
+                    </TableHead>
+                    <TableHead class="w-[16%] text-xs text-muted-foreground">
+                      签名授权凭证
+                    </TableHead>
+                    <TableHead class="w-[13%] text-xs text-muted-foreground">
+                      会话用量
+                    </TableHead>
+                    <TableHead class="w-[15%] text-xs text-muted-foreground">
+                      状态与倒计时
+                    </TableHead>
+                    <TableHead class="w-12 pr-5 text-right text-xs text-muted-foreground">
+                      操作
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+
+                <TableBody>
+                  <TableRow v-if="filteredGrantsReceived.length === 0" class="hover:bg-transparent">
+                    <TableCell colspan="6" class="py-12 text-center text-xs text-muted-foreground">
+                      {{
+                        searchQuery || onlyActive
+                          ? '没有匹配筛选条件的外部共享节点'
+                          : '暂未接入外部共享设备，可在上方兑换栏输入 SM-XXXX-XXXX 共享码接入'
+                      }}
+                    </TableCell>
+                  </TableRow>
+
+                  <TableRow
+                    v-for="grant in filteredGrantsReceived"
+                    :key="grant.id"
+                    class="h-14"
+                    :class="!getGrantStatus(grant).active ? 'opacity-65' : ''"
+                  >
+                    <TableCell class="pl-5">
+                      <div class="space-y-0.5">
+                        <div class="flex items-center gap-2">
+                          <span class="text-sm font-medium text-foreground">
+                            {{ grant.nodeName }}
+                          </span>
+                          <Badge variant="secondary" class="font-mono text-[11px] font-normal">
+                            @{{ grant.ownerUsername }}
+                          </Badge>
+                        </div>
+                        <div class="font-mono text-xs text-muted-foreground">
+                          来源码 {{ grant.code }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-1">
+                        <div class="flex flex-wrap items-center gap-1">
+                          <Badge
+                            v-for="(badgeText, idx) in getScopeBadges(
+                              grant.allowHostMetrics,
+                              grant.allowHostPTY,
+                              grant.subnetPolicy,
+                            )"
+                            :key="idx"
+                            variant="outline"
+                            class="text-[11px] font-normal"
+                          >
+                            {{ badgeText }}
+                          </Badge>
+                        </div>
+                        <Tooltip
+                          v-if="
+                            grant.subnetPolicy?.mode === 'custom_list' &&
+                            (grant.subnetPolicy.allowedRules?.length ?? 0) > 0
+                          "
+                        >
+                          <TooltipTrigger as-child>
+                            <p class="max-w-[200px] truncate font-mono text-[11px] text-muted-foreground">
+                              {{ (grant.subnetPolicy.allowedRules ?? []).join(', ') }}
+                            </p>
+                          </TooltipTrigger>
+                          <TooltipContent class="font-mono text-xs">
+                            {{ (grant.subnetPolicy.allowedRules ?? []).join(', ') }}
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <Badge
+                        v-if="grant.grantTicket"
+                        variant="outline"
+                        class="font-mono text-[11px] font-normal"
+                      >
+                        <ShieldCheck class="size-3 text-muted-foreground" />
+                        Ed25519 已签发
+                      </Badge>
+                      <span v-else class="font-mono text-xs text-muted-foreground">—</span>
+                    </TableCell>
+
+                    <TableCell class="font-mono text-xs">
+                      <span class="font-medium text-foreground">{{ grant.usedSessions }}</span>
+                      <span class="text-muted-foreground">
+                        / {{ grant.maxSessions === 0 ? '不限次' : `${grant.maxSessions} 次` }}
+                      </span>
+                    </TableCell>
+
+                    <TableCell>
+                      <div class="space-y-0.5">
+                        <div class="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                          <span class="size-2 rounded-full" :class="getGrantStatus(grant).dotClass" />
+                          <span>{{ getGrantStatus(grant).label }}</span>
+                        </div>
+                        <div class="font-mono text-xs text-muted-foreground">
+                          {{ formatExpiryCountdown(grant.expiresAt, grant.revokedAt) }}
+                        </div>
+                      </div>
+                    </TableCell>
+
+                    <TableCell class="w-12 pr-5 text-right">
+                      <DropdownMenu :modal="false">
+                        <DropdownMenuTrigger as-child>
+                          <Button variant="ghost" size="icon" class="size-8">
+                            <MoreHorizontal class="size-4" />
+                            <span class="sr-only">打开共享节点操作菜单</span>
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" class="w-44">
+                          <DropdownMenuItem
+                            v-if="getGrantStatus(grant).active"
+                            @select="router.push('/my-nodes')"
+                          >
+                            <ArrowUpRight class="size-4" />
+                            查看共享节点
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            @select="copyText(grant.code, `recv-code-${grant.id}`, '来源共享码')"
+                          >
+                            <Copy class="size-4" />
+                            复制来源共享码
+                          </DropdownMenuItem>
+                          <template v-if="!grant.revokedAt">
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              @select="askRevokeGrant(grant, true)"
+                            >
+                              <UserMinus class="size-4" />
+                              退出共享设备
+                            </DropdownMenuItem>
+                          </template>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+              <ScrollBar orientation="horizontal" />
+            </ScrollArea>
+          </TabsContent>
+        </Tabs>
+      </Card>
+
+      <!-- Right Slide-Over Sheet: Issue Cross-Account Share Ticket -->
+      <Sheet v-model:open="createOpen">
+        <SheetContent side="right" class="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
+          <SheetHeader class="border-b px-6 py-4 pr-12">
+            <SheetTitle class="text-base">签发跨号共享访问票据</SheetTitle>
+            <SheetDescription class="text-xs">
+              设定最小权限边界、兑换上限与到期时间，由服务端签发 Ed25519 加密共享码。
+            </SheetDescription>
+          </SheetHeader>
+
+          <ScrollArea class="min-h-0 flex-1 overflow-hidden">
+            <!-- Success Result View -->
+            <div v-if="newlyCreatedShare" class="space-y-5 px-6 py-5">
+              <Alert>
+                <ShieldCheck class="size-4" />
+                <AlertTitle>共享票据已签发成功</AlertTitle>
+                <AlertDescription>
+                  协作方可在 Web 控制台或客户端粘贴下方共享码或一键唤醒链接完成接入。
+                </AlertDescription>
+              </Alert>
+
+              <div class="space-y-4">
+                <div class="space-y-1.5">
+                  <Label class="text-xs text-muted-foreground">跨账号共享码</Label>
+                  <div class="flex items-center gap-2">
+                    <Input
+                      :model-value="newlyCreatedShare.code"
+                      readonly
+                      class="font-mono text-sm font-semibold"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      class="shrink-0"
+                      @click="copyText(newlyCreatedShare.code, 'sheet-code', '共享码')"
+                    >
+                      <Check v-if="copiedKey === 'sheet-code'" class="size-4" />
+                      <Copy v-else class="size-4" />
+                      复制共享码
+                    </Button>
+                  </div>
+                </div>
+
+                <div class="space-y-1.5">
+                  <Label class="text-xs text-muted-foreground">客户端一键唤醒链接</Label>
+                  <div class="flex items-center gap-2">
+                    <Input
+                      :model-value="newlyCreatedShare.shareUrl"
+                      readonly
+                      class="font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      class="shrink-0"
+                      @click="copyText(newlyCreatedShare.shareUrl, 'sheet-url', '唤醒链接')"
+                    >
+                      <Check v-if="copiedKey === 'sheet-url'" class="size-4" />
+                      <Link2 v-else class="size-4" />
+                      复制链接
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Creation Form -->
+            <form
+              v-else
+              id="create-share-sheet-form"
+              class="space-y-5 px-6 py-5"
+              @submit.prevent="handleCreateShare"
+            >
+              <Alert v-if="ownedNodes.length === 0">
+                <AlertTitle>暂无可共享自有节点</AlertTitle>
+                <AlertDescription>
+                  当前账号下尚未注册自有节点，请先在客户端登录并启动组网节点后再签发共享票据。
+                </AlertDescription>
+              </Alert>
+
+              <div class="space-y-4">
+                <div class="space-y-1.5">
+                  <Label>选择要共享的自有节点</Label>
+                  <Select
+                    :model-value="selectedNodeId"
+                    :disabled="ownedNodes.length === 0"
+                    @update:model-value="
+                      (v) => v !== null && v !== undefined && (selectedNodeId = String(v))
+                    "
+                  >
+                    <SelectTrigger class="w-full">
+                      <SelectValue
+                        :placeholder="ownedNodes.length === 0 ? '暂无可用自有节点' : '选择自有节点'"
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="n in ownedNodes" :key="n.id" :value="n.id">
+                        {{ n.name }} ({{ n.online ? '在线' : '离线' }})
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div class="space-y-1.5">
+                  <Label for="share-note">协作备注说明</Label>
+                  <Input
+                    id="share-note"
+                    v-model="shareNote"
+                    placeholder="例如: 临时授权运维排查线上网关"
+                  />
+                </div>
+              </div>
+
+              <Separator />
+
+              <!-- Host Scope Switches -->
+              <div class="space-y-3">
+                <Label class="text-sm font-medium text-foreground">本机能力授权边界</Label>
+
+                <div class="divide-y rounded-lg border">
+                  <div class="flex items-center justify-between gap-4 p-3.5">
+                    <div class="space-y-0.5">
+                      <div class="text-sm font-medium text-foreground">实时监控只读权限</div>
+                      <p class="text-xs text-muted-foreground">
+                        允许协作方查看该节点的 CPU、内存、磁盘、温度与网络吞吐指标。
+                      </p>
+                    </div>
+                    <Switch v-model="shareAllowMetrics" />
+                  </div>
+
+                  <div class="space-y-2 p-3.5">
+                    <div class="flex items-center justify-between gap-4">
+                      <div class="space-y-0.5">
+                        <div class="text-sm font-medium text-foreground">本机 PTY 交互终端权限</div>
+                        <p class="text-xs text-muted-foreground">
+                          默认关闭；仅在完全信任协作方时才开启本机交互式 Shell 访问。
+                        </p>
+                      </div>
+                      <Switch v-model="shareAllowPTY" />
+                    </div>
+                    <p v-if="shareAllowPTY" class="text-xs text-muted-foreground">
+                      高危权限提示：兑换此共享码的协作方将可直接打开该节点的本机交互式终端。
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <Separator />
+
+              <!-- Subnet Access Selector -->
+              <SubnetRulesEditor
+                :mode="shareSubnetMode"
+                :rules="shareSubnetRules"
+                :lan-subnets="selectedNodeObj?.lanSubnets ?? []"
+                context="share"
+                @update:mode="(m) => (shareSubnetMode = m)"
+                @update:rules="(r) => (shareSubnetRules = r)"
+              />
+
+              <Separator />
+
+              <!-- Official Select Controls for Limits & Expiry -->
+              <div class="grid gap-4 sm:grid-cols-2 tabular-nums">
+                <div class="space-y-1.5">
+                  <Label>最大兑换人数</Label>
+                  <Select
+                    :model-value="maxUsesPreset"
+                    @update:model-value="
+                      (v) =>
+                        v !== null &&
+                        v !== undefined &&
+                        (maxUsesPreset = String(v) as MaxUsesPreset)
+                    "
+                  >
+                    <SelectTrigger class="w-full">
+                      <SelectValue placeholder="选择人数上限" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 人（单人专属）</SelectItem>
+                      <SelectItem value="5">5 人</SelectItem>
+                      <SelectItem value="10">10 人</SelectItem>
+                      <SelectItem value="0">不限兑换人数</SelectItem>
+                      <SelectItem value="custom">自定义人数...</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    v-if="maxUsesPreset === 'custom'"
+                    v-model="customMaxUses"
+                    type="number"
+                    min="1"
+                    placeholder="输入人数上限"
+                    class="mt-1.5"
+                  />
+                </div>
+
+                <div class="space-y-1.5">
+                  <Label>单票据会话上限</Label>
+                  <Select
+                    :model-value="maxSessionsPreset"
+                    @update:model-value="
+                      (v) =>
+                        v !== null &&
+                        v !== undefined &&
+                        (maxSessionsPreset = String(v) as MaxSessionsPreset)
+                    "
+                  >
+                    <SelectTrigger class="w-full">
+                      <SelectValue placeholder="选择会话上限" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">不限连接次数</SelectItem>
+                      <SelectItem value="custom">自定义次数上限...</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    v-if="maxSessionsPreset === 'custom'"
+                    v-model="customMaxSessions"
+                    type="number"
+                    min="1"
+                    placeholder="输入最大会话数"
+                    class="mt-1.5"
+                  />
+                </div>
+
+                <div class="space-y-1.5 sm:col-span-2">
+                  <Label>票据有效期限</Label>
+                  <Select
+                    :model-value="String(expiresPreset)"
+                    @update:model-value="
+                      (v) => v !== null && v !== undefined && (expiresPreset = Number(v))
+                    "
+                  >
+                    <SelectTrigger class="w-full">
+                      <SelectValue placeholder="选择有效期限" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="3600">1 小时</SelectItem>
+                      <SelectItem value="86400">24 小时</SelectItem>
+                      <SelectItem value="604800">7 天</SelectItem>
+                      <SelectItem value="2592000">30 天</SelectItem>
+                      <SelectItem value="0">长期有效（永不过期）</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </form>
+          </ScrollArea>
+
+          <SheetFooter class="border-t px-6 py-4 sm:flex-row sm:justify-end">
+            <template v-if="newlyCreatedShare">
+              <Button type="button" variant="outline" @click="newlyCreatedShare = null">
+                继续签发另一个
+              </Button>
+              <Button type="button" @click="createOpen = false">完成</Button>
+            </template>
+            <template v-else>
+              <Button type="button" variant="outline" @click="createOpen = false">取消</Button>
+              <Button
+                type="submit"
+                form="create-share-sheet-form"
+                :disabled="creating || ownedNodes.length === 0"
+              >
+                {{ creating ? '签发中...' : '生成加密共享码' }}
+              </Button>
+            </template>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <!-- Destructive Confirmation: Official AlertDialog -->
+      <AlertDialog v-model:open="revokeDialogOpen">
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{{ revokeState?.title }}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {{ revokeState?.description }}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel :disabled="revoking">取消</AlertDialogCancel>
+            <AlertDialogAction
+              :class="buttonVariants({ variant: 'destructive' })"
+              :disabled="revoking"
+              @click.prevent="confirmRevokeAction"
+            >
+              {{ revoking ? '正在吊销...' : revokeState?.confirmLabel }}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  </TooltipProvider>
 </template>

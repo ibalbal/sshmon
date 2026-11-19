@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { DialogTrigger as RekaDialogTrigger } from 'reka-ui'
+import type { DialogTriggerProps } from "reka-ui"
+import { DialogTrigger } from "reka-ui"
 
-defineProps<{ asChild?: boolean }>()
+const props = defineProps<DialogTriggerProps>()
 </script>
 
 <template>
-  <RekaDialogTrigger :as-child="asChild">
+  <DialogTrigger
+    data-slot="dialog-trigger"
+    v-bind="props"
+  >
     <slot />
-  </RekaDialogTrigger>
+  </DialogTrigger>
 </template>

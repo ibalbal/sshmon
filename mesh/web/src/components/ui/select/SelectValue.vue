@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { SelectValue as RekaSelectValue } from 'reka-ui'
+import type { SelectValueProps } from "reka-ui"
+import { SelectValue } from "reka-ui"
 
-defineProps<{
-  placeholder?: string
-}>()
+const props = defineProps<SelectValueProps>()
 </script>
 
 <template>
-  <RekaSelectValue :placeholder="placeholder">
+  <SelectValue
+    data-slot="select-value"
+    v-bind="props"
+  >
     <slot />
-  </RekaSelectValue>
+  </SelectValue>
 </template>

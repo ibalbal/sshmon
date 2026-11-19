@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Ban, Network, Plus, ShieldCheck, X } from 'lucide-vue-next'
+import { Plus, X } from 'lucide-vue-next'
 import type { SubnetMode } from '@/types/api'
 import { parseRulesInput } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 const props = withDefaults(
   defineProps<{
@@ -109,8 +114,8 @@ function isValidSubnetRule(raw: string): boolean {
   return true
 }
 
-function handleInputUpdate(event: Event) {
-  draftRule.value = (event.target as HTMLInputElement).value
+function handleDraftChange(val: string | number) {
+  draftRule.value = String(val)
   if (validationError.value) {
     validationError.value = ''
   }
@@ -171,217 +176,141 @@ const presetSamples = computed(() => {
   return Array.from(new Set(combined)).slice(0, 4)
 })
 
-const modeOptions: Array<{
-  value: SubnetMode
-  title: string
-  badge: string
-  desc: string
-  icon: typeof Ban
-}> = [
-  {
-    value: 'none',
-    title: '仅限本机访问（不转发内网）',
-    badge: '默认隔离',
-    desc: '仅允许访问该节点本机已授权能力，拒绝一切跨网段 TCP 路由转发',
-    icon: Ban,
-  },
-  {
-    value: 'lan_auto',
-    title: '自动放行节点直连局域网段',
-    badge: 'LAN 自动路由',
-    desc: '自动识别并放行节点物理网卡所在直连局域网 CIDR 内的主机访问',
-    icon: Network,
-  },
-  {
-    value: 'custom_list',
-    title: '零信任指定 CIDR 或 IP:端口白名单',
-    badge: '最小权限',
-    desc: '精确限定允许路由穿透的目标网段、单机 IP 或指定端口（如 :22）',
-    icon: ShieldCheck,
-  },
-]
+const activeDescription = computed(() => {
+  switch (props.mode) {
+    case 'lan_auto':
+      return '自动识别并放行节点物理网卡所在直连局域网 CIDR 内的主机访问。'
+    case 'custom_list':
+      return '零信任最小权限：仅放行下方白名单指定的 CIDR 网段、单机 IP 或目标端口。'
+    default:
+      return '仅允许访问该节点本机已授权能力，拒绝一切跨网段 TCP 路由转发。'
+  }
+})
 </script>
 
 <template>
-  <div class="space-y-2.5">
-    <div class="flex items-center justify-between">
-      <span class="text-[12px] font-semibold text-slate-800 dark:text-slate-200">
+  <div class="space-y-3">
+    <div class="flex items-center justify-between gap-2">
+      <Label class="text-sm font-medium text-foreground">
         {{ context === 'share' ? '内网子网穿透授权范围' : '内网子网路由转发策略' }}
-      </span>
+      </Label>
       <span
         v-if="mode === 'custom_list'"
-        class="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400"
+        class="font-mono text-xs tabular-nums text-muted-foreground"
       >
         已配置 {{ rules.length }} 条白名单
       </span>
     </div>
 
-    <!-- Crisp 1px Hairline Mode Selector -->
-    <div class="grid gap-2">
-      <button
-        v-for="opt in modeOptions"
-        :key="opt.value"
-        type="button"
-        @click="emit('update:mode', opt.value)"
-        class="group flex items-start gap-3 rounded-[9px] border p-3 text-left transition-colors"
-        :class="
-          mode === opt.value
-            ? 'border-slate-900 bg-slate-900/[0.025] dark:border-emerald-400/50 dark:bg-emerald-400/[0.06]'
-            : 'border-slate-900/[0.08] bg-white hover:border-slate-900/[0.16] hover:bg-slate-50/70 dark:border-white/[0.08] dark:bg-[#141820] dark:hover:border-white/[0.15] dark:hover:bg-white/[0.025]'
-        "
-      >
-        <span
-          class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors"
-          :class="
-            mode === opt.value
-              ? 'border-slate-900 bg-slate-900 dark:border-emerald-400 dark:bg-emerald-400'
-              : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-[#0B0E13]'
-          "
-        >
-          <span
-            v-if="mode === opt.value"
-            class="h-1.5 w-1.5 rounded-full bg-white dark:bg-[#090B0E]"
-          />
-        </span>
+    <Tabs
+      :model-value="mode"
+      class="w-full gap-2.5"
+      @update:model-value="(v) => emit('update:mode', String(v) as SubnetMode)"
+    >
+      <TabsList class="grid w-full grid-cols-3">
+        <TabsTrigger value="none" class="text-xs">仅限本机</TabsTrigger>
+        <TabsTrigger value="lan_auto" class="text-xs">LAN 自动路由</TabsTrigger>
+        <TabsTrigger value="custom_list" class="text-xs">CIDR 白名单</TabsTrigger>
+      </TabsList>
+    </Tabs>
 
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <component
-              :is="opt.icon"
-              class="h-3.5 w-3.5 shrink-0"
-              :class="
-                mode === opt.value
-                  ? 'text-slate-900 dark:text-emerald-400'
-                  : 'text-slate-400 dark:text-slate-500'
-              "
-            />
-            <span class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-              {{ opt.title }}
-            </span>
-            <span
-              class="rounded px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
-              :class="
-                mode === opt.value
-                  ? 'bg-slate-900 text-white dark:bg-emerald-400/20 dark:text-emerald-300'
-                  : 'bg-slate-100 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400'
-              "
-            >
-              {{ opt.badge }}
-            </span>
-          </div>
-          <p class="mt-0.5 text-[11.5px] leading-relaxed text-slate-500 dark:text-slate-400">
-            {{ opt.desc }}
-          </p>
-        </div>
-      </button>
-    </div>
+    <p class="text-xs leading-relaxed text-muted-foreground">
+      {{ activeDescription }}
+    </p>
 
     <!-- Detected LAN Subnets Preview -->
-    <div
-      v-if="mode === 'lan_auto'"
-      class="rounded-[9px] border border-slate-900/[0.075] bg-[#F8FAFC] px-3.5 py-2.5 text-[12px] dark:border-white/[0.075] dark:bg-[#0B0E13]"
-    >
+    <div v-if="mode === 'lan_auto'" class="space-y-2 pt-0.5">
       <template v-if="lanSubnets.length > 0">
-        <div class="text-[11.5px] text-slate-500 dark:text-slate-400">
-          节点网卡已自动宣告的直连网段：
-        </div>
-        <div class="mt-1.5 flex flex-wrap gap-1.5">
-          <span
+        <div class="text-xs text-muted-foreground">已上报直连局域网段：</div>
+        <div class="flex flex-wrap gap-1.5">
+          <Badge
             v-for="cidr in lanSubnets"
             :key="cidr"
-            class="inline-flex items-center rounded border border-slate-900/[0.08] bg-white px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-slate-800 dark:border-white/[0.09] dark:bg-[#141820] dark:text-slate-200"
+            variant="outline"
+            class="font-mono text-[11px] font-normal tabular-nums"
           >
-            CIDR {{ cidr }}
-          </span>
+            {{ cidr }}
+          </Badge>
         </div>
       </template>
-      <div v-else class="text-[11.5px] text-slate-500 dark:text-slate-400">
+      <p v-else class="text-xs text-muted-foreground">
         当前节点暂未上报直连局域网段，设备在线连接后将自动识别网卡 CIDR 并动态生效。
-      </div>
+      </p>
     </div>
 
     <!-- Custom CIDR / IP(:Port) Whitelist Editor -->
-    <div
-      v-if="mode === 'custom_list'"
-      class="space-y-2.5 rounded-[9px] border border-slate-900/[0.08] bg-[#F8FAFC] p-3.5 dark:border-white/[0.075] dark:bg-[#0B0E13]"
-    >
-      <div class="flex items-center justify-between gap-2">
-        <label class="text-[12px] font-medium text-slate-700 dark:text-slate-300">
-          允许路由访问的 CIDR 网段或目标 IP(:端口)
-        </label>
-        <button
-          v-if="rules.length > 0"
-          type="button"
-          class="text-[11px] text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 whitespace-nowrap"
-          @click="emit('update:rules', [])"
-        >
-          清空全部
-        </button>
-      </div>
-
+    <div v-if="mode === 'custom_list'" class="space-y-3 pt-0.5">
       <div class="flex items-center gap-2">
-        <input
-          :value="draftRule"
+        <Input
+          :model-value="draftRule"
           type="text"
-          placeholder="输入如 10.24.0.0/24 或 192.168.1.50:22（支持逗号批量粘贴）"
-          class="h-[33px] flex-1 rounded-[7px] border bg-white px-3 font-mono text-[12px] tabular-nums text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:outline-none dark:bg-[#141820] dark:text-slate-100 dark:placeholder:text-slate-500"
-          :class="
-            validationError
-              ? 'border-rose-500/60 focus:border-rose-500 dark:border-rose-400/60'
-              : 'border-slate-900/[0.13] focus:border-slate-900 dark:border-white/[0.13] dark:focus:border-emerald-400'
-          "
-          @input="handleInputUpdate"
+          placeholder="10.24.0.0/24 或 192.168.1.50:22"
+          class="flex-1 font-mono text-xs tabular-nums placeholder:font-sans"
+          :aria-invalid="Boolean(validationError)"
+          @update:model-value="handleDraftChange"
           @keydown.enter.prevent="addDraftRules(true)"
           @blur="addDraftRules(false)"
         />
-        <button
-          type="button"
-          class="inline-flex h-[33px] items-center gap-1 rounded-[7px] border border-slate-900/[0.13] bg-white px-3 text-[12px] font-semibold text-slate-900 whitespace-nowrap transition-colors hover:bg-slate-50 dark:border-white/[0.13] dark:bg-[#141820] dark:text-slate-100 dark:hover:bg-white/[0.06]"
-          @click="addDraftRules(true)"
-        >
-          <Plus class="h-3.5 w-3.5" />
-          添加规则
-        </button>
+        <Button type="button" variant="outline" size="default" @click="addDraftRules(true)">
+          <Plus class="size-4" />
+          添加
+        </Button>
       </div>
 
-      <p v-if="validationError" class="text-[11.5px] text-rose-600 dark:text-rose-400">
+      <p v-if="validationError" class="text-xs text-destructive">
         {{ validationError }}
       </p>
 
-      <!-- Preset Quick-Add Chips -->
-      <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-        <span class="whitespace-nowrap">快捷填入：</span>
-        <button
-          v-for="sample in presetSamples"
-          :key="sample"
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <span>快捷填入：</span>
+          <Button
+            v-for="sample in presetSamples"
+            :key="sample"
+            type="button"
+            variant="outline"
+            size="xs"
+            class="font-mono text-[11px] font-normal tabular-nums"
+            @click="addSample(sample)"
+          >
+            + {{ sample }}
+          </Button>
+        </div>
+
+        <Button
+          v-if="rules.length > 0"
           type="button"
-          class="inline-flex items-center rounded border border-slate-900/[0.08] bg-white px-2 py-0.5 font-mono text-[11px] tabular-nums text-slate-700 whitespace-nowrap transition-colors hover:border-slate-900/25 hover:text-slate-900 dark:border-white/[0.09] dark:bg-[#141820] dark:text-slate-300 dark:hover:border-emerald-400/40 dark:hover:text-emerald-300"
-          @click="addSample(sample)"
+          variant="ghost"
+          size="xs"
+          class="text-muted-foreground hover:text-destructive"
+          @click="emit('update:rules', [])"
         >
-          + {{ sample }}
-        </button>
+          清空全部
+        </Button>
       </div>
 
-      <!-- Active Whitelist Rule Tags -->
-      <div v-if="rules.length > 0" class="flex flex-wrap gap-1.5 pt-1">
-        <span
+      <div v-if="rules.length > 0" class="flex flex-wrap gap-1.5">
+        <Badge
           v-for="rule in rules"
           :key="rule"
-          class="inline-flex items-center gap-1.5 rounded-[6px] border border-slate-900/[0.12] bg-white px-2.5 py-1 font-mono text-[11.5px] font-medium tabular-nums text-slate-800 shadow-[0_1px_1px_rgba(15,23,42,0.03)] dark:border-emerald-400/25 dark:bg-[#141820] dark:text-slate-100 dark:shadow-none"
+          variant="secondary"
+          class="gap-1 py-1 pr-1 pl-2.5 font-mono text-xs font-normal tabular-nums"
         >
           <span>{{ rule }}</span>
-          <button
+          <Button
             type="button"
-            class="rounded p-0.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
+            variant="ghost"
+            size="icon-xs"
+            class="size-4 rounded-full text-muted-foreground hover:text-foreground"
             :aria-label="`移除规则 ${rule}`"
             @click="removeRule(rule)"
           >
-            <X class="h-3 w-3" />
-          </button>
-        </span>
+            <X class="size-3" />
+          </Button>
+        </Badge>
       </div>
-      <p v-else class="text-[11.5px] text-amber-600 dark:text-amber-400">
-        白名单当前为空：请至少添加一条 CIDR 网段或 IP 规则，否则所有跨子网连接请求将被默认拦截。
+      <p v-else class="text-xs text-muted-foreground">
+        白名单当前为空：请至少添加一条 CIDR 网段或 IP 规则，否则跨子网连接请求将被默认拦截。
       </p>
     </div>
   </div>

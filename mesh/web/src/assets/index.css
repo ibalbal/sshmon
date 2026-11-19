@@ -3,42 +3,64 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  /* Tailwind v4 + shadcn/reka-ui tokens (Light-first Paper SaaS) */
+  /* Official shadcn-vue Tailwind v4 tokens — Clean Zinc/Slate Paper Palette */
   --background: #ffffff;
-  --foreground: #0f172a;
+  --foreground: #09090b;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #09090b;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #0f172a;
-  --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #64748b;
-  --accent: #f1f5f9;
-  --accent-foreground: #0f172a;
+  --popover-foreground: #09090b;
+  --primary: #18181b;
+  --primary-foreground: #fafafa;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
   --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --border: #e2e8f0;
-  --input: #cbd5e1;
-  --ring: #059669;
+  --destructive-foreground: #fafafa;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #a1a1aa;
   --radius: 0.625rem;
 
-  /* Web v4 Semantic Surface & Hierarchy Tokens */
-  --shell-bg: #f3f4f6;
-  --canvas-bg: #ffffff;
-  --card-bg: #ffffff;
-  --surface-subtle: #f8fafc;
-  --surface-muted: #f1f5f9;
+  /* Official shadcn Chart Tokens */
+  --chart-1: #10b981;
+  --chart-2: #3b82f6;
+  --chart-3: #f59e0b;
+  --chart-4: #6366f1;
+  --chart-5: #ec4899;
+
+  /* Official shadcn Sidebar Tokens (Inset Paper Canvas) */
+  --sidebar: #f7f7f8;
+  --sidebar-foreground: #18181b;
+  --sidebar-primary: #18181b;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #ececef;
+  --sidebar-accent-foreground: #09090b;
+  --sidebar-border: #e4e4e7;
+  --sidebar-ring: #a1a1aa;
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Plus Jakarta Sans", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  /* Compatibility Semantic Surface Aliases */
+  --shell-bg: var(--sidebar);
+  --canvas-bg: var(--background);
+  --card-bg: var(--card);
+  --surface-subtle: #fafafa;
+  --surface-muted: #f4f4f5;
   --control-bg: #ffffff;
-  --border-hairline: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.14);
-  --border-row: #eef1f5;
-  --ink-primary: #0f172a;
-  --ink-secondary: #475569;
-  --ink-tertiary: #64748b;
-  --ink-muted: #94a3b8;
+  --border-hairline: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --border-row: #f1f1f4;
+  --ink-primary: var(--foreground);
+  --ink-secondary: #52525b;
+  --ink-tertiary: #71717a;
+  --ink-muted: #a1a1aa;
   --emerald: #059669;
   --emerald-soft: #ecfdf5;
   --emerald-border: rgba(5, 150, 105, 0.22);
@@ -48,49 +70,61 @@
   --rose: #e11d48;
   --rose-soft: #fff1f2;
   --rose-border: rgba(225, 29, 72, 0.24);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.035), 0 0 0 1px rgba(15, 23, 42, 0.07);
-  --shadow-inset: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.06);
-  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Plus Jakarta Sans", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace;
 }
 
 .dark {
-  /* Tailwind v4 + shadcn/reka-ui tokens (Obsidian 7% -> 9% -> 11% Hierarchy) */
-  --background: #0e1117;
-  --foreground: #f1f5f9;
-  --card: #141820;
-  --card-foreground: #f1f5f9;
-  --popover: #161b24;
-  --popover-foreground: #f1f5f9;
-  --primary: #f8fafc;
-  --primary-foreground: #090b0e;
-  --secondary: #1a202c;
-  --secondary-foreground: #e2e8f0;
-  --muted: #10141b;
-  --muted-foreground: #94a3b8;
-  --accent: #1c2331;
-  --accent-foreground: #f8fafc;
+  /* Official shadcn-vue Dark Tokens — Calm Zinc/Obsidian (#09090b -> #111215 -> #18181b) */
+  --background: #111215;
+  --foreground: #fafafa;
+  --card: #18181b;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
+  --primary: #fafafa;
+  --primary-foreground: #18181b;
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted: #202024;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
   --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.085);
-  --input: rgba(255, 255, 255, 0.13);
-  --ring: #34d399;
+  --destructive-foreground: #fafafa;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #52525b;
 
-  /* Web v4 Semantic Surface & Hierarchy Tokens (Obsidian Dark) */
-  --shell-bg: #090b0e;
-  --canvas-bg: #0e1117;
-  --card-bg: #141820;
-  --surface-subtle: #10141b;
-  --surface-muted: #181e29;
-  --control-bg: #0b0e13;
-  --border-hairline: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.135);
-  --border-row: rgba(255, 255, 255, 0.06);
-  --ink-primary: #f1f5f9;
-  --ink-secondary: #94a3b8;
-  --ink-tertiary: #64748b;
-  --ink-muted: #475569;
+  /* Official shadcn Chart Tokens (Dark) */
+  --chart-1: #34d399;
+  --chart-2: #60a5fa;
+  --chart-3: #fbbf24;
+  --chart-4: #818cf8;
+  --chart-5: #f472b6;
+
+  /* Official shadcn Sidebar Tokens (Deepest Obsidian #09090b) */
+  --sidebar: #09090b;
+  --sidebar-foreground: #f4f4f5;
+  --sidebar-primary: #fafafa;
+  --sidebar-primary-foreground: #18181b;
+  --sidebar-accent: #18181b;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #1f1f23;
+  --sidebar-ring: #52525b;
+
+  /* Compatibility Semantic Surface Aliases (Dark) */
+  --shell-bg: var(--sidebar);
+  --canvas-bg: var(--background);
+  --card-bg: var(--card);
+  --surface-subtle: #141519;
+  --surface-muted: #202024;
+  --control-bg: #111215;
+  --border-hairline: #27272a;
+  --border-strong: #3f3f46;
+  --border-row: #222226;
+  --ink-primary: var(--foreground);
+  --ink-secondary: #a1a1aa;
+  --ink-tertiary: #71717a;
+  --ink-muted: #52525b;
   --emerald: #34d399;
   --emerald-soft: rgba(16, 185, 129, 0.12);
   --emerald-border: rgba(52, 211, 153, 0.25);
@@ -100,8 +134,6 @@
   --rose: #fb7185;
   --rose-soft: rgba(244, 63, 94, 0.13);
   --rose-border: rgba(251, 113, 133, 0.26);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.075);
-  --shadow-inset: 0 1px 3px rgba(0, 0, 0, 0.36);
 }
 
 @theme inline {
@@ -124,6 +156,19 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
   --radius-sm: calc(var(--radius) - 4px);
@@ -132,16 +177,142 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* Official shadcn / Reka UI Overlay & Popover Animations (Tailwind v4) */
+@keyframes shadcn-enter {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+    transform: translate3d(
+        var(--tw-enter-translate-x, 0),
+        var(--tw-enter-translate-y, 0),
+        0
+      )
+      scale3d(
+        var(--tw-enter-scale, 1),
+        var(--tw-enter-scale, 1),
+        var(--tw-enter-scale, 1)
+      );
+  }
+}
+
+@keyframes shadcn-exit {
+  to {
+    opacity: var(--tw-exit-opacity, 1);
+    transform: translate3d(
+        var(--tw-exit-translate-x, 0),
+        var(--tw-exit-translate-y, 0),
+        0
+      )
+      scale3d(
+        var(--tw-exit-scale, 1),
+        var(--tw-exit-scale, 1),
+        var(--tw-exit-scale, 1)
+      );
+  }
+}
+
+@utility animate-in {
+  animation-name: shadcn-enter;
+  animation-duration: var(--tw-duration, 160ms);
+  animation-timing-function: var(--tw-ease, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@utility animate-out {
+  animation-name: shadcn-exit;
+  animation-duration: var(--tw-duration, 140ms);
+  animation-timing-function: var(--tw-ease, cubic-bezier(0.4, 0, 1, 1));
+}
+
+@utility fade-in-0 {
+  --tw-enter-opacity: 0;
+}
+
+@utility fade-out-0 {
+  --tw-exit-opacity: 0;
+}
+
+@utility zoom-in-95 {
+  --tw-enter-scale: 0.95;
+}
+
+@utility zoom-out-95 {
+  --tw-exit-scale: 0.95;
+}
+
+@utility slide-in-from-right {
+  --tw-enter-translate-x: 100%;
+}
+
+@utility slide-out-to-right {
+  --tw-exit-translate-x: 100%;
+}
+
+@utility slide-in-from-left {
+  --tw-enter-translate-x: -100%;
+}
+
+@utility slide-out-to-left {
+  --tw-exit-translate-x: -100%;
+}
+
+@utility slide-in-from-top {
+  --tw-enter-translate-y: -100%;
+}
+
+@utility slide-out-to-top {
+  --tw-exit-translate-y: -100%;
+}
+
+@utility slide-in-from-bottom {
+  --tw-enter-translate-y: 100%;
+}
+
+@utility slide-out-to-bottom {
+  --tw-exit-translate-y: 100%;
+}
+
+@utility slide-in-from-top-2 {
+  --tw-enter-translate-y: -0.5rem;
+}
+
+@utility slide-in-from-bottom-2 {
+  --tw-enter-translate-y: 0.5rem;
+}
+
+@utility slide-in-from-left-2 {
+  --tw-enter-translate-x: -0.5rem;
+}
+
+@utility slide-in-from-right-2 {
+  --tw-enter-translate-x: 0.5rem;
+}
+
+@utility slide-out-to-top-2 {
+  --tw-exit-translate-y: -0.5rem;
+}
+
+@utility slide-out-to-bottom-2 {
+  --tw-exit-translate-y: 0.5rem;
+}
+
+@utility slide-out-to-left-2 {
+  --tw-exit-translate-x: -0.5rem;
+}
+
+@utility slide-out-to-right-2 {
+  --tw-exit-translate-x: 0.5rem;
+}
+
 @layer base {
   * {
-    @apply border-border;
+    @apply border-border outline-ring/50;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.22) transparent;
   }
 
   body {
-    background-color: var(--shell-bg);
-    color: var(--ink-primary);
+    @apply bg-background text-foreground;
     font-family: var(--font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
@@ -152,7 +323,39 @@
   }
 }
 
-/* Precision Typography Utilities */
+/* Global Minimalist Scrollbar Polish — Zero Native OS Track Borders */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+  border: 0;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(100, 116, 139, 0.36);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.22);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(148, 163, 184, 0.36);
+}
+
+/* Precision Typography Utilities (shared across views) */
 .tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -160,79 +363,4 @@
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-}
-
-/* Web v4 Reusable Crisp Surface & Concentric Control Classes */
-.v4-card {
-  background-color: var(--card-bg);
-  border: 1px solid var(--border-hairline);
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-
-.dark .v4-card {
-  box-shadow: none;
-}
-
-/* Concentric Radii Segmented Tabs: outer 8px - padding 3px = inner 5px */
-.v4-seg-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  background-color: var(--surface-muted);
-  padding: 3px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-}
-
-.dark .v4-seg-tabs {
-  background-color: var(--control-bg);
-  border-color: var(--border-row);
-}
-
-.v4-seg-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 4.5px 10px;
-  border-radius: 5px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-
-.v4-seg-tab:hover {
-  color: var(--ink-primary);
-}
-
-.v4-seg-tab.active,
-.v4-seg-tab[data-state="active"],
-.v4-seg-tab[aria-selected="true"] {
-  background-color: #ffffff;
-  color: var(--ink-primary);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
-}
-
-.dark .v4-seg-tab.active,
-.dark .v4-seg-tab[data-state="active"],
-.dark .v4-seg-tab[aria-selected="true"] {
-  background-color: #1e2430;
-  color: #f8fafc;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-}
-
-/* Subtle atmospheric login canvas */
-.mesh-grid-bg {
-  background-color: var(--shell-bg);
-  background-image:
-    radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.055), transparent 48%);
-}
-
-.dark .mesh-grid-bg {
-  background-image:
-    radial-gradient(circle at 50% 0%, rgba(52, 211, 153, 0.07), transparent 48%);
 }

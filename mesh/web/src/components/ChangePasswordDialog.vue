@@ -3,6 +3,8 @@ import { ref, watch } from 'vue'
 import { AlertCircle, Eye, EyeOff, KeyRound } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -11,7 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -83,47 +84,41 @@ async function handleSubmit() {
 
 <template>
   <Dialog :open="open" @update:open="(val) => emit('update:open', val)">
-    <DialogContent
-      class="sm:max-w-[400px] border-[var(--border-hairline)] bg-[var(--card-bg)] p-6 shadow-xl"
-    >
+    <DialogContent class="sm:max-w-[425px]">
       <DialogHeader>
-        <DialogTitle class="flex items-center gap-2 text-[15px] font-semibold text-[var(--ink-primary)]">
-          <span
-            class="inline-flex h-6 w-6 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-primary)]"
-          >
-            <KeyRound class="h-3.5 w-3.5" />
-          </span>
-          修改账号登录密码
+        <DialogTitle class="flex items-center gap-2 text-base font-semibold">
+          <KeyRound class="text-muted-foreground size-4" />
+          <span>修改账号登录密码</span>
         </DialogTitle>
-        <DialogDescription class="text-[12px] text-[var(--ink-tertiary)]">
+        <DialogDescription>
           修改后当前浏览器会话保持有效，其他终端刷新令牌时需重新登录。
         </DialogDescription>
       </DialogHeader>
 
-      <form class="space-y-3.5" @submit.prevent="handleSubmit">
-        <div
+      <form class="space-y-4" @submit.prevent="handleSubmit">
+        <Alert
           v-if="errorMsg"
-          role="alert"
-          class="flex items-start gap-2 rounded-[8px] border border-[var(--rose-border)] bg-[var(--rose-soft)] px-3 py-2 text-[12px] text-[var(--rose)]"
+          variant="destructive"
+          class="border-destructive/30 bg-destructive/5 py-2.5"
         >
-          <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{{ errorMsg }}</span>
-        </div>
+          <AlertCircle />
+          <AlertDescription>{{ errorMsg }}</AlertDescription>
+        </Alert>
 
-        <div class="space-y-1.5">
+        <div class="space-y-2">
           <div class="flex items-center justify-between">
-            <Label for="cur-pass" class="text-[12.5px] font-medium text-[var(--ink-secondary)]">
-              当前密码
-            </Label>
-            <button
+            <Label for="cur-pass">当前密码</Label>
+            <Button
               type="button"
-              class="inline-flex items-center gap-1 text-[11.5px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
+              variant="ghost"
+              size="xs"
+              class="text-muted-foreground hover:text-foreground h-6 px-1.5 text-xs font-normal"
               @click="showPasswords = !showPasswords"
             >
-              <EyeOff v-if="showPasswords" class="h-3 w-3" />
-              <Eye v-else class="h-3 w-3" />
+              <EyeOff v-if="showPasswords" class="size-3" />
+              <Eye v-else class="size-3" />
               <span>{{ showPasswords ? '隐藏明文' : '显示明文' }}</span>
-            </button>
+            </Button>
           </div>
           <Input
             id="cur-pass"
@@ -131,35 +126,28 @@ async function handleSubmit() {
             :type="showPasswords ? 'text' : 'password'"
             autocomplete="current-password"
             placeholder="输入当前登录密码"
-            class="h-9 bg-[var(--control-bg)] text-[13px]"
           />
         </div>
 
-        <div class="space-y-1.5">
-          <Label for="new-pass" class="text-[12.5px] font-medium text-[var(--ink-secondary)]">
-            新密码
-          </Label>
+        <div class="space-y-2">
+          <Label for="new-pass">新密码</Label>
           <Input
             id="new-pass"
             v-model="newPassword"
             :type="showPasswords ? 'text' : 'password'"
             autocomplete="new-password"
             placeholder="至少 6 位字符"
-            class="h-9 bg-[var(--control-bg)] text-[13px]"
           />
         </div>
 
-        <div class="space-y-1.5">
-          <Label for="confirm-pass" class="text-[12.5px] font-medium text-[var(--ink-secondary)]">
-            确认新密码
-          </Label>
+        <div class="space-y-2">
+          <Label for="confirm-pass">确认新密码</Label>
           <Input
             id="confirm-pass"
             v-model="confirmPassword"
             :type="showPasswords ? 'text' : 'password'"
             autocomplete="new-password"
             placeholder="再次输入新密码"
-            class="h-9 bg-[var(--control-bg)] text-[13px]"
           />
         </div>
 
@@ -168,12 +156,11 @@ async function handleSubmit() {
             type="button"
             variant="outline"
             size="sm"
-            class="h-8 text-[12.5px]"
             @click="emit('update:open', false)"
           >
             取消
           </Button>
-          <Button type="submit" size="sm" class="h-8 text-[12.5px] font-semibold" :disabled="submitting">
+          <Button type="submit" size="sm" :disabled="submitting">
             {{ submitting ? '正在保存...' : '确认修改' }}
           </Button>
         </DialogFooter>

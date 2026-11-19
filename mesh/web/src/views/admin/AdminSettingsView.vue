@@ -1,21 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import {
-  CheckCircle2,
-  KeyRound,
-  RefreshCw,
-  Save,
-  Upload,
-  X,
-} from 'lucide-vue-next'
+import { RotateCcw, Save, Upload, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import type { ServerSettings } from '@/types/api'
 import { formatBandwidthKbps } from '@/lib/utils'
 import { useToast } from '@/composables/useToast'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 
 const { toast } = useToast()
 
@@ -28,16 +32,16 @@ const defaultRelayPresets = [
 
 const draft = reactive({
   openSignup: true,
-  initNodeLimit: 20,
-  initRelayKbps: 4096,
+  initNodeLimit: 20 as number | string,
+  initRelayKbps: 4096 as number | string,
   publicUrl: '',
-  stunPrimaryPort: 3478,
-  stunSecondaryPort: 3479,
+  stunPrimaryPort: 3478 as number | string,
+  stunSecondaryPort: 3479 as number | string,
   pushActive: false,
   teamId: '',
   keyId: '',
   bundleId: 'local.sshmon.ios',
-  environment: 'production' as 'production' | 'sandbox',
+  environment: 'production' as string,
   pemInput: '',
   keyStoredOnServer: false,
 })
@@ -85,6 +89,12 @@ const liveRelayPreview = computed(() => {
   return formatBandwidthKbps(kbps)
 })
 
+const p8KeyStatusLabel = computed(() => {
+  if (draft.pemInput.trim()) return '待保存新 .p8 密钥'
+  if (draft.keyStoredOnServer) return '.p8 私钥已托管'
+  return '尚未导入 .p8 私钥'
+})
+
 function triggerP8Upload() {
   p8FileInput.value?.click()
 }
@@ -123,7 +133,7 @@ async function handleSave() {
     return
   }
   if (port1 === port2) {
-    errorMsg.value = 'STUN 探测端口 1 与端口 2 不能相同（对称 NAT 映射检测需要两个独立 UDP 端口）'
+    errorMsg.value = 'STUN 主探测端口与辅助探测端口不能相同（对称型 NAT 步长采样需要两个独立 UDP 端口）'
     return
   }
 
@@ -136,7 +146,7 @@ async function handleSave() {
 
   if (pushActive) {
     if (!teamId || !keyId || !bundleId) {
-      errorMsg.value = '启用 APNs 推送时，必须完整填写 Team ID、Key ID 与 Bundle ID'
+      errorMsg.value = '启用 APNs 推送时，必须完整填写团队标识、密钥标识与应用包名'
       return
     }
     if (!draft.keyStoredOnServer && !newPrivateKey) {
@@ -183,416 +193,372 @@ async function handleSave() {
 
 <template>
   <form @submit.prevent="handleSave" class="space-y-6">
-    <!-- Editorial Page Header -->
-    <div class="flex flex-col gap-3 border-b border-[#EEF1F5] dark:border-white/[0.06] pb-4 sm:flex-row sm:items-end sm:justify-between">
-      <div>
-        <h1 class="text-[21px] font-bold tracking-[-0.025em] text-slate-900 dark:text-slate-50">
+    <!-- Page Header -->
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="space-y-1">
+        <h1 class="text-2xl font-semibold tracking-tight text-foreground">
           网关与 APNs 配置
         </h1>
-        <p class="mt-0.5 text-[12.5px] text-slate-500 dark:text-slate-400">
+        <p class="text-sm text-muted-foreground">
           统一管理平台租户准入策略、公网信令与双端口 STUN 穿透地址，以及 Apple APNs 7×24 实时告警推送密钥。
         </p>
       </div>
 
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          :disabled="loading || saving"
-          @click="loadSettings"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-slate-900/[0.13] dark:border-white/[0.13] bg-white dark:bg-[#141820] px-3 text-[12.5px] font-medium text-slate-700 dark:text-slate-200 transition-colors hover:bg-slate-50 dark:hover:bg-[#1A202C] disabled:opacity-50 whitespace-nowrap"
-        >
-          <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'animate-spin' : ''" />
-          <span>重新加载</span>
-        </button>
-
-        <button
-          type="submit"
-          :disabled="saving || loading"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 px-3.5 text-[12.5px] font-semibold text-white dark:text-[#090B0E] shadow-[0_1px_2px_rgba(15,23,42,0.14)] dark:shadow-none transition-colors hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 whitespace-nowrap"
-        >
-          <Save class="h-3.5 w-3.5" />
-          <span>{{ saving ? '正在保存...' : '保存系统配置' }}</span>
-        </button>
-      </div>
+      <Button type="submit" size="sm" :disabled="saving || loading">
+        <Save class="size-3.5" />
+        {{ saving ? '正在保存...' : '保存系统配置' }}
+      </Button>
     </div>
 
     <Alert v-if="errorMsg" variant="destructive">
       <AlertDescription>{{ errorMsg }}</AlertDescription>
     </Alert>
 
+    <Separator />
+
     <!-- Section 1: Tenant Admission & Default Quotas (1:2 Grid) -->
     <section class="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div class="space-y-1.5 lg:col-span-1">
-        <h2 class="text-[14.5px] font-semibold text-slate-900 dark:text-slate-100">
+        <h2 class="text-sm font-semibold text-foreground">
           租户准入与默认配额
         </h2>
-        <p class="text-[12.5px] leading-relaxed text-slate-500 dark:text-slate-400">
-          控制系统是否开放访客自助注册，并定义新开通普通租户的初始注册设备容量与中继令牌桶带宽上限。已有租户的独立配额不受默认值变更影响。
+        <p class="text-sm leading-relaxed text-muted-foreground">
+          控制系统是否开放访客自助注册，并定义新开通普通租户的初始注册设备容量与密文中继令牌桶带宽上限。已有租户的独立配额不受默认值变更影响。
         </p>
       </div>
 
-      <div
-        class="lg:col-span-2 space-y-4 rounded-[12px] border border-slate-900/[0.075] dark:border-white/[0.075] bg-white dark:bg-[#141820] p-5 shadow-[0_1px_2px_rgba(15,23,42,0.035)] dark:shadow-none"
-      >
-        <div
-          class="flex items-center justify-between gap-4 rounded-[9px] border border-slate-900/[0.06] dark:border-white/[0.06] bg-slate-50/70 dark:bg-[#0B0E13] px-4 py-3"
-        >
-          <div class="space-y-0.5">
-            <div class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-              允许开放自助注册
+      <Card class="lg:col-span-2 py-0 pb-6">
+        <CardContent class="space-y-4 pt-6">
+          <div class="flex items-center justify-between gap-4">
+            <div class="space-y-1">
+              <Label for="cfg-open-signup" class="text-sm font-medium">
+                允许开放自助注册
+              </Label>
+              <p class="text-xs text-muted-foreground">
+                关闭后仅允许平台管理员在后台手动创建租户账号，登录页与客户端将隐藏公开注册入口。
+              </p>
             </div>
-            <p class="text-[12px] text-slate-500 dark:text-slate-400">
-              关闭后仅允许平台管理员在后台手动创建租户账号，登录页与客户端将隐藏公开注册入口。
-            </p>
-          </div>
-          <Switch v-model="draft.openSignup" />
-        </div>
-
-        <div class="grid gap-4 sm:grid-cols-2 tabular-nums">
-          <div class="space-y-1.5">
-            <Label for="cfg-default-nodes">新租户默认节点上限</Label>
-            <Input
-              id="cfg-default-nodes"
-              v-model="draft.initNodeLimit"
-              type="number"
-              min="0"
-              class="font-mono tabular-nums"
-            />
-            <p class="text-[11.5px] text-slate-500 dark:text-slate-400">
-              单位：台（填 0 表示默认不限制接入设备数量）。
-            </p>
+            <Switch id="cfg-open-signup" v-model="draft.openSignup" />
           </div>
 
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <Label for="cfg-default-kbps">新租户默认中继带宽上限 Kbps</Label>
-              <span class="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                {{ liveRelayPreview }}
-              </span>
+          <Separator />
+
+          <div class="grid gap-4 sm:grid-cols-2 tabular-nums">
+            <div class="space-y-2">
+              <div class="flex h-5 items-center">
+                <Label for="cfg-default-nodes">新租户默认节点上限 (台)</Label>
+              </div>
+              <Input
+                id="cfg-default-nodes"
+                v-model="draft.initNodeLimit"
+                type="number"
+                min="0"
+                class="font-mono tabular-nums"
+              />
+              <p class="text-xs text-muted-foreground">
+                填 0 表示默认不限制接入设备数量。
+              </p>
             </div>
-            <Input
-              id="cfg-default-kbps"
-              v-model="draft.initRelayKbps"
-              type="number"
-              min="0"
-              class="font-mono tabular-nums"
-            />
-            <div class="flex flex-wrap items-center gap-1 pt-0.5">
-              <button
-                v-for="preset in defaultRelayPresets"
-                :key="preset.kbps"
-                type="button"
-                @click="draft.initRelayKbps = preset.kbps"
-                class="rounded-[5px] border px-2 py-0.5 font-mono text-[10.5px] transition-colors tabular-nums whitespace-nowrap"
-                :class="
-                  Number(draft.initRelayKbps) === preset.kbps
-                    ? 'border-slate-900 dark:border-emerald-400 bg-slate-900 dark:bg-emerald-500/20 text-white dark:text-emerald-300 font-semibold'
-                    : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E13] text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-white/25'
-                "
-              >
-                {{ preset.label }}
-              </button>
+
+            <div class="space-y-2">
+              <div class="flex h-5 items-center justify-between gap-2">
+                <Label for="cfg-default-kbps">新租户默认中继带宽上限 (Kbps)</Label>
+                <span class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                  {{ liveRelayPreview }}
+                </span>
+              </div>
+              <Input
+                id="cfg-default-kbps"
+                v-model="draft.initRelayKbps"
+                type="number"
+                min="0"
+                class="font-mono tabular-nums"
+              />
+              <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <Button
+                  v-for="preset in defaultRelayPresets"
+                  :key="preset.kbps"
+                  type="button"
+                  size="xs"
+                  :variant="Number(draft.initRelayKbps) === preset.kbps ? 'secondary' : 'outline'"
+                  class="font-mono tabular-nums"
+                  @click="draft.initRelayKbps = preset.kbps"
+                >
+                  {{ preset.label }}
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
     </section>
 
-    <div class="h-px bg-[#EEF1F5] dark:bg-white/[0.06]" />
+    <Separator />
 
     <!-- Section 2: Public Signaling & Dual-Port STUN Gateway (1:2 Grid) -->
     <section class="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div class="space-y-1.5 lg:col-span-1">
-        <h2 class="text-[14.5px] font-semibold text-slate-900 dark:text-slate-100">
+        <h2 class="text-sm font-semibold text-foreground">
           公网信令与 STUN 穿透网关
         </h2>
-        <p class="text-[12.5px] leading-relaxed text-slate-500 dark:text-slate-400">
-          用于生成跨号共享深链接并供组网守护进程执行双端口 RFC 5389 映射检测，自动判别 Easy Cone 与顺序对称 NAT 步长。
+        <p class="text-sm leading-relaxed text-muted-foreground">
+          用于签发跨号共享深链接并供组网守护进程执行双端口 RFC 5389 映射采样，自动识别锥型 NAT 与顺序对称 NAT 步长。
         </p>
       </div>
 
-      <div
-        class="lg:col-span-2 space-y-4 rounded-[12px] border border-slate-900/[0.075] dark:border-white/[0.075] bg-white dark:bg-[#141820] p-5 shadow-[0_1px_2px_rgba(15,23,42,0.035)] dark:shadow-none"
-      >
-        <div class="space-y-1.5">
-          <Label for="cfg-public-url">公网服务地址 URL</Label>
-          <Input
-            id="cfg-public-url"
-            v-model="draft.publicUrl"
-            placeholder="例如: https://mesh.sshmon.io 或 http://203.0.113.10:8090"
-            class="font-mono text-[13px]"
-          />
-          <p class="text-[11.5px] text-slate-500 dark:text-slate-400">
-            签发 <code class="font-mono text-[11px]">sshmon://share/...</code> 链接与节点引导接入时使用；留空则按当前请求主机名自动推断。
-          </p>
-        </div>
-
-        <div class="grid gap-4 sm:grid-cols-2 tabular-nums">
-          <div class="space-y-1.5">
-            <Label for="cfg-stun-port-1">STUN 探测端口 1</Label>
+      <Card class="lg:col-span-2 py-0 pb-6">
+        <CardContent class="space-y-4 pt-6">
+          <div class="space-y-2">
+            <Label for="cfg-public-url">公网服务地址</Label>
             <Input
-              id="cfg-stun-port-1"
-              v-model="draft.stunPrimaryPort"
-              type="number"
-              min="1"
-              max="65535"
-              class="font-mono tabular-nums"
+              id="cfg-public-url"
+              v-model="draft.publicUrl"
+              placeholder="例如: https://mesh.example.com 或 http://203.0.113.10:8090"
+              class="font-mono text-sm"
             />
-          </div>
-
-          <div class="space-y-1.5">
-            <Label for="cfg-stun-port-2">STUN 探测端口 2</Label>
-            <Input
-              id="cfg-stun-port-2"
-              v-model="draft.stunSecondaryPort"
-              type="number"
-              min="1"
-              max="65535"
-              class="font-mono tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div
-          class="rounded-[8px] border border-slate-900/[0.06] dark:border-white/[0.06] bg-slate-50/70 dark:bg-[#0B0E13] px-3.5 py-2.5 text-[12px] text-slate-600 dark:text-slate-400 tabular-nums"
-        >
-          安全组放行提示：请在宿主机防火墙同时开放 UDP
-          <code class="font-mono font-semibold text-slate-900 dark:text-slate-200">:{{ draft.stunPrimaryPort || 3478 }}</code>
-          与
-          <code class="font-mono font-semibold text-slate-900 dark:text-slate-200">:{{ draft.stunSecondaryPort || 3479 }}</code>
-          双端口，确保客户端完成两次独立映射采样以提升直连打洞率。
-        </div>
-      </div>
-    </section>
-
-    <div class="h-px bg-[#EEF1F5] dark:bg-white/[0.06]" />
-
-    <!-- Section 3: Apple APNs 7x24 Alert Gateway (1:2 Grid) -->
-    <section class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-      <div class="space-y-2.5 lg:col-span-1">
-        <div class="space-y-1.5">
-          <h2 class="text-[14.5px] font-semibold text-slate-900 dark:text-slate-100">
-            Apple APNs 7×24 告警网关
-          </h2>
-          <p class="text-[12.5px] leading-relaxed text-slate-500 dark:text-slate-400">
-            基于 HTTP/2 与 ES256 令牌签名直连 Apple 官方推送网关，在主机 CPU/内存/磁盘越限或节点失联时向 iPhone 与 Apple Watch 发送时效性紧急告警。
-          </p>
-        </div>
-
-        <div>
-          <span
-            v-if="draft.keyStoredOnServer"
-            class="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-50 dark:bg-emerald-500/12 px-2.5 py-1 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-400"
-          >
-            <CheckCircle2 class="h-3.5 w-3.5" />
-            <span>.p8 私钥状态：已在服务端加密就绪</span>
-          </span>
-          <span
-            v-else
-            class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.06] px-2.5 py-1 text-[11.5px] font-medium text-slate-600 dark:text-slate-400"
-          >
-            <KeyRound class="h-3.5 w-3.5" />
-            <span>.p8 私钥状态：尚未导入</span>
-          </span>
-        </div>
-      </div>
-
-      <div
-        class="lg:col-span-2 space-y-4 rounded-[12px] border border-slate-900/[0.075] dark:border-white/[0.075] bg-white dark:bg-[#141820] p-5 shadow-[0_1px_2px_rgba(15,23,42,0.035)] dark:shadow-none"
-      >
-        <!-- Enable APNs Switch + .p8 Status Pill -->
-        <div
-          class="flex flex-wrap items-center justify-between gap-3 rounded-[9px] border border-slate-900/[0.06] dark:border-white/[0.06] bg-slate-50/70 dark:bg-[#0B0E13] px-4 py-3"
-        >
-          <div class="space-y-0.5">
-            <div class="flex items-center gap-2">
-              <span class="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                启用 APNs 推送
-              </span>
-              <span
-                v-if="draft.keyStoredOnServer"
-                class="rounded-full border border-emerald-500/20 bg-emerald-50 dark:bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300"
-              >
-                .p8 已托管
-              </span>
-            </div>
-            <p class="text-[12px] text-slate-500 dark:text-slate-400">
-              启用后云端迟滞告警引擎将自动向绑定设备下发时效性告警与恢复通知。
+            <p class="text-xs text-muted-foreground">
+              生成跨号共享链接与节点接入引导时使用；留空则按当前访问主机名自动推断。
             </p>
           </div>
-          <Switch v-model="draft.pushActive" />
-        </div>
 
-        <!-- Concentric Environment Selector -->
-        <div class="space-y-1.5">
-          <Label>推送环境 Production / Sandbox</Label>
-          <div
-            class="inline-flex w-full sm:w-auto items-center gap-0.5 rounded-[8px] bg-slate-100 dark:bg-[#0B0E13] border border-transparent dark:border-white/[0.06] p-[3px]"
-          >
-            <button
-              type="button"
-              @click="draft.environment = 'production'"
-              class="flex-1 sm:flex-initial rounded-[5px] px-3 py-1.5 text-[12px] transition-all whitespace-nowrap"
-              :class="
-                draft.environment === 'production'
-                  ? 'bg-white dark:bg-[#1E2430] font-semibold text-slate-900 dark:text-slate-50 shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-none'
-                  : 'font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              "
-            >
-              Production · 正式生产环境
-            </button>
-            <button
-              type="button"
-              @click="draft.environment = 'sandbox'"
-              class="flex-1 sm:flex-initial rounded-[5px] px-3 py-1.5 text-[12px] transition-all whitespace-nowrap"
-              :class="
-                draft.environment === 'sandbox'
-                  ? 'bg-white dark:bg-[#1E2430] font-semibold text-slate-900 dark:text-slate-50 shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-none'
-                  : 'font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              "
-            >
-              Sandbox · 沙盒调试环境
-            </button>
-          </div>
-          <p class="text-[11.5px] text-slate-500 dark:text-slate-400">
-            TestFlight 与 App Store 正式包请选择 Production；Xcode 本地真机联调请选择 Sandbox。
-          </p>
-        </div>
+          <Separator />
 
-        <!-- Team ID / Key ID / Bundle ID -->
-        <div class="grid gap-4 sm:grid-cols-3">
-          <div class="space-y-1.5">
-            <Label for="cfg-apns-team">Team ID</Label>
-            <Input
-              id="cfg-apns-team"
-              v-model="draft.teamId"
-              placeholder="10 位团队标识"
-              maxlength="32"
-              class="font-mono text-[13px]"
-            />
-          </div>
-
-          <div class="space-y-1.5">
-            <Label for="cfg-apns-key">Key ID</Label>
-            <Input
-              id="cfg-apns-key"
-              v-model="draft.keyId"
-              placeholder="10 位密钥标识"
-              maxlength="32"
-              class="font-mono text-[13px]"
-            />
-          </div>
-
-          <div class="space-y-1.5">
-            <Label for="cfg-apns-bundle">Bundle ID</Label>
-            <Input
-              id="cfg-apns-bundle"
-              v-model="draft.bundleId"
-              placeholder="local.sshmon.ios"
-              class="font-mono text-[13px]"
-            />
-          </div>
-        </div>
-
-        <!-- .p8 PEM Private Key Upload / Replace -->
-        <div class="space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <Label for="cfg-apns-pem">.p8 签名私钥 (PEM 只写托管)</Label>
-              <span
-                v-if="draft.keyStoredOnServer && !draft.pemInput"
-                class="rounded-full border border-emerald-500/20 bg-emerald-50 dark:bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400"
-              >
-                ● 当前密钥有效
-              </span>
-              <span
-                v-else-if="draft.pemInput"
-                class="rounded-full border border-amber-500/25 bg-amber-50 dark:bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300"
-              >
-                待保存替换新密钥
-              </span>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <span
-                v-if="selectedP8FileName"
-                class="font-mono text-[11px] text-slate-500 dark:text-slate-400"
-              >
-                {{ selectedP8FileName }}
-              </span>
-
-              <button
-                v-if="draft.pemInput"
-                type="button"
-                @click="clearPendingPem"
-                class="inline-flex h-7 items-center gap-1 rounded-[6px] border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0B0E13] px-2 text-[11.5px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <X class="h-3 w-3" />
-                <span>清空</span>
-              </button>
-
-              <input
-                ref="p8FileInput"
-                type="file"
-                accept=".p8,.pem,text/plain"
-                class="hidden"
-                @change="handleP8FileSelected"
+          <div class="grid gap-4 sm:grid-cols-2 tabular-nums">
+            <div class="space-y-2">
+              <Label for="cfg-stun-port-1">STUN 主探测端口 (UDP)</Label>
+              <Input
+                id="cfg-stun-port-1"
+                v-model="draft.stunPrimaryPort"
+                type="number"
+                min="1"
+                max="65535"
+                class="font-mono tabular-nums"
               />
-              <button
-                type="button"
-                @click="triggerP8Upload"
-                class="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-slate-900/[0.13] dark:border-white/[0.13] bg-white dark:bg-[#181E29] px-2.5 text-[12px] font-medium text-slate-900 dark:text-slate-100 transition-colors hover:bg-slate-50 dark:hover:bg-[#202736] whitespace-nowrap"
-              >
-                <Upload class="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-                <span>导入 .p8 文件</span>
-              </button>
+            </div>
+
+            <div class="space-y-2">
+              <Label for="cfg-stun-port-2">STUN 辅助探测端口 (UDP)</Label>
+              <Input
+                id="cfg-stun-port-2"
+                v-model="draft.stunSecondaryPort"
+                type="number"
+                min="1"
+                max="65535"
+                class="font-mono tabular-nums"
+              />
             </div>
           </div>
 
-          <textarea
-            id="cfg-apns-pem"
-            v-model="draft.pemInput"
-            rows="5"
-            :placeholder="
-              draft.keyStoredOnServer
-                ? '服务端已加密保存 .p8 私钥（出于安全策略不回显原文）。留空直接保存将保留现有私钥；粘贴新 PEM 内容或导入新 .p8 文件即可无缝轮换密钥。'
-                : '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg...\n-----END PRIVATE KEY-----'
-            "
-            class="w-full rounded-[8px] border border-slate-900/[0.12] dark:border-white/[0.1] bg-slate-50/60 dark:bg-[#0B0E13] px-3 py-2.5 font-mono text-[12px] leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:bg-white dark:focus:bg-[#0E1219] focus:outline-none"
-          />
-          <p class="text-[11.5px] text-slate-500 dark:text-slate-400">
-            只写保护机制：私钥提交后仅驻留服务端受控存储，读取配置接口永不返回私钥明文；ES256 签名令牌在内存自动续期并自动剔除失效设备标识。
+          <p class="text-xs text-muted-foreground tabular-nums">
+            安全组放行提示：请在宿主机防火墙同时开放 UDP
+            <span class="font-mono font-medium text-foreground">
+              :{{ draft.stunPrimaryPort || 3478 }}
+            </span>
+            与
+            <span class="font-mono font-medium text-foreground">
+              :{{ draft.stunSecondaryPort || 3479 }}
+            </span>
+            双端口，确保客户端完成独立映射对比以提升直连打洞率。
           </p>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
     </section>
 
-    <!-- Bottom Action Bar -->
-    <div
-      class="flex flex-col gap-3 rounded-[12px] border border-slate-900/[0.075] dark:border-white/[0.075] bg-[#FAFBFD] dark:bg-[#141820] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-    >
-      <div class="text-[12px] text-slate-500 dark:text-slate-400">
-        所有网关与推送配置保存后立即在控制面生效，无需重启服务进程。
+    <Separator />
+
+    <!-- Section 3: Apple APNs 7x24 Alert Push Gateway (1:2 Grid) -->
+    <section class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div class="space-y-3 lg:col-span-1">
+        <div class="space-y-1.5">
+          <h2 class="text-sm font-semibold text-foreground">
+            Apple APNs 7×24 告警网关
+          </h2>
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            基于 HTTP/2 与 ES256 令牌签名直连 Apple 推送服务，在主机负载越限或节点离线时向 iPhone 与 Apple Watch 下发时效性告警通知。
+          </p>
+        </div>
+
+        <Badge variant="outline" class="gap-1.5 font-normal">
+          <span
+            class="size-2 rounded-full"
+            :class="
+              draft.pemInput.trim()
+                ? 'bg-amber-500'
+                : draft.keyStoredOnServer
+                  ? 'bg-emerald-500'
+                  : 'bg-muted-foreground/40'
+            "
+          />
+          {{ p8KeyStatusLabel }}
+        </Badge>
       </div>
 
+      <Card class="lg:col-span-2 py-0 pb-6">
+        <CardContent class="space-y-4 pt-6">
+          <!-- Enable APNs Switch -->
+          <div class="flex items-center justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <Label for="cfg-apns-enabled" class="text-sm font-medium">
+                  启用 APNs 实时告警推送
+                </Label>
+                <Badge variant="outline" class="text-[11px] font-normal">
+                  {{ draft.keyStoredOnServer ? '.p8 已就绪' : '待导入 .p8' }}
+                </Badge>
+              </div>
+              <p class="text-xs text-muted-foreground">
+                启用后云端迟滞告警引擎将自动向绑定设备推送越限触发与恢复通知。
+              </p>
+            </div>
+            <Switch id="cfg-apns-enabled" v-model="draft.pushActive" />
+          </div>
+
+          <Separator />
+
+          <!-- Official Select for APNs Environment -->
+          <div class="space-y-2">
+            <Label for="cfg-apns-env">推送网关环境</Label>
+            <Select v-model="draft.environment">
+              <SelectTrigger id="cfg-apns-env" class="w-full sm:w-80">
+                <SelectValue placeholder="选择推送环境" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="production">正式生产环境 (Production)</SelectItem>
+                <SelectItem value="sandbox">沙盒调试环境 (Sandbox)</SelectItem>
+              </SelectContent>
+            </Select>
+            <p class="text-xs text-muted-foreground">
+              App Store 与 TestFlight 正式包请选择正式生产环境；Xcode 本地真机联调请选择沙盒调试环境。
+            </p>
+          </div>
+
+          <!-- Team ID / Key ID / Bundle ID -->
+          <div class="grid gap-4 sm:grid-cols-3">
+            <div class="space-y-2">
+              <Label for="cfg-apns-team">团队标识 (Team ID)</Label>
+              <Input
+                id="cfg-apns-team"
+                v-model="draft.teamId"
+                placeholder="10 位团队标识"
+                maxlength="32"
+                class="font-mono text-sm"
+              />
+            </div>
+
+            <div class="space-y-2">
+              <Label for="cfg-apns-key">密钥标识 (Key ID)</Label>
+              <Input
+                id="cfg-apns-key"
+                v-model="draft.keyId"
+                placeholder="10 位密钥标识"
+                maxlength="32"
+                class="font-mono text-sm"
+              />
+            </div>
+
+            <div class="space-y-2">
+              <Label for="cfg-apns-bundle">应用包名 (Bundle ID)</Label>
+              <Input
+                id="cfg-apns-bundle"
+                v-model="draft.bundleId"
+                placeholder="local.sshmon.ios"
+                class="font-mono text-sm"
+              />
+            </div>
+          </div>
+
+          <Separator />
+
+          <!-- .p8 PEM Private Key Upload / Rotate -->
+          <div class="space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <Label for="cfg-apns-pem">.p8 签名私钥 (只写托管)</Label>
+                <Badge variant="outline" class="text-[11px] font-normal">
+                  {{ p8KeyStatusLabel }}
+                </Badge>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <span
+                  v-if="selectedP8FileName"
+                  class="font-mono text-xs text-muted-foreground"
+                >
+                  {{ selectedP8FileName }}
+                </span>
+
+                <Button
+                  v-if="draft.pemInput"
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  @click="clearPendingPem"
+                >
+                  <X class="size-3" />
+                  清空
+                </Button>
+
+                <input
+                  ref="p8FileInput"
+                  type="file"
+                  accept=".p8,.pem,text/plain"
+                  class="hidden"
+                  @change="handleP8FileSelected"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  @click="triggerP8Upload"
+                >
+                  <Upload class="size-3.5" />
+                  导入 .p8 文件
+                </Button>
+              </div>
+            </div>
+
+            <textarea
+              id="cfg-apns-pem"
+              v-model="draft.pemInput"
+              rows="5"
+              :placeholder="
+                draft.keyStoredOnServer
+                  ? '服务端已加密保存 .p8 私钥（安全策略不回显明文）。留空保存将保留现有私钥；粘贴新 PEM 内容或导入新 .p8 文件即可无缝轮换密钥。'
+                  : '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg...\n-----END PRIVATE KEY-----'
+              "
+              class="border-input placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 flex min-h-28 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-xs leading-relaxed shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-3"
+            />
+            <p class="text-xs text-muted-foreground">
+              只写保护机制：私钥提交后仅驻留服务端加密存储，读取接口永不返回私钥明文；ES256 签名令牌自动续期并清理失效推送设备。
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    </section>
+
+    <Separator />
+
+    <!-- Bottom Action Row -->
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <p class="text-xs text-muted-foreground">
+        所有网关与推送配置保存后立即在控制面热更新生效，无需重启服务进程。
+      </p>
+
       <div class="flex items-center justify-end gap-2">
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="sm"
           :disabled="loading || saving"
           @click="loadSettings"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-slate-900/[0.13] dark:border-white/[0.13] bg-white dark:bg-[#181E29] px-3.5 text-[12.5px] font-medium text-slate-700 dark:text-slate-200 transition-colors hover:bg-slate-50 dark:hover:bg-[#202736] disabled:opacity-50 whitespace-nowrap"
         >
-          <span>放弃未保存修改</span>
-        </button>
-
-        <button
-          type="submit"
-          :disabled="saving || loading"
-          class="inline-flex h-[33px] items-center gap-1.5 rounded-[8px] border border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 px-4 text-[12.5px] font-semibold text-white dark:text-[#090B0E] shadow-[0_1px_2px_rgba(15,23,42,0.14)] dark:shadow-none transition-colors hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 whitespace-nowrap"
-        >
-          <Save class="h-3.5 w-3.5" />
-          <span>{{ saving ? '正在保存...' : '保存系统配置' }}</span>
-        </button>
+          <RotateCcw class="size-3.5" />
+          重新加载
+        </Button>
+        <Button type="submit" size="sm" :disabled="saving || loading">
+          <Save class="size-3.5" />
+          {{ saving ? '正在保存...' : '保存系统配置' }}
+        </Button>
       </div>
     </div>
   </form>

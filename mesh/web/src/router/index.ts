@@ -1,13 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import AppShell from '@/layouts/AppShell.vue'
-import LoginView from '@/views/LoginView.vue'
-import MyNodesView from '@/views/MyNodesView.vue'
-import SharesView from '@/views/SharesView.vue'
-import AdminOverviewView from '@/views/admin/AdminOverviewView.vue'
-import AdminUsersView from '@/views/admin/AdminUsersView.vue'
-import AdminAuditView from '@/views/admin/AdminAuditView.vue'
-import AdminSettingsView from '@/views/admin/AdminSettingsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -15,12 +7,12 @@ const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: LoginView,
+      component: () => import('@/views/LoginView.vue'),
       meta: { guestOnly: true },
     },
     {
       path: '/',
-      component: AppShell,
+      component: () => import('@/layouts/AppShell.vue'),
       meta: { requiresAuth: true },
       children: [
         {
@@ -31,12 +23,12 @@ const router = createRouter({
           path: 'my-nodes',
           alias: 'dashboard',
           name: 'my-nodes',
-          component: MyNodesView,
+          component: () => import('@/views/MyNodesView.vue'),
         },
         {
           path: 'shares',
           name: 'shares',
-          component: SharesView,
+          component: () => import('@/views/SharesView.vue'),
         },
         {
           path: 'alerts',
@@ -46,25 +38,25 @@ const router = createRouter({
         {
           path: 'admin/overview',
           name: 'admin-overview',
-          component: AdminOverviewView,
+          component: () => import('@/views/admin/AdminOverviewView.vue'),
           meta: { requiresAdmin: true },
         },
         {
           path: 'admin/users',
           name: 'admin-users',
-          component: AdminUsersView,
+          component: () => import('@/views/admin/AdminUsersView.vue'),
           meta: { requiresAdmin: true },
         },
         {
           path: 'admin/audit',
           name: 'admin-audit',
-          component: AdminAuditView,
+          component: () => import('@/views/admin/AdminAuditView.vue'),
           meta: { requiresAdmin: true },
         },
         {
           path: 'admin/settings',
           name: 'admin-settings',
-          component: AdminSettingsView,
+          component: () => import('@/views/admin/AdminSettingsView.vue'),
           meta: { requiresAdmin: true },
         },
       ],
