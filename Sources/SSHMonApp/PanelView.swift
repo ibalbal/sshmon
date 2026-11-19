@@ -108,38 +108,65 @@ struct PanelView: View {
                     }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Button {
-                    if let previewActions { previewActions.openTerminal() }
-                    else { model.openTerminal?() }
-                } label: {
-                    Image(systemName: "terminal").frame(width: 20, height: 22)
-                        .foregroundStyle(terminalExpanded ? MonitorColor.mint : MonitorColor.secondary)
-                }.help(terminalExpanded ? "收起终端，保留会话" : (model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端"))
-                    .accessibilityLabel(terminalExpanded ? "收起 SSH 终端" : "打开 \(cleanLabel(model.title)) SSH 终端")
-                Button {
-                    if let previewActions { previewActions.detach() }
-                    else { model.updatePreferences { $0.alwaysOnTop.toggle() } }
-                } label: {
-                    Image(systemName: previewActions == nil && model.preferences.alwaysOnTop ? "pin.fill" : "pin")
-                        .frame(width: 18, height: 22)
-                }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
-                    .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
-                Menu {
-                    Button("CPU / 内存历史…") { showHistory() }
-                    Button(model.isMonitoring ? "断开连接" : "开始监控") {
-                        if model.isMonitoring { model.disconnect() } else { model.connectSelected?() }
-                    }.disabled(demo || model.connecting || model.isManagingCredentials || model.isShuttingDown)
-                    if let previewActions { Button("独立显示", action: previewActions.detach) }
-                    Button("设置…") { model.showSettings?() }
-                    Button("复位窗口位置") { resetPosition() }
-                    if previewActions == nil {
-                        Button(model.preferences.clickThrough ? "恢复交互" : "启用鼠标穿透") { model.updatePreferences { $0.clickThrough.toggle() } }
+                HStack(spacing: terminalExpanded ? 2 : 3) {
+                    Button {
+                        if let previewActions { previewActions.openTerminal() }
+                        else { model.openTerminal?() }
+                    } label: {
+                        Image(systemName: "terminal").frame(width: 20, height: 22)
+                            .foregroundStyle(terminalExpanded ? MonitorColor.mint : MonitorColor.secondary)
+                    }.help(terminalExpanded ? "关闭终端（仅保留监控）" : (model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端"))
+                        .accessibilityLabel(terminalExpanded ? "关闭 SSH 终端" : "打开 \(cleanLabel(model.title)) SSH 终端")
+                    Button { showHistory() } label: {
+                        Image(systemName: "clock.arrow.circlepath").frame(width: 20, height: 22)
+                            .foregroundStyle(model.historyVisible ? MonitorColor.mint : MonitorColor.secondary)
+                    }.help(model.historyVisible ? "收起历史曲线" : "查看 CPU / 内存历史曲线")
+                        .accessibilityLabel("查看历史曲线")
+                    if !demo {
+                        Button {
+                            if model.isMonitoring { model.disconnect() } else { model.connectSelected?() }
+                        } label: {
+                            Image(systemName: model.isMonitoring ? "stop.fill" : "play.fill")
+                                .font(.system(size: 9.5))
+                                .frame(width: 20, height: 22)
+                                .foregroundStyle(model.isMonitoring ? MonitorColor.copper : MonitorColor.mint)
+                        }
+                        .disabled(model.connecting || model.isManagingCredentials || model.isShuttingDown)
+                        .help(model.isMonitoring ? "断开监控连接" : "开始实时监控")
+                        .accessibilityLabel(model.isMonitoring ? "断开监控连接" : "开始实时监控")
                     }
-                } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
-                Button { if let previewActions { previewActions.dismiss() } else { model.hidePanel?() } } label: {
-                    Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 22)
-                }.help(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
-                    .accessibilityLabel(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                    Button {
+                        if let previewActions { previewActions.detach() }
+                        else { model.updatePreferences { $0.alwaysOnTop.toggle() } }
+                    } label: {
+                        Image(systemName: previewActions == nil && model.preferences.alwaysOnTop ? "pin.fill" : "pin")
+                            .frame(width: 18, height: 22)
+                            .foregroundStyle(previewActions == nil && model.preferences.alwaysOnTop ? MonitorColor.mint : MonitorColor.secondary)
+                    }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
+                        .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
+                    if !terminalExpanded {
+                        Button { model.showSettings?() } label: {
+                            Image(systemName: "gearshape").frame(width: 20, height: 22)
+                                .foregroundStyle(MonitorColor.secondary)
+                        }.help("服务器设置…").accessibilityLabel("打开服务器设置")
+                    }
+                    Menu {
+                        if terminalExpanded {
+                            Button("服务器设置…") { model.showSettings?() }
+                        }
+                        if let previewActions { Button("独立显示", action: previewActions.detach) }
+                        Button("复位窗口位置") { resetPosition() }
+                        if previewActions == nil {
+                            Button(model.preferences.clickThrough ? "恢复交互" : "启用鼠标穿透") { model.updatePreferences { $0.clickThrough.toggle() } }
+                        }
+                    } label: { Image(systemName: "ellipsis").frame(width: 16, height: 22) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .help("更多窗口选项").accessibilityLabel("更多窗口选项")
+                    Button { if let previewActions { previewActions.dismiss() } else { model.hidePanel?() } } label: {
+                        Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 22)
+                    }.help(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                        .accessibilityLabel(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                }
             }
             HStack(spacing: 5) {
                 Text(hostSummary).lineLimit(1).help(hostSummary)

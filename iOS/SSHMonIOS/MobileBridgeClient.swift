@@ -52,8 +52,8 @@ public enum MobileChannelTransport: String, Codable, CaseIterable, Sendable, Ide
         switch self {
         case .direct: return "SSH 直连"
         case .jump: return "SSH 跳板隧道"
-        case .meshPeer: return "组网免 SSHD (PEER_PTY)"
-        case .meshSubnet: return "组网内网穿透 (SUBNET_TCP)"
+        case .meshPeer: return "直连（免 SSHD）"
+        case .meshSubnet: return "内网穿透（经组网）"
         }
     }
 
@@ -61,7 +61,7 @@ public enum MobileChannelTransport: String, Codable, CaseIterable, Sendable, Ide
         switch self {
         case .direct: return "SSH 直连"
         case .jump: return "跳板机"
-        case .meshPeer: return "免 SSHD"
+        case .meshPeer: return "直连"
         case .meshSubnet: return "内网穿透"
         }
     }

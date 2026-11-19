@@ -18,7 +18,7 @@ struct MonitorDockView: View {
             .foregroundStyle(MonitorColor.text).background(MonitorColor.background)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .overlay { RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(MonitorColor.border, lineWidth: 0.75) }
-            .preferredColorScheme(model.stripAppearance.colorScheme)
+            .preferredColorScheme(model.appAppearance.colorScheme)
             .onHover { session.pointer(dock: $0) }
             .contextMenu { dockMenu }
     }
@@ -79,7 +79,9 @@ struct MonitorDockView: View {
                                 if let state = model.states[server.id] {
                                     DockServerRow(state: state, now: now, selected: selectedID == server.id, selection: selection,
                                                   favorite: model.dockPreferences.favorites.contains(server.id),
+                                                  terminalOpen: session.terminalOpenHostIDs.contains(server.id),
                                                   open: { session.open(server.id) },
+                                                  openTerminal: { session.openTerminal(server.id) },
                                                   hover: { session.hover(server.id, entered: $0) })
                                     .contextMenu { serverMenu(server, state: state) }.id(server.id)
                                 }
@@ -92,14 +94,47 @@ struct MonitorDockView: View {
                     }
                 }
                 Divider().overlay(MonitorColor.line).padding(.horizontal, 12)
-                HStack(spacing: 10) {
-                    Button(action: session.addServer) { Label("添加服务器", systemImage: "plus") }
+                HStack(spacing: 4) {
+                    Button(action: session.addServer) { Label("添加", systemImage: "plus") }
                         .font(.system(size: 11)).buttonStyle(MonitorControlStyle())
-                    Spacer()
-                    FloatingDragHandle().frame(width: 18, height: 24).help("按住拖动监控坞")
-                    Menu { dockMenu } label: { Image(systemName: "ellipsis").frame(width: 22, height: 24) }
-                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("监控坞操作")
-                }.padding(.horizontal, 16).frame(height: 42)
+                        .help("添加新服务器")
+                    Spacer(minLength: 4)
+                    Button {
+                        model.updateDockPreferences { $0.hoverPreview.toggle() }
+                    } label: {
+                        Image(systemName: model.dockPreferences.hoverPreview ? "eye" : "eye.slash")
+                            .font(.system(size: 11))
+                            .foregroundStyle(model.dockPreferences.hoverPreview ? MonitorColor.mint : MonitorColor.secondary)
+                            .frame(width: 22, height: 24)
+                    }
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .help(model.dockPreferences.hoverPreview ? "悬停预览已开启（点击关闭）" : "开启鼠标悬停预览详情")
+                    .accessibilityLabel("切换悬停预览")
+
+                    if !model.detachedHostIDs.isEmpty {
+                        Button { model.collectPanels() } label: {
+                            Image(systemName: "rectangle.stack")
+                                .font(.system(size: 11))
+                                .frame(width: 22, height: 24)
+                        }
+                        .buttonStyle(MonitorControlStyle(icon: true))
+                        .help("收纳全部独立浮窗 (\(model.detachedHostIDs.count))")
+                        .accessibilityLabel("收纳全部独立浮窗")
+                    }
+
+                    Button(action: session.showSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 11))
+                            .frame(width: 22, height: 24)
+                    }
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .help("管理面板与监控坞设置")
+                    .accessibilityLabel("打开监控坞设置")
+
+                    FloatingDragHandle().frame(width: 16, height: 24).help("按住拖动监控坞")
+                    Menu { dockMenu } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("监控坞更多操作")
+                }.padding(.horizontal, 12).frame(height: 40)
             }
         }
     }
@@ -182,7 +217,9 @@ private struct DockServerRow: View {
     let selected: Bool
     let selection: Namespace.ID
     let favorite: Bool
+    let terminalOpen: Bool
     let open: () -> Void
+    let openTerminal: () -> Void
     let hover: (Bool) -> Void
     var columns: DockTableColumns = .expanded
     var showsSelection = true
@@ -190,46 +227,66 @@ private struct DockServerRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let readings = DockReadings(state: state, at: now)
-        Button(action: open) {
-            HStack(spacing: 6) {
-                if showsSelection {
-                    ZStack {
-                        if selected {
-                            if reduceMotion { selectionMarker.transition(.opacity) }
-                            else { selectionMarker.matchedGeometryEffect(id: "active-server", in: selection) }
-                        }
-                    }.frame(width: 7).accessibilityHidden(true)
-                }
-                HStack(alignment: .top, spacing: columns.gap) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 4) {
-                            Circle().fill(dockStatusColor(state, at: now)).frame(width: 4, height: 4)
-                            Text(cleanLabel(state.title)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                            if favorite { Image(systemName: "star.fill").font(.system(size: 6)).foregroundStyle(MonitorColor.copper) }
-                        }
+        HStack(spacing: 6) {
+            if showsSelection {
+                ZStack {
+                    if selected {
+                        if reduceMotion { selectionMarker.transition(.opacity) }
+                        else { selectionMarker.matchedGeometryEffect(id: "active-server", in: selection) }
+                    }
+                }.frame(width: 7).accessibilityHidden(true)
+            }
+            HStack(alignment: .top, spacing: columns.gap) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 4) {
+                        Circle().fill(dockStatusColor(state, at: now)).frame(width: 4, height: 4)
+                        Text(cleanLabel(state.title)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        if favorite { Image(systemName: "star.fill").font(.system(size: 6)).foregroundStyle(MonitorColor.copper) }
+                    }
+                    HStack(spacing: 4) {
                         Text(state.isDemo ? "示例数据" : dockStatusText(state, at: now))
                             .font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            networkRate(readings.upload, symbol: "arrow.up", color: MonitorColor.mint, fresh: readings.fresh)
-                            networkRate(readings.download, symbol: "arrow.down", color: MonitorColor.blue, fresh: readings.fresh)
+                        if terminalOpen || hovered {
+                            Button(action: openTerminal) {
+                                Image(systemName: "terminal")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(terminalOpen ? MonitorColor.mint : MonitorColor.secondary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        (terminalOpen ? MonitorColor.mint.opacity(0.16) : MonitorColor.line.opacity(0.8)),
+                                        in: RoundedRectangle(cornerRadius: 4)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(terminalOpen ? "终端已开启，点击直接打开监控与终端" : "打开此服务器的监控与终端")
+                            .accessibilityLabel("打开 \(cleanLabel(state.title)) 终端")
                         }
-                        DockDisk(readings: readings)
-                    }.frame(width: columns.network, alignment: .leading)
-                    VStack(spacing: 7) {
-                        resourceMetric("CPU", value: readings.cpu)
-                        resourceMetric("内存", value: readings.memory)
-                    }.frame(width: columns.resources)
-                }
-            }.monospacedDigit()
-                .foregroundStyle(readings.fresh ? MonitorColor.text : MonitorColor.secondary)
-                .padding(.leading, 5).padding(.trailing, 6).frame(height: 56)
-                .background(selected ? MonitorColor.mint.opacity(0.12) : (hovered ? MonitorColor.line : .clear), in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(RoundedRectangle(cornerRadius: 7))
-        }.buttonStyle(.plain).help("\(state.title) · \(dockStatusText(state, at: now))；网卡 \(readings.interface)，磁盘 \(readings.mount)；点击保持详情")
-            .onHover { hovered = $0; hover($0) }
-            .accessibilityLabel("\(state.title)，\(dockStatusText(state, at: now))，CPU \(readings.cpu)，内存 \(readings.memory)，下载 \(readings.download)，上传 \(readings.upload)，磁盘 \(readings.disk)")
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        networkRate(readings.upload, symbol: "arrow.up", color: MonitorColor.mint, fresh: readings.fresh)
+                        networkRate(readings.download, symbol: "arrow.down", color: MonitorColor.blue, fresh: readings.fresh)
+                    }
+                    DockDisk(readings: readings)
+                }.frame(width: columns.network, alignment: .leading)
+                VStack(spacing: 7) {
+                    resourceMetric("CPU", value: readings.cpu)
+                    resourceMetric("内存", value: readings.memory)
+                }.frame(width: columns.resources)
+            }
+        }
+        .monospacedDigit()
+        .foregroundStyle(readings.fresh ? MonitorColor.text : MonitorColor.secondary)
+        .padding(.leading, 5).padding(.trailing, 6).frame(height: 56)
+        .background(selected ? MonitorColor.mint.opacity(0.12) : (hovered ? MonitorColor.line : .clear), in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+        .onTapGesture(perform: open)
+        .help("\(state.title) · \(dockStatusText(state, at: now))；网卡 \(readings.interface)，磁盘 \(readings.mount)；点击打开详情")
+        .onHover { hovered = $0; hover($0) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(state.title)，\(dockStatusText(state, at: now))，CPU \(readings.cpu)，内存 \(readings.memory)，下载 \(readings.download)，上传 \(readings.upload)，磁盘 \(readings.disk)")
     }
     private func resourceMetric(_ title: String, value: String) -> some View {
         HStack(spacing: 4) {
@@ -272,6 +329,12 @@ private struct DockMiniCard: View {
                         capsuleMetric("内存", value: readings.memoryValue)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help("\(state.title) · CPU \(readings.cpu) · 内存 \(readings.memory)；悬停查看完整监控，点击固定")
+                Button(action: session.toggleExpanded) {
+                    Image(systemName: "chevron.up").font(.system(size: 9, weight: .semibold)).frame(width: 16, height: 24)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("展开全部服务器")
+                .accessibilityLabel("展开全部服务器")
                 Menu {
                     Button("展开全部服务器", action: session.toggleExpanded)
                     if alerts > 0 { Button("\(alerts) 台异常，展开筛选", action: session.showAlerts) }
@@ -289,24 +352,24 @@ private struct DockMiniCard: View {
                     }
                     Button("监控坞设置…", action: session.showSettings)
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).frame(width: 14, height: 24)
+                    Image(systemName: "ellipsis").font(.system(size: 9, weight: .medium)).frame(width: 14, height: 24)
                         .overlay(alignment: .topTrailing) {
                             if alerts > 0 { Circle().fill(MonitorColor.copper).frame(width: 3, height: 3).padding(.top, 3) }
                         }
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("服务器切换，当前第 \(position) 台，共 \(session.ids.count) 台")
-                    .help("第 \(position)/\(session.ids.count) 台 · 切换服务器或展开列表")
-            }.padding(.horizontal, 11).frame(maxWidth: .infinity, maxHeight: .infinity).monospacedDigit()
+                    .help("第 \(position)/\(session.ids.count) 台 · 切换服务器或更多设置")
+            }.padding(.horizontal, 9).frame(maxWidth: .infinity, maxHeight: .infinity).monospacedDigit()
                 .onHover { session.hover(state.server.id, entered: $0) }
         }
     }
     private func capsuleMetric(_ title: String, value: Double?) -> some View {
-        HStack(spacing: 3) {
-            Text(title).font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).fixedSize().frame(width: 18, alignment: .leading)
+        HStack(spacing: 2) {
+            Text(title).font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).fixedSize().frame(width: 17, alignment: .leading)
             Text(value.map { String(format: "%.0f%%", $0) } ?? "—")
                 .font(.system(size: 10, weight: .medium)).monospacedDigit().lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false).frame(width: 31, alignment: .trailing)
-        }.frame(width: 52)
+                .fixedSize(horizontal: true, vertical: false).frame(width: 29, alignment: .trailing)
+        }.frame(width: 48)
     }
 }
 

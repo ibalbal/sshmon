@@ -62,6 +62,7 @@ struct SettingsView: View {
     @State private var serverQuery = ""
     @State private var fleetFilter: FleetFilter = .all
     @State private var editorPresented: Bool
+    @State private var accountSheetPresented = false
     @State private var connectionSubTab: ConnectionSubTab = .auth
     @State private var invalidInput: ConnectionInput?
     @State private var saveFeedback: ConnectionSaveFeedback = .idle
@@ -212,26 +213,39 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle().fill(SettingsPalette.divider).frame(width: 1)
-            Group {
-                if model.settingsRoute == .mesh {
-                    MeshNetworkView(model: model, mesh: model.meshController)
-                } else if model.settingsRoute == .channels {
-                    SSHJumpChannelsView(model: model)
-                } else if model.settingsRoute == .global {
-                    GlobalSettingsView(model: model)
-                } else {
-                    fleetCalmWorkspace
+        ZStack {
+            HStack(spacing: 0) {
+                sidebar
+                Rectangle().fill(SettingsPalette.divider).frame(width: 1)
+                Group {
+                    if model.settingsRoute == .mesh {
+                        MeshNetworkView(model: model, mesh: model.meshController)
+                    } else if model.settingsRoute == .channels {
+                        SSHJumpChannelsView(model: model)
+                    } else if model.settingsRoute == .global {
+                        GlobalSettingsView(model: model)
+                    } else {
+                        fleetCalmWorkspace
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(SettingsPalette.canvas)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(SettingsPalette.canvas)
+
+            if accountSheetPresented {
+                SidebarAccountModalSheet(
+                    model: model,
+                    mesh: model.meshController,
+                    onClose: { accountSheetPresented = false }
+                )
+                .transition(.opacity)
+            }
         }
-        .frame(minWidth: 940, minHeight: 620)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: accountSheetPresented)
+        .frame(minWidth: 780, minHeight: 560)
         .foregroundStyle(MonitorColor.text)
         .tint(MonitorColor.mint)
+        .preferredColorScheme(model.appAppearance.colorScheme)
         .onAppear {
             loadDraft()
             if model.pendingPeerNodeIDForNewServer != nil || model.settingsRoute == .hostPanel || (model.selectedID == nil && !model.servers.isEmpty) {
@@ -411,20 +425,34 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 10)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 12)
 
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(onlineCount > 0 ? MonitorColor.mint.opacity(0.82) : SettingsPalette.tertiaryText.opacity(0.6))
-                    .frame(width: 5.5, height: 5.5)
-                Text("\(onlineCount) 台采集中  ·  ⌥⌘M")
-                    .font(.system(size: 11))
-                    .foregroundStyle(SettingsPalette.tertiaryText)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(onlineCount > 0 ? MonitorColor.mint.opacity(0.85) : SettingsPalette.tertiaryText.opacity(0.6))
+                        .frame(width: 5.5, height: 5.5)
+                    Text("\(onlineCount) 台采集中 · ⌥⌘M")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    SidebarThemeQuickToggle(model: model)
+                }
+                .padding(.horizontal, 14)
+
+                Rectangle()
+                    .fill(SettingsPalette.divider)
+                    .frame(height: 1)
+                    .padding(.horizontal, 12)
+
+                SidebarAccountFooter(
+                    mesh: model.meshController,
+                    onOpenAccount: { accountSheetPresented = true }
+                )
+                .padding(.horizontal, 10)
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 16)
-            .accessibilityElement(children: .combine)
+            .padding(.bottom, 12)
         }
         .frame(width: SettingsMetrics.sidebarWidth)
         .background(SettingsPalette.sidebar.ignoresSafeArea())
@@ -490,9 +518,9 @@ struct SettingsView: View {
                     }
                     .font(.system(size: 12.5))
                 } actions: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         SettingsSearchInput(text: $serverQuery, placeholder: "搜索…")
-                            .frame(width: 172)
+                            .frame(width: 152)
 
                         Button(action: addServer) {
                             HStack(spacing: 5) {
@@ -510,7 +538,7 @@ struct SettingsView: View {
                 }
 
                 // Quiet underline filter tabs — zero pill borders, zero colored dots
-                HStack(spacing: 20) {
+                HStack(spacing: 18) {
                     SettingsUnderlineTab(title: "全部 \(model.servers.count)", active: fleetFilter == .all) {
                         fleetFilter = .all
                     }
@@ -524,23 +552,17 @@ struct SettingsView: View {
                         fleetFilter = .offline
                     }
 
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 8)
 
                     if !model.detachedHostIDs.isEmpty {
-                        Button("收纳独立浮窗 (\(model.detachedHostIDs.count))") {
+                        Button("收纳浮窗 (\(model.detachedHostIDs.count))") {
                             model.collectPanels()
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(MonitorColor.secondary)
-                    } else {
-                        Text("点击任意主机编辑配置，右键查看更多操作")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(SettingsPalette.tertiaryText)
-                            .lineLimit(1)
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                        .fixedSize()
                     }
                 }
-                .padding(.horizontal, 40)
+                .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
                 .padding(.bottom, 12)
 
                 ScrollView {
@@ -574,7 +596,7 @@ struct SettingsView: View {
                                         Rectangle()
                                             .fill(SettingsPalette.divider)
                                             .frame(height: 1)
-                                            .padding(.leading, 42)
+                                            .padding(.leading, 36)
                                     }
                                 }
                             }
@@ -589,8 +611,8 @@ struct SettingsView: View {
                             hostKeyAttentionBanner(for: flaggedServer)
                         }
                     }
-                    .padding(.horizontal, 40)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+                    .padding(.bottom, 24)
                 }
             }
 
@@ -1484,7 +1506,7 @@ private struct FleetServerRowView: View {
     private var secondaryMetaLine: String {
         let base: String
         if isPeerSelf {
-            base = "组网本机直连 · 免 sshd"
+            base = "加密直连（无需配置 SSHD）"
         } else if let demo = demoProfile {
             base = demo.endpoint.replacingOccurrences(of: ":22", with: "")
         } else if server.username.isEmpty {
@@ -1508,27 +1530,27 @@ private struct FleetServerRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Button(action: onEdit) {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     Circle()
                         .fill(statusDotColor)
                         .frame(width: 7, height: 7)
                         .accessibilityLabel(state.hostKeyChanged ? "指纹变更" : (state.connecting ? "连接中" : (online ? "监控中" : "未连接")))
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        HStack(spacing: 7) {
                             Text(cleanLabel(server.displayName))
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(MonitorColor.text)
                                 .lineLimit(1)
 
                             if let pill = anomalyPillText {
                                 Text(pill)
-                                    .font(.system(size: 10.5, weight: .medium))
+                                    .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(MonitorColor.copper)
                                     .lineLimit(1)
-                                    .padding(.horizontal, 6.5)
+                                    .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
                                     .background(MonitorColor.copper.opacity(0.13), in: Capsule())
                             }
@@ -1542,20 +1564,16 @@ private struct FleetServerRowView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if !hovered {
-                        restingTelemetryText
-                    }
+                    restingTelemetryText
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            if hovered {
-                hoverActionCluster
-            }
+            inlineActionCluster
         }
-        .padding(.horizontal, 18)
-        .frame(height: 60)
+        .padding(.horizontal, 14)
+        .frame(height: 58)
         .background(hovered ? SettingsPalette.hover : .clear)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
@@ -1566,89 +1584,86 @@ private struct FleetServerRowView: View {
     private var restingTelemetryText: some View {
         if state.hostKeyChanged {
             Text("待核对指纹")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(MonitorColor.copper)
                 .fixedSize()
         } else if state.connecting {
             Text("连接中…")
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .foregroundStyle(MonitorColor.copper)
                 .fixedSize()
         } else if online {
-            HStack(spacing: 22) {
-                HStack(spacing: 5) {
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
                     Text("CPU")
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(SettingsPalette.tertiaryText)
                     Text(cpuPercent.map { String(format: "%2d%%", Int($0.rounded())) } ?? "—")
-                        .font(.system(size: 12.5, weight: cpuWarn ? .semibold : .regular, design: .monospaced))
+                        .font(.system(size: 12, weight: cpuWarn ? .semibold : .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(cpuWarn ? MonitorColor.copper : MonitorColor.secondary)
                 }
-                .frame(width: 72, alignment: .trailing)
+                .frame(width: 60, alignment: .trailing)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text("内存")
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(SettingsPalette.tertiaryText)
                     Text(memPercent.map { String(format: "%2d%%", Int($0.rounded())) } ?? "—")
-                        .font(.system(size: 12.5, weight: memWarn ? .semibold : .regular, design: .monospaced))
+                        .font(.system(size: 12, weight: memWarn ? .semibold : .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(memWarn ? MonitorColor.copper : MonitorColor.secondary)
                 }
-                .frame(width: 72, alignment: .trailing)
+                .frame(width: 62, alignment: .trailing)
             }
             .fixedSize()
         } else {
             Text("未连接")
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .foregroundStyle(SettingsPalette.tertiaryText)
                 .fixedSize()
         }
     }
 
-    private var hoverActionCluster: some View {
+    private var inlineActionCluster: some View {
         let running = state.isMonitoring || state.connecting
-        return HStack(spacing: 7) {
+        return HStack(spacing: 5) {
             if !model.isDemo {
-                Button(running ? "断开" : "连接") {
+                SettingsInlineIconButton(
+                    symbol: running ? "stop.fill" : "play.fill",
+                    tint: running ? MonitorColor.copper : MonitorColor.mint,
+                    active: running,
+                    help: running ? "断开监控连接" : "开始实时监控"
+                ) {
                     if running { model.stop(server.id) } else { model.start(server.id) }
                 }
-                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                 .disabled(model.isUpdatingServers || model.isShuttingDown)
             }
 
-            Button {
+            SettingsInlineIconButton(
+                symbol: "terminal",
+                tint: MonitorColor.mint,
+                help: "打开交互式终端与监控"
+            ) {
                 model.openTerminal(for: server.id)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 10.5))
-                    Text("终端")
-                }
             }
-            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
             .disabled(model.isUpdatingServers || model.isShuttingDown)
 
-            Button {
+            SettingsInlineIconButton(
+                symbol: "macwindow.on.rectangle",
+                tint: MonitorColor.mint,
+                active: detached,
+                help: detached ? "收纳独立浮窗" : "独立显示悬浮面板"
+            ) {
                 if detached { model.hidePanel(for: server.id) } else { model.showPanel(for: server.id) }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "macwindow.on.rectangle")
-                        .font(.system(size: 10.5))
-                    Text(detached ? "收起浮窗" : "浮窗")
-                }
             }
-            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
 
-            Button(action: onEdit) {
-                HStack(spacing: 4) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 10.5))
-                    Text("编辑…")
-                }
+            SettingsInlineIconButton(
+                symbol: "slider.horizontal.3",
+                help: "编辑服务器配置…"
+            ) {
+                onEdit()
             }
-            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
         }
         .fixedSize()
     }
@@ -1790,8 +1805,8 @@ private struct SSHJumpChannelsView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 40)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+                    .padding(.bottom, 24)
                 }
             }
 
@@ -2149,5 +2164,305 @@ private struct SSHJumpChannelsView: View {
         model.presenter.cancel(hostID: testScope)
         testScope = UUID()
         testing = false
+    }
+}
+
+// MARK: - Sidebar Theme Quick Toggle & Bottom-Left Account / Login Card
+
+private struct SidebarThemeQuickToggle: View {
+    @ObservedObject var model: AppModel
+    @State private var hovered = false
+
+    private var iconName: String {
+        switch model.appAppearance {
+        case .system: return "circle.lefthalf.filled"
+        case .dark: return "moon.fill"
+        case .light: return "sun.max.fill"
+        }
+    }
+
+    private var nextAppearance: PanelAppearance {
+        switch model.appAppearance {
+        case .dark: return .light
+        case .light: return .system
+        case .system: return .dark
+        }
+    }
+
+    var body: some View {
+        Button {
+            model.updateAppAppearance(nextAppearance)
+        } label: {
+            Image(systemName: iconName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(hovered ? MonitorColor.text : MonitorColor.secondary)
+                .frame(width: 22, height: 22)
+                .background(hovered ? SettingsPalette.hover : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("外观主题：\(model.appAppearance.title)（点击切换为\(nextAppearance.title)，全局同步至面板、监控坞与终端）")
+        .accessibilityLabel("切换全局外观主题，当前为\(model.appAppearance.title)")
+    }
+}
+
+private struct SidebarAccountFooter: View {
+    @ObservedObject var mesh: MeshDaemonController
+    let onOpenAccount: () -> Void
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var displayName: String {
+        let raw = cleanLabel(mesh.status.user?.username ?? "")
+        return raw.isEmpty ? "已登录账号" : raw
+    }
+
+    private var initialLetter: String {
+        String(displayName.prefix(1)).uppercased()
+    }
+
+    var body: some View {
+        Button(action: onOpenAccount) {
+            HStack(spacing: 9) {
+                ZStack(alignment: .bottomTrailing) {
+                    if mesh.status.loggedIn {
+                        Circle()
+                            .fill(MonitorColor.mint.opacity(0.16))
+                            .frame(width: 28, height: 28)
+                            .overlay {
+                                Text(initialLetter)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(MonitorColor.mint)
+                            }
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(MonitorColor.mint.opacity(0.32), lineWidth: 0.75)
+                            }
+                        Circle()
+                            .fill(mesh.status.signalConnected ? MonitorColor.mint : MonitorColor.copper)
+                            .frame(width: 7.5, height: 7.5)
+                            .overlay {
+                                Circle().strokeBorder(SettingsPalette.sidebar, lineWidth: 1.5)
+                            }
+                            .offset(x: 1, y: 1)
+                    } else {
+                        Circle()
+                            .fill(SettingsPalette.subtleFill)
+                            .frame(width: 28, height: 28)
+                            .overlay {
+                                Image(systemName: "person.crop.circle.badge.plus")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(MonitorColor.secondary)
+                            }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(mesh.status.loggedIn ? displayName : "登录 / 注册账号")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(MonitorColor.text)
+                        .lineLimit(1)
+
+                    Text(
+                        mesh.status.loggedIn
+                            ? (mesh.status.signalConnected ? "组网在线 · \(mesh.onlinePeerCount) 节点" : "重连服务器中…")
+                            : "组网互联与跨端同步"
+                    )
+                    .font(.system(size: 10))
+                    .foregroundStyle(
+                        mesh.status.loggedIn
+                            ? (mesh.status.signalConnected ? MonitorColor.secondary : MonitorColor.copper)
+                            : SettingsPalette.tertiaryText
+                    )
+                    .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: mesh.status.loggedIn ? "chevron.up.chevron.down" : "arrow.right")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(SettingsPalette.tertiaryText)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(
+                hovered ? SettingsPalette.selectedSidebar : SettingsPalette.subtleFill,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(hovered ? SettingsPalette.fieldBorder : SettingsPalette.cardBorder, lineWidth: 0.75)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+        .help(mesh.status.loggedIn ? "查看账号状态、切换或退出登录" : "点击登录或注册 SSH Mon 组网与云同步账号")
+        .accessibilityLabel(mesh.status.loggedIn ? "当前已登录账号 \(displayName)" : "登录或注册账号")
+    }
+}
+
+private struct SidebarAccountModalSheet: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var mesh: MeshDaemonController
+    let onClose: () -> Void
+
+    @State private var isRegisterMode = false
+    @State private var username = ""
+    @State private var password = ""
+    @State private var deviceName = MeshDaemonController.defaultDeviceName()
+
+    var body: some View {
+        SettingsModalSheet(
+            title: mesh.status.loggedIn ? "账号与云同步" : (isRegisterMode ? "注册 SSH Mon 账号" : "登录 SSH Mon 账号"),
+            width: 480,
+            onClose: onClose
+        ) {
+            if !mesh.bannerMessage.isEmpty {
+                SettingsCallout(
+                    text: mesh.bannerMessage,
+                    icon: mesh.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle",
+                    tint: mesh.bannerIsError ? MonitorColor.copper : MonitorColor.mint
+                )
+            }
+
+            if mesh.status.loggedIn {
+                loggedInContent
+            } else {
+                loginFormContent
+            }
+        } footer: {
+            HStack(spacing: 10) {
+                if mesh.status.loggedIn {
+                    Button("退出当前账号", role: .destructive) {
+                        Task { await mesh.logout() }
+                    }
+                    .buttonStyle(SettingsNeutralButtonStyle())
+                    .disabled(mesh.isBusy)
+
+                    Spacer()
+
+                    Button("打开组网中心") {
+                        model.settingsRoute = .mesh
+                        onClose()
+                    }
+                    .buttonStyle(SettingsPrimaryButtonStyle())
+                } else {
+                    Text("自动生成本机 Ed25519 密钥对，仅注册公钥指纹")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("取消", action: onClose)
+                        .buttonStyle(SettingsNeutralButtonStyle())
+                    Button(mesh.isBusy ? "正在连接…" : (isRegisterMode ? "注册并接入" : "登录并接入")) {
+                        submitLogin()
+                    }
+                    .buttonStyle(SettingsPrimaryButtonStyle())
+                    .disabled(mesh.isBusy)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(SettingsPalette.toolbar)
+            .overlay(alignment: .top) {
+                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
+            }
+        }
+        .onChange(of: mesh.status.loggedIn) { wasLoggedIn, isLoggedIn in
+            if !wasLoggedIn && isLoggedIn {
+                password = ""
+                onClose()
+            }
+        }
+        .onDisappear { password = "" }
+    }
+
+    private var loggedInContent: some View {
+        SettingsInspectorGroup("当前登录身份") {
+            SettingsInspectorRow("账号") {
+                Text(cleanLabel(mesh.status.user?.username ?? "已登录"))
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(MonitorColor.text)
+            }
+            SettingsCardDivider()
+            SettingsInspectorRow("连线状态") {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(mesh.status.signalConnected ? MonitorColor.mint : MonitorColor.copper)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(mesh.status.signalConnected ? "已连接 · \(mesh.onlinePeerCount) 台在线节点" : "重连中…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(mesh.status.signalConnected ? MonitorColor.text : MonitorColor.copper)
+                }
+            }
+            SettingsCardDivider()
+            SettingsInspectorRow("本机节点") {
+                Text(mesh.status.selfNodeId.isEmpty ? "—" : mesh.status.selfNodeId)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            SettingsCardDivider()
+            SettingsInspectorRow("协调服务器") {
+                Text(mesh.status.serverUrl.isEmpty ? MeshDaemonController.defaultServerURL : mesh.status.serverUrl)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+
+    private var loginFormContent: some View {
+        SettingsInspectorGroup("协调服务器与身份认证") {
+            SettingsInspectorRow("服务器地址") {
+                HStack(spacing: 6) {
+                    SettingsTextInput(title: "https://mesh.sshmon.app", text: $mesh.serverURLInput, monospaced: true)
+                        .frame(width: 210)
+                    Button("默认") { mesh.serverURLInput = MeshDaemonController.defaultServerURL }
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                    Button("本地") { mesh.serverURLInput = MeshDaemonController.localDevServerURL }
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                }
+            }
+            SettingsCardDivider()
+            SettingsInspectorRow("接入方式") {
+                SettingsSegmentedBar(
+                    options: [
+                        (label: "账号登录", value: false),
+                        (label: "注册新账号", value: true)
+                    ],
+                    selection: $isRegisterMode
+                )
+                .frame(width: 196)
+            }
+            SettingsCardDivider()
+            SettingsField(title: "用户名") {
+                SettingsTextInput(title: "admin / ops", text: $username, monospaced: true)
+                    .onSubmit { submitLogin() }
+            }
+            SettingsField(title: "密码") {
+                SettingsPasswordInput(text: $password, onSubmit: { submitLogin() })
+            }
+            SettingsField(title: "本机设备名称") {
+                SettingsTextInput(title: "MacBook Pro", text: $deviceName)
+                    .onSubmit { submitLogin() }
+            }
+        }
+    }
+
+    private func submitLogin() {
+        let user = username
+        let pass = password
+        let dev = deviceName
+        let register = isRegisterMode
+        Task {
+            await mesh.authenticate(isRegister: register, username: user, password: pass, deviceName: dev)
+            if mesh.status.loggedIn {
+                password = ""
+            }
+        }
     }
 }

@@ -45,6 +45,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
         }
         model = AppModel(isDemo: ApplicationMain.demoMode, sharedDirectory: sharedDirectory)
+        AppAppearanceStore.shared.apply()
+        model.appearanceDidChange = { [weak self] appearance in
+            self?.settingsWindow?.appearance = appearance.nativeAppearance
+        }
         if !model.isDemo {
             DispatchQueue.global(qos: .utility).async { SSHOrphanSweeper.sweep() }
         }
@@ -205,11 +209,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             window.titleVisibility = .hidden
             window.titlebarSeparatorStyle = .none
             window.isMovableByWindowBackground = false
+            window.appearance = model.appAppearance.nativeAppearance
             let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
-            window.setContentSize(NSSize(width: 1060, height: min(760, max(660, availableHeight - 60))))
-            window.contentMinSize = NSSize(width: 940, height: 620)
+            window.setContentSize(NSSize(width: 860, height: min(680, max(580, availableHeight - 80))))
+            window.contentMinSize = NSSize(width: 780, height: 560)
             window.isReleasedWhenClosed = false; window.center(); settingsWindow = window
         }
+        settingsWindow?.appearance = model.appAppearance.nativeAppearance
         settingsWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
 }
@@ -219,7 +225,7 @@ private func renderSettingsGallery(to directory: URL) {
     _ = NSApplication.shared
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let model = AppModel(isDemo: true)
-    let rect = NSRect(x: 0, y: 0, width: 1060, height: 700)
+    let rect = NSRect(x: 0, y: 0, width: 860, height: 660)
     let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
@@ -235,11 +241,13 @@ private func renderSettingsGallery(to directory: URL) {
         ("06-mesh-light", .light, { model.settingsRoute = .mesh }),
         ("07-channels-dark", .dark, { model.settingsRoute = .channels }),
         ("08-workspace-panels-dark", .dark, { model.showGlobalSettings(page: .panels) }),
+        ("08b-workspace-panels-light", .light, { model.showGlobalSettings(page: .panels) }),
         ("09-workspace-dock-dark", .dark, { model.showGlobalSettings(page: .strip) }),
         ("10-alerts-history-dark", .dark, { model.showGlobalSettings(page: .monitoring) }),
         ("11-system-watch-dark", .dark, { model.showGlobalSettings(page: .watch) })
     ]
     for (name, scheme, configure) in pages {
+        model.updateAppAppearance(scheme == .dark ? .dark : .light)
         configure()
         let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         window.appearance = appearance

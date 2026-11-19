@@ -31,12 +31,12 @@ struct PanelPreferencesEditor: View {
                 "视觉材质与几何尺寸",
                 badge: "\(Int(preferences.width)) pt · \(preferences.appearance.title)"
             ) {
-                SettingsInspectorRow("面板色彩主题") {
+                SettingsInspectorRow("全局外观主题", subtitle: "同时应用于管理面板、监控坞、悬浮面板与终端") {
                     SettingsSegmentedBar(
                         options: PanelAppearance.allCases.map { (label: $0.title, value: $0) },
                         selection: valueBinding(\.appearance)
                     )
-                    .frame(width: 186)
+                    .frame(width: 174)
                 }
                 SettingsCardDivider()
                 SettingsSliderRow(

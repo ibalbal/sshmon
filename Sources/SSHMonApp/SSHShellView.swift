@@ -15,6 +15,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var reconnectRequested: (() -> Void)?
     var bellTriggered: (() -> Void)?
     var connectionMenuAction: (() -> (title: String, action: () -> Void)?)?
+    var appearanceChanged: (() -> Void)?
 
     var ownsInputResponder: Bool {
         guard let responder = window?.firstResponder else { return false }
@@ -42,6 +43,11 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.current?.cgContext.clear(dirtyRect)
         super.draw(dirtyRect)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        appearanceChanged?()
     }
 
     override func updateTrackingAreas() {

@@ -143,12 +143,32 @@ public enum MonitorDockLayout {
         guard let first = screens.first else { return CGRect(origin: anchor.origin, size: size) }
         let screen = screens.max { area(anchor, $0) < area(anchor, $1) } ?? first
         let width = min(size.width, screen.width), height = min(size.height, screen.height)
-        var frame = CGRect(x: anchor.maxX + 8, y: anchor.maxY - height, width: width, height: height)
-        if frame.maxX > screen.maxX {
-            frame.origin.x = anchor.minX - width - 8
-            if frame.minX < screen.minX {
-                frame.origin.x = anchor.minX
-                frame.origin.y = anchor.maxY + height + 8 <= screen.maxY ? anchor.maxY + 8 : anchor.minY - height - 8
+        let gap: CGFloat = 8
+        let spaceAbove = screen.maxY - anchor.maxY - gap
+        let spaceBelow = anchor.minY - screen.minY - gap
+        let spaceRight = screen.maxX - anchor.maxX - gap
+        let spaceLeft = anchor.minX - screen.minX - gap
+
+        // Prefer above or below the dock first; fall back to left or right when vertical space is tight.
+        let alignedX = anchor.midX >= screen.midX ? anchor.maxX - width : anchor.minX
+        let frame: CGRect
+        if spaceAbove >= height || spaceBelow >= height {
+            let placeAbove = spaceAbove >= height && (spaceBelow < height || spaceAbove >= spaceBelow)
+            let y = placeAbove ? anchor.maxY + gap : anchor.minY - height - gap
+            frame = CGRect(x: alignedX, y: y, width: width, height: height)
+        } else if spaceRight >= width || spaceLeft >= width {
+            let placeRight = spaceRight >= width && (spaceLeft < width || spaceRight >= spaceLeft)
+            let x = placeRight ? anchor.maxX + gap : anchor.minX - width - gap
+            frame = CGRect(x: x, y: anchor.maxY - height, width: width, height: height)
+        } else {
+            let bestVertical = max(spaceAbove, spaceBelow)
+            let bestHorizontal = max(spaceLeft, spaceRight)
+            if bestVertical >= bestHorizontal {
+                let y = spaceAbove >= spaceBelow ? anchor.maxY + gap : anchor.minY - height - gap
+                frame = CGRect(x: alignedX, y: y, width: width, height: height)
+            } else {
+                let x = spaceRight >= spaceLeft ? anchor.maxX + gap : anchor.minX - width - gap
+                frame = CGRect(x: x, y: anchor.maxY - height, width: width, height: height)
             }
         }
         return PanelLayout.clampedFrame(frame, visibleFrames: [screen], minimumSize: CGSize(width: 1, height: 1))

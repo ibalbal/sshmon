@@ -5,6 +5,10 @@ import UIKit
 struct MobileTerminalWorkspaceView: View {
     @EnvironmentObject private var model: MobileAppModel
     @State private var showingNewConnectionSheet = false
+    @State private var showingJumpChannels = false
+    @State private var editingServer: ServerDefinition?
+    @State private var pendingDeleteServer: ServerDefinition?
+    @State private var sharingText: ShareTextItem?
 
     private var activeSession: MobileTerminalSessionController? {
         if let id = model.selectedTerminalID,
@@ -37,132 +41,95 @@ struct MobileTerminalWorkspaceView: View {
                 NewTerminalSessionSheet()
                     .environmentObject(model)
             }
+            .sheet(isPresented: $showingJumpChannels) {
+                JumpChannelsSheet()
+                    .environmentObject(model)
+            }
+            .sheet(item: $editingServer) { srv in
+                ServerEditorSheet(existing: srv)
+                    .environmentObject(model)
+            }
+            .sheet(item: $sharingText) { item in
+                ActivityShareSheet(items: [item.text])
+                    .presentationDetents([.medium, .large])
+            }
+            .confirmationDialog(
+                "确认删除此主机配置？",
+                isPresented: Binding(
+                    get: { pendingDeleteServer != nil },
+                    set: { if !$0 { pendingDeleteServer = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDeleteServer
+            ) { srv in
+                Button("删除「\(srv.displayName)」及钥匙串凭据", role: .destructive) {
+                    model.deleteServer(id: srv.id)
+                    pendingDeleteServer = nil
+                }
+                Button("取消", role: .cancel) {
+                    pendingDeleteServer = nil
+                }
+            }
         }
     }
 
     // MARK: - Calm Launcher (When No Active Session)
 
     private var emptyTerminalLauncher: some View {
-        ZStack {
+        let ptyPeers = model.daemonStatus.peers.filter { $0.node.online && $0.node.allowHostPTY }
+        return ZStack {
             MobileAmbientCanvas(ambientTint: MobilePalette.pulse)
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                MobileSlashMark(color: MobilePalette.pulse)
-                                    .frame(width: 16, height: 13)
-                                Text("终端")
-                                    .font(.system(size: 28, weight: .bold))
-                                    .foregroundStyle(MobilePalette.text)
-                            }
-                            Text("支持 SSH 直连、跳板机、组网免 SSHD 与内网穿透")
-                                .font(.system(size: 12))
-                                .foregroundStyle(MobilePalette.secondary)
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            MobileSlashMark(color: MobilePalette.pulse)
+                                .frame(width: 16, height: 13)
+                            Text("终端")
+                                .font(.system(size: 28, weight: .bold))
+                                .foregroundStyle(MobilePalette.text)
                         }
-                        Spacer()
-                        Button {
-                            showingNewConnectionSheet = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12, weight: .bold))
-                                Text("新建连接")
-                                    .font(.system(size: 12.5, weight: .bold))
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(MobilePalette.ctaFill, in: Capsule())
-                            .foregroundStyle(MobilePalette.ctaForeground)
-                        }
-                        .buttonStyle(.plain)
+                        Text("SSH 直连 · 跳板机 · 加密直连（免 SSHD）")
+                            .font(.system(size: 12))
+                            .foregroundStyle(MobilePalette.secondary)
                     }
-
-                    if !model.localServers.isEmpty {
-                        sectionTitle("本机已保存主机")
-                        MobileGlassCard(cornerRadius: 18, padding: 0) {
-                            VStack(spacing: 0) {
-                                ForEach(Array(model.localServers.enumerated()), id: \.element.id) { idx, srv in
-                                    if idx > 0 {
-                                        Divider().overlay(MobilePalette.line).padding(.leading, 42)
-                                    }
-                                    Button {
-                                        _ = model.openTerminalForHost(srv.id)
-                                    } label: {
-                                        HStack(spacing: 11) {
-                                            Image(systemName: "terminal")
-                                                .font(.system(size: 13, weight: .semibold))
-                                                .foregroundStyle(MobilePalette.pulse)
-                                                .frame(width: 24)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(srv.displayName)
-                                                    .font(.system(size: 14.5, weight: .semibold))
-                                                    .foregroundStyle(MobilePalette.text)
-                                                    .lineLimit(1)
-                                                Text(srv.isPeerSelfHost ? "免 sshd · \(srv.peerNodeID ?? "")" : "\(srv.username)@\(srv.host):\(srv.port)")
-                                                    .font(.system(size: 11, design: .monospaced))
-                                                    .foregroundStyle(MobilePalette.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "arrow.up.right")
-                                                .font(.system(size: 12, weight: .semibold))
-                                                .foregroundStyle(MobilePalette.muted)
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 12)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
+                    Spacer(minLength: 4)
+                    Button {
+                        showingJumpChannels = true
+                    } label: {
+                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(MobilePalette.text)
+                            .frame(width: 34, height: 34)
+                            .background(MobilePalette.surface, in: Circle())
+                            .overlay(Circle().strokeBorder(MobilePalette.line, lineWidth: 1))
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("管理 SSH 跳板通道")
 
-                    let ptyPeers = model.daemonStatus.peers.filter { $0.node.online && $0.node.allowHostPTY }
-                    if !ptyPeers.isEmpty {
-                        sectionTitle("在线组网节点 · 免 SSHD 直连")
-                        MobileGlassCard(cornerRadius: 18, padding: 0) {
-                            VStack(spacing: 0) {
-                                ForEach(Array(ptyPeers.enumerated()), id: \.element.node.id) { idx, peer in
-                                    if idx > 0 {
-                                        Divider().overlay(MobilePalette.line).padding(.leading, 42)
-                                    }
-                                    Button {
-                                        let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
-                                        _ = model.openTerminalForHost(uuid)
-                                    } label: {
-                                        HStack(spacing: 11) {
-                                            Image(systemName: "point.3.connected.trianglepath.dotted")
-                                                .font(.system(size: 13, weight: .semibold))
-                                                .foregroundStyle(MobilePalette.cyan)
-                                                .frame(width: 24)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(peer.node.name.isEmpty ? peer.node.hostname : peer.node.name)
-                                                    .font(.system(size: 14.5, weight: .semibold))
-                                                    .foregroundStyle(MobilePalette.text)
-                                                    .lineLimit(1)
-                                                Text("\(peer.node.osType) · \(peer.linkType.rawValue.uppercased())")
-                                                    .font(.system(size: 11, design: .monospaced))
-                                                    .foregroundStyle(MobilePalette.secondary)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "bolt.fill")
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(MobilePalette.cyan)
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 12)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
+                    Button {
+                        showingNewConnectionSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text("新建")
+                                .font(.system(size: 12.5, weight: .bold))
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(MobilePalette.ctaFill, in: Capsule())
+                        .foregroundStyle(MobilePalette.ctaForeground)
                     }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
 
-                    if model.localServers.isEmpty && ptyPeers.isEmpty {
+                if model.localServers.isEmpty && ptyPeers.isEmpty {
+                    ScrollView(showsIndicators: false) {
                         MobileGlassCard(cornerRadius: 20, padding: 24) {
                             VStack(spacing: 12) {
                                 Image(systemName: "apple.terminal")
@@ -171,7 +138,7 @@ struct MobileTerminalWorkspaceView: View {
                                 Text("快速开启排障会话")
                                     .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(MobilePalette.text)
-                                Text("点击右上角「新建连接」输入主机地址或选择组网节点，即可进入全屏交互式 Shell。")
+                                Text("点击右上角「新建」输入主机地址或选择组网节点，即可进入全屏交互式终端。")
                                     .font(.system(size: 12.5))
                                     .foregroundStyle(MobilePalette.secondary)
                                     .multilineTextAlignment(.center)
@@ -190,11 +157,146 @@ struct MobileTerminalWorkspaceView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
                     }
+                } else {
+                    List {
+                        if !model.localServers.isEmpty {
+                            Section {
+                                ForEach(model.localServers) { srv in
+                                    MobileGlassCard(cornerRadius: 16, padding: 0) {
+                                        Button {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            _ = model.openTerminalForHost(srv.id)
+                                        } label: {
+                                            HStack(spacing: 11) {
+                                                Image(systemName: "terminal")
+                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .foregroundStyle(MobilePalette.pulse)
+                                                    .frame(width: 24)
+                                                VStack(alignment: .leading, spacing: 2.5) {
+                                                    Text(srv.displayName)
+                                                        .font(.system(size: 14.5, weight: .semibold))
+                                                        .foregroundStyle(MobilePalette.text)
+                                                        .lineLimit(1)
+                                                    Text(srv.isPeerSelfHost ? "直连（免 SSHD）· \(srv.peerNodeID ?? "")" : "\(srv.username)@\(srv.host):\(srv.port)")
+                                                        .font(.system(size: 11, design: .monospaced))
+                                                        .foregroundStyle(MobilePalette.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer()
+                                                Image(systemName: "arrow.up.right")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(MobilePalette.muted)
+                                            }
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 12)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                        Button {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            _ = model.openTerminalForHost(srv.id)
+                                        } label: {
+                                            Label("连接", systemImage: "terminal.fill")
+                                        }
+                                        .tint(MobilePalette.pulse)
+
+                                        Button {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            let cmd = srv.isPeerSelfHost
+                                                ? "SSH Mon · \(srv.displayName)（加密直连，免 SSHD）"
+                                                : "ssh \(srv.username.isEmpty ? "" : "\(srv.username)@")\(srv.host)\(srv.port == 22 ? "" : " -p \(srv.port)")"
+                                            sharingText = ShareTextItem(text: cmd)
+                                        } label: {
+                                            Label("分享", systemImage: "square.and.arrow.up")
+                                        }
+                                        .tint(MobilePalette.cyan)
+                                    }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(role: .destructive) {
+                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            pendingDeleteServer = srv
+                                        } label: {
+                                            Label("删除", systemImage: "trash")
+                                        }
+
+                                        Button {
+                                            editingServer = srv
+                                        } label: {
+                                            Label("编辑", systemImage: "pencil")
+                                        }
+                                        .tint(.indigo)
+                                    }
+                                }
+                            } header: {
+                                sectionTitle("已保存主机 · 左滑编辑/删除 · 右滑直连/分享")
+                            }
+                        }
+
+                        if !ptyPeers.isEmpty {
+                            Section {
+                                ForEach(ptyPeers, id: \.node.id) { peer in
+                                    MobileGlassCard(cornerRadius: 16, padding: 0) {
+                                        Button {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
+                                            _ = model.openTerminalForHost(uuid)
+                                        } label: {
+                                            HStack(spacing: 11) {
+                                                Image(systemName: "point.3.connected.trianglepath.dotted")
+                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .foregroundStyle(MobilePalette.cyan)
+                                                    .frame(width: 24)
+                                                VStack(alignment: .leading, spacing: 2.5) {
+                                                    Text(peer.node.name.isEmpty ? peer.node.hostname : peer.node.name)
+                                                        .font(.system(size: 14.5, weight: .semibold))
+                                                        .foregroundStyle(MobilePalette.text)
+                                                        .lineLimit(1)
+                                                    let linkName = peer.linkType == .direct ? "点对点直连 (P2P)" : "云端中转 (Relay)"
+                                                    Text("\(peer.node.osType) · \(linkName)")
+                                                        .font(.system(size: 11, design: .monospaced))
+                                                        .foregroundStyle(MobilePalette.secondary)
+                                                }
+                                                Spacer()
+                                                Image(systemName: "bolt.fill")
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(MobilePalette.cyan)
+                                            }
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 12)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                        Button {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
+                                            _ = model.openTerminalForHost(uuid)
+                                        } label: {
+                                            Label("直连", systemImage: "bolt.fill")
+                                        }
+                                        .tint(MobilePalette.cyan)
+                                    }
+                                }
+                            } header: {
+                                sectionTitle("在线组网节点 · 加密直连（免 SSHD）")
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
             }
         }
     }
@@ -315,6 +417,20 @@ private struct ActiveTerminalWorkspace: View {
                     }
                 }
             }
+
+            Button {
+                if let tv = activeSession.attachedTerminalView {
+                    if tv.isFirstResponder { tv.resignFirstResponder() } else { _ = tv.becomeFirstResponder() }
+                }
+            } label: {
+                Image(systemName: "keyboard")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(MobilePalette.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(MobilePalette.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(MobilePalette.line, lineWidth: 1))
+            }
+            .accessibilityLabel("显示或收起软键盘")
 
             Button(action: onNewSession) {
                 Image(systemName: "plus")
@@ -773,7 +889,7 @@ private struct NewTerminalSessionSheet: View {
             )
             model.openCustomTerminal(
                 title: aliasName.isEmpty ? "节点 \(pid.prefix(8))" : aliasName,
-                subtitle: "组网免 SSHD · \(pid)",
+                subtitle: "直连（免 SSHD）· \(pid)",
                 transport: .meshPeer,
                 peerNodeID: pid,
                 sshConfig: dummy

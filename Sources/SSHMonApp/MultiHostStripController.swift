@@ -13,6 +13,7 @@ final class MonitorDockSession: ObservableObject {
     @Published private(set) var paused = false
     @Published private(set) var terminalExpanded = false
     @Published private(set) var terminalInputFocused = false
+    @Published private(set) var terminalOpenHostIDs: Set<UUID> = []
     @Published private(set) var lastAdvance: TimeInterval = 0
     @Published var query = "" { didSet { changedFilter?() } }
     @Published var alertsOnly = false { didSet { changedFilter?() } }
@@ -29,6 +30,7 @@ final class MonitorDockSession: ObservableObject {
     private(set) var ids: [UUID] = []
     var changedPreview: (() -> Void)?
     var focusPreview: (() -> Void)?
+    var activateTerminal: (() -> Void)?
     var changedWorkspace: (() -> Void)?
     var terminalInputIsFocused: (() -> Bool)?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -40,6 +42,7 @@ final class MonitorDockSession: ObservableObject {
             || self.preferences.carouselEnabled != preferences.carouselEnabled
             || self.preferences.carouselInterval != preferences.carouselInterval
         self.ids = preferences.orderedIDs(ids); self.preferences = preferences
+        terminalOpenHostIDs.formIntersection(Set(ids))
         interaction.synchronize(ids: self.ids, preferred: preferences.selectedHostID, now: now)
         if selectedChanged, let id = preferences.selectedHostID, ids.contains(id) {
             interaction.choose(id, hold: false, now: now)
@@ -60,15 +63,45 @@ final class MonitorDockSession: ObservableObject {
         interaction.hover(id, entered: entered, now: now); publish()
     }
     func refreshTerminalFocus() { interaction.setTerminalInputFocused(terminalInputIsFocused?() ?? false, now: now) }
-    func setTerminalExpanded(_ value: Bool) { interaction.setTerminalExpanded(value, now: now); publish() }
+    func setTerminalExpanded(_ value: Bool) {
+        if let id = previewID {
+            if value { terminalOpenHostIDs.insert(id) }
+            else { terminalOpenHostIDs.remove(id) }
+        }
+        interaction.setTerminalExpanded(value, now: now); publish()
+    }
+    func openTerminal(_ id: UUID) {
+        guard ids.contains(id) else { return }
+        terminalOpenHostIDs.insert(id)
+        interaction.choose(id, hold: true, now: now)
+        interaction.setTerminalExpanded(true, now: now)
+        publish()
+        model.updateDockPreferences { $0.selectedHostID = id }
+        activateTerminal?()
+    }
+    func closeTerminal(for id: UUID? = nil) {
+        let target = id ?? previewID
+        if let target { terminalOpenHostIDs.remove(target) }
+        if target == nil || previewID == target {
+            interaction.setTerminalExpanded(false, now: now)
+            publish()
+        }
+    }
     func pointer(dock: Bool? = nil, preview: Bool? = nil) {
         interaction.pointer(dock: dock, preview: preview, now: now); publish()
     }
     func open(_ id: UUID) {
         guard ids.contains(id) else { return }
-        interaction.choose(id, hold: true, now: now); publish()
+        interaction.choose(id, hold: true, now: now)
+        let restoreTerminal = terminalOpenHostIDs.contains(id)
+        interaction.setTerminalExpanded(restoreTerminal, now: now)
+        publish()
         model.updateDockPreferences { $0.selectedHostID = id }
-        focusPreview?()
+        if restoreTerminal {
+            activateTerminal?()
+        } else {
+            focusPreview?()
+        }
     }
     func keepOpen() { if !held, let id = previewID { open(id) } }
     func dismiss() { interaction.dismiss(now: now); publish() }
@@ -90,7 +123,7 @@ final class MonitorDockSession: ObservableObject {
         model.updateDockPreferences { $0.expanded.toggle(); $0.selectedHostID = interaction.currentID }
     }
     func detach(_ id: UUID) {
-        let expandTerminal = terminalExpanded && previewID == id
+        let expandTerminal = (terminalExpanded && previewID == id) || terminalOpenHostIDs.contains(id)
         dismiss()
         if expandTerminal { model.openTerminal(for: id, toggle: false) }
         else { model.showPanel(for: id) }
@@ -213,6 +246,10 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             guard let self, self.preview.isVisible, !self.preview.isKeyWindow else { return }
             self.preview.makeKeyAndOrderFront(nil)
         }
+        session.activateTerminal = { [weak self] in
+            guard let self else { return }
+            self.presentedTerminal?.activate(in: self.preview, focus: true)
+        }
         synchronizeModel()
         // @Published emits in willSet. Resizing synchronously there can force
         // NSHostingView to render the previous mode inside the new window size.
@@ -288,23 +325,22 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     func closePreview() { session.dismiss() }
     func openTerminal(for id: UUID) {
-        session.open(id)
-        session.setTerminalExpanded(true)
-        presentedTerminal?.activate(in: preview, focus: true)
+        session.openTerminal(id)
     }
     func collapseTerminal(for id: UUID) {
-        if session.previewID == id { session.setTerminalExpanded(false) }
+        session.closeTerminal(for: id)
     }
     private func toggleTerminal() {
-        if session.terminalExpanded { session.setTerminalExpanded(false) }
-        else {
+        if session.terminalExpanded {
+            session.closeTerminal()
+        } else {
             session.setTerminalExpanded(true)
             presentedTerminal?.activate(in: preview, focus: true)
         }
     }
     func refreshPreview(for id: UUID) {
         guard session.previewID == id, let state = model.states[id] else { return }
-        preview.appearance = state.preferences.appearance.nativeAppearance
+        preview.appearance = model.appAppearance.nativeAppearance
         preview.alphaValue = state.preferences.opacity
         positionPreview()
     }
@@ -318,7 +354,11 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         preview.contentView = nil; panel.contentView = nil
     }
     func setOpacity(_ value: Double) { panel.alphaValue = value; preview.alphaValue = value }
-    func setAppearance(_ value: PanelAppearance) { panel.appearance = value.nativeAppearance }
+    func setAppearance(_ value: PanelAppearance) {
+        panel.appearance = value.nativeAppearance
+        preview.appearance = value.nativeAppearance
+        presentedTerminal?.refreshAppearance()
+    }
     func restoreInteraction() { panel.ignoresMouseEvents = false; preview.ignoresMouseEvents = false }
     func resetPosition() {
         session.dismiss()
@@ -441,7 +481,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                 connectTerminal: { [weak self] in
                     guard let self else { return }
                     self.presentedTerminal?.activate(in: self.preview, focus: true)
-                }, collapseTerminal: { [weak self] in self?.session.setTerminalExpanded(false) })
+                }, collapseTerminal: { [weak self] in self?.session.closeTerminal(for: id) })
             let hosting = floatingHostingView(rootView: content
                 .onHover { [weak self] entered in self?.session.pointer(preview: entered) }
                 .simultaneousGesture(TapGesture().onEnded { [weak self] in self?.session.keepOpen() }),
@@ -484,7 +524,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             }
             renderedHostID = id
         }
-        preview.appearance = state.preferences.appearance.nativeAppearance
+        preview.appearance = model.appAppearance.nativeAppearance
         preview.alphaValue = state.preferences.opacity
         preview.ignoresMouseEvents = false
         positionPreview(animated: modeChanged)

@@ -47,15 +47,15 @@ struct MonitorDockSettingsView: View {
                     .disabled(model.isDemo)
                 }
                 SettingsCardDivider()
-                SettingsInspectorRow("监控坞色彩主题") {
+                SettingsInspectorRow("全局外观主题", subtitle: "同时应用于管理面板、监控坞、悬浮面板与终端") {
                     SettingsSegmentedBar(
                         options: PanelAppearance.allCases.map { (label: $0.title, value: $0) },
                         selection: Binding(
-                            get: { model.stripAppearance },
-                            set: { model.updateStripAppearance($0) }
+                            get: { model.appAppearance },
+                            set: { model.updateAppAppearance($0) }
                         )
                     )
-                    .frame(width: 186)
+                    .frame(width: 174)
                 }
                 SettingsCardDivider()
                 SettingsSliderRow(

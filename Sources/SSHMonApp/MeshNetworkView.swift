@@ -58,14 +58,14 @@ struct MeshNetworkView: View {
                 SettingsCalmHeader(title: "组网与协作") {
                     HStack(spacing: 6) {
                         if mesh.status.loggedIn {
-                            Text(mesh.status.signalConnected ? "\(mesh.onlinePeerCount) 台节点在线" : "信令重连中")
+                            Text(mesh.status.signalConnected ? "\(mesh.onlinePeerCount) 台节点在线" : "重连服务器中…")
                                 .foregroundStyle(mesh.status.signalConnected ? MonitorColor.secondary : MonitorColor.copper)
                             Text("·")
                                 .foregroundStyle(SettingsPalette.tertiaryText)
                             Text(mesh.status.selfNatType.displayTitle)
                                 .foregroundStyle(SettingsPalette.tertiaryText)
                         } else {
-                            Text("端到端加密互联  ·  免公网 IP 与系统 sshd")
+                            Text("端到端加密直连  ·  无需公网 IP 或配置 SSH 服务（SSHD）")
                                 .foregroundStyle(MonitorColor.secondary)
                         }
                     }
@@ -104,7 +104,7 @@ struct MeshNetworkView: View {
                 }
 
                 // Quiet underline tabs
-                HStack(spacing: 22) {
+                HStack(spacing: 18) {
                     SettingsUnderlineTab(title: "设备节点 \(mesh.status.peers.count)", active: tab == .devices) {
                         tab = .devices
                     }
@@ -117,16 +117,16 @@ struct MeshNetworkView: View {
                     Spacer()
                     if mesh.status.loggedIn {
                         Text("\(cleanLabel(mesh.status.user?.username ?? "已登录"))  ·  \(shortNodeID(mesh.status.selfNodeId))")
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(SettingsPalette.tertiaryText)
                             .lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 40)
-                .padding(.bottom, 14)
+                .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+                .padding(.bottom, 12)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 14) {
                         bannerCalloutIfNeeded
 
                         switch tab {
@@ -138,8 +138,8 @@ struct MeshNetworkView: View {
                             sharesTabContent
                         }
                     }
-                    .padding(.horizontal, 40)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+                    .padding(.bottom, 24)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
@@ -269,57 +269,60 @@ struct MeshNetworkView: View {
             .replacingOccurrences(of: "🟡 ", with: "")
             .replacingOccurrences(of: "⚪ ", with: "")
 
-        return HStack(spacing: 14) {
+        return HStack(spacing: 12) {
             Circle()
                 .fill(node.online ? MonitorColor.mint.opacity(0.88) : SettingsPalette.tertiaryText.opacity(0.45))
                 .frame(width: 7, height: 7)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(cleanLabel(node.displayName))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(MonitorColor.text)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 7) {
+                    Text(cleanLabel(node.displayName))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(MonitorColor.text)
+                        .lineLimit(1)
+
+                    Text(cleanLinkText)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(peer.linkType == .relay ? MonitorColor.copper : MonitorColor.secondary)
+                        .fixedSize()
+                }
 
                 Text("\(osLabel(node.osType)) · \(ownerText)\(caps.isEmpty ? "" : " · \(caps)")")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(SettingsPalette.tertiaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if isHovered {
-                HStack(spacing: 7) {
-                    if node.allowHostMetrics {
-                        Button(alreadyAddedSelf ? "查看监控" : "加入监控坞") {
-                            model.addOrSelectPeerSelfServer(node)
-                        }
-                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                    }
-
-                    if node.canActAsSubnetEntry {
-                        Button("内网建连…") {
-                            model.beginAddingServerViaPeer(node.id)
-                        }
-                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                    }
-
-                    Button(pinging ? "测速中" : "测速") {
-                        Task { await mesh.pingPeer(nodeID: node.id) }
+            HStack(spacing: 6) {
+                if node.allowHostMetrics {
+                    Button(alreadyAddedSelf ? "查看监控" : "加入监控") {
+                        model.addOrSelectPeerSelfServer(node)
                     }
                     .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                    .disabled(!node.online || pinging)
                 }
-                .fixedSize()
-            } else {
-                Text(cleanLinkText)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(peer.linkType == .relay ? MonitorColor.copper : MonitorColor.secondary)
-                    .fixedSize()
+
+                if node.canActAsSubnetEntry {
+                    Button("内网建连") {
+                        model.beginAddingServerViaPeer(node.id)
+                    }
+                    .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                }
+
+                SettingsInlineIconButton(
+                    symbol: pinging ? "hourglass" : "gauge.with.dots.needle.67percent",
+                    tint: MonitorColor.mint,
+                    help: pinging ? "正在测速…" : "测试节点连通性与延迟"
+                ) {
+                    Task { await mesh.pingPeer(nodeID: node.id) }
+                }
+                .disabled(!node.online || pinging)
             }
+            .fixedSize()
         }
-        .padding(.horizontal, 18)
-        .frame(height: 62)
+        .padding(.horizontal, 14)
+        .frame(height: 60)
         .background(isHovered ? SettingsPalette.hover : .clear)
         .onHover { hoveredPeerID = $0 ? node.id : (hoveredPeerID == node.id ? nil : hoveredPeerID) }
     }
@@ -412,7 +415,7 @@ struct MeshNetworkView: View {
     private var policyTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsInspectorGroup("本机远程访问授信") {
-                SettingsInspectorRow("允许受信设备查看本机监控", subtitle: "免开启系统 sshd 读取 CPU、内存、网络与磁盘状态") {
+                SettingsInspectorRow("允许受信设备查看本机监控", subtitle: "无需开启系统 SSH 服务（SSHD），只读查看 CPU、内存、网络与磁盘状态") {
                     Toggle("允许查看本机监控", isOn: Binding(
                         get: { mesh.status.selfPolicy.allowHostMetrics },
                         set: { enabled in

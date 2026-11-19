@@ -413,7 +413,7 @@ public final class MobileAppModel: ObservableObject {
         if let srv = localServers.first(where: { $0.id == host.hostID }) {
             if srv.isPeerSelfHost {
                 let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
-                return ("免 sshd\(rateText)", "组网")
+                return ("直连（免 SSHD）\(rateText)", "直连")
             }
             if srv.jumpChannelID != nil {
                 return ("\(srv.host):\(srv.port)", "跳板")
@@ -422,10 +422,11 @@ public final class MobileAppModel: ObservableObject {
                 return ("\(srv.host) · 内网穿透", "组网")
             }
             let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
-            return ("\(srv.host)\(rateText)", "直连")
+            return ("\(srv.host)\(rateText)", "SSH")
         }
         if let peer = daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {
-            return ("\(peer.linkType.rawValue.uppercased()) · 免 sshd", "组网")
+            let linkLabel = peer.linkType == .direct ? "直连" : "中转"
+            return ("\(linkLabel)（免 SSHD）", "组网")
         }
         if isHostOffline(host) {
             return ("信号中断 · \(MobileFormat.relativeAge(host.sampledAt))", "离线")
@@ -435,6 +436,26 @@ public final class MobileAppModel: ObservableObject {
             return ("↓\(MobileFormat.rate(rx, compact: true))  ↑\(MobileFormat.rate(tx, compact: true))", nil)
         }
         return ("云端聚合 · \(MobileFormat.shortTime(host.sampledAt))", nil)
+    }
+
+    /// Generates a safe, credential-free summary for system sharing or clipboard copy.
+    public func shareSummary(for host: HostSnapshot) -> String {
+        var lines: [String] = ["SSH Mon · \(host.name)"]
+        if let srv = localServers.first(where: { $0.id == host.hostID }) {
+            if srv.isPeerSelfHost {
+                lines.append("连接方式：加密直连（免 SSHD）")
+            } else {
+                let userPrefix = srv.username.isEmpty ? "" : "\(srv.username)@"
+                let portSuffix = srv.port == 22 ? "" : " -p \(srv.port)"
+                lines.append("SSH 命令：ssh \(userPrefix)\(srv.host)\(portSuffix)")
+            }
+        }
+        let status = isHostOffline(host) ? "离线" : "在线"
+        let cpu = MobileFormat.percent(host.cpuPercent)
+        let mem = MobileFormat.percent(host.memoryPercent)
+        let disk = MobileFormat.percent(host.diskPercent)
+        lines.append("当前状态：\(status) · CPU \(cpu) · 内存 \(mem) · 磁盘 \(disk)")
+        return lines.joined(separator: "\n")
     }
 
     public var filteredHosts: [HostSnapshot] {
@@ -752,7 +773,7 @@ public final class MobileAppModel: ObservableObject {
                 jump: nil,
                 peerNodeId: peerID
             )
-            return (srv.displayName, "组网免 SSHD · \(peerID.prefix(8))", .meshPeer, cfg, peerID)
+            return (srv.displayName, "直连（免 SSHD）· \(peerID.prefix(8))", .meshPeer, cfg, peerID)
         }
 
         if let jumpID = srv.jumpChannelID, let jump = jumpChannels.first(where: { $0.id == jumpID }) {

@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     @Published var stripVisible = true
     @Published var stripOpacity: Double = 0.96
     @Published var stripAppearance: PanelAppearance = .dark
+    @Published private(set) var appAppearance: PanelAppearance = .dark
     @Published private(set) var globalHotKeyEnabled = true
     @Published var backupMessage = ""
     @Published private(set) var dockPreferences = MonitorDockPreferences()
@@ -45,6 +46,7 @@ final class AppModel: ObservableObject {
     private var lastObservedHostStatus: [UUID: String] = [:]
     private let defaults: UserDefaults
     var openSettings: (() -> Void)?
+    var appearanceDidChange: ((PanelAppearance) -> Void)?
     var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
 
     init(isDemo: Bool,
@@ -73,7 +75,18 @@ final class AppModel: ObservableObject {
         if !isDemo, let data = defaults.data(forKey: "ssh.jump-channels.v1"),
            let saved = try? JSONDecoder().decode([SSHJumpChannel].self, from: data) { jumpChannels = saved }
         stripOpacity = defaults.object(forKey: "strip.opacity.v1") as? Double ?? 0.96
-        stripAppearance = defaults.string(forKey: "strip.appearance.v1").flatMap(PanelAppearance.init(rawValue:)) ?? .dark
+        let savedAppAppearance = defaults.string(forKey: "app.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
+            ?? defaults.string(forKey: "strip.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
+            ?? defaultPanelPreferences.appearance
+        appAppearance = savedAppAppearance
+        stripAppearance = savedAppAppearance
+        if defaultPanelPreferences.appearance != savedAppAppearance {
+            panelPreferences.updateDefaults { $0.appearance = savedAppAppearance }
+            defaultPanelPreferences = panelPreferences.defaultPreferences
+        }
+        if !isDemo {
+            AppAppearanceStore.shared.set(savedAppAppearance)
+        }
         globalHotKeyEnabled = isDemo ? false : (defaults.object(forKey: "shortcut.toggle-workspace.enabled.v1") as? Bool ?? true)
         selectedID = servers.first?.id
         if !isDemo {
@@ -403,10 +416,14 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
     }
     func updateDefaultPanelPreferences(_ update: (inout PanelPreferences) -> Void) {
+        let previousAppearance = defaultPanelPreferences.appearance
         panelPreferences.updateDefaults(update)
         defaultPanelPreferences = panelPreferences.defaultPreferences
         for (id, state) in states where panelPreferences.usesDefaults(hostID: id) {
             state.applyPreferences(panelPreferences.preferences(hostID: id))
+        }
+        if defaultPanelPreferences.appearance != previousAppearance {
+            updateAppAppearance(defaultPanelPreferences.appearance)
         }
     }
     func showPanel(for id: UUID) {
@@ -518,7 +535,13 @@ final class AppModel: ObservableObject {
     }
     func stop(_ id: UUID) { connections[id]?.disconnect() }
     func disconnect() { if let id = selectedID { stop(id) } }
-    func updatePreferences(_ update: (inout PanelPreferences) -> Void) { selectedState?.updatePreferences(update) }
+    func updatePreferences(_ update: (inout PanelPreferences) -> Void) {
+        let previousAppearance = selectedState?.preferences.appearance
+        selectedState?.updatePreferences(update)
+        if let nextAppearance = selectedState?.preferences.appearance, nextAppearance != previousAppearance {
+            updateAppAppearance(nextAppearance)
+        }
+    }
     func toggleAllPanels() {
         guard !detachedHostIDs.isEmpty else { showDock(); return }
         let visible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
@@ -540,8 +563,39 @@ final class AppModel: ObservableObject {
     }
     func updateStripOpacity(_ value: Double) { stripOpacity = min(1, max(0.5, value)); strip?.setOpacity(stripOpacity); if !isDemo { defaults.set(stripOpacity, forKey: "strip.opacity.v1") } }
     func updateStripAppearance(_ value: PanelAppearance) {
-        stripAppearance = value; strip?.setAppearance(value)
-        if !isDemo { defaults.set(value.rawValue, forKey: "strip.appearance.v1") }
+        updateAppAppearance(value)
+    }
+    func updateAppAppearance(_ value: PanelAppearance) {
+        appAppearance = value
+        stripAppearance = value
+        AppAppearanceStore.shared.set(value)
+        if defaultPanelPreferences.appearance != value {
+            panelPreferences.updateDefaults { $0.appearance = value }
+            defaultPanelPreferences = panelPreferences.defaultPreferences
+        }
+        for (id, state) in states {
+            if state.preferences.appearance != value {
+                if !panelPreferences.usesDefaults(hostID: id) {
+                    var overridden = state.preferences
+                    overridden.appearance = value
+                    panelPreferences.setOverride(overridden, hostID: id)
+                }
+                state.applyPreferences(panelPreferences.preferences(hostID: id))
+            }
+        }
+        strip?.setAppearance(value)
+        for panel in panels.values {
+            panel.applyPreferences()
+        }
+        let isDark = AppAppearanceStore.shared.resolvedIsDark()
+        for session in terminals.values {
+            session.refreshAppearance(isDark: isDark)
+        }
+        appearanceDidChange?(value)
+        if !isDemo {
+            defaults.set(value.rawValue, forKey: "app.appearance.v1")
+            defaults.set(value.rawValue, forKey: "strip.appearance.v1")
+        }
     }
     func writeSelectedSnapshot(to url: URL) throws { if let id = selectedID { try panels[id]?.writeSnapshot(to: url) } }
     private func showStrip() { if strip == nil { strip = MultiHostStripController(model: self) }; strip?.show() }

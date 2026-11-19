@@ -31,11 +31,11 @@ struct MobileSettingsView: View {
 
                         accountAndShareGroup
 
-                        sectionHeader("连接与安全")
-                        connectionSecurityGroup
+                        sectionHeader("通知与跨端协同")
+                        crossDeviceAndAlertsGroup
 
-                        sectionHeader("跨端与外观")
-                        crossDeviceAndAppearanceGroup
+                        sectionHeader("外观与安全")
+                        appearanceAndSecurityGroup
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -93,7 +93,7 @@ struct MobileSettingsView: View {
                                     Circle()
                                         .fill(model.daemonStatus.signalConnected ? MobilePalette.mint : MobilePalette.cyan)
                                         .frame(width: 6, height: 6)
-                                    Text(model.daemonStatus.signalConnected ? "信令在线" : "已登录")
+                                    Text(model.daemonStatus.signalConnected ? "云端在线" : "已登录")
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(MobilePalette.mint)
                                 }
@@ -142,78 +142,17 @@ struct MobileSettingsView: View {
         }
     }
 
-    // MARK: - Group 2: Connections & Security Subpages
+    // MARK: - Group 2: Notifications & Cross-Device
 
-    private var connectionSecurityGroup: some View {
+    private var crossDeviceAndAlertsGroup: some View {
         MobileGlassCard(cornerRadius: 18, padding: 0) {
             VStack(spacing: 0) {
-                NavigationLink {
-                    LocalServersSubpage()
-                        .environmentObject(model)
-                } label: {
-                    settingsRowContent(
-                        icon: "server.rack",
-                        title: "本地 SSH 主机",
-                        value: "\(model.localServers.count) 台"
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Divider().overlay(MobilePalette.line).padding(.leading, 40)
-
-                NavigationLink {
-                    JumpChannelsSubpage()
-                        .environmentObject(model)
-                } label: {
-                    settingsRowContent(
-                        icon: "point.topleft.down.curvedto.point.bottomright.up",
-                        title: "SSH 跳板通道",
-                        value: "\(model.jumpChannels.count) 条"
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Divider().overlay(MobilePalette.line).padding(.leading, 40)
-
-                NavigationLink {
-                    TrustedHostKeysSubpage()
-                        .environmentObject(model)
-                } label: {
-                    settingsRowContent(
-                        icon: "key.viewfinder",
-                        title: "已信任主机指纹",
-                        value: "\(model.trustedHostKeys.count) 条"
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    // MARK: - Group 3: Cross-Device & Appearance
-
-    private var crossDeviceAndAppearanceGroup: some View {
-        MobileGlassCard(cornerRadius: 18, padding: 0) {
-            VStack(spacing: 0) {
-                Button {
-                    showingWatchSheet = true
-                } label: {
-                    settingsRowContent(
-                        icon: "applewatch",
-                        title: "Apple Watch 零输入同步",
-                        value: watchSync.isReachable ? "蓝牙可达" : (watchSync.isPaired ? "后台同步" : "等待配对")
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Divider().overlay(MobilePalette.line).padding(.leading, 40)
-
                 Button {
                     showingAlertPolicySheet = true
                 } label: {
                     settingsRowContent(
                         icon: "bell.badge",
-                        title: "APNs 时效性告警推送",
+                        title: "告警消息推送（APNs）",
                         value: pushStatusLabel
                     )
                 }
@@ -221,6 +160,25 @@ struct MobileSettingsView: View {
 
                 Divider().overlay(MobilePalette.line).padding(.leading, 40)
 
+                Button {
+                    showingWatchSheet = true
+                } label: {
+                    settingsRowContent(
+                        icon: "applewatch",
+                        title: "Apple Watch 同步",
+                        value: watchSync.isReachable ? "蓝牙可达" : (watchSync.isPaired ? "后台同步" : "等待配对")
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Group 3: Appearance & Security
+
+    private var appearanceAndSecurityGroup: some View {
+        MobileGlassCard(cornerRadius: 18, padding: 0) {
+            VStack(spacing: 0) {
                 // Appearance Mode Menu (System / Dark / Light)
                 Menu {
                     ForEach(MobileAppearanceMode.allCases) { mode in
@@ -244,6 +202,20 @@ struct MobileSettingsView: View {
                 }
                 .buttonStyle(.plain)
 
+                Divider().overlay(MobilePalette.line).padding(.leading, 40)
+
+                NavigationLink {
+                    TrustedHostKeysSubpage()
+                        .environmentObject(model)
+                } label: {
+                    settingsRowContent(
+                        icon: "key.viewfinder",
+                        title: "已信任主机指纹",
+                        value: "\(model.trustedHostKeys.count) 条"
+                    )
+                }
+                .buttonStyle(.plain)
+
                 if model.authBundle == nil && model.localServers.isEmpty || model.isDemoMode {
                     Divider().overlay(MobilePalette.line).padding(.leading, 40)
 
@@ -252,7 +224,7 @@ struct MobileSettingsView: View {
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(MobilePalette.secondary)
                             .frame(width: 18)
-                        Text("演示预览舰队")
+                        Text("演示预览模式")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(MobilePalette.text)
                         Spacer()
@@ -463,9 +435,26 @@ private struct LocalServersSubpage: View {
     }
 }
 
-// MARK: - Subpage 2: SSH Jump Channels Management (With Delete Confirmation)
+// MARK: - SSH Jump Channels Management Sheet (Hosted from Servers & Terminal Workspace)
 
-private struct JumpChannelsSubpage: View {
+struct JumpChannelsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var model: MobileAppModel
+
+    var body: some View {
+        NavigationStack {
+            JumpChannelsSubpage()
+                .environmentObject(model)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("完成") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+struct JumpChannelsSubpage: View {
     @EnvironmentObject private var model: MobileAppModel
     @State private var showingAddJump = false
     @State private var editingJump: SSHJumpChannel?
@@ -475,81 +464,84 @@ private struct JumpChannelsSubpage: View {
         ZStack {
             MobileAmbientCanvas(ambientTint: MobilePalette.pulse)
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
-                    if model.jumpChannels.isEmpty {
-                        MobileGlassCard(cornerRadius: 20, padding: 24) {
-                            VStack(spacing: 10) {
-                                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                                    .font(.system(size: 28))
-                                    .foregroundStyle(MobilePalette.secondary)
-                                Text("暂无 SSH 跳板通道")
-                                    .font(.system(size: 15.5, weight: .bold))
-                                    .foregroundStyle(MobilePalette.text)
-                                Text("添加堡垒机或公网跳板后，内网目标主机可直接复用跳板隧道。")
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(MobilePalette.secondary)
-                                    .multilineTextAlignment(.center)
-                                Button {
-                                    showingAddJump = true
-                                } label: {
-                                    Text("添加跳板通道")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 9)
-                                        .background(MobilePalette.ctaFill, in: Capsule())
-                                        .foregroundStyle(MobilePalette.ctaForeground)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.top, 4)
+            if model.jumpChannels.isEmpty {
+                ScrollView(showsIndicators: false) {
+                    MobileGlassCard(cornerRadius: 20, padding: 24) {
+                        VStack(spacing: 10) {
+                            Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                                .font(.system(size: 28))
+                                .foregroundStyle(MobilePalette.secondary)
+                            Text("暂无 SSH 跳板通道")
+                                .font(.system(size: 15.5, weight: .bold))
+                                .foregroundStyle(MobilePalette.text)
+                            Text("添加堡垒机或公网跳板后，内网目标主机可直接复用跳板隧道。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(MobilePalette.secondary)
+                                .multilineTextAlignment(.center)
+                            Button {
+                                showingAddJump = true
+                            } label: {
+                                Text("添加跳板通道")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 9)
+                                    .background(MobilePalette.ctaFill, in: Capsule())
+                                    .foregroundStyle(MobilePalette.ctaForeground)
                             }
-                            .frame(maxWidth: .infinity)
+                            .buttonStyle(.plain)
+                            .padding(.top, 4)
                         }
-                    } else {
-                        ForEach(model.jumpChannels) { jump in
-                            MobileGlassCard(cornerRadius: 17, padding: 13) {
+                        .frame(maxWidth: .infinity)
+                    }
+                    .padding(16)
+                }
+            } else {
+                List {
+                    ForEach(model.jumpChannels) { jump in
+                        MobileGlassCard(cornerRadius: 17, padding: 13) {
+                            Button {
+                                editingJump = jump
+                            } label: {
                                 HStack(spacing: 10) {
-                                    Button {
-                                        editingJump = jump
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(jump.displayName)
-                                                .font(.system(size: 15, weight: .semibold))
-                                                .foregroundStyle(MobilePalette.text)
-                                            Text("\(jump.username)@\(jump.host):\(jump.port)")
-                                                .font(.system(size: 11.5, design: .monospaced))
-                                                .foregroundStyle(MobilePalette.secondary)
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Menu {
-                                        Button {
-                                            editingJump = jump
-                                        } label: {
-                                            Label("编辑跳板通道", systemImage: "pencil")
-                                        }
-                                        Divider()
-                                        Button(role: .destructive) {
-                                            pendingDeleteJump = jump
-                                        } label: {
-                                            Label("删除跳板通道…", systemImage: "trash")
-                                        }
-                                    } label: {
-                                        Image(systemName: "ellipsis")
-                                            .font(.system(size: 12, weight: .bold))
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(jump.displayName)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(MobilePalette.text)
+                                        Text("\(jump.username)@\(jump.host):\(jump.port)")
+                                            .font(.system(size: 11.5, design: .monospaced))
                                             .foregroundStyle(MobilePalette.secondary)
-                                            .frame(width: 32, height: 32)
-                                            .background(MobilePalette.elevated, in: Circle())
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(MobilePalette.muted)
                                 }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                pendingDeleteJump = jump
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                            Button {
+                                editingJump = jump
+                            } label: {
+                                Label("编辑", systemImage: "pencil")
+                            }
+                            .tint(.indigo)
                         }
                     }
                 }
-                .padding(16)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .navigationTitle("SSH 跳板通道")
@@ -712,7 +704,7 @@ private struct CloudAccountSheet: View {
 
                                     detailRow("用户名", "\(bundle.user.username) (\(bundle.user.role))")
                                     detailRow("服务端点", bundle.serverUrl)
-                                    detailRow("信令状态", model.daemonStatus.signalConnected ? "在线连接" : "重连中")
+                                    detailRow("连线状态", model.daemonStatus.signalConnected ? "在线连接" : "重连中")
                                     detailRow("互联节点", "\(model.daemonStatus.peers.count) 台")
 
                                     HStack(spacing: 10) {
@@ -1083,8 +1075,8 @@ struct ServerEditorSheet: View {
                     Picker("连接通道", selection: $channelKind) {
                         Text("SSH 直连").tag("direct")
                         Text("SSH 跳板机").tag("jump")
-                        Text("组网内网穿透").tag("mesh_subnet")
-                        Text("组网免 SSHD").tag("mesh_peer")
+                        Text("内网穿透（经组网）").tag("mesh_subnet")
+                        Text("直连（免 SSHD）").tag("mesh_peer")
                     }
                 }
 

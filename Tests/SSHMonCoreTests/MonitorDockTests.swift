@@ -135,4 +135,26 @@ final class MonitorDockTests: XCTestCase {
         let dock = MonitorDockLayout.size(expanded: true, hostCount: 99, screen: screen.size)
         XCTAssertLessThanOrEqual(dock.height, screen.height); XCTAssertLessThanOrEqual(dock.width, screen.width)
     }
+    func testPreviewPrefersAboveOrBelowAndFallsBackToHorizontal() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let previewSize = CGSize(width: 320, height: 560)
+
+        // Dock at bottom-right -> enough space above -> place directly above dock
+        let bottomDock = CGRect(x: 1132, y: 24, width: 284, height: 40)
+        let above = MonitorDockLayout.previewFrame(anchor: bottomDock, size: previewSize, screens: [screen])
+        XCTAssertEqual(above.minY, bottomDock.maxY + 8, accuracy: 0.5)
+        XCTAssertFalse(above.intersects(bottomDock))
+
+        // Dock at top-right -> enough space below -> place directly below dock
+        let topDock = CGRect(x: 1132, y: 836, width: 284, height: 40)
+        let below = MonitorDockLayout.previewFrame(anchor: topDock, size: previewSize, screens: [screen])
+        XCTAssertEqual(below.maxY, topDock.minY - 8, accuracy: 0.5)
+        XCTAssertFalse(below.intersects(topDock))
+
+        // Tall expanded dock in middle/bottom -> neither above nor below fits 560pt -> fall back to left/right
+        let tallDock = CGRect(x: 1132, y: 24, width: 284, height: 520)
+        let side = MonitorDockLayout.previewFrame(anchor: tallDock, size: previewSize, screens: [screen])
+        XCTAssertEqual(side.maxX, tallDock.minX - 8, accuracy: 0.5)
+        XCTAssertFalse(side.intersects(tallDock))
+    }
 }

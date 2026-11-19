@@ -71,7 +71,7 @@ private struct WorkspaceStudioView: View {
                 }
             }
 
-            HStack(spacing: 22) {
+            HStack(spacing: 18) {
                 SettingsUnderlineTab(title: "默认悬浮面板", active: model.globalSettingsPage != .strip) {
                     model.globalSettingsPage = .panels
                 }
@@ -80,10 +80,10 @@ private struct WorkspaceStudioView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 40)
+            .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
             .padding(.bottom, 12)
 
-            HStack(alignment: .top, spacing: 24) {
+            HStack(alignment: .top, spacing: 16) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if model.globalSettingsPage == .strip {
@@ -107,9 +107,9 @@ private struct WorkspaceStudioView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 WorkspaceLivePreviewStage(model: model)
-                    .frame(width: 344)
+                    .frame(width: 266)
             }
-            .padding(.horizontal, 40)
+            .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
         }
         .background(SettingsPalette.canvas)
     }
@@ -263,27 +263,28 @@ private struct WorkspaceLivePreviewStage: View {
     private var dockStageCard: some View {
         let corner: CGFloat = showExpandedDockRows ? 13 : 19
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(model.stripVisible ? MonitorColor.mint : MonitorColor.secondary)
-                    .frame(width: 6.5, height: 6.5)
+                    .frame(width: 6, height: 6)
                 Text(primaryHostName)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
-                Spacer(minLength: 6)
-                HStack(spacing: 8) {
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                HStack(spacing: 5) {
                     Text("CPU 24%")
                     Text("内存 38%")
                 }
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(MonitorColor.text.opacity(0.88))
                 .fixedSize()
                 Image(systemName: showExpandedDockRows ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(MonitorColor.secondary)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 36)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
 
             if showExpandedDockRows {
                 Rectangle()
@@ -318,7 +319,7 @@ private struct WorkspaceLivePreviewStage: View {
         }
         .shadow(color: .black.opacity(systemColorScheme == .dark ? 0.22 : 0.08), radius: 6, y: 2)
         .opacity((model.stripVisible ? 1.0 : 0.45) * model.stripOpacity)
-        .environment(\.colorScheme, model.stripAppearance.colorScheme ?? systemColorScheme)
+        .environment(\.colorScheme, model.appAppearance.colorScheme ?? systemColorScheme)
     }
 }
 
@@ -336,7 +337,7 @@ private struct LiveFloatingPanelStageCard: View {
 
     private var scaledWidth: CGFloat {
         let ratio = min(1, max(0, (preferences.width - 280) / 160))
-        return round(272 + ratio * 36)
+        return round(216 + ratio * 22)
     }
 
     var body: some View {
@@ -592,9 +593,9 @@ private struct AlertsAndHistoryPageView: View {
 
             ScrollView {
                 MonitoringSettingsView(services: services)
-                    .frame(maxWidth: 720, alignment: .leading)
-                    .padding(.horizontal, 40)
-                    .padding(.bottom, 28)
+                    .frame(maxWidth: SettingsMetrics.maxContentWidth, alignment: .leading)
+                    .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+                    .padding(.bottom, 24)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
@@ -687,9 +688,9 @@ private struct SystemAndCrossDevicePageView: View {
                         }
                     }
                 }
-                .frame(maxWidth: 720, alignment: .leading)
-                .padding(.horizontal, 40)
-                .padding(.bottom, 28)
+                .frame(maxWidth: SettingsMetrics.maxContentWidth, alignment: .leading)
+                .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+                .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }

@@ -83,15 +83,16 @@ enum SettingsPalette {
 }
 
 enum SettingsMetrics {
-    static let sidebarWidth: CGFloat = 184
-    static let inspectorWidth: CGFloat = 368
+    static let sidebarWidth: CGFloat = 192
+    static let inspectorWidth: CGFloat = 360
     static let toolbarHeight: CGFloat = 44
     static let compactRowHeight: CGFloat = 36
-    static let maxContentWidth: CGFloat = 760
+    static let maxContentWidth: CGFloat = 680
+    static let pageHorizontalPadding: CGFloat = 24
     static let fieldHeight: CGFloat = 28
     static let fieldRadius: CGFloat = 6.5
     static let cardRadius: CGFloat = 11
-    static let controlWidth: CGFloat = 220
+    static let controlWidth: CGFloat = 200
 }
 
 /// Coaxial 44pt unified toolbar bar aligned with macOS traffic lights.
@@ -1158,21 +1159,68 @@ struct SettingsCalmHeader<Subtitle: View, Actions: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
+        HStack(alignment: .lastTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(MonitorColor.text)
                     .lineLimit(1)
                 subtitle
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
             actions
         }
-        .padding(.horizontal, 40)
-        .padding(.top, 32)
-        .padding(.bottom, 20)
+        .padding(.horizontal, SettingsMetrics.pageHorizontalPadding)
+        .padding(.top, 24)
+        .padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Compact inline icon action button for list rows (always visible, crisp hover feedback).
+struct SettingsInlineIconButton: View {
+    let symbol: String
+    var tint: Color? = nil
+    var active: Bool = false
+    let help: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(
+                    active
+                        ? (tint ?? MonitorColor.mint)
+                        : (hovered && enabled ? (tint ?? MonitorColor.text) : MonitorColor.secondary)
+                )
+                .frame(width: 26, height: 26)
+                .background(
+                    active
+                        ? (tint ?? MonitorColor.mint).opacity(0.14)
+                        : (hovered && enabled ? SettingsPalette.elevatedControl : SettingsPalette.subtleFill),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            active
+                                ? (tint ?? MonitorColor.mint).opacity(0.32)
+                                : (hovered && enabled ? SettingsPalette.fieldBorder : SettingsPalette.cardBorder),
+                            lineWidth: 0.75
+                        )
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.42)
+        .help(help)
+        .accessibilityLabel(help)
+        .onHover { hovered = enabled && $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: hovered)
     }
 }
 

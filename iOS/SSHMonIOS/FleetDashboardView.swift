@@ -1,12 +1,15 @@
 import SwiftUI
+import UIKit
 import SSHMonShared
 
 struct FleetDashboardView: View {
     @EnvironmentObject private var model: MobileAppModel
     @State private var showingQuickAddServer = false
+    @State private var showingJumpChannels = false
     @State private var editingServer: ServerDefinition?
     @State private var prefillConfigHost: HostSnapshot?
     @State private var pendingDeleteServer: ServerDefinition?
+    @State private var sharingText: ShareTextItem?
     @State private var isSearchExpanded = false
     @FocusState private var searchFocused: Bool
 
@@ -36,23 +39,35 @@ struct FleetDashboardView: View {
             ZStack {
                 MobileAmbientCanvas(ambientTint: ambientColor)
 
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 12) {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 10) {
                         topHeader
                         if isSearchExpanded || !model.searchQuery.isEmpty {
                             inlineSearchField
                         }
                         frostedFilterBar
-
                         if model.isDemoMode && model.authBundle == nil && model.localServers.isEmpty {
                             compactDemoStrip
                         }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
 
-                        if model.filteredHosts.isEmpty {
+                    if model.filteredHosts.isEmpty {
+                        ScrollView(showsIndicators: false) {
                             emptyFleetState
-                        } else {
+                                .padding(.horizontal, 16)
+                                .padding(.top, 6)
+                                .padding(.bottom, 24)
+                        }
+                        .refreshable {
+                            await model.refreshSnapshotsOnce()
+                        }
+                    } else {
+                        List {
                             if !spotlightHosts.isEmpty {
-                                VStack(spacing: 10) {
+                                Section {
                                     ForEach(spotlightHosts) { host in
                                         AnomalySpotlightCard(
                                             host: host,
@@ -60,30 +75,42 @@ struct FleetDashboardView: View {
                                             onOpenDetail: { model.dashboardPath.append(host.hostID) },
                                             onOpenTerminal: { openTerminalOrConfigure(host) }
                                         )
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                            leadingSwipeActions(for: host)
+                                        }
+                                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                            trailingSwipeActions(for: host)
+                                        }
                                         .contextMenu { hostContextMenu(for: host) }
                                     }
                                 }
                             }
 
                             if !regularHosts.isEmpty {
-                                if !spotlightHosts.isEmpty {
-                                    HStack {
-                                        Text("运行与监控队列")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .tracking(0.4)
-                                            .foregroundStyle(MobilePalette.muted)
-                                        Spacer()
-                                        Text("CPU 波形  /  实时读数")
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(MobilePalette.muted)
+                                Section {
+                                    if !spotlightHosts.isEmpty {
+                                        HStack {
+                                            Text("运行与监控队列")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .tracking(0.4)
+                                                .foregroundStyle(MobilePalette.muted)
+                                            Spacer()
+                                            Text("CPU 波形  /  实时读数")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(MobilePalette.muted)
+                                        }
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 2, trailing: 20))
                                     }
-                                    .padding(.horizontal, 4)
-                                    .padding(.top, 2)
-                                }
 
-                                LazyVStack(spacing: 9) {
                                     ForEach(regularHosts) { host in
-                                        NavigationLink(value: host.hostID) {
+                                        Button {
+                                            model.dashboardPath.append(host.hostID)
+                                        } label: {
                                             StocksFleetHostCard(
                                                 host: host,
                                                 metadata: model.hostMetadata(host),
@@ -91,20 +118,34 @@ struct FleetDashboardView: View {
                                             )
                                         }
                                         .buttonStyle(.plain)
+                                        .listRowBackground(Color.clear)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets(top: 4.5, leading: 16, bottom: 4.5, trailing: 16))
+                                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                            leadingSwipeActions(for: host)
+                                        }
+                                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                            trailingSwipeActions(for: host)
+                                        }
                                         .contextMenu { hostContextMenu(for: host) }
                                     }
                                 }
                             }
 
-                            fleetFooterCaption
+                            Section {
+                                fleetFooterCaption
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 20, trailing: 20))
+                            }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .refreshable {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            await model.refreshSnapshotsOnce()
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 20)
-                }
-                .refreshable {
-                    await model.refreshSnapshotsOnce()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -116,6 +157,10 @@ struct FleetDashboardView: View {
                 ServerEditorSheet(existing: nil)
                     .environmentObject(model)
             }
+            .sheet(isPresented: $showingJumpChannels) {
+                JumpChannelsSheet()
+                    .environmentObject(model)
+            }
             .sheet(item: $editingServer) { srv in
                 ServerEditorSheet(existing: srv)
                     .environmentObject(model)
@@ -123,6 +168,10 @@ struct FleetDashboardView: View {
             .sheet(item: $prefillConfigHost) { host in
                 ServerEditorSheet(existing: nil, prefillID: host.hostID, prefillName: host.name)
                     .environmentObject(model)
+            }
+            .sheet(item: $sharingText) { item in
+                ActivityShareSheet(items: [item.text])
+                    .presentationDetents([.medium, .large])
             }
             .confirmationDialog(
                 "确认删除此主机配置？",
@@ -205,6 +254,29 @@ struct FleetDashboardView: View {
                         .overlay(Circle().strokeBorder(MobilePalette.line, lineWidth: 1))
                 }
                 .accessibilityLabel("搜索服务器")
+
+                Button {
+                    showingJumpChannels = true
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(MobilePalette.text)
+                            .frame(width: 36, height: 36)
+                            .background(MobilePalette.surface, in: Circle())
+                            .overlay(Circle().strokeBorder(MobilePalette.line, lineWidth: 1))
+                        if !model.jumpChannels.isEmpty {
+                            Text("\(model.jumpChannels.count)")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(MobilePalette.ctaForeground)
+                                .padding(.horizontal, 4)
+                                .frame(minWidth: 15, minHeight: 15)
+                                .background(MobilePalette.pulse, in: Capsule())
+                                .offset(x: 3, y: -3)
+                        }
+                    }
+                }
+                .accessibilityLabel("管理 SSH 跳板通道")
 
                 Button {
                     showingQuickAddServer = true
@@ -369,7 +441,7 @@ struct FleetDashboardView: View {
 
     private var fleetFooterCaption: some View {
         HStack {
-            Text("长按任意主机可直连终端或编辑凭据")
+            Text("右滑直连终端 / 分享 · 左滑编辑 / 删除")
                 .font(.system(size: 11))
                 .foregroundStyle(MobilePalette.muted)
             Spacer()
@@ -379,15 +451,65 @@ struct FleetDashboardView: View {
                     .foregroundStyle(MobilePalette.muted)
             }
         }
-        .padding(.horizontal, 4)
         .padding(.top, 2)
     }
 
-    // MARK: - Actions & Context Menu
+    // MARK: - Actions, Swipe Gestures & Context Menu
 
     private func openTerminalOrConfigure(_ host: HostSnapshot) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         if !model.openTerminalForHost(host.hostID) {
             prefillConfigHost = host
+        }
+    }
+
+    private func shareHost(_ host: HostSnapshot) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        sharingText = ShareTextItem(text: model.shareSummary(for: host))
+    }
+
+    @ViewBuilder
+    private func leadingSwipeActions(for host: HostSnapshot) -> some View {
+        Button {
+            openTerminalOrConfigure(host)
+        } label: {
+            Label("终端", systemImage: "terminal.fill")
+        }
+        .tint(MobilePalette.pulse)
+
+        Button {
+            shareHost(host)
+        } label: {
+            Label("分享", systemImage: "square.and.arrow.up")
+        }
+        .tint(MobilePalette.cyan)
+    }
+
+    @ViewBuilder
+    private func trailingSwipeActions(for host: HostSnapshot) -> some View {
+        if let existing = model.localServers.first(where: { $0.id == host.hostID }) {
+            Button(role: .destructive) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                pendingDeleteServer = existing
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                editingServer = existing
+            } label: {
+                Label("编辑", systemImage: "slider.horizontal.3")
+            }
+            .tint(.indigo)
+        } else {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                prefillConfigHost = host
+            } label: {
+                Label("绑定 SSH", systemImage: "key.fill")
+            }
+            .tint(.indigo)
         }
     }
 
@@ -403,6 +525,12 @@ struct FleetDashboardView: View {
             model.dashboardPath.append(host.hostID)
         } label: {
             Label("查看监控仪表", systemImage: "gauge.with.dots.needle.33percent")
+        }
+
+        Button {
+            shareHost(host)
+        } label: {
+            Label("分享连接信息", systemImage: "square.and.arrow.up")
         }
 
         if let existing = model.localServers.first(where: { $0.id == host.hostID }) {
@@ -427,6 +555,19 @@ struct FleetDashboardView: View {
             }
         }
     }
+}
+
+struct ShareTextItem: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - Tier 1: Anomaly Spotlight Card (Amber Focus Card)

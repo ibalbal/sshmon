@@ -99,12 +99,11 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertEqual(dock.presentation.monitorWidth, 240)
         XCTAssertFalse(dock.preview.frame.intersects(dock.panel.frame), "Expanded details must keep the host switcher reachable")
         dock.session.open(b)
-        let second = try XCTUnwrap(model.existingTerminalSession(for: b))
-        XCTAssertFalse(second.hasStarted, "Hovering/switching to an unopened host must not authenticate")
-        XCTAssertFalse(second.terminal.process.running)
+        XCTAssertNil(model.existingTerminalSession(for: b), "Switching to a host whose terminal was not opened must not create or authenticate a shell")
         XCTAssertFalse(first.isPresented)
-        XCTAssertTrue(dock.session.terminalExpanded)
+        XCTAssertFalse(dock.session.terminalExpanded)
         dock.session.open(a)
+        XCTAssertTrue(dock.session.terminalExpanded, "Returning to a host whose terminal was left open must reopen monitor and terminal together")
         XCTAssertTrue(model.existingTerminalSession(for: a) === first)
         XCTAssertTrue(buffer(first.terminal).contains("retained-session-A"))
         XCTAssertEqual(dock.preview.windowNumber, originalWindow)
@@ -194,6 +193,13 @@ final class SSHTerminalTests: XCTestCase {
         try await settle(dock.presentation)
         let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
         shell.terminal.feed(text: "retained-after-dismiss")
+        XCTAssertTrue(shell.isPinned, "Opened terminal must stay pinned on desktop by default")
+        dock.applicationActivated(processIdentifier: -1)
+        XCTAssertEqual(dock.session.previewID, id, "Switching apps must keep monitor + terminal visible by default")
+        XCTAssertTrue(dock.preview.isVisible)
+
+        // Explicitly unpinning restores auto-dismiss on app switch while retaining shell buffer.
+        shell.isPinned = false
         dock.applicationActivated(processIdentifier: ProcessInfo.processInfo.processIdentifier)
         XCTAssertNotNil(dock.session.previewID, "Returning to our own native auth window must keep details")
         dock.applicationActivated(processIdentifier: -1)
@@ -202,6 +208,78 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertTrue(dock.panel.isVisible)
         XCTAssertTrue(buffer(shell.terminal).contains("retained-after-dismiss"))
         dock.shutdown(); await model.shutdown()
+    }
+
+    @MainActor
+    func testTerminalReopensWithMonitorUntilExplicitlyClosed() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let a = model.servers[0].id
+        let b = model.servers[1].id
+
+        dock.openTerminal(for: a)
+        try await settle(dock.presentation)
+        XCTAssertTrue(dock.session.terminalExpanded)
+        XCTAssertTrue(dock.session.terminalOpenHostIDs.contains(a))
+
+        // Switching to server B opens monitor only, while remembering server A's terminal.
+        dock.session.open(b)
+        try await settle(dock.presentation)
+        XCTAssertEqual(dock.session.previewID, b)
+        XCTAssertFalse(dock.session.terminalExpanded)
+
+        // Clicking server A again reopens monitor + terminal together.
+        dock.session.open(a)
+        try await settle(dock.presentation)
+        XCTAssertEqual(dock.session.previewID, a)
+        XCTAssertTrue(dock.session.terminalExpanded)
+
+        // Dismissing preview window also preserves terminal pairing for next click.
+        dock.session.dismiss()
+        XCTAssertNil(dock.session.previewID)
+        dock.session.open(a)
+        try await settle(dock.presentation)
+        XCTAssertTrue(dock.session.terminalExpanded)
+
+        // Explicitly closing terminal stops auto-opening it on future clicks.
+        dock.collapseTerminal(for: a)
+        try await settle(dock.presentation)
+        XCTAssertFalse(dock.session.terminalExpanded)
+        XCTAssertFalse(dock.session.terminalOpenHostIDs.contains(a))
+
+        dock.session.dismiss()
+        dock.session.open(a)
+        try await settle(dock.presentation)
+        XCTAssertFalse(dock.session.terminalExpanded)
+
+        dock.shutdown(); await model.shutdown()
+    }
+
+    @MainActor
+    func testGlobalAppearancePropagatesToDockPanelsAndTerminal() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let id = model.servers[0].id
+        let shell = try XCTUnwrap(model.terminalSession(for: id))
+
+        model.updateAppAppearance(.light)
+        XCTAssertEqual(model.appAppearance, .light)
+        XCTAssertEqual(model.stripAppearance, .light)
+        XCTAssertEqual(model.defaultPanelPreferences.appearance, .light)
+        XCTAssertEqual(model.states[id]?.preferences.appearance, .light)
+        let lightBg = try XCTUnwrap(shell.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(lightBg.redComponent, 0.9, "Terminal background must switch to light palette")
+
+        model.updateAppAppearance(.dark)
+        XCTAssertEqual(model.appAppearance, .dark)
+        XCTAssertEqual(model.stripAppearance, .dark)
+        XCTAssertEqual(model.defaultPanelPreferences.appearance, .dark)
+        let darkBg = try XCTUnwrap(shell.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
+        XCTAssertLessThan(darkBg.redComponent, 0.15, "Terminal background must switch back to dark palette")
+
+        await model.shutdown()
     }
 
     @MainActor
