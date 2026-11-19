@@ -6,19 +6,24 @@ const STORAGE_KEY = 'sshmon-theme'
 
 const initialMode: ThemeMode = (() => {
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark'
+    const saved = localStorage.getItem(STORAGE_KEY)
+    return saved === 'dark' ? 'dark' : 'light'
   } catch {
-    return 'dark'
+    return 'light'
   }
 })()
 
 const theme = ref<ThemeMode>(initialMode)
 
-function applyTheme(mode: ThemeMode) {
-  theme.value = mode
+function syncDomTheme(mode: ThemeMode) {
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', mode === 'dark')
   }
+}
+
+function applyTheme(mode: ThemeMode) {
+  theme.value = mode
+  syncDomTheme(mode)
   try {
     localStorage.setItem(STORAGE_KEY, mode)
   } catch {
@@ -26,7 +31,7 @@ function applyTheme(mode: ThemeMode) {
   }
 }
 
-applyTheme(initialMode)
+syncDomTheme(initialMode)
 
 export function useTheme() {
   function toggleTheme() {

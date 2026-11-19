@@ -21,6 +21,8 @@ import type {
   ShareGrantInfo,
   SharesListResponse,
   UserInfo,
+  WatchCatalog,
+  WatchTokenResponse,
 } from '@/types/api'
 
 export class ApiError extends Error {
@@ -235,6 +237,22 @@ export const api = {
       apiRequest<ShareGrantInfo>('/shares/redeem', { method: 'POST', body: payload }),
     revokeGrant: (id: string) =>
       apiRequest<OkResponse>(`/grants/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
+  },
+
+  snapshots: {
+    getCatalog: async (): Promise<WatchCatalog> => {
+      const res = await apiRequest<WatchCatalog>('/watch/snapshots')
+      return {
+        schemaVersion: res?.schemaVersion ?? 1,
+        generatedAt: res?.generatedAt ?? Date.now(),
+        hosts: res?.hosts ?? [],
+      }
+    },
+  },
+
+  watch: {
+    createToken: () => apiRequest<WatchTokenResponse>('/watch/token', { method: 'POST' }),
+    revokeToken: () => apiRequest<OkResponse>('/watch/token', { method: 'DELETE' }),
   },
 
   admin: {

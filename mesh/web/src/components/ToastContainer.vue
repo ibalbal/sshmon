@@ -7,7 +7,7 @@ const { toasts, dismiss } = useToast()
 
 <template>
   <div
-    class="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-full max-w-sm flex-col gap-2.5 px-4 sm:px-0"
+    class="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-full max-w-[360px] flex-col gap-2 px-4 sm:px-0"
   >
     <TransitionGroup
       enter-active-class="transition duration-200 ease-out"
@@ -20,29 +20,35 @@ const { toasts, dismiss } = useToast()
       <div
         v-for="item in toasts"
         :key="item.id"
-        class="pointer-events-auto flex items-start gap-3 rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-xl backdrop-blur-md"
+        class="pointer-events-auto flex items-start gap-2.5 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--card-bg)] p-3.5 text-[var(--ink-primary)] shadow-[0_4px_16px_rgba(15,23,42,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
       >
         <CheckCircle2
           v-if="item.variant === 'success'"
-          class="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"
+          class="mt-0.5 h-4 w-4 shrink-0 text-[var(--emerald)]"
         />
         <AlertCircle
           v-else-if="item.variant === 'destructive'"
-          class="mt-0.5 h-4 w-4 shrink-0 text-rose-500"
+          class="mt-0.5 h-4 w-4 shrink-0 text-[var(--rose)]"
         />
-        <Info v-else class="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <Info v-else class="mt-0.5 h-4 w-4 shrink-0 text-[var(--ink-secondary)]" />
 
         <div class="min-w-0 flex-1">
-          <p class="text-sm font-medium leading-tight">{{ item.title }}</p>
-          <p v-if="item.description" class="mt-1 text-xs text-muted-foreground break-words">
+          <p class="text-[13px] font-semibold leading-snug text-[var(--ink-primary)]">
+            {{ item.title }}
+          </p>
+          <p
+            v-if="item.description"
+            class="mt-0.5 break-words text-[12px] leading-relaxed text-[var(--ink-secondary)]"
+          >
             {{ item.description }}
           </p>
         </div>
 
         <button
           type="button"
+          class="rounded-[5px] p-1 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--ink-primary)]"
+          aria-label="关闭通知"
           @click="dismiss(item.id)"
-          class="rounded-md p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
         >
           <X class="h-3.5 w-3.5" />
         </button>

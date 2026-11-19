@@ -244,3 +244,35 @@ export interface AlertEventInfo {
 export interface AlertEventsListResponse {
   events: AlertEventInfo[] | null
 }
+
+export interface SnapshotPoint {
+  sampledAt: number
+  value?: number | null
+}
+
+export interface HostSnapshot {
+  schemaVersion: number
+  hostID: string
+  name: string
+  status: 'connecting' | 'connected' | 'disconnected' | 'error' | string
+  sampledAt?: number | null
+  cpuPercent?: number | null
+  memoryPercent?: number | null
+  temperatureCelsius?: number | null
+  receiveBytesPerSecond?: number | null
+  sendBytesPerSecond?: number | null
+  diskPercent?: number | null
+  cpuHistory: SnapshotPoint[]
+  memoryHistory: SnapshotPoint[]
+}
+
+export interface WatchCatalog {
+  schemaVersion: number
+  generatedAt: number
+  hosts: HostSnapshot[]
+}
+
+export interface WatchTokenResponse {
+  token: string
+  createdAt: string
+}

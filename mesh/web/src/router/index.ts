@@ -39,6 +39,11 @@ const router = createRouter({
           component: SharesView,
         },
         {
+          path: 'alerts',
+          name: 'alerts',
+          component: () => import('@/views/AlertsTokensView.vue'),
+        },
+        {
           path: 'admin/overview',
           name: 'admin-overview',
           component: AdminOverviewView,
