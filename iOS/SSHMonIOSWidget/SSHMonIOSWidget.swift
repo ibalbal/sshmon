@@ -157,36 +157,38 @@ struct IOSHostWidgetView: View {
         Group {
             if let host = entry.host {
                 let stale = !entry.isPreview && host.isStale(at: entry.date, maximumAge: 90)
-                VStack(alignment: .leading, spacing: 6) {
+                let cpuAccent = MobilePalette.metricColor(host.cpuPercent, primaryTint: MobilePalette.pulse, stale: stale)
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 5) {
-                        Circle()
-                            .fill(MobilePalette.statusColor(host, now: entry.date))
-                            .frame(width: 7, height: 7)
+                        MobileSlashMark(color: stale ? MobilePalette.secondary : MobilePalette.pulse)
+                            .frame(width: 10, height: 8)
                         Text(host.name)
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(MobilePalette.text)
                             .lineLimit(1)
                     }
 
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 0) {
                         Text("CPU")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(MobilePalette.secondary)
                         Text(MobileFormat.percent(host.cpuPercent))
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .font(.system(size: 27, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(MobilePalette.metricColor(host.cpuPercent, primaryTint: MobilePalette.mint, stale: stale))
+                            .foregroundStyle(cpuAccent)
                     }
+
+                    MobileStocksWaveform(points: host.cpuHistory, color: cpuAccent, showEndDot: true)
+                        .frame(height: 22)
 
                     Spacer(minLength: 0)
 
                     HStack {
-                        Text("内存 \(MobileFormat.percent(host.memoryPercent))")
+                        Text("M \(MobileFormat.percent(host.memoryPercent))")
                         Spacer()
-                        Text("盘 \(MobileFormat.percent(host.diskPercent))")
+                        Text("D \(MobileFormat.percent(host.diskPercent))")
                     }
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(MobilePalette.secondary)
                 }
                 .widgetURL(entry.isPreview ? nil : WidgetSnapshotContract.hostURL(host.hostID))
@@ -194,48 +196,51 @@ struct IOSHostWidgetView: View {
                 emptyHomePlaceholder
             }
         }
-        .containerBackground(MobilePalette.background, for: .widget)
+        .containerBackground(MobilePalette.surface, for: .widget)
     }
 
     private var mediumHomeWidgetView: some View {
         Group {
             if let host = entry.host {
                 let stale = !entry.isPreview && host.isStale(at: entry.date, maximumAge: 90)
+                let cpuAccent = MobilePalette.metricColor(host.cpuPercent, primaryTint: MobilePalette.pulse, stale: stale)
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Circle()
-                            .fill(MobilePalette.statusColor(host, now: entry.date))
-                            .frame(width: 7, height: 7)
+                    HStack(spacing: 6) {
+                        MobileSlashMark(color: stale ? MobilePalette.secondary : MobilePalette.pulse)
+                            .frame(width: 12, height: 9)
                         Text(host.name)
                             .font(.system(size: 13.5, weight: .bold))
                             .foregroundStyle(MobilePalette.text)
                             .lineLimit(1)
                         Spacer()
                         Text(MobileFormat.shortTime(host.sampledAt))
-                            .font(.system(size: 10.5, design: .rounded))
-                            .monospacedDigit()
+                            .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(MobilePalette.muted)
                     }
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 12) {
-                                compactReading("CPU", host.cpuPercent, tint: MobilePalette.mint, stale: stale)
-                                compactReading("内存", host.memoryPercent, tint: MobilePalette.cyan, stale: stale)
-                                compactReading("磁盘", host.diskPercent, tint: MobilePalette.amber, stale: stale)
+                                compactReading("CPU", host.cpuPercent, tint: MobilePalette.pulse, stale: stale)
+                                compactReading("内存", host.memoryPercent, tint: MobilePalette.text, stale: stale)
+                                compactReading("磁盘", host.diskPercent, tint: MobilePalette.text, stale: stale)
                             }
                             HStack(spacing: 10) {
                                 Text("↓ \(MobileFormat.rate(host.receiveBytesPerSecond, compact: true))")
                                     .foregroundStyle(MobilePalette.cyan)
                                 Text("↑ \(MobileFormat.rate(host.sendBytesPerSecond, compact: true))")
-                                    .foregroundStyle(MobilePalette.mint)
+                                    .foregroundStyle(MobilePalette.secondary)
                             }
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         }
 
-                        MobileDualSparkline(cpuPoints: host.cpuHistory, memoryPoints: host.memoryHistory, stale: stale)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        MobileDualSparkline(
+                            cpuPoints: host.cpuHistory,
+                            memoryPoints: host.memoryHistory,
+                            stale: stale,
+                            cpuTint: cpuAccent
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .widgetURL(entry.isPreview ? nil : WidgetSnapshotContract.hostURL(host.hostID))
@@ -243,13 +248,13 @@ struct IOSHostWidgetView: View {
                 emptyHomePlaceholder
             }
         }
-        .containerBackground(MobilePalette.background, for: .widget)
+        .containerBackground(MobilePalette.surface, for: .widget)
     }
 
     private func compactReading(_ label: String, _ value: Double?, tint: Color, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 10))
+                .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(MobilePalette.secondary)
             Text(MobileFormat.percent(value))
                 .font(.system(size: 18, weight: .bold, design: .rounded))
@@ -260,10 +265,14 @@ struct IOSHostWidgetView: View {
 
     private var emptyHomePlaceholder: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("SSH Mon", systemImage: "waveform.path.ecg.rectangle")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(MobilePalette.mint)
-            Text("打开主 App 登录组网账号或添加服务器以启用桌面快照。")
+            HStack(spacing: 6) {
+                MobileSlashMark(color: MobilePalette.pulse)
+                    .frame(width: 13, height: 10)
+                Text("SSH Mon")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(MobilePalette.text)
+            }
+            Text("打开 App 登录组网账号或添加主机即可启用实时仪表。")
                 .font(.system(size: 11))
                 .foregroundStyle(MobilePalette.secondary)
             Spacer(minLength: 0)

@@ -15,20 +15,24 @@ public enum MobileTab: String, CaseIterable, Identifiable {
 
 public enum FleetFilterMode: String, CaseIterable, Identifiable {
     case all = "全部"
-    case attention = "异常优先"
-    case highLoad = "高负载"
-    case offline = "离线"
-    case localDirect = "本地直连"
+    case attention = "异常"
+    case online = "运行中"
+    case localDirect = "直连"
 
     public var id: String { rawValue }
 }
 
 @MainActor
 public final class MobileAppModel: ObservableObject {
-    // MARK: - Navigation & Deep-Link State
+    // MARK: - Navigation, Appearance & Deep-Link State
     @Published public var selectedTab: MobileTab = .dashboard
     @Published public var dashboardPath: [UUID] = []
     @Published public var activeDeepLinkBanner: DeepLinkAlertPayload?
+    @Published public var appearanceMode: MobileAppearanceMode = .system {
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ios.appearance.mode.v1")
+        }
+    }
 
     // MARK: - Auth & Mesh State
     @Published public private(set) var authBundle: MobileAuthBundle?
@@ -78,6 +82,10 @@ public final class MobileAppModel: ObservableObject {
         loadLocalConfigurations()
         if let cachedCatalog = MobileAppGroupCache.loadCatalog() {
             cloudHosts = cachedCatalog.hosts
+        }
+        if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
+           let mode = MobileAppearanceMode(rawValue: savedMode) {
+            appearanceMode = mode
         }
         isDemoMode = UserDefaults.standard.bool(forKey: "ios.demo.mode.v1")
 
@@ -368,22 +376,89 @@ public final class MobileAppModel: ObservableObject {
         return sortAnomalyFirst(Array(byID.values))
     }
 
+    public func isHostOffline(_ host: HostSnapshot, now: Date = Date()) -> Bool {
+        host.status != .connected || host.isStale(at: now, maximumAge: 45)
+    }
+
+    public func isHostHighLoad(_ host: HostSnapshot, now: Date = Date()) -> Bool {
+        guard !isHostOffline(host, now: now) else { return false }
+        return [host.cpuPercent, host.memoryPercent, host.diskPercent].contains { ($0 ?? 0) >= 85 }
+    }
+
+    public func isHostAnomaly(_ host: HostSnapshot, now: Date = Date()) -> Bool {
+        isHostOffline(host, now: now) || isHostHighLoad(host, now: now)
+    }
+
+    public var triggeredAlertCount: Int {
+        alertEvents.filter(\.isTriggered).count
+    }
+
+    public func filterCount(for mode: FleetFilterMode) -> Int {
+        let base = mergedHosts
+        let now = Date()
+        let localIDs = Set(localServers.map(\.id))
+        switch mode {
+        case .all:
+            return base.count
+        case .attention:
+            return base.filter { isHostAnomaly($0, now: now) }.count
+        case .online:
+            return base.filter { !isHostOffline($0, now: now) }.count
+        case .localDirect:
+            return base.filter { localIDs.contains($0.hostID) }.count
+        }
+    }
+
+    public func hostMetadata(_ host: HostSnapshot) -> (endpoint: String, tag: String?) {
+        if let srv = localServers.first(where: { $0.id == host.hostID }) {
+            if srv.isPeerSelfHost {
+                let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
+                return ("免 sshd\(rateText)", "组网")
+            }
+            if srv.jumpChannelID != nil {
+                return ("\(srv.host):\(srv.port)", "跳板")
+            }
+            if srv.peerNodeID != nil {
+                return ("\(srv.host) · 内网穿透", "组网")
+            }
+            let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
+            return ("\(srv.host)\(rateText)", "直连")
+        }
+        if let peer = daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {
+            return ("\(peer.linkType.rawValue.uppercased()) · 免 sshd", "组网")
+        }
+        if isHostOffline(host) {
+            return ("信号中断 · \(MobileFormat.relativeAge(host.sampledAt))", "离线")
+        }
+        if let rx = host.receiveBytesPerSecond {
+            let tx = host.sendBytesPerSecond ?? 0
+            return ("↓\(MobileFormat.rate(rx, compact: true))  ↑\(MobileFormat.rate(tx, compact: true))", nil)
+        }
+        return ("云端聚合 · \(MobileFormat.shortTime(host.sampledAt))", nil)
+    }
+
     public var filteredHosts: [HostSnapshot] {
         let base = mergedHosts
+        let now = Date()
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let localIDs = Set(localServers.map(\.id))
 
         return base.filter { host in
-            if !q.isEmpty && !host.name.lowercased().contains(q) && !host.hostID.uuidString.lowercased().contains(q) {
-                return false
+            if !q.isEmpty {
+                let srvMatch = localServers.first(where: { $0.id == host.hostID }).map {
+                    $0.host.lowercased().contains(q) || $0.username.lowercased().contains(q)
+                } ?? false
+                if !host.name.lowercased().contains(q) && !host.hostID.uuidString.lowercased().contains(q) && !srvMatch {
+                    return false
+                }
             }
             switch filterMode {
-            case .all, .attention:
+            case .all:
                 return true
-            case .highLoad:
-                return [host.cpuPercent, host.memoryPercent, host.diskPercent].contains { ($0 ?? 0) >= 80 }
-            case .offline:
-                return host.status != .connected || host.isStale(maximumAge: 45)
+            case .attention:
+                return isHostAnomaly(host, now: now)
+            case .online:
+                return !isHostOffline(host, now: now)
             case .localDirect:
                 return localIDs.contains(host.hostID)
             }

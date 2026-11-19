@@ -43,17 +43,38 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     public var returnKeyType: UIReturnKeyType = .default
 
     // MARK: - Appearance & Metrics
-    public var defaultBackgroundColor = UIColor(red: 0.055, green: 0.067, blue: 0.078, alpha: 1.0) {
+    private var isDarkAppearance: Bool = true
+    public var defaultBackgroundColor = UIColor(red: 0.039, green: 0.047, blue: 0.055, alpha: 1.0) {
         didSet { backgroundColor = defaultBackgroundColor; setNeedsDisplay() }
     }
-    public var defaultForegroundColor = UIColor(red: 0.93, green: 0.95, blue: 0.93, alpha: 1.0) {
+    public var defaultForegroundColor = UIColor(red: 0.93, green: 0.95, blue: 0.94, alpha: 1.0) {
         didSet { setNeedsDisplay() }
     }
-    public var cursorTintColor = UIColor(red: 0.55, green: 0.94, blue: 0.71, alpha: 0.88) {
+    public var cursorTintColor = UIColor(red: 0.78, green: 0.94, blue: 0.42, alpha: 0.90) {
         didSet { setNeedsDisplay() }
     }
     public var selectionTintColor = UIColor(red: 0.35, green: 0.78, blue: 0.98, alpha: 0.30) {
         didSet { setNeedsDisplay() }
+    }
+
+    public func applyAppearance(isDark: Bool) {
+        guard isDark != isDarkAppearance else { return }
+        isDarkAppearance = isDark
+        keyboardAppearance = isDark ? .dark : .light
+        if isDark {
+            defaultBackgroundColor = UIColor(red: 0.039, green: 0.047, blue: 0.055, alpha: 1.0)
+            defaultForegroundColor = UIColor(red: 0.93, green: 0.95, blue: 0.94, alpha: 1.0)
+            cursorTintColor = UIColor(red: 0.78, green: 0.94, blue: 0.42, alpha: 0.90)
+            selectionTintColor = UIColor(red: 0.50, green: 0.81, blue: 0.86, alpha: 0.28)
+        } else {
+            defaultBackgroundColor = UIColor(red: 0.969, green: 0.973, blue: 0.980, alpha: 1.0)
+            defaultForegroundColor = UIColor(red: 0.075, green: 0.098, blue: 0.125, alpha: 1.0)
+            cursorTintColor = UIColor(red: 0.118, green: 0.478, blue: 0.220, alpha: 0.88)
+            selectionTintColor = UIColor(red: 0.055, green: 0.459, blue: 0.569, alpha: 0.22)
+        }
+        if isFirstResponder {
+            reloadInputViews()
+        }
     }
 
     public private(set) var fontSize: CGFloat = 13.0
@@ -106,7 +127,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         accessoryToolbar
     }
 
-    // Standard tuned 16-color ANSI palette matching SSHMon dark graphite instrument aesthetic
+    // Standard tuned 16-color ANSI palettes matching SSHMon dark obsidian & quartz light instrument themes
     private static let base16Palette: [(CGFloat, CGFloat, CGFloat)] = [
         (0.11, 0.13, 0.15), // 0 black
         (0.92, 0.36, 0.36), // 1 red
@@ -118,12 +139,31 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         (0.85, 0.88, 0.87), // 7 white
         (0.42, 0.46, 0.49), // 8 bright black
         (1.00, 0.45, 0.45), // 9 bright red
-        (0.55, 0.94, 0.71), // 10 bright green (#8CF0B6)
+        (0.78, 0.94, 0.42), // 10 bright green (#C7F06B)
         (1.00, 0.80, 0.38), // 11 bright yellow (#FFB340)
         (0.48, 0.76, 1.00), // 12 bright blue
         (0.85, 0.66, 1.00), // 13 bright magenta
-        (0.35, 0.78, 0.98), // 14 bright cyan (#5AC8FA)
+        (0.50, 0.81, 0.86), // 14 bright cyan
         (0.97, 0.98, 0.97), // 15 bright white
+    ]
+
+    private static let light16Palette: [(CGFloat, CGFloat, CGFloat)] = [
+        (0.08, 0.10, 0.13), // 0 black
+        (0.78, 0.16, 0.19), // 1 red
+        (0.09, 0.50, 0.25), // 2 green
+        (0.68, 0.40, 0.02), // 3 yellow/amber
+        (0.08, 0.38, 0.76), // 4 blue
+        (0.54, 0.20, 0.74), // 5 magenta
+        (0.04, 0.45, 0.56), // 6 cyan
+        (0.34, 0.39, 0.45), // 7 white (muted slate on light bg)
+        (0.44, 0.49, 0.55), // 8 bright black
+        (0.84, 0.19, 0.22), // 9 bright red
+        (0.12, 0.48, 0.22), // 10 bright green
+        (0.76, 0.42, 0.02), // 11 bright yellow
+        (0.10, 0.44, 0.85), // 12 bright blue
+        (0.62, 0.24, 0.82), // 13 bright magenta
+        (0.05, 0.48, 0.60), // 14 bright cyan
+        (0.06, 0.08, 0.11), // 15 bright white (high-contrast ink on light bg)
     ]
 
     // MARK: - Initialization
@@ -150,7 +190,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         let opts = TerminalOptions(cols: cols, rows: rows, termName: "xterm-256color", scrollback: 2_500)
         terminal = Terminal(delegate: self, options: opts)
 
-        let toolbar = MobileTerminalAccessoryToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 80))
+        let toolbar = MobileTerminalAccessoryToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 44))
         toolbar.attach(to: self)
         accessoryToolbar = toolbar
 
@@ -774,7 +814,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
                 idx += 8
             }
             if idx < 16 {
-                let c = Self.base16Palette[idx]
+                let c = isDarkAppearance ? Self.base16Palette[idx] : Self.light16Palette[idx]
                 return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
             } else if idx < 232 {
                 let cube = idx - 16
@@ -835,19 +875,60 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     }
 }
 
-/// Two-row precision touch toolbar attached to `MobileTerminalView.inputAccessoryView`:
-/// Row 1: Esc, Tab, Sticky Ctrl, Ctrl+C, Ctrl+D, ↑, ↓, ←, →, |, /, -, ~, Dismiss Keyboard
-/// Row 2: Read-only quick diagnostic snippets (`df -h`, `docker ps`, `top`, `journalctl -n 50`) + Paste
+/// Single-row precision touch toolbar attached to `MobileTerminalView.inputAccessoryView`:
+/// Reclaims 34pt of terminal viewport height and moves diagnostic commands into a safe `>_` popup menu.
 public final class MobileTerminalAccessoryToolbar: UIInputView {
     private weak var terminalView: MobileTerminalView?
     private var ctrlButton: UIButton?
 
     public static let diagnosticSnippets: [(title: String, command: String)] = [
-        ("df -h", "df -h\r"),
-        ("docker ps", "docker ps\r"),
-        ("top", "top\r"),
-        ("journalctl -n 50", "journalctl -n 50 --no-pager\r"),
+        ("磁盘空间 (df -h)", "df -h\r"),
+        ("容器状态 (docker stats)", "docker stats --no-stream\r"),
+        ("实时进程 (top)", "top\r"),
+        ("最近日志 (journalctl)", "journalctl -n 50 --no-pager\r"),
     ]
+
+    private static let barBg = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.082, green: 0.094, blue: 0.112, alpha: 0.98)
+            : UIColor(red: 0.925, green: 0.933, blue: 0.949, alpha: 0.98)
+    }
+
+    private static let topHairline = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.10)
+            : UIColor(white: 0.0, alpha: 0.10)
+    }
+
+    private static let keyCapBg = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.165, green: 0.188, blue: 0.220, alpha: 1.0)
+            : UIColor.white
+    }
+
+    private static let keyCapFg = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.95, green: 0.97, blue: 0.96, alpha: 1.0)
+            : UIColor(red: 0.08, green: 0.10, blue: 0.13, alpha: 1.0)
+    }
+
+    private static let ctrlActiveBg = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.78, green: 0.94, blue: 0.42, alpha: 1.0)
+            : UIColor(red: 0.12, green: 0.48, blue: 0.22, alpha: 1.0)
+    }
+
+    private static let ctrlActiveFg = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.05, green: 0.07, blue: 0.06, alpha: 1.0)
+            : UIColor.white
+    }
+
+    private static let warnFg = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1.00, green: 0.72, blue: 0.26, alpha: 1.0)
+            : UIColor(red: 0.78, green: 0.40, blue: 0.02, alpha: 1.0)
+    }
 
     public init(frame: CGRect) {
         super.init(frame: frame, inputViewStyle: .keyboard)
@@ -868,41 +949,31 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
     public func setCtrlActive(_ active: Bool) {
         guard let ctrlButton else { return }
         var cfg = ctrlButton.configuration
-        cfg?.baseBackgroundColor = active
-            ? UIColor(red: 0.55, green: 0.94, blue: 0.71, alpha: 0.92)
-            : UIColor(white: 0.22, alpha: 0.95)
-        cfg?.baseForegroundColor = active
-            ? UIColor(red: 0.06, green: 0.08, blue: 0.09, alpha: 1.0)
-            : UIColor(white: 0.95, alpha: 1.0)
+        cfg?.baseBackgroundColor = active ? Self.ctrlActiveBg : Self.keyCapBg
+        cfg?.baseForegroundColor = active ? Self.ctrlActiveFg : Self.keyCapFg
         ctrlButton.configuration = cfg
     }
 
     private func setupViews() {
-        backgroundColor = UIColor(red: 0.08, green: 0.095, blue: 0.11, alpha: 0.98)
+        backgroundColor = Self.barBg
 
         let topBorder = UIView()
         topBorder.translatesAutoresizingMaskIntoConstraints = false
-        topBorder.backgroundColor = UIColor(white: 1.0, alpha: 0.12)
+        topBorder.backgroundColor = Self.topHairline
         addSubview(topBorder)
 
-        let row1Scroll = makeRowScroll()
-        let row2Scroll = makeRowScroll()
+        let rowScroll = makeRowScroll()
+        let trailingBar = makeHStack()
+        trailingBar.spacing = 5
 
-        let stack = UIStackView(arrangedSubviews: [row1Scroll, row2Scroll])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.spacing = 6
-        addSubview(stack)
+        addSubview(rowScroll)
+        addSubview(trailingBar)
 
         let r1Stack = makeHStack()
-        row1Scroll.addSubview(r1Stack)
-        pinScrollContent(r1Stack, in: row1Scroll)
+        rowScroll.addSubview(r1Stack)
+        pinScrollContent(r1Stack, in: rowScroll)
 
-        let r2Stack = makeHStack()
-        row2Scroll.addSubview(r2Stack)
-        pinScrollContent(r2Stack, in: row2Scroll)
-
-        // Row 1 keys
+        // Scrollable tactile keys
         r1Stack.addArrangedSubview(makeKeyButton("Esc") { [weak self] in self?.terminalView?.sendSpecialKey(.esc) })
         r1Stack.addArrangedSubview(makeKeyButton("Tab") { [weak self] in self?.terminalView?.sendSpecialKey(.tab) })
 
@@ -913,7 +984,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
         self.ctrlButton = ctrl
         r1Stack.addArrangedSubview(ctrl)
 
-        r1Stack.addArrangedSubview(makeKeyButton("^C", tint: UIColor(red: 1.0, green: 0.45, blue: 0.45, alpha: 1.0)) { [weak self] in
+        r1Stack.addArrangedSubview(makeKeyButton("^C", tint: Self.warnFg) { [weak self] in
             self?.terminalView?.sendSpecialKey(.ctrlC)
         })
         r1Stack.addArrangedSubview(makeKeyButton("^D") { [weak self] in self?.terminalView?.sendSpecialKey(.ctrlD) })
@@ -926,21 +997,11 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
                 self?.terminalView?.sendSpecialKey(.literal(sym))
             })
         }
-        r1Stack.addArrangedSubview(makeKeyButton("收起") { [weak self] in
-            self?.terminalView?.resignFirstResponder()
-        })
 
-        // Row 2 diagnostic snippets + Paste/Copy
-        for snippet in Self.diagnosticSnippets {
-            r2Stack.addArrangedSubview(makeSnippetButton(snippet.title) { [weak self] in
-                self?.terminalView?.sendSpecialKey(.literal(snippet.command))
-            })
-        }
-        r2Stack.addArrangedSubview(makeSnippetButton("粘贴") { [weak self] in
-            self?.terminalView?.requestPasteFromClipboard()
-        })
-        r2Stack.addArrangedSubview(makeSnippetButton("复制屏显") { [weak self] in
-            _ = self?.terminalView?.copySelectionOrScreen()
+        // Trailing pinned tools: Quick Snippets Menu (`>_`) + Dismiss Keyboard
+        trailingBar.addArrangedSubview(makeToolsMenuButton())
+        trailingBar.addArrangedSubview(makeSymbolKeyButton("keyboard.chevron.compact.down") { [weak self] in
+            self?.terminalView?.resignFirstResponder()
         })
 
         NSLayoutConstraint.activate([
@@ -949,18 +1010,20 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
             topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
             topBorder.heightAnchor.constraint(equalToConstant: 0.5),
 
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            stack.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            stack.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            rowScroll.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            rowScroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            rowScroll.trailingAnchor.constraint(equalTo: trailingBar.leadingAnchor, constant: -6),
+            rowScroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -5),
+            rowScroll.heightAnchor.constraint(equalToConstant: 33),
 
-            row1Scroll.heightAnchor.constraint(equalToConstant: 32),
-            row2Scroll.heightAnchor.constraint(equalToConstant: 28),
+            trailingBar.centerYAnchor.constraint(equalTo: rowScroll.centerYAnchor),
+            trailingBar.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            trailingBar.heightAnchor.constraint(equalToConstant: 33),
         ])
     }
 
     override public var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: 78)
+        CGSize(width: UIView.noIntrinsicMetric, height: 44)
     }
 
     private func makeRowScroll() -> UIScrollView {
@@ -975,7 +1038,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 6
+        st.spacing = 5
         st.alignment = .fill
         return st
     }
@@ -994,12 +1057,12 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
         var cfg = UIButton.Configuration.filled()
         cfg.title = title
         cfg.cornerStyle = .small
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
-        cfg.baseBackgroundColor = UIColor(white: 0.20, alpha: 0.95)
-        cfg.baseForegroundColor = tint ?? UIColor(white: 0.95, alpha: 1.0)
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
+        cfg.baseBackgroundColor = Self.keyCapBg
+        cfg.baseForegroundColor = tint ?? Self.keyCapFg
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = UIFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+            out.font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold)
             return out
         }
         let btn = UIButton(configuration: cfg, primaryAction: UIAction { _ in
@@ -1010,23 +1073,49 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
         return btn
     }
 
-    private func makeSnippetButton(_ title: String, action: @escaping () -> Void) -> UIButton {
-        var cfg = UIButton.Configuration.tinted()
-        cfg.title = title
-        cfg.cornerStyle = .capsule
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 10)
-        cfg.baseBackgroundColor = UIColor(red: 0.35, green: 0.78, blue: 0.98, alpha: 0.16)
-        cfg.baseForegroundColor = UIColor(red: 0.55, green: 0.88, blue: 1.0, alpha: 1.0)
-        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = UIFont.monospacedSystemFont(ofSize: 11.5, weight: .medium)
-            return out
-        }
+    private func makeSymbolKeyButton(_ symbol: String, action: @escaping () -> Void) -> UIButton {
+        var cfg = UIButton.Configuration.filled()
+        cfg.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        cfg.cornerStyle = .small
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
+        cfg.baseBackgroundColor = Self.keyCapBg
+        cfg.baseForegroundColor = Self.keyCapFg
         let btn = UIButton(configuration: cfg, primaryAction: UIAction { _ in
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         })
         btn.translatesAutoresizingMaskIntoConstraints = false
+        return btn
+    }
+
+    private func makeToolsMenuButton() -> UIButton {
+        var cfg = UIButton.Configuration.filled()
+        cfg.image = UIImage(systemName: "apple.terminal", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        cfg.cornerStyle = .small
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
+        cfg.baseBackgroundColor = Self.keyCapBg
+        cfg.baseForegroundColor = Self.ctrlActiveBg
+
+        let btn = UIButton(configuration: cfg)
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        btn.showsMenuAsPrimaryAction = true
+
+        let clipMenu = UIMenu(title: "", options: .displayInline, children: [
+            UIAction(title: "粘贴剪贴板", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+                self?.terminalView?.requestPasteFromClipboard()
+            },
+            UIAction(title: "复制当前屏显", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                _ = self?.terminalView?.copySelectionOrScreen()
+            },
+        ])
+
+        let diagActions = Self.diagnosticSnippets.map { item in
+            UIAction(title: item.title, image: UIImage(systemName: "play.circle")) { [weak self] _ in
+                self?.terminalView?.sendSpecialKey(.literal(item.command))
+            }
+        }
+        let diagMenu = UIMenu(title: "诊断快捷指令", children: diagActions)
+        btn.menu = UIMenu(title: "终端工具", children: [clipMenu, diagMenu])
         return btn
     }
 }
