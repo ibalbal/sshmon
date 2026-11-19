@@ -53,8 +53,7 @@ class FloatingMonitorPanel: NSPanel {
             guard let down = pendingDown else { super.sendEvent(event); return }
             pendingDown = nil
             if interaction.finish() {
-                setFrame(PanelLayout.clampedFrame(frame, visibleFrames: NSScreen.screens.map(\.visibleFrame),
-                    minimumSize: CGSize(width: 1, height: 1)), display: true)
+                setFrame(PanelLayout.reachableFrame(frame, visibleFrames: NSScreen.screens.map(\.visibleFrame)), display: true)
                 onFloatingDrag?(false)
             } else {
                 // Replay through NSApplication so currentEvent is the down while

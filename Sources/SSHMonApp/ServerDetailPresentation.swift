@@ -33,9 +33,13 @@ final class ServerDetailPresentation: ObservableObject {
             guard let self, let window else { return }
             self.monitorWidth = targetWidth
             self.terminalOpacity = endOpacity
-            window.setFrame(target, display: true)
             self.terminal = targetTerminal
+            // Relax constraints BEFORE setting the frame so AppKit does not clamp
+            // an expanding terminal window to the previous monitor-only maxSize.
             window.minSize = NSSize(width: 1, height: 1)
+            window.maxSize = NSSize(width: max(maximumSize.width, target.width),
+                                    height: max(maximumSize.height, target.height))
+            window.setFrame(target, display: true)
             window.maxSize = maximumSize
             window.minSize = minimumSize
             self.releaseGeometry()

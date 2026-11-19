@@ -10,8 +10,10 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     private(set) var terminalSession: SSHTerminalSession?
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
     private var terminalHeight: CGFloat = 680
+    static let compactPanelHeight: CGFloat = 204
     let presentation = ServerDetailPresentation()
     private var contentInstalled = false
+    var onTerminalCollapsed: (() -> Void)?
     var isContentMounted: Bool { contentInstalled }
 
     init(model: HostState) {
@@ -70,28 +72,47 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         panel.ignoresMouseEvents = model.preferences.clickThrough && terminalSession == nil
         panel.alphaValue = model.preferences.opacity
         let oldFrame = panel.frame
+        let isCompactOnly = terminalSession == nil && model.preferences.compact
         let visibleCount = model.preferences.moduleOrder.filter { !model.preferences.hiddenModules.contains($0) }.count
-        let height: CGFloat = terminalSession != nil ? terminalHeight : (model.preferences.compact ? 183 : min(740, max(190, CGFloat(visibleCount) * 95 + 90)))
+        let height: CGFloat = terminalSession != nil
+            ? terminalHeight
+            : (isCompactOnly ? Self.compactPanelHeight : min(740, max(190, CGFloat(visibleCount) * 95 + 90)))
         let screen = MonitorScreenGeometry.visibleFrame(for: panel)
         let size = ServerDetailLayout.size(monitorWidth: model.preferences.width, terminalExpanded: terminalSession != nil,
             terminalWidth: terminalWidth, height: height, screen: screen.size)
         let columnWidth = ServerDetailLayout.monitorColumnWidth(model.preferences.width, terminalExpanded: terminalSession != nil)
         let desired = CGRect(x: oldFrame.minX, y: oldFrame.maxY - size.height, width: size.width, height: size.height)
+        let targetFrame = PanelLayout.reachableFrame(desired, visibleFrames: MonitorScreenGeometry.visibleFrames)
+        let minSize: NSSize
+        let maxSize: NSSize
+        if terminalSession != nil {
+            minSize = NSSize(width: columnWidth + 401, height: 280)
+            maxSize = NSSize(width: screen.width, height: 1000)
+        } else if isCompactOnly {
+            minSize = NSSize(width: 280, height: Self.compactPanelHeight)
+            maxSize = NSSize(width: 440, height: Self.compactPanelHeight)
+        } else {
+            minSize = NSSize(width: 280, height: 190)
+            maxSize = NSSize(width: 440, height: 1000)
+        }
         applyingFrame = true
         if panel.isVisible || terminalSession != nil { renderContent() }
         presentation.transition(window: panel,
-            frame: PanelLayout.clampedFrame(desired, visibleFrames: MonitorScreenGeometry.visibleFrames),
+            frame: targetFrame,
             monitorWidth: columnWidth, terminal: terminalSession,
-            minimumSize: terminalSession == nil ? NSSize(width: 280, height: 170) : NSSize(width: columnWidth + 401, height: 280),
-            maximumSize: NSSize(width: terminalSession == nil ? 440 : screen.width, height: 1000), animated: animated)
+            minimumSize: minSize,
+            maximumSize: maxSize, animated: animated)
         applyingFrame = false
     }
 
     func toggleTerminal(_ session: SSHTerminalSession) {
         if terminalSession != nil { collapseTerminal(); return }
-        terminalSession = session; session.isPresented = true
+        terminalSession = session
+        session.isPresented = true
+        renderContent()
+        if !panel.isVisible { panel.orderFrontRegardless() }
         applyPreferences(animated: true)
-        show(); panel.makeKeyAndOrderFront(nil)
+        panel.makeKeyAndOrderFront(nil)
         session.activate(in: panel, focus: true)
     }
     func collapseTerminal() {
@@ -100,6 +121,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         session.isPresented = false; session.inputFocused = false
         terminalSession = nil
         applyPreferences(animated: true)
+        onTerminalCollapsed?()
     }
     private func renderContent() {
         guard !contentInstalled else { return }

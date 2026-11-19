@@ -236,14 +236,33 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertEqual(dock.session.previewID, a)
         XCTAssertTrue(dock.session.terminalExpanded)
 
-        // Dismissing preview window also preserves terminal pairing for next click.
+        // Dismissing preview window preserves terminal pairing for both hover and click.
         dock.session.dismiss()
         XCTAssertNil(dock.session.previewID)
-        dock.session.open(a)
+        dock.session.hover(a, entered: true)
+        try await Task.sleep(for: .milliseconds(300))
+        dock.session.tick()
+        try await settle(dock.presentation)
+        XCTAssertEqual(dock.session.previewID, a)
+        XCTAssertTrue(dock.session.terminalExpanded, "Hovering a host whose terminal was not explicitly closed must reopen terminal with monitor")
+
+        // Clicking terminal on a freshly hovered host (without prior terminal) must open on first click even if keepOpen fires first.
+        dock.session.dismiss()
+        dock.session.hover(b, entered: true)
+        try await Task.sleep(for: .milliseconds(300))
+        dock.session.tick()
+        XCTAssertEqual(dock.session.previewID, b)
+        XCTAssertFalse(dock.session.terminalExpanded)
+        dock.session.keepOpen()
+        dock.session.setTerminalExpanded(true)
         try await settle(dock.presentation)
         XCTAssertTrue(dock.session.terminalExpanded)
+        dock.collapseTerminal(for: b)
+        try await settle(dock.presentation)
 
-        // Explicitly closing terminal stops auto-opening it on future clicks.
+        // Explicitly closing terminal stops auto-opening it on future clicks/hovers.
+        dock.session.open(a)
+        try await settle(dock.presentation)
         dock.collapseTerminal(for: a)
         try await settle(dock.presentation)
         XCTAssertFalse(dock.session.terminalExpanded)
@@ -255,6 +274,35 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertFalse(dock.session.terminalExpanded)
 
         dock.shutdown(); await model.shutdown()
+    }
+
+    @MainActor
+    func testDetachedCompactPanelLocksHeightAndTerminalExpandsToFullWidth() async throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "detached-compact", host: "demo.invalid")
+        let state = HostState(server: server, isDemo: true)
+        state.updatePreferences { $0.compact = true; $0.width = 320 }
+        let controller = FloatingPanelController(model: state)
+        defer { controller.hide() }
+
+        controller.show()
+        try await settle(controller.presentation)
+        XCTAssertEqual(controller.panel.frame.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
+        XCTAssertEqual(controller.panel.minSize.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
+        XCTAssertEqual(controller.panel.maxSize.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
+
+        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        controller.toggleTerminal(session)
+        try await settle(controller.presentation)
+        XCTAssertGreaterThan(controller.panel.frame.width, 800,
+                             "Detached panel terminal must expand to full monitor+terminal width, not clamp at 440pt")
+        XCTAssertNotNil(controller.presentation.terminal)
+        XCTAssertEqual(controller.presentation.terminalOpacity, 1, accuracy: 0.01)
+
+        controller.collapseTerminal()
+        try await settle(controller.presentation)
+        XCTAssertEqual(controller.panel.frame.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
+        XCTAssertEqual(controller.panel.frame.width, 320, accuracy: 1)
     }
 
     @MainActor

@@ -41,4 +41,18 @@ final class FloatingDetailPlacementTests: XCTestCase {
         let screen = CGRect(x: 0, y: 25, width: 1440, height: 875)
         XCTAssertTrue(screen.contains(placement.frame(size: CGSize(width: 900, height: 600), dock: .zero, screens: [screen])))
     }
+
+    func testPartiallyOffScreenDropStaysWhereUserPlacedIt() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        for dropped in [
+            CGRect(x: 1000, y: 150, width: 961, height: 680),   // partly past right edge
+            CGRect(x: -350, y: 150, width: 961, height: 680),   // partly past left edge
+            CGRect(x: 200, y: -220, width: 961, height: 680)    // partly past bottom edge
+        ] {
+            var placement = FloatingDetailPlacement()
+            placement.pin(dropped)
+            let restored = placement.frame(size: dropped.size, dock: .zero, screens: [screen])
+            XCTAssertEqual(restored, dropped, "Partially off-screen window must not snap back into screen bounds")
+        }
+    }
 }

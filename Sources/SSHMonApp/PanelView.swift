@@ -94,18 +94,21 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7 - 4 * terminalCompression) {
                 Circle().fill(statusColor(at: date)).frame(width: 6, height: 6)
+                    .help(terminalExpanded ? "\(cleanLabel(model.title)) · \(demo ? "演示数据" : model.connectionMessage)" : (demo ? "演示数据" : model.connectionMessage))
                     .accessibilityLabel(demo ? "演示数据" : model.connectionMessage)
-                if previewActions != nil {
-                    Text(cleanLabel(model.title)).font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1).truncationMode(.middle).help(model.title)
-                } else {
-                    Menu {
-                        ForEach(model.servers) { server in Button(cleanLabel(server.displayName)) { model.selectServer(server.id) } }
-                        Divider(); Button("添加服务器…") { model.showSettings?() }
-                    } label: {
+                if !terminalExpanded {
+                    if previewActions != nil {
                         Text(cleanLabel(model.title)).font(.system(size: 15, weight: .semibold))
                             .lineLimit(1).truncationMode(.middle).help(model.title)
-                    }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Menu {
+                            ForEach(model.servers) { server in Button(cleanLabel(server.displayName)) { model.selectServer(server.id) } }
+                            Divider(); Button("添加服务器…") { model.showSettings?() }
+                        } label: {
+                            Text(cleanLabel(model.title)).font(.system(size: 15, weight: .semibold))
+                                .lineLimit(1).truncationMode(.middle).help(model.title)
+                        }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: terminalExpanded ? 2 : 3) {
@@ -475,18 +478,44 @@ struct PanelView: View {
     }
 
     private var compactContent: some View {
-        VStack(spacing: 11) {
-            HStack {
-                compactMetric("CPU", value: demo ? demoCPU : MetricFormat.percent(model.snapshot?.cpu?.overallPercent)); Spacer()
-                compactMetric("内存", value: demo ? demoMemory : MetricFormat.percent(memory?.usedPercent)); Spacer()
-                compactMetric("温度", value: demo ? "56°C" : temperatureText)
+        VStack(spacing: 10) {
+            separator
+            HStack(spacing: 8) {
+                compactMetric(
+                    "CPU",
+                    value: demo ? demoCPU : MetricFormat.percent(model.snapshot?.cpu?.overallPercent),
+                    accent: (model.snapshot?.cpu?.overallPercent ?? 0) >= 85 ? MonitorColor.copper : MonitorColor.mint
+                )
+                compactMetric(
+                    "内存",
+                    value: demo ? demoMemory : MetricFormat.percent(memory?.usedPercent),
+                    accent: (memory?.usedPercent ?? 0) >= 90 ? MonitorColor.copper : MonitorColor.text
+                )
+                compactMetric(
+                    "温度",
+                    value: demo ? "56°C" : temperatureText,
+                    accent: MonitorColor.text
+                )
             }
-            HStack {
-                Label(demo ? demoUpload : MetricFormat.rate(model.selectedNetwork?.transmitBytesPerSecond), systemImage: "arrow.up").foregroundStyle(MonitorColor.mint)
-                Spacer()
-                Label(demo ? demoDownload : MetricFormat.rate(model.selectedNetwork?.receiveBytesPerSecond), systemImage: "arrow.down").foregroundStyle(MonitorColor.blue)
-            }.monospacedDigit()
-        }.padding(15)
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up").font(.system(size: 9.5, weight: .semibold))
+                    Text(demo ? demoUpload : MetricFormat.rate(model.selectedNetwork?.transmitBytesPerSecond))
+                }
+                .foregroundStyle(MonitorColor.mint)
+                Spacer(minLength: 4)
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down").font(.system(size: 9.5, weight: .semibold))
+                    Text(demo ? demoDownload : MetricFormat.rate(model.selectedNetwork?.receiveBytesPerSecond))
+                }
+                .foregroundStyle(MonitorColor.blue)
+            }
+            .font(.system(size: 11, weight: .medium))
+            .monospacedDigit()
+            .padding(.horizontal, 4)
+        }
+        .padding(.horizontal, horizontalInset)
+        .padding(.bottom, 10)
     }
 
     private func footer(at date: Date) -> some View {
@@ -576,8 +605,22 @@ struct PanelView: View {
             Text(memory).monospacedDigit().frame(width: 65, alignment: .trailing).foregroundStyle(MonitorColor.secondary)
         }.font(.system(size: 11)).frame(height: 23).help(name)
     }
-    private func compactMetric(_ title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) { Text(title).font(.system(size: 10)).foregroundStyle(MonitorColor.secondary); Text(value).font(.system(size: 19, weight: .semibold, design: .rounded)).monospacedDigit() }
+    private func compactMetric(_ title: String, value: String, accent: Color = MonitorColor.text) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(MonitorColor.secondary)
+            Text(value)
+                .font(.system(size: 16.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(accent)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(MonitorColor.line.opacity(0.45), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
     private func demoPoints(_ values: [Double]) -> [MetricPoint] {
         let end = Date()

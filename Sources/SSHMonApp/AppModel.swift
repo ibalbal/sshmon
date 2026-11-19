@@ -250,6 +250,9 @@ final class AppModel: ObservableObject {
         state.persistenceWarning = services.persistenceWarning
         let connection = ConnectionController(model: state, presenter: presenter)
         let panel = FloatingPanelController(model: state)
+        panel.onTerminalCollapsed = { [weak self] in
+            self?.strip?.collapseTerminal(for: server.id)
+        }
         if !isDemo, defaults.string(forKey: "panel.frame.\(server.id).v1") == nil, let screen = NSScreen.main?.visibleFrame {
             let offset = CGFloat(states.count % 5) * 24
             var frame = panel.panel.frame
@@ -464,7 +467,7 @@ final class AppModel: ObservableObject {
     }
     func openTerminal(for id: UUID, toggle: Bool = true) {
         guard !isUpdatingServers, let session = terminalSession(for: id), let panel = panels[id] else { return }
-        strip?.collapseTerminal(for: id)
+        strip?.handoffTerminalPreview(for: id)
         detachedHostIDs.insert(id)
         if panel.terminalSession != nil && (!toggle || !panel.panel.isVisible) {
             panel.show()

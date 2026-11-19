@@ -103,7 +103,12 @@ final class MonitorDockSession: ObservableObject {
             focusPreview?()
         }
     }
-    func keepOpen() { if !held, let id = previewID { open(id) } }
+    func keepOpen() {
+        guard !held, let id = previewID else { return }
+        interaction.choose(id, hold: true, now: now)
+        publish()
+        model.updateDockPreferences { $0.selectedHostID = id }
+    }
     func dismiss() { interaction.dismiss(now: now); publish() }
     func step(_ delta: Int) {
         interaction.step(delta, ids: ids, now: now); publish()
@@ -142,6 +147,14 @@ final class MonitorDockSession: ObservableObject {
         return !state.alertMessage.isEmpty || (state.isMonitoring && state.isStale(at: date))
     }
     private func publish() {
+        var restoredTerminal = false
+        if let nextPreview = interaction.previewID, nextPreview != previewID {
+            let shouldExpand = terminalOpenHostIDs.contains(nextPreview)
+            if interaction.terminalExpanded != shouldExpand {
+                interaction.setTerminalExpanded(shouldExpand, now: now)
+            }
+            restoredTerminal = shouldExpand
+        }
         let previewChanged = previewID != interaction.previewID
         let workspaceChanged = terminalExpanded != interaction.terminalExpanded
         if currentID != interaction.currentID { currentID = interaction.currentID }
@@ -153,6 +166,9 @@ final class MonitorDockSession: ObservableObject {
         if terminalInputFocused != interaction.terminalInputFocused { terminalInputFocused = interaction.terminalInputFocused }
         if previewChanged { changedPreview?() }
         else if workspaceChanged { changedWorkspace?() }
+        if restoredTerminal && previewChanged {
+            activateTerminal?()
+        }
     }
 }
 
@@ -329,6 +345,11 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     func collapseTerminal(for id: UUID) {
         session.closeTerminal(for: id)
+    }
+    func handoffTerminalPreview(for id: UUID) {
+        if session.previewID == id {
+            session.dismiss()
+        }
     }
     private func toggleTerminal() {
         if session.terminalExpanded {

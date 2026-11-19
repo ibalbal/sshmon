@@ -13,7 +13,7 @@ public struct FloatingDetailPlacement: Codable, Equatable, Sendable {
         guard let topLeft, topLeft.x.isFinite, topLeft.y.isFinite else {
             return MonitorDockLayout.previewFrame(anchor: dock, size: size, screens: screens)
         }
-        return PanelLayout.clampedFrame(CGRect(x: topLeft.x, y: topLeft.y - size.height,
-            width: size.width, height: size.height), visibleFrames: screens, minimumSize: CGSize(width: 1, height: 1))
+        return PanelLayout.reachableFrame(CGRect(x: topLeft.x, y: topLeft.y - size.height,
+            width: size.width, height: size.height), visibleFrames: screens)
     }
 }
