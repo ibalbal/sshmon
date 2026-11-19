@@ -19,7 +19,7 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>local.sshmon.ios</string>
+	<string>com.sshmon.ios</string>
 	<key>WKRunsIndependentlyOfCompanionApp</key>
 	<true/>
 	<key>WKPrefersNetworkUponForeground</key>
@@ -34,12 +34,12 @@
 	<key>WatchAppGroup</key>
 	<string>$(SSHMON_WATCH_GROUP)</string>
 	<key>WatchKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)local.sshmon.watch.shared</string>
+	<string>$(AppIdentifierPrefix)com.sshmon.watch.shared</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>local.sshmon.watch.host</string>
+			<string>com.sshmon.watch.host</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>sshmon-watch</string>

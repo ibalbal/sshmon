@@ -65,7 +65,7 @@ final class MeshAppTests: XCTestCase {
         }
 
         let authTracker = AuthPromptTracker(shouldApprove: false)
-        let suiteName = "local.sshmon.tests.mesh.\(UUID().uuidString)"
+        let suiteName = "com.sshmon.tests.mesh.\(UUID().uuidString)"
         let testDefaults = UserDefaults(suiteName: suiteName)!
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
@@ -304,7 +304,7 @@ final class MeshAppTests: XCTestCase {
 
     @MainActor
     func testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle() async throws {
-        let suiteName = "local.sshmon.tests.planA.adaptive.\(UUID().uuidString)"
+        let suiteName = "com.sshmon.tests.planA.adaptive.\(UUID().uuidString)"
         let testDefaults = UserDefaults(suiteName: suiteName)!
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
@@ -385,7 +385,7 @@ final class MeshAppTests: XCTestCase {
     @MainActor
     func testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange() async throws {
         _ = NSApplication.shared
-        let suiteName = "local.sshmon.tests.planA.privacy.\(UUID().uuidString)"
+        let suiteName = "com.sshmon.tests.planA.privacy.\(UUID().uuidString)"
         let testDefaults = UserDefaults(suiteName: suiteName)!
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 

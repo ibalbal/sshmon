@@ -43,10 +43,10 @@ if [[ -f "$PWD/mesh/netd/cmd/sshmon-netd/main.go" ]] && command -v go >/dev/null
     CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o "$staging/sshmon-netd-x86_64" ./netd/cmd/sshmon-netd
   )
   /usr/bin/lipo -create "$staging/sshmon-netd-arm64" "$staging/sshmon-netd-x86_64" -output "$app_dir/Contents/Helpers/sshmon-netd"
-  /usr/bin/codesign --force --sign - --identifier local.sshmon.netd "$app_dir/Contents/Helpers/sshmon-netd"
+  /usr/bin/codesign --force --sign - --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
 fi
-/usr/bin/codesign --force --sign - --identifier local.sshmon.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
-/usr/bin/codesign --force --sign - --identifier local.sshmon.app "$app_dir"
+/usr/bin/codesign --force --sign - --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+/usr/bin/codesign --force --sign - --identifier com.sshmon.mac "$app_dir"
 /usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/SSHMonAskpass"
 if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
   /usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/sshmon-netd"

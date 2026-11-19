@@ -815,7 +815,7 @@ func (s *Server) handleRegisterPushToken(w http.ResponseWriter, r *http.Request,
 		bundleID = strings.TrimSpace(st.APNsBundleID)
 	}
 	if bundleID == "" {
-		bundleID = "local.sshmon.ios"
+		bundleID = "com.sshmon.ios"
 	}
 
 	platform := strings.ToLower(strings.TrimSpace(req.Platform))

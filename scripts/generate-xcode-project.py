@@ -55,8 +55,8 @@ SWIFT_VERSION = 6.0
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 SSHMON_APP_GROUP =
-SSHMON_IOS_GROUP = group.local.sshmon.ios
-SSHMON_WATCH_GROUP = group.local.sshmon.watch
+SSHMON_IOS_GROUP = group.com.sshmon.ios
+SSHMON_WATCH_GROUP = group.com.sshmon.watch
 SSHMON_APP_ENTITLEMENTS = Xcode/App.entitlements
 SSHMON_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements
 #include? "Local.xcconfig"
@@ -67,7 +67,7 @@ plists = {
     'App': {'CFBundleDisplayName': 'SSH Mon', 'CFBundleIconFile': 'AppIcon', 'LSUIElement': True, 'NSPrincipalClass': 'NSApplication',
             'NSHighResolutionCapable': True, 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
             'NSLocalNetworkUsageDescription': '通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。',
-            'CFBundleURLTypes': [{'CFBundleURLName': 'local.sshmon.app.host', 'CFBundleURLSchemes': ['sshmon']}]},
+            'CFBundleURLTypes': [{'CFBundleURLName': 'com.sshmon.mac.host', 'CFBundleURLSchemes': ['sshmon']}]},
     'Widget': {'CFBundleDisplayName': 'SSH Mon', 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
                'NSExtension': {'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'}},
 }
@@ -100,7 +100,7 @@ for name, extra in plists.items():
     'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
     'IOSAppGroup': '$(SSHMON_IOS_GROUP)',
     'SSHMonAppGroup': '$(SSHMON_IOS_GROUP)',
-    'CFBundleURLTypes': [{'CFBundleURLName': 'local.sshmon.ios.host', 'CFBundleURLSchemes': ['sshmon']}],
+    'CFBundleURLTypes': [{'CFBundleURLName': 'com.sshmon.ios.host', 'CFBundleURLSchemes': ['sshmon']}],
 }, sort_keys=False))
 
 (ROOT / 'Xcode' / 'IOSWidget-Info.plist').write_bytes(plistlib.dumps({
@@ -117,14 +117,14 @@ for name, extra in plists.items():
     'CFBundleName': '$(PRODUCT_NAME)', 'CFBundleDisplayName': 'SSH Mon', 'CFBundlePackageType': 'APPL',
     'CFBundleShortVersionString': '0.3.0', 'CFBundleVersion': '12',
     'WKApplication': True,
-    'WKCompanionAppBundleIdentifier': 'local.sshmon.ios',
+    'WKCompanionAppBundleIdentifier': 'com.sshmon.ios',
     'WKRunsIndependentlyOfCompanionApp': True,
     'WKPrefersNetworkUponForeground': True,
     'NSLocalNetworkUsageDescription': '读取你开启的监控共享服务。',
     'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
     'WatchAppGroup': '$(SSHMON_WATCH_GROUP)',
-    'WatchKeychainGroup': '$(AppIdentifierPrefix)local.sshmon.watch.shared',
-    'CFBundleURLTypes': [{'CFBundleURLName': 'local.sshmon.watch.host', 'CFBundleURLSchemes': ['sshmon-watch']}],
+    'WatchKeychainGroup': '$(AppIdentifierPrefix)com.sshmon.watch.shared',
+    'CFBundleURLTypes': [{'CFBundleURLName': 'com.sshmon.watch.host', 'CFBundleURLSchemes': ['sshmon-watch']}],
 }, sort_keys=False))
 
 (ROOT / 'Xcode' / 'WatchWidget-Info.plist').write_bytes(plistlib.dumps({
@@ -135,7 +135,7 @@ for name, extra in plists.items():
     'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
     'NSLocalNetworkUsageDescription': '读取你开启的监控共享服务。',
     'WatchAppGroup': '$(SSHMON_WATCH_GROUP)',
-    'WatchKeychainGroup': '$(AppIdentifierPrefix)local.sshmon.watch.shared',
+    'WatchKeychainGroup': '$(AppIdentifierPrefix)com.sshmon.watch.shared',
 }, sort_keys=False))
 
 # Checked-in entitlement baselines contain no team-specific identifiers.
@@ -177,20 +177,20 @@ elif signing_xcconfig.exists():
 
 (ROOT / 'Xcode' / 'IOS.entitlements').write_bytes(plistlib.dumps({
     'com.apple.security.application-groups': ['$(SSHMON_IOS_GROUP)'],
-    'keychain-access-groups': ['$(AppIdentifierPrefix)local.sshmon.ios.shared'],
+    'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.ios.shared'],
     'aps-environment': 'development',
     'com.apple.developer.usernotifications.time-sensitive': True,
 }))
 
 (ROOT / 'Xcode' / 'IOSWidget.entitlements').write_bytes(plistlib.dumps({
     'com.apple.security.application-groups': ['$(SSHMON_IOS_GROUP)'],
-    'keychain-access-groups': ['$(AppIdentifierPrefix)local.sshmon.ios.shared'],
+    'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.ios.shared'],
 }))
 
 for name in ['Watch', 'WatchWidget']:
     (ROOT / 'Xcode' / f'{name}.entitlements').write_bytes(plistlib.dumps({
         'com.apple.security.application-groups': ['$(SSHMON_WATCH_GROUP)'],
-        'keychain-access-groups': ['$(AppIdentifierPrefix)local.sshmon.watch.shared'],
+        'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.watch.shared'],
     }))
 
 ios_shared_core_files = [
@@ -356,15 +356,15 @@ fi
         embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
         phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = ({embed},); name = "Embed Watch Widgets"; runOnlyForDeploymentPostprocessing = 0;'))
     bundle_ids = {
-        'SSHMonApp': 'local.sshmon.app',
-        'SSHMonAskpass': 'local.sshmon.askpass',
-        'SSHMonWidget': 'local.sshmon.app.widgets',
-        'SSHMonIOS': 'local.sshmon.ios',
-        'SSHMonIOSWidget': 'local.sshmon.ios.widgets',
+        'SSHMonApp': 'com.sshmon.mac',
+        'SSHMonAskpass': 'com.sshmon.mac.askpass',
+        'SSHMonWidget': 'com.sshmon.mac.widgets',
+        'SSHMonIOS': 'com.sshmon.ios',
+        'SSHMonIOSWidget': 'com.sshmon.ios.widgets',
         # watchOS requires the watch app ID to be prefixed by its companion
         # (WKCompanionAppBundleIdentifier) ID, and the widget by the watch app ID.
-        'SSHMonWatch': 'local.sshmon.ios.watchkitapp',
-        'SSHMonWatchWidget': 'local.sshmon.ios.watchkitapp.widgets',
+        'SSHMonWatch': 'com.sshmon.ios.watchkitapp',
+        'SSHMonWatchWidget': 'com.sshmon.ios.watchkitapp.widgets',
     }
     base = {'PRODUCT_NAME': 'SSH Mon' if name == 'SSHMonApp' else name,
             'PRODUCT_BUNDLE_IDENTIFIER': bundle_ids[name],

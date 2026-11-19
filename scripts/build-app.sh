@@ -23,7 +23,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.sshmon.app</string>
+<key>CFBundleIdentifier</key><string>com.sshmon.mac</string>
 <key>CFBundleExecutable</key><string>SSHMonApp</string>
 <key>CFBundleName</key><string>SSH Mon</string>
 <key>CFBundleDisplayName</key><string>SSH Mon</string>
@@ -36,7 +36,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSLocalNetworkUsageDescription</key><string>通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。</string>
-<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>local.sshmon.app.host</string><key>CFBundleURLSchemes</key><array><string>sshmon</string></array></dict></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.sshmon.mac.host</string><key>CFBundleURLSchemes</key><array><string>sshmon</string></array></dict></array>
 </dict></plist>
 PLIST
 
@@ -72,10 +72,10 @@ elif [[ -x "$PWD/.build/mesh/sshmon-netd" ]]; then
   cp "$PWD/.build/mesh/sshmon-netd" "$app_dir/Contents/Helpers/sshmon-netd"
 fi
 
-codesign --force --sign - --identifier local.sshmon.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+codesign --force --sign - --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
 if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
-  codesign --force --sign - --identifier local.sshmon.netd "$app_dir/Contents/Helpers/sshmon-netd"
+  codesign --force --sign - --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
 fi
-codesign --force --sign - --identifier local.sshmon.app "$app_dir"
+codesign --force --sign - --identifier com.sshmon.mac "$app_dir"
 codesign --verify --strict "$app_dir"
 printf '%s\n' "Built local development app: $app_dir"

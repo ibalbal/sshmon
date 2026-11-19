@@ -34,7 +34,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>local.sshmon.app.host</string>
+			<string>com.sshmon.mac.host</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>sshmon</string>

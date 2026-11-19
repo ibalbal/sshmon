@@ -6,7 +6,7 @@ import SSHMonShared
 
 @main
 enum ApplicationMain {
-    static var demoMode: Bool { CommandLine.arguments.contains("--demo") || Bundle.main.bundleIdentifier == "local.sshmon.demo" }
+    static var demoMode: Bool { CommandLine.arguments.contains("--demo") || Bundle.main.bundleIdentifier == "com.sshmon.mac.demo" }
     @MainActor static func main() {
         if CommandLine.arguments.contains("--render-view"), let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
             let state = HostState(server: ServerDefinition(name: "production-01", host: "demo.invalid"), isDemo: demoMode)

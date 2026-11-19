@@ -31,6 +31,6 @@
 	<key>WatchAppGroup</key>
 	<string>$(SSHMON_WATCH_GROUP)</string>
 	<key>WatchKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)local.sshmon.watch.shared</string>
+	<string>$(AppIdentifierPrefix)com.sshmon.watch.shared</string>
 </dict>
 </plist>

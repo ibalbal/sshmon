@@ -47,7 +47,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 }
 
 enum WatchCredential {
-    private static let service = "local.sshmon.watch.bridge"
+    private static let service = "com.sshmon.watch.bridge"
     private static let unifiedAccount = "unified.watchToken.v2"
     private static let legacyAccounts = ["mac", "server"]
 

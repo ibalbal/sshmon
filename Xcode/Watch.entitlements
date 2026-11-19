@@ -8,7 +8,7 @@
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)local.sshmon.watch.shared</string>
+		<string>$(AppIdentifierPrefix)com.sshmon.watch.shared</string>
 	</array>
 </dict>
 </plist>

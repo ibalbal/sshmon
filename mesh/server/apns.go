@@ -260,7 +260,7 @@ func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotifi
 
 	defaultBundle := strings.TrimSpace(st.APNsBundleID)
 	if defaultBundle == "" {
-		defaultBundle = "local.sshmon.ios"
+		defaultBundle = "com.sshmon.ios"
 	}
 	defaultEnv := strings.ToLower(strings.TrimSpace(st.APNsEnvironment))
 

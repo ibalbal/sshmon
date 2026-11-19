@@ -7,9 +7,9 @@ if [[ ! -x "$app_dir/Contents/MacOS/SSHMonApp" ]]; then
   printf '%s\n' 'Build SSH Mon.app first.' >&2; exit 1
 fi
 ditto "$app_dir" "$demo_dir"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier local.sshmon.demo' "$demo_dir/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.sshmon.mac.demo' "$demo_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName SSH Mon Demo' "$demo_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName SSH Mon Demo' "$demo_dir/Contents/Info.plist"
-codesign --force --sign - --identifier local.sshmon.demo "$demo_dir"
+codesign --force --sign - --identifier com.sshmon.mac.demo "$demo_dir"
 codesign --verify --strict --all-architectures "$demo_dir"
 printf '%s\n' "Demo-only app (no real hosts or SSH): $demo_dir"

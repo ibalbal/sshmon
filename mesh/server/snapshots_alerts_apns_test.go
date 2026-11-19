@@ -691,7 +691,7 @@ func TestOfficialAPNsHTTP2ES256SigningMaskingAnd410Cleanup(t *testing.T) {
 		APNsEnabled:           true,
 		APNsTeamID:            "TEAM987654",
 		APNsKeyID:             "KEY1234567",
-		APNsBundleID:          "local.sshmon.ios",
+		APNsBundleID:          "com.sshmon.ios",
 		APNsEnvironment:       "production",
 		APNsPrivateKey:        p8PEM,
 	}, &savedSettings); code != http.StatusOK {
@@ -771,7 +771,7 @@ func TestOfficialAPNsHTTP2ES256SigningMaskingAnd410Cleanup(t *testing.T) {
 	for _, dt := range []string{activeToken, stale410Token} {
 		if code := e.doJSON(http.MethodPost, "/api/v1/devices/push-token", admin.AccessToken, proto.PushTokenRegisterRequest{
 			DeviceToken: dt,
-			BundleID:    "local.sshmon.ios",
+			BundleID:    "com.sshmon.ios",
 			Platform:    "ios",
 			Environment: "production",
 			DeviceName:  "Admin iPhone 16 Pro",
@@ -818,7 +818,7 @@ func TestOfficialAPNsHTTP2ES256SigningMaskingAnd410Cleanup(t *testing.T) {
 	if req0.ProtoMajor != 2 {
 		t.Fatalf("expected HTTP/2 (ProtoMajor=2), got ProtoMajor=%d", req0.ProtoMajor)
 	}
-	if req0.PushType != "alert" || req0.Priority != "10" || req0.Topic != "local.sshmon.ios" {
+	if req0.PushType != "alert" || req0.Priority != "10" || req0.Topic != "com.sshmon.ios" {
 		t.Fatalf("unexpected APNs headers: %+v", req0)
 	}
 	if req0.Payload.APS.Sound != "default" || req0.Payload.APS.InterruptionLevel != "time-sensitive" {

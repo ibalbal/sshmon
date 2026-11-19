@@ -187,4 +187,4 @@ open "build/SSH Mon Demo.app"
 - **启动孤儿会话清道夫（`SSHOrphanSweeper`）**：在 `/tmp/sm-*` 写入 `owner.json`，App 启动时自动识别已崩溃旧实例残留的临时目录与孤儿 `ssh -N` 复用进程并安全清理。
 - **专属应用图标、全局快捷键与脱敏配置归档**：配备定制多分辨率 `AppIcon.icns`，新增全局快捷键 `⌥⌘M`（可在「系统与工作台 → 历史与告警策略」开关）快速切换悬浮监控，支持导出/无损去重合并导入不含任何密码与令牌的 JSON 配置包。
 
-主应用 `build/SSH Mon.app` 与 `build/SSH-Mon-0.6.1-macOS-universal.zip` 已集成全部上述能力；如需在独立配置域隔离验证，仍可执行 `bash scripts/build-jump-preview.sh` 生成 `local.sshmon.jump-preview` 预览包。174 项全量 Swift 测试与 7 项 Python 测试通过。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射；多条不同跳板同时在线与重叠内网 IP 的真实互通仍需目标网络实测，见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。
+主应用 `build/SSH Mon.app` 与 `build/SSH-Mon-0.6.1-macOS-universal.zip` 已集成全部上述能力；如需在独立配置域隔离验证，仍可执行 `bash scripts/build-jump-preview.sh` 生成 `com.sshmon.mac.jump-preview` 预览包。174 项全量 Swift 测试与 7 项 Python 测试通过。当前仅支持单跳，尚未实现网络节点共享、P2P、多级跳板链和浏览器映射；多条不同跳板同时在线与重叠内网 IP 的真实互通仍需目标网络实测，见 `experiments/SSHNetworkChannels/README.md` 与 `VERIFICATION.md`。

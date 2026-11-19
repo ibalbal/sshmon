@@ -40,7 +40,7 @@ const draft = reactive({
   pushActive: false,
   teamId: '',
   keyId: '',
-  bundleId: 'local.sshmon.ios',
+  bundleId: 'com.sshmon.ios',
   environment: 'production' as string,
   pemInput: '',
   keyStoredOnServer: false,
@@ -62,7 +62,7 @@ function applyFromServer(res: ServerSettings) {
   draft.pushActive = Boolean(res.apnsEnabled)
   draft.teamId = res.apnsTeamId ?? ''
   draft.keyId = res.apnsKeyId ?? ''
-  draft.bundleId = res.apnsBundleId || 'local.sshmon.ios'
+  draft.bundleId = res.apnsBundleId || 'com.sshmon.ios'
   draft.environment = res.apnsEnvironment === 'sandbox' ? 'sandbox' : 'production'
   draft.pemInput = ''
   draft.keyStoredOnServer = Boolean(res.apnsKeyConfigured)
@@ -461,7 +461,7 @@ async function handleSave() {
               <Input
                 id="cfg-apns-bundle"
                 v-model="draft.bundleId"
-                placeholder="local.sshmon.ios"
+                placeholder="com.sshmon.ios"
                 class="font-mono text-sm"
               />
             </div>
