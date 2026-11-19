@@ -361,8 +361,10 @@ fi
         'SSHMonWidget': 'local.sshmon.app.widgets',
         'SSHMonIOS': 'local.sshmon.ios',
         'SSHMonIOSWidget': 'local.sshmon.ios.widgets',
-        'SSHMonWatch': 'local.sshmon.watch',
-        'SSHMonWatchWidget': 'local.sshmon.watch.widgets',
+        # watchOS requires the watch app ID to be prefixed by its companion
+        # (WKCompanionAppBundleIdentifier) ID, and the widget by the watch app ID.
+        'SSHMonWatch': 'local.sshmon.ios.watchkitapp',
+        'SSHMonWatchWidget': 'local.sshmon.ios.watchkitapp.widgets',
     }
     base = {'PRODUCT_NAME': 'SSH Mon' if name == 'SSHMonApp' else name,
             'PRODUCT_BUNDLE_IDENTIFIER': bundle_ids[name],
