@@ -563,6 +563,29 @@ func sanitizeTerm(t string) string {
 	return t
 }
 
+var (
+	localUTF8LocaleOnce sync.Once
+	cachedLocalUTF8     string
+)
+
+func resolveLocalUTF8Locale() string {
+	localUTF8LocaleOnce.Do(func() {
+		candidates := []string{"C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8", "zh_CN.UTF-8", "zh_CN.utf8", "UTF-8"}
+		for _, loc := range candidates {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			cmd := exec.CommandContext(ctx, "locale", "charmap")
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=" + loc, "LC_ALL=" + loc}
+			out, err := cmd.Output()
+			cancel()
+			if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "UTF-8") {
+				cachedLocalUTF8 = loc
+				return
+			}
+		}
+	})
+	return cachedLocalUTF8
+}
+
 func buildPTYEnv(term string) []string {
 	base := os.Environ()
 	out := make([]string, 0, len(base)+3)
@@ -586,7 +609,9 @@ func buildPTYEnv(term string) []string {
 		out = append(out, kv)
 	}
 	if !hasUTF8Lang {
-		out = append(out, "LANG=en_US.UTF-8")
+		if verified := resolveLocalUTF8Locale(); verified != "" {
+			out = append(out, "LANG="+verified)
+		}
 	}
 	if !hasColorTerm {
 		out = append(out, "COLORTERM=truecolor")

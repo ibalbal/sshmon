@@ -464,6 +464,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         didSet {
             if clearsDefaultBackground {
                 layer?.backgroundColor = NSColor.clear.cgColor
+                // Transparent terminal layers must redraw full bounds cleanly so cross-row
+                // CJK / Nerd Font glyph overhangs never leave stale ghost pixels in CABackingStore.
+                disableFullRedrawOnAnyChanges = false
             } else {
                 layer?.backgroundColor = nativeBackgroundColor.cgColor
             }
@@ -707,10 +710,13 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         guard let currentContext = getCurrentGraphicsContext() else {
             return
         }
+        currentContext.saveGState()
+        currentContext.clip(to: dirtyRect)
         if clearsDefaultBackground {
             currentContext.clear(dirtyRect)
         }
         drawTerminalContents (dirtyRect: dirtyRect, context: currentContext, bufferOffset: terminal.displayBuffer.yDisp)
+        currentContext.restoreGState()
     }
     
     public override func cursorUpdate(with event: NSEvent)

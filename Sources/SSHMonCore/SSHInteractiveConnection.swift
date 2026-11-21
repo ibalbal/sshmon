@@ -126,11 +126,19 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                 if attempt < 4 { Thread.sleep(forTimeInterval: 0.05) }
             }
             guard ready, master.isRunning else { throw SSHError.connectionFailed }
+            let negotiatedLocale = probeRemoteUTF8Locale()
             let warning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
             server.stopAccepting()
             broker.clearTransientSecrets()
-            return Launch(arguments: SSHArguments.interactiveSession(configuration, controlPath: controlPath),
-                          environment: Self.sanitizedInteractiveEnvironment(), credentialWarning: warning)
+            return Launch(
+                arguments: SSHArguments.interactiveSession(
+                    configuration,
+                    controlPath: controlPath,
+                    remoteUTF8Locale: negotiatedLocale
+                ),
+                environment: Self.sanitizedInteractiveEnvironment(preferredLang: negotiatedLocale ?? "en_US.UTF-8"),
+                credentialWarning: warning
+            )
         } catch {
             cancel()
             _ = errorReader.wait(timeout: .now() + 0.3)
@@ -142,16 +150,105 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         }
     }
 
-    public static func sanitizedInteractiveEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+    public static func sanitizedInteractiveEnvironment(
+        _ base: [String: String] = ProcessInfo.processInfo.environment,
+        preferredLang: String = "en_US.UTF-8"
+    ) -> [String] {
         var environment = base
         for key in Array(environment.keys) where key.hasPrefix("SSHMON_ASKPASS_") || key == "SSH_ASKPASS" || key.hasPrefix("LC_") || key == "LANG" {
             environment.removeValue(forKey: key)
         }
         environment["SSH_ASKPASS_REQUIRE"] = "never"
-        environment["LANG"] = "en_US.UTF-8"
+        let safeLang = isValidLocaleIdentifier(preferredLang) ? preferredLang : "en_US.UTF-8"
+        environment["LANG"] = safeLang
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = "truecolor"
         return environment.map { "\($0.key)=\($0.value)" }
+    }
+
+    static func isValidLocaleIdentifier(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.count <= 64 else { return false }
+        return raw.utf8.allSatisfy { byte in
+            (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || byte == 0x5F || byte == 0x2D || byte == 0x2E || byte == 0x40
+        }
+    }
+
+    /// Probes the authenticated mux master to check whether the remote host already
+    /// activates a UTF-8 charmap by default. Only returns an explicit locale name when
+    /// the remote default session is non-UTF-8 AND that candidate locale actually passes
+    /// `setlocale` (`locale charmap == UTF-8`) on the remote host, preventing broken
+    /// `SendEnv=LANG` overrides on minimal Linux servers that only install `C.UTF-8`.
+    private func probeRemoteUTF8Locale() -> String? {
+        if (try? checkCancellation()) == nil { return nil }
+        let probeScript = "sh -c 'case \"$(locale charmap 2>/dev/null)\" in UTF-8|utf8|utf-8) printf KEEP; exit 0;; esac; for loc in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8 zh_CN.UTF-8 zh_CN.utf8 UTF-8; do case \"$(LANG=\"$loc\" LC_ALL=\"$loc\" locale charmap 2>/dev/null)\" in UTF-8|utf8|utf-8) printf \"%s\" \"$loc\"; exit 0;; esac; done; for loc in $(locale -a 2>/dev/null); do case \"$loc\" in *[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) case \"$(LANG=\"$loc\" LC_ALL=\"$loc\" locale charmap 2>/dev/null)\" in UTF-8|utf8|utf-8) printf \"%s\" \"$loc\"; exit 0;; esac;; esac; done'"
+        let muxPrefix = Array(SSHArguments.monitorSession(configuration, controlPath: controlPath).dropLast(2))
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        probe.arguments = muxPrefix + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=-LANG", configuration.host, probeScript]
+        let outPipe = Pipe()
+        let outRead = outPipe.fileHandleForReading
+        probe.standardInput = FileHandle.nullDevice
+        probe.standardOutput = outPipe
+        probe.standardError = FileHandle.nullDevice
+        probe.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
+        do {
+            try probe.run()
+        } catch {
+            try? outPipe.fileHandleForWriting.close()
+            try? outRead.close()
+            return nil
+        }
+        try? outPipe.fileHandleForWriting.close()
+        final class CollectedBuffer: @unchecked Sendable {
+            private let lock = NSLock()
+            private var data = Data()
+            func append(_ chunk: Data, limit: Int) {
+                lock.lock()
+                if data.count < limit {
+                    data.append(chunk.prefix(limit - data.count))
+                }
+                lock.unlock()
+            }
+            func string() -> String {
+                lock.lock()
+                defer { lock.unlock() }
+                return String(decoding: data, as: UTF8.self)
+            }
+        }
+        let collected = CollectedBuffer()
+        let outGroup = DispatchGroup()
+        outGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer { try? outRead.close(); outGroup.leave() }
+            while let chunk = SSHStreamPipe.readChunk(from: outRead, maxBytes: 256) {
+                collected.append(chunk, limit: 256)
+            }
+        }
+        let deadline = Date().addingTimeInterval(0.45)
+        while probe.isRunning && Date() < deadline {
+            if (try? checkCancellation()) == nil {
+                probe.terminate()
+                return nil
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if probe.isRunning {
+            probe.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
+                if probe.isRunning { _ = Darwin.kill(probe.processIdentifier, SIGKILL) }
+            }
+            return nil
+        }
+        _ = outGroup.wait(timeout: .now() + 0.1)
+        guard probe.terminationStatus == 0 else { return nil }
+        let token = collected.string().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, token != "KEEP", Self.isValidLocaleIdentifier(token) else {
+            return nil
+        }
+        return token
     }
 
     public func checkAlive() async -> Bool {
@@ -310,13 +407,20 @@ final class SSHJumpTransport: @unchecked Sendable {
 }
 
 extension SSHArguments {
-    static func interactiveSession(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
+    static func interactiveSession(
+        _ value: SSHConnectionConfiguration,
+        controlPath: String,
+        remoteUTF8Locale: String? = nil
+    ) -> [String] {
         // Reuse the existing fail-closed mux options; never silently fall back to
         // a different connection or send a collector command into a user's shell.
-        // Forward portable LANG=en_US.UTF-8 while blocking macOS-only LC_* (e.g. LC_CTYPE=UTF-8)
-        // so remote shells render UTF-8 Chinese & Powerlevel10k glyphs without glibc warnings.
+        // Block client LC_* and only forward LANG when we verified that the remote
+        // default session lacks UTF-8 and `remoteUTF8Locale` is installed on the host.
         let base = Array(monitorSession(value, controlPath: controlPath).dropLast(4)).map { $0 == "-T" ? "-tt" : $0 }
-        return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=LANG", value.host]
+        if let locale = remoteUTF8Locale, SSHInteractiveConnection.isValidLocaleIdentifier(locale) {
+            return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=LANG", value.host]
+        }
+        return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=-LANG", value.host]
     }
 }
 

@@ -179,21 +179,28 @@ enum SSHTerminalAppearance {
     private static let themeKey = "terminal.colorTheme.v1"
     private static let fontFamilyKey = "terminal.fontFamily.v1"
 
-    /// Preferred Nerd Fonts for Powerlevel10k / Oh My Zsh in priority order.
+    /// Strictly 1-cell monospace Nerd Fonts for Powerlevel10k / Oh My Zsh / modern CLIs.
+    /// Non-Mono Nerd Font families (e.g. "MesloLGS Nerd Font", "Hack Nerd Font") use 2-cell
+    /// wide proportional icons (`isFixedPitch == false`) that overflow adjacent terminal columns,
+    /// so they must never be used as primary or fallback cascade fonts.
     private static let preferredNerdFontCandidates: [String] = [
         "MesloLGS NF",
         "MesloLGS Nerd Font Mono",
-        "MesloLGS Nerd Font",
         "JetBrainsMono Nerd Font Mono",
-        "JetBrainsMono Nerd Font",
         "Hack Nerd Font Mono",
-        "Hack Nerd Font",
         "FiraCode Nerd Font Mono",
-        "FiraCode Nerd Font",
+        "CaskaydiaCove Nerd Font Mono",
         "Maple Mono NF",
         "Sarasa Term SC Nerd",
-        "CaskaydiaCove Nerd Font Mono",
         "Symbols Nerd Font Mono"
+    ]
+
+    private static let legacyNonMonoUpgrades: [String: String] = [
+        "MesloLGS Nerd Font": "MesloLGS NF",
+        "JetBrainsMono Nerd Font": "JetBrainsMono Nerd Font Mono",
+        "Hack Nerd Font": "Hack Nerd Font Mono",
+        "FiraCode Nerd Font": "FiraCode Nerd Font Mono",
+        "CaskaydiaCove Nerd Font": "CaskaydiaCove Nerd Font Mono"
     ]
 
     struct FontOption: Identifiable, Equatable {
@@ -249,35 +256,57 @@ enum SSHTerminalAppearance {
     }
 
     static func preferredFontFamily(defaults: UserDefaults? = .standard) -> String {
-        defaults?.string(forKey: fontFamilyKey) ?? autoFontID
+        guard let saved = defaults?.string(forKey: fontFamilyKey) else {
+            return autoFontID
+        }
+        return legacyNonMonoUpgrades[saved] ?? saved
     }
 
     static func savePreferredFontFamily(_ family: String, defaults: UserDefaults? = .standard) {
-        defaults?.set(family, forKey: fontFamilyKey)
+        defaults?.set(legacyNonMonoUpgrades[family] ?? family, forKey: fontFamilyKey)
+    }
+
+    @MainActor private static func instantiateMonospaceFont(family: String, size: CGFloat) -> NSFont? {
+        if let managed = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size),
+           managed.isFixedPitch || family == "Symbols Nerd Font Mono" {
+            return managed
+        }
+        if let named = NSFont(name: family, size: size),
+           named.isFixedPitch || family == "Symbols Nerd Font Mono" {
+            return named
+        }
+        return nil
     }
 
     /// Builds a terminal font with a CoreText cascade list that includes installed
-    /// Nerd Fonts (for Powerlevel10k / Oh My Zsh glyphs) and PingFang SC (for crisp Chinese).
+    /// 1-cell monospace Nerd Fonts (for Powerlevel10k / Oh My Zsh / CLI glyphs) and PingFang SC (for crisp Chinese).
     @MainActor static func resolvedFont(family: String, size: CGFloat) -> NSFont {
         let clampedSize = size.isFinite ? min(22, max(10, size)) : defaultFontSize
         let availableFamilies = Set(NSFontManager.shared.availableFontFamilies)
+        let normalizedFamily = legacyNonMonoUpgrades[family] ?? family
 
         let baseFont: NSFont
-        if family == systemMonoID {
+        if normalizedFamily == systemMonoID {
             baseFont = .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
-        } else if family != autoFontID, let explicit = NSFont(name: family, size: clampedSize) {
+        } else if normalizedFamily != autoFontID,
+                  let explicit = instantiateMonospaceFont(family: normalizedFamily, size: clampedSize) {
             baseFont = explicit
-        } else if let detectedNerd = preferredNerdFontCandidates.first(where: { availableFamilies.contains($0) }),
-                  let nerdFont = NSFont(name: detectedNerd, size: clampedSize) {
+        } else if let detectedNerd = preferredNerdFontCandidates.first(where: {
+            $0 != "Symbols Nerd Font Mono"
+                && availableFamilies.contains($0)
+                && instantiateMonospaceFont(family: $0, size: clampedSize) != nil
+        }), let nerdFont = instantiateMonospaceFont(family: detectedNerd, size: clampedSize) {
             baseFont = nerdFont
         } else {
             baseFont = .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
         }
 
-        // Attach fallback cascade so PUA Nerd Font glyphs & Chinese CJK characters always render cleanly
+        // Attach fallback cascade so PUA Nerd Font v2/v3 glyphs & Chinese CJK characters always render cleanly
         var cascadeDescriptors: [NSFontDescriptor] = []
         for candidate in preferredNerdFontCandidates where availableFamilies.contains(candidate) && candidate != baseFont.familyName {
-            cascadeDescriptors.append(NSFontDescriptor(fontAttributes: [.family: candidate]))
+            if instantiateMonospaceFont(family: candidate, size: clampedSize) != nil {
+                cascadeDescriptors.append(NSFontDescriptor(fontAttributes: [.family: candidate]))
+            }
         }
         for cjkFamily in ["PingFang SC", "Hiragino Sans GB", "Heiti SC"] where availableFamilies.contains(cjkFamily) {
             cascadeDescriptors.append(NSFontDescriptor(fontAttributes: [.family: cjkFamily]))
@@ -299,6 +328,7 @@ enum SSHTerminalAppearance {
         terminal.lineHeightMultiplier = lineHeight
         terminal.font = resolvedFont(family: fontFamily, size: fontSize)
         terminal.clearsDefaultBackground = true
+        terminal.disableFullRedrawOnAnyChanges = false
         terminal.useBrightColors = true
         applyColors(to: terminal, theme: theme, isDark: isDark)
         terminal.configureScrollIndicator()

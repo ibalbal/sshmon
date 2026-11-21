@@ -220,8 +220,17 @@ extension TerminalView {
         // let cellWidth = (0..<95).reduce(into: 0) { partialResult, idx in
         //     partialResult = max(partialResult, sizes[idx].width)
         // }
-        let glyph = fontSet.normal.glyph(withName: "W")
-        let cellWidth = fontSet.normal.advancement(forGlyph: glyph).width
+        let ctFont = fontSet.normal as CTFont
+        var wChar: UniChar = 0x0057 // 'W'
+        var wGlyph: CGGlyph = 0
+        let cellWidth: CGFloat
+        if CTFontGetGlyphsForCharacters(ctFont, &wChar, &wGlyph, 1), wGlyph != 0 {
+            var advance = CGSize.zero
+            CTFontGetAdvancesForGlyphs(ctFont, .horizontal, &wGlyph, &advance, 1)
+            cellWidth = advance.width
+        } else {
+            cellWidth = "W".size(withAttributes: [.font: fontSet.normal]).width
+        }
         #else
         let fontAttributes = [NSAttributedString.Key.font: fontSet.normal]
         let cellWidth = "W".size(withAttributes: fontAttributes).width
@@ -409,7 +418,8 @@ extension TerminalView {
         var nsattr: [NSAttributedString.Key:Any] = [
             .font: tf,
             .foregroundColor: fg,
-            .backgroundColor: bg
+            .backgroundColor: bg,
+            .ligature: 0
         ]
         if flags.contains (.underline) {
             let underlineColor = attribute.underlineColor.map {
@@ -485,7 +495,8 @@ extension TerminalView {
         var nsattr: [NSAttributedString.Key:Any] = [
             .font: tf,
             .foregroundColor: fgColor,
-            .backgroundColor: bgColor
+            .backgroundColor: bgColor,
+            .ligature: 0
         ]
         if flags.contains (.underline) {
             let underlineColor = attribute.underlineColor.map {
@@ -718,6 +729,18 @@ extension TerminalView {
                 builder?.append(text: " ", attributes: currentAttributes)
                 previousPlaceholder = placeholder
                 previousPlaceholderAttribute = attr
+            } else if character.utf16.count != 1 || character.unicodeScalars.count != 1 {
+                // Isolate multi-scalar graphemes (variation selectors, combining marks, SMP icons/emoji)
+                // into their own 1-cell segment so CoreText glyph counts never shift subsequent columns.
+                flushPending()
+                if let finished = builder?.buildIfNeeded() {
+                    segments.append(finished)
+                }
+                builder = nil
+                let singleAttrString = NSAttributedString(string: String(character), attributes: currentAttributes)
+                segments.append(ViewLineSegment(column: col, columnWidth: width, characterCount: 1, attributedString: singleAttrString))
+                previousPlaceholder = nil
+                previousPlaceholderAttribute = nil
             } else {
                 // Common path: just accumulate into the batch
                 pendingText.append(character)
@@ -1183,11 +1206,12 @@ extension TerminalView {
         let firstRow = Int(contentOffset.y / cellHeight)
         let lastRow = firstRow + Int(ceil(bounds.height / cellHeight))
         #else
-        // On Mac, we are drawing the terminal buffer
+        // On Mac, include ±1 neighboring row so cross-row CJK/NerdFont ascenders & descenders
+        // are cleanly redrawn within the clipped dirtyRect.
         let cellHeight = cellDimension.height
         let boundsMaxY = bounds.maxY
-        let firstRow = displayBuffer.yDisp+Int ((boundsMaxY-dirtyRect.maxY)/cellHeight)
-        let lastRow = displayBuffer.yDisp+Int((boundsMaxY-dirtyRect.minY)/cellHeight)
+        let firstRow = max(0, displayBuffer.yDisp + Int(floor((boundsMaxY - dirtyRect.maxY) / cellHeight)) - 1)
+        let lastRow = displayBuffer.yDisp + Int(ceil((boundsMaxY - dirtyRect.minY) / cellHeight)) + 1
         #endif
 
         let isAltBuffer = terminal.isCurrentBufferAlternate
@@ -1309,14 +1333,23 @@ extension TerminalView {
 
             for prepared in preparedSegments {
                 var processedGlyphs = 0
+                let isSingleCellSegment = prepared.segment.characterCount == 1
+                var drewSingleCellBackground = false
                 for run in prepared.runs {
                     let runGlyphsCount = CTRunGetGlyphCount(run)
                     if runGlyphsCount == 0 {
                         continue
                     }
+                    if isSingleCellSegment && drewSingleCellBackground {
+                        continue
+                    }
                     let runAttributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
-                    let startColumn = prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
-                    let endColumn = startColumn + (runGlyphsCount * prepared.segment.columnWidth)
+                    let startColumn = isSingleCellSegment
+                        ? prepared.segment.column
+                        : prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
+                    let endColumn = isSingleCellSegment
+                        ? startColumn + prepared.segment.columnWidth
+                        : startColumn + (runGlyphsCount * prepared.segment.columnWidth)
                     var backgroundColor: TTColor?
                     if runAttributes.keys.contains(.selectionBackgroundColor) {
                         backgroundColor = runAttributes[.selectionBackgroundColor] as? TTColor
@@ -1355,6 +1388,7 @@ extension TerminalView {
                             #endif
                         }
                     }
+                    drewSingleCellBackground = true
                     processedGlyphs += runGlyphsCount
                 }
             }
@@ -1393,6 +1427,7 @@ extension TerminalView {
             // Glyph drawing loop — reuses cached CTLines
             for prepared in preparedSegments {
                 var processedGlyphs = 0
+                let isSingleCellSegment = prepared.segment.characterCount == 1
                 for run in prepared.runs {
                     let runGlyphsCount = CTRunGetGlyphCount(run)
                     if runGlyphsCount == 0 {
@@ -1400,7 +1435,9 @@ extension TerminalView {
                     }
                     let runAttributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
                     let runFont = runAttributes[.font] as! TTFont
-                    let startColumn = prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
+                    let startColumn = isSingleCellSegment
+                        ? prepared.segment.column
+                        : prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
 
                     let runGlyphs = [CGGlyph](unsafeUninitializedCapacity: runGlyphsCount) { (bufferPointer, count) in
                         CTRunGetGlyphs(run, CFRange(), bufferPointer.baseAddress!)
@@ -1413,10 +1450,16 @@ extension TerminalView {
                     var positions = [CGPoint](repeating: .zero, count: runGlyphsCount)
                     for i in 0..<runGlyphsCount {
                         let ctPosition = coreTextPositions[i]
-                        let glyphColumn = startColumn + (i * prepared.segment.columnWidth)
-                        positions[i] = CGPoint(
-                            x: lineOrigin.x + CGFloat(glyphColumn) * cellDimension.width,
-                            y: lineOrigin.y + yOffset + ctPosition.y)
+                        if isSingleCellSegment {
+                            positions[i] = CGPoint(
+                                x: lineOrigin.x + CGFloat(prepared.segment.column) * cellDimension.width + (i == 0 ? 0 : ctPosition.x),
+                                y: lineOrigin.y + yOffset + ctPosition.y)
+                        } else {
+                            let glyphColumn = startColumn + (i * prepared.segment.columnWidth)
+                            positions[i] = CGPoint(
+                                x: lineOrigin.x + CGFloat(glyphColumn) * cellDimension.width,
+                                y: lineOrigin.y + yOffset + ctPosition.y)
+                        }
                     }
 
                     nativeForegroundColor.set()

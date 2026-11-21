@@ -600,6 +600,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         if !manual && session.terminalExpanded && frame.intersects(panel.frame) {
             frame = MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
         }
+        if session.terminalExpanded {
+            presentedTerminal?.prepareViewport(windowSize: frame.size, monitorWidth: columnWidth)
+        }
         presentation.transition(window: preview, frame: frame, monitorWidth: columnWidth, terminal: presentedTerminal,
             minimumSize: NSSize(width: session.terminalExpanded ? columnWidth + 401 : width, height: 280),
             maximumSize: NSSize(width: session.terminalExpanded ? screen.width : width, height: screen.height),

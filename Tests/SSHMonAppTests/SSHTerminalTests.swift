@@ -676,6 +676,105 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertTrue(session.bellActive)
     }
 
+    @MainActor
+    func testAnimatedExpandPreSizesPTYWithoutMidStartupResizeOrOrphanZshPercent() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        defer { dock.shutdown() }
+        dock.panel.orderFrontRegardless()
+        let id = model.servers[0].id
+        dock.session.open(id)
+
+        // Expand terminal with animation; columns/rows must already match final geometry BEFORE animation settles.
+        dock.openTerminal(for: id)
+        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
+        let preSettleCols = shell.columns
+        let preSettleRows = shell.rows
+        XCTAssertGreaterThan(preSettleCols, 60)
+        XCTAssertGreaterThan(preSettleRows, 20)
+
+        // Simulate Zsh PROMPT_SP (`%` + (cols - 1) spaces + `\r \r`) + p10k prompt arriving mid-animation!
+        let promptSP = "\u{1b}[1m\u{1b}[7m%\u{1b}[27m\u{1b}[1m\u{1b}[0m"
+            + String(repeating: " ", count: max(0, preSettleCols - 1))
+            + "\r \r"
+        shell.terminal.feed(text: promptSP + "deploy@prod ~/app \u{e0b0} ")
+
+        try await settle(dock.presentation)
+        dock.preview.contentView?.layoutSubtreeIfNeeded()
+        shell.refreshDimensions()
+
+        XCTAssertEqual(shell.columns, preSettleCols, "Columns must not jump when expand animation completes")
+        XCTAssertEqual(shell.rows, preSettleRows, "Rows must not jump when expand animation completes")
+        let topLine = shell.terminal.getTerminal().getLine(row: 0)?.translateToString(trimRight: true) ?? ""
+        XCTAssertFalse(topLine.hasPrefix("%"), "Zsh PROMPT_SP must cleanly erase '%' without leaving an orphan '%' at row 0, got: \(topLine)")
+        XCTAssertTrue(topLine.contains("deploy@prod ~/app"), "First prompt must remain intact on row 0 without duplication, got: \(topLine)")
+
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testMonospaceFontCascadeExcludesProportionalNerdFontsAndRendersCLISpinnersCleanly() throws {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "cli-render", host: "demo.invalid"),
+            isDemo: true,
+            presenter: AuthenticationPresenter()
+        )
+        XCTAssertFalse(session.terminal.disableFullRedrawOnAnyChanges,
+                       "Transparent terminal layer must redraw full bounds cleanly to avoid CJK/icon overhang ghosting")
+
+        // Verify no proportional 2-cell Nerd Font families leak into options or cascade list
+        let proportionalBlacklist: Set<String> = [
+            "MesloLGS Nerd Font",
+            "JetBrainsMono Nerd Font",
+            "Hack Nerd Font",
+            "FiraCode Nerd Font"
+        ]
+        for option in SSHTerminalAppearance.availableFontOptions() {
+            XCTAssertFalse(proportionalBlacklist.contains(option.id), "Proportional Nerd Font \(option.id) must not be offered")
+        }
+        if let cascade = session.terminal.font.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor] {
+            for desc in cascade {
+                if let fam = desc.object(forKey: .family) as? String {
+                    XCTAssertFalse(proportionalBlacklist.contains(fam), "Proportional Nerd Font \(fam) must not enter cascade list")
+                }
+            }
+        }
+
+        // Verify patched Nerd Fonts (e.g. Hack Nerd Font Mono where glyph(withName:'W') == 0) compute valid cell widths
+        for option in SSHTerminalAppearance.availableFontOptions() {
+            session.selectFontFamily(option.id)
+            XCTAssertGreaterThan(session.columns, 40, "Font \(option.id) produced invalid column count \(session.columns)")
+        }
+        session.selectFontFamily(SSHTerminalAppearance.autoFontID)
+
+        // Simulate interactive CLI multi-line box + variation-selector spinner rewrites + synchronized output (?2026h/?2026l)
+        let window = NSWindow(
+            contentRect: NSRect(x: 80, y: 80, width: 680, height: 360),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = session.terminal
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 680, height: 360)
+        session.terminal.feed(text: "\u{1b}[2J\u{1b}[H")
+        session.terminal.feed(text: "╭─── CLI Agent ───╮\r\n")
+        session.terminal.feed(text: "│ ✳️ 正在执行任务 │\r\n")
+        session.terminal.feed(text: "╰─────────────────╯\r\n")
+        window.displayIfNeeded()
+
+        session.terminal.feed(text: "\u{1b}[?2026h\u{1b}[2A\r\u{1b}[2K│ ✔️ 任务已完成   │\r\n\u{1b}[1B\u{1b}[?2026l")
+        window.displayIfNeeded()
+
+        let row0 = session.terminal.getTerminal().getLine(row: 0)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
+        let row1 = session.terminal.getTerminal().getLine(row: 1)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
+        let row2 = session.terminal.getTerminal().getLine(row: 2)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
+        XCTAssertEqual(row0, "╭─── CLI Agent ───╮")
+        XCTAssertTrue(row1.contains("任务已完成") && !row1.contains("正在执行"), "Row 1 must cleanly overwrite spinner frame without duplicate text: \(row1)")
+        XCTAssertEqual(row2, "╰─────────────────╯")
+    }
+
     @MainActor private func settle(_ presentation: ServerDetailPresentation) async throws {
         for _ in 0..<80 {
             if !presentation.isAnimating { return }

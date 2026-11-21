@@ -137,6 +137,28 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         return server.username.isEmpty ? (isDemo ? "deploy" : "SSH 配置") : cleanLabel(server.username)
     }
 
+    /// Pre-sizes the underlying emulator to the destination expanded pane geometry BEFORE
+    /// `ServerDetailPresentation` freezes layout or `startProcess` forks the PTY.
+    /// Prevents starting zsh/p10k at a dummy 680x350 size and then resizing mid-startup
+    /// (which leaves an orphan PROMPT_SP `%` at row 0 and reprints duplicate prompts).
+    func prepareViewport(windowSize: CGSize, monitorWidth: CGFloat) {
+        let paneWidth = windowSize.width - monitorWidth - 1
+        let targetWidth = max(200, floor(paneWidth - 24))
+        let targetHeight = max(80, floor(windowSize.height - 64))
+        let targetFrame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
+        if terminal.frame.size != targetFrame.size {
+            terminal.frame = targetFrame
+            refreshDimensions()
+        }
+    }
+
+    private func syncViewportBeforeProcessStart() {
+        if !terminal.geometrySuspended {
+            terminal.window?.contentView?.layoutSubtreeIfNeeded()
+        }
+        refreshDimensions()
+    }
+
     func activate(in window: NSWindow, focus: Bool = false) {
         hasStarted = true
         // An explicit terminal click is a keyboard interaction. Activate before
@@ -187,6 +209,7 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
                     }
                     guard !Task.isCancelled, self.generation == current else { return }
                     let environment = SSHInteractiveConnection.sanitizedInteractiveEnvironment()
+                    self.syncViewportBeforeProcessStart()
                     self.terminal.startProcess(
                         executable: netdURL.path,
                         args: ["attach-pty", "--control-socket", controlSocket, "--peer", peerNodeID],
@@ -228,6 +251,7 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
                 connection = transport
                 let launch = try await transport.connect()
                 guard !Task.isCancelled, generation == current else { transport.cancel(); return }
+                syncViewportBeforeProcessStart()
                 terminal.startProcess(executable: "/usr/bin/ssh", args: launch.arguments, environment: launch.environment)
                 guard terminal.process.running else { throw SSHError.connectionFailed }
                 status = .connected
@@ -483,7 +507,7 @@ struct SSHTerminalPane: View {
             canvasColor.opacity(reduceTransparency ? 1 : (isDark ? 0.93 : 0.96))
             VStack(spacing: 0) {
                 toolbar
-                lineSeparator.frame(height: 0.5)
+                    .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
                 ZStack(alignment: .bottomTrailing) {
                     if session.hasStarted {
                         TerminalEmulator(view: session.terminal).id(session.server.id)

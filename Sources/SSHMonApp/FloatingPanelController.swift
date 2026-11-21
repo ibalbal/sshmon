@@ -97,6 +97,9 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         }
         applyingFrame = true
         if panel.isVisible || terminalSession != nil { renderContent() }
+        if let terminalSession {
+            terminalSession.prepareViewport(windowSize: targetFrame.size, monitorWidth: columnWidth)
+        }
         presentation.transition(window: panel,
             frame: targetFrame,
             monitorWidth: columnWidth, terminal: terminalSession,

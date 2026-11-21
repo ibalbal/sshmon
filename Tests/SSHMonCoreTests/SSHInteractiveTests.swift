@@ -67,9 +67,16 @@ final class SSHInteractiveTests: XCTestCase {
         let interactiveArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive")
         XCTAssertTrue(interactiveArgs.contains("ForkAfterAuthentication=no"))
         XCTAssertTrue(interactiveArgs.contains("SendEnv=-LC_*"))
-        XCTAssertTrue(interactiveArgs.contains("SendEnv=LANG"))
+        XCTAssertTrue(interactiveArgs.contains("SendEnv=-LANG"), "Default unprobed SSH session must not blindly overwrite remote /etc/default/locale (e.g. C.UTF-8)")
         XCTAssertFalse(interactiveArgs.contains("LC_ALL=C sh -s"))
         XCTAssertFalse(interactiveArgs.contains("RemoteCommand=none"))
+
+        let negotiatedArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive", remoteUTF8Locale: "C.UTF-8")
+        XCTAssertTrue(negotiatedArgs.contains("SendEnv=-LC_*"))
+        XCTAssertTrue(negotiatedArgs.contains("SendEnv=LANG"), "Verified remote fallback locale must forward LANG")
+
+        let invalidLocaleArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive", remoteUTF8Locale: "bad locale;rm")
+        XCTAssertTrue(invalidLocaleArgs.contains("SendEnv=-LANG"))
 
         let monitorArgs = SSHArguments.monitorSession(config, controlPath: "/tmp/sshmon-rc-monitor")
         XCTAssertTrue(monitorArgs.contains("ForkAfterAuthentication=no"))
@@ -108,9 +115,9 @@ final class SSHInteractiveTests: XCTestCase {
             "LC_CTYPE": "UTF-8",
             "SSH_ASKPASS": "/tmp/helper",
             "SSHMON_ASKPASS_TOKEN": "token"
-        ])
+        ], preferredLang: "C.UTF-8")
         XCTAssertFalse(env.contains { $0.hasPrefix("LC_") || $0.hasPrefix("SSH_ASKPASS=") || $0.hasPrefix("SSHMON_ASKPASS_") })
-        XCTAssertTrue(env.contains("LANG=en_US.UTF-8"), "Interactive terminal must export UTF-8 LANG so Chinese and p10k glyphs do not garble")
+        XCTAssertTrue(env.contains("LANG=C.UTF-8"), "Interactive terminal must export verified UTF-8 LANG")
         XCTAssertTrue(env.contains("TERM=xterm-256color"))
         XCTAssertTrue(env.contains("COLORTERM=truecolor"))
         XCTAssertTrue(env.contains("SSH_ASKPASS_REQUIRE=never"))
