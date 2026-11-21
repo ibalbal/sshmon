@@ -282,8 +282,14 @@ private struct DockServerRow: View {
         .padding(.leading, 5).padding(.trailing, 6).frame(height: 56)
         .background(selected ? MonitorColor.mint.opacity(0.12) : (hovered ? MonitorColor.line : .clear), in: RoundedRectangle(cornerRadius: 7))
         .contentShape(RoundedRectangle(cornerRadius: 7))
-        .onTapGesture(perform: open)
-        .help("\(state.title) · \(dockStatusText(state, at: now))；网卡 \(readings.interface)，磁盘 \(readings.mount)；点击打开详情")
+        .onTapGesture {
+            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                openTerminal()
+            } else {
+                open()
+            }
+        }
+        .help("\(state.title) · \(dockStatusText(state, at: now))；单击查看监控，双击直接打开监控与终端")
         .onHover { hovered = $0; hover($0) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(state.title)，\(dockStatusText(state, at: now))，CPU \(readings.cpu)，内存 \(readings.memory)，下载 \(readings.download)，上传 \(readings.upload)，磁盘 \(readings.disk)")

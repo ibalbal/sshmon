@@ -71,10 +71,16 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         
         public init(font baseFont: NSFont, fontSize: CGFloat? = nil) {
+            let cascade = baseFont.fontDescriptor.object(forKey: .cascadeList)
+            func preservingCascade(_ candidate: NSFont) -> NSFont {
+                guard let cascade else { return candidate }
+                let desc = candidate.fontDescriptor.addingAttributes([.cascadeList: cascade])
+                return NSFont(descriptor: desc, size: candidate.pointSize) ?? candidate
+            }
             self.normal = baseFont
-            self.bold = NSFontManager.shared.convert(baseFont, toHaveTrait: [.boldFontMask])
-            self.italic = NSFontManager.shared.convert(baseFont, toHaveTrait: [.italicFontMask])
-            self.boldItalic = NSFontManager.shared.convert(baseFont, toHaveTrait: [.italicFontMask, .boldFontMask])
+            self.bold = preservingCascade(NSFontManager.shared.convert(baseFont, toHaveTrait: [.boldFontMask]))
+            self.italic = preservingCascade(NSFontManager.shared.convert(baseFont, toHaveTrait: [.italicFontMask]))
+            self.boldItalic = preservingCascade(NSFontManager.shared.convert(baseFont, toHaveTrait: [.italicFontMask, .boldFontMask]))
         }
 
         // Expected by the shared rendering code

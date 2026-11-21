@@ -67,6 +67,7 @@ final class SSHInteractiveTests: XCTestCase {
         let interactiveArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive")
         XCTAssertTrue(interactiveArgs.contains("ForkAfterAuthentication=no"))
         XCTAssertTrue(interactiveArgs.contains("SendEnv=-LC_*"))
+        XCTAssertTrue(interactiveArgs.contains("SendEnv=LANG"))
         XCTAssertFalse(interactiveArgs.contains("LC_ALL=C sh -s"))
         XCTAssertFalse(interactiveArgs.contains("RemoteCommand=none"))
 
@@ -102,13 +103,14 @@ final class SSHInteractiveTests: XCTestCase {
 
         let env = SSHInteractiveConnection.sanitizedInteractiveEnvironment([
             "PATH": "/usr/bin:/bin",
-            "LANG": "en_US.UTF-8",
+            "LANG": "C",
             "LC_ALL": "zh_CN.UTF-8",
             "LC_CTYPE": "UTF-8",
             "SSH_ASKPASS": "/tmp/helper",
             "SSHMON_ASKPASS_TOKEN": "token"
         ])
-        XCTAssertFalse(env.contains { $0.hasPrefix("LANG=") || $0.hasPrefix("LC_") || $0.hasPrefix("SSH_ASKPASS=") || $0.hasPrefix("SSHMON_ASKPASS_") })
+        XCTAssertFalse(env.contains { $0.hasPrefix("LC_") || $0.hasPrefix("SSH_ASKPASS=") || $0.hasPrefix("SSHMON_ASKPASS_") })
+        XCTAssertTrue(env.contains("LANG=en_US.UTF-8"), "Interactive terminal must export UTF-8 LANG so Chinese and p10k glyphs do not garble")
         XCTAssertTrue(env.contains("TERM=xterm-256color"))
         XCTAssertTrue(env.contains("COLORTERM=truecolor"))
         XCTAssertTrue(env.contains("SSH_ASKPASS_REQUIRE=never"))

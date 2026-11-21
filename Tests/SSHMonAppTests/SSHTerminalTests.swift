@@ -327,6 +327,19 @@ final class SSHTerminalTests: XCTestCase {
         let darkBg = try XCTUnwrap(shell.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
         XCTAssertLessThan(darkBg.redComponent, 0.15, "Terminal background must switch back to dark palette")
 
+        // Built-in Powerlevel10k / Catppuccin themes and CJK + Nerd Font cascade
+        shell.selectTheme(.p10kDark)
+        XCTAssertEqual(shell.colorTheme, .p10kDark)
+        shell.selectTheme(.catppuccinLatte)
+        let latteBg = try XCTUnwrap(shell.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(latteBg.redComponent, 0.9, "Catppuccin Latte must apply light palette")
+        shell.selectTheme(.adaptive)
+
+        let cascade = shell.terminal.font.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor]
+        XCTAssertNotNil(cascade, "Terminal font must include CoreText fallback cascade for p10k Nerd Font icons and Chinese CJK")
+        shell.terminal.feed(text: "中文测试 · 生产服务器 · \u{e0b0} main\r\n")
+        XCTAssertTrue(buffer(shell.terminal).contains("中文测试 · 生产服务器"))
+
         await model.shutdown()
     }
 

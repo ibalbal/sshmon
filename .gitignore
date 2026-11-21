@@ -15,3 +15,4 @@ mesh/web/dist/
 *.db-wal
 *.db-shm
 mesh/bin/
+sshmon-windows/

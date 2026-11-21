@@ -565,12 +565,31 @@ func sanitizeTerm(t string) string {
 
 func buildPTYEnv(term string) []string {
 	base := os.Environ()
-	out := make([]string, 0, len(base)+1)
+	out := make([]string, 0, len(base)+3)
+	hasUTF8Lang := false
+	hasColorTerm := false
 	for _, kv := range base {
 		if strings.HasPrefix(kv, "TERM=") {
 			continue
 		}
+		if strings.HasPrefix(kv, "LANG=") {
+			val := strings.ToUpper(strings.TrimPrefix(kv, "LANG="))
+			if strings.Contains(val, "UTF-8") || strings.Contains(val, "UTF8") {
+				hasUTF8Lang = true
+				out = append(out, kv)
+			}
+			continue
+		}
+		if strings.HasPrefix(kv, "COLORTERM=") {
+			hasColorTerm = true
+		}
 		out = append(out, kv)
+	}
+	if !hasUTF8Lang {
+		out = append(out, "LANG=en_US.UTF-8")
+	}
+	if !hasColorTerm {
+		out = append(out, "COLORTERM=truecolor")
 	}
 	out = append(out, "TERM="+term)
 	return out

@@ -9,10 +9,10 @@ archive="$PWD/build/sshmon-server-linux-amd64.tar.gz"
 rm -rf "$out_dir"
 mkdir -p "$out_dir" "$PWD/.build/gocache"
 
-# 1. Ensure shadcn-vue web portal production bundle is built
-if [[ ! -f "$PWD/mesh/web/dist/index.html" ]]; then
-  npm --prefix "$PWD/mesh/web" run build
-fi
+# 1. Always build fresh shadcn-vue web portal production bundle
+npm_cache="$PWD/.build/npm-cache"
+mkdir -p "$npm_cache"
+npm --prefix "$PWD/mesh/web" --cache "$npm_cache" run build
 cp -R "$PWD/mesh/web/dist" "$out_dir/web"
 
 # 2. Cross-compile 100% static CGO-free Linux x86_64 (amd64) binary for CentOS 7/8/9+
@@ -99,8 +99,8 @@ echo "⚠️  请确保云服务器厂商控制台【安全组】已放行: TCP 
 EOF
 chmod +x "$out_dir/install-centos.sh"
 
-# Avoid macOS AppleDouble ._ files in Linux tarball
-COPYFILE_DISABLE=1 tar -C "$PWD/build" -czf "$archive" sshmon-server-linux-amd64
+# Avoid macOS AppleDouble ._ files and xattr PAX headers in Linux tarball
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$PWD/build" -czf "$archive" sshmon-server-linux-amd64
 file "$out_dir/sshmon-server"
 ls -lh "$out_dir/sshmon-server" "$archive"
 printf '%s\n' "Built CentOS x86_64 package: $archive"

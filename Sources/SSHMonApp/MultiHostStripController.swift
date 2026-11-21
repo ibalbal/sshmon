@@ -223,6 +223,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         preview.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
         panel.title = "多服务器监控坞"; preview.title = "服务器详情"
         panel.onStep = { [weak self] delta in self?.session.step(delta) }
+        panel.allowsScrollSwitching = { [weak self] in !(self?.session.preferences.expanded ?? true) }
         panel.onOpen = { [weak self] in if let id = self?.session.currentID { self?.session.open(id) } }
         let hosting = floatingHostingView(rootView: MonitorDockView(model: model, session: session),
             drag: { [weak self] moving in
@@ -435,13 +436,34 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         // scrolling and nested native controls, without observing keyboard input.
         let point = NSEvent.mouseLocation
         let dockInside = panel.frame.contains(point)
-        let previewInside = preview.isVisible && preview.frame.contains(point)
+        var previewInside = preview.isVisible && preview.frame.contains(point)
+        if !dockInside && !previewInside && preview.isVisible && (session.interaction.overDock || session.interaction.overPreview) {
+            previewInside = Self.bridgeCorridor(between: panel.frame, and: preview.frame)?.contains(point) == true
+        }
         if dockInside != session.interaction.overDock { session.pointer(dock: dockInside) }
         if previewInside != session.interaction.overPreview { session.pointer(preview: previewInside) }
         session.tick()
         let focused = session.terminalInputFocused
         if let terminal = presentedTerminal, terminal.inputFocused != focused { terminal.inputFocused = focused }
         updateTimerCadence()
+    }
+
+    private static func bridgeCorridor(between a: CGRect, and b: CGRect) -> CGRect? {
+        let unionX = min(a.minX, b.minX)...max(a.maxX, b.maxX)
+        let unionY = min(a.minY, b.minY)...max(a.maxY, b.maxY)
+        if b.minY >= a.maxY - 2 && b.minY - a.maxY <= 20 {
+            return CGRect(x: unionX.lowerBound, y: a.maxY - 2, width: unionX.upperBound - unionX.lowerBound, height: b.minY - a.maxY + 4)
+        }
+        if a.minY >= b.maxY - 2 && a.minY - b.maxY <= 20 {
+            return CGRect(x: unionX.lowerBound, y: b.maxY - 2, width: unionX.upperBound - unionX.lowerBound, height: a.minY - b.maxY + 4)
+        }
+        if b.minX >= a.maxX - 2 && b.minX - a.maxX <= 20 {
+            return CGRect(x: a.maxX - 2, y: unionY.lowerBound, width: b.minX - a.maxX + 4, height: unionY.upperBound - unionY.lowerBound)
+        }
+        if a.minX >= b.maxX - 2 && a.minX - b.maxX <= 20 {
+            return CGRect(x: b.maxX - 2, y: unionY.lowerBound, width: a.minX - b.maxX + 4, height: unionY.upperBound - unionY.lowerBound)
+        }
+        return nil
     }
     func applicationActivated(processIdentifier: pid_t) {
         guard !isTerminalPinned else { return }
@@ -603,11 +625,34 @@ final class DockPanel: FloatingMonitorPanel {
     var onEscape: (() -> Void)?
     var onStep: ((Int) -> Void)?
     var onOpen: (() -> Void)?
+    var allowsScrollSwitching: (() -> Bool)?
+    private var scrollAccumulator: CGFloat = 0
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) {
         if firstResponder is any FloatingDragExcluding { return }
         onEscape?()
+    }
+    override func scrollWheel(with event: NSEvent) {
+        guard allowsScrollSwitching?() == true else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.phase == .began || event.momentumPhase == .began {
+            scrollAccumulator = 0
+        }
+        // Ignore momentum tail so a quick flick switches cleanly by 1 host
+        guard event.momentumPhase.isEmpty else { return }
+        let delta = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) ? event.scrollingDeltaY : event.scrollingDeltaX
+        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 22 : 1
+        scrollAccumulator += delta
+        if scrollAccumulator <= -threshold {
+            scrollAccumulator = 0
+            onStep?(1)
+        } else if scrollAccumulator >= threshold {
+            scrollAccumulator = 0
+            onStep?(-1)
+        }
     }
     override func keyDown(with event: NSEvent) {
         if !(firstResponder is NSTextView), !(firstResponder is any FloatingDragExcluding), event.modifierFlags.intersection([.command, .control, .option]).isEmpty {

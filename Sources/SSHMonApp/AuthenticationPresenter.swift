@@ -63,6 +63,7 @@ final class AuthenticationPresenter: NSObject, NSWindowDelegate {
         let window = NSWindow(contentViewController: controller)
         window.title = request.kind == .hostTrust ? "核对服务器身份" : "SSH 安全认证"
         window.styleMask = [.titled, .closable]; window.delegate = self
+        window.appearance = AppAppearanceStore.shared.value.nativeAppearance
         window.level = .modalPanel; window.isReleasedWhenClosed = false
         window.center(); self.window = window
         window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
@@ -70,10 +71,19 @@ final class AuthenticationPresenter: NSObject, NSWindowDelegate {
 }
 
 private struct AuthenticationView: View {
+    private static let rememberDefaultsKey = "auth.rememberInKeychain.v1"
     let request: SSHAuthenticationRequest
     let complete: (SSHAuthenticationResponse) -> Void
     @State private var secret = ""
-    @State private var remember = false
+    @State private var revealSecret = false
+    @State private var remember: Bool
+
+    init(request: SSHAuthenticationRequest, complete: @escaping (SSHAuthenticationResponse) -> Void) {
+        self.request = request
+        self.complete = complete
+        let savedRemember = UserDefaults.standard.object(forKey: Self.rememberDefaultsKey) as? Bool ?? true
+        _remember = State(initialValue: request.canRemember ? savedRemember : false)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -89,10 +99,36 @@ private struct AuthenticationView: View {
                 Text("请通过可信渠道与服务器管理员核对指纹。已知主机密钥变化不会在此自动覆盖。")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                PasteableSecureField(request.kind == .privateKeyPassphrase ? "私钥口令" : "密码或认证响应", text: $secret, onSubmit: submit, autofocus: true)
-                    .frame(height: 24)
-                if request.canRemember { Toggle("保存到 macOS 钥匙串", isOn: $remember) }
-                Text(request.canRemember ? "不保存时仅用于本次认证。" : "此认证响应不会保存。")
+                let placeholder = request.kind == .privateKeyPassphrase ? "私钥口令" : "密码或认证响应"
+                HStack(spacing: 8) {
+                    if revealSecret {
+                        TextField(placeholder, text: $secret)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 13, design: .monospaced))
+                            .onSubmit { submit() }
+                    } else {
+                        PasteableSecureField(placeholder, text: $secret, onSubmit: submit, autofocus: true)
+                            .frame(height: 24)
+                    }
+                    Button {
+                        revealSecret.toggle()
+                    } label: {
+                        Image(systemName: revealSecret ? "eye.slash" : "eye")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(revealSecret ? "隐藏密码内容" : "显示输入的密码以便核对")
+                    .accessibilityLabel(revealSecret ? "隐藏密码" : "显示密码")
+                }
+                if request.canRemember {
+                    Toggle("保存到 macOS 钥匙串（下次自动登录）", isOn: $remember)
+                        .onChange(of: remember) { _, next in
+                            UserDefaults.standard.set(next, forKey: Self.rememberDefaultsKey)
+                        }
+                }
+                Text(request.canRemember ? "凭据加密存入系统钥匙串；取消勾选则仅本次生效。" : "此认证响应不会保存。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {

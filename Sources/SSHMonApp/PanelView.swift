@@ -524,11 +524,8 @@ struct PanelView: View {
             else if let sampledAt = model.lastChecked {
                 let seconds = max(0, Int(date.timeIntervalSince(sampledAt)))
                 Text("\(model.isStale(at: date) ? "已过期 · " : "")\(seconds) 秒前采样").foregroundStyle(model.isStale(at: date) ? MonitorColor.copper : MonitorColor.secondary)
-            } else { Text(model.connecting ? "正在等待服务器数据" : "通过菜单开始监控").foregroundStyle(MonitorColor.secondary) }
+            } else { Text(model.connecting ? "正在等待服务器数据" : "点击顶部开始监控").foregroundStyle(MonitorColor.secondary) }
             Spacer(minLength: 2)
-            Button(action: resetPosition) { Image(systemName: "arrow.counterclockwise") }
-                .buttonStyle(MonitorControlStyle(icon: true)).help("复位窗口位置").accessibilityLabel("复位窗口位置")
-            Button(action: showHistory) { Image(systemName: "clock.arrow.circlepath") }.buttonStyle(MonitorControlStyle()).help("CPU / 内存历史").accessibilityLabel("查看 CPU 和内存历史")
             if !model.diagnostic.isEmpty {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(MonitorColor.copper).help(model.diagnostic).accessibilityLabel(model.diagnostic)
             }

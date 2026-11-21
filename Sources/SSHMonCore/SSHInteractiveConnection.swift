@@ -148,6 +148,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             environment.removeValue(forKey: key)
         }
         environment["SSH_ASKPASS_REQUIRE"] = "never"
+        environment["LANG"] = "en_US.UTF-8"
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = "truecolor"
         return environment.map { "\($0.key)=\($0.value)" }
@@ -312,8 +313,10 @@ extension SSHArguments {
     static func interactiveSession(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
         // Reuse the existing fail-closed mux options; never silently fall back to
         // a different connection or send a collector command into a user's shell.
+        // Forward portable LANG=en_US.UTF-8 while blocking macOS-only LC_* (e.g. LC_CTYPE=UTF-8)
+        // so remote shells render UTF-8 Chinese & Powerlevel10k glyphs without glibc warnings.
         let base = Array(monitorSession(value, controlPath: controlPath).dropLast(4)).map { $0 == "-T" ? "-tt" : $0 }
-        return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=-LANG", value.host]
+        return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=LANG", value.host]
     }
 }
 

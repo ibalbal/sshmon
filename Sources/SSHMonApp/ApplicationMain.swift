@@ -115,18 +115,74 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         statusItem.button?.image = NSImage(systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "SSH Mon")
         let menu = NSMenu(); menu.delegate = self; statusItem.menu = menu; rebuildMenu(menu)
     }
-    func menuWillOpen(_ menu: NSMenu) { rebuildMenu(menu) }
+    func menuWillOpen(_ menu: NSMenu) { rebuildMenu(menu); refreshStatusItemIcon() }
+    private func refreshStatusItemIcon() {
+        let hasAlert = model?.servers.contains { server in
+            guard let state = model.states[server.id] else { return false }
+            return state.hostKeyChanged || !state.alertMessage.isEmpty || (state.isMonitoring && state.isStale(at: .now))
+        } ?? false
+        let symbol = hasAlert ? "exclamationmark.triangle.fill" : "waveform.path.ecg.rectangle"
+        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: hasAlert ? "SSH Mon（有异常主机）" : "SSH Mon")
+    }
     private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
-        let title = NSMenuItem(title: model.isDemo ? "SSH Mon · DEMO" : "SSH Mon", action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
-        for server in model.servers {
-            let entry = NSMenuItem(title: cleanLabel(server.displayName), action: nil, keyEquivalent: "")
-            let submenu = NSMenu()
-            let show = NSMenuItem(title: "独立显示此服务器", action: #selector(showHost(_:)), keyEquivalent: ""); show.target = self; show.representedObject = server.id.uuidString; submenu.addItem(show)
-            let state = model.states[server.id]
-            let connect = NSMenuItem(title: state?.isMonitoring == true || state?.connecting == true ? "断开" : "开始监控", action: #selector(toggleHost(_:)), keyEquivalent: "")
-            connect.target = self; connect.representedObject = server.id.uuidString; connect.isEnabled = !model.isDemo && !model.isUpdatingServers; submenu.addItem(connect)
-            entry.submenu = submenu; menu.addItem(entry)
+        let onlineCount = model.servers.filter { model.states[$0.id]?.isMonitoring == true }.count
+        let headerText = model.isDemo
+            ? "SSH Mon · DEMO"
+            : (model.servers.isEmpty ? "SSH Mon · 尚未添加主机" : "SSH Mon · \(onlineCount)/\(model.servers.count) 台在线")
+        let title = NSMenuItem(title: headerText, action: nil, keyEquivalent: ""); title.isEnabled = false; menu.addItem(title)
+
+        let openConsoleItem = NSMenuItem(title: "打开管理控制台…", action: #selector(openFleetConsole), keyEquivalent: "o")
+        openConsoleItem.keyEquivalentModifierMask = [.command, .shift]
+        openConsoleItem.target = self
+        menu.addItem(openConsoleItem)
+
+        if !model.servers.isEmpty {
+            menu.addItem(.separator())
+            for server in model.servers {
+                let state = model.states[server.id]
+                let dot: String
+                let summary: String
+                if state?.hostKeyChanged == true || !(state?.alertMessage.isEmpty ?? true) {
+                    dot = "🟠"
+                    summary = "异常"
+                } else if state?.isMonitoring == true {
+                    dot = "🟢"
+                    let cpu = MetricFormat.percent(state?.snapshot?.cpu?.overallPercent)
+                    let mem = MetricFormat.percent(state?.snapshot?.memory?.usedPercent)
+                    summary = "CPU \(cpu) · 内存 \(mem)"
+                } else if state?.connecting == true {
+                    dot = "🟡"
+                    summary = "连接中…"
+                } else {
+                    dot = "⚪"
+                    summary = "未连接"
+                }
+
+                let entry = NSMenuItem(title: "\(dot) \(cleanLabel(server.displayName))  —  \(summary)", action: nil, keyEquivalent: "")
+                let submenu = NSMenu()
+
+                let openTerm = NSMenuItem(title: "打开监控与终端", action: #selector(openHostTerminal(_:)), keyEquivalent: "")
+                openTerm.target = self; openTerm.representedObject = server.id.uuidString; openTerm.isEnabled = !model.isUpdatingServers
+                submenu.addItem(openTerm)
+
+                let show = NSMenuItem(title: "独立显示悬浮面板", action: #selector(showHost(_:)), keyEquivalent: "")
+                show.target = self; show.representedObject = server.id.uuidString
+                submenu.addItem(show)
+
+                let connect = NSMenuItem(title: state?.isMonitoring == true || state?.connecting == true ? "断开监控连接" : "开始实时监控", action: #selector(toggleHost(_:)), keyEquivalent: "")
+                connect.target = self; connect.representedObject = server.id.uuidString; connect.isEnabled = !model.isDemo && !model.isUpdatingServers
+                submenu.addItem(connect)
+
+                submenu.addItem(.separator())
+
+                let editItem = NSMenuItem(title: "编辑服务器配置…", action: #selector(editHost(_:)), keyEquivalent: "")
+                editItem.target = self; editItem.representedObject = server.id.uuidString
+                submenu.addItem(editItem)
+
+                entry.submenu = submenu
+                menu.addItem(entry)
+            }
         }
         menu.addItem(.separator())
         let toggleWorkspace = NSMenuItem(title: "显示 / 隐藏监控工作台", action: #selector(toggleWorkspaceShortcut), keyEquivalent: "m")
@@ -144,13 +200,24 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             add(menu, "导出脱敏配置…", #selector(exportConfiguration))
             add(menu, "导入配置文件…", #selector(importConfiguration))
         }
-        add(menu, "设置…", #selector(openGlobalSettings), key: ",")
+        add(menu, "偏好设置…", #selector(openGlobalSettings), key: ",")
         add(menu, "退出", #selector(quit), key: "q")
     }
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector, key: String = "", checked: Bool = false) {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = self; item.state = checked ? .on : .off; menu.addItem(item)
     }
     @objc private func showHost(_ sender: NSMenuItem) { if let text = sender.representedObject as? String, let id = UUID(uuidString: text) { model.showPanel(for: id) } }
+    @objc private func openHostTerminal(_ sender: NSMenuItem) {
+        if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
+            model.openTerminal(for: id, toggle: false)
+        }
+    }
+    @objc private func editHost(_ sender: NSMenuItem) {
+        if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
+            model.selectServer(id)
+            openSettings()
+        }
+    }
     @objc private func toggleHost(_ sender: NSMenuItem) {
         guard let text = sender.representedObject as? String, let id = UUID(uuidString: text), let state = model.states[id] else { return }
         state.isMonitoring || state.connecting ? model.stop(id) : model.start(id)
@@ -165,17 +232,39 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func toggleStrip() { model.toggleStrip() }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func addServer() { model.selectServer(nil); openSettings() }
+    @objc private func openFleetConsole() {
+        model.selectServer(model.selectedID ?? model.servers.first?.id)
+        openSettings()
+    }
     @objc private func openGlobalSettings() { model.showGlobalSettings(); openSettings() }
+    @objc private func navigateSidebar(_ sender: NSMenuItem) {
+        guard model != nil else { return }
+        switch sender.tag {
+        case 1: model.selectServer(model.selectedID ?? model.servers.first?.id)
+        case 2: model.settingsRoute = .mesh
+        case 3: model.settingsRoute = .channels
+        case 4: model.showGlobalSettings(page: .panels)
+        case 5: model.showGlobalSettings(page: .monitoring)
+        case 6: model.showGlobalSettings(page: .watch)
+        default: break
+        }
+        openSettings()
+    }
     private func installMainMenu() {
         let main = NSMenu()
         let application = NSMenuItem(title: "SSH Mon", action: nil, keyEquivalent: "")
         let applicationMenu = NSMenu(title: "SSH Mon")
-        let preferences = NSMenuItem(title: "设置…", action: #selector(openGlobalSettings), keyEquivalent: ",")
+        let consoleItem = NSMenuItem(title: "打开管理控制台…", action: #selector(openFleetConsole), keyEquivalent: "o")
+        consoleItem.keyEquivalentModifierMask = [.command, .shift]
+        consoleItem.target = self
+        applicationMenu.addItem(consoleItem)
+        let preferences = NSMenuItem(title: "偏好设置…", action: #selector(openGlobalSettings), keyEquivalent: ",")
         preferences.target = self; applicationMenu.addItem(preferences)
         applicationMenu.addItem(.separator())
         let quit = NSMenuItem(title: "退出 SSH Mon", action: #selector(quit), keyEquivalent: "q")
         quit.target = self; applicationMenu.addItem(quit)
         application.submenu = applicationMenu; main.addItem(application)
+
         let edit = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
         let editing = NSMenu(title: "编辑")
         for (title, action, key) in [("撤销", Selector(("undo:")), "z"),
@@ -196,7 +285,22 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         findPrevious.keyEquivalentModifierMask = [.command, .shift]
         findPrevious.tag = Int(NSTextFinder.Action.previousMatch.rawValue)
         editing.addItem(findPrevious)
-        edit.submenu = editing; main.addItem(edit); NSApp.mainMenu = main
+        edit.submenu = editing; main.addItem(edit)
+
+        let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        windowMenu.addItem(NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowMenu.addItem(.separator())
+        for (idx, label) in [(1, "服务器"), (2, "组网与协作"), (3, "跳板通道"), (4, "悬浮外观"), (5, "告警与历史"), (6, "通用与跨端")] {
+            let nav = NSMenuItem(title: label, action: #selector(navigateSidebar(_:)), keyEquivalent: "\(idx)")
+            nav.tag = idx; nav.target = self
+            windowMenu.addItem(nav)
+        }
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+        NSApp.mainMenu = main
     }
     @objc private func openSettings() {
         if settingsWindow == nil {

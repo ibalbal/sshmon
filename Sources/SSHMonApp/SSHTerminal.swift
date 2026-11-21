@@ -30,10 +30,14 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     @Published var inputFocused = false
     @Published var isPinned = true
     @Published private(set) var optionAsMeta = false
+    @Published private(set) var colorTheme: TerminalColorTheme
+    @Published private(set) var fontFamily: String
     @Published private(set) var remoteDirectory = ""
     @Published private(set) var bellActive = false
     var isPresented = false
     var didConnect: (() -> Void)?
+    private static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")
+    private var preferencesCancellable: AnyCancellable?
     private let presenter: AuthenticationPresenter
     private let authenticationScope = UUID()
     private var connection: SSHInteractiveConnection?
@@ -62,17 +66,33 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         self.ensureMeshDaemonReady = ensureMeshDaemonReady
         let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
+        let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
+        let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
         fontSize = initialFontSize
         optionAsMeta = initialOptionAsMeta
+        colorTheme = initialTheme
+        fontFamily = initialFontFamily
         status = .idle
         terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))
         terminal.processDelegate = self
         terminal.acceptsShellInput = false
         terminal.optionAsMetaKey = initialOptionAsMeta
-        SSHTerminalAppearance.apply(to: terminal, fontSize: initialFontSize, isDark: AppAppearanceStore.shared.resolvedIsDark(for: terminal))
+        SSHTerminalAppearance.apply(
+            to: terminal,
+            fontSize: initialFontSize,
+            fontFamily: initialFontFamily,
+            theme: initialTheme,
+            isDark: AppAppearanceStore.shared.resolvedIsDark(for: terminal)
+        )
         terminal.appearanceChanged = { [weak self] in
             self?.refreshAppearance()
         }
+        preferencesCancellable = NotificationCenter.default.publisher(for: Self.preferencesDidChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] notification in
+                guard let self, let sender = notification.object as? SSHTerminalSession, self !== sender, !self.isDemo else { return }
+                self.syncSharedPreferences()
+            }
         terminal.viewportChanged = { [weak self] offset, newOutput in self?.updateViewport(offset: offset, newOutput: newOutput) }
         terminal.selectionDidChange = { [weak self] selected in
             if self?.canCopy != selected { self?.canCopy = selected }
@@ -307,13 +327,57 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         let next = min(22, max(10, fontSize + amount))
         guard next != fontSize else { return }
         fontSize = next
-        terminal.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
         if !isDemo {
             SSHTerminalAppearance.savePreferredFontSize(fontSize)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
         refreshDimensions()
     }
     func resetFont() { changeFont(by: SSHTerminalAppearance.defaultFontSize - fontSize) }
+
+    func selectTheme(_ next: TerminalColorTheme) {
+        guard colorTheme != next else { return }
+        colorTheme = next
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredTheme(next)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+        refreshAppearance()
+    }
+
+    func selectFontFamily(_ next: String) {
+        guard fontFamily != next else { return }
+        fontFamily = next
+        terminal.font = SSHTerminalAppearance.resolvedFont(family: next, size: fontSize)
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredFontFamily(next)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+        refreshDimensions()
+    }
+
+    private func syncSharedPreferences() {
+        let savedSize = SSHTerminalAppearance.preferredFontSize()
+        let savedTheme = SSHTerminalAppearance.preferredTheme()
+        let savedFamily = SSHTerminalAppearance.preferredFontFamily()
+        let savedMeta = SSHTerminalAppearance.preferredOptionAsMeta()
+        var fontChanged = false
+        if fontSize != savedSize { fontSize = savedSize; fontChanged = true }
+        if fontFamily != savedFamily { fontFamily = savedFamily; fontChanged = true }
+        if fontChanged {
+            terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
+            refreshDimensions()
+        }
+        if optionAsMeta != savedMeta {
+            optionAsMeta = savedMeta
+            terminal.optionAsMetaKey = savedMeta
+        }
+        if colorTheme != savedTheme {
+            colorTheme = savedTheme
+            refreshAppearance()
+        }
+    }
     func copyOutput() { terminal.copy(NSNull()) }
     func findInOutput() { terminal.findInOutput() }
     func returnToLatest() {
@@ -343,7 +407,7 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
     }
     func refreshAppearance(isDark: Bool? = nil) {
         let dark = isDark ?? AppAppearanceStore.shared.resolvedIsDark(for: terminal)
-        SSHTerminalAppearance.applyColors(to: terminal, isDark: dark)
+        SSHTerminalAppearance.applyColors(to: terminal, theme: colorTheme, isDark: dark)
     }
 
     func refreshDimensions() { columns = terminal.getTerminal().cols; rows = terminal.getTerminal().rows }
@@ -389,63 +453,94 @@ struct SSHTerminalPane: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var appIsDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { session.colorTheme.resolvesDark(appIsDark: appIsDark) }
     private var canvasColor: Color {
-        isDark
-            ? Color(red: 0.067, green: 0.078, blue: 0.09)
-            : Color(red: 0.973, green: 0.976, blue: 0.984)
+        Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(theme: session.colorTheme, appIsDark: appIsDark))
+    }
+    private var primaryText: Color {
+        isDark ? Color.white.opacity(0.93) : Color(red: 0.12, green: 0.15, blue: 0.18)
+    }
+    private var secondary: Color {
+        isDark ? Color(red: 0.68, green: 0.71, blue: 0.74) : Color(red: 0.35, green: 0.39, blue: 0.42)
+    }
+    private var mint: Color {
+        isDark ? Color(red: 0.49, green: 0.89, blue: 0.68) : Color(red: 0.08, green: 0.51, blue: 0.34)
+    }
+    private var lineSeparator: Color {
+        isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.10)
     }
     private var pillBackground: Color {
-        isDark
-            ? Color(red: 0.16, green: 0.19, blue: 0.22)
-            : Color(red: 0.92, green: 0.94, blue: 0.96)
+        isDark ? Color(red: 0.16, green: 0.19, blue: 0.22) : Color(red: 0.92, green: 0.94, blue: 0.96)
     }
-    private var secondary: Color { MonitorColor.secondary }
-    private var mint: Color { MonitorColor.mint }
+    private var isDisconnectedAfterStart: Bool {
+        !session.isDemo && session.hasStarted && (session.status == .ended || session.status == .failed)
+    }
 
     var body: some View {
         ZStack {
             TerminalGlass(isDark: isDark)
-            canvasColor.opacity(reduceTransparency ? 1 : (isDark ? 0.92 : 0.96))
+            canvasColor.opacity(reduceTransparency ? 1 : (isDark ? 0.93 : 0.96))
             VStack(spacing: 0) {
                 toolbar
-                MonitorColor.line.frame(height: 0.5)
+                lineSeparator.frame(height: 0.5)
                 ZStack(alignment: .bottomTrailing) {
                     if session.hasStarted {
                         TerminalEmulator(view: session.terminal).id(session.server.id)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(.horizontal, 12).padding(.vertical, 4)
                     } else { emptyState }
-                    if session.historyOffset > 0 {
-                        Button(action: session.returnToLatest) {
-                            HStack(spacing: 7) {
-                                Image(systemName: "arrow.down")
-                                Text(session.hasNewOutput ? "有新输出 · 返回最新" : "返回最新")
-                            }.font(.system(size: 11, weight: .medium))
+
+                    HStack(spacing: 8) {
+                        if isDisconnectedAfterStart {
+                            Button(action: connect) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.clockwise")
+                                    Text(session.status == .failed ? "连接已中断 · 点击重连" : "会话已结束 · 点击重连")
+                                }
+                                .font(.system(size: 11, weight: .medium))
                                 .padding(.horizontal, 12).padding(.vertical, 7)
-                                .foregroundStyle(MonitorColor.text)
-                                .background(pillBackground, in: Capsule())
-                                .overlay { Capsule().strokeBorder(MonitorColor.border, lineWidth: 0.5) }
-                        }.buttonStyle(.plain).help("返回最新输出并恢复跟随")
-                            .accessibilityLabel(session.hasNewOutput ? "有新输出，返回最新" : "返回最新输出")
-                            .padding(.trailing, 16).padding(.bottom, 8)
+                                .foregroundStyle(isDark ? Color.white : primaryText)
+                                .background(mint.opacity(isDark ? 0.22 : 0.14), in: Capsule())
+                                .overlay { Capsule().strokeBorder(mint.opacity(0.55), lineWidth: 0.75) }
+                            }
+                            .buttonStyle(.plain)
+                            .help("立即重新连接 SSH 终端（或直接按回车键）")
+                            .accessibilityLabel("重新连接终端")
                             .transition(.opacity)
+                        }
+
+                        if session.historyOffset > 0 {
+                            Button(action: session.returnToLatest) {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "arrow.down")
+                                    Text(session.hasNewOutput ? "有新输出 · 返回最新" : "返回最新")
+                                }.font(.system(size: 11, weight: .medium))
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .foregroundStyle(primaryText)
+                                    .background(pillBackground, in: Capsule())
+                                    .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
+                            }.buttonStyle(.plain).help("返回最新输出并恢复跟随")
+                                .accessibilityLabel(session.hasNewOutput ? "有新输出，返回最新" : "返回最新输出")
+                                .transition(.opacity)
+                        }
                     }
+                    .padding(.trailing, 16).padding(.bottom, 8)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 statusBar
             }
-        }.foregroundStyle(MonitorColor.text).ignoresSafeArea()
+        }.foregroundStyle(primaryText).ignoresSafeArea()
             .onChange(of: colorScheme) { _, next in
                 session.refreshAppearance(isDark: next == .dark)
             }
             .onAppear {
                 session.refreshAppearance(isDark: colorScheme == .dark)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.historyOffset > 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.historyOffset > 0 || isDisconnectedAfterStart)
     }
 
     private var toolbar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: "terminal").font(.system(size: 11.5)).foregroundStyle(secondary)
             Text(cleanLabel(session.server.displayName)).font(.system(size: 12, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle).help(session.server.host)
@@ -476,6 +571,46 @@ struct SSHTerminalPane: View {
                 .disabled(!session.hasStarted).help("查找输出（⌘F）").accessibilityLabel("查找终端输出")
             Button(action: session.copyOutput) { Image(systemName: "doc.on.doc") }
                 .disabled(!session.canCopy).help("复制选中文字（⌘C）").accessibilityLabel("复制选中的终端输出")
+            Menu {
+                Section("终端配色方案") {
+                    ForEach(TerminalColorTheme.allCases) { item in
+                        Button {
+                            session.selectTheme(item)
+                        } label: {
+                            HStack {
+                                Text(item.title)
+                                if session.colorTheme == item {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("终端字体（适配 Oh My Zsh / p10k 图标）") {
+                    ForEach(SSHTerminalAppearance.availableFontOptions()) { option in
+                        Button {
+                            session.selectFontFamily(option.id)
+                        } label: {
+                            HStack {
+                                Text(option.title)
+                                if session.fontFamily == option.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button("放大字号  ⌘+") { session.changeFont(by: 1) }
+                Button("缩小字号  ⌘−") { session.changeFont(by: -1) }
+                Button("恢复默认字号 (\(Int(SSHTerminalAppearance.defaultFontSize))pt)  ⌘0", action: session.resetFont)
+            } label: {
+                Image(systemName: "paintpalette")
+                    .foregroundStyle(session.colorTheme == .adaptive ? secondary : mint)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("终端配色与字体（当前：\(session.colorTheme.shortTitle)）")
+            .accessibilityLabel("终端配色与字体")
             if showsPin {
                 Button { session.isPinned.toggle() } label: {
                     Image(systemName: session.isPinned ? "pin.fill" : "pin")
@@ -487,10 +622,6 @@ struct SSHTerminalPane: View {
             Menu {
                 Button("粘贴…") { session.terminal.paste(NSNull()) }.disabled(session.status != .connected)
                 Divider()
-                Button("放大字体  ⌘+") { session.changeFont(by: 1) }
-                Button("缩小字体  ⌘−") { session.changeFont(by: -1) }
-                Button("恢复默认字号  ⌘0", action: session.resetFont)
-                Divider()
                 Toggle("将 Option 作为 Meta 键", isOn: Binding(
                     get: { session.optionAsMeta },
                     set: { enabled in
@@ -500,7 +631,7 @@ struct SSHTerminalPane: View {
                     }
                 ))
             } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("终端字号与键盘设置")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("终端粘贴与按键选项")
                 .accessibilityLabel("终端更多操作")
             Button(action: collapse) {
                 Image(systemName: "xmark.rectangle")
@@ -551,7 +682,7 @@ struct SSHTerminalPane: View {
             if session.hasStarted { Text("\(session.columns) × \(session.rows)").monospacedDigit().padding(.leading, 6) }
         }.font(.system(size: 9.5)).foregroundStyle(secondary)
             .padding(.horizontal, 16).frame(height: 22)
-            .overlay(alignment: .top) { MonitorColor.line.frame(height: 0.5) }
+            .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
     }
     private var statusColor: Color {
         switch session.status {

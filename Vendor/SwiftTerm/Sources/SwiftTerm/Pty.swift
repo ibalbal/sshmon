@@ -99,12 +99,22 @@ public class PseudoTerminalHelpers {
             return nil
         }
         if pid == 0 {
+            var tio = termios()
+            if tcgetattr(STDIN_FILENO, &tio) == 0 {
+                tio.c_iflag |= tcflag_t(IUTF8)
+                _ = tcsetattr(STDIN_FILENO, TCSANOW, &tio)
+            }
             if let cCurrentDirectory {
                 _ = chdir(cCurrentDirectory)
             }
             
             _ = execve(cExecutable, cArgs.base, cEnv.base)
             _exit(127)
+        }
+        var masterTio = termios()
+        if tcgetattr(master, &masterTio) == 0 {
+            masterTio.c_iflag |= tcflag_t(IUTF8)
+            _ = tcsetattr(master, TCSANOW, &masterTio)
         }
         return (pid, master)
     }
