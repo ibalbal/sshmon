@@ -259,7 +259,12 @@ final class MeshDaemonController: ObservableObject {
                     "--control-socket", controlSocketPath
                 ]
                 var env = ProcessInfo.processInfo.environment
-                env["LC_ALL"] = "C"
+                for key in Array(env.keys) where key.hasPrefix("LC_") {
+                    env.removeValue(forKey: key)
+                }
+                if env["LANG"] == nil {
+                    env["LANG"] = "en_US.UTF-8"
+                }
                 proc.environment = env
                 proc.standardInput = FileHandle.nullDevice
                 proc.standardOutput = FileHandle.nullDevice

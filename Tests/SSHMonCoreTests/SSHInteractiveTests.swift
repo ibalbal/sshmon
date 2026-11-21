@@ -74,9 +74,20 @@ final class SSHInteractiveTests: XCTestCase {
         let negotiatedArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive", remoteUTF8Locale: "C.UTF-8")
         XCTAssertTrue(negotiatedArgs.contains("SendEnv=-LC_*"))
         XCTAssertTrue(negotiatedArgs.contains("SendEnv=LANG"), "Verified remote fallback locale must forward LANG")
+        XCTAssertEqual(negotiatedArgs.last, "example.invalid")
 
-        let invalidLocaleArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive", remoteUTF8Locale: "bad locale;rm")
+        let bootstrapArgs = SSHArguments.interactiveSession(
+            config,
+            controlPath: "/tmp/sshmon-rc-interactive",
+            remoteUTF8Locale: "en_US.UTF-8",
+            bootstrapLoginShell: true
+        )
+        XCTAssertTrue(bootstrapArgs.contains("RemoteCommand=none"))
+        XCTAssertEqual(bootstrapArgs.last, "sh -c 'LANG=en_US.UTF-8; export LANG; unset LC_ALL; exec \"${SHELL:-/bin/sh}\" -l'")
+
+        let invalidLocaleArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive", remoteUTF8Locale: "bad locale;rm", bootstrapLoginShell: true)
         XCTAssertTrue(invalidLocaleArgs.contains("SendEnv=-LANG"))
+        XCTAssertEqual(invalidLocaleArgs.last, "example.invalid")
 
         let monitorArgs = SSHArguments.monitorSession(config, controlPath: "/tmp/sshmon-rc-monitor")
         XCTAssertTrue(monitorArgs.contains("ForkAfterAuthentication=no"))

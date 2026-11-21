@@ -570,7 +570,7 @@ var (
 
 func resolveLocalUTF8Locale() string {
 	localUTF8LocaleOnce.Do(func() {
-		candidates := []string{"C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8", "zh_CN.UTF-8", "zh_CN.utf8", "UTF-8"}
+		candidates := []string{"en_US.UTF-8", "C.UTF-8", "C.utf8", "en_US.utf8", "zh_CN.UTF-8", "zh_CN.utf8", "UTF-8"}
 		for _, loc := range candidates {
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			cmd := exec.CommandContext(ctx, "locale", "charmap")
@@ -592,7 +592,9 @@ func buildPTYEnv(term string) []string {
 	hasUTF8Lang := false
 	hasColorTerm := false
 	for _, kv := range base {
-		if strings.HasPrefix(kv, "TERM=") {
+		if strings.HasPrefix(kv, "TERM=") || strings.HasPrefix(kv, "LC_") {
+			// Strip TERM and all LC_* (especially LC_ALL=C inherited from daemon supervisor,
+			// which otherwise overrides LANG and forces 7-bit ASCII '?' output in ls/shells).
 			continue
 		}
 		if strings.HasPrefix(kv, "LANG=") {

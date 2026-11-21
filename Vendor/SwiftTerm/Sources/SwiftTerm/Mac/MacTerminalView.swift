@@ -716,6 +716,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             currentContext.clear(dirtyRect)
         }
         drawTerminalContents (dirtyRect: dirtyRect, context: currentContext, bufferOffset: terminal.displayBuffer.yDisp)
+        drawMarkedTextOverlay(in: currentContext)
         currentContext.restoreGState()
     }
     
@@ -951,6 +952,42 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
     private var pendingKittyKeyEvent: PendingKittyKeyEvent?
     private var kittyIsComposing = false
+    private var markedTextStorage: NSAttributedString?
+    private var markedSelectedRange: NSRange = NSRange(location: NSNotFound, length: 0)
+
+    private func drawMarkedTextOverlay(in context: CGContext) {
+        guard let marked = markedTextStorage, marked.length > 0, let caretView else { return }
+        let text = marked.string
+        guard !text.isEmpty else { return }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: fontSet.normal,
+            .foregroundColor: nativeForegroundColor,
+            .ligature: 0
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let ctLine = CTLineCreateWithAttributedString(attrStr)
+        let textWidth = ceil(CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil)))
+        let padX: CGFloat = 2
+        let pillWidth = max(cellDimension.width, textWidth + padX * 2)
+        let originX = min(max(0, caretView.frame.origin.x), max(0, bounds.width - pillWidth))
+        let originY = caretView.frame.origin.y
+        let pillRect = CGRect(x: originX, y: originY, width: pillWidth, height: cellDimension.height)
+
+        context.saveGState()
+        context.setFillColor(nativeBackgroundColor.withAlphaComponent(0.96).cgColor)
+        context.fill(pillRect)
+        let underlineRect = CGRect(x: originX, y: originY, width: pillWidth, height: max(1.5, fontSet.underlineThickness()))
+        context.setFillColor(caretColor.cgColor)
+        context.fill(underlineRect)
+
+        let descent = CTFontGetDescent(fontSet.normal)
+        let leading = CTFontGetLeading(fontSet.normal)
+        let yOffset = ceil(descent + leading)
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: originX + padX, y: originY + yOffset)
+        CTLineDraw(ctLine, context)
+        context.restoreGState()
+    }
     
     //
     // We capture a handful of keydown events and pre-process those, and then let
@@ -967,6 +1004,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     open override func keyDown(with event: NSEvent) {
         selection.active = false
         let eventFlags = event.modifierFlags
+
+        // While macOS Chinese/CJK IME has active uncommitted marked text, route all keys
+        // directly through `interpretKeyEvents` so Arrow/Backspace/Enter/Escape control the
+        // IME candidate window rather than sending raw Kitty/VT keys to the remote CLI.
+        if hasMarkedText() {
+            pendingKittyKeyEvent = nil
+            interpretKeyEvents([event])
+            return
+        }
 
         if !terminal.keyboardEnhancementFlags.isEmpty {
             pendingKittyKeyEvent = nil
@@ -1232,19 +1278,34 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     func insertText(_ string: Any, replacementRange: NSRange, isPaste: Bool) {
-        if let str = string as? NSString {
+        let resolvedText: String?
+        if let attr = string as? NSAttributedString {
+            resolvedText = attr.string
+        } else if let str = string as? String {
+            resolvedText = str
+        } else if let nsStr = string as? NSString {
+            resolvedText = nsStr as String
+        } else {
+            resolvedText = nil
+        }
+        let hadMarked = hasMarkedText()
+        markedTextStorage = nil
+        markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+        kittyIsComposing = false
+        if hadMarked {
+            needsDisplay = true
+        }
+        if let text = resolvedText {
             if !terminal.keyboardEnhancementFlags.isEmpty {
                 if isPaste, terminal.bracketedPasteMode {
                     pendingKittyKeyEvent = nil
                     send(data: EscapeSequences.bracketedPasteStart[0...])
-                    send (txt: str as String)
+                    send (txt: text)
                     send(data: EscapeSequences.bracketedPasteEnd[0...])
                     return
                 }
                 let pendingEvent = pendingKittyKeyEvent
                 pendingKittyKeyEvent = nil
-                kittyIsComposing = false
-                let text = str as String
                 let kittyEvent: KittyKeyEvent
                 if text.unicodeScalars.count == 1,
                    let pendingEvent,
@@ -1259,18 +1320,35 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             if isPaste, terminal.bracketedPasteMode {
                 send(data: EscapeSequences.bracketedPasteStart[0...])
             }
-            send (txt: str as String)
+            send (txt: text)
             if isPaste, terminal.bracketedPasteMode {
                 send(data: EscapeSequences.bracketedPasteEnd[0...])
             }
         }
-        // TODO: I do not think we actually need this needsDisplay, the data fed should bubble this up
-        // needsDisplay = true
     }
     
     // NSTextInputClient protocol implementation
     open func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        kittyIsComposing = true
+        let attr: NSAttributedString
+        if let attributed = string as? NSAttributedString {
+            attr = attributed
+        } else if let plain = string as? String {
+            attr = NSAttributedString(string: plain)
+        } else if let nsPlain = string as? NSString {
+            attr = NSAttributedString(string: nsPlain as String)
+        } else {
+            attr = NSAttributedString()
+        }
+        if attr.length > 0 {
+            markedTextStorage = attr
+            markedSelectedRange = selectedRange
+            kittyIsComposing = true
+        } else {
+            markedTextStorage = nil
+            markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+            kittyIsComposing = false
+        }
+        needsDisplay = true
     }
 
     private func kittyEncoder() -> KittyKeyboardEncoder {
@@ -1644,7 +1722,13 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     // NSTextInputClient protocol implementation
     open func unmarkText() {
+        let hadMarked = hasMarkedText()
+        markedTextStorage = nil
+        markedSelectedRange = NSRange(location: NSNotFound, length: 0)
         kittyIsComposing = false
+        if hadMarked {
+            needsDisplay = true
+        }
     }
     
     // NSTextInputClient protocol implementation
@@ -1669,17 +1753,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     // NSTextInputClient protocol implementation
     open func markedRange() -> NSRange {
-        print ("markedRange: This should return the actual range from the selection")
-        
-        // This means "no marked" - when we fix, we should address
+        if let len = markedTextStorage?.length, len > 0 {
+            return NSRange(location: 0, length: len)
+        }
         return NSRange.empty
     }
     
     // NSTextInputClient protocol implementation
     open func hasMarkedText() -> Bool {
-        // print ("hasMarkedText: This should return the actual range from the selection")
-        // TODO
-        return false
+        return (markedTextStorage?.length ?? 0) > 0
     }
     
     // NSTextInputClient protocol implementation

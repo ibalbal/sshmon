@@ -775,6 +775,75 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertEqual(row2, "╰─────────────────╯")
     }
 
+    @MainActor
+    func testChineseInputMethodMarkedTextAndWideCharacterCursorAlignmentInAICLI() throws {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "chinese-ime", host: "demo.invalid"),
+            isDemo: true,
+            presenter: AuthenticationPresenter()
+        )
+        let termView = session.terminal
+        termView.frame = NSRect(x: 0, y: 0, width: 680, height: 320)
+
+        // Simulate AI CLI input line with 8 Chinese characters (16 columns) + inverse-video visual cursor at col 18
+        let window = NSWindow(
+            contentRect: NSRect(x: 60, y: 60, width: 680, height: 320),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let hostView = NSView(frame: NSRect(x: 0, y: 0, width: 680, height: 320))
+        hostView.wantsLayer = true
+        hostView.layer?.backgroundColor = NSColor.black.cgColor
+        window.contentView = hostView
+        hostView.addSubview(termView)
+
+        termView.feed(text: "\u{1b}[2J\u{1b}[H> 你好世界测试输入\u{1b}[7m \u{1b}[27m")
+        window.displayIfNeeded()
+        let rep = try XCTUnwrap(hostView.bitmapImageRepForCachingDisplay(in: hostView.bounds))
+        hostView.cacheDisplay(in: hostView.bounds, to: rep)
+
+        // Verify that the 8th Chinese character (columns 16..<18) actually renders ink immediately
+        // before the visual cursor at column 18 (no cumulative 3pt/char gap before cursor).
+        let cols = CGFloat(termView.getTerminal().cols)
+        let approxCellWidth = floor(termView.bounds.width / max(1, cols))
+        let lastChineseMinX = Int(16 * approxCellWidth)
+        let cursorStartX = Int(18 * approxCellWidth)
+        var foundInkRightBeforeCursor = false
+        for x in max(0, lastChineseMinX)..<min(Int(hostView.bounds.width), cursorStartX) {
+            for y in 2..<20 {
+                if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                   (c.redComponent + c.greenComponent + c.blueComponent) > 0.4 {
+                    foundInkRightBeforeCursor = true
+                    break
+                }
+            }
+            if foundInkRightBeforeCursor { break }
+        }
+        XCTAssertTrue(foundInkRightBeforeCursor,
+                      "Last Chinese character must render in columns 16..<18 directly adjacent to visual cursor at column 18 without leading gap")
+
+        // Verify NSTextInputClient marked text lifecycle & Kitty keyboard safety during Chinese IME composition
+        termView.acceptsShellInput = true
+        termView.feed(text: "\u{1b}[>1u") // Enable Kitty keyboard enhancement mode (like Claude Code / Codex)
+        XCTAssertFalse(termView.hasMarkedText())
+
+        termView.setMarkedText("ni hao", selectedRange: NSRange(location: 6, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(termView.hasMarkedText())
+        XCTAssertEqual(termView.markedRange(), NSRange(location: 0, length: 6))
+
+        termView.unmarkText()
+        XCTAssertFalse(termView.hasMarkedText())
+        XCTAssertEqual(termView.markedRange().location, NSNotFound)
+
+        // Committing NSAttributedString via insertText must clear marked state
+        termView.setMarkedText(NSAttributedString(string: "zhong wen"), selectedRange: NSRange(location: 9, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(termView.hasMarkedText())
+        termView.insertText(NSAttributedString(string: "中文"), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertFalse(termView.hasMarkedText())
+    }
+
     @MainActor private func settle(_ presentation: ServerDetailPresentation) async throws {
         for _ in 0..<80 {
             if !presentation.isAnimating { return }

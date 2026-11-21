@@ -66,6 +66,15 @@ struct ViewLineSegment {
     let columnWidth: Int
     let characterCount: Int
     let attributedString: NSAttributedString
+    let isIsolatedCell: Bool
+
+    init(column: Int, columnWidth: Int, characterCount: Int, attributedString: NSAttributedString, isIsolatedCell: Bool = false) {
+        self.column = column
+        self.columnWidth = columnWidth
+        self.characterCount = characterCount
+        self.attributedString = attributedString
+        self.isIsolatedCell = isIsolatedCell
+    }
     
     var columnSpan: Int {
         return max(0, characterCount * columnWidth)
@@ -602,7 +611,7 @@ extension TerminalView {
         
         mutating func append(text: String, attributes: [NSAttributedString.Key: Any]) {
             attributedString.append(NSAttributedString(string: text, attributes: attributes))
-            characterCount += 1
+            characterCount += text.count
         }
         
         func buildIfNeeded() -> ViewLineSegment? {
@@ -738,7 +747,7 @@ extension TerminalView {
                 }
                 builder = nil
                 let singleAttrString = NSAttributedString(string: String(character), attributes: currentAttributes)
-                segments.append(ViewLineSegment(column: col, columnWidth: width, characterCount: 1, attributedString: singleAttrString))
+                segments.append(ViewLineSegment(column: col, columnWidth: width, characterCount: 1, attributedString: singleAttrString, isIsolatedCell: true))
                 previousPlaceholder = nil
                 previousPlaceholderAttribute = nil
             } else {
@@ -1333,7 +1342,7 @@ extension TerminalView {
 
             for prepared in preparedSegments {
                 var processedGlyphs = 0
-                let isSingleCellSegment = prepared.segment.characterCount == 1
+                let isSingleCellSegment = prepared.segment.isIsolatedCell
                 var drewSingleCellBackground = false
                 for run in prepared.runs {
                     let runGlyphsCount = CTRunGetGlyphCount(run)
@@ -1427,7 +1436,7 @@ extension TerminalView {
             // Glyph drawing loop — reuses cached CTLines
             for prepared in preparedSegments {
                 var processedGlyphs = 0
-                let isSingleCellSegment = prepared.segment.characterCount == 1
+                let isSingleCellSegment = prepared.segment.isIsolatedCell
                 for run in prepared.runs {
                     let runGlyphsCount = CTRunGetGlyphCount(run)
                     if runGlyphsCount == 0 {
