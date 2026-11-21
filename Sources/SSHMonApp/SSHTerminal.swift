@@ -8,8 +8,10 @@ private typealias Color = SwiftUI.Color
 
 /// Owns one interactive shell, independently from monitoring and other hosts.
 @MainActor
-final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTerminalViewDelegate {
+final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency LocalProcessTerminalViewDelegate {
     enum Status { case idle, preview, connecting, connected, ended, failed }
+    let id: UUID
+    let instanceNumber: Int
     let server: ServerDefinition
     private let jumpHost: SSHJumpChannel?
     private let useSavedCredentials: () -> Bool
@@ -48,7 +50,9 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
 
-    init(server: ServerDefinition,
+    init(id: UUID = UUID(),
+         instanceNumber: Int = 1,
+         server: ServerDefinition,
          isDemo: Bool,
          presenter: AuthenticationPresenter,
          jumpHost: SSHJumpChannel? = nil,
@@ -56,6 +60,8 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
          netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
          meshControlSocketProvider: @escaping () -> String? = { nil },
          ensureMeshDaemonReady: @escaping () async -> Bool = { true }) {
+        self.id = id
+        self.instanceNumber = max(1, instanceNumber)
         self.server = server
         self.isDemo = isDemo
         self.presenter = presenter
@@ -136,15 +142,20 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
         if isPeerDirect { return "组网直连" }
         return server.username.isEmpty ? (isDemo ? "deploy" : "SSH 配置") : cleanLabel(server.username)
     }
+    func tabTitle(sameHostCount: Int) -> String {
+        let base = cleanLabel(server.displayName)
+        return sameHostCount > 1 ? "\(base) · \(instanceNumber)" : base
+    }
 
     /// Pre-sizes the underlying emulator to the destination expanded pane geometry BEFORE
     /// `ServerDetailPresentation` freezes layout or `startProcess` forks the PTY.
     /// Prevents starting zsh/p10k at a dummy 680x350 size and then resizing mid-startup
     /// (which leaves an orphan PROMPT_SP `%` at row 0 and reprints duplicate prompts).
     func prepareViewport(windowSize: CGSize, monitorWidth: CGFloat) {
-        let paneWidth = windowSize.width - monitorWidth - 1
+        let divider: CGFloat = monitorWidth > 0.5 ? 1 : 0
+        let paneWidth = windowSize.width - monitorWidth - divider
         let targetWidth = max(200, floor(paneWidth - 24))
-        let targetHeight = max(80, floor(windowSize.height - 64))
+        let targetHeight = max(80, floor(windowSize.height - 66))
         let targetFrame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
         if terminal.frame.size != targetFrame.size {
             terminal.frame = targetFrame
@@ -470,6 +481,15 @@ final class SSHTerminalSession: ObservableObject, @preconcurrency LocalProcessTe
 
 struct SSHTerminalPane: View {
     @ObservedObject var session: SSHTerminalSession
+    @ObservedObject var hostState: HostState
+    var tabs: [SSHTerminalSession] = []
+    var availableServers: [ServerDefinition] = []
+    var monitorCollapsed = false
+    var toggleMonitorCollapsed: () -> Void = {}
+    var selectTab: (UUID) -> Void = { _ in }
+    var closeTab: (UUID) -> Void = { _ in }
+    var addSameServerTab: () -> Void = {}
+    var openServerTab: (UUID) -> Void = { _ in }
     let connect: () -> Void
     let collapse: () -> Void
     var showsPin: Bool = false
@@ -477,6 +497,9 @@ struct SSHTerminalPane: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var effectiveTabs: [SSHTerminalSession] {
+        tabs.isEmpty ? [session] : tabs
+    }
     private var appIsDark: Bool { colorScheme == .dark }
     private var isDark: Bool { session.colorTheme.resolvesDark(appIsDark: appIsDark) }
     private var canvasColor: Color {
@@ -510,7 +533,7 @@ struct SSHTerminalPane: View {
                     .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
                 ZStack(alignment: .bottomTrailing) {
                     if session.hasStarted {
-                        TerminalEmulator(view: session.terminal).id(session.server.id)
+                        TerminalEmulator(view: session.terminal).id(session.id)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(.horizontal, 12).padding(.vertical, 4)
                     } else { emptyState }
@@ -557,6 +580,9 @@ struct SSHTerminalPane: View {
             .onChange(of: colorScheme) { _, next in
                 session.refreshAppearance(isDark: next == .dark)
             }
+            .onChange(of: session.id) { _, _ in
+                session.refreshAppearance(isDark: colorScheme == .dark)
+            }
             .onAppear {
                 session.refreshAppearance(isDark: colorScheme == .dark)
             }
@@ -564,106 +590,191 @@ struct SSHTerminalPane: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "terminal").font(.system(size: 11.5)).foregroundStyle(secondary)
-            Text(cleanLabel(session.server.displayName)).font(.system(size: 12, weight: .semibold))
-                .lineLimit(1).truncationMode(.middle).help(session.server.host)
-            Text(session.userLabel).font(.system(size: 11)).foregroundStyle(secondary).lineLimit(1)
-            Spacer(minLength: 8)
-            if session.status == .connecting {
-                ProgressView().controlSize(.mini).help("正在连接 SSH")
-            } else if !session.isDemo && session.hasStarted {
-                if session.status == .connected {
-                    Button { session.stop() } label: {
-                        Image(systemName: "bolt.slash")
+        HStack(spacing: 6) {
+            Button(action: toggleMonitorCollapsed) {
+                Image(systemName: monitorCollapsed ? "arrow.right.to.line" : "arrow.left.to.line")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(monitorCollapsed ? mint : secondary)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .help(monitorCollapsed ? "展开左侧服务器监控面板" : "收起左侧监控面板（推宽终端）")
+            .accessibilityLabel(monitorCollapsed ? "展开左侧监控" : "收起左侧监控")
+
+            lineSeparator.frame(width: 1, height: 14)
+
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(effectiveTabs) { tab in
+                            let sameHostCount = effectiveTabs.reduce(into: 0) { count, item in
+                                if item.server.id == tab.server.id { count += 1 }
+                            }
+                            TerminalTabChip(
+                                tab: tab,
+                                title: tab.tabTitle(sameHostCount: sameHostCount),
+                                isSelected: tab.id == session.id,
+                                isDark: isDark,
+                                mint: mint,
+                                primaryText: primaryText,
+                                secondary: secondary,
+                                select: { selectTab(tab.id) },
+                                close: { closeTab(tab.id) }
+                            )
+                            .id(tab.id)
+                        }
                     }
-                    .help(session.isPeerDirect ? "断开直连终端" : "断开 SSH")
-                    .accessibilityLabel(session.isPeerDirect ? "断开直连终端" : "断开 SSH")
-                } else {
-                    Button(action: connect) { Image(systemName: "arrow.clockwise") }
-                        .help("重新连接").accessibilityLabel("重新连接 SSH")
+                    .padding(.vertical, 2)
+                }
+                .onChange(of: session.id) { _, activeID in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                        proxy.scrollTo(activeID, anchor: .center)
+                    }
                 }
             }
-            if session.inputFocused {
-                Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(secondary)
-                    .help("终端输入中；明确点击另一台服务器才会切换")
-                    .accessibilityLabel("终端输入已锁定服务器")
-            }
-            Button(action: session.clearScreen) { Image(systemName: "eraser") }
-                .disabled(!session.hasStarted).help("清屏（⌘K）").accessibilityLabel("清空终端屏幕")
-            Button(action: session.findInOutput) { Image(systemName: "magnifyingglass") }
-                .disabled(!session.hasStarted).help("查找输出（⌘F）").accessibilityLabel("查找终端输出")
-            Button(action: session.copyOutput) { Image(systemName: "doc.on.doc") }
-                .disabled(!session.canCopy).help("复制选中文字（⌘C）").accessibilityLabel("复制选中的终端输出")
-            Menu {
-                Section("终端配色方案") {
-                    ForEach(TerminalColorTheme.allCases) { item in
-                        Button {
-                            session.selectTheme(item)
-                        } label: {
-                            HStack {
-                                Text(item.title)
-                                if session.colorTheme == item {
-                                    Image(systemName: "checkmark")
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 2) {
+                Button(action: addSameServerTab) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("在当前服务器（\(cleanLabel(session.server.displayName))）再开一个终端标签页")
+                .accessibilityLabel("当前服务器新开终端")
+
+                Menu {
+                    Section("选择服务器打开终端（同步切换左侧监控）") {
+                        ForEach(availableServers.isEmpty ? [session.server] : availableServers) { server in
+                            Button {
+                                openServerTab(server.id)
+                            } label: {
+                                HStack {
+                                    Text(cleanLabel(server.displayName))
+                                    if server.id == session.server.id {
+                                        Image(systemName: "checkmark")
+                                    }
                                 }
                             }
                         }
                     }
+                } label: {
+                    Image(systemName: "server.rack")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(secondary)
+                        .frame(width: 24, height: 24)
                 }
-                Section("终端字体（适配 Oh My Zsh / p10k 图标）") {
-                    ForEach(SSHTerminalAppearance.availableFontOptions()) { option in
-                        Button {
-                            session.selectFontFamily(option.id)
-                        } label: {
-                            HStack {
-                                Text(option.title)
-                                if session.fontFamily == option.id {
-                                    Image(systemName: "checkmark")
-                                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("选择其他服务器打开终端标签页")
+                .accessibilityLabel("打开其他服务器终端")
+            }
+
+            lineSeparator.frame(width: 1, height: 14)
+
+            HStack(spacing: 2) {
+                if !session.isDemo {
+                    TerminalConnectionActionButton(
+                        session: session,
+                        mint: mint,
+                        secondary: secondary,
+                        connect: connect
+                    )
+                }
+
+                Button(action: session.findInOutput) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .disabled(!session.hasStarted)
+                .help("查找输出（⌘F）")
+                .accessibilityLabel("查找终端输出")
+
+                appearanceMenu
+
+                if showsPin {
+                    Button {
+                        let next = !session.isPinned
+                        for tab in effectiveTabs { tab.isPinned = next }
+                    } label: {
+                        Image(systemName: session.isPinned ? "pin.fill" : "pin")
+                            .foregroundStyle(session.isPinned ? mint : secondary)
+                    }
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .help(session.isPinned ? "已常驻桌面（切换应用不隐藏；点击取消）" : "固定在桌面（切换应用或点击外部时不隐藏）")
+                    .accessibilityLabel(session.isPinned ? "取消常驻桌面" : "固定终端窗口")
+                }
+
+                Button(action: collapse) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("关闭终端页面（不中断后台 SSH 连接）")
+                .accessibilityLabel("关闭终端页面")
+            }
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+    }
+
+    private var appearanceMenu: some View {
+        Menu {
+            Section("终端配色方案") {
+                ForEach(TerminalColorTheme.allCases) { item in
+                    Button {
+                        session.selectTheme(item)
+                    } label: {
+                        HStack {
+                            Text(item.title)
+                            if session.colorTheme == item {
+                                Image(systemName: "checkmark")
                             }
                         }
                     }
                 }
-                Divider()
-                Button("放大字号  ⌘+") { session.changeFont(by: 1) }
-                Button("缩小字号  ⌘−") { session.changeFont(by: -1) }
-                Button("恢复默认字号 (\(Int(SSHTerminalAppearance.defaultFontSize))pt)  ⌘0", action: session.resetFont)
-            } label: {
-                Image(systemName: "paintpalette")
-                    .foregroundStyle(session.colorTheme == .adaptive ? secondary : mint)
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("终端配色与字体（当前：\(session.colorTheme.shortTitle)）")
-            .accessibilityLabel("终端配色与字体")
-            if showsPin {
-                Button { session.isPinned.toggle() } label: {
-                    Image(systemName: session.isPinned ? "pin.fill" : "pin")
-                        .foregroundStyle(session.isPinned ? mint : secondary)
-                }
-                .help(session.isPinned ? "已常驻桌面（切换应用不隐藏；点击取消）" : "固定在桌面（切换应用或点击外部时不隐藏）")
-                .accessibilityLabel(session.isPinned ? "取消常驻桌面" : "固定终端窗口")
-            }
-            Menu {
-                Button("粘贴…") { session.terminal.paste(NSNull()) }.disabled(session.status != .connected)
-                Divider()
-                Toggle("将 Option 作为 Meta 键", isOn: Binding(
-                    get: { session.optionAsMeta },
-                    set: { enabled in
-                        if session.optionAsMeta != enabled {
-                            session.toggleOptionAsMeta()
+            Section("终端字体（适配 Oh My Zsh / p10k 图标）") {
+                ForEach(SSHTerminalAppearance.availableFontOptions()) { option in
+                    Button {
+                        session.selectFontFamily(option.id)
+                    } label: {
+                        HStack {
+                            Text(option.title)
+                            if session.fontFamily == option.id {
+                                Image(systemName: "checkmark")
+                            }
                         }
                     }
-                ))
-            } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("终端粘贴与按键选项")
-                .accessibilityLabel("终端更多操作")
-            Button(action: collapse) {
-                Image(systemName: "xmark.rectangle")
-                    .foregroundStyle(secondary)
+                }
             }
-            .help("关闭终端（下次仅打开监控）").accessibilityLabel("关闭终端")
-        }.font(.system(size: 11)).buttonStyle(MonitorControlStyle(icon: true))
-            .padding(.leading, 16).padding(.trailing, 10).frame(height: 34)
+            Divider()
+            Button("放大字号  ⌘+") { session.changeFont(by: 1) }
+            Button("缩小字号  ⌘−") { session.changeFont(by: -1) }
+            Button("恢复默认字号 (\(Int(SSHTerminalAppearance.defaultFontSize))pt)  ⌘0", action: session.resetFont)
+            Divider()
+            Toggle("将 Option 作为 Meta 键", isOn: Binding(
+                get: { session.optionAsMeta },
+                set: { enabled in
+                    if session.optionAsMeta != enabled {
+                        session.toggleOptionAsMeta()
+                    }
+                }
+            ))
+        } label: {
+            Image(systemName: "paintpalette")
+                .foregroundStyle(session.colorTheme == .adaptive ? secondary : mint)
+                .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("终端配色、字体与按键选项（当前：\(session.colorTheme.shortTitle)）")
+        .accessibilityLabel("终端配色与按键设置")
     }
 
     private var emptyState: some View {
@@ -678,42 +789,419 @@ struct SSHTerminalPane: View {
     }
 
     private var statusBar: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(session.bellActive ? MonitorColor.text : statusColor)
-                .frame(width: 4, height: 4)
-                .scaleEffect(session.bellActive ? 1.35 : 1)
-                .shadow(color: session.bellActive ? mint.opacity(0.75) : .clear, radius: 3)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: session.bellActive)
-            Text(session.statusText)
-            if !session.message.isEmpty {
-                Text("·")
-                Text(session.message).lineLimit(1).truncationMode(.tail).help(session.message)
-            } else if session.status == .connected {
-                Text("·")
-                Text(session.isPeerDirect ? cleanLabel(session.server.displayName) : "\(session.userLabel)@\(cleanLabel(session.server.host))")
-                    .lineLimit(1).truncationMode(.middle)
-                if !session.remoteDirectory.isEmpty {
-                    Text("·")
-                    Text(session.remoteDirectory).lineLimit(1).truncationMode(.head).help(session.remoteDirectory)
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = context.date
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    ServerOnlineStatusIndicator(
+                        hostState: hostState,
+                        now: now,
+                        mint: mint,
+                        secondary: secondary,
+                        reduceMotion: reduceMotion
+                    )
+                    Text("·").foregroundStyle(secondary.opacity(0.6))
+                    SSHLightningStatusIndicator(
+                        session: session,
+                        mint: mint,
+                        secondary: secondary,
+                        reduceMotion: reduceMotion
+                    )
+                }
+
+                if monitorCollapsed {
+                    Spacer(minLength: 6)
+                    collapsedTelemetryStrip(at: now)
+                        .transition(.opacity)
+                }
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 8) {
+                    if session.historyOffset > 0 {
+                        Text("历史 · 距最新 \(session.historyOffset) 行")
+                            .foregroundStyle(mint)
+                            .lineLimit(1)
+                    }
+                    Text("UTF-8")
+                    if session.hasStarted {
+                        Text("\(session.columns) × \(session.rows)")
+                            .monospacedDigit()
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(secondary)
+            .padding(.horizontal, 14)
+            .frame(height: 24)
+            .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: monitorCollapsed)
+        }
+    }
+
+    @ViewBuilder
+    private func collapsedTelemetryStrip(at date: Date) -> some View {
+        let hasLiveOrCached = hostState.isDemo || hostState.isMonitoring || hostState.snapshot != nil
+        if hasLiveOrCached {
+            let fresh = hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: date))
+            let cpuVal = hostState.isDemo
+                ? (hostState.demoMaximum ? 100.0 : 24.6)
+                : hostState.snapshot?.cpu?.overallPercent
+            let memUsage = hostState.snapshot?.memory.flatMap { $0.totalBytes > 0 ? $0 : nil }
+            let memVal = hostState.isDemo
+                ? (hostState.demoMaximum ? 100.0 : 38.2)
+                : memUsage?.usedPercent
+            let upText = hostState.isDemo
+                ? (hostState.demoMaximum ? "999 MB/s" : "1.2 MB/s")
+                : MetricFormat.rate(hostState.selectedNetwork?.transmitBytesPerSecond)
+            let downText = hostState.isDemo
+                ? (hostState.demoMaximum ? "999 MB/s" : "8.6 MB/s")
+                : MetricFormat.rate(hostState.selectedNetwork?.receiveBytesPerSecond)
+
+            HStack(spacing: 8) {
+                HStack(spacing: 3) {
+                    Text("CPU").foregroundStyle(secondary)
+                    Text(MetricFormat.percent(cpuVal))
+                        .fontWeight(.medium)
+                        .foregroundStyle(!fresh ? secondary : ((cpuVal ?? 0) >= 85 ? MonitorColor.copper : mint))
+                }
+                lineSeparator.frame(width: 1, height: 10)
+                HStack(spacing: 3) {
+                    Text("内存").foregroundStyle(secondary)
+                    Text(MetricFormat.percent(memVal))
+                        .fontWeight(.medium)
+                        .foregroundStyle(!fresh ? secondary : ((memVal ?? 0) >= 90 ? MonitorColor.copper : primaryText))
+                }
+                .help(memUsage.map { "已用 \(MetricFormat.bytes($0.usedBytes)) / 总量 \(MetricFormat.bytes($0.totalBytes))" } ?? "内存使用率")
+                lineSeparator.frame(width: 1, height: 10)
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.up").font(.system(size: 8, weight: .semibold))
+                        Text(upText)
+                    }
+                    .foregroundStyle(fresh ? mint : secondary)
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.down").font(.system(size: 8, weight: .semibold))
+                        Text(downText)
+                    }
+                    .foregroundStyle(fresh ? MonitorColor.blue : secondary)
                 }
             }
-            Spacer(minLength: 8)
-            if session.historyOffset > 0 {
-                Text("历史 · 距最新 \(session.historyOffset) 行").foregroundStyle(mint).lineLimit(1)
-            } else if session.status == .connected { Text("实时输出").foregroundStyle(secondary) }
-            Text("UTF-8").padding(.leading, 6)
-            if session.hasStarted { Text("\(session.columns) × \(session.rows)").monospacedDigit().padding(.leading, 6) }
-        }.font(.system(size: 9.5)).foregroundStyle(secondary)
-            .padding(.horizontal, 16).frame(height: 22)
-            .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background((isDark ? Color.white : Color.black).opacity(0.045), in: Capsule())
+        } else {
+            Button {
+                hostState.connectSelected?()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "play.fill").font(.system(size: 7.5))
+                    Text(hostState.connecting ? "正在连接监控…" : "开启实时监控指标")
+                }
+                .foregroundStyle(hostState.connecting ? MonitorColor.copper : mint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(mint.opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(hostState.connecting)
+            .help("开启 \(cleanLabel(hostState.title)) 的 CPU / 内存 / 网络实时采集")
+        }
     }
-    private var statusColor: Color {
-        switch session.status {
-        case .idle, .ended: return secondary
+}
+
+private struct TerminalTabChip: View {
+    @ObservedObject var tab: SSHTerminalSession
+    let title: String
+    let isSelected: Bool
+    let isDark: Bool
+    let mint: Color
+    let primaryText: Color
+    let secondary: Color
+    let select: () -> Void
+    let close: () -> Void
+    @State private var hovered = false
+
+    private var dotColor: Color {
+        if tab.bellActive { return primaryText }
+        switch tab.status {
         case .connected: return mint
         case .connecting, .preview: return .orange
         case .failed: return .red
+        case .idle, .ended: return secondary.opacity(0.55)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Button(action: select) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 5, height: 5)
+                    Text(title)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? primaryText : secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 132)
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 2)
+                .frame(height: 23)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tooltipText)
+
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle((isSelected || hovered) ? secondary : secondary.opacity(0.45))
+                    .frame(width: 16, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭此终端标签页（保持后台 SSH 连接不断开）")
+            .accessibilityLabel("关闭 \(title) 标签页")
+            .padding(.trailing, 4)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected
+                      ? (isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08))
+                      : (hovered ? (isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.04)) : .clear))
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(isSelected ? mint.opacity(0.38) : .clear, lineWidth: 0.75)
+        }
+        .onHover { hovered = $0 }
+    }
+
+    private var tooltipText: String {
+        let base = "\(cleanLabel(tab.server.displayName)) · \(tab.statusText)"
+        if !tab.remoteDirectory.isEmpty {
+            return "\(base) · \(tab.remoteDirectory)"
+        }
+        return base
+    }
+}
+
+private struct TerminalConnectionActionButton: View {
+    @ObservedObject var session: SSHTerminalSession
+    let mint: Color
+    let secondary: Color
+    let connect: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        switch session.status {
+        case .connecting:
+            Button { session.stop() } label: {
+                if hovered {
+                    Image(systemName: "nosign")
+                        .foregroundStyle(.red)
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .onHover { hovered = $0 }
+            .help("正在建立 SSH 连接 · 点击取消")
+            .accessibilityLabel("取消正在进行的 SSH 连接")
+
+        case .connected:
+            Button { session.stop() } label: {
+                Image(systemName: hovered ? "nosign" : "powerplug.fill")
+                    .foregroundStyle(hovered ? .red : mint)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .onHover { hovered = $0 }
+            .help(session.isPeerDirect ? "直连终端已连接 · 点击中断连接" : "SSH 已连接 · 点击中断连接")
+            .accessibilityLabel(session.isPeerDirect ? "中断直连终端" : "中断 SSH 连接")
+
+        case .ended, .failed:
+            Button(action: connect) {
+                Image(systemName: hovered ? "powerplug.fill" : "nosign")
+                    .foregroundStyle(hovered ? mint : (session.status == .failed ? .red : .orange))
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .onHover { hovered = $0 }
+            .help("SSH 连接已中断 · 点击重新连接")
+            .accessibilityLabel("重新连接 SSH")
+
+        case .idle, .preview:
+            Button(action: connect) {
+                Image(systemName: hovered ? "powerplug.fill" : "powerplug")
+                    .foregroundStyle(hovered ? mint : secondary)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .onHover { hovered = $0 }
+            .help("连接 SSH 终端")
+            .accessibilityLabel("连接 SSH 终端")
+        }
+    }
+}
+
+private struct ServerOnlineStatusIndicator: View {
+    @ObservedObject var hostState: HostState
+    let now: Date
+    let mint: Color
+    let secondary: Color
+    let reduceMotion: Bool
+    @State private var pulsing = false
+
+    private var isOnline: Bool {
+        hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: now))
+    }
+    private var isConnecting: Bool {
+        !hostState.isDemo && hostState.connecting
+    }
+    private var isWarning: Bool {
+        !hostState.isDemo && (!hostState.alertMessage.isEmpty || (hostState.isMonitoring && hostState.isStale(at: now)))
+    }
+    private var shouldAnimate: Bool {
+        !reduceMotion && (isOnline || isConnecting)
+    }
+    private var tint: Color {
+        if isOnline { return mint }
+        if isConnecting || isWarning { return .orange }
+        return secondary.opacity(0.68)
+    }
+    private var statusLabel: String {
+        if hostState.isDemo { return "联网预览" }
+        if isOnline { return "联网在线" }
+        if isConnecting { return "联网中" }
+        if isWarning { return "采样延迟" }
+        return "监控待命"
+    }
+
+    var body: some View {
+        Button {
+            guard !hostState.isDemo else { return }
+            if hostState.isMonitoring || hostState.connecting {
+                hostState.disconnect()
+            } else {
+                hostState.connectSelected?()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .scaleEffect(shouldAnimate && pulsing ? 1.12 : 0.96)
+                    .opacity(shouldAnimate ? (pulsing ? 1.0 : 0.45) : 1.0)
+                    .shadow(color: isOnline && shouldAnimate && pulsing ? mint.opacity(0.65) : .clear, radius: 3)
+                Text(statusLabel)
+                    .foregroundStyle(isOnline ? mint.opacity(0.95) : secondary)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.plain)
+        .help("\(cleanLabel(hostState.title)) · \(hostState.isDemo ? "演示模式" : hostState.connectionMessage)\(hostState.isDemo ? "" : "（点击切换监控连接）")")
+        .accessibilityLabel("服务器联网状态：\(statusLabel)")
+        .onAppear { syncPulse() }
+        .onChange(of: shouldAnimate) { _, _ in syncPulse() }
+    }
+
+    private func syncPulse() {
+        guard shouldAnimate else {
+            withAnimation(nil) { pulsing = false }
+            return
+        }
+        pulsing = false
+        let duration = isConnecting ? 0.5 : 1.15
+        withAnimation(.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
+            pulsing = true
+        }
+    }
+}
+
+private struct SSHLightningStatusIndicator: View {
+    @ObservedObject var session: SSHTerminalSession
+    let mint: Color
+    let secondary: Color
+    let reduceMotion: Bool
+    @State private var jumping = false
+
+    private var isConnected: Bool { session.status == .connected }
+    private var isConnecting: Bool { session.status == .connecting }
+    private var shouldJump: Bool { !reduceMotion && (isConnected || isConnecting) }
+
+    private var iconName: String {
+        switch session.status {
+        case .connected, .connecting, .preview:
+            return "bolt.fill"
+        case .ended, .failed:
+            return "nosign"
+        case .idle:
+            return "bolt.slash.fill"
+        }
+    }
+
+    private var iconTint: Color {
+        if session.bellActive { return MonitorColor.text }
+        switch session.status {
+        case .connected: return mint
+        case .connecting, .preview: return .orange
+        case .failed: return .red
+        case .ended: return .orange
+        case .idle: return secondary.opacity(0.65)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: iconName)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(iconTint)
+                .scaleEffect(session.bellActive ? 1.3 : (shouldJump && jumping ? 1.16 : 0.94))
+                .offset(y: shouldJump ? (jumping ? -1.0 : 0.6) : 0)
+                .opacity(shouldJump ? (jumping ? 1.0 : 0.52) : 1.0)
+                .shadow(color: (isConnected && shouldJump && jumping) ? mint.opacity(0.75) : .clear, radius: 3.5)
+
+            if session.status == .connected {
+                Text(session.isPeerDirect ? cleanLabel(session.server.displayName) : "\(session.userLabel)@\(cleanLabel(session.server.host))")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !session.remoteDirectory.isEmpty {
+                    Text("·")
+                    Text(session.remoteDirectory)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .help(session.remoteDirectory)
+                }
+            } else {
+                Text(session.statusText)
+                    .lineLimit(1)
+                if !session.message.isEmpty {
+                    Text("·")
+                    Text(session.message)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(session.message)
+                }
+            }
+        }
+        .onAppear { syncJump() }
+        .onChange(of: shouldJump) { _, _ in syncJump() }
+        .onChange(of: session.status) { _, _ in syncJump() }
+    }
+
+    private func syncJump() {
+        guard shouldJump else {
+            withAnimation(nil) { jumping = false }
+            return
+        }
+        jumping = false
+        let duration = isConnecting ? 0.45 : 0.85
+        withAnimation(.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
+            jumping = true
         }
     }
 }
@@ -721,14 +1209,16 @@ struct SSHTerminalPane: View {
 private struct TerminalEmulator: NSViewRepresentable {
     let view: SSHShellView
     func makeNSView(context: Context) -> TerminalContainer { TerminalContainer(terminal: view) }
-    func updateNSView(_ nsView: TerminalContainer, context: Context) {}
+    func updateNSView(_ nsView: TerminalContainer, context: Context) {
+        nsView.install(terminal: view)
+    }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: TerminalContainer, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 700, height: proposal.height ?? 350)
     }
 }
 
 private final class TerminalContainer: NSView {
-    private let terminal: SSHShellView
+    private var terminal: SSHShellView
     init(terminal: SSHShellView) {
         self.terminal = terminal
         super.init(frame: terminal.frame)
@@ -736,6 +1226,13 @@ private final class TerminalContainer: NSView {
         addSubview(terminal)
     }
     required init?(coder: NSCoder) { nil }
+    func install(terminal next: SSHShellView) {
+        guard terminal !== next else { return }
+        terminal.removeFromSuperview()
+        terminal = next
+        addSubview(next)
+        needsLayout = true
+    }
     override func layout() {
         super.layout()
         // Ignore SwiftUI's sizing probes; they must not mutate the live emulator.

@@ -8,11 +8,19 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     private let model: HostState
     private var applyingFrame = false
     private(set) var terminalSession: SSHTerminalSession?
+    private var openTabs: [SSHTerminalSession] = []
+    private(set) var monitorCollapsed = false
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
     private var terminalHeight: CGFloat = 680
     static let compactPanelHeight: CGFloat = 204
     let presentation = ServerDetailPresentation()
     private var contentInstalled = false
+    var hostStateProvider: ((UUID) -> HostState?)?
+    var availableServersProvider: (() -> [ServerDefinition])?
+    var createAdditionalTabProvider: ((UUID) -> SSHTerminalSession?)?
+    var openServerTabProvider: ((UUID) -> SSHTerminalSession?)?
+    var activateTabProvider: ((UUID) -> Void)?
+    var removeUnusedTabProvider: ((UUID) -> Void)?
     var onTerminalCollapsed: (() -> Void)?
     var isContentMounted: Bool { contentInstalled }
 
@@ -66,27 +74,30 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     func toggle() { panel.isVisible ? hide() : show() }
 
     func applyPreferences(animated: Bool = false) {
-        panel.appearance = model.preferences.appearance.nativeAppearance
-        panel.level = model.preferences.alwaysOnTop ? .floating : .normal
-        panel.collectionBehavior = model.preferences.allSpaces ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.fullScreenAuxiliary]
-        panel.ignoresMouseEvents = model.preferences.clickThrough && terminalSession == nil
-        panel.alphaValue = model.preferences.opacity
+        let activeState = terminalSession.flatMap { hostStateProvider?($0.server.id) } ?? model
+        panel.appearance = activeState.preferences.appearance.nativeAppearance
+        panel.level = activeState.preferences.alwaysOnTop ? .floating : .normal
+        panel.collectionBehavior = activeState.preferences.allSpaces ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.fullScreenAuxiliary]
+        panel.ignoresMouseEvents = activeState.preferences.clickThrough && terminalSession == nil
+        panel.alphaValue = activeState.preferences.opacity
         let oldFrame = panel.frame
-        let isCompactOnly = terminalSession == nil && model.preferences.compact
-        let visibleCount = model.preferences.moduleOrder.filter { !model.preferences.hiddenModules.contains($0) }.count
+        let isCompactOnly = terminalSession == nil && activeState.preferences.compact
+        let visibleCount = activeState.preferences.moduleOrder.filter { !activeState.preferences.hiddenModules.contains($0) }.count
         let height: CGFloat = terminalSession != nil
             ? terminalHeight
             : (isCompactOnly ? Self.compactPanelHeight : min(740, max(190, CGFloat(visibleCount) * 95 + 90)))
         let screen = MonitorScreenGeometry.visibleFrame(for: panel)
-        let size = ServerDetailLayout.size(monitorWidth: model.preferences.width, terminalExpanded: terminalSession != nil,
-            terminalWidth: terminalWidth, height: height, screen: screen.size)
-        let columnWidth = ServerDetailLayout.monitorColumnWidth(model.preferences.width, terminalExpanded: terminalSession != nil)
+        let effectiveCollapsed = terminalSession != nil && monitorCollapsed
+        let size = ServerDetailLayout.size(monitorWidth: activeState.preferences.width, terminalExpanded: terminalSession != nil,
+            monitorCollapsed: effectiveCollapsed, terminalWidth: terminalWidth, height: height, screen: screen.size)
+        let columnWidth = ServerDetailLayout.monitorColumnWidth(activeState.preferences.width, terminalExpanded: terminalSession != nil, monitorCollapsed: effectiveCollapsed)
         let desired = CGRect(x: oldFrame.minX, y: oldFrame.maxY - size.height, width: size.width, height: size.height)
         let targetFrame = PanelLayout.reachableFrame(desired, visibleFrames: MonitorScreenGeometry.visibleFrames)
         let minSize: NSSize
         let maxSize: NSSize
         if terminalSession != nil {
-            minSize = NSSize(width: columnWidth + 401, height: 280)
+            let minWidth = effectiveCollapsed ? ServerDetailLayout.minimumTerminalWidth : columnWidth + 401
+            minSize = NSSize(width: minWidth, height: 280)
             maxSize = NSSize(width: screen.width, height: 1000)
         } else if isCompactOnly {
             minSize = NSSize(width: 280, height: Self.compactPanelHeight)
@@ -97,7 +108,13 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         }
         applyingFrame = true
         if panel.isVisible || terminalSession != nil { renderContent() }
-        if let terminalSession {
+        presentation.syncWorkspaceContext(
+            hostState: activeState,
+            openTabs: openTabs,
+            availableServers: availableServersProvider?() ?? activeState.servers,
+            monitorCollapsed: effectiveCollapsed
+        )
+        if let terminalSession, !terminalSession.hasStarted || !animated {
             terminalSession.prepareViewport(windowSize: targetFrame.size, monitorWidth: columnWidth)
         }
         presentation.transition(window: panel,
@@ -108,8 +125,24 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         applyingFrame = false
     }
 
-    func toggleTerminal(_ session: SSHTerminalSession) {
+    func syncTabs(_ sessions: [SSHTerminalSession], active: SSHTerminalSession) {
+        for item in sessions where !openTabs.contains(where: { $0 === item }) {
+            openTabs.append(item)
+        }
+        if !openTabs.contains(where: { $0 === active }) {
+            openTabs.append(active)
+        }
+        terminalSession?.isPresented = false
+        terminalSession = active
+        active.isPresented = true
+    }
+
+    func toggleTerminal(_ session: SSHTerminalSession, initialTabs: [SSHTerminalSession] = []) {
         if terminalSession != nil { collapseTerminal(); return }
+        openTabs = initialTabs.isEmpty ? [session] : initialTabs
+        if !openTabs.contains(where: { $0 === session }) {
+            openTabs.append(session)
+        }
         terminalSession = session
         session.isPresented = true
         renderContent()
@@ -118,22 +151,101 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         session.activate(in: panel, focus: true)
     }
+
+    func toggleMonitorCollapsed() {
+        guard terminalSession != nil else { return }
+        monitorCollapsed.toggle()
+        applyPreferences(animated: true)
+    }
+
+    func selectTab(_ tabID: UUID) {
+        guard let target = openTabs.first(where: { $0.id == tabID }) else { return }
+        terminalSession?.isPresented = false
+        terminalSession?.inputFocused = false
+        terminalSession = target
+        target.isPresented = true
+        activateTabProvider?(target.id)
+        applyPreferences(animated: false)
+        target.activate(in: panel, focus: true)
+    }
+
+    func addSameServerTab() {
+        let hostID = terminalSession?.server.id ?? model.server.id
+        let created = createAdditionalTabProvider?(hostID)
+            ?? SSHTerminalSession(
+                instanceNumber: openTabs.filter { $0.server.id == hostID }.count + 1,
+                server: terminalSession?.server ?? model.server,
+                isDemo: model.isDemo,
+                presenter: AuthenticationPresenter()
+            )
+        if let lastIdx = openTabs.lastIndex(where: { $0.server.id == hostID }) {
+            openTabs.insert(created, at: lastIdx + 1)
+        } else {
+            openTabs.append(created)
+        }
+        selectTab(created.id)
+    }
+
+    func openServerTab(_ serverID: UUID) {
+        if let existing = openTabs.first(where: { $0.server.id == serverID }) {
+            selectTab(existing.id)
+            return
+        }
+        guard let target = openServerTabProvider?(serverID) else { return }
+        openTabs.append(target)
+        selectTab(target.id)
+    }
+
+    func closeTab(_ tabID: UUID) {
+        guard let idx = openTabs.firstIndex(where: { $0.id == tabID }) else { return }
+        let removed = openTabs.remove(at: idx)
+        removed.isPresented = false
+        removed.inputFocused = false
+        removeUnusedTabProvider?(tabID)
+        if openTabs.isEmpty {
+            terminalSession = nil
+            monitorCollapsed = false
+            panel.makeFirstResponder(nil)
+            applyPreferences(animated: true)
+            onTerminalCollapsed?()
+            return
+        }
+        if terminalSession?.id == tabID {
+            let next = openTabs[min(max(0, idx - 1), openTabs.count - 1)]
+            selectTab(next.id)
+        } else {
+            applyPreferences(animated: false)
+        }
+    }
+
     func collapseTerminal() {
         guard let session = terminalSession else { return }
         panel.makeFirstResponder(nil)
         session.isPresented = false; session.inputFocused = false
+        for tab in openTabs { tab.isPresented = false; tab.inputFocused = false }
+        openTabs.removeAll()
         terminalSession = nil
+        monitorCollapsed = false
         applyPreferences(animated: true)
         onTerminalCollapsed?()
     }
     private func renderContent() {
         guard !contentInstalled else { return }
         contentInstalled = true
-        let view = ServerDetailWorkspace(state: model, presentation: presentation,
+        let view = ServerDetailWorkspace(
+            state: model,
+            presentation: presentation,
             connectTerminal: { [weak self] in
                 guard let self, let terminal = self.terminalSession else { return }
                 terminal.activate(in: self.panel, focus: true)
-            }, collapseTerminal: { [weak self] in self?.collapseTerminal() })
+            },
+            collapseTerminal: { [weak self] in self?.collapseTerminal() },
+            toggleMonitorCollapsed: { [weak self] in self?.toggleMonitorCollapsed() },
+            selectTerminalTab: { [weak self] tabID in self?.selectTab(tabID) },
+            closeTerminalTab: { [weak self] tabID in self?.closeTab(tabID) },
+            addSameServerTab: { [weak self] in self?.addSameServerTab() },
+            openServerTab: { [weak self] serverID in self?.openServerTab(serverID) }
+        )
         let hosting = floatingHostingView(rootView: view)
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -152,7 +264,12 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     func windowWillStartLiveResize(_ notification: Notification) { presentation.finish() }
     func windowDidEndLiveResize(_ notification: Notification) {
         if let terminalSession {
-            terminalWidth = ServerDetailLayout.terminalWidthBudget(windowWidth: panel.frame.width, monitorWidth: model.preferences.width)
+            let activeState = hostStateProvider?(terminalSession.server.id) ?? model
+            terminalWidth = ServerDetailLayout.terminalWidthBudget(
+                windowWidth: panel.frame.width,
+                monitorWidth: activeState.preferences.width,
+                monitorCollapsed: monitorCollapsed
+            )
             terminalHeight = max(280, panel.frame.height)
             terminalSession.refreshDimensions(); persistFrame(); return
         }

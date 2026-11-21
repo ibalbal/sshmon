@@ -96,30 +96,30 @@ struct PanelView: View {
                 Circle().fill(statusColor(at: date)).frame(width: 6, height: 6)
                     .help(terminalExpanded ? "\(cleanLabel(model.title)) · \(demo ? "演示数据" : model.connectionMessage)" : (demo ? "演示数据" : model.connectionMessage))
                     .accessibilityLabel(demo ? "演示数据" : model.connectionMessage)
-                if !terminalExpanded {
-                    if previewActions != nil {
-                        Text(cleanLabel(model.title)).font(.system(size: 15, weight: .semibold))
+                if previewActions != nil {
+                    Text(cleanLabel(model.title)).font(.system(size: terminalExpanded ? 13 : 15, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle).help(model.title)
+                } else {
+                    Menu {
+                        ForEach(model.servers) { server in Button(cleanLabel(server.displayName)) { model.selectServer(server.id) } }
+                        Divider(); Button("添加服务器…") { model.showSettings?() }
+                    } label: {
+                        Text(cleanLabel(model.title)).font(.system(size: terminalExpanded ? 13 : 15, weight: .semibold))
                             .lineLimit(1).truncationMode(.middle).help(model.title)
-                    } else {
-                        Menu {
-                            ForEach(model.servers) { server in Button(cleanLabel(server.displayName)) { model.selectServer(server.id) } }
-                            Divider(); Button("添加服务器…") { model.showSettings?() }
-                        } label: {
-                            Text(cleanLabel(model.title)).font(.system(size: 15, weight: .semibold))
-                                .lineLimit(1).truncationMode(.middle).help(model.title)
-                        }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
-                    }
+                    }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                HStack(spacing: terminalExpanded ? 2 : 3) {
-                    Button {
-                        if let previewActions { previewActions.openTerminal() }
-                        else { model.openTerminal?() }
-                    } label: {
-                        Image(systemName: "terminal").frame(width: 20, height: 22)
-                            .foregroundStyle(terminalExpanded ? MonitorColor.mint : MonitorColor.secondary)
-                    }.help(terminalExpanded ? "关闭终端（仅保留监控）" : (model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端"))
-                        .accessibilityLabel(terminalExpanded ? "关闭 SSH 终端" : "打开 \(cleanLabel(model.title)) SSH 终端")
+                HStack(spacing: terminalExpanded ? 1 : 3) {
+                    if !terminalExpanded {
+                        Button {
+                            if let previewActions { previewActions.openTerminal() }
+                            else { model.openTerminal?() }
+                        } label: {
+                            Image(systemName: "terminal").frame(width: 20, height: 22)
+                                .foregroundStyle(MonitorColor.secondary)
+                        }.help(model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端")
+                            .accessibilityLabel("打开 \(cleanLabel(model.title)) SSH 终端")
+                    }
                     Button { showHistory() } label: {
                         Image(systemName: "clock.arrow.circlepath").frame(width: 20, height: 22)
                             .foregroundStyle(model.historyVisible ? MonitorColor.mint : MonitorColor.secondary)

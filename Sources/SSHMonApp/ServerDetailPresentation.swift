@@ -1,12 +1,17 @@
 import AppKit
 import Combine
+import SSHMonCore
 
 /// One clock drives the native window, the metric column and the shell reveal.
 /// It can reverse from its current position without rebuilding the terminal.
 @MainActor
 final class ServerDetailPresentation: ObservableObject {
+    @Published private(set) var hostState: HostState?
     @Published private(set) var monitorWidth: CGFloat = 320
+    @Published private(set) var monitorCollapsed = false
     @Published private(set) var terminal: SSHTerminalSession?
+    @Published private(set) var openTabs: [SSHTerminalSession] = []
+    @Published private(set) var availableServers: [ServerDefinition] = []
     @Published private(set) var terminalOpacity: Double = 0
     @Published private(set) var isAnimating = false
     private var timer: Timer?
@@ -14,9 +19,31 @@ final class ServerDetailPresentation: ObservableObject {
     private weak var frozenTerminal: SSHShellView?
     private var startedAt: TimeInterval?
 
-    func prepare(terminal: SSHTerminalSession?, monitorWidth: CGFloat) {
+    func syncWorkspaceContext(hostState: HostState?,
+                              openTabs: [SSHTerminalSession],
+                              availableServers: [ServerDefinition],
+                              monitorCollapsed: Bool) {
+        if self.hostState !== hostState { self.hostState = hostState }
+        if !Self.sameSessions(self.openTabs, openTabs) { self.openTabs = openTabs }
+        if self.availableServers != availableServers { self.availableServers = availableServers }
+        if self.monitorCollapsed != monitorCollapsed { self.monitorCollapsed = monitorCollapsed }
+    }
+
+    private static func sameSessions(_ lhs: [SSHTerminalSession], _ rhs: [SSHTerminalSession]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (a, b) in zip(lhs, rhs) where a !== b { return false }
+        return true
+    }
+
+    func prepare(terminal: SSHTerminalSession?, monitorWidth: CGFloat, hostState: HostState? = nil,
+                 openTabs: [SSHTerminalSession] = [], availableServers: [ServerDefinition] = [],
+                 monitorCollapsed: Bool = false) {
         cancel()
+        self.hostState = hostState
         self.terminal = terminal
+        self.openTabs = openTabs
+        self.availableServers = availableServers
+        self.monitorCollapsed = monitorCollapsed
         self.monitorWidth = monitorWidth
         terminalOpacity = terminal == nil ? 0 : 1
     }

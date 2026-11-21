@@ -844,6 +844,103 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertFalse(termView.hasMarkedText())
     }
 
+    @MainActor
+    func testMultiTabSameServerCrossServerMonitorSyncAndMonitorCollapse() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        defer { dock.shutdown() }
+        dock.panel.orderFrontRegardless()
+        let hostA = model.servers[0].id
+        let hostB = model.servers[1].id
+
+        // 1. Open initial terminal on host A
+        dock.openTerminal(for: hostA)
+        try await settle(dock.presentation)
+        let tabA1 = try XCTUnwrap(dock.presentation.terminal)
+        tabA1.terminal.feed(text: "\r\nTAB_A1_OUTPUT\r\n")
+        XCTAssertEqual(dock.presentation.openTabs.count, 1)
+        XCTAssertEqual(tabA1.tabTitle(sameHostCount: 1), model.servers[0].displayName)
+        XCTAssertTrue(dock.presentation.hostState === model.states[hostA])
+        let initialHostingView = dock.preview.contentView?.subviews.last
+
+        // 2. Open second terminal tab on the SAME server (Icon 1)
+        dock.session.addSameServerTerminalTab()
+        try await settle(dock.presentation)
+        let tabA2 = try XCTUnwrap(dock.presentation.terminal)
+        XCTAssertFalse(tabA2 === tabA1, "Adding a same-server tab must create an independent terminal session")
+        XCTAssertEqual(tabA2.server.id, hostA)
+        XCTAssertEqual(dock.presentation.openTabs.count, 2)
+        XCTAssertEqual(tabA1.tabTitle(sameHostCount: 2), "\(model.servers[0].displayName) · 1")
+        XCTAssertEqual(tabA2.tabTitle(sameHostCount: 2), "\(model.servers[0].displayName) · 2")
+        tabA2.terminal.feed(text: "\r\nTAB_A2_OUTPUT\r\n")
+        XCTAssertFalse(buffer(tabA1.terminal).contains("TAB_A2_OUTPUT"))
+        XCTAssertTrue(buffer(tabA2.terminal).contains("TAB_A2_OUTPUT"))
+
+        // 3. Open another server's terminal tab in the same workspace (Icon 2) -> left monitor syncs to host B
+        dock.session.openServerTerminalTab(hostB)
+        try await settle(dock.presentation)
+        let tabB1 = try XCTUnwrap(dock.presentation.terminal)
+        XCTAssertEqual(tabB1.server.id, hostB)
+        XCTAssertEqual(dock.presentation.openTabs.count, 3)
+        XCTAssertEqual(dock.session.previewID, hostB)
+        XCTAssertTrue(dock.presentation.hostState === model.states[hostB],
+                      "Opening/selecting host B's terminal tab must sync left monitor state to host B")
+        XCTAssertTrue(dock.preview.contentView?.subviews.last === initialHostingView,
+                      "Cross-server tab switch must update workspace in-place without recreating NSHostingView")
+        tabB1.showPreview()
+        tabB1.terminal.feed(text: "\r\nTAB_B1_OUTPUT\r\n")
+
+        // 4. Switch back to tabA1 -> left monitor syncs back to host A
+        dock.session.selectTerminalTab(tabA1.id)
+        try await settle(dock.presentation)
+        XCTAssertTrue(dock.presentation.terminal === tabA1)
+        XCTAssertEqual(dock.session.previewID, hostA)
+        XCTAssertTrue(dock.presentation.hostState === model.states[hostA],
+                      "Selecting tabA1 must restore host A's monitor state on the left")
+        XCTAssertTrue(buffer(tabA1.terminal).contains("TAB_A1_OUTPUT"))
+
+        // 5. Collapse left monitor column -> outer window width stays fixed while terminal widens
+        let outerWidthBeforeCollapse = dock.preview.frame.width
+        let colsWithMonitor = tabA1.columns
+        XCTAssertEqual(dock.presentation.monitorWidth, 240, accuracy: 0.5)
+        XCTAssertFalse(dock.presentation.monitorCollapsed)
+
+        dock.session.toggleMonitorCollapsed()
+        try await settle(dock.presentation)
+        dock.preview.contentView?.layoutSubtreeIfNeeded()
+        tabA1.refreshDimensions()
+        XCTAssertTrue(dock.presentation.monitorCollapsed)
+        XCTAssertEqual(dock.presentation.monitorWidth, 0, accuracy: 0.5)
+        XCTAssertEqual(dock.preview.frame.width, outerWidthBeforeCollapse, accuracy: 1,
+                       "Pushing terminal leftward to hide monitor must preserve outer window width")
+        XCTAssertGreaterThan(tabA1.columns, colsWithMonitor + 15,
+                             "Hiding the 240pt monitor column must hand extra columns to the PTY")
+
+        // Toggle again restores 240pt monitor column
+        dock.session.toggleMonitorCollapsed()
+        try await settle(dock.presentation)
+        XCTAssertFalse(dock.presentation.monitorCollapsed)
+        XCTAssertEqual(dock.presentation.monitorWidth, 240, accuracy: 0.5)
+
+        // 6. Closing a tab or closing the terminal pane via 'x' must NOT destroy started sessions
+        dock.session.closeTerminalTab(tabB1.id)
+        try await settle(dock.presentation)
+        XCTAssertEqual(dock.presentation.openTabs.count, 2)
+        XCTAssertTrue(buffer(tabB1.terminal).contains("TAB_B1_OUTPUT"),
+                      "Closing tab chip must hide the tab without terminating/wiping its session")
+
+        dock.session.closeTerminalPane()
+        try await settle(dock.presentation)
+        XCTAssertFalse(dock.session.terminalExpanded)
+        XCTAssertEqual(model.sessions(for: hostA).count, 2,
+                       "Closing SSH terminal view via x must preserve all started sessions in background")
+        XCTAssertTrue(buffer(tabA1.terminal).contains("TAB_A1_OUTPUT"))
+        XCTAssertTrue(buffer(tabA2.terminal).contains("TAB_A2_OUTPUT"))
+
+        await model.shutdown()
+    }
+
     @MainActor private func settle(_ presentation: ServerDetailPresentation) async throws {
         for _ in 0..<80 {
             if !presentation.isAnimating { return }

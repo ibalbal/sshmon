@@ -14,6 +14,15 @@ final class MonitorDockSession: ObservableObject {
     @Published private(set) var terminalExpanded = false
     @Published private(set) var terminalInputFocused = false
     @Published private(set) var terminalOpenHostIDs: Set<UUID> = []
+    @Published private(set) var visibleTerminalTabIDs: [UUID] = []
+    @Published private(set) var activeTerminalTabID: UUID?
+    @Published var monitorCollapsed = false {
+        didSet {
+            if oldValue != monitorCollapsed {
+                changedMonitorLayout?()
+            }
+        }
+    }
     @Published private(set) var lastAdvance: TimeInterval = 0
     @Published var query = "" { didSet { changedFilter?() } }
     @Published var alertsOnly = false { didSet { changedFilter?() } }
@@ -32,6 +41,7 @@ final class MonitorDockSession: ObservableObject {
     var focusPreview: (() -> Void)?
     var activateTerminal: (() -> Void)?
     var changedWorkspace: (() -> Void)?
+    var changedMonitorLayout: (() -> Void)?
     var terminalInputIsFocused: (() -> Bool)?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -42,7 +52,15 @@ final class MonitorDockSession: ObservableObject {
             || self.preferences.carouselEnabled != preferences.carouselEnabled
             || self.preferences.carouselInterval != preferences.carouselInterval
         self.ids = preferences.orderedIDs(ids); self.preferences = preferences
-        terminalOpenHostIDs.formIntersection(Set(ids))
+        let validIDSet = Set(self.ids)
+        terminalOpenHostIDs.formIntersection(validIDSet)
+        visibleTerminalTabIDs = visibleTerminalTabIDs.filter {
+            guard let tab = model.session(byTabID: $0) else { return false }
+            return validIDSet.contains(tab.server.id)
+        }
+        if let active = activeTerminalTabID, !visibleTerminalTabIDs.contains(active) {
+            activeTerminalTabID = visibleTerminalTabIDs.last
+        }
         interaction.synchronize(ids: self.ids, preferred: preferences.selectedHostID, now: now)
         if selectedChanged, let id = preferences.selectedHostID, ids.contains(id) {
             interaction.choose(id, hold: false, now: now)
@@ -58,21 +76,176 @@ final class MonitorDockSession: ObservableObject {
     func interactionClockReset() { interaction.resetClock(now: now); publish() }
     func hover(_ id: UUID, entered: Bool) {
         guard preferences.hoverPreview else { return }
-        if terminalExpanded, let previewID, model.existingTerminalSession(for: previewID)?.isPinned == true { return }
+        if terminalExpanded, let previewID {
+            let activeSession = activeTerminalTabID.flatMap { model.session(byTabID: $0) }
+                ?? model.existingTerminalSession(for: previewID)
+            if activeSession?.isPinned == true { return }
+        }
         refreshTerminalFocus()
         interaction.hover(id, entered: entered, now: now); publish()
     }
     func refreshTerminalFocus() { interaction.setTerminalInputFocused(terminalInputIsFocused?() ?? false, now: now) }
+
+    func resolvedVisibleTabs() -> [SSHTerminalSession] {
+        var seen = Set<UUID>()
+        var result: [SSHTerminalSession] = []
+        for tabID in visibleTerminalTabIDs where seen.insert(tabID).inserted {
+            if let tab = model.session(byTabID: tabID), ids.contains(tab.server.id) {
+                result.append(tab)
+            }
+        }
+        if visibleTerminalTabIDs.count != result.count {
+            visibleTerminalTabIDs = result.map(\.id)
+        }
+        return result
+    }
+
+    func ensureHostTabsVisible(_ id: UUID, preferredTabID: UUID? = nil) {
+        guard ids.contains(id) else { return }
+        var hostSessions = model.sessions(for: id)
+        if hostSessions.isEmpty, let created = model.prepareSharedTerminal(for: id) {
+            hostSessions = [created]
+        }
+        for session in hostSessions where !visibleTerminalTabIDs.contains(session.id) {
+            if let lastSameHostIdx = visibleTerminalTabIDs.lastIndex(where: { model.session(byTabID: $0)?.server.id == id }) {
+                visibleTerminalTabIDs.insert(session.id, at: lastSameHostIdx + 1)
+            } else {
+                visibleTerminalTabIDs.append(session.id)
+            }
+        }
+        if let preferred = preferredTabID,
+           hostSessions.contains(where: { $0.id == preferred }) {
+            activeTerminalTabID = preferred
+            model.setActiveTerminalTab(preferred)
+        } else if let current = activeTerminalTabID,
+                  hostSessions.contains(where: { $0.id == current }) {
+            model.setActiveTerminalTab(current)
+        } else if let active = model.existingTerminalSession(for: id) ?? hostSessions.last {
+            activeTerminalTabID = active.id
+            model.setActiveTerminalTab(active.id)
+        }
+    }
+
+    func toggleMonitorCollapsed() {
+        guard terminalExpanded else { return }
+        monitorCollapsed.toggle()
+    }
+
+    func addSameServerTerminalTab() {
+        guard let id = previewID, ids.contains(id),
+              let created = model.createAdditionalTerminalSession(for: id) else { return }
+        if let lastSameHostIdx = visibleTerminalTabIDs.lastIndex(where: { model.session(byTabID: $0)?.server.id == id }) {
+            visibleTerminalTabIDs.insert(created.id, at: lastSameHostIdx + 1)
+        } else {
+            visibleTerminalTabIDs.append(created.id)
+        }
+        activeTerminalTabID = created.id
+        terminalOpenHostIDs.insert(id)
+        interaction.choose(id, hold: true, now: now)
+        interaction.setTerminalExpanded(true, now: now)
+        publish()
+        changedWorkspace?()
+        activateTerminal?()
+    }
+
+    func openServerTerminalTab(_ serverID: UUID) {
+        guard ids.contains(serverID) else { return }
+        let existingVisibleForHost = resolvedVisibleTabs().filter { $0.server.id == serverID }
+        if let target = existingVisibleForHost.first(where: { $0.id == model.existingTerminalSession(for: serverID)?.id })
+            ?? existingVisibleForHost.last {
+            selectTerminalTab(target.id)
+        } else {
+            openTerminal(serverID)
+        }
+    }
+
+    func selectTerminalTab(_ tabID: UUID) {
+        guard let tab = model.session(byTabID: tabID), ids.contains(tab.server.id) else { return }
+        if !visibleTerminalTabIDs.contains(tabID) {
+            visibleTerminalTabIDs.append(tabID)
+        }
+        let previousHost = previewID
+        activeTerminalTabID = tabID
+        model.setActiveTerminalTab(tabID)
+        terminalOpenHostIDs.insert(tab.server.id)
+        interaction.choose(tab.server.id, hold: true, now: now)
+        interaction.setTerminalExpanded(true, now: now)
+        publish()
+        model.updateDockPreferences { $0.selectedHostID = tab.server.id }
+        if previousHost == tab.server.id {
+            changedWorkspace?()
+        }
+        activateTerminal?()
+    }
+
+    func closeTerminalTab(_ tabID: UUID) {
+        let currentIndex = visibleTerminalTabIDs.firstIndex(of: tabID)
+        let closedHostID = model.session(byTabID: tabID)?.server.id
+        visibleTerminalTabIDs.removeAll { $0 == tabID }
+        model.removeIdleDuplicateSessionIfUnused(tabID)
+        let remaining = resolvedVisibleTabs()
+        if let closedHostID, !remaining.contains(where: { $0.server.id == closedHostID }) {
+            terminalOpenHostIDs.remove(closedHostID)
+        }
+        guard !remaining.isEmpty else {
+            activeTerminalTabID = nil
+            monitorCollapsed = false
+            interaction.setTerminalExpanded(false, now: now)
+            publish()
+            return
+        }
+        let nextTab: SSHTerminalSession
+        if let currentActive = activeTerminalTabID,
+           let stillActive = remaining.first(where: { $0.id == currentActive }) {
+            nextTab = stillActive
+        } else if let idx = currentIndex {
+            let clamped = min(max(0, idx - 1), remaining.count - 1)
+            nextTab = remaining[clamped]
+        } else {
+            nextTab = remaining[remaining.count - 1]
+        }
+        let previousHost = previewID
+        activeTerminalTabID = nextTab.id
+        model.setActiveTerminalTab(nextTab.id)
+        terminalOpenHostIDs.insert(nextTab.server.id)
+        interaction.choose(nextTab.server.id, hold: true, now: now)
+        interaction.setTerminalExpanded(true, now: now)
+        publish()
+        model.updateDockPreferences { $0.selectedHostID = nextTab.server.id }
+        if previousHost == nextTab.server.id {
+            changedWorkspace?()
+        }
+        activateTerminal?()
+    }
+
+    func closeTerminalPane() {
+        visibleTerminalTabIDs.removeAll()
+        activeTerminalTabID = nil
+        terminalOpenHostIDs.removeAll()
+        monitorCollapsed = false
+        interaction.setTerminalExpanded(false, now: now)
+        publish()
+    }
+
     func setTerminalExpanded(_ value: Bool) {
         if let id = previewID {
-            if value { terminalOpenHostIDs.insert(id) }
-            else { terminalOpenHostIDs.remove(id) }
+            if value {
+                terminalOpenHostIDs.insert(id)
+                ensureHostTabsVisible(id)
+            } else {
+                terminalOpenHostIDs.remove(id)
+                visibleTerminalTabIDs.removeAll { model.session(byTabID: $0)?.server.id == id }
+                monitorCollapsed = false
+            }
+        } else if !value {
+            monitorCollapsed = false
         }
         interaction.setTerminalExpanded(value, now: now); publish()
     }
     func openTerminal(_ id: UUID) {
         guard ids.contains(id) else { return }
         terminalOpenHostIDs.insert(id)
+        ensureHostTabsVisible(id)
         interaction.choose(id, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)
         publish()
@@ -80,11 +253,18 @@ final class MonitorDockSession: ObservableObject {
         activateTerminal?()
     }
     func closeTerminal(for id: UUID? = nil) {
-        let target = id ?? previewID
-        if let target { terminalOpenHostIDs.remove(target) }
-        if target == nil || previewID == target {
+        guard let target = id else {
+            closeTerminalPane()
+            return
+        }
+        terminalOpenHostIDs.remove(target)
+        visibleTerminalTabIDs.removeAll { model.session(byTabID: $0)?.server.id == target }
+        if previewID == target {
+            monitorCollapsed = false
             interaction.setTerminalExpanded(false, now: now)
             publish()
+        } else {
+            changedWorkspace?()
         }
     }
     func pointer(dock: Bool? = nil, preview: Bool? = nil) {
@@ -94,6 +274,9 @@ final class MonitorDockSession: ObservableObject {
         guard ids.contains(id) else { return }
         interaction.choose(id, hold: true, now: now)
         let restoreTerminal = terminalOpenHostIDs.contains(id)
+        if restoreTerminal {
+            ensureHostTabsVisible(id)
+        }
         interaction.setTerminalExpanded(restoreTerminal, now: now)
         publish()
         model.updateDockPreferences { $0.selectedHostID = id }
@@ -150,6 +333,9 @@ final class MonitorDockSession: ObservableObject {
         var restoredTerminal = false
         if let nextPreview = interaction.previewID, nextPreview != previewID {
             let shouldExpand = terminalOpenHostIDs.contains(nextPreview)
+            if shouldExpand {
+                ensureHostTabsVisible(nextPreview)
+            }
             if interaction.terminalExpanded != shouldExpand {
                 interaction.setTerminalExpanded(shouldExpand, now: now)
             }
@@ -246,6 +432,18 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             }
         session.changedPreview = { [weak self] in self?.renderPreview(); self?.updateTimerCadence() }
         session.changedWorkspace = { [weak self] in self?.renderPreview(); self?.updateTimerCadence() }
+        session.changedMonitorLayout = { [weak self] in
+            guard let self else { return }
+            if let id = self.session.previewID, let state = self.model.states[id] {
+                self.presentation.syncWorkspaceContext(
+                    hostState: state,
+                    openTabs: self.session.resolvedVisibleTabs(),
+                    availableServers: self.model.orderedDockServers,
+                    monitorCollapsed: self.session.monitorCollapsed
+                )
+            }
+            self.positionPreview(animated: true)
+        }
         session.terminalInputIsFocused = { [weak self] in
             guard let self, self.session.terminalExpanded, self.preview.isVisible, self.preview.isKeyWindow,
                   let terminal = self.presentedTerminal else { return false }
@@ -420,7 +618,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         if session.terminalExpanded, let id = session.previewID {
             terminalWidth = ServerDetailLayout.terminalWidthBudget(
                 windowWidth: preview.frame.width,
-                monitorWidth: model.states[id]?.preferences.width ?? 320)
+                monitorWidth: model.states[id]?.preferences.width ?? 320,
+                monitorCollapsed: session.monitorCollapsed)
         }
         presentedTerminal?.refreshDimensions()
     }
@@ -488,10 +687,11 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     private func renderPreview() {
         let modeChanged = layoutWasExpanded != session.terminalExpanded
+        let previousTerminal = presentedTerminal
         presentedTerminal?.isPresented = false
         presentedTerminal?.inputFocused = false
         if preview.firstResponder is any FloatingDragExcluding { preview.makeFirstResponder(nil) }
-        let wasExpanded = presentedTerminal != nil
+        let wasExpanded = previousTerminal != nil
         presentedTerminal = nil
         guard !stopped, panel.isVisible, let id = session.previewID, let state = model.states[id] else {
             presentation.prepare(terminal: nil, monitorWidth: 320)
@@ -501,30 +701,72 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             return
         }
         let sameHost = renderedHostID == id && preview.contentView != nil
+        let reuseExpandedWorkspace = preview.contentView != nil && session.terminalExpanded && wasExpanded
         let switching = !sameHost && preview.isVisible && preview.contentView != nil && !session.terminalExpanded && !wasExpanded
-        let terminal = session.terminalExpanded ? model.prepareSharedTerminal(for: id) : nil
+        let visibleTabs: [SSHTerminalSession]
+        let terminal: SSHTerminalSession?
+        if session.terminalExpanded {
+            panelsCollapseSharedHost(id)
+            session.ensureHostTabsVisible(id, preferredTabID: session.activeTerminalTabID)
+            visibleTabs = session.resolvedVisibleTabs()
+            if let activeID = session.activeTerminalTabID,
+               let matched = visibleTabs.first(where: { $0.id == activeID && $0.server.id == id }) {
+                terminal = matched
+            } else {
+                terminal = model.prepareSharedTerminal(for: id)
+            }
+        } else {
+            visibleTabs = []
+            terminal = nil
+        }
         presentedTerminal = terminal
         terminal?.isPresented = true
-        if sameHost, let container = preview.contentView {
+        let effectiveCollapsed = session.terminalExpanded && session.monitorCollapsed
+        if sameHost || reuseExpandedWorkspace, let container = preview.contentView {
             // A previous narrow host fade must not retain a second observer of
-            // this presentation when the shell starts expanding.
+            // this presentation when the shell starts expanding or switches tabs.
             for child in container.subviews.dropLast() { child.removeFromSuperview() }
             container.subviews.last?.alphaValue = 1
-        }
-        if !sameHost {
-            presentation.prepare(terminal: terminal,
-                monitorWidth: ServerDetailLayout.monitorColumnWidth(state.preferences.width, terminalExpanded: session.terminalExpanded))
-            let actions = PanelPreviewActions(detach: { [weak self] in self?.session.detach(id) },
-                                              dismiss: { [weak self] in self?.session.dismiss() },
-                                              openTerminal: { [weak self] in
-                                                  guard let self else { return }
-                                                  self.toggleTerminal()
-                                              }, resetPosition: { [weak self] in self?.resetPreviewPosition() })
-            let content = ServerDetailWorkspace(state: state, presentation: presentation, previewActions: actions,
+            presentation.syncWorkspaceContext(
+                hostState: state,
+                openTabs: visibleTabs,
+                availableServers: model.orderedDockServers,
+                monitorCollapsed: effectiveCollapsed
+            )
+            renderedHostID = id
+        } else {
+            presentation.prepare(
+                terminal: terminal,
+                monitorWidth: ServerDetailLayout.monitorColumnWidth(state.preferences.width, terminalExpanded: session.terminalExpanded, monitorCollapsed: effectiveCollapsed),
+                hostState: state,
+                openTabs: visibleTabs,
+                availableServers: model.orderedDockServers,
+                monitorCollapsed: effectiveCollapsed
+            )
+            let actions = PanelPreviewActions(
+                detach: { [weak self] in
+                    guard let self, let currentID = self.session.previewID else { return }
+                    self.session.detach(currentID)
+                },
+                dismiss: { [weak self] in self?.session.dismiss() },
+                openTerminal: { [weak self] in self?.toggleTerminal() },
+                resetPosition: { [weak self] in self?.resetPreviewPosition() }
+            )
+            let content = ServerDetailWorkspace(
+                state: state,
+                presentation: presentation,
+                previewActions: actions,
                 connectTerminal: { [weak self] in
                     guard let self else { return }
                     self.presentedTerminal?.activate(in: self.preview, focus: true)
-                }, collapseTerminal: { [weak self] in self?.session.closeTerminal(for: id) })
+                },
+                collapseTerminal: { [weak self] in self?.session.closeTerminalPane() },
+                toggleMonitorCollapsed: { [weak self] in self?.session.toggleMonitorCollapsed() },
+                selectTerminalTab: { [weak self] tabID in self?.session.selectTerminalTab(tabID) },
+                closeTerminalTab: { [weak self] tabID in self?.session.closeTerminalTab(tabID) },
+                addSameServerTab: { [weak self] in self?.session.addSameServerTerminalTab() },
+                openServerTab: { [weak self] serverID in self?.session.openServerTerminalTab(serverID) }
+            )
             let hosting = floatingHostingView(rootView: content
                 .onHover { [weak self] entered in self?.session.pointer(preview: entered) }
                 .simultaneousGesture(TapGesture().onEnded { [weak self] in self?.session.keepOpen() }),
@@ -578,13 +820,17 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             self?.presentedTerminal?.refreshDimensions()
         }
     }
+    private func panelsCollapseSharedHost(_ id: UUID) {
+        _ = model.prepareSharedTerminal(for: id)
+    }
     private func positionPreview(animated: Bool = false, resetAnchor: Bool = false) {
         guard session.previewID != nil, !presentation.isAnimating || animated else { return }
         let screen = MonitorScreenGeometry.visibleFrame(for: panel)
         let width = session.previewID.flatMap { model.states[$0]?.preferences.width } ?? 340
+        let effectiveCollapsed = session.terminalExpanded && session.monitorCollapsed
         let size = ServerDetailLayout.size(monitorWidth: width, terminalExpanded: session.terminalExpanded,
-            terminalWidth: terminalWidth, height: previewHeight, screen: screen.size)
-        let columnWidth = ServerDetailLayout.monitorColumnWidth(width, terminalExpanded: session.terminalExpanded)
+            monitorCollapsed: effectiveCollapsed, terminalWidth: terminalWidth, height: previewHeight, screen: screen.size)
+        let columnWidth = ServerDetailLayout.monitorColumnWidth(width, terminalExpanded: session.terminalExpanded, monitorCollapsed: effectiveCollapsed)
         if session.terminalExpanded && !layoutWasExpanded && preview.isVisible && narrowFrameBeforeExpansion == nil { narrowFrameBeforeExpansion = preview.frame }
         let manual = detailPlacement.topLeft != nil
         let keepPosition = !resetAnchor && preview.isVisible && (session.terminalExpanded || layoutWasExpanded)
@@ -600,11 +846,14 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         if !manual && session.terminalExpanded && frame.intersects(panel.frame) {
             frame = MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
         }
-        if session.terminalExpanded {
-            presentedTerminal?.prepareViewport(windowSize: frame.size, monitorWidth: columnWidth)
+        if session.terminalExpanded, let presentedTerminal, !presentedTerminal.hasStarted || !animated {
+            presentedTerminal.prepareViewport(windowSize: frame.size, monitorWidth: columnWidth)
         }
+        let minWidth: CGFloat = session.terminalExpanded
+            ? (effectiveCollapsed ? ServerDetailLayout.minimumTerminalWidth : columnWidth + 401)
+            : width
         presentation.transition(window: preview, frame: frame, monitorWidth: columnWidth, terminal: presentedTerminal,
-            minimumSize: NSSize(width: session.terminalExpanded ? columnWidth + 401 : width, height: 280),
+            minimumSize: NSSize(width: minWidth, height: 280),
             maximumSize: NSSize(width: session.terminalExpanded ? screen.width : width, height: screen.height),
             animated: animated) { [weak self] in
                 guard let self else { return }

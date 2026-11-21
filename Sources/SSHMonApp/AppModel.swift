@@ -39,7 +39,9 @@ final class AppModel: ObservableObject {
     private(set) var states: [UUID: HostState] = [:]
     private var connections: [UUID: ConnectionController] = [:]
     private var panels: [UUID: FloatingPanelController] = [:]
-    private var terminals: [UUID: SSHTerminalSession] = [:]
+    private var terminalSessions: [SSHTerminalSession] = []
+    private var activeTerminalByHost: [UUID: UUID] = [:]
+    private var nextTerminalInstanceByHost: [UUID: Int] = [:]
     private var observations: [UUID: AnyCancellable] = [:]
     private var meshObservation: AnyCancellable?
     private var strip: MultiHostStripController?
@@ -250,6 +252,12 @@ final class AppModel: ObservableObject {
         state.persistenceWarning = services.persistenceWarning
         let connection = ConnectionController(model: state, presenter: presenter)
         let panel = FloatingPanelController(model: state)
+        panel.hostStateProvider = { [weak self] hostID in self?.states[hostID] }
+        panel.availableServersProvider = { [weak self] in self?.orderedDockServers ?? [] }
+        panel.createAdditionalTabProvider = { [weak self] hostID in self?.createAdditionalTerminalSession(for: hostID) }
+        panel.openServerTabProvider = { [weak self] hostID in self?.terminalSession(for: hostID) }
+        panel.activateTabProvider = { [weak self] tabID in self?.setActiveTerminalTab(tabID) }
+        panel.removeUnusedTabProvider = { [weak self] tabID in self?.removeIdleDuplicateSessionIfUnused(tabID) }
         panel.onTerminalCollapsed = { [weak self] in
             self?.strip?.collapseTerminal(for: server.id)
         }
@@ -441,10 +449,39 @@ final class AppModel: ObservableObject {
         panels[id]?.hide(); detachedHostIDs.remove(id); persistDetachedPanels()
         refreshDetailVisibility()
     }
-    func terminalSession(for id: UUID) -> SSHTerminalSession? {
+    func sessions(for id: UUID) -> [SSHTerminalSession] {
+        terminalSessions.filter { $0.server.id == id }
+    }
+    func session(byTabID tabID: UUID) -> SSHTerminalSession? {
+        terminalSessions.first { $0.id == tabID }
+    }
+    func setActiveTerminalTab(_ tabID: UUID) {
+        guard let session = session(byTabID: tabID) else { return }
+        activeTerminalByHost[session.server.id] = tabID
+    }
+    func removeIdleDuplicateSessionIfUnused(_ tabID: UUID) {
+        guard let idx = terminalSessions.firstIndex(where: { $0.id == tabID }) else { return }
+        let target = terminalSessions[idx]
+        let siblings = sessions(for: target.server.id)
+        // Closing a tab in UI never disconnects an active/started session; only prune
+        // an untouched idle duplicate so empty extra tabs don't accumulate.
+        guard !target.hasStarted, target.status == .idle, siblings.count > 1 else {
+            if activeTerminalByHost[target.server.id] == tabID {
+                activeTerminalByHost[target.server.id] = siblings.first(where: { $0.id != tabID })?.id
+            }
+            return
+        }
+        terminalSessions.remove(at: idx)
+        if activeTerminalByHost[target.server.id] == tabID {
+            activeTerminalByHost[target.server.id] = sessions(for: target.server.id).last?.id
+        }
+    }
+    private func makeTerminalSession(for id: UUID) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[id] else { return nil }
-        if let session = terminals[id] { return session }
+        let instance = (nextTerminalInstanceByHost[id] ?? 0) + 1
+        nextTerminalInstanceByHost[id] = instance
         let session = SSHTerminalSession(
+            instanceNumber: instance,
             server: state.server,
             isDemo: isDemo,
             presenter: presenter,
@@ -457,24 +494,45 @@ final class AppModel: ObservableObject {
             }
         )
         session.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
-        terminals[id] = session
+        if let lastSameHostIndex = terminalSessions.lastIndex(where: { $0.server.id == id }) {
+            terminalSessions.insert(session, at: lastSameHostIndex + 1)
+        } else {
+            terminalSessions.append(session)
+        }
+        activeTerminalByHost[id] = session.id
         return session
     }
-    func existingTerminalSession(for id: UUID) -> SSHTerminalSession? { terminals[id] }
+    func terminalSession(for id: UUID) -> SSHTerminalSession? {
+        if let existing = existingTerminalSession(for: id) { return existing }
+        return makeTerminalSession(for: id)
+    }
+    @discardableResult
+    func createAdditionalTerminalSession(for id: UUID) -> SSHTerminalSession? {
+        makeTerminalSession(for: id)
+    }
+    func existingTerminalSession(for id: UUID) -> SSHTerminalSession? {
+        if let activeID = activeTerminalByHost[id],
+           let match = terminalSessions.first(where: { $0.id == activeID && $0.server.id == id }) {
+            return match
+        }
+        return terminalSessions.first { $0.server.id == id }
+    }
     func prepareSharedTerminal(for id: UUID) -> SSHTerminalSession? {
         panels[id]?.collapseTerminal()
         return terminalSession(for: id)
     }
     func openTerminal(for id: UUID, toggle: Bool = true) {
         guard !isUpdatingServers, let session = terminalSession(for: id), let panel = panels[id] else { return }
+        let hostTabs = sessions(for: id)
         strip?.handoffTerminalPreview(for: id)
         detachedHostIDs.insert(id)
         if panel.terminalSession != nil && (!toggle || !panel.panel.isVisible) {
+            panel.syncTabs(hostTabs, active: session)
             panel.show()
             panel.panel.makeKeyAndOrderFront(nil)
             session.activate(in: panel.panel, focus: true)
         } else {
-            panel.toggleTerminal(session)
+            panel.toggleTerminal(session, initialTabs: hostTabs)
         }
         persistDetachedPanels()
         refreshDetailVisibility()
@@ -482,7 +540,11 @@ final class AppModel: ObservableObject {
     private func discardTerminal(for id: UUID) {
         panels[id]?.collapseTerminal()
         strip?.collapseTerminal(for: id)
-        terminals.removeValue(forKey: id)?.stop()
+        let matching = terminalSessions.filter { $0.server.id == id }
+        terminalSessions.removeAll { $0.server.id == id }
+        activeTerminalByHost.removeValue(forKey: id)
+        nextTerminalInstanceByHost.removeValue(forKey: id)
+        for session in matching { session.stop() }
     }
     func showTerminalPreview() {
         guard isDemo, let id = selectedID else { return }
@@ -591,7 +653,7 @@ final class AppModel: ObservableObject {
             panel.applyPreferences()
         }
         let isDark = AppAppearanceStore.shared.resolvedIsDark()
-        for session in terminals.values {
+        for session in terminalSessions {
             session.refreshAppearance(isDark: isDark)
         }
         appearanceDidChange?(value)
@@ -712,8 +774,10 @@ final class AppModel: ObservableObject {
         GlobalHotKeyCenter.shared.unregister()
         watchBridge.stop()
         strip?.shutdown()
-        for terminal in terminals.values { terminal.stop() }
-        terminals.removeAll()
+        for terminal in terminalSessions { terminal.stop() }
+        terminalSessions.removeAll()
+        activeTerminalByHost.removeAll()
+        nextTerminalInstanceByHost.removeAll()
         pendingPasswords.discardAll()
         for state in states.values { state.isShuttingDown = true }
         for connection in connections.values { connection.disconnect() }
@@ -785,7 +849,7 @@ final class AppModel: ObservableObject {
         }
     }
     func checkTerminalsAfterNetworkOrWake() {
-        for terminal in terminals.values { terminal.handleNetworkOrWakeChange() }
+        for terminal in terminalSessions { terminal.handleNetworkOrWakeChange() }
     }
     func suspendAll() { strip?.setSuspended(true); for connection in connections.values { connection.suspend() } }
     func resumeAll() {
