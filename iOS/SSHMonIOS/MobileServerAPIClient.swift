@@ -138,6 +138,7 @@ public struct MobileAlertEventItem: Codable, Equatable, Sendable, Identifiable {
         case "memory": return "内存占用"
         case "disk": return "磁盘容量"
         case "offline": return "节点离线"
+        case "security": return "安全防护"
         default: return metric.uppercased()
         }
     }

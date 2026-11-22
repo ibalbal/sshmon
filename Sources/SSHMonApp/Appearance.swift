@@ -73,6 +73,7 @@ enum MonitorColor {
     )
     static let blue = adaptive(NSColor(srgbRed: 0.46, green: 0.71, blue: 0.94, alpha: 1), NSColor(srgbRed: 0.13, green: 0.40, blue: 0.68, alpha: 1))
     static let copper = adaptive(NSColor(srgbRed: 0.91, green: 0.66, blue: 0.40, alpha: 1), NSColor(srgbRed: 0.60, green: 0.32, blue: 0.10, alpha: 1))
+    static let coral = adaptive(NSColor(srgbRed: 0.94, green: 0.44, blue: 0.42, alpha: 1), NSColor(srgbRed: 0.76, green: 0.18, blue: 0.18, alpha: 1))
     static let line = adaptive(.white.withAlphaComponent(0.10), .black.withAlphaComponent(0.12))
     static let border = adaptive(.white.withAlphaComponent(0.18), .black.withAlphaComponent(0.18))
 }

@@ -21,10 +21,11 @@ import (
 )
 
 const (
-	AlertMetricCPU     = "cpu"
-	AlertMetricMemory  = "memory"
-	AlertMetricDisk    = "disk"
-	AlertMetricOffline = "offline"
+	AlertMetricCPU      = "cpu"
+	AlertMetricMemory   = "memory"
+	AlertMetricDisk     = "disk"
+	AlertMetricOffline  = "offline"
+	AlertMetricSecurity = "security"
 
 	AlertKindTriggered = "triggered"
 	AlertKindRecovered = "recovered"
@@ -720,9 +721,43 @@ func metricChineseLabel(metric string) string {
 		return "磁盘"
 	case AlertMetricOffline:
 		return "离线"
+	case AlertMetricSecurity:
+		return "安全"
 	default:
 		return metric
 	}
+}
+
+// EmitSecurityEvent persists a high-priority security audit alert and dispatches it immediately
+// to all registered notification channels (including Time-Sensitive APNs push to iPhone / Watch).
+func (e *AlertEngine) EmitSecurityEvent(userID, hostID, hostName, title, body string, now time.Time) AlertNotification {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if strings.TrimSpace(hostID) == "" {
+		hostID = NodeHostUUID("security:" + userID)
+	}
+	if strings.TrimSpace(hostName) == "" {
+		hostName = "账号安全中心"
+	}
+	ev := AlertNotification{
+		ID:        uuid.NewString(),
+		HostID:    hostID,
+		HostName:  sanitizeSnapshotName(hostName),
+		Metric:    AlertMetricSecurity,
+		Kind:      AlertKindTriggered,
+		Value:     1,
+		Threshold: 1,
+		Title:     title,
+		Body:      body,
+		Message:   body,
+		SampledAt: now.UTC(),
+		CreatedAt: now.UTC(),
+	}
+	if userID != "" {
+		e.persistAndEnqueue(userID, ev)
+	}
+	return ev
 }
 
 func buildMetricNotification(hostID, hostName, metric, kind string, val, threshold float64, sampledAt, now time.Time) AlertNotification {

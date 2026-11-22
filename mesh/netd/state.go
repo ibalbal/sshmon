@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	DaemonVersion = "0.7.1"
-	identityFile  = "identity.json"
-	sessionFile   = "session.json"
+	DaemonVersion  = "0.7.2"
+	identityFile   = "identity.json"
+	sessionFile    = "session.json"
+	knownPeersFile = "known_peers.json"
 )
 
 type persistedIdentity struct {
@@ -53,13 +54,25 @@ func ExpandPath(p string) string {
 	return p
 }
 
-// EnsureSecureDir creates dir (and parents) with 0700 permissions and enforces 0700 on dir.
+// EnsureSecureDir creates dir (and parents) with 0700 permissions, rejects symlinks, and enforces 0700 on dir.
 func EnsureSecureDir(dir string) error {
 	if dir == "" {
 		return errors.New("empty directory path")
 	}
+	if st, err := os.Lstat(dir); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return fmt.Errorf("security error: %s is a symlink or not a directory", dir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lstat %s: %w", dir, err)
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("mkdir %s: %w", dir, err)
+	}
+	if st, err := os.Lstat(dir); err != nil {
+		return fmt.Errorf("lstat %s: %w", dir, err)
+	} else if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return fmt.Errorf("security error: %s is not a real directory", dir)
 	}
 	if err := os.Chmod(dir, 0700); err != nil {
 		return fmt.Errorf("chmod 0700 %s: %w", dir, err)
@@ -240,4 +253,30 @@ func saveSession(stateDir string, sess *persistedSession) error {
 		return err
 	}
 	return WriteSecureFile(filepath.Join(stateDir, sessionFile), raw)
+}
+
+func loadKnownPeerKeys(stateDir string) map[string]string {
+	out := make(map[string]string)
+	path := filepath.Join(stateDir, knownPeersFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	_ = os.Chmod(path, 0600)
+	_ = json.Unmarshal(raw, &out)
+	if out == nil {
+		out = make(map[string]string)
+	}
+	return out
+}
+
+func saveKnownPeerKeys(stateDir string, pinned map[string]string) error {
+	if pinned == nil {
+		pinned = map[string]string{}
+	}
+	raw, err := json.MarshalIndent(pinned, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteSecureFile(filepath.Join(stateDir, knownPeersFile), raw)
 }

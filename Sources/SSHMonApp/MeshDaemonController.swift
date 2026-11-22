@@ -18,6 +18,7 @@ final class MeshDaemonController: ObservableObject {
     @Published private(set) var pingingNodeIDs: Set<String> = []
     @Published var bannerMessage = ""
     @Published var bannerIsError = false
+    @Published var totpRequiredForLogin = false
     @Published var latestCreatedShare: MeshShareCodeInfo?
     @Published var serverURLInput: String {
         didSet {
@@ -138,6 +139,12 @@ final class MeshDaemonController: ObservableObject {
     }
 
     static func linkBadgeText(for peer: MeshPeerRuntimeStatus) -> String {
+        if peer.keyConflict {
+            return "🔴 公钥变更已阻断"
+        }
+        if peer.node.pendingApproval {
+            return "🟠 待审批隔离"
+        }
         guard peer.node.online else { return "离线" }
         switch peer.linkType {
         case .direct:
@@ -610,10 +617,15 @@ final class MeshDaemonController: ObservableObject {
 
     // MARK: - User Actions & Security Guardrails
 
-    func authenticate(isRegister: Bool, username: String, password: String, deviceName: String) async {
+    func authenticate(isRegister: Bool, username: String, password: String, totpCode: String = "", deviceName: String) async {
         let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let validServer = MeshShareLinkParser.validateServerURL(serverURLInput) else {
-            setBanner("协调服务器地址无效，请输入完整的 https:// 或 http:// 地址。", isError: true)
+            let trimmedURL = serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if trimmedURL.hasPrefix("http://") {
+                setBanner("安全拦截：公网协调服务器必须使用 https:// 加密协议（仅本机 127.0.0.1 调试允许 http://）。", isError: true)
+            } else {
+                setBanner("协调服务器地址无效，请输入完整的 https:// 服务器地址。", isError: true)
+            }
             return
         }
         guard !cleanUser.isEmpty else {
@@ -622,6 +634,10 @@ final class MeshDaemonController: ObservableObject {
         }
         guard !password.isEmpty else {
             setBanner("请输入登录密码。", isError: true)
+            return
+        }
+        if isRegister && password.count < 8 {
+            setBanner("安全策略要求：新账号密码长度至少为 8 位字符。", isError: true)
             return
         }
         let resolvedDevice = deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -633,6 +649,7 @@ final class MeshDaemonController: ObservableObject {
             next.serverUrl = validServer
             next.user?.username = cleanUser
             status = next
+            totpRequiredForLogin = false
             setBanner("演示模式：已切换账号预览为 @\(cleanLabel(cleanUser))。", isError: false)
             return
         }
@@ -644,13 +661,18 @@ final class MeshDaemonController: ObservableObject {
         do {
             let next = isRegister
                 ? try await client.register(serverURL: validServer, username: cleanUser, password: password, deviceName: resolvedDevice)
-                : try await client.login(serverURL: validServer, username: cleanUser, password: password, deviceName: resolvedDevice)
+                : try await client.loginWithTOTP(serverURL: validServer, username: cleanUser, password: password, totpCode: totpCode, deviceName: resolvedDevice, timeout: 20)
             serverURLInput = validServer
+            totpRequiredForLogin = false
             applyStatus(next)
             triggerLocalNetworkAuthorizationIfNeeded()
             setBanner(isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。", isError: false)
         } catch {
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            let msg = cleanLabel(error.localizedDescription)
+            if !isRegister && (msg.contains("两步验证") || msg.contains("2FA") || msg.lowercased().contains("totp")) {
+                totpRequiredForLogin = true
+            }
+            setBanner(msg, isError: true)
         }
     }
 
@@ -675,16 +697,20 @@ final class MeshDaemonController: ObservableObject {
 
     func updateSelfPolicy(_ nextPolicy: MeshNodeSelfPolicy) async {
         let enablingPTY = nextPolicy.allowHostPTY && !status.selfPolicy.allowHostPTY
-        if enablingPTY {
+        let enablingConnector = nextPolicy.actAsConnector && !status.selfPolicy.actAsConnector
+        if enablingPTY || enablingConnector {
+            let authReason = enablingPTY
+                ? "开启本机直连终端授信需要验证你的 Mac 管理员/登录身份"
+                : "开启本机作为局域网穿透入口需要验证你的 Mac 管理员/登录身份"
             do {
-                let approved = try await ownerAuthenticator("开启本机直连终端授信需要验证你的 Mac 管理员/登录身份")
+                let approved = try await ownerAuthenticator(authReason)
                 guard approved else {
-                    setBanner("未通过身份验证，本机直连终端授信保持关闭。", isError: true)
+                    setBanner(enablingPTY ? "未通过身份验证，本机直连终端授信保持关闭。" : "未通过身份验证，内网穿透入口保持关闭。", isError: true)
                     objectWillChange.send()
                     return
                 }
             } catch {
-                setBanner("身份验证已取消或失败，本机直连终端授信保持关闭。", isError: true)
+                setBanner(enablingPTY ? "身份验证已取消或失败，本机直连终端授信保持关闭。" : "身份验证已取消或失败，内网穿透入口保持关闭。", isError: true)
                 objectWillChange.send()
                 return
             }
@@ -746,6 +772,53 @@ final class MeshDaemonController: ObservableObject {
             let next = try await client.refreshPeers()
             applyStatus(next)
             setBanner("已同步最新组网设备与授权列表。", isError: false)
+        } catch {
+            setBanner(cleanLabel(error.localizedDescription), isError: true)
+        }
+    }
+
+    func approvePeerNode(nodeID: String, approved: Bool) async {
+        if isDemo {
+            if let idx = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
+                status.peers[idx].node.pendingApproval = !approved
+            }
+            setBanner(approved ? "演示模式：已批准该设备入网。" : "演示模式：已隔离该设备。", isError: false)
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        do {
+            let next = try await client.approveNode(nodeID: nodeID, approved: approved)
+            applyStatus(next)
+            setBanner(approved ? "已批准该设备接入组网。" : "已将该设备移入待审批隔离。", isError: false)
+        } catch {
+            setBanner(cleanLabel(error.localizedDescription), isError: true)
+        }
+    }
+
+    func trustChangedPeerKey(nodeID: String) async {
+        do {
+            let ok = try await ownerAuthenticator("确认信任对端节点变更后的新 Ed25519 公钥需要验证你的 Mac 身份")
+            guard ok else { return }
+        } catch {
+            setBanner("身份验证已取消，保持锁定阻断该节点。", isError: true)
+            return
+        }
+        if isDemo {
+            if let idx = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
+                status.peers[idx].keyConflict = false
+            }
+            setBanner("演示模式：已重新锁定新节点公钥。", isError: false)
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        do {
+            let next = try await client.trustPeerKey(nodeID: nodeID)
+            applyStatus(next)
+            setBanner("已更新并重新固定该节点的 Ed25519 公钥指纹。", isError: false)
         } catch {
             setBanner(cleanLabel(error.localizedDescription), isError: true)
         }

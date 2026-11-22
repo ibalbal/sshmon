@@ -1422,7 +1422,11 @@ func TestRelayAutoReconnectAndTokenRefreshOn401(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		tok := r.URL.Query().Get("token")
+		if r.URL.Query().Get("token") != "" {
+			http.Error(w, "token must not leak in URL query", http.StatusBadRequest)
+			return
+		}
+		tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
 		if tok != "fresh-jwt" {
 			http.Error(w, "expired", http.StatusUnauthorized)
 			return
@@ -1478,5 +1482,103 @@ func TestRelayAutoReconnectAndTokenRefreshOn401(t *testing.T) {
 	case <-connCh:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for automatic /relay reconnect after server drop")
+	}
+}
+
+type countingBufferWriter struct {
+	buf    bytes.Buffer
+	writes int
+}
+
+func (cw *countingBufferWriter) Write(p []byte) (int, error) {
+	cw.writes++
+	return cw.buf.Write(p)
+}
+
+func TestPTYFrameWriterSingleWritePerFrame(t *testing.T) {
+	cw := &countingBufferWriter{}
+	fw := NewPTYFrameWriter(cw)
+
+	// 1. Single-keystroke frame (<= 512B stack fast-path) must emit 1 Write, not 2
+	if err := fw.WriteData([]byte("a")); err != nil {
+		t.Fatalf("WriteData small failed: %v", err)
+	}
+	if cw.writes != 1 {
+		t.Fatalf("expected 1 coalesced Write for keystroke frame, got %d", cw.writes)
+	}
+
+	// 2. Large output chunk (> 512B heap path) must also emit 1 Write per frame
+	large := bytes.Repeat([]byte("x"), 2048)
+	if err := fw.WriteData(large); err != nil {
+		t.Fatalf("WriteData large failed: %v", err)
+	}
+	if cw.writes != 2 {
+		t.Fatalf("expected 2 total Writes after 2 frames, got %d", cw.writes)
+	}
+
+	r := bufio.NewReader(&cw.buf)
+	ft1, p1, err := ReadPTYFrame(r)
+	if err != nil || ft1 != proto.PTYFrameData || string(p1) != "a" {
+		t.Fatalf("unexpected frame 1: ft=%d p=%q err=%v", ft1, string(p1), err)
+	}
+	ft2, p2, err := ReadPTYFrame(r)
+	if err != nil || ft2 != proto.PTYFrameData || !bytes.Equal(p2, large) {
+		t.Fatalf("unexpected frame 2: ft=%d len=%d err=%v", ft2, len(p2), err)
+	}
+}
+
+func TestDirectHeadStartAvoidsPinningFirstStreamToRelay(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+
+	owner := proto.UserInfo{ID: "user-headstart", Username: "eve", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+
+	var relayedPackets atomic.Int64
+	relaySrv := startMockRelayServer(t, &relayedPackets)
+	peerA.MagicSock().ConfigureRelay(relaySrv.URL, "tok-a", peerA.SelfNodeID())
+	peerB.MagicSock().ConfigureRelay(relaySrv.URL, "tok-b", peerB.SelfNodeID())
+	time.Sleep(80 * time.Millisecond)
+
+	peerB.UpsertPeer(proto.NodeInfo{
+		ID:          peerA.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "hs-peer-a",
+		PublicKey:   peerA.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints:   []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerA.UDPPort()), Kind: "lan"}},
+	})
+	peerA.UpsertPeer(proto.NodeInfo{
+		ID:          peerB.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "hs-peer-b",
+		PublicKey:   peerB.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints:   []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "lan"}},
+	})
+
+	// Explicitly clear any prewarmed VerifiedUDPAddr so getOrDialPeer exercises cold P2P head-start
+	peerA.MagicSock().InvalidatePeerDirect(peerB.SelfNodeID())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Open a long-lived stream immediately: stream #1 MUST land on LinkDirect, NOT LinkRelay!
+	stream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind:       proto.StreamPingDiag,
+		ClientTime: time.Now().UnixNano(),
+	})
+	if err != nil {
+		t.Fatalf("OpenPeerStream failed: %v", err)
+	}
+	_ = stream.Close()
+
+	if resp.LinkType != proto.LinkDirect {
+		t.Fatalf("expected stream #1 to land on LinkDirect instead of Relay, got %s", resp.LinkType)
+	}
+	if relayedPackets.Load() != 0 {
+		t.Fatalf("expected 0 relayed packets when direct LAN endpoint is reachable, got %d", relayedPackets.Load())
 	}
 }

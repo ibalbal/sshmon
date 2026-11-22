@@ -14,8 +14,6 @@ if ! command -v go >/dev/null 2>&1; then
   exit 1
 fi
 
-export GOSUMDB="${GOSUMDB:-off}"
-export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
 export GOCACHE="${GOCACHE:-/tmp/sm-gocache-ios}"
 
 # Locate shared offline module cache (works in both main repo and git worktrees)
@@ -27,12 +25,16 @@ fi
 
 if [[ -d "$ROOT/.build/gopath/pkg/mod" ]]; then
   export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+  export GOSUMDB="${GOSUMDB:-off}"
   export GOPATH="$ROOT/.build/gopath"
   export GOMODCACHE="$ROOT/.build/gopath/pkg/mod"
 elif [[ -n "$MAIN_REPO_ROOT" && -d "$MAIN_REPO_ROOT/.build/gopath/pkg/mod" ]]; then
   export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+  export GOSUMDB="${GOSUMDB:-off}"
   export GOPATH="$MAIN_REPO_ROOT/.build/gopath"
   export GOMODCACHE="$MAIN_REPO_ROOT/.build/gopath/pkg/mod"
+else
+  export GOPROXY="${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"
 fi
 
 STAGE_DIR="$ROOT/.build/mobile-stage"

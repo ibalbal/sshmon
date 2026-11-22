@@ -663,7 +663,7 @@ func (s *Server) handleGetSnapshots(w http.ResponseWriter, r *http.Request) {
 	s.signal.NotifyUserMetricsRate(user.ID, fastSyncIntervalSeconds)
 
 	merged := s.snapshots.listUserHosts(user.ID)
-	authorizedNodes := s.buildAuthorizedNodesForUser(user.ID, "")
+	authorizedNodes := s.buildAuthorizedNodesForUser(user.ID, "", false)
 
 	for i := range authorizedNodes {
 		n := &authorizedNodes[i]

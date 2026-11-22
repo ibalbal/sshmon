@@ -106,21 +106,26 @@ func (pw *PTYFrameWriter) WriteFrame(frameType byte, payload []byte) error {
 	if len(payload) > maxPTYFrameBytes {
 		return errors.New("pty frame payload exceeds max size")
 	}
-	var hdr [5]byte
-	hdr[0] = frameType
-	binary.BigEndian.PutUint32(hdr[1:5], uint32(len(payload)))
 
 	pw.mu.Lock()
 	defer pw.mu.Unlock()
-	if err := writeAll(pw.w, hdr[:]); err != nil {
-		return err
+
+	// Coalesce the 5-byte frame header and payload into a single Write call so interactive
+	// keystrokes and echoes never emit two separate Unix socket / QUIC STREAM / Relay WS packets.
+	const smallPayloadStackLimit = 512
+	if len(payload) <= smallPayloadStackLimit {
+		var stackBuf [5 + smallPayloadStackLimit]byte
+		stackBuf[0] = frameType
+		binary.BigEndian.PutUint32(stackBuf[1:5], uint32(len(payload)))
+		copy(stackBuf[5:], payload)
+		return writeAll(pw.w, stackBuf[:5+len(payload)])
 	}
-	if len(payload) > 0 {
-		if err := writeAll(pw.w, payload); err != nil {
-			return err
-		}
-	}
-	return nil
+
+	combined := make([]byte, 5+len(payload))
+	combined[0] = frameType
+	binary.BigEndian.PutUint32(combined[1:5], uint32(len(payload)))
+	copy(combined[5:], payload)
+	return writeAll(pw.w, combined)
 }
 
 func (pw *PTYFrameWriter) WriteData(data []byte) error {
@@ -233,6 +238,10 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 	if authErr != nil {
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: authErr.Error(), LinkType: linkType})
 		_ = bs.Close()
+		// If caller is not a recognized approved peer and failed GrantTicket authentication, close the QUIC connection immediately.
+		if _, known := d.findAnyKnownPeerByPubKey(callerPub); !known {
+			_ = conn.CloseWithError(quicErrUnauthorized, "unauthorized caller")
+		}
 		return
 	}
 	if grantReg != nil {

@@ -11,12 +11,18 @@ import (
 	"sshmon/mesh/proto"
 )
 
-var wsUpgrader = websocket.Upgrader{
-	ReadBufferSize:  32 * 1024,
-	WriteBufferSize: 32 * 1024,
-	CheckOrigin: func(r *http.Request) bool {
-		return true
-	},
+func (h *SignalHub) newUpgrader() websocket.Upgrader {
+	return websocket.Upgrader{
+		ReadBufferSize:  32 * 1024,
+		WriteBufferSize: 32 * 1024,
+		CheckOrigin: func(r *http.Request) bool {
+			pubURL := ""
+			if h.srv != nil {
+				pubURL = h.srv.getSettings().PublicServerURL
+			}
+			return IsAllowedBrowserOrigin(r, pubURL)
+		},
+	}
 }
 
 type signalConn struct {
@@ -261,7 +267,8 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ws, err := wsUpgrader.Upgrade(w, r, nil)
+	upgrader := h.newUpgrader()
+	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
@@ -272,7 +279,12 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	// Enqueue initial peers_snapshot BEFORE publishing sc into h.conns so peers_snapshot
 	// is strictly guaranteed to be the first message delivered on the WebSocket.
-	peers := h.srv.buildAuthorizedNodesForUser(user.ID, nodeID)
+	var peers []proto.NodeInfo
+	if !node.PendingApproval {
+		peers = h.srv.buildAuthorizedNodesForUser(user.ID, nodeID, false)
+	} else {
+		peers = []proto.NodeInfo{}
+	}
 	sc.Send(proto.SignalEnvelope{
 		Type:      "peers_snapshot",
 		ToNodeID:  nodeID,

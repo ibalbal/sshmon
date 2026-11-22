@@ -23,28 +23,36 @@ import (
 )
 
 type UserModel struct {
-	ID           string    `gorm:"primaryKey;type:varchar(64)"`
-	Username     string    `gorm:"type:varchar(64);uniqueIndex;not null"`
-	PasswordHash string    `gorm:"type:varchar(255);not null"`
-	Role         string    `gorm:"type:varchar(16);not null;index"`
-	Disabled     bool      `gorm:"not null;default:false"`
-	MaxNodes     int       `gorm:"not null;default:20"`
-	RelayKbpsCap int       `gorm:"not null;default:4096"`
-	CreatedAt    time.Time `gorm:"not null"`
-	UpdatedAt    time.Time `gorm:"not null"`
+	ID                     string    `gorm:"primaryKey;type:varchar(64)"`
+	Username               string    `gorm:"type:varchar(64);uniqueIndex;not null"`
+	PasswordHash           string    `gorm:"type:varchar(255);not null"`
+	Role                   string    `gorm:"type:varchar(16);not null;index"`
+	Disabled               bool      `gorm:"not null;default:false"`
+	MaxNodes               int       `gorm:"not null;default:20"`
+	RelayKbpsCap           int       `gorm:"not null;default:4096"`
+	TokenVersion           int       `gorm:"not null;default:1"`
+	TOTPEnabled            bool      `gorm:"not null;default:false"`
+	TOTPSecret             string    `gorm:"type:varchar(128)"`
+	TOTPPendingSecret      string    `gorm:"type:varchar(128)"`
+	TOTPRecoveryHashesJSON string    `gorm:"type:text"`
+	RequireNodeApproval    bool      `gorm:"not null;default:false"`
+	CreatedAt              time.Time `gorm:"not null"`
+	UpdatedAt              time.Time `gorm:"not null"`
 }
 
 func (UserModel) TableName() string { return "users" }
 
 func (u *UserModel) ToProto() proto.UserInfo {
 	return proto.UserInfo{
-		ID:           u.ID,
-		Username:     u.Username,
-		Role:         u.Role,
-		Disabled:     u.Disabled,
-		MaxNodes:     u.MaxNodes,
-		RelayKbpsCap: u.RelayKbpsCap,
-		CreatedAt:    u.CreatedAt,
+		ID:                  u.ID,
+		Username:            u.Username,
+		Role:                u.Role,
+		Disabled:            u.Disabled,
+		MaxNodes:            u.MaxNodes,
+		RelayKbpsCap:        u.RelayKbpsCap,
+		TOTPEnabled:         u.TOTPEnabled,
+		RequireNodeApproval: u.RequireNodeApproval,
+		CreatedAt:           u.CreatedAt,
 	}
 }
 
@@ -56,6 +64,8 @@ type NodeModel struct {
 	OSType           string    `gorm:"type:varchar(32)"`
 	Version          string    `gorm:"type:varchar(64)"`
 	PublicKey        string    `gorm:"type:varchar(255)"`
+	KeyVerified      bool      `gorm:"not null;default:false"`
+	PendingApproval  bool      `gorm:"not null;default:false;index"`
 	NATType          string    `gorm:"type:varchar(32);not null;default:'unknown'"`
 	Online           bool      `gorm:"not null;default:false;index"`
 	EndpointsJSON    string    `gorm:"type:text"`
@@ -140,6 +150,9 @@ func (n *NodeModel) ToProto(ownerUsername string, online bool) proto.NodeInfo {
 		OSType:           n.OSType,
 		Version:          n.Version,
 		PublicKey:        n.PublicKey,
+		KeyFingerprint:   proto.PublicKeyFingerprint(n.PublicKey),
+		KeyVerified:      n.KeyVerified,
+		PendingApproval:  n.PendingApproval,
 		NATType:          nat,
 		Online:           online,
 		Endpoints:        n.Endpoints(),
@@ -387,14 +400,20 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 		if dbDSN != ":memory:" && !strings.HasPrefix(dbDSN, "file:") {
 			dir := filepath.Dir(dbDSN)
 			if dir != "" && dir != "." {
-				if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+				if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
 					return nil, fmt.Errorf("create sqlite data directory: %w", mkErr)
 				}
+				_ = os.Chmod(dir, 0o700)
 			}
 		}
 		db, err = gorm.Open(gormlite.Open(dbDSN), gormCfg)
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite db: %w", err)
+		}
+		if dbDSN != ":memory:" && !strings.HasPrefix(dbDSN, "file:") {
+			_ = os.Chmod(dbDSN, 0o600)
+			_ = os.Chmod(dbDSN+"-wal", 0o600)
+			_ = os.Chmod(dbDSN+"-shm", 0o600)
 		}
 		sqlDB, sqlErr := db.DB()
 		if sqlErr != nil {

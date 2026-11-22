@@ -15,6 +15,7 @@ final class SSHMonitorArgumentsTests: XCTestCase {
         XCTAssertEqual(result["stricthostkeychecking"], "ask")
         XCTAssertEqual(result["batchmode"], "no")
         XCTAssertEqual(result["pubkeyauthentication"], "false")
+        XCTAssertTrue(["none", "none none"].contains(result["ipqos"] ?? ""), "Must disable OpenSSH 10.x DSCP EF QoS to avoid ISP/Wi-Fi/TUN packet policing stalls, got: \(result["ipqos"] ?? "nil")")
     }
 
     func testRealOpenSSHCollectorsShareMasterAndNeverRequestAnotherPassword() throws {
@@ -24,6 +25,7 @@ final class SSHMonitorArgumentsTests: XCTestCase {
         XCTAssertEqual(result["batchmode"], "yes")
         XCTAssertTrue(["true", "yes"].contains(result["stricthostkeychecking"] ?? ""))
         XCTAssertEqual(result["proxycommand"], "/usr/bin/false")
+        XCTAssertTrue(["none", "none none"].contains(result["ipqos"] ?? ""), "got: \(result["ipqos"] ?? "nil")")
     }
 
     func testRealOpenSSHTimeoutIsIndependentForEachHost() throws {

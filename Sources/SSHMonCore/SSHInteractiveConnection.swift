@@ -11,6 +11,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
     }
 
     private let configuration: SSHConnectionConfiguration
+    private let needsLocaleNegotiation: Bool
     private let master = Process()
     private let broker: SSHAuthenticationBroker
     private let server: SSHAskpassServer
@@ -25,10 +26,12 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
 
     public init(configuration: SSHConnectionConfiguration, helperURL: URL,
                 credentialStore: any CredentialsStoring = CredentialsStore(),
+                needsLocaleNegotiation: Bool = true,
                 interaction: @escaping SSHInteraction) throws {
         try SSHArguments.validate(configuration)
         guard FileManager.default.isExecutableFile(atPath: helperURL.path) else { throw SSHError.helperUnavailable }
         self.configuration = configuration
+        self.needsLocaleNegotiation = needsLocaleNegotiation
         jump = try SSHJumpTransport.make(configuration: configuration, helperURL: helperURL, credentialStore: credentialStore, interaction: interaction)
         broker = SSHAuthenticationBroker(configuration: configuration, store: credentialStore, interaction: interaction)
         server = try SSHAskpassServer(helperURL: helperURL) { [broker] in broker.handle($0) }
@@ -107,6 +110,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                 }
             }
             let deadline = Date().addingTimeInterval(SSHTimeoutPolicy(seconds: configuration.connectionTimeoutSeconds).authenticationDeadline)
+            var socketPollCount = 0
             while !FileManager.default.fileExists(atPath: controlPath) {
                 try checkCancellation()
                 if !master.isRunning {
@@ -114,7 +118,8 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                     throw HostTrust.failure(for: errorText())
                 }
                 guard Date() < deadline else { throw SSHError.timedOut }
-                Thread.sleep(forTimeInterval: 0.04)
+                socketPollCount += 1
+                Thread.sleep(forTimeInterval: socketPollCount <= 40 ? 0.005 : 0.02)
             }
             try checkCancellation()
             // OpenSSH creates the mux listener only after successful authentication.
@@ -123,10 +128,10 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                 try checkCancellation()
                 guard master.isRunning else { throw SSHError.connectionFailed }
                 if try checkMasterReady() { ready = true; break }
-                if attempt < 4 { Thread.sleep(forTimeInterval: 0.05) }
+                if attempt < 4 { Thread.sleep(forTimeInterval: 0.015) }
             }
             guard ready, master.isRunning else { throw SSHError.connectionFailed }
-            let negotiated = probeRemoteUTF8Locale()
+            let negotiated = needsLocaleNegotiation ? probeRemoteUTF8Locale() : nil
             let warning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
             server.stopAccepting()
             broker.clearTransientSecrets()
@@ -182,6 +187,41 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         let requiresBootstrap: Bool
     }
 
+    private static func waitForProcessExit(
+        _ proc: Process,
+        timeout: TimeInterval,
+        exitSemaphore: DispatchSemaphore,
+        cancellationCheck: (() throws -> Void)? = nil
+    ) throws -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if let cancellationCheck {
+                do {
+                    try cancellationCheck()
+                } catch {
+                    proc.terminate()
+                    throw error
+                }
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                break
+            }
+            let slice = cancellationCheck != nil ? min(remaining, 0.04) : remaining
+            if exitSemaphore.wait(timeout: .now() + slice) == .success {
+                return true
+            }
+        }
+        if !proc.isRunning {
+            return true
+        }
+        proc.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
+            if proc.isRunning { _ = Darwin.kill(proc.processIdentifier, SIGKILL) }
+        }
+        return false
+    }
+
     private func runQuickMuxCommand(_ arguments: [String], environment: [String: String], timeout: TimeInterval = 0.4, maxBytes: Int = 256) -> String? {
         if (try? checkCancellation()) == nil { return nil }
         let proc = Process()
@@ -193,9 +233,12 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         proc.standardOutput = outPipe
         proc.standardError = FileHandle.nullDevice
         proc.environment = environment
+        let exitSem = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in exitSem.signal() }
         do {
             try proc.run()
         } catch {
+            proc.terminationHandler = nil
             try? outPipe.fileHandleForWriting.close()
             try? outRead.close()
             return nil
@@ -227,21 +270,10 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                 collected.append(chunk, limit: chunkLimit)
             }
         }
-        let deadline = Date().addingTimeInterval(timeout)
-        while proc.isRunning && Date() < deadline {
-            if (try? checkCancellation()) == nil {
-                proc.terminate()
-                return nil
-            }
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-        if proc.isRunning {
-            proc.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
-                if proc.isRunning { _ = Darwin.kill(proc.processIdentifier, SIGKILL) }
-            }
-            return nil
-        }
+        let exited = (try? Self.waitForProcessExit(proc, timeout: timeout, exitSemaphore: exitSem) {
+            try self.checkCancellation()
+        }) ?? false
+        guard exited else { return nil }
         _ = outGroup.wait(timeout: .now() + 0.1)
         guard proc.terminationStatus == 0 else { return nil }
         return collected.string().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -361,7 +393,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                     continuation.resume(returning: nil)
                     return
                 }
-                let script = #"sh -c 'me=$$; sshd_pid=$PPID; if [ -d /proc ]; then p=$me; while [ "$p" -gt 1 ] 2>/dev/null; do comm=$(cat "/proc/$p/comm" 2>/dev/null); case "$comm" in sshd*) sshd_pid=$p; break ;; esac; read -r line < "/proc/$p/stat" 2>/dev/null || break; rest=${line##*) }; set -- $rest; next=$2; [ -n "$next" ] && [ "$next" != "$p" ] || break; p=$next; done; best=""; for d in /proc/[0-9]*; do sp=${d#/proc/}; [ "$sp" = "$me" ] && continue; read -r line < "$d/stat" 2>/dev/null || continue; rest=${line##*) }; set -- $rest; [ "$2" = "$sshd_pid" ] || continue; if [ -n "$5" ] && [ "$5" != "0" ]; then tpgid=$6; if [ -n "$tpgid" ] && [ "$tpgid" -gt 0 ] 2>/dev/null && [ -e "/proc/$tpgid/cwd" ]; then best=$(readlink "/proc/$tpgid/cwd" 2>/dev/null); fi; if [ -z "$best" ] && [ -e "$d/cwd" ]; then best=$(readlink "$d/cwd" 2>/dev/null); fi; [ -n "$best" ] && break; fi; done; if [ -n "$best" ]; then printf "%s" "$best"; exit 0; fi; fi; if command -v pgrep >/dev/null 2>&1 && command -v lsof >/dev/null 2>&1; then for sp in $(pgrep -P "$sshd_pid" 2>/dev/null); do [ "$sp" = "$me" ] && continue; cwd=$(lsof -a -p "$sp" -d cwd -Fn 2>/dev/null | sed -n "s/^n//p" | head -n 1); if [ -n "$cwd" ]; then printf "%s" "$cwd"; exit 0; fi; done; fi; pwd'"#
+                let script = #"sh -c 'me=$$; sshd_pid=$PPID; if [ -d /proc ]; then p=$me; while [ "$p" -gt 1 ] 2>/dev/null; do comm=$(cat "/proc/$p/comm" 2>/dev/null); case "$comm" in sshd*) sshd_pid=$p; break ;; esac; read -r line < "/proc/$p/stat" 2>/dev/null || break; rest=${line##*) }; set -- $rest; next=$2; [ -n "$next" ] && [ "$next" != "$p" ] || break; p=$next; done; best=""; children=$(cat "/proc/$sshd_pid/task/$sshd_pid/children" 2>/dev/null); if [ -n "$children" ]; then for sp in $children; do [ "$sp" = "$me" ] && continue; read -r line < "/proc/$sp/stat" 2>/dev/null || continue; rest=${line##*) }; set -- $rest; if [ -n "$5" ] && [ "$5" != "0" ]; then tpgid=$6; if [ -n "$tpgid" ] && [ "$tpgid" -gt 0 ] 2>/dev/null && [ -e "/proc/$tpgid/cwd" ]; then best=$(readlink "/proc/$tpgid/cwd" 2>/dev/null); fi; if [ -z "$best" ] && [ -e "/proc/$sp/cwd" ]; then best=$(readlink "/proc/$sp/cwd" 2>/dev/null); fi; [ -n "$best" ] && break; fi; done; fi; if [ -z "$best" ]; then for d in /proc/[0-9]*; do sp=${d#/proc/}; [ "$sp" = "$me" ] && continue; read -r line < "$d/stat" 2>/dev/null || continue; rest=${line##*) }; set -- $rest; [ "$2" = "$sshd_pid" ] || continue; if [ -n "$5" ] && [ "$5" != "0" ]; then tpgid=$6; if [ -n "$tpgid" ] && [ "$tpgid" -gt 0 ] 2>/dev/null && [ -e "/proc/$tpgid/cwd" ]; then best=$(readlink "/proc/$tpgid/cwd" 2>/dev/null); fi; if [ -z "$best" ] && [ -e "$d/cwd" ]; then best=$(readlink "$d/cwd" 2>/dev/null); fi; [ -n "$best" ] && break; fi; done; fi; if [ -n "$best" ]; then printf "%s" "$best"; exit 0; fi; fi; if command -v pgrep >/dev/null 2>&1 && command -v lsof >/dev/null 2>&1; then for sp in $(pgrep -P "$sshd_pid" 2>/dev/null); do [ "$sp" = "$me" ] && continue; cwd=$(lsof -a -p "$sp" -d cwd -Fn 2>/dev/null | sed -n "s/^n//p" | head -n 1); if [ -n "$cwd" ]; then printf "%s" "$cwd"; exit 0; fi; done; fi; pwd'"#
                 let muxPrefix = Array(SSHArguments.monitorSession(configuration, controlPath: controlPath).dropLast(2))
                 let cleanEnv = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
                 let raw = runQuickMuxCommand(
@@ -389,28 +421,18 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         checker.standardOutput = FileHandle.nullDevice
         checker.standardError = FileHandle.nullDevice
         checker.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
+        let exitSem = DispatchSemaphore(value: 0)
+        checker.terminationHandler = { _ in exitSem.signal() }
         do {
             try checker.run()
         } catch {
+            checker.terminationHandler = nil
             throw SSHError.localPreparationFailure(error)
         }
-        let deadline = Date().addingTimeInterval(1)
-        while checker.isRunning && Date() < deadline {
-            do {
-                try checkCancellation()
-            } catch {
-                checker.terminate()
-                throw error
-            }
-            Thread.sleep(forTimeInterval: 0.01)
+        let exited = try Self.waitForProcessExit(checker, timeout: 1.0, exitSemaphore: exitSem) {
+            try self.checkCancellation()
         }
-        if checker.isRunning {
-            checker.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
-                if checker.isRunning { _ = Darwin.kill(checker.processIdentifier, SIGKILL) }
-            }
-            return false
-        }
+        guard exited else { return false }
         return checker.terminationStatus == 0
     }
 
@@ -474,17 +496,10 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         proc.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
-        do { try proc.run() } catch { return }
-        let deadline = Date().addingTimeInterval(0.2)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-        if proc.isRunning {
-            proc.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
-                if proc.isRunning { _ = Darwin.kill(proc.processIdentifier, SIGKILL) }
-            }
-        }
+        let exitSem = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in exitSem.signal() }
+        do { try proc.run() } catch { proc.terminationHandler = nil; return }
+        _ = try? waitForProcessExit(proc, timeout: 0.2, exitSemaphore: exitSem)
     }
 
     deinit { cancel() }
@@ -505,7 +520,7 @@ final class SSHJumpTransport: @unchecked Sendable {
         let endpoint = jump.configuration(useSavedCredentials: configuration.jumpUsesSavedCredentials ?? configuration.useSavedCredentials,
             allowsInteraction: configuration.allowsAuthenticationInteraction, timeout: configuration.connectionTimeoutSeconds)
         return SSHJumpTransport(connection: try SSHInteractiveConnection(configuration: endpoint, helperURL: helperURL,
-            credentialStore: credentialStore, interaction: interaction))
+            credentialStore: credentialStore, needsLocaleNegotiation: false, interaction: interaction))
     }
     func prepare(target: SSHConnectionConfiguration) throws -> String {
         do { credentialWarning = try connection.authenticate().credentialWarning; return connection.forwardingCommand(to: target) }

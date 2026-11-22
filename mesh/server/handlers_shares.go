@@ -229,6 +229,13 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, user 
 }
 
 func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	now := time.Now().UTC()
+	clientIP := extractClientIP(r)
+	if s.authLimiter != nil && !s.authLimiter.CheckRedeemAllowed(user.ID, clientIP, now) {
+		writeError(w, http.StatusTooManyRequests, "共享码兑换尝试过于频繁，请 5 分钟后再试")
+		return
+	}
+
 	var req proto.RedeemShareRequest
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -243,7 +250,6 @@ func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user 
 	s.redeemMu.Lock()
 	defer s.redeemMu.Unlock()
 
-	now := time.Now().UTC()
 	var grant ShareGrantModel
 	var targetNode NodeModel
 	var ownerUser UserModel
@@ -352,6 +358,9 @@ func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user 
 		return nil
 	})
 	if txErr != nil {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordRedeemFailure(user.ID, clientIP, now)
+		}
 		if statusErr == 0 {
 			statusErr = http.StatusBadRequest
 			msgErr = txErr.Error()

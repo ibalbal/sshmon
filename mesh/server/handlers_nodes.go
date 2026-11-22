@@ -1,7 +1,9 @@
 package server
 
 import (
+	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -13,8 +15,44 @@ import (
 )
 
 func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request, user *UserModel) {
-	nodes := s.buildAuthorizedNodesForUser(user.ID, "")
+	nodes := s.buildAuthorizedNodesForUser(user.ID, "", true)
 	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes})
+}
+
+func subnetPolicyEscalates(oldPol, nextPol proto.SubnetPolicy) bool {
+	oldMode := oldPol.Mode
+	if oldMode == "" {
+		oldMode = proto.SubnetNone
+	}
+	nextMode := nextPol.Mode
+	if nextMode == "" {
+		nextMode = proto.SubnetNone
+	}
+	if nextMode == proto.SubnetNone {
+		return false
+	}
+	if oldMode == proto.SubnetNone {
+		return true
+	}
+	if oldMode != nextMode {
+		return true
+	}
+	if nextMode == proto.SubnetCustomList {
+		oldSet := make(map[string]bool, len(oldPol.AllowedRules))
+		for _, r := range oldPol.AllowedRules {
+			t := strings.TrimSpace(r)
+			if t != "" {
+				oldSet[t] = true
+			}
+		}
+		for _, r := range nextPol.AllowedRules {
+			t := strings.TrimSpace(r)
+			if t != "" && !oldSet[t] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user *UserModel) {
@@ -30,6 +68,28 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 
+	now := time.Now().UTC()
+	var parsedPub ed25519.PublicKey
+	canonicalPub := ""
+	keyVerified := false
+
+	if strings.TrimSpace(req.PublicKey) != "" {
+		pk, canon, err := DecodeNodeEd25519PublicKey(req.PublicKey)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid node Ed25519 publicKey")
+			return
+		}
+		parsedPub = pk
+		canonicalPub = canon
+		if strings.TrimSpace(req.Signature) != "" {
+			if err := proto.VerifyRegisterNodeRequest(req, parsedPub, now); err != nil {
+				writeError(w, http.StatusUnauthorized, "节点密钥持有签名校验失败: "+err.Error())
+				return
+			}
+			keyVerified = true
+		}
+	}
+
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = strings.TrimSpace(req.Hostname)
@@ -41,7 +101,6 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 	if nat == "" {
 		nat = string(proto.NATUnknown)
 	}
-	now := time.Now().UTC()
 
 	if nodeID != "" {
 		var existing NodeModel
@@ -51,12 +110,31 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				writeError(w, http.StatusForbidden, "node belongs to another user")
 				return
 			}
+			// Prevent overwriting an established node's Ed25519 public key with a different key!
+			if existing.PublicKey != "" && canonicalPub != "" && existing.PublicKey != canonicalPub {
+				writeError(w, http.StatusForbidden, "安全拦截：禁止覆盖篡改已注册节点的 Ed25519 公钥")
+				return
+			}
+			// If the node previously proved key ownership, any re-registration updating policy must also prove key ownership!
+			if existing.KeyVerified && !keyVerified {
+				escalatesPTY := req.Policy.AllowHostPTY && !existing.AllowHostPTY
+				escalatesConn := (req.Policy.ActAsConnector && !existing.ActAsConnector) ||
+					(req.Policy.ActAsConnector && subnetPolicyEscalates(existing.SubnetPolicy(), req.Policy.SubnetPolicy))
+				if escalatesPTY || escalatesConn {
+					writeError(w, http.StatusForbidden, "安全拦截：未携带本机私钥签名的请求禁止开启终端或内网转发权限")
+					return
+				}
+			}
+
 			existing.Name = name
 			existing.Hostname = strings.TrimSpace(req.Hostname)
 			existing.OSType = strings.TrimSpace(req.OSType)
 			existing.Version = strings.TrimSpace(req.Version)
-			if strings.TrimSpace(req.PublicKey) != "" {
-				existing.PublicKey = strings.TrimSpace(req.PublicKey)
+			if canonicalPub != "" {
+				existing.PublicKey = canonicalPub
+			}
+			if keyVerified {
+				existing.KeyVerified = true
 			}
 			if req.NATType != "" {
 				existing.NATType = string(req.NATType)
@@ -102,6 +180,9 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		nodeID = uuid.NewString()
 	}
 
+	// First device of an account is auto-approved; subsequent new devices enter quarantine if RequireNodeApproval is enabled!
+	pendingApproval := ownedCount > 0 && user.RequireNodeApproval
+
 	node := NodeModel{
 		ID:               nodeID,
 		OwnerUserID:      user.ID,
@@ -109,7 +190,9 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		Hostname:         strings.TrimSpace(req.Hostname),
 		OSType:           strings.TrimSpace(req.OSType),
 		Version:          strings.TrimSpace(req.Version),
-		PublicKey:        strings.TrimSpace(req.PublicKey),
+		PublicKey:        canonicalPub,
+		KeyVerified:      keyVerified,
+		PendingApproval:  pendingApproval,
 		NATType:          nat,
 		Online:           false,
 		AllowHostMetrics: req.Policy.AllowHostMetrics,
@@ -128,8 +211,79 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 
-	s.broadcastPeerUpdate(node.ID)
+	if ownedCount > 0 && s.alerts != nil {
+		if pendingApproval {
+			s.alerts.EmitSecurityEvent(
+				user.ID,
+				NodeHostUUID(node.ID),
+				node.Name,
+				fmt.Sprintf("%s · 新设备待审批隔离", node.Name),
+				fmt.Sprintf("检测到新设备「%s」登录账号 @%s，已自动隔离阻断组网互通，请确认是否本人操作并审批放行。", node.Name, user.Username),
+				now,
+			)
+		} else {
+			s.alerts.EmitSecurityEvent(
+				user.ID,
+				NodeHostUUID(node.ID),
+				node.Name,
+				fmt.Sprintf("%s · 新设备接入提醒", node.Name),
+				fmt.Sprintf("新设备「%s」已注册接入账号 @%s 组网列表。如非本人设备请立即修改密码并移除该节点。", node.Name, user.Username),
+				now,
+			)
+		}
+	}
+
+	if !node.PendingApproval {
+		s.broadcastPeerUpdate(node.ID)
+	}
 	writeJSON(w, http.StatusOK, node.ToProto(user.Username, s.signal.IsOnline(node.ID)))
+}
+
+func (s *Server) handleApproveNode(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	nodeID := strings.TrimSpace(r.PathValue("id"))
+	var node NodeModel
+	if err := s.db.First(&node, "id = ?", nodeID).Error; err != nil {
+		writeError(w, http.StatusNotFound, "node not found")
+		return
+	}
+	if node.OwnerUserID != user.ID && user.Role != proto.RoleAdmin {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+
+	var req struct {
+		Approved bool `json:"approved"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	now := time.Now().UTC()
+	node.PendingApproval = !req.Approved
+	node.UpdatedAt = now
+	if err := s.db.Model(&NodeModel{}).Where("id = ?", node.ID).Updates(map[string]any{
+		"pending_approval": node.PendingApproval,
+		"updated_at":       now,
+	}).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update node approval")
+		return
+	}
+
+	s.relay.InvalidateAuthCache()
+	if node.PendingApproval {
+		s.relay.DisconnectNode(node.ID)
+	}
+	s.broadcastPeerUpdate(node.ID)
+
+	ownerName := user.Username
+	if node.OwnerUserID != user.ID {
+		var owner UserModel
+		if err := s.db.First(&owner, "id = ?", node.OwnerUserID).Error; err == nil {
+			ownerName = owner.Username
+		}
+	}
+	writeJSON(w, http.StatusOK, node.ToProto(ownerName, s.signal.IsOnline(node.ID)))
 }
 
 func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, user *UserModel) {
@@ -151,6 +305,41 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 	}
 
 	now := time.Now().UTC()
+	escalatesPTY := req.AllowHostPTY && !node.AllowHostPTY
+	escalatesConnector := (req.ActAsConnector && !node.ActAsConnector) ||
+		(req.ActAsConnector && subnetPolicyEscalates(node.SubnetPolicy(), req.SubnetPolicy))
+
+	var verifiedSig string
+	var verifiedSignedAt int64
+	if node.PublicKey != "" && strings.TrimSpace(req.Signature) != "" {
+		if pub, _, perr := DecodeNodeEd25519PublicKey(node.PublicKey); perr == nil {
+			if verr := proto.VerifyNodeSelfPolicy(node.ID, req, pub, now); verr == nil {
+				verifiedSig = req.Signature
+				verifiedSignedAt = req.SignedAt
+			} else if escalatesPTY || escalatesConnector {
+				writeError(w, http.StatusForbidden, "安全拦截：本机策略签名校验未通过，拒绝开启终端或内网转发权限")
+				return
+			}
+		}
+	}
+
+	// Zero-Trust Anti-Escalation: if the node proved Ed25519 key ownership, nobody can remotely
+	// enable AllowHostPTY or ActAsConnector/expand SubnetPolicy without a valid signature from the node's own private key!
+	if node.KeyVerified && (escalatesPTY || escalatesConnector) && verifiedSig == "" {
+		if s.alerts != nil {
+			s.alerts.EmitSecurityEvent(
+				node.OwnerUserID,
+				NodeHostUUID(node.ID),
+				node.Name,
+				fmt.Sprintf("%s · 拦截远端高危提权请求", node.Name),
+				fmt.Sprintf("已拦截通过云端接口远程开启节点「%s」本机直连终端或扩大内网转发范围的操作（该权限仅限在设备本机开启）。", node.Name),
+				now,
+			)
+		}
+		writeError(w, http.StatusForbidden, "安全拦截：开启本机直连终端或扩大内网转发范围必须在目标设备本机授权，远端仅允许关闭权限")
+		return
+	}
+
 	node.AllowHostMetrics = req.AllowHostMetrics
 	node.AllowHostPTY = req.AllowHostPTY
 	node.ActAsConnector = req.ActAsConnector
@@ -172,6 +361,8 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 	}
 
 	info := node.ToProto(ownerName, s.signal.IsOnline(node.ID))
+	info.PolicySignedAt = verifiedSignedAt
+	info.PolicySignature = verifiedSig
 	infoCopy := info
 	s.signal.SendToNode(node.ID, proto.SignalEnvelope{
 		Type:      "policy_updated",

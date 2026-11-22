@@ -18,12 +18,15 @@ export interface UserInfo {
   disabled: boolean
   maxNodes: number
   relayKbpsCap: number
+  totpEnabled?: boolean
+  requireNodeApproval?: boolean
   createdAt: string
 }
 
 export interface AuthRequest {
   username: string
   password: string
+  totpCode?: string
 }
 
 export interface AuthResponse {
@@ -34,9 +37,30 @@ export interface AuthResponse {
   user: UserInfo
 }
 
+export interface TOTPSetupResponse {
+  secret: string
+  otpauthUrl: string
+  account: string
+  issuer: string
+}
+
+export interface TOTPEnableResponse {
+  ok: boolean
+  recoveryCodes: string[]
+}
+
 export interface ChangePasswordRequest {
   currentPassword: string
   newPassword: string
+}
+
+export interface ChangePasswordResponse {
+  ok: boolean
+  accessToken?: string
+  refreshToken?: string
+  expiresAt?: number
+  serverPublicKey?: string
+  user?: UserInfo
 }
 
 export interface SubnetPolicy {
@@ -66,6 +90,9 @@ export interface NodeInfo {
   osType: string
   version: string
   publicKey: string
+  keyFingerprint?: string
+  keyVerified?: boolean
+  pendingApproval?: boolean
   natType: NATType
   online: boolean
   endpoints?: CandidateEndpoint[]

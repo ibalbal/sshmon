@@ -119,6 +119,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     private var findBarOptions: SearchOptions = SearchOptions()
     var debug: TerminalDebugView?
     var pendingDisplay: Bool = false
+    var lastDisplayNanoseconds: UInt64 = 0
+    var lastAccessibilityNotificationNs: UInt64 = 0
+    var rowRenderCache: [ObjectIdentifier: CachedRowRenderEntry] = [:]
 #if canImport(MetalKit)
     var metalView: MTKView?
     var metalRenderer: MetalTerminalRenderer?
@@ -127,6 +130,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     private var useMetalRenderer = false
     var metalDirtyRange: ClosedRange<Int>?
     var pendingMetalDisplay: Bool = false
+    var lastMetalDisplayNanoseconds: UInt64 = 0
     /// Controls how the Metal renderer builds GPU buffers each frame.
     ///
     /// The default is ``MetalBufferingMode/perRowPersistent``, which caches
@@ -433,6 +437,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             settingFg = true
             _nativeFg = newValue
             terminal.foregroundColor = nativeForegroundColor.getTerminalColor ()
+            rowRenderCache.removeAll(keepingCapacity: true)
             settingFg = false
         }
     }
@@ -454,6 +459,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             } else {
                 layer?.backgroundColor = nativeBackgroundColor.cgColor
             }
+            rowRenderCache.removeAll(keepingCapacity: true)
             settingBg = false
         }
     }
@@ -514,6 +520,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         set {
             _selectedTextBackgroundColor = newValue
+            rowRenderCache.removeAll(keepingCapacity: true)
         }
     }
 
@@ -1299,9 +1306,12 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             if !terminal.keyboardEnhancementFlags.isEmpty {
                 if isPaste, terminal.bracketedPasteMode {
                     pendingKittyKeyEvent = nil
-                    send(data: EscapeSequences.bracketedPasteStart[0...])
-                    send (txt: text)
-                    send(data: EscapeSequences.bracketedPasteEnd[0...])
+                    var framed: [UInt8] = []
+                    framed.reserveCapacity(EscapeSequences.bracketedPasteStart.count + text.utf8.count + EscapeSequences.bracketedPasteEnd.count)
+                    framed.append(contentsOf: EscapeSequences.bracketedPasteStart)
+                    framed.append(contentsOf: text.utf8)
+                    framed.append(contentsOf: EscapeSequences.bracketedPasteEnd)
+                    send(data: framed[...])
                     return
                 }
                 let pendingEvent = pendingKittyKeyEvent
@@ -1318,12 +1328,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                 return
             }
             if isPaste, terminal.bracketedPasteMode {
-                send(data: EscapeSequences.bracketedPasteStart[0...])
+                var framed: [UInt8] = []
+                framed.reserveCapacity(EscapeSequences.bracketedPasteStart.count + text.utf8.count + EscapeSequences.bracketedPasteEnd.count)
+                framed.append(contentsOf: EscapeSequences.bracketedPasteStart)
+                framed.append(contentsOf: text.utf8)
+                framed.append(contentsOf: EscapeSequences.bracketedPasteEnd)
+                send(data: framed[...])
+                return
             }
             send (txt: text)
-            if isPaste, terminal.bracketedPasteMode {
-                send(data: EscapeSequences.bracketedPasteEnd[0...])
-            }
         }
     }
     

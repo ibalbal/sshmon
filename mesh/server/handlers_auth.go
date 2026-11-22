@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -44,6 +45,13 @@ func (s *Server) issueAuthTokens(user *UserModel) (proto.AuthResponse, error) {
 }
 
 func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	clientIP := extractClientIP(r)
+	if s.authLimiter != nil && !s.authLimiter.AllowRegister(clientIP, now) {
+		writeError(w, http.StatusTooManyRequests, "注册请求过于频繁，请稍后再试")
+		return
+	}
+
 	var req proto.AuthRequest
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -54,8 +62,8 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "username must be 1 to 64 characters")
 		return
 	}
-	if req.Password == "" {
-		writeError(w, http.StatusBadRequest, "password is required")
+	if err := ValidatePasswordStrength(req.Password, s.cfg.MinPasswordLength); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -106,7 +114,6 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 			return errors.New(msgErr)
 		}
 
-		now := time.Now().UTC()
 		createdUser = UserModel{
 			ID:           uuid.NewString(),
 			Username:     username,
@@ -115,6 +122,7 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 			Disabled:     false,
 			MaxNodes:     settings.DefaultMaxNodes,
 			RelayKbpsCap: settings.DefaultRelayKbpsCap,
+			TokenVersion: 1,
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
@@ -142,6 +150,18 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (s *Server) verifyUserTOTPOrRecovery(user *UserModel, code string, now time.Time) bool {
+	if VerifyTOTPCode(user.TOTPSecret, code, now) {
+		return true
+	}
+	if matched, updatedJSON := ConsumeRecoveryCode(user.TOTPRecoveryHashesJSON, code); matched {
+		user.TOTPRecoveryHashesJSON = updatedJSON
+		_ = s.db.Model(&UserModel{}).Where("id = ?", user.ID).Update("totp_recovery_hashes_json", updatedJSON).Error
+		return true
+	}
+	return false
+}
+
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	var req proto.AuthRequest
 	if err := decodeJSONBody(r, &req); err != nil {
@@ -153,15 +173,43 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "username and password are required")
 		return
 	}
+	if len(req.Password) > maxPasswordBytes {
+		writeError(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+
+	now := time.Now().UTC()
+	clientIP := extractClientIP(r)
+	if s.authLimiter != nil && !s.authLimiter.CheckLoginAllowed(clientIP, username, now) {
+		writeError(w, http.StatusTooManyRequests, "登录尝试过于频繁，已触发防爆破保护，请 5 分钟后再试")
+		return
+	}
 
 	var user UserModel
 	if err := s.db.Where("username = ?", username).First(&user).Error; err != nil {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, username, now)
+		}
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
 
 	ok, err := VerifyPassword(req.Password, user.PasswordHash)
 	if err != nil || !ok {
+		streak := 0
+		if s.authLimiter != nil {
+			streak = s.authLimiter.RecordLoginFailure(clientIP, username, now)
+		}
+		if streak == 5 && s.alerts != nil {
+			s.alerts.EmitSecurityEvent(
+				user.ID,
+				"",
+				"账号安全中心",
+				"检测到异常密码爆破尝试",
+				fmt.Sprintf("账号 @%s 连续多次密码验证失败（来源 %s），系统已启动限流防护。", user.Username, clientIP),
+				now,
+			)
+		}
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
@@ -170,12 +218,50 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if user.TOTPEnabled {
+		totpCode := strings.TrimSpace(req.TOTPCode)
+		if totpCode == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":        "该账号已开启两步验证（2FA），请输入 6 位动态验证码或恢复码",
+				"totpRequired": true,
+			})
+			return
+		}
+		if !s.verifyUserTOTPOrRecovery(&user, totpCode, now) {
+			if s.authLimiter != nil {
+				s.authLimiter.RecordLoginFailure(clientIP, username, now)
+			}
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":        "两步验证码或恢复码无效",
+				"totpRequired": true,
+			})
+			return
+		}
+	}
+
+	if s.authLimiter != nil {
+		s.authLimiter.ClearLoginFailures(clientIP, username)
+	}
+
 	resp, err := s.issueAuthTokens(&user)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to issue tokens")
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RefreshToken string `json:"refreshToken"`
+	}
+	_ = decodeJSONBody(r, &req)
+	raw := strings.TrimSpace(req.RefreshToken)
+	if raw != "" {
+		hash := hashRefreshToken(raw)
+		_ = s.db.Model(&RefreshTokenModel{}).Where("token_hash = ?", hash).Update("revoked", true).Error
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleAuthRefresh(w http.ResponseWriter, r *http.Request) {
@@ -243,8 +329,8 @@ func (s *Server) handleAuthPassword(w http.ResponseWriter, r *http.Request, user
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.NewPassword == "" {
-		writeError(w, http.StatusBadRequest, "newPassword is required")
+	if err := ValidatePasswordStrength(req.NewPassword, s.cfg.MinPasswordLength); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -260,13 +346,199 @@ func (s *Server) handleAuthPassword(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 
-	if err := s.db.Model(&UserModel{}).Where("id = ?", user.ID).Updates(map[string]any{
-		"password_hash": newHash,
-		"updated_at":    time.Now().UTC(),
-	}).Error; err != nil {
+	now := time.Now().UTC()
+	nextVer := effectiveTokenVersion(user.TokenVersion) + 1
+
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&UserModel{}).Where("id = ?", user.ID).Updates(map[string]any{
+			"password_hash": newHash,
+			"token_version": nextVer,
+			"updated_at":    now,
+		}).Error; err != nil {
+			return err
+		}
+		// Revoke all previously issued refresh tokens so stolen sessions cannot refresh!
+		return tx.Model(&RefreshTokenModel{}).Where("user_id = ? AND revoked = ?", user.ID, false).Update("revoked", true).Error
+	})
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update password")
 		return
 	}
 
+	user.PasswordHash = newHash
+	user.TokenVersion = nextVer
+	user.UpdatedAt = now
+
+	// Disconnect existing signaling/relay sockets so nodes must re-authenticate with fresh credentials.
+	s.signal.DisconnectUserNodes(user.ID)
+	s.relay.DisconnectUserNodes(user.ID)
+
+	if s.alerts != nil {
+		s.alerts.EmitSecurityEvent(
+			user.ID,
+			"",
+			"账号安全中心",
+			"账号密码已更新并吊销旧会话",
+			fmt.Sprintf("账号 @%s 登录密码已修改，所有旧设备刷新令牌与访问凭证已立即作废。", user.Username),
+			now,
+		)
+	}
+
+	freshTokens, terr := s.issueAuthTokens(user)
+	if terr != nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"accessToken":     freshTokens.AccessToken,
+		"refreshToken":    freshTokens.RefreshToken,
+		"expiresAt":       freshTokens.ExpiresAt,
+		"serverPublicKey": freshTokens.ServerPublicKey,
+		"user":            freshTokens.User,
+	})
+}
+
+func (s *Server) handleAuthTOTPSetup(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	if r.Body != nil {
+		_ = r.Body.Close()
+	}
+	secret, err := GenerateTOTPSecret()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate TOTP secret")
+		return
+	}
+	if err := s.db.Model(&UserModel{}).Where("id = ?", user.ID).Updates(map[string]any{
+		"totp_pending_secret": secret,
+		"updated_at":          time.Now().UTC(),
+	}).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save pending TOTP secret")
+		return
+	}
+	writeJSON(w, http.StatusOK, proto.TOTPSetupResponse{
+		Secret:     secret,
+		OTPAuthURL: BuildOTPAuthURL("SSHMon", user.Username, secret),
+		Account:    user.Username,
+		Issuer:     "SSHMon",
+	})
+}
+
+func (s *Server) handleAuthTOTPEnable(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	var req struct {
+		Password string `json:"password"`
+		Code     string `json:"code"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ok, err := VerifyPassword(req.Password, user.PasswordHash)
+	if err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "当前登录密码验证失败")
+		return
+	}
+	pending := strings.TrimSpace(user.TOTPPendingSecret)
+	if pending == "" {
+		writeError(w, http.StatusBadRequest, "请先生成两步验证密钥再进行绑定验证")
+		return
+	}
+	now := time.Now().UTC()
+	if !VerifyTOTPCode(pending, req.Code, now) {
+		writeError(w, http.StatusBadRequest, "6 位动态验证码不正确或已过期，请核对手机验证器时间")
+		return
+	}
+	plainCodes, hashesJSON, err := GenerateRecoveryCodes()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to generate recovery codes")
+		return
+	}
+	if err := s.db.Model(&UserModel{}).Where("id = ?", user.ID).Updates(map[string]any{
+		"totp_enabled":              true,
+		"totp_secret":               pending,
+		"totp_pending_secret":       "",
+		"totp_recovery_hashes_json": hashesJSON,
+		"updated_at":                now,
+	}).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to enable TOTP")
+		return
+	}
+	if s.alerts != nil {
+		s.alerts.EmitSecurityEvent(
+			user.ID,
+			"",
+			"账号安全中心",
+			"已开启两步验证（2FA）",
+			fmt.Sprintf("账号 @%s 已绑定动态口令两步验证，新设备登录须校验动态码。", user.Username),
+			now,
+		)
+	}
+	writeJSON(w, http.StatusOK, proto.TOTPEnableResponse{
+		OK:            true,
+		RecoveryCodes: plainCodes,
+	})
+}
+
+func (s *Server) handleAuthTOTPDisable(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	var req struct {
+		Password string `json:"password"`
+		Code     string `json:"code"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ok, err := VerifyPassword(req.Password, user.PasswordHash)
+	if err != nil || !ok {
+		writeError(w, http.StatusUnauthorized, "当前登录密码验证失败")
+		return
+	}
+	now := time.Now().UTC()
+	if user.TOTPEnabled && !s.verifyUserTOTPOrRecovery(user, req.Code, now) {
+		writeError(w, http.StatusUnauthorized, "两步验证码或恢复码错误")
+		return
+	}
+	if err := s.db.Model(&UserModel{}).Where("id = ?", user.ID).Updates(map[string]any{
+		"totp_enabled":              false,
+		"totp_secret":               "",
+		"totp_pending_secret":       "",
+		"totp_recovery_hashes_json": "",
+		"updated_at":                now,
+	}).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to disable TOTP")
+		return
+	}
+	if s.alerts != nil {
+		s.alerts.EmitSecurityEvent(
+			user.ID,
+			"",
+			"账号安全中心",
+			"两步验证（2FA）已关闭",
+			fmt.Sprintf("账号 @%s 已关闭两步验证防护。", user.Username),
+			now,
+		)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAuthUpdateSecurity(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	var req struct {
+		RequireNodeApproval *bool `json:"requireNodeApproval"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.RequireNodeApproval != nil {
+		user.RequireNodeApproval = *req.RequireNodeApproval
+		user.UpdatedAt = time.Now().UTC()
+		if err := s.db.Model(&UserModel{}).Where("id = ?", user.ID).Updates(map[string]any{
+			"require_node_approval": user.RequireNodeApproval,
+			"updated_at":            user.UpdatedAt,
+		}).Error; err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update security preferences")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, user.ToProto())
 }

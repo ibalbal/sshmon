@@ -64,6 +64,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published private(set) var hasUnreadOutput = false
     private var oscPromptDirectory = ""
     private var streamQuietTask: Task<Void, Never>?
+    private var lastOutputActivityAt: ContinuousClock.Instant = .now
     private var directoryProbeTask: Task<Void, Never>?
     private var directoryChangeSeq: UInt64 = 0
     var isPresented = false {
@@ -671,10 +672,23 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if !isStreamingOutput {
             isStreamingOutput = true
         }
-        streamQuietTask?.cancel()
+        lastOutputActivityAt = ContinuousClock.now
+        guard streamQuietTask == nil else { return }
         streamQuietTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
-            guard let self else { return }
+            defer { self?.streamQuietTask = nil }
+            while let self, !Task.isCancelled {
+                let quietDeadline = self.lastOutputActivityAt + .milliseconds(1_200)
+                let now = ContinuousClock.now
+                if now >= quietDeadline {
+                    break
+                }
+                do {
+                    try await Task.sleep(for: quietDeadline - now)
+                } catch {
+                    return
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
             self.isStreamingOutput = false
             let nowAlt = self.terminal.isAlternateScreen
             if self.inAlternateScreen != nowAlt {

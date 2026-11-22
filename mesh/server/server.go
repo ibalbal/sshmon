@@ -29,12 +29,13 @@ type Server struct {
 	serverPrivKey ed25519.PrivateKey
 	serverPubB64  string
 
-	signal    *SignalHub
-	relay     *RelayHub
-	stun      *STUNServer
-	snapshots *SnapshotPool
-	alerts    *AlertEngine
-	apns      *APNsNotifier
+	signal      *SignalHub
+	relay       *RelayHub
+	stun        *STUNServer
+	snapshots   *SnapshotPool
+	alerts      *AlertEngine
+	apns        *APNsNotifier
+	authLimiter *AuthRateLimiter
 
 	httpHandler http.Handler
 	httpServer  *http.Server
@@ -89,6 +90,7 @@ func New(cfg Config) (*Server, error) {
 		stun:          stunSrv,
 		snapshots:     NewSnapshotPool(),
 		alerts:        NewAlertEngine(db, true),
+		authLimiter:   newAuthRateLimiter(),
 	}
 	s.apns = NewAPNsNotifier(s)
 	s.alerts.RegisterNotifier(s.apns)
@@ -212,13 +214,19 @@ func (s *Server) buildHandler() http.Handler {
 	// 2.2 Public & Account Auth Endpoints
 	mux.HandleFunc("POST /api/v1/auth/register", s.handleAuthRegister)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	mux.HandleFunc("POST /api/v1/auth/refresh", s.handleAuthRefresh)
 	mux.HandleFunc("GET /api/v1/auth/me", s.withAuth(s.handleAuthMe))
 	mux.HandleFunc("POST /api/v1/auth/password", s.withAuth(s.handleAuthPassword))
+	mux.HandleFunc("POST /api/v1/auth/totp/setup", s.withAuth(s.handleAuthTOTPSetup))
+	mux.HandleFunc("POST /api/v1/auth/totp/enable", s.withAuth(s.handleAuthTOTPEnable))
+	mux.HandleFunc("POST /api/v1/auth/totp/disable", s.withAuth(s.handleAuthTOTPDisable))
+	mux.HandleFunc("PUT /api/v1/auth/security", s.withAuth(s.handleAuthUpdateSecurity))
 
 	// 2.3 User & Node Endpoints
 	mux.HandleFunc("GET /api/v1/nodes", s.withAuth(s.handleListNodes))
 	mux.HandleFunc("POST /api/v1/nodes/register", s.withAuth(s.handleRegisterNode))
+	mux.HandleFunc("POST /api/v1/nodes/{id}/approve", s.withAuth(s.handleApproveNode))
 	mux.HandleFunc("PUT /api/v1/nodes/{id}/policy", s.withAuth(s.handleUpdateNodePolicy))
 	mux.HandleFunc("PUT /api/v1/nodes/{id}", s.withAuth(s.handleUpdateNode))
 	mux.HandleFunc("DELETE /api/v1/nodes/{id}", s.withAuth(s.handleDeleteNode))
@@ -286,21 +294,31 @@ func (s *Server) buildHandler() http.Handler {
 		})
 	}
 
-	return corsMiddleware(mux)
+	return s.securityMiddleware(mux)
 }
 
-func corsMiddleware(next http.Handler) http.Handler {
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-		} else {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
+
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" {
+			if IsAllowedBrowserOrigin(r, s.getSettings().PublicServerURL) {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
+			} else if r.Method == http.MethodOptions {
+				writeError(w, http.StatusForbidden, "origin not allowed")
+				return
+			}
+		}
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -336,6 +354,9 @@ func (s *Server) authenticateRequest(r *http.Request) (*UserModel, error) {
 	}
 	if user.Disabled {
 		return nil, errors.New("account is disabled")
+	}
+	if effectiveTokenVersion(claims.TokenVersion) != effectiveTokenVersion(user.TokenVersion) {
+		return nil, errors.New("access token has been revoked")
 	}
 	return &user, nil
 }
@@ -431,7 +452,7 @@ func (s *Server) buildShareURL(code, publicURL string) string {
 
 func (s *Server) getUserNodePubKeys(userID string) []string {
 	var nodes []NodeModel
-	_ = s.db.Where("owner_user_id = ?", userID).Order("created_at ASC").Find(&nodes).Error
+	_ = s.db.Where("owner_user_id = ? AND pending_approval = ?", userID, false).Order("created_at ASC").Find(&nodes).Error
 	pks := make([]string, 0, len(nodes))
 	seen := make(map[string]struct{}, len(nodes))
 	for _, n := range nodes {
@@ -482,6 +503,9 @@ func (s *Server) checkNodePairAuth(nodeAID, nodeBID string, now time.Time) (bool
 		return false, time.Time{}
 	}
 	if err := s.db.First(&nodeB, "id = ?", nodeBID).Error; err != nil {
+		return false, time.Time{}
+	}
+	if nodeA.PendingApproval || nodeB.PendingApproval {
 		return false, time.Time{}
 	}
 
@@ -564,7 +588,7 @@ func (s *Server) buildPeerNodeInfoForViewer(target *NodeModel, ownerUsername, vi
 	return info
 }
 
-func (s *Server) buildAuthorizedNodesForUser(userID string, excludeNodeID string) []proto.NodeInfo {
+func (s *Server) buildAuthorizedNodesForUser(userID string, excludeNodeID string, includePendingOwn bool) []proto.NodeInfo {
 	now := time.Now().UTC()
 	out := make([]proto.NodeInfo, 0)
 
@@ -578,6 +602,9 @@ func (s *Server) buildAuthorizedNodesForUser(userID string, excludeNodeID string
 	for i := range ownNodes {
 		n := &ownNodes[i]
 		if n.ID == excludeNodeID {
+			continue
+		}
+		if !includePendingOwn && n.PendingApproval {
 			continue
 		}
 		out = append(out, n.ToProto(selfUser.Username, s.signal.IsOnline(n.ID)))
@@ -617,7 +644,7 @@ func (s *Server) buildAuthorizedNodesForUser(userID string, excludeNodeID string
 		}
 
 		var targetNode NodeModel
-		if err := s.db.First(&targetNode, "id = ?", g.NodeID).Error; err != nil {
+		if err := s.db.First(&targetNode, "id = ?", g.NodeID).Error; err != nil || targetNode.PendingApproval {
 			continue
 		}
 
@@ -667,9 +694,9 @@ func (s *Server) broadcastPeerUpdate(nodeID string) {
 
 	ownerView := node.ToProto(owner.Username, s.signal.IsOnline(node.ID))
 
-	// 1. Same-owner online nodes
+	// 1. Same-owner online nodes (only push peer directory updates to approved sibling nodes)
 	var siblingNodes []NodeModel
-	_ = s.db.Where("owner_user_id = ? AND id <> ?", node.OwnerUserID, node.ID).Find(&siblingNodes).Error
+	_ = s.db.Where("owner_user_id = ? AND id <> ? AND pending_approval = ?", node.OwnerUserID, node.ID, false).Find(&siblingNodes).Error
 	for i := range siblingNodes {
 		peerID := siblingNodes[i].ID
 		if !s.signal.IsOnline(peerID) {

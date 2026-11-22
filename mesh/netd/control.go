@@ -76,6 +76,8 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/shares/redeem", d.handleControlRedeemShare)
 	mux.HandleFunc("/v1/peers/ping", d.handleControlPingPeer)
 	mux.HandleFunc("/v1/peers/refresh", d.handleControlRefreshPeers)
+	mux.HandleFunc("/v1/peers/trust-key", d.handleControlTrustPeerKey)
+	mux.HandleFunc("/v1/nodes/approve", d.handleControlApproveNode)
 	mux.HandleFunc("/v1/snapshots/report", d.handleControlSnapshotsReport)
 	mux.HandleFunc("/v1/watch/token", d.handleControlWatchToken)
 
@@ -132,6 +134,7 @@ type controlAuthReq struct {
 	ServerURL  string `json:"serverUrl"`
 	Username   string `json:"username"`
 	Password   string `json:"password"`
+	TOTPCode   string `json:"totpCode,omitempty"`
 	DeviceName string `json:"deviceName"`
 }
 
@@ -145,7 +148,7 @@ func (d *Daemon) handleControlLogin(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
-	st, err := d.authenticate(r.Context(), false, req.ServerURL, req.Username, req.Password, req.DeviceName)
+	st, err := d.authenticate(r.Context(), false, req.ServerURL, req.Username, req.Password, req.TOTPCode, req.DeviceName)
 	if err != nil {
 		writeControlError(w, http.StatusBadRequest, err)
 		return
@@ -163,7 +166,7 @@ func (d *Daemon) handleControlRegister(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
-	st, err := d.authenticate(r.Context(), true, req.ServerURL, req.Username, req.Password, req.DeviceName)
+	st, err := d.authenticate(r.Context(), true, req.ServerURL, req.Username, req.Password, req.TOTPCode, req.DeviceName)
 	if err != nil {
 		writeControlError(w, http.StatusBadRequest, err)
 		return
@@ -199,9 +202,61 @@ func (d *Daemon) handleControlSelfPolicy(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if serverURL, token, err := d.ensureFreshToken(r.Context()); err == nil {
+		signedPolicy := policy
+		if sp, serr := proto.SignNodeSelfPolicy(d.SelfNodeID(), policy, time.Now().Unix(), d.privKey); serr == nil {
+			signedPolicy = sp
+		}
 		var updated proto.NodeInfo
-		_ = d.doServerJSON(r.Context(), serverURL, token, http.MethodPut, "/api/v1/nodes/"+url.PathEscape(d.SelfNodeID())+"/policy", policy, &updated)
+		_ = d.doServerJSON(r.Context(), serverURL, token, http.MethodPut, "/api/v1/nodes/"+url.PathEscape(d.SelfNodeID())+"/policy", signedPolicy, &updated)
 	}
+	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+}
+
+func (d *Daemon) handleControlTrustPeerKey(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	var req struct {
+		NodeID string `json:"nodeId"`
+	}
+	if err := decodeControlBody(r, &req); err != nil || strings.TrimSpace(req.NodeID) == "" {
+		writeControlError(w, http.StatusBadRequest, errors.New("nodeId is required"))
+		return
+	}
+	if err := d.TrustPeerKey(req.NodeID); err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+}
+
+func (d *Daemon) handleControlApproveNode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	var req struct {
+		NodeID   string `json:"nodeId"`
+		Approved bool   `json:"approved"`
+	}
+	if err := decodeControlBody(r, &req); err != nil || strings.TrimSpace(req.NodeID) == "" {
+		writeControlError(w, http.StatusBadRequest, errors.New("nodeId is required"))
+		return
+	}
+	serverURL, token, err := d.ensureFreshToken(r.Context())
+	if err != nil {
+		writeControlError(w, http.StatusUnauthorized, err)
+		return
+	}
+	var updated proto.NodeInfo
+	if err := d.doServerJSON(r.Context(), serverURL, token, http.MethodPost, "/api/v1/nodes/"+url.PathEscape(strings.TrimSpace(req.NodeID))+"/approve", map[string]bool{
+		"approved": req.Approved,
+	}, &updated); err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	_ = d.refreshDirectoryFromServer(r.Context())
 	writeControlJSON(w, http.StatusOK, d.BuildStatus())
 }
 

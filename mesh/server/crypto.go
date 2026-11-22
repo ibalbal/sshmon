@@ -73,16 +73,25 @@ func VerifyPassword(password, encodedHash string) (bool, error) {
 }
 
 type accessClaims struct {
-	Username string `json:"usr"`
-	Role     string `json:"role"`
+	Username     string `json:"usr"`
+	Role         string `json:"role"`
+	TokenVersion int    `json:"ver,omitempty"`
 	jwt.RegisteredClaims
+}
+
+func effectiveTokenVersion(v int) int {
+	if v <= 0 {
+		return 1
+	}
+	return v
 }
 
 func issueAccessToken(user *UserModel, priv ed25519.PrivateKey, now time.Time) (string, time.Time, error) {
 	exp := now.Add(accessTokenTTL)
 	claims := accessClaims{
-		Username: user.Username,
-		Role:     user.Role,
+		Username:     user.Username,
+		Role:         user.Role,
+		TokenVersion: effectiveTokenVersion(user.TokenVersion),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   user.ID,
 			IssuedAt:  jwt.NewNumericDate(now),

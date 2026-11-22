@@ -9,6 +9,7 @@ import type {
   AuthRequest,
   AuthResponse,
   ChangePasswordRequest,
+  ChangePasswordResponse,
   CreateShareRequest,
   DashboardStats,
   NodeInfo,
@@ -20,6 +21,8 @@ import type {
   ShareCodeInfo,
   ShareGrantInfo,
   SharesListResponse,
+  TOTPEnableResponse,
+  TOTPSetupResponse,
   UserInfo,
   WatchCatalog,
   WatchTokenResponse,
@@ -27,11 +30,13 @@ import type {
 
 export class ApiError extends Error {
   status: number
+  totpRequired: boolean
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, totpRequired = false) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.totpRequired = totpRequired
   }
 }
 
@@ -176,7 +181,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error?: unknown }).error === 'string'
         ? (parsed as { error: string }).error
         : `请求失败 (HTTP ${res.status})`
-    throw new ApiError(errMsg, res.status)
+    const totpReq = Boolean(
+      parsed && typeof parsed === 'object' && 'totpRequired' in parsed && (parsed as { totpRequired?: unknown }).totpRequired,
+    )
+    throw new ApiError(errMsg, res.status, totpReq)
   }
 
   return parsed as T
@@ -188,6 +196,12 @@ export const api = {
       apiRequest<AuthResponse>('/auth/login', { method: 'POST', body: payload, skipAuth: true }),
     register: (payload: AuthRequest) =>
       apiRequest<AuthResponse>('/auth/register', { method: 'POST', body: payload, skipAuth: true }),
+    logout: (refreshToken: string) =>
+      apiRequest<OkResponse>('/auth/logout', {
+        method: 'POST',
+        body: { refreshToken },
+        skipAuth: true,
+      }),
     refresh: (refreshToken: string) =>
       apiRequest<AuthResponse>('/auth/refresh', {
         method: 'POST',
@@ -196,7 +210,14 @@ export const api = {
       }),
     me: () => apiRequest<UserInfo>('/auth/me'),
     changePassword: (payload: ChangePasswordRequest) =>
-      apiRequest<OkResponse>('/auth/password', { method: 'POST', body: payload }),
+      apiRequest<ChangePasswordResponse>('/auth/password', { method: 'POST', body: payload }),
+    totpSetup: () => apiRequest<TOTPSetupResponse>('/auth/totp/setup', { method: 'POST' }),
+    totpEnable: (payload: { password: string; code: string }) =>
+      apiRequest<TOTPEnableResponse>('/auth/totp/enable', { method: 'POST', body: payload }),
+    totpDisable: (payload: { password: string; code: string }) =>
+      apiRequest<OkResponse>('/auth/totp/disable', { method: 'POST', body: payload }),
+    updateSecurity: (payload: { requireNodeApproval: boolean }) =>
+      apiRequest<UserInfo>('/auth/security', { method: 'PUT', body: payload }),
   },
 
   nodes: {
@@ -204,6 +225,11 @@ export const api = {
       const res = await apiRequest<NodesListResponse>('/nodes')
       return res.nodes ?? []
     },
+    approve: (id: string, approved: boolean) =>
+      apiRequest<NodeInfo>(`/nodes/${encodeURIComponent(id)}/approve`, {
+        method: 'POST',
+        body: { approved },
+      }),
     rename: (id: string, name: string) =>
       apiRequest<NodeInfo>(`/nodes/${encodeURIComponent(id)}`, {
         method: 'PUT',

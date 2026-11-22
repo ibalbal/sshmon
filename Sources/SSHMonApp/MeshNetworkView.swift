@@ -25,6 +25,8 @@ struct MeshNetworkView: View {
     @State private var isRegisterMode = false
     @State private var authUsername = ""
     @State private var authPassword = ""
+    @State private var authTOTPCode = ""
+    @State private var showTOTPField = false
     @State private var authDeviceName = MeshDaemonController.defaultDeviceName()
 
     // Self subnet custom rules draft
@@ -267,11 +269,15 @@ struct MeshNetworkView: View {
         let cleanLinkText = MeshDaemonController.linkBadgeText(for: peer)
             .replacingOccurrences(of: "🟢 ", with: "")
             .replacingOccurrences(of: "🟡 ", with: "")
+            .replacingOccurrences(of: "🟠 ", with: "")
+            .replacingOccurrences(of: "🔴 ", with: "")
             .replacingOccurrences(of: "⚪ ", with: "")
+
+        let fpPart = node.keyFingerprint.isEmpty ? "" : " · \(node.keyFingerprint)"
 
         return HStack(spacing: 12) {
             Circle()
-                .fill(node.online ? MonitorColor.mint.opacity(0.88) : SettingsPalette.tertiaryText.opacity(0.45))
+                .fill(peer.keyConflict ? MonitorColor.coral : (node.pendingApproval ? MonitorColor.copper : (node.online ? MonitorColor.mint.opacity(0.88) : SettingsPalette.tertiaryText.opacity(0.45))))
                 .frame(width: 7, height: 7)
 
             VStack(alignment: .leading, spacing: 2.5) {
@@ -283,11 +289,11 @@ struct MeshNetworkView: View {
 
                     Text(cleanLinkText)
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(peer.linkType == .relay ? MonitorColor.copper : MonitorColor.secondary)
+                        .foregroundStyle(peer.keyConflict ? MonitorColor.coral : ((peer.linkType == .relay || node.pendingApproval) ? MonitorColor.copper : MonitorColor.secondary))
                         .fixedSize()
                 }
 
-                Text("\(osLabel(node.osType)) · \(ownerText)\(caps.isEmpty ? "" : " · \(caps)")")
+                Text("\(osLabel(node.osType)) · \(ownerText)\(caps.isEmpty ? "" : " · \(caps)")\(fpPart)")
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsPalette.tertiaryText)
                     .lineLimit(1)
@@ -296,28 +302,43 @@ struct MeshNetworkView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 6) {
-                if node.allowHostMetrics {
-                    Button(alreadyAddedSelf ? "查看监控" : "加入监控") {
-                        model.addOrSelectPeerSelfServer(node)
+                if peer.keyConflict {
+                    Button("重新信任密钥") {
+                        Task { await mesh.trustChangedPeerKey(nodeID: node.id) }
                     }
                     .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                }
-
-                if node.canActAsSubnetEntry {
-                    Button("内网建连") {
-                        model.beginAddingServerViaPeer(node.id)
+                    .disabled(mesh.isBusy)
+                } else if node.pendingApproval && !node.isSharedWithMe {
+                    Button("批准入网") {
+                        Task { await mesh.approvePeerNode(nodeID: node.id, approved: true) }
                     }
-                    .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                }
+                    .buttonStyle(SettingsPrimaryButtonStyle())
+                    .controlSize(.small)
+                    .disabled(mesh.isBusy)
+                } else {
+                    if node.allowHostMetrics {
+                        Button(alreadyAddedSelf ? "查看监控" : "加入监控") {
+                            model.addOrSelectPeerSelfServer(node)
+                        }
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                    }
 
-                SettingsInlineIconButton(
-                    symbol: pinging ? "hourglass" : "gauge.with.dots.needle.67percent",
-                    tint: MonitorColor.mint,
-                    help: pinging ? "正在测速…" : "测试节点连通性与延迟"
-                ) {
-                    Task { await mesh.pingPeer(nodeID: node.id) }
+                    if node.canActAsSubnetEntry {
+                        Button("内网建连") {
+                            model.beginAddingServerViaPeer(node.id)
+                        }
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                    }
+
+                    SettingsInlineIconButton(
+                        symbol: pinging ? "hourglass" : "gauge.with.dots.needle.67percent",
+                        tint: MonitorColor.mint,
+                        help: pinging ? "正在测速…" : "测试节点连通性与延迟"
+                    ) {
+                        Task { await mesh.pingPeer(nodeID: node.id) }
+                    }
+                    .disabled(!node.online || pinging)
                 }
-                .disabled(!node.online || pinging)
             }
             .fixedSize()
         }
@@ -370,11 +391,27 @@ struct MeshNetworkView: View {
             }
             .padding(.top, 4)
 
+            if !isRegisterMode && (mesh.totpRequiredForLogin || showTOTPField) {
+                SettingsField(title: "两步验证码（6 位动态码或恢复码）") {
+                    SettingsTextInput(title: "123456 / ABCD-EFGH", text: $authTOTPCode, monospaced: true)
+                        .onSubmit { authenticateNow() }
+                }
+                .padding(.top, 4)
+            }
+
             HStack {
-                Text("本机自动生成独立 Ed25519 密钥对，仅注册公钥指纹。")
+                Text(isRegisterMode ? "密码至少 8 位 · 本机生成独立 Ed25519 密钥对，私钥永不上传。" : "QUIC TLS 1.3 双向公钥绑定 · 私钥永不离开本机。")
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsPalette.tertiaryText)
                 Spacer()
+                if !isRegisterMode && !mesh.totpRequiredForLogin && !showTOTPField {
+                    Button("输入 2FA 动态码") {
+                        showTOTPField = true
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(MonitorColor.secondary)
+                }
                 Button(mesh.isBusy ? "正在连接…" : (isRegisterMode ? "注册并接入" : "登录并接入")) {
                     authenticateNow()
                 }
@@ -414,6 +451,20 @@ struct MeshNetworkView: View {
 
     private var policyTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if mesh.status.selfPolicy.allowHostPTY {
+                SettingsCallout(
+                    text: "高权限提示：本机直连终端已开启，账号下已审批设备无需 SSH 密码即可进入本机 Shell。若设备遗失或无需远端排障，建议随时关闭。",
+                    icon: "exclamationmark.shield.fill",
+                    tint: MonitorColor.copper
+                )
+            } else {
+                SettingsCallout(
+                    text: "零信任本机锁已启用：开启本机终端与内网穿透均由本机 Ed25519 私钥签名并校验 Touch ID；即使账号密码泄露，远端也无法静默开启本机终端。",
+                    icon: "lock.shield",
+                    tint: MonitorColor.secondary
+                )
+            }
+
             SettingsInspectorGroup("本机远程访问授信") {
                 SettingsInspectorRow("允许受信设备查看本机监控", subtitle: "无需开启系统 SSH 服务（SSHD），只读查看 CPU、内存、网络与磁盘状态") {
                     Toggle("允许查看本机监控", isOn: Binding(
@@ -629,6 +680,14 @@ struct MeshNetworkView: View {
         ) {
             EmptyView()
         } content: {
+            if shareAllowPTY {
+                SettingsCallout(
+                    text: "高危风险提示：包含「本机直连终端」将允许兑换方获取你当前系统的交互式 Shell 与文件读写权限，请仅向完全可信对象签发单次限时共享码。",
+                    icon: "exclamationmark.triangle.fill",
+                    tint: MonitorColor.copper
+                )
+            }
+
             SettingsInspectorGroup("开放能力") {
                 SettingsInspectorRow("包含本机实时监控") {
                     Toggle("包含本机实时监控", isOn: $shareAllowMetrics)
@@ -767,15 +826,19 @@ struct MeshNetworkView: View {
     private func authenticateNow() {
         NSApp.keyWindow?.makeFirstResponder(nil)
         let pwd = authPassword
+        let code = authTOTPCode
         Task { @MainActor in
             await mesh.authenticate(
                 isRegister: isRegisterMode,
                 username: authUsername,
                 password: pwd,
+                totpCode: code,
                 deviceName: authDeviceName
             )
             if mesh.status.loggedIn {
                 authPassword = ""
+                authTOTPCode = ""
+                showTOTPField = false
             }
         }
     }

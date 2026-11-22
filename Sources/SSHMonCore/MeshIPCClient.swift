@@ -40,6 +40,7 @@ public protocol MeshIPCClientProtocol: Sendable {
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus
     func shutdown(timeout: TimeInterval) async throws
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus
     func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus
@@ -49,6 +50,8 @@ public protocol MeshIPCClientProtocol: Sendable {
     func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo
     func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func trustPeerKey(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse
     func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse
 }
@@ -62,6 +65,18 @@ public extension MeshIPCClientProtocol {
 
     func login(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
         try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: 20)
+    }
+
+    func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
+        try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: timeout)
+    }
+
+    func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
+    }
+
+    func trustPeerKey(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
     }
 
     func register(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
@@ -187,7 +202,18 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     }
 
     public func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
-        let payload = MeshDaemonAuthRequest(serverUrl: serverURL, username: username, password: password, deviceName: deviceName)
+        try await loginWithTOTP(serverURL: serverURL, username: username, password: password, totpCode: nil, deviceName: deviceName, timeout: timeout)
+    }
+
+    public func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
+        let cleanCode = totpCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = MeshDaemonAuthRequest(
+            serverUrl: serverURL,
+            username: username,
+            password: password,
+            totpCode: (cleanCode?.isEmpty == false) ? cleanCode : nil,
+            deviceName: deviceName
+        )
         return try await request(method: "POST", path: "/v1/auth/login", body: payload, timeout: timeout)
     }
 
@@ -227,6 +253,16 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     public func refreshPeers(timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
         try await request(method: "POST", path: "/v1/peers/refresh", body: EmptyBody(), timeout: timeout)
+    }
+
+    public func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        let payload = MeshApproveNodeRequest(nodeId: nodeID, approved: approved)
+        return try await request(method: "POST", path: "/v1/nodes/approve", body: payload, timeout: timeout)
+    }
+
+    public func trustPeerKey(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        let payload = MeshTrustPeerKeyRequest(nodeId: nodeID)
+        return try await request(method: "POST", path: "/v1/peers/trust-key", body: payload, timeout: timeout)
     }
 
     public func reportSnapshots(_ reportRequest: MeshSnapshotReportRequest, timeout: TimeInterval = 10) async throws -> MeshSnapshotReportResponse {

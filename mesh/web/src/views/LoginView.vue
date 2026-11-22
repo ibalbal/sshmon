@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { AlertCircle, Eye, EyeOff, Moon, Sun } from 'lucide-vue-next'
+import { ApiError } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
@@ -36,6 +37,8 @@ const activeTab = ref<'login' | 'register'>('login')
 
 const loginUsername = ref('')
 const loginPassword = ref('')
+const loginTotpCode = ref('')
+const totpStepRequired = ref(false)
 const showLoginPassword = ref(false)
 
 const regUsername = ref('')
@@ -48,6 +51,8 @@ const errorMsg = ref('')
 
 function switchTab(tab: string | number) {
   activeTab.value = tab === 'register' ? 'register' : 'login'
+  totpStepRequired.value = false
+  loginTotpCode.value = ''
   errorMsg.value = ''
 }
 
@@ -72,6 +77,7 @@ async function handleLogin() {
     const res = await auth.login({
       username: loginUsername.value.trim(),
       password: loginPassword.value,
+      ...(loginTotpCode.value.trim() ? { totpCode: loginTotpCode.value.trim() } : {}),
     })
     toast({
       title: `欢迎回来，@${res.user.username}`,
@@ -83,6 +89,9 @@ async function handleLogin() {
     })
     navigateAfterAuth()
   } catch (err) {
+    if (err instanceof ApiError && err.totpRequired) {
+      totpStepRequired.value = true
+    }
     errorMsg.value = err instanceof Error ? err.message : '登录失败，请检查账号或密码'
   } finally {
     loading.value = false
@@ -96,8 +105,8 @@ async function handleRegister() {
     errorMsg.value = '请填写新账号用户名与登录密码'
     return
   }
-  if (regPassword.value.length < 6) {
-    errorMsg.value = '密码长度至少为 6 位字符'
+  if (regPassword.value.length < 8) {
+    errorMsg.value = '安全策略要求密码长度至少为 8 位字符'
     return
   }
   if (regPassword.value !== regConfirm.value) {
@@ -241,8 +250,19 @@ async function handleRegister() {
                 </div>
               </div>
 
+              <div v-if="totpStepRequired" class="space-y-2">
+                <Label for="login-totp">两步验证码（6 位动态码或恢复码）</Label>
+                <Input
+                  id="login-totp"
+                  v-model="loginTotpCode"
+                  autocomplete="one-time-code"
+                  placeholder="输入 6 位验证码或 XXXX-XXXX 恢复码"
+                  class="font-mono"
+                />
+              </div>
+
               <Button type="submit" class="w-full" :disabled="loading">
-                {{ loading ? '正在验证身份...' : '登录控制台' }}
+                {{ loading ? '正在验证身份...' : totpStepRequired ? '验证动态码并登录' : '登录控制台' }}
               </Button>
             </form>
 
@@ -266,7 +286,7 @@ async function handleRegister() {
                     v-model="regPassword"
                     :type="showRegPassword ? 'text' : 'password'"
                     autocomplete="new-password"
-                    placeholder="至少 6 位字符"
+                    placeholder="至少 8 位字符"
                     class="pr-9"
                   />
                   <Button

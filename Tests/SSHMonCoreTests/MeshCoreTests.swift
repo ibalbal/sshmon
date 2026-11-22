@@ -142,6 +142,11 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=file:///etc/passwd"))
         XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=javascript:alert(1)"))
         XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=https://user:secret@mesh.sshmon.app"))
+        // Cleartext http:// MUST be rejected for non-loopback public domains!
+        XCTAssertNil(MeshShareLinkParser.validateServerURL("http://mesh.public-attacker.example:8090"))
+        XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=http://mesh.public-attacker.example"))
+        XCTAssertEqual(MeshShareLinkParser.validateServerURL("https://mesh.sshmon.app/"), "https://mesh.sshmon.app")
+        XCTAssertEqual(MeshShareLinkParser.validateServerURL("http://localhost:8090/"), "http://localhost:8090")
     }
 
     func testServerDefinitionBackwardCompatibilityAndMeshValidationRules() throws {

@@ -3,12 +3,14 @@ package proto
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -59,18 +61,21 @@ const (
 )
 
 type UserInfo struct {
-	ID           string    `json:"id"`
-	Username     string    `json:"username"`
-	Role         string    `json:"role"`
-	Disabled     bool      `json:"disabled"`
-	MaxNodes     int       `json:"maxNodes"`
-	RelayKbpsCap int       `json:"relayKbpsCap"`
-	CreatedAt    time.Time `json:"createdAt"`
+	ID                  string    `json:"id"`
+	Username            string    `json:"username"`
+	Role                string    `json:"role"`
+	Disabled            bool      `json:"disabled"`
+	MaxNodes            int       `json:"maxNodes"`
+	RelayKbpsCap        int       `json:"relayKbpsCap"`
+	TOTPEnabled         bool      `json:"totpEnabled,omitempty"`
+	RequireNodeApproval bool      `json:"requireNodeApproval,omitempty"`
+	CreatedAt           time.Time `json:"createdAt"`
 }
 
 type AuthRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	TOTPCode string `json:"totpCode,omitempty"`
 }
 
 type AuthResponse struct {
@@ -79,6 +84,18 @@ type AuthResponse struct {
 	ExpiresAt       int64    `json:"expiresAt"`
 	ServerPublicKey string   `json:"serverPublicKey"` // base64 raw Ed25519 pubkey for verifying GrantTickets
 	User            UserInfo `json:"user"`
+}
+
+type TOTPSetupResponse struct {
+	Secret     string `json:"secret"`
+	OTPAuthURL string `json:"otpauthUrl"`
+	Account    string `json:"account"`
+	Issuer     string `json:"issuer"`
+}
+
+type TOTPEnableResponse struct {
+	OK            bool     `json:"ok"`
+	RecoveryCodes []string `json:"recoveryCodes"`
 }
 
 type SubnetPolicy struct {
@@ -91,6 +108,8 @@ type NodeSelfPolicy struct {
 	AllowHostPTY     bool         `json:"allowHostPTY"`
 	ActAsConnector   bool         `json:"actAsConnector"`
 	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
+	SignedAt         int64        `json:"signedAt,omitempty"`
+	Signature        string       `json:"signature,omitempty"`
 }
 
 type CandidateEndpoint struct {
@@ -108,6 +127,9 @@ type NodeInfo struct {
 	OSType           string              `json:"osType"` // "darwin", "linux", "windows"
 	Version          string              `json:"version"`
 	PublicKey        string              `json:"publicKey"` // base64 raw Ed25519 (32 bytes)
+	KeyFingerprint   string              `json:"keyFingerprint,omitempty"`
+	KeyVerified      bool                `json:"keyVerified,omitempty"`
+	PendingApproval  bool                `json:"pendingApproval,omitempty"`
 	NATType          NATType             `json:"natType"`
 	Online           bool                `json:"online"`
 	Endpoints        []CandidateEndpoint `json:"endpoints,omitempty"`
@@ -116,6 +138,8 @@ type NodeInfo struct {
 	AllowHostPTY     bool                `json:"allowHostPTY"`
 	ActAsConnector   bool                `json:"actAsConnector"`
 	SubnetPolicy     SubnetPolicy        `json:"subnetPolicy"`
+	PolicySignedAt   int64               `json:"policySignedAt,omitempty"`
+	PolicySignature  string              `json:"policySignature,omitempty"`
 	IsSharedWithMe   bool                `json:"isSharedWithMe,omitempty"`
 	GrantID          string              `json:"grantId,omitempty"`
 	GrantTicket      string              `json:"grantTicket,omitempty"` // signed ticket if shared
@@ -134,6 +158,179 @@ type RegisterNodeRequest struct {
 	Endpoints  []CandidateEndpoint `json:"endpoints,omitempty"`
 	LANSubnets []string            `json:"lanSubnets,omitempty"`
 	Policy     NodeSelfPolicy      `json:"policy"`
+	SignedAt   int64               `json:"signedAt,omitempty"`
+	Signature  string              `json:"signature,omitempty"`
+}
+
+// PublicKeyFingerprint computes a compact SHA256 fingerprint ("SHA256:xxxxxxxxxxxx") for a 32-byte Ed25519 public key.
+func PublicKeyFingerprint(pubB64 string) string {
+	s := strings.TrimSpace(pubB64)
+	if s == "" {
+		return ""
+	}
+	encodings := []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	}
+	for _, enc := range encodings {
+		if raw, err := enc.DecodeString(s); err == nil && len(raw) == ed25519.PublicKeySize {
+			sum := sha256.Sum256(raw)
+			return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])[:16]
+		}
+	}
+	return ""
+}
+
+type canonicalSelfPolicyPayload struct {
+	NodeID           string     `json:"nid"`
+	AllowHostMetrics bool       `json:"hm"`
+	AllowHostPTY     bool       `json:"hp"`
+	ActAsConnector   bool       `json:"ac"`
+	Mode             SubnetMode `json:"sm"`
+	AllowedRules     []string   `json:"sr,omitempty"`
+	SignedAt         int64      `json:"iat"`
+}
+
+func buildSelfPolicySignBytes(nodeID string, p NodeSelfPolicy, signedAt int64) ([]byte, error) {
+	mode := p.SubnetPolicy.Mode
+	if mode == "" {
+		mode = SubnetNone
+	}
+	var rules []string
+	for _, r := range p.SubnetPolicy.AllowedRules {
+		t := strings.TrimSpace(r)
+		if t != "" {
+			rules = append(rules, t)
+		}
+	}
+	raw, err := json.Marshal(canonicalSelfPolicyPayload{
+		NodeID:           strings.TrimSpace(nodeID),
+		AllowHostMetrics: p.AllowHostMetrics,
+		AllowHostPTY:     p.AllowHostPTY,
+		ActAsConnector:   p.ActAsConnector,
+		Mode:             mode,
+		AllowedRules:     rules,
+		SignedAt:         signedAt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte("sshmon-self-policy-v1:"), raw...), nil
+}
+
+// SignNodeSelfPolicy signs a NodeSelfPolicy with the node's own Ed25519 private key so neither a stolen
+// web token nor a compromised coordination server can forge a remote AllowHostPTY / ActAsConnector escalation.
+func SignNodeSelfPolicy(nodeID string, p NodeSelfPolicy, signedAt int64, priv ed25519.PrivateKey) (NodeSelfPolicy, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return p, errors.New("invalid ed25519 private key")
+	}
+	if signedAt <= 0 {
+		signedAt = time.Now().Unix()
+	}
+	msg, err := buildSelfPolicySignBytes(nodeID, p, signedAt)
+	if err != nil {
+		return p, err
+	}
+	out := p
+	out.SignedAt = signedAt
+	out.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, msg))
+	return out, nil
+}
+
+// VerifyNodeSelfPolicy verifies that a NodeSelfPolicy was signed by the node's Ed25519 keypair within ±10 minutes.
+func VerifyNodeSelfPolicy(nodeID string, p NodeSelfPolicy, pub ed25519.PublicKey, now time.Time) error {
+	if len(pub) != ed25519.PublicKeySize {
+		return errors.New("invalid node public key")
+	}
+	if p.SignedAt <= 0 || strings.TrimSpace(p.Signature) == "" {
+		return errors.New("missing node policy signature")
+	}
+	skew := now.Unix() - p.SignedAt
+	if skew < 0 {
+		skew = -skew
+	}
+	if skew > 600 {
+		return errors.New("node policy signature expired")
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(p.Signature))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return errors.New("malformed node policy signature")
+	}
+	msg, err := buildSelfPolicySignBytes(nodeID, p, p.SignedAt)
+	if err != nil {
+		return err
+	}
+	if !ed25519.Verify(pub, msg, sig) {
+		return errors.New("node policy signature verification failed")
+	}
+	return nil
+}
+
+type canonicalRegisterNodePayload struct {
+	NodeID    string `json:"nid"`
+	PublicKey string `json:"pk"`
+	SignedAt  int64  `json:"iat"`
+}
+
+func buildRegisterNodeSignBytes(nodeID, pubKeyB64 string, signedAt int64) ([]byte, error) {
+	raw, err := json.Marshal(canonicalRegisterNodePayload{
+		NodeID:    strings.TrimSpace(nodeID),
+		PublicKey: strings.TrimSpace(pubKeyB64),
+		SignedAt:  signedAt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte("sshmon-node-pop-v1:"), raw...), nil
+}
+
+// SignRegisterNodeRequest attaches an Ed25519 Proof-of-Possession signature to RegisterNodeRequest.
+func SignRegisterNodeRequest(req RegisterNodeRequest, signedAt int64, priv ed25519.PrivateKey) (RegisterNodeRequest, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return req, errors.New("invalid ed25519 private key")
+	}
+	if signedAt <= 0 {
+		signedAt = time.Now().Unix()
+	}
+	msg, err := buildRegisterNodeSignBytes(req.NodeID, req.PublicKey, signedAt)
+	if err != nil {
+		return req, err
+	}
+	out := req
+	out.SignedAt = signedAt
+	out.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, msg))
+	return out, nil
+}
+
+// VerifyRegisterNodeRequest verifies the Ed25519 Proof-of-Possession signature on RegisterNodeRequest.
+func VerifyRegisterNodeRequest(req RegisterNodeRequest, pub ed25519.PublicKey, now time.Time) error {
+	if len(pub) != ed25519.PublicKeySize {
+		return errors.New("invalid ed25519 public key")
+	}
+	if req.SignedAt <= 0 || strings.TrimSpace(req.Signature) == "" {
+		return errors.New("missing registration proof signature")
+	}
+	skew := now.Unix() - req.SignedAt
+	if skew < 0 {
+		skew = -skew
+	}
+	if skew > 600 {
+		return errors.New("registration proof signature expired")
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(req.Signature))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return errors.New("malformed registration proof signature")
+	}
+	msg, err := buildRegisterNodeSignBytes(req.NodeID, req.PublicKey, req.SignedAt)
+	if err != nil {
+		return err
+	}
+	if !ed25519.Verify(pub, msg, sig) {
+		return errors.New("registration proof signature invalid")
+	}
+	return nil
 }
 
 type CreateShareRequest struct {
@@ -341,11 +538,12 @@ type DashboardStats struct {
 
 // Local IPC Status returned by sshmon-netd over Unix Socket to Swift App.
 type PeerRuntimeStatus struct {
-	Node       NodeInfo `json:"node"`
-	LinkType   LinkType `json:"linkType"`
-	RTTMillis  int64    `json:"rttMillis"`
-	RemoteAddr string   `json:"remoteAddr,omitempty"`
-	LastError  string   `json:"lastError,omitempty"`
+	Node        NodeInfo `json:"node"`
+	LinkType    LinkType `json:"linkType"`
+	RTTMillis   int64    `json:"rttMillis"`
+	RemoteAddr  string   `json:"remoteAddr,omitempty"`
+	LastError   string   `json:"lastError,omitempty"`
+	KeyConflict bool     `json:"keyConflict,omitempty"`
 }
 
 type DaemonStatus struct {

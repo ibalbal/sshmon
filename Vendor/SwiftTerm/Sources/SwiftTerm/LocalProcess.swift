@@ -9,6 +9,11 @@
 #if !os(iOS) && !os(Windows)
 import Foundation
 import Dispatch
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 #if false //canImport(Subprocess)
 import Subprocess
 import System
@@ -83,6 +88,7 @@ public class LocalProcess {
     // read here and then post to the main thread.   Otherwise it feels
     // chunky.
     var readQueue: DispatchQueue
+    private let writeQueue: DispatchQueue
     
     var io: DispatchIO?
 
@@ -113,7 +119,8 @@ public class LocalProcess {
     {
         self.delegate = delegate
         self.dispatchQueue = dispatchQueue ?? DispatchQueue.main
-        self.readQueue = DispatchQueue(label: "sender")
+        self.readQueue = DispatchQueue(label: "SwiftTerm.LocalProcess.read", qos: .userInteractive)
+        self.writeQueue = DispatchQueue(label: "SwiftTerm.LocalProcess.write", qos: .userInteractive)
         self.usesMainQueue = self.dispatchQueue === DispatchQueue.main
     }
 
@@ -167,34 +174,63 @@ public class LocalProcess {
     }
     
     /**
-     * Sends the array slice to the local process using DispatchIO
+     * Sends the array slice to the local process on a dedicated serial userInteractive queue
+     * to guarantee FIFO keystroke ordering and avoid per-keystroke DispatchIO channel creation overhead.
      * - Parameter data: The range of bytes to send to the child process
      */
     public func send (data: ArraySlice<UInt8>)
     {
-        guard running else {
+        guard running, !data.isEmpty else {
             return
         }
         let copy = sendCount
         sendCount += 1
-        data.withUnsafeBytes { ptr in
-            let ddata = DispatchData(bytes: ptr)
-            let copyCount = ddata.count
-            if debugIO {
-                print ("[SEND-\(copy)] Queuing data to client: \(data) ")
-            }
-
-            DispatchIO.write(toFileDescriptor: childfd, data: ddata, runningHandlerOn: DispatchQueue.global(qos: .userInitiated), handler:  { dd, errno in
-                self.total += copyCount
+        let payload = Array(data)
+        let fd = childfd
+        guard fd >= 0 else { return }
+        if debugIO {
+            print ("[SEND-\(copy)] Queuing data to client: \(payload) ")
+        }
+        writeQueue.async { [weak self] in
+            guard let self, self.running, self.childfd == fd else { return }
+            payload.withUnsafeBytes { rawBuffer in
+                guard let base = rawBuffer.baseAddress else { return }
+                var written = 0
+                let totalBytes = rawBuffer.count
+                while written < totalBytes {
+                    #if canImport(Darwin)
+                    let n = Darwin.write(fd, base.advanced(by: written), totalBytes - written)
+                    #else
+                    let n = Glibc.write(fd, base.advanced(by: written), totalBytes - written)
+                    #endif
+                    if n > 0 {
+                        written += n
+                        continue
+                    }
+                    if n == -1 {
+                        let err = errno
+                        if err == EINTR {
+                            continue
+                        }
+                        if err == EAGAIN || err == EWOULDBLOCK {
+                            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                            _ = poll(&pfd, 1, 50)
+                            if self.running && self.childfd == fd {
+                                continue
+                            }
+                        }
+                        if self.debugIO {
+                            print ("Error writing data to the child, errno=\(err)")
+                        }
+                    }
+                    break
+                }
+                self.total += written
                 if self.debugIO {
                     print ("[SEND-\(copy)] completed bytes=\(self.total)")
                 }
-                if errno != 0 {
-                    print ("Error writing data to the child, errno=\(errno)")
-                }
-            })
+            }
         }
-
     }
     
     /* Used to generate the next file name counter */

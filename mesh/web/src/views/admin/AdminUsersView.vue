@@ -258,6 +258,10 @@ async function submitCreateUser() {
     toast({ title: '请完整填写租户账号名与初始登录密码', variant: 'destructive' })
     return
   }
+  if (createPassword.value.length < 8) {
+    toast({ title: '安全策略要求初始登录密码至少 8 位字符', variant: 'destructive' })
+    return
+  }
   creating.value = true
   try {
     const role: UserRole = createRole.value === 'admin' ? 'admin' : 'user'
@@ -298,6 +302,10 @@ function openEditSheet(user: UserInfo) {
 
 async function submitEditUser() {
   if (!editTarget.value) return
+  if (editNewPassword.value.trim() && editNewPassword.value.trim().length < 8) {
+    toast({ title: '安全策略要求重置密码至少 8 位字符', variant: 'destructive' })
+    return
+  }
   const target = editTarget.value
   const selfProtected = isSelfAccount(target)
 

@@ -287,12 +287,18 @@ enum SSHTerminalAppearance {
         return nil
     }
 
+    @MainActor private static var resolvedFontCache: [String: NSFont] = [:]
+
     /// Builds a terminal font with a CoreText cascade list that includes installed
     /// 1-cell monospace Nerd Fonts (for Powerlevel10k / Oh My Zsh / CLI glyphs) and PingFang SC (for crisp Chinese).
     @MainActor static func resolvedFont(family: String, size: CGFloat) -> NSFont {
         let clampedSize = size.isFinite ? min(22, max(10, size)) : defaultFontSize
-        let availableFamilies = Set(NSFontManager.shared.availableFontFamilies)
         let normalizedFamily = legacyNonMonoUpgrades[family] ?? family
+        let cacheKey = "\(normalizedFamily)|\(Int(round(clampedSize * 100)))"
+        if let cached = resolvedFontCache[cacheKey] {
+            return cached
+        }
+        let availableFamilies = Set(NSFontManager.shared.availableFontFamilies)
 
         let baseFont: NSFont
         if normalizedFamily == systemMonoID {
@@ -320,11 +326,15 @@ enum SSHTerminalAppearance {
         for cjkFamily in ["PingFang SC", "Hiragino Sans GB", "Heiti SC"] where availableFamilies.contains(cjkFamily) {
             cascadeDescriptors.append(NSFontDescriptor(fontAttributes: [.family: cjkFamily]))
         }
+        let resolved: NSFont
         if cascadeDescriptors.isEmpty {
-            return baseFont
+            resolved = baseFont
+        } else {
+            let descriptor = baseFont.fontDescriptor.addingAttributes([.cascadeList: cascadeDescriptors])
+            resolved = NSFont(descriptor: descriptor, size: clampedSize) ?? baseFont
         }
-        let descriptor = baseFont.fontDescriptor.addingAttributes([.cascadeList: cascadeDescriptors])
-        return NSFont(descriptor: descriptor, size: clampedSize) ?? baseFont
+        resolvedFontCache[cacheKey] = resolved
+        return resolved
     }
 
     @MainActor static func apply(

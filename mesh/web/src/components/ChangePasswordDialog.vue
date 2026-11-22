@@ -53,8 +53,8 @@ async function handleSubmit() {
     errorMsg.value = '请填写当前密码与新密码'
     return
   }
-  if (newPassword.value.length < 6) {
-    errorMsg.value = '新密码长度至少为 6 位字符'
+  if (newPassword.value.length < 8) {
+    errorMsg.value = '安全策略要求新密码长度至少为 8 位字符'
     return
   }
   if (newPassword.value !== confirmPassword.value) {
@@ -91,7 +91,7 @@ async function handleSubmit() {
           <span>修改账号登录密码</span>
         </DialogTitle>
         <DialogDescription>
-          修改后当前浏览器会话保持有效，其他终端刷新令牌时需重新登录。
+          修改后所有其他设备的访问令牌与刷新凭证将立即作废并断开连接，当前浏览器自动切换为新凭证。
         </DialogDescription>
       </DialogHeader>
 
@@ -136,7 +136,7 @@ async function handleSubmit() {
             v-model="newPassword"
             :type="showPasswords ? 'text' : 'password'"
             autocomplete="new-password"
-            placeholder="至少 6 位字符"
+            placeholder="至少 8 位字符"
           />
         </div>
 

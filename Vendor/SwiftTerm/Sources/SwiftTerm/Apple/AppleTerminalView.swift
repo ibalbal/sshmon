@@ -92,6 +92,38 @@ struct ViewLineInfo {
     var boxDrawings: [BoxDrawingRenderItem]
 }
 
+struct CachedPreparedRun {
+    let glyphCount: Int
+    let attributes: [NSAttributedString.Key: Any]
+    let font: TTFont
+    let glyphs: [CGGlyph]
+    let coreTextPositions: [CGPoint]
+}
+
+struct CachedPreparedSegment {
+    let segment: ViewLineSegment
+    let runs: [CachedPreparedRun]
+}
+
+struct RowRenderCacheKey: Equatable {
+    let lineID: ObjectIdentifier
+    let renderVersion: UInt64
+    let renderMode: BufferLine.RenderLineMode
+    let cols: Int
+    let selectionColumns: Range<Int>?
+    let linkHighlightMode: LinkHighlightMode
+    let commandModifierRelevant: Bool
+    let hoveredLinkColumns: Range<Int>?
+    let customBlockGlyphs: Bool
+}
+
+struct CachedRowRenderEntry {
+    let key: RowRenderCacheKey
+    let builtAtRow: Int
+    let lineInfo: ViewLineInfo
+    let preparedSegments: [CachedPreparedSegment]
+}
+
 extension TerminalView {
     typealias CellDimension = CGSize
     
@@ -101,6 +133,9 @@ extension TerminalView {
         self.urlAttributes = [:]
         self.colors = Array(repeating: nil, count: 256)
         self.trueColors = [:]
+        #if os(macOS)
+        self.rowRenderCache.removeAll(keepingCapacity: true)
+        #endif
     }
     
     // This is invoked when the font changes to recompute state
@@ -1192,6 +1227,82 @@ extension TerminalView {
     }
 
     
+    #if os(macOS)
+    private func cachedOrBuildRowRenderEntry(row: Int, line: BufferLine, cols: Int) -> CachedRowRenderEntry {
+        let lineID = ObjectIdentifier(line)
+        let selectionCols = selectedColumnsRange(row: row, cols: cols)
+        let cmdRelevant = (linkHighlightMode == .alwaysWithModifier) ? commandActive : false
+        let hoveredLinkCols: Range<Int>?
+        switch linkHighlightMode {
+        case .hover:
+            hoveredLinkCols = linkHighlightRange?.first(where: { $0.row == row })?.range
+        case .hoverWithModifier:
+            hoveredLinkCols = commandActive ? linkHighlightRange?.first(where: { $0.row == row })?.range : nil
+        case .always, .alwaysWithModifier:
+            hoveredLinkCols = nil
+        }
+
+        let key = RowRenderCacheKey(
+            lineID: lineID,
+            renderVersion: line.renderVersion,
+            renderMode: line.renderMode,
+            cols: cols,
+            selectionColumns: selectionCols,
+            linkHighlightMode: linkHighlightMode,
+            commandModifierRelevant: cmdRelevant,
+            hoveredLinkColumns: hoveredLinkCols,
+            customBlockGlyphs: customBlockGlyphs
+        )
+
+        if let existing = rowRenderCache[lineID],
+           existing.key == key,
+           (existing.lineInfo.kittyPlaceholders.isEmpty || existing.builtAtRow == row) {
+            return existing
+        }
+
+        let builtInfo = buildAttributedString(row: row, line: line, cols: cols)
+        let fallbackFont = fontSet.normal
+        let shapedSegments: [CachedPreparedSegment] = builtInfo.segments.compactMap { segment in
+            guard segment.attributedString.length > 0 else { return nil }
+            let ctLine = CTLineCreateWithAttributedString(segment.attributedString)
+            guard let ctRuns = CTLineGetGlyphRuns(ctLine) as? [CTRun], !ctRuns.isEmpty else { return nil }
+            let cachedRuns: [CachedPreparedRun] = ctRuns.compactMap { run in
+                let count = CTRunGetGlyphCount(run)
+                guard count > 0 else { return nil }
+                let attrs = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+                let runFont = (attrs[.font] as? TTFont) ?? fallbackFont
+                let glyphs = [CGGlyph](unsafeUninitializedCapacity: count) { bufferPointer, initializedCount in
+                    CTRunGetGlyphs(run, CFRange(), bufferPointer.baseAddress!)
+                    initializedCount = count
+                }
+                var ctPositions = [CGPoint](repeating: .zero, count: count)
+                CTRunGetPositions(run, CFRange(), &ctPositions)
+                return CachedPreparedRun(
+                    glyphCount: count,
+                    attributes: attrs,
+                    font: runFont,
+                    glyphs: glyphs,
+                    coreTextPositions: ctPositions
+                )
+            }
+            guard !cachedRuns.isEmpty else { return nil }
+            return CachedPreparedSegment(segment: segment, runs: cachedRuns)
+        }
+
+        let entry = CachedRowRenderEntry(
+            key: key,
+            builtAtRow: row,
+            lineInfo: builtInfo,
+            preparedSegments: shapedSegments
+        )
+        if rowRenderCache.count >= 512 {
+            rowRenderCache.removeAll(keepingCapacity: true)
+        }
+        rowRenderCache[lineID] = entry
+        return entry
+    }
+    #endif
+
     // TODO: this should not render any lines outside the dirtyRect
     func drawTerminalContents (dirtyRect: TTRect, context: CGContext, bufferOffset: Int)
     {
@@ -1293,7 +1404,8 @@ extension TerminalView {
             } 
             #endif
             let line = displayBuffer.lines [row]
-            let lineInfo = buildAttributedString(row: row, line: line, cols: displayBuffer.cols)
+            let rowEntry = cachedOrBuildRowRenderEntry(row: row, line: line, cols: displayBuffer.cols)
+            let lineInfo = rowEntry.lineInfo
             let rowBase = lineOrigin.y + cellDimension.height
             var underTextImages: [AppleImage] = []
             var overTextKittyImages: [AppleImage] = []
@@ -1325,16 +1437,9 @@ extension TerminalView {
                 overTextKittyImages.sort(by: sortKitty)
             }
 
-            // Pre-create CTLines and runs once per row to avoid duplicate creation
-            let preparedSegments: [(segment: ViewLineSegment, ctLine: CTLine, runs: [CTRun])] =
-                lineInfo.segments.compactMap { segment in
-                    guard segment.attributedString.length > 0 else { return nil }
-                    let ctLine = CTLineCreateWithAttributedString(segment.attributedString)
-                    guard let runs = CTLineGetGlyphRuns(ctLine) as? [CTRun] else { return nil }
-                    return (segment, ctLine, runs)
-                }
+            let preparedSegments = rowEntry.preparedSegments
 
-            // Background fill loop — uses cached CTLines
+            // Background fill loop — uses cached shaped runs
             context.saveGState()
             context.setShouldAntialias(false)
             context.setLineCap(.square)
@@ -1345,14 +1450,14 @@ extension TerminalView {
                 let isSingleCellSegment = prepared.segment.isIsolatedCell
                 var drewSingleCellBackground = false
                 for run in prepared.runs {
-                    let runGlyphsCount = CTRunGetGlyphCount(run)
+                    let runGlyphsCount = run.glyphCount
                     if runGlyphsCount == 0 {
                         continue
                     }
                     if isSingleCellSegment && drewSingleCellBackground {
                         continue
                     }
-                    let runAttributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
+                    let runAttributes = run.attributes
                     let startColumn = isSingleCellSegment
                         ? prepared.segment.column
                         : prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
@@ -1433,29 +1538,22 @@ extension TerminalView {
             context.setAllowsFontSmoothing(true)
             #endif
 
-            // Glyph drawing loop — reuses cached CTLines
+            // Glyph drawing loop — reuses cached glyphs and relative CoreText positions
             for prepared in preparedSegments {
                 var processedGlyphs = 0
                 let isSingleCellSegment = prepared.segment.isIsolatedCell
                 for run in prepared.runs {
-                    let runGlyphsCount = CTRunGetGlyphCount(run)
+                    let runGlyphsCount = run.glyphCount
                     if runGlyphsCount == 0 {
                         continue
                     }
-                    let runAttributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any] ?? [:]
-                    let runFont = runAttributes[.font] as! TTFont
+                    let runAttributes = run.attributes
+                    let runFont = run.font
                     let startColumn = isSingleCellSegment
                         ? prepared.segment.column
                         : prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
 
-                    let runGlyphs = [CGGlyph](unsafeUninitializedCapacity: runGlyphsCount) { (bufferPointer, count) in
-                        CTRunGetGlyphs(run, CFRange(), bufferPointer.baseAddress!)
-                        count = runGlyphsCount
-                    }
-
-                    var coreTextPositions = [CGPoint](repeating: .zero, count: runGlyphsCount)
-                    CTRunGetPositions(run, CFRange(), &coreTextPositions)
-
+                    let coreTextPositions = run.coreTextPositions
                     var positions = [CGPoint](repeating: .zero, count: runGlyphsCount)
                     for i in 0..<runGlyphsCount {
                         let ctPosition = coreTextPositions[i]
@@ -1482,7 +1580,7 @@ extension TerminalView {
                         context.setFillColor(cgColor)
                     }
 
-                    CTFontDrawGlyphs(runFont, runGlyphs, &positions, positions.count, context)
+                    CTFontDrawGlyphs(runFont, run.glyphs, &positions, positions.count, context)
 
                     // Draw other attributes
                     drawRunAttributes(runAttributes, glyphPositions: positions, in: context)
@@ -1645,6 +1743,9 @@ extension TerminalView {
     func updateDisplay (notifyAccessibility: Bool)
     {
         defer { pendingDisplay = false }
+        #if os(macOS)
+        lastDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
+        #endif
         updateCursorPosition()
         guard let (rowStart, rowEnd) = terminal.getUpdateRange () else {
             if notifyUpdateChanges {
@@ -1728,8 +1829,13 @@ extension TerminalView {
         if (notifyAccessibility) {
             accessibility.invalidate ()
             #if os(macOS)
-            NSAccessibility.post (element: self, notification: .valueChanged)
-            NSAccessibility.post (element: self, notification: .selectedTextChanged)
+            if NSWorkspace.shared.isVoiceOverEnabled {
+                let nowNs = DispatchTime.now().uptimeNanoseconds
+                if nowNs >= lastAccessibilityNotificationNs + 200_000_000 {
+                    lastAccessibilityNotificationNs = nowNs
+                    NSAccessibility.post (element: self, notification: .valueChanged)
+                }
+            }
             #endif
         }
     }
@@ -1779,15 +1885,19 @@ extension TerminalView {
     // It is also cheap, so should be called when new data has been posted or received.
     func queuePendingDisplay ()
     {
-        // throttle
         if !pendingDisplay {
-            let fps60 = 16670000
-            // let fps30 = 16670000*2
-            let fpsDelay = fps60
             pendingDisplay = true
-            DispatchQueue.main.asyncAfter(
-                deadline: DispatchTime (uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds + UInt64 (fpsDelay)),
-                execute: updateDisplay)
+            let minIntervalNs: UInt64 = 8_000_000 // 120Hz frame budget (0ms leading-edge delay when idle!)
+            let now = DispatchTime.now().uptimeNanoseconds
+            let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
+            if elapsed >= minIntervalNs {
+                DispatchQueue.main.async(execute: updateDisplay)
+            } else {
+                let remaining = minIntervalNs - elapsed
+                DispatchQueue.main.asyncAfter(
+                    deadline: DispatchTime(uptimeNanoseconds: now + remaining),
+                    execute: updateDisplay)
+            }
         }
     }
 
@@ -1796,6 +1906,7 @@ extension TerminalView {
         guard let metalView = metalView else {
             return
         }
+        lastMetalDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
         metalView.setNeedsDisplay(metalView.bounds)
     }
 
@@ -1804,15 +1915,23 @@ extension TerminalView {
             return
         }
         if !pendingMetalDisplay {
-            let fps60 = 16670000
-            let fpsDelay = fps60
             pendingMetalDisplay = true
-            DispatchQueue.main.asyncAfter(
-                deadline: DispatchTime (uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds + UInt64 (fpsDelay))) { [weak self] in
-                    guard let self else { return }
-                    self.pendingMetalDisplay = false
-                    self.metalView?.setNeedsDisplay(self.metalView?.bounds ?? .zero)
-                }
+            let minIntervalNs: UInt64 = 8_000_000
+            let now = DispatchTime.now().uptimeNanoseconds
+            let elapsed = now >= lastMetalDisplayNanoseconds ? (now - lastMetalDisplayNanoseconds) : minIntervalNs
+            let flush: () -> Void = { [weak self] in
+                guard let self else { return }
+                self.pendingMetalDisplay = false
+                self.lastMetalDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
+                self.metalView?.setNeedsDisplay(self.metalView?.bounds ?? .zero)
+            }
+            if elapsed >= minIntervalNs {
+                DispatchQueue.main.async(execute: flush)
+            } else {
+                DispatchQueue.main.asyncAfter(
+                    deadline: DispatchTime(uptimeNanoseconds: now + (minIntervalNs - elapsed)),
+                    execute: flush)
+            }
         }
     }
 #endif

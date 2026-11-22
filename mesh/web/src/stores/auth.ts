@@ -65,11 +65,25 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function changePassword(payload: ChangePasswordRequest) {
-    return api.auth.changePassword(payload)
+    const res = await api.auth.changePassword(payload)
+    if (res.accessToken && res.refreshToken && res.user) {
+      saveStoredSession({
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken,
+        expiresAt: res.expiresAt ?? session.value?.expiresAt ?? 0,
+        serverPublicKey: res.serverPublicKey ?? session.value?.serverPublicKey ?? '',
+        user: res.user,
+      })
+    }
+    return res
   }
 
   function logout() {
+    const prevRefresh = session.value?.refreshToken
     saveStoredSession(null)
+    if (prevRefresh) {
+      void api.auth.logout(prevRefresh).catch(() => {})
+    }
   }
 
   return {

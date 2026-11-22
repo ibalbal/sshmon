@@ -84,8 +84,8 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, _
 		writeError(w, http.StatusBadRequest, "username must be 1 to 64 characters")
 		return
 	}
-	if req.Password == "" {
-		writeError(w, http.StatusBadRequest, "password is required")
+	if err := ValidatePasswordStrength(req.Password, s.cfg.MinPasswordLength); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	role := strings.TrimSpace(req.Role)
@@ -195,13 +195,20 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, _ 
 		}
 		target.RelayKbpsCap = *req.RelayKbpsCap
 	}
+	passwordChanged := false
 	if req.NewPassword != nil && *req.NewPassword != "" {
+		if err := ValidatePasswordStrength(*req.NewPassword, s.cfg.MinPasswordLength); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		pwHash, err := HashPassword(*req.NewPassword)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to hash password")
 			return
 		}
 		target.PasswordHash = pwHash
+		target.TokenVersion = effectiveTokenVersion(target.TokenVersion) + 1
+		passwordChanged = true
 	}
 
 	target.UpdatedAt = time.Now().UTC()
@@ -212,6 +219,11 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, _ 
 
 	if req.RelayKbpsCap != nil {
 		s.relay.UpdateUserLimiter(target.ID, target.RelayKbpsCap)
+	}
+	if passwordChanged {
+		_ = s.db.Model(&RefreshTokenModel{}).Where("user_id = ?", target.ID).Update("revoked", true).Error
+		s.signal.DisconnectUserNodes(target.ID)
+		s.relay.DisconnectUserNodes(target.ID)
 	}
 	if target.Disabled {
 		_ = s.db.Model(&RefreshTokenModel{}).Where("user_id = ?", target.ID).Update("revoked", true).Error

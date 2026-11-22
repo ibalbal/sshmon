@@ -110,6 +110,20 @@ final class MeshAppTests: XCTestCase {
         XCTAssertEqual(authTracker.prompts.count, 2)
         XCTAssertEqual(policyRecorder.putCount, 2)
         XCTAssertFalse(controller.status.selfPolicy.allowHostPTY)
+
+        // 4. Enabling actAsConnector (Subnet Gateway) ALSO requires Touch ID / owner authentication!
+        authTracker.setApproval(false)
+        var attemptConnector = controller.status.selfPolicy
+        attemptConnector.actAsConnector = true
+        attemptConnector.subnetPolicy.mode = .lanAuto
+        await controller.updateSelfPolicy(attemptConnector)
+        XCTAssertEqual(authTracker.prompts.count, 3)
+        XCTAssertFalse(controller.status.selfPolicy.actAsConnector)
+
+        authTracker.setApproval(true)
+        await controller.updateSelfPolicy(attemptConnector)
+        XCTAssertEqual(authTracker.prompts.count, 4)
+        XCTAssertTrue(controller.status.selfPolicy.actAsConnector)
     }
 
     @MainActor

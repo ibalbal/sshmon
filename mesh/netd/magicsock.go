@@ -892,12 +892,12 @@ func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *
 		return
 	}
 
-	// If senderID is in our peer directory, strictly verify its registered Ed25519 public key!
+	// Strictly verify senderID is an authorized peer in our directory and matches its registered Ed25519 public key!
+	// Unknown, unapproved, or spoofed senders are silently dropped without leaking a signed PONG or allocating state.
 	if m.lookupKey != nil {
-		if expectedPub, ok := m.lookupKey(senderID); ok && len(expectedPub) == ed25519.PublicKeySize {
-			if subtle.ConstantTimeCompare(senderPub, expectedPub) != 1 {
-				return
-			}
+		expectedPub, ok := m.lookupKey(senderID)
+		if !ok || len(expectedPub) != ed25519.PublicKeySize || subtle.ConstantTimeCompare(senderPub, expectedPub) != 1 {
+			return
 		}
 	}
 
@@ -1405,7 +1405,6 @@ func (m *MagicSock) relayMaintainLoop() {
 
 func (m *MagicSock) dialRelayWithAuth(ctx context.Context, serverURL, token, selfID string) (*websocket.Conn, *http.Response, error) {
 	q := url.Values{}
-	q.Set("token", token)
 	q.Set("nodeId", selfID)
 	wsURL, err := toWebSocketURL(serverURL, "/relay", q)
 	if err != nil {

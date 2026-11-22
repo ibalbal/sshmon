@@ -201,7 +201,7 @@ enum SSHArguments {
     static func make(_ value: SSHConnectionConfiguration) -> [String] {
         var arguments = ["-T", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask",
                          "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=\(value.connectionTimeoutSeconds)",
-                         "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+                         "-o", "IPQoS=none", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
                          "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no",
                          "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes",
                          "-o", "PermitLocalCommand=no", "-o", "ForkAfterAuthentication=no", "-o", "LogLevel=ERROR"]

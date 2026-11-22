@@ -61,12 +61,16 @@ cat > "$out_dir/install-centos.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 
-PUBLIC_IP="${1:-}"
+PUBLIC_ARG="${1:-}"
 PORT="${2:-8090}"
-if [[ -z "$PUBLIC_IP" ]]; then
+if [[ -z "$PUBLIC_ARG" ]]; then
   PUBLIC_IP="$(curl -4 -s --max-time 4 ifconfig.me || hostname -I | awk '{print $1}')"
+  PUBLIC_URL="https://${PUBLIC_IP}:${PORT}"
+elif [[ "$PUBLIC_ARG" == https://* || "$PUBLIC_ARG" == http://* ]]; then
+  PUBLIC_URL="${PUBLIC_ARG%/}"
+else
+  PUBLIC_URL="https://${PUBLIC_ARG}:${PORT}"
 fi
-PUBLIC_URL="http://${PUBLIC_IP}:${PORT}"
 
 echo "==> Installing sshmon-server to /opt/sshmon-server (Public URL: ${PUBLIC_URL})"
 mkdir -p /opt/sshmon-server/data

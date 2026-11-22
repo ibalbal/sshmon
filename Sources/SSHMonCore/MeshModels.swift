@@ -223,6 +223,8 @@ public struct MeshUserInfo: Identifiable, Codable, Equatable, Sendable {
     public var disabled: Bool
     public var maxNodes: Int
     public var relayKbpsCap: Int
+    public var totpEnabled: Bool
+    public var requireNodeApproval: Bool
     public var createdAt: Date
 
     public init(id: String,
@@ -231,6 +233,8 @@ public struct MeshUserInfo: Identifiable, Codable, Equatable, Sendable {
                 disabled: Bool = false,
                 maxNodes: Int = 20,
                 relayKbpsCap: Int = 4096,
+                totpEnabled: Bool = false,
+                requireNodeApproval: Bool = false,
                 createdAt: Date = Date()) {
         self.id = id
         self.username = username
@@ -238,11 +242,13 @@ public struct MeshUserInfo: Identifiable, Codable, Equatable, Sendable {
         self.disabled = disabled
         self.maxNodes = maxNodes
         self.relayKbpsCap = relayKbpsCap
+        self.totpEnabled = totpEnabled
+        self.requireNodeApproval = requireNodeApproval
         self.createdAt = createdAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, username, role, disabled, maxNodes, relayKbpsCap, createdAt
+        case id, username, role, disabled, maxNodes, relayKbpsCap, totpEnabled, requireNodeApproval, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -253,6 +259,8 @@ public struct MeshUserInfo: Identifiable, Codable, Equatable, Sendable {
         disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
         maxNodes = try c.decodeIfPresent(Int.self, forKey: .maxNodes) ?? 0
         relayKbpsCap = try c.decodeIfPresent(Int.self, forKey: .relayKbpsCap) ?? 0
+        totpEnabled = try c.decodeIfPresent(Bool.self, forKey: .totpEnabled) ?? false
+        requireNodeApproval = try c.decodeIfPresent(Bool.self, forKey: .requireNodeApproval) ?? false
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
     }
 }
@@ -266,6 +274,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
     public var osType: String
     public var version: String
     public var publicKey: String
+    public var keyFingerprint: String
+    public var keyVerified: Bool
+    public var pendingApproval: Bool
     public var natType: MeshNATType
     public var online: Bool
     public var endpoints: [MeshCandidateEndpoint]
@@ -286,8 +297,11 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
                 name: String,
                 hostname: String = "",
                 osType: String = "darwin",
-                version: String = "0.6.1",
+                version: String = "0.7.2",
                 publicKey: String = "",
+                keyFingerprint: String = "",
+                keyVerified: Bool = false,
+                pendingApproval: Bool = false,
                 natType: MeshNATType = .unknown,
                 online: Bool = false,
                 endpoints: [MeshCandidateEndpoint] = [],
@@ -309,6 +323,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         self.osType = osType
         self.version = version
         self.publicKey = publicKey
+        self.keyFingerprint = keyFingerprint
+        self.keyVerified = keyVerified
+        self.pendingApproval = pendingApproval
         self.natType = natType
         self.online = online
         self.endpoints = endpoints
@@ -333,6 +350,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         case osType
         case version
         case publicKey
+        case keyFingerprint
+        case keyVerified
+        case pendingApproval
         case natType
         case online
         case endpoints
@@ -358,6 +378,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         osType = try c.decodeIfPresent(String.self, forKey: .osType) ?? ""
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
         publicKey = try c.decodeIfPresent(String.self, forKey: .publicKey) ?? ""
+        keyFingerprint = try c.decodeIfPresent(String.self, forKey: .keyFingerprint) ?? ""
+        keyVerified = try c.decodeIfPresent(Bool.self, forKey: .keyVerified) ?? false
+        pendingApproval = try c.decodeIfPresent(Bool.self, forKey: .pendingApproval) ?? false
         natType = try c.decodeIfPresent(MeshNATType.self, forKey: .natType) ?? .unknown
         online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
         endpoints = try c.decodeIfPresent([MeshCandidateEndpoint].self, forKey: .endpoints) ?? []
@@ -381,7 +404,7 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var canActAsSubnetEntry: Bool {
-        subnetPolicy.mode != .none && (actAsConnector || isSharedWithMe)
+        !pendingApproval && subnetPolicy.mode != .none && (actAsConnector || isSharedWithMe)
     }
 }
 
@@ -392,21 +415,24 @@ public struct MeshPeerRuntimeStatus: Identifiable, Codable, Equatable, Sendable 
     public var rttMillis: Int64
     public var remoteAddr: String?
     public var lastError: String?
+    public var keyConflict: Bool
 
     public init(node: MeshNodeInfo,
                 linkType: MeshLinkType = .disconnected,
                 rttMillis: Int64 = 0,
                 remoteAddr: String? = nil,
-                lastError: String? = nil) {
+                lastError: String? = nil,
+                keyConflict: Bool = false) {
         self.node = node
         self.linkType = linkType
         self.rttMillis = rttMillis
         self.remoteAddr = remoteAddr
         self.lastError = lastError
+        self.keyConflict = keyConflict
     }
 
     enum CodingKeys: String, CodingKey {
-        case node, linkType, rttMillis, remoteAddr, lastError
+        case node, linkType, rttMillis, remoteAddr, lastError, keyConflict
     }
 
     public init(from decoder: Decoder) throws {
@@ -416,6 +442,7 @@ public struct MeshPeerRuntimeStatus: Identifiable, Codable, Equatable, Sendable 
         rttMillis = try c.decodeIfPresent(Int64.self, forKey: .rttMillis) ?? 0
         remoteAddr = try c.decodeIfPresent(String.self, forKey: .remoteAddr)
         lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        keyConflict = try c.decodeIfPresent(Bool.self, forKey: .keyConflict) ?? false
     }
 }
 
@@ -734,14 +761,30 @@ public struct MeshDaemonAuthRequest: Codable, Equatable, Sendable {
     public var serverUrl: String
     public var username: String
     public var password: String
+    public var totpCode: String?
     public var deviceName: String
 
-    public init(serverUrl: String, username: String, password: String, deviceName: String) {
+    public init(serverUrl: String, username: String, password: String, totpCode: String? = nil, deviceName: String) {
         self.serverUrl = serverUrl
         self.username = username
         self.password = password
+        self.totpCode = totpCode
         self.deviceName = deviceName
     }
+}
+
+public struct MeshApproveNodeRequest: Codable, Equatable, Sendable {
+    public var nodeId: String
+    public var approved: Bool
+    public init(nodeId: String, approved: Bool) {
+        self.nodeId = nodeId
+        self.approved = approved
+    }
+}
+
+public struct MeshTrustPeerKeyRequest: Codable, Equatable, Sendable {
+    public var nodeId: String
+    public init(nodeId: String) { self.nodeId = nodeId }
 }
 
 public struct MeshRevokeShareRequest: Codable, Equatable, Sendable {
@@ -1102,6 +1145,15 @@ public enum MeshShareLinkParser {
         return upper
     }
 
+    public static func isLoopbackOrLocalHost(_ rawHost: String) -> Bool {
+        let lower = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t\r\n")).lowercased()
+        return lower == "localhost"
+            || lower == "127.0.0.1"
+            || lower == "::1"
+            || lower.hasSuffix(".localhost")
+            || lower.hasSuffix(".local")
+    }
+
     public static func validateServerURL(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.utf8.count <= 512,
@@ -1110,6 +1162,9 @@ public enum MeshShareLinkParser {
               scheme == "https" || scheme == "http",
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil, components.fragment == nil else {
+            return nil
+        }
+        if scheme == "http" && !isLoopbackOrLocalHost(host) {
             return nil
         }
         var normalized = trimmed

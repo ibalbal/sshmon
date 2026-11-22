@@ -136,13 +136,17 @@ type Daemon struct {
 	tlsCert        tls.Certificate
 	session        *persistedSession
 	serverPubKey   ed25519.PublicKey
-	selfNAT        proto.NATType
-	selfEndpoints  []proto.CandidateEndpoint
-	selfLANSubnets []string
-	peers          map[string]proto.NodeInfo
-	peerMeta       map[string]*peerRuntimeMeta
-	myShares       []proto.ShareCodeInfo
-	receivedGrants []proto.ShareGrantInfo
+	selfNAT         proto.NATType
+	selfEndpoints   []proto.CandidateEndpoint
+	selfLANSubnets  []string
+	peers           map[string]proto.NodeInfo
+	punchPeers      map[string]proto.NodeInfo // cross-account grantees introduced via server-verified punch_start
+	peerMeta        map[string]*peerRuntimeMeta
+	knownPeerKeys   map[string]string // TOFU pinned nodeId -> canonical base64 Ed25519 pubkey
+	peerLatestKeys  map[string]string // latest server-advertised pubkey when keyConflict=true
+	peerKeyConflict map[string]bool
+	myShares        []proto.ShareCodeInfo
+	receivedGrants  []proto.ShareGrantInfo
 
 	magicsock     *MagicSock
 	quicTransport *quic.Transport
@@ -215,7 +219,11 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		session:             sess,
 		selfNAT:             proto.NATUnknown,
 		peers:               make(map[string]proto.NodeInfo),
+		punchPeers:          make(map[string]proto.NodeInfo),
 		peerMeta:            make(map[string]*peerRuntimeMeta),
+		knownPeerKeys:       loadKnownPeerKeys(cfg.StateDir),
+		peerLatestKeys:      make(map[string]string),
+		peerKeyConflict:     make(map[string]bool),
 		myShares:            []proto.ShareCodeInfo{},
 		receivedGrants:      []proto.ShareGrantInfo{},
 		activeConns:         make(map[string]*peerConnEntry),
@@ -271,13 +279,17 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 
 func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
-		HandshakeIdleTimeout:    6 * time.Second,
-		MaxIdleTimeout:          60 * time.Second,
-		KeepAlivePeriod:         15 * time.Second,
-		MaxIncomingStreams:      256,
-		MaxIncomingUniStreams:   64,
-		InitialPacketSize:       1200,
-		DisablePathMTUDiscovery: true,
+		HandshakeIdleTimeout:           6 * time.Second,
+		MaxIdleTimeout:                 60 * time.Second,
+		KeepAlivePeriod:                15 * time.Second,
+		InitialStreamReceiveWindow:     2 * 1024 * 1024,
+		MaxStreamReceiveWindow:         16 * 1024 * 1024,
+		InitialConnectionReceiveWindow: 4 * 1024 * 1024,
+		MaxConnectionReceiveWindow:     32 * 1024 * 1024,
+		MaxIncomingStreams:             256,
+		MaxIncomingUniStreams:          64,
+		InitialPacketSize:              1200,
+		DisablePathMTUDiscovery:        true,
 	}
 }
 
@@ -490,23 +502,109 @@ func (d *Daemon) SetOwnerUserForTest(user proto.UserInfo) {
 	d.stateMu.Unlock()
 }
 
+func (d *Daemon) applyTOFUAndStorePeerLocked(peer proto.NodeInfo) (pinnedChanged bool) {
+	if peer.PublicKey != "" {
+		if pubBytes, err := DecodeEd25519PublicKey(peer.PublicKey); err == nil {
+			canon := encodeEd25519Base64(pubBytes)
+			if pinned, exists := d.knownPeerKeys[peer.ID]; !exists || pinned == "" {
+				d.knownPeerKeys[peer.ID] = canon
+				d.peerKeyConflict[peer.ID] = false
+				delete(d.peerLatestKeys, peer.ID)
+				peer.PublicKey = canon
+				pinnedChanged = true
+			} else if pinned != canon {
+				// TOFU Violation: Server or attacker attempted to swap this peer's Ed25519 public key!
+				d.peerKeyConflict[peer.ID] = true
+				d.peerLatestKeys[peer.ID] = canon
+				peer.PublicKey = pinned // Keep pinned key so MITM handshake is strictly blocked!
+			} else {
+				d.peerKeyConflict[peer.ID] = false
+				delete(d.peerLatestKeys, peer.ID)
+				peer.PublicKey = canon
+			}
+			if peer.KeyFingerprint == "" {
+				peer.KeyFingerprint = proto.PublicKeyFingerprint(peer.PublicKey)
+			}
+		}
+	}
+	d.peers[peer.ID] = peer
+	if _, ok := d.peerMeta[peer.ID]; !ok {
+		d.peerMeta[peer.ID] = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+	}
+	return pinnedChanged
+}
+
+func encodeEd25519Base64(pub ed25519.PublicKey) string {
+	const std = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	// Standard 32-byte -> 44-char base64 helper via proto fingerprint/std encoding
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	_ = enc
+	return encodeBase64Std(pub)
+}
+
 func (d *Daemon) UpsertPeer(peer proto.NodeInfo) {
 	if peer.ID == "" || peer.ID == d.SelfNodeID() {
 		return
 	}
 	d.stateMu.Lock()
-	d.peers[peer.ID] = peer
-	if _, ok := d.peerMeta[peer.ID]; !ok {
-		d.peerMeta[peer.ID] = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+	changed := d.applyTOFUAndStorePeerLocked(peer)
+	stored := d.peers[peer.ID]
+	conflict := d.peerKeyConflict[peer.ID]
+	var snapshot map[string]string
+	if changed {
+		snapshot = copyStringMap(d.knownPeerKeys)
 	}
 	d.stateMu.Unlock()
+	if changed {
+		_ = saveKnownPeerKeys(d.cfg.StateDir, snapshot)
+	}
+	if !conflict {
+		d.prewarmPeerDirectPaths([]proto.NodeInfo{stored})
+	}
+}
+
+// TrustPeerKey explicitly accepts and re-pins the latest server-advertised Ed25519 public key for a reinstalled peer.
+func (d *Daemon) TrustPeerKey(nodeID string) error {
+	nodeID = strings.TrimSpace(nodeID)
+	d.stateMu.Lock()
+	peer, ok := d.peers[nodeID]
+	if !ok {
+		d.stateMu.Unlock()
+		return fmt.Errorf("unknown peer %q", nodeID)
+	}
+	latest := d.peerLatestKeys[nodeID]
+	if latest != "" {
+		d.knownPeerKeys[nodeID] = latest
+		peer.PublicKey = latest
+		peer.KeyFingerprint = proto.PublicKeyFingerprint(latest)
+		d.peers[nodeID] = peer
+	}
+	d.peerKeyConflict[nodeID] = false
+	delete(d.peerLatestKeys, nodeID)
+	snapshot := copyStringMap(d.knownPeerKeys)
+	d.stateMu.Unlock()
+
+	return saveKnownPeerKeys(d.cfg.StateDir, snapshot)
+}
+
+func copyStringMap(src map[string]string) map[string]string {
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
 }
 
 func (d *Daemon) lookupPeerPublicKey(nodeID string) (ed25519.PublicKey, bool) {
 	d.stateMu.RLock()
 	p, ok := d.peers[nodeID]
+	if !ok {
+		p, ok = d.punchPeers[nodeID]
+	}
+	conflict := d.peerKeyConflict[nodeID]
 	d.stateMu.RUnlock()
-	if !ok || p.PublicKey == "" {
+	if !ok || p.PublicKey == "" || p.PendingApproval || conflict {
 		return nil, false
 	}
 	pub, err := DecodeEd25519PublicKey(p.PublicKey)
@@ -523,8 +621,8 @@ func (d *Daemon) findSameAccountPeerByPubKey(callerPub ed25519.PublicKey) (proto
 		return proto.NodeInfo{}, false
 	}
 	selfOwner := d.session.User.ID
-	for _, p := range d.peers {
-		if p.OwnerUserID != selfOwner || p.IsSharedWithMe {
+	for id, p := range d.peers {
+		if p.OwnerUserID != selfOwner || p.IsSharedWithMe || p.PendingApproval || d.peerKeyConflict[id] {
 			continue
 		}
 		pub, err := DecodeEd25519PublicKey(p.PublicKey)
@@ -538,7 +636,10 @@ func (d *Daemon) findSameAccountPeerByPubKey(callerPub ed25519.PublicKey) (proto
 func (d *Daemon) findAnyKnownPeerByPubKey(callerPub ed25519.PublicKey) (proto.NodeInfo, bool) {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
-	for _, p := range d.peers {
+	for id, p := range d.peers {
+		if p.PendingApproval || d.peerKeyConflict[id] {
+			continue
+		}
 		pub, err := DecodeEd25519PublicKey(p.PublicKey)
 		if err == nil && subtle.ConstantTimeCompare(pub, callerPub) == 1 {
 			return p, true
@@ -687,9 +788,16 @@ func (d *Daemon) serveInboundConn(conn quic.Connection) {
 func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
 	d.stateMu.RLock()
 	peer, ok := d.peers[peerID]
+	keyConflict := d.peerKeyConflict[peerID]
 	d.stateMu.RUnlock()
 	if !ok {
 		return nil, proto.StreamOpenResponse{}, fmt.Errorf("unknown peer %q", peerID)
+	}
+	if keyConflict {
+		return nil, proto.StreamOpenResponse{}, errors.New("安全拦截：检测到对端节点 Ed25519 公钥指纹异常变更（疑似中间人篡改），已阻断连接")
+	}
+	if peer.PendingApproval {
+		return nil, proto.StreamOpenResponse{}, errors.New("该设备正在等待机主审批放行，暂不可建立数据连接")
 	}
 	if peer.IsSharedWithMe && req.GrantTicket == "" && peer.GrantTicket != "" {
 		req.GrantTicket = peer.GrantTicket
@@ -727,6 +835,7 @@ func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.St
 	}
 
 	if err := WriteJSONLine(ts, req); err != nil {
+		d.evictConnEntry(peerID, entry)
 		_ = ts.Close()
 		return nil, proto.StreamOpenResponse{}, fmt.Errorf("send stream header: %w", err)
 	}
@@ -734,6 +843,7 @@ func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.St
 	_ = ts.SetReadDeadline(time.Now().Add(12 * time.Second))
 	var resp proto.StreamOpenResponse
 	if err := ReadJSONLine(ts.br, maxControlHeaderBytes, &resp); err != nil {
+		d.evictConnEntry(peerID, entry)
 		_ = ts.Close()
 		return nil, proto.StreamOpenResponse{}, fmt.Errorf("read stream response: %w", err)
 	}
@@ -749,6 +859,9 @@ func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.St
 		}
 		d.updatePeerLinkMeta(peerID, entry.linkType, entry.remoteAddr, -1, errMsg)
 		_ = ts.Close()
+		if entry.conn.Context().Err() != nil {
+			d.evictConnEntry(peerID, entry)
+		}
 		return nil, resp, errors.New(errMsg)
 	}
 
@@ -833,12 +946,56 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo) (*peerC
 	// (also wakes target node's /relay WebSocket via punch_start!)
 	d.triggerHolePunch(peer)
 
-	// Step 2: 0ms Instant Relay! If relay is configured, dial QUIC over RelayAddr immediately while punch runs!
+	// Step 1.5: Fast P2P Direct Head-Start!
+	// Existing QUIC streams (such as SSH ControlMaster TCP streams or long-lived PEER_PTY shells)
+	// cannot migrate across quic.Connection instances once opened on RelayAddr. Whenever the peer
+	// advertises direct UDP candidate endpoints (LAN / IPv6 / STUN), give SMDC Disco hole-punching
+	// a brief 220ms head-start BEFORE dialing the WebSocket relay so LAN/Cone-NAT sessions land on
+	// native LinkDirect from stream #1! (Peers with 0 endpoints skip immediately with 0ms delay.)
+	var headStartElapsed time.Duration
+	if len(peer.Endpoints) > 0 && d.magicsock.HasRelay() {
+		headStart := 220 * time.Millisecond
+		if !d.signalConnected.Load() {
+			headStart = 150 * time.Millisecond
+		}
+		tHead := time.Now()
+		hsCtx, cancelHS := context.WithTimeout(ctx, headStart)
+		fastAddr, hsErr := d.magicsock.WaitDirectAddr(hsCtx, peer.ID)
+		cancelHS()
+		headStartElapsed = time.Since(tHead)
+		if hsErr == nil && fastAddr != nil {
+			directCtx, cancelDirect := context.WithTimeout(ctx, 3*time.Second)
+			conn, derr := d.dialQUIC(directCtx, peer.ID, fastAddr, expectedPub)
+			cancelDirect()
+			if derr == nil {
+				_, rtt, _ := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration)
+				entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, fastAddr.String(), rtt)
+				if entry.acquire() {
+					return entry, nil
+				}
+			}
+		}
+	}
+
+	// Step 2: Relay fallback! If relay is configured and direct head-start did not yield a path yet,
+	// dial QUIC over RelayAddr immediately while punch continues in background for subsequent streams.
 	var lastRelayErr error
 	if d.magicsock.HasRelay() {
 		relayDst := RelayAddr{NodeID: peer.ID}
 		for relayAttempt := 0; relayAttempt < 2; relayAttempt++ {
 			if relayAttempt == 1 {
+				// Before second relay attempt, check if direct UDP punch succeeded in the meantime!
+				if directAddr, rtt, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
+					directCtx, cancelDirect := context.WithTimeout(ctx, 2500*time.Millisecond)
+					conn, derr := d.dialQUIC(directCtx, peer.ID, directAddr, expectedPub)
+					cancelDirect()
+					if derr == nil {
+						entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, directAddr.String(), rtt)
+						if entry.acquire() {
+							return entry, nil
+						}
+					}
+				}
 				d.magicsock.ForceReconnectRelay()
 				timer := time.NewTimer(250 * time.Millisecond)
 				select {
@@ -874,6 +1031,11 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo) (*peerC
 	waitDur := 6 * time.Second
 	if lastRelayErr != nil {
 		waitDur = 3500 * time.Millisecond
+	} else if !d.signalConnected.Load() && len(peer.Endpoints) > 0 {
+		waitDur = 300 * time.Millisecond
+	}
+	if headStartElapsed > 0 && waitDur > headStartElapsed {
+		waitDur -= headStartElapsed
 	}
 	waitCtx, cancelWait := context.WithTimeout(ctx, waitDur)
 	punchedAddr, werr := d.magicsock.WaitDirectAddr(waitCtx, peer.ID)
@@ -1103,6 +1265,58 @@ func (d *Daemon) triggerHolePunch(peer proto.NodeInfo) {
 	d.magicsock.StartPunch(d.ctx, selfNAT, peer)
 }
 
+// prewarmPeerDirectPaths proactively probes direct LAN / IPv6 / Cone-NAT UDP candidates in background
+// when online approved peers are learned, so VerifiedUDPAddr is already warm (0ms) before SSH/PTY connects.
+func (d *Daemon) prewarmPeerDirectPaths(candidates []proto.NodeInfo) {
+	if d.magicsock == nil || len(candidates) == 0 {
+		return
+	}
+	select {
+	case <-d.ctx.Done():
+		return
+	default:
+	}
+
+	var toProbe []proto.NodeInfo
+	var selfNAT proto.NATType
+
+	d.stateMu.Lock()
+	selfID := d.identity.NodeID
+	selfNAT = d.selfNAT
+	for _, p := range candidates {
+		if len(toProbe) >= 8 {
+			break
+		}
+		if p.ID == "" || p.ID == selfID || !p.Online || p.PendingApproval || p.PublicKey == "" || len(p.Endpoints) == 0 {
+			continue
+		}
+		if d.peerKeyConflict[p.ID] {
+			continue
+		}
+		if _, _, ok := d.magicsock.VerifiedUDPAddr(p.ID, directPathFreshDuration); ok {
+			continue
+		}
+		meta, ok := d.peerMeta[p.ID]
+		if !ok {
+			meta = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+			d.peerMeta[p.ID] = meta
+		}
+		// Keep background pre-warming sparse (at least 15s apart) and do NOT block an immediate
+		// explicit triggerHolePunch (which checks lastPunch < 1.5s) by leaving lastPunch untouched here
+		// unless we haven't prewarmed recently: use a 2s backdate so explicit connects still send punch_request!
+		if !meta.lastPunch.IsZero() && time.Since(meta.lastPunch) < 15*time.Second {
+			continue
+		}
+		meta.lastPunch = time.Now().Add(-2 * time.Second)
+		toProbe = append(toProbe, p)
+	}
+	d.stateMu.Unlock()
+
+	for _, peer := range toProbe {
+		d.magicsock.StartPunch(d.ctx, selfNAT, peer)
+	}
+}
+
 func (d *Daemon) updatePeerLinkMeta(peerID string, link proto.LinkType, remoteAddr string, rttMillis int64, lastErr string) {
 	d.stateMu.Lock()
 	defer d.stateMu.Unlock()
@@ -1170,6 +1384,7 @@ func (d *Daemon) GetPeerStatus(peerID string) proto.PeerRuntimeStatus {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	node := d.peers[peerID]
+	conflict := d.peerKeyConflict[peerID]
 	var rtt int64
 	var lastErr string
 	if meta, ok := d.peerMeta[peerID]; ok {
@@ -1179,12 +1394,16 @@ func (d *Daemon) GetPeerStatus(peerID string) proto.PeerRuntimeStatus {
 			ra = meta.remoteAddr
 		}
 	}
+	if conflict && lastErr == "" {
+		lastErr = "检测到节点公钥指纹变更，已锁定阻断"
+	}
 	return proto.PeerRuntimeStatus{
-		Node:       node,
-		LinkType:   lt,
-		RTTMillis:  rtt,
-		RemoteAddr: ra,
-		LastError:  lastErr,
+		Node:        node,
+		LinkType:    lt,
+		RTTMillis:   rtt,
+		RemoteAddr:  ra,
+		LastError:   lastErr,
+		KeyConflict: conflict,
 	}
 }
 
@@ -1237,6 +1456,11 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 // Server REST Integration & WSS Signaling (/ws/signal)
 // ============================================================================
 
+func isAllowedCleartextHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local")
+}
+
 func normalizeServerURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -1248,6 +1472,13 @@ func normalizeServerURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("invalid serverUrl %q", raw)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return "", fmt.Errorf("unsupported serverUrl scheme %q", u.Scheme)
+	}
+	if scheme == "http" && !isAllowedCleartextHost(u.Hostname()) {
+		return "", errors.New("安全拦截：公网协调服务器必须使用 https:// 加密协议（仅本机调试允许 http://127.0.0.1）")
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawQuery = ""
@@ -1289,7 +1520,7 @@ func (d *Daemon) refreshNATProbe(ctx context.Context, serverURL string) (proto.N
 	return nat, cands, subnets
 }
 
-func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, username, password, deviceName string) (proto.DaemonStatus, error) {
+func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, username, password, totpCode, deviceName string) (proto.DaemonStatus, error) {
 	normURL, err := normalizeServerURL(serverURL)
 	if err != nil {
 		return d.BuildStatus(), err
@@ -1303,6 +1534,7 @@ func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, u
 	if err := d.doServerJSON(ctx, normURL, "", http.MethodPost, endpoint, proto.AuthRequest{
 		Username: strings.TrimSpace(username),
 		Password: password,
+		TOTPCode: strings.TrimSpace(totpCode),
 	}, &authResp); err != nil {
 		return d.BuildStatus(), err
 	}
@@ -1340,6 +1572,19 @@ func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, u
 }
 
 func (d *Daemon) Logout() (proto.DaemonStatus, error) {
+	d.stateMu.RLock()
+	prevServer := d.session.ServerURL
+	prevRefresh := d.session.RefreshToken
+	d.stateMu.RUnlock()
+
+	if prevServer != "" && prevRefresh != "" {
+		logoutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = d.doServerJSON(logoutCtx, prevServer, "", http.MethodPost, "/api/v1/auth/logout", map[string]string{
+			"refreshToken": prevRefresh,
+		}, nil)
+		cancel()
+	}
+
 	d.stopSignalLoop()
 	d.magicsock.DisconnectRelay()
 
@@ -1354,12 +1599,17 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 	d.session = &persistedSession{}
 	d.serverPubKey = nil
 	d.peers = make(map[string]proto.NodeInfo)
+	d.punchPeers = make(map[string]proto.NodeInfo)
 	d.peerMeta = make(map[string]*peerRuntimeMeta)
+	d.knownPeerKeys = make(map[string]string)
+	d.peerLatestKeys = make(map[string]string)
+	d.peerKeyConflict = make(map[string]bool)
 	d.myShares = []proto.ShareCodeInfo{}
 	d.receivedGrants = []proto.ShareGrantInfo{}
 	sessCopy := *d.session
 	d.stateMu.Unlock()
 
+	_ = saveKnownPeerKeys(d.cfg.StateDir, map[string]string{})
 	err := saveSession(d.cfg.StateDir, &sessCopy)
 	return d.BuildStatus(), err
 }
@@ -1456,6 +1706,11 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 		devName = host
 	}
 
+	nowUnix := time.Now().Unix()
+	if signedPol, serr := proto.SignNodeSelfPolicy(nodeID, policy, nowUnix, d.privKey); serr == nil {
+		policy = signedPol
+	}
+
 	var registered proto.NodeInfo
 	regReq := proto.RegisterNodeRequest{
 		NodeID:     nodeID,
@@ -1468,6 +1723,9 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 		Endpoints:  cands,
 		LANSubnets: subnets,
 		Policy:     policy,
+	}
+	if signedReg, serr := proto.SignRegisterNodeRequest(regReq, nowUnix, d.privKey); serr == nil {
+		regReq = signedReg
 	}
 	if err := d.doServerJSON(ctx, serverURL, token, http.MethodPost, "/api/v1/nodes/register", regReq, &registered); err != nil {
 		return err
@@ -1516,17 +1774,22 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 
 	selfID := d.SelfNodeID()
 	d.stateMu.Lock()
-	nextPeers := make(map[string]proto.NodeInfo)
+	present := make(map[string]bool, len(nodesResp.Nodes))
+	pinnedChanged := false
 	for _, n := range nodesResp.Nodes {
 		if n.ID == "" || n.ID == selfID {
 			continue
 		}
-		nextPeers[n.ID] = n
-		if _, ok := d.peerMeta[n.ID]; !ok {
-			d.peerMeta[n.ID] = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+		present[n.ID] = true
+		if d.applyTOFUAndStorePeerLocked(n) {
+			pinnedChanged = true
 		}
 	}
-	d.peers = nextPeers
+	for existingID := range d.peers {
+		if !present[existingID] {
+			delete(d.peers, existingID)
+		}
+	}
 	if sharesResp.Created != nil {
 		d.myShares = sharesResp.Created
 	} else {
@@ -1537,7 +1800,21 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 	} else {
 		d.receivedGrants = []proto.ShareGrantInfo{}
 	}
+	var pinnedSnap map[string]string
+	if pinnedChanged {
+		pinnedSnap = copyStringMap(d.knownPeerKeys)
+	}
+	prewarmList := make([]proto.NodeInfo, 0, len(d.peers))
+	for pid, peer := range d.peers {
+		if !d.peerKeyConflict[pid] {
+			prewarmList = append(prewarmList, peer)
+		}
+	}
 	d.stateMu.Unlock()
+	if pinnedChanged {
+		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
+	}
+	d.prewarmPeerDirectPaths(prewarmList)
 	return nil
 }
 
@@ -1706,7 +1983,6 @@ func (d *Daemon) runSignalLoop(ctx context.Context) {
 			d.magicsock.ConfigureRelay(serverURL, token, selfID)
 
 			q := url.Values{}
-			q.Set("token", token)
 			q.Set("nodeId", selfID)
 			wsURL, uerr := toWebSocketURL(serverURL, "/ws/signal", q)
 			if uerr == nil {
@@ -1719,7 +1995,6 @@ func (d *Daemon) runSignalLoop(ctx context.Context) {
 				conn, wsResp, derr := dialer.DialContext(ctx, wsURL, hdr)
 				if derr != nil && wsResp != nil && wsResp.StatusCode == http.StatusUnauthorized {
 					if refreshed, rerr := d.forceRefreshToken(ctx, serverURL); rerr == nil && refreshed != "" {
-						q.Set("token", refreshed)
 						if retryURL, uerr2 := toWebSocketURL(serverURL, "/ws/signal", q); uerr2 == nil {
 							hdr.Set("Authorization", "Bearer "+refreshed)
 							conn, _, derr = dialer.DialContext(ctx, retryURL, hdr)
@@ -1859,18 +2134,37 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 	switch env.Type {
 	case "peers_snapshot":
 		d.stateMu.Lock()
-		next := make(map[string]proto.NodeInfo)
+		present := make(map[string]bool, len(env.Peers))
+		pinnedChanged := false
 		for _, p := range env.Peers {
 			if p.ID == "" || p.ID == selfID {
 				continue
 			}
-			next[p.ID] = p
-			if _, ok := d.peerMeta[p.ID]; !ok {
-				d.peerMeta[p.ID] = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+			present[p.ID] = true
+			if d.applyTOFUAndStorePeerLocked(p) {
+				pinnedChanged = true
 			}
 		}
-		d.peers = next
+		for existingID := range d.peers {
+			if !present[existingID] {
+				delete(d.peers, existingID)
+			}
+		}
+		var pinnedSnap map[string]string
+		if pinnedChanged {
+			pinnedSnap = copyStringMap(d.knownPeerKeys)
+		}
+		prewarmList := make([]proto.NodeInfo, 0, len(d.peers))
+		for pid, peer := range d.peers {
+			if !d.peerKeyConflict[pid] {
+				prewarmList = append(prewarmList, peer)
+			}
+		}
 		d.stateMu.Unlock()
+		if pinnedChanged {
+			_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
+		}
+		d.prewarmPeerDirectPaths(prewarmList)
 
 	case "peer_update":
 		if env.Node != nil && env.Node.ID != "" && env.Node.ID != selfID {
@@ -1880,19 +2174,60 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 	case "punch_start":
 		d.magicsock.WakeRelay()
 		if env.FromNodeID != "" && env.FromNodeID != selfID {
+			var punchTarget proto.NodeInfo
+			var allowPunch bool
+			var pinnedSnap map[string]string
+
 			d.stateMu.Lock()
-			peer := d.peers[env.FromNodeID]
-			peer.ID = env.FromNodeID
-			if env.NATType != "" {
-				peer.NATType = env.NATType
+			peer, exists := d.peers[env.FromNodeID]
+			conflict := d.peerKeyConflict[env.FromNodeID]
+			if exists {
+				if !peer.PendingApproval && !conflict {
+					if env.NATType != "" {
+						peer.NATType = env.NATType
+					}
+					if len(env.Endpoints) > 0 {
+						peer.Endpoints = env.Endpoints
+					}
+					d.peers[env.FromNodeID] = peer
+					punchTarget = peer
+					allowPunch = true
+				}
+			} else if env.Node != nil && env.Node.ID == env.FromNodeID && !env.Node.PendingApproval && env.Node.PublicKey != "" {
+				if pubBytes, err := DecodeEd25519PublicKey(env.Node.PublicKey); err == nil {
+					canon := encodeEd25519Base64(pubBytes)
+					if pinned, hasPin := d.knownPeerKeys[env.FromNodeID]; !hasPin || pinned == "" {
+						d.knownPeerKeys[env.FromNodeID] = canon
+						d.peerKeyConflict[env.FromNodeID] = false
+						pinnedSnap = copyStringMap(d.knownPeerKeys)
+					} else if pinned != canon {
+						d.peerKeyConflict[env.FromNodeID] = true
+						d.peerLatestKeys[env.FromNodeID] = canon
+					}
+					if !d.peerKeyConflict[env.FromNodeID] {
+						transient := *env.Node
+						transient.PublicKey = canon
+						if env.NATType != "" {
+							transient.NATType = env.NATType
+						}
+						if len(env.Endpoints) > 0 {
+							transient.Endpoints = env.Endpoints
+						}
+						d.punchPeers[env.FromNodeID] = transient
+						punchTarget = transient
+						allowPunch = true
+					}
+				}
 			}
-			if len(env.Endpoints) > 0 {
-				peer.Endpoints = env.Endpoints
-			}
-			d.peers[env.FromNodeID] = peer
 			selfNAT := d.selfNAT
 			d.stateMu.Unlock()
-			d.magicsock.StartPunch(d.ctx, selfNAT, peer)
+
+			if pinnedSnap != nil {
+				_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
+			}
+			if allowPunch {
+				d.magicsock.StartPunch(d.ctx, selfNAT, punchTarget)
+			}
 		}
 
 	case "grant_revoked":
@@ -1901,12 +2236,7 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 	case "policy_updated":
 		if env.Node != nil {
 			if env.Node.ID == selfID {
-				_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
-					AllowHostMetrics: env.Node.AllowHostMetrics,
-					AllowHostPTY:     env.Node.AllowHostPTY,
-					ActAsConnector:   env.Node.ActAsConnector,
-					SubnetPolicy:     env.Node.SubnetPolicy,
-				})
+				d.applyRemoteSelfPolicyUpdate(*env.Node)
 			} else {
 				d.UpsertPeer(*env.Node)
 			}
@@ -1944,4 +2274,111 @@ func parseUint16Query(s string, fallback uint16) uint16 {
 		return fallback
 	}
 	return uint16(v)
+}
+
+func encodeBase64Std(b []byte) string {
+	const std = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	// 32 bytes -> 44 chars
+	out := make([]byte, ((len(b)+2)/3)*4)
+	di, si := 0, 0
+	n := (len(b) / 3) * 3
+	for si < n {
+		val := uint(b[si+0])<<16 | uint(b[si+1])<<8 | uint(b[si+2])
+		out[di+0] = std[val>>18&0x3F]
+		out[di+1] = std[val>>12&0x3F]
+		out[di+2] = std[val>>6&0x3F]
+		out[di+3] = std[val&0x3F]
+		si += 3
+		di += 4
+	}
+	rem := len(b) - si
+	if rem == 1 {
+		val := uint(b[si+0]) << 16
+		out[di+0] = std[val>>18&0x3F]
+		out[di+1] = std[val>>12&0x3F]
+		out[di+2] = '='
+		out[di+3] = '='
+	} else if rem == 2 {
+		val := uint(b[si+0])<<16 | uint(b[si+1])<<8
+		out[di+0] = std[val>>18&0x3F]
+		out[di+1] = std[val>>12&0x3F]
+		out[di+2] = std[val>>6&0x3F]
+		out[di+3] = '='
+	}
+	return string(out)
+}
+
+func localSubnetPolicyEscalates(oldPol, nextPol proto.SubnetPolicy) bool {
+	oldMode := oldPol.Mode
+	if oldMode == "" {
+		oldMode = proto.SubnetNone
+	}
+	nextMode := nextPol.Mode
+	if nextMode == "" {
+		nextMode = proto.SubnetNone
+	}
+	if nextMode == proto.SubnetNone {
+		return false
+	}
+	if oldMode == proto.SubnetNone || oldMode != nextMode {
+		return true
+	}
+	if nextMode == proto.SubnetCustomList {
+		oldSet := make(map[string]bool, len(oldPol.AllowedRules))
+		for _, r := range oldPol.AllowedRules {
+			if t := strings.TrimSpace(r); t != "" {
+				oldSet[t] = true
+			}
+		}
+		for _, r := range nextPol.AllowedRules {
+			if t := strings.TrimSpace(r); t != "" && !oldSet[t] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// applyRemoteSelfPolicyUpdate enforces Zero-Trust local policy authority:
+// Remote WSS policy_updated frames MAY always revoke/tighten capabilities (emergency kill-switch),
+// but MUST NEVER escalate AllowHostPTY or ActAsConnector/SubnetPolicy unless cryptographically
+// signed by THIS node's own Ed25519 private key.
+func (d *Daemon) applyRemoteSelfPolicyUpdate(remote proto.NodeInfo) {
+	cur := d.GetSelfPolicy()
+	incoming := proto.NodeSelfPolicy{
+		AllowHostMetrics: remote.AllowHostMetrics,
+		AllowHostPTY:     remote.AllowHostPTY,
+		ActAsConnector:   remote.ActAsConnector,
+		SubnetPolicy:     remote.SubnetPolicy,
+		SignedAt:         remote.PolicySignedAt,
+		Signature:        remote.PolicySignature,
+	}
+
+	escalatesPTY := incoming.AllowHostPTY && !cur.AllowHostPTY
+	escalatesConn := (incoming.ActAsConnector && !cur.ActAsConnector) ||
+		(incoming.ActAsConnector && localSubnetPolicyEscalates(cur.SubnetPolicy, incoming.SubnetPolicy))
+
+	if escalatesPTY || escalatesConn {
+		if err := proto.VerifyNodeSelfPolicy(d.SelfNodeID(), incoming, d.pubKey, time.Now()); err != nil {
+			// Block unauthorized remote privilege escalation while honoring any safe non-escalating updates!
+			safe := cur
+			safe.AllowHostMetrics = incoming.AllowHostMetrics
+			if !incoming.AllowHostPTY {
+				safe.AllowHostPTY = false
+			}
+			if !incoming.ActAsConnector {
+				safe.ActAsConnector = false
+				safe.SubnetPolicy = proto.SubnetPolicy{Mode: proto.SubnetNone}
+			}
+			_ = d.SetSelfPolicyLocal(safe)
+			return
+		}
+	}
+
+	_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics: incoming.AllowHostMetrics,
+		AllowHostPTY:     incoming.AllowHostPTY,
+		ActAsConnector:   incoming.ActAsConnector,
+		SubnetPolicy:     incoming.SubnetPolicy,
+	})
 }

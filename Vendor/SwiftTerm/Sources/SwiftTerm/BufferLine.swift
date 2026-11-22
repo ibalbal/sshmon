@@ -22,7 +22,14 @@ public final class BufferLine: CustomDebugStringConvertible {
         case doubledDown
     }
     var isWrapped: Bool
-    var renderMode: RenderLineMode = .single
+    var renderVersion: UInt64 = 0
+    var renderMode: RenderLineMode = .single {
+        didSet {
+            if renderMode != oldValue {
+                renderVersion &+= 1
+            }
+        }
+    }
     private var data: UnsafeMutableBufferPointer<CharData>
     private var dataSize: Int
 
@@ -97,6 +104,7 @@ public final class BufferLine: CustomDebugStringConvertible {
             } else {
                 data[index] = value
             }
+            renderVersion &+= 1
         }
     }
 
@@ -109,6 +117,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         let empty = CharData(attribute: attribute)
         data.update(repeating: empty)
         images = nil
+        renderVersion &+= 1
     }
     /// Test whether contains any chars.
     public func hasContent (index: Int) -> Bool {
@@ -146,6 +155,7 @@ public final class BufferLine: CustomDebugStringConvertible {
                 data [i] = fillData
             }
         }
+        renderVersion &+= 1
     }
 
     /// Removes the cells at the specified position, shifting data leftwards
@@ -165,6 +175,7 @@ public final class BufferLine: CustomDebugStringConvertible {
                 data [i] = fillData
             }
         }
+        renderVersion &+= 1
     }
 
     /// Replaces the cells in the start to end range with the specified fill data
@@ -176,6 +187,7 @@ public final class BufferLine: CustomDebugStringConvertible {
             data [idx] = fillData
             idx += 1
         }
+        renderVersion &+= 1
     }
 
     /// Resizes the buffer line, if the new size is larger, the empty region is filled with
@@ -231,12 +243,14 @@ public final class BufferLine: CustomDebugStringConvertible {
                 dataSize = 0
             }
         }
+        renderVersion &+= 1
     }
 
     /// Fills the entire bufferline with the specified ``CharData``
     public func fill (with: CharData)
     {
         data.update(repeating: with)
+        renderVersion &+= 1
     }
 
     /// Fills the specified region of the bufferline with the specified ``CharData``
@@ -249,6 +263,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         for i in 0..<len {
             data [i+atCol] = with
         }
+        renderVersion &+= 1
     }
 
     /// Fills the current BufferLine with the contents of another BufferLine.
@@ -274,6 +289,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         }
         dataSize = srcSize
         isWrapped = line.isWrapped
+        renderVersion &+= 1
     }
 
     /// Returns the trimmed length in terms of cells used from the BufferLine
@@ -311,6 +327,7 @@ public final class BufferLine: CustomDebugStringConvertible {
                 data[dstCol + i] = src.data[srcCol + i]
             }
         }
+        renderVersion &+= 1
     }
 
     /// Returns the contents of the line as a string in the specified range
@@ -365,6 +382,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         } else {
             images = [image]
         }
+        renderVersion &+= 1
     }
 
     public var debugDescription: String {

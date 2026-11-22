@@ -238,7 +238,13 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	ws, err := wsUpgrader.Upgrade(w, req, nil)
+	if node.PendingApproval {
+		writeError(w, http.StatusForbidden, "node is pending owner approval")
+		return
+	}
+
+	upgrader := r.srv.signal.newUpgrader()
+	ws, err := upgrader.Upgrade(w, req, nil)
 	if err != nil {
 		return
 	}

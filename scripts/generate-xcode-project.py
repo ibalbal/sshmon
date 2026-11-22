@@ -53,6 +53,7 @@ MACOSX_DEPLOYMENT_TARGET = 15.0
 IPHONEOS_DEPLOYMENT_TARGET = 17.0
 SWIFT_VERSION = 6.0
 CODE_SIGN_STYLE = Automatic
+ENABLE_USER_SCRIPT_SANDBOXING = NO
 DEVELOPMENT_TEAM =
 SSHMON_APP_GROUP =
 SSHMON_IOS_GROUP = group.com.sshmon.ios
@@ -66,7 +67,7 @@ SSHMON_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements
 plists = {
     'App': {'CFBundleDisplayName': 'SSH Mon', 'CFBundleIconFile': 'AppIcon', 'LSUIElement': True, 'NSPrincipalClass': 'NSApplication',
             'NSHighResolutionCapable': True, 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
-            'NSLocalNetworkUsageDescription': '通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。',
+            'NSLocalNetworkUsageDescription': '用于在局域网内通过 SSH 监控服务器、建立 P2P 加密组网直连，并在开启时向 Apple Watch 共享监控快照。',
             'CFBundleURLTypes': [{'CFBundleURLName': 'com.sshmon.mac.host', 'CFBundleURLSchemes': ['sshmon']}]},
     'Widget': {'CFBundleDisplayName': 'SSH Mon', 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
                'NSExtension': {'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'}},
@@ -247,23 +248,75 @@ for name, source_path, product, file_type, product_type, libraries in specs:
     phases = []
     if name == 'SSHMonIOS':
         mobile_go_script = '''set -euo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$HOME/go/bin:$PATH"
-for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin; do
+if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then
+  exit 0
+fi
+mkdir -p "$DERIVED_FILE_DIR/go-slices"
+export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:/opt/local/bin:$HOME/go/bin:$HOME/.local/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$PATH"
+for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin /usr/local/opt/go/libexec/bin; do
   if [[ -d "$sdk_bin" ]]; then export PATH="$sdk_bin:$PATH"; fi
 done
+
+common_git_dir="$(git -C "$SRCROOT" rev-parse --git-common-dir 2>/dev/null || echo "")"
+main_repo_root=""
+if [[ -n "$common_git_dir" ]]; then
+  main_repo_root="$(cd "$SRCROOT" && cd "$common_git_dir/.." 2>/dev/null && pwd || echo "")"
+fi
+
+try_prebuilt_xcframework() {
+  local xcfw_slice="ios-arm64"
+  if [[ "${PLATFORM_NAME:-}" == *simulator* ]]; then
+    xcfw_slice="ios-arm64_x86_64-simulator"
+  fi
+  local candidates=(
+    "$SRCROOT/.build/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a"
+    "$SRCROOT/Vendor/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a"
+    "$SRCROOT/iOS/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a"
+  )
+  if [[ -n "$main_repo_root" ]]; then
+    candidates+=("$main_repo_root/.build/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a")
+  fi
+  for cand in "${candidates[@]}"; do
+    if [[ -f "$cand" ]]; then
+      echo "note: Using prebuilt SSHMonMobileCore archive: $cand"
+      cp -f "$cand" "$DERIVED_FILE_DIR/libSSHMonMobileCore.a"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ "${SSHMON_USE_PREBUILT_MOBILE_CORE:-0}" == "1" ]]; then
+  if try_prebuilt_xcframework; then exit 0; fi
+fi
+
 if ! command -v go >/dev/null 2>&1; then
-  echo "error: Go toolchain not found in PATH (/opt/homebrew/bin, /usr/local/go/bin, ~/sdk/go*)." >&2
+  if try_prebuilt_xcframework; then exit 0; fi
+  echo "error: 未检测到 Go 编译环境（需 Go 1.24+）。请先在终端执行 'brew install go' 后重新编译，或在已安装 Go 的机器运行 './scripts/build-mobile-xcframework.sh' 并将 .build/SSHMonMobileCore.xcframework 复制到本工程目录下。" >&2
   exit 1
 fi
-mkdir -p "$DERIVED_FILE_DIR/go-slices" "$SRCROOT/.build/gocache"
-export GOSUMDB="${GOSUMDB:-off}"
-export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
-export GOCACHE="$SRCROOT/.build/gocache"
+
+if [[ -d "$SRCROOT/.build/gocache" ]] && [[ -w "$SRCROOT/.build/gocache" ]]; then
+  export GOCACHE="$SRCROOT/.build/gocache"
+else
+  export GOCACHE="${OBJROOT:-$DERIVED_FILE_DIR}/go-cache"
+  mkdir -p "$GOCACHE"
+fi
+
 if [[ -d "$SRCROOT/.build/gopath/pkg/mod" ]]; then
   export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+  export GOSUMDB="${GOSUMDB:-off}"
   export GOPATH="$SRCROOT/.build/gopath"
   export GOMODCACHE="$SRCROOT/.build/gopath/pkg/mod"
+elif [[ -n "$main_repo_root" && -d "$main_repo_root/.build/gopath/pkg/mod" ]]; then
+  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+  export GOSUMDB="${GOSUMDB:-off}"
+  export GOPATH="$main_repo_root/.build/gopath"
+  export GOMODCACHE="$main_repo_root/.build/gopath/pkg/mod"
+else
+  export GOPROXY="${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"
 fi
+
 clang_bin="$(xcrun --sdk "$PLATFORM_NAME" --find clang)"
 min_ios="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 if [[ "$PLATFORM_NAME" == *simulator* ]]; then
@@ -271,22 +324,45 @@ if [[ "$PLATFORM_NAME" == *simulator* ]]; then
 else
   min_flag="-miphoneos-version-min=$min_ios"
 fi
+
 slice_libs=()
-for arch in $ARCHS; do
-  goarch="$arch"
-  if [[ "$arch" == "x86_64" ]]; then goarch="amd64"; fi
+for arch in ${ARCHS:-arm64}; do
+  case "$arch" in
+    arm64) goarch="arm64" ;;
+    x86_64) goarch="amd64" ;;
+    *)
+      echo "warning: Skipping unsupported Go iOS architecture '$arch'" >&2
+      continue
+      ;;
+  esac
   out_slice="$DERIVED_FILE_DIR/go-slices/libSSHMonMobileCore-${arch}.a"
-  (
+  cc_wrap="$DERIVED_FILE_DIR/go-slices/cc-${arch}.sh"
+  cat > "$cc_wrap" <<EOF
+#!/bin/sh
+exec "$clang_bin" -isysroot "$SDKROOT" "$min_flag" -arch "$arch" "\$@"
+EOF
+  chmod +x "$cc_wrap"
+  build_log="$DERIVED_FILE_DIR/go-slices/go-build-${arch}.log"
+  if ! (
     cd "$SRCROOT/mesh"
     CGO_ENABLED=1 GOOS=ios GOARCH="$goarch" SDKROOT="$SDKROOT" \
-      CC="$clang_bin" \
-      CGO_CFLAGS="-isysroot $SDKROOT $min_flag -arch $arch" \
-      CGO_LDFLAGS="-isysroot $SDKROOT $min_flag -arch $arch" \
+      CC="$cc_wrap" CGO_CFLAGS="" CGO_LDFLAGS="" \
       go build -trimpath -buildmode=c-archive -o "$out_slice" ./mobile/cbridge
-  )
+  ) >"$build_log" 2>&1; then
+    cat "$build_log" >&2
+    if try_prebuilt_xcframework; then exit 0; fi
+    last_err="$(tail -n 3 "$build_log" | tr '\n' ' ')"
+    echo "error: Build Go SSHMonMobileCore (${arch}) 编译失败: ${last_err}" >&2
+    exit 1
+  fi
   slice_libs+=("$out_slice")
 done
-if [[ "${#slice_libs[@]}" -eq 1 ]]; then
+
+if [[ "${#slice_libs[@]}" -eq 0 ]]; then
+  if try_prebuilt_xcframework; then exit 0; fi
+  echo "error: Build Go SSHMonMobileCore 未生成任何有效架构切片 (ARCHS=${ARCHS:-empty})。" >&2
+  exit 1
+elif [[ "${#slice_libs[@]}" -eq 1 ]]; then
   cp -f "${slice_libs[0]}" "$DERIVED_FILE_DIR/libSSHMonMobileCore.a"
 else
   lipo -create "${slice_libs[@]}" -output "$DERIVED_FILE_DIR/libSSHMonMobileCore.a"
@@ -307,38 +383,53 @@ fi
             embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
             phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = {q(destination)}; dstSubfolderSpec = {subfolder}; files = ({embed},); name = {q("Embed " + child)}; runOnlyForDeploymentPostprocessing = 0;'))
         netd_script = '''set -euo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$HOME/go/bin:$PATH"
-for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin; do
+if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then
+  exit 0
+fi
+export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:/opt/local/bin:$HOME/go/bin:$HOME/.local/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$PATH"
+for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin /usr/local/opt/go/libexec/bin; do
   if [[ -d "$sdk_bin" ]]; then export PATH="$sdk_bin:$PATH"; fi
 done
 if [[ -f "$SRCROOT/mesh/netd/cmd/sshmon-netd/main.go" ]]; then
-  if ! command -v go >/dev/null 2>&1; then
-    echo "error: Go toolchain not found in PATH (/opt/homebrew/bin, /usr/local/go/bin, ~/sdk/go*)." >&2
-    exit 1
-  fi
   helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
-  mkdir -p "$helper_dir" "$SRCROOT/.build/gocache"
-  export GOSUMDB="${GOSUMDB:-off}"
-  export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
-  export GOCACHE="$SRCROOT/.build/gocache"
-  common_git_dir="$(git -C "$SRCROOT" rev-parse --git-common-dir 2>/dev/null || echo "")"
-  main_repo_root=""
-  if [[ -n "$common_git_dir" ]]; then
-    main_repo_root="$(cd "$SRCROOT" && cd "$common_git_dir/.." 2>/dev/null && pwd || echo "")"
+  mkdir -p "$helper_dir"
+  if ! command -v go >/dev/null 2>&1; then
+    if [[ -x "$SRCROOT/build/sshmon-netd" ]]; then
+      cp -f "$SRCROOT/build/sshmon-netd" "$helper_dir/sshmon-netd"
+    else
+      echo "error: 未检测到 Go 编译环境（需 Go 1.24+），请先执行 'brew install go' 后重新编译。" >&2
+      exit 1
+    fi
+  else
+    if [[ -d "$SRCROOT/.build/gocache" ]] && [[ -w "$SRCROOT/.build/gocache" ]]; then
+      export GOCACHE="$SRCROOT/.build/gocache"
+    else
+      export GOCACHE="${OBJROOT:-$DERIVED_FILE_DIR}/go-cache"
+      mkdir -p "$GOCACHE"
+    fi
+    common_git_dir="$(git -C "$SRCROOT" rev-parse --git-common-dir 2>/dev/null || echo "")"
+    main_repo_root=""
+    if [[ -n "$common_git_dir" ]]; then
+      main_repo_root="$(cd "$SRCROOT" && cd "$common_git_dir/.." 2>/dev/null && pwd || echo "")"
+    fi
+    if [[ -d "$SRCROOT/.build/gopath/pkg/mod" ]]; then
+      export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+      export GOSUMDB="${GOSUMDB:-off}"
+      export GOPATH="$SRCROOT/.build/gopath"
+      export GOMODCACHE="$SRCROOT/.build/gopath/pkg/mod"
+    elif [[ -n "$main_repo_root" && -d "$main_repo_root/.build/gopath/pkg/mod" ]]; then
+      export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+      export GOSUMDB="${GOSUMDB:-off}"
+      export GOPATH="$main_repo_root/.build/gopath"
+      export GOMODCACHE="$main_repo_root/.build/gopath/pkg/mod"
+    else
+      export GOPROXY="${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"
+    fi
+    (cd "$SRCROOT/mesh" && CGO_ENABLED=0 go build -trimpath -o "$helper_dir/sshmon-netd" ./netd/cmd/sshmon-netd)
   fi
-  if [[ -d "$SRCROOT/.build/gopath/pkg/mod" ]]; then
-    export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
-    export GOPATH="$SRCROOT/.build/gopath"
-    export GOMODCACHE="$SRCROOT/.build/gopath/pkg/mod"
-  elif [[ -n "$main_repo_root" && -d "$main_repo_root/.build/gopath/pkg/mod" ]]; then
-    export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
-    export GOPATH="$main_repo_root/.build/gopath"
-    export GOMODCACHE="$main_repo_root/.build/gopath/pkg/mod"
-  fi
-  (cd "$SRCROOT/mesh" && CGO_ENABLED=0 go build -trimpath -o "$helper_dir/sshmon-netd" ./netd/cmd/sshmon-netd)
   if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ]]; then
     sign_id="${EXPANDED_CODE_SIGN_IDENTITY:--}"
-    /usr/bin/codesign --force --sign "$sign_id" --timestamp=none "$helper_dir/sshmon-netd"
+    /usr/bin/codesign --force --sign "$sign_id" --identifier com.sshmon.mac.netd --timestamp=none "$helper_dir/sshmon-netd"
   fi
 fi
 '''

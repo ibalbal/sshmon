@@ -32,9 +32,49 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
 
     public weak var attachedTerminalView: MobileTerminalView?
 
+    private final class OutputCoalescer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var chunks: [Data] = []
+        private var totalBytes = 0
+        private var flushScheduled = false
+
+        func enqueue(_ chunk: Data) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if !chunks.isEmpty, totalBytes + chunk.count <= 65_536 {
+                chunks[chunks.count - 1].append(chunk)
+            } else {
+                chunks.append(chunk)
+            }
+            totalBytes += chunk.count
+            let shouldSchedule = !flushScheduled
+            flushScheduled = true
+            return shouldSchedule
+        }
+
+        func drain() -> [Data] {
+            lock.lock()
+            defer { lock.unlock() }
+            let out = chunks
+            chunks.removeAll(keepingCapacity: true)
+            totalBytes = 0
+            flushScheduled = false
+            return out
+        }
+
+        func reset() {
+            lock.lock()
+            chunks.removeAll()
+            totalBytes = 0
+            flushScheduled = false
+            lock.unlock()
+        }
+    }
+
     private var handle: Int64 = 0
     private var readerTask: Task<Void, Never>?
     private var bufferedOutput: [Data] = []
+    private let outputCoalescer = OutputCoalescer()
 
     public init(
         title: String,
@@ -79,6 +119,7 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
         let newHandle = reqStr.withCString { SMMobile_OpenTerminal($0) }
         self.handle = newHandle
 
+        let coalescer = outputCoalescer
         readerTask = Task.detached(priority: .userInteractive) { [weak self] in
             while !Task.isCancelled {
                 var rawBytes: UnsafeMutablePointer<UInt8>?
@@ -93,8 +134,10 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
                         SMMobile_FreeBytes(UnsafeMutableRawPointer(rawBytes))
                     }
                     if !chunk.isEmpty {
-                        await MainActor.run { [weak self] in
-                            self?.deliverOutput(chunk)
+                        if coalescer.enqueue(chunk) {
+                            Task { @MainActor [weak self] in
+                                self?.flushCoalescedOutput()
+                            }
                         }
                     }
                 } else if kind == 2 {
@@ -106,12 +149,20 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
                     if let meta = try? JSONDecoder().decode(MobileTerminalMetaPayload.self, from: Data(metaStr.utf8)) {
                         let shouldBreak = await MainActor.run { [weak self] () -> Bool in
                             guard let self else { return true }
+                            self.flushCoalescedOutput()
                             return self.handleMeta(meta)
                         }
                         if shouldBreak { break }
                     }
                 }
             }
+        }
+    }
+
+    private func flushCoalescedOutput() {
+        let batches = outputCoalescer.drain()
+        for item in batches where !item.isEmpty {
+            deliverOutput(item)
         }
     }
 
@@ -198,6 +249,7 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
     public func stop() {
         readerTask?.cancel()
         readerTask = nil
+        outputCoalescer.reset()
         if handle > 0 {
             let h = handle
             handle = 0

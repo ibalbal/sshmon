@@ -114,17 +114,19 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         server.start(sshPID: master.processIdentifier)
         readError(masterStderr.fileHandleForReading, into: masterError)
         let authDeadline = Date().addingTimeInterval(SSHTimeoutPolicy(seconds: configuration.connectionTimeoutSeconds).authenticationDeadline)
+        var socketPollCount = 0
         while !FileManager.default.fileExists(atPath: controlPath) {
             try throwIfStopped()
             if !master.isRunning { throw HostTrust.failure(for: masterError.string) }
             if Date() > authDeadline { cancel(reason: .timedOut); throw SSHError.timedOut }
-            Thread.sleep(forTimeInterval: 0.05)
+            socketPollCount += 1
+            Thread.sleep(forTimeInterval: socketPollCount <= 40 ? 0.005 : 0.02)
         }
         var ready = false
-        for _ in 0..<5 {
+        for attempt in 0..<5 {
             try throwIfStopped()
             if try checkMasterReady() { ready = true; break }
-            Thread.sleep(forTimeInterval: 0.05)
+            if attempt < 4 { Thread.sleep(forTimeInterval: 0.015) }
         }
         guard ready else { throw SSHError.connectionFailed }
         keychainWarning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
@@ -245,14 +247,25 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         checker.standardOutput = FileHandle.nullDevice
         checker.standardError = FileHandle.nullDevice
         checker.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
-        try launch(checker, retainOwned: false)
+        let exitSem = DispatchSemaphore(value: 0)
+        checker.terminationHandler = { _ in exitSem.signal() }
+        do {
+            try launch(checker, retainOwned: false)
+        } catch {
+            checker.terminationHandler = nil
+            throw error
+        }
         let deadline = Date().addingTimeInterval(1)
-        while checker.isRunning && Date() < deadline {
+        while true {
             do { try throwIfStopped() } catch {
                 checker.terminate()
                 throw error
             }
-            Thread.sleep(forTimeInterval: 0.01)
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
+            if exitSem.wait(timeout: .now() + min(remaining, 0.04)) == .success {
+                return checker.terminationStatus == 0
+            }
         }
         if checker.isRunning {
             checker.terminate()

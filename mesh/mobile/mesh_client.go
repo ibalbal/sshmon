@@ -75,6 +75,11 @@ func (e *MeshMobileEngine) TrustStore() *HostKeyTrustStore {
 	return e.trustStore
 }
 
+func isMobileAllowedCleartextHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local")
+}
+
 func normalizeMeshServerURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -86,6 +91,13 @@ func normalizeMeshServerURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("服务器地址格式无效: %s", raw)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return "", fmt.Errorf("不支持的服务器协议: %s", u.Scheme)
+	}
+	if scheme == "http" && !isMobileAllowedCleartextHost(u.Hostname()) {
+		return "", errors.New("安全拦截：公网协调服务器必须使用 https:// 加密协议")
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawQuery = ""
@@ -343,14 +355,29 @@ func (e *MeshMobileEngine) RefreshToken(ctx context.Context) (*AuthSessionBundle
 
 func (e *MeshMobileEngine) Logout() (proto.DaemonStatus, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	var st proto.DaemonStatus
-	if e.daemon != nil {
-		st, _ = e.daemon.Logout()
-		_ = e.daemon.Close()
-		e.daemon = nil
+	var prevServer, prevRefresh string
+	if e.bundle != nil {
+		prevServer = e.bundle.ServerURL
+		prevRefresh = e.bundle.RefreshToken
 	}
+	d := e.daemon
+	e.daemon = nil
 	e.bundle = nil
+	e.mu.Unlock()
+
+	if prevServer != "" && prevRefresh != "" {
+		logoutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = e.doJSON(logoutCtx, prevServer, "", http.MethodPost, "/api/v1/auth/logout", map[string]string{
+			"refreshToken": prevRefresh,
+		}, nil)
+		cancel()
+	}
+
+	var st proto.DaemonStatus
+	if d != nil {
+		st, _ = d.Logout()
+		_ = d.Close()
+	}
 	_ = e.writeSessionFile(nil)
 	return st, nil
 }

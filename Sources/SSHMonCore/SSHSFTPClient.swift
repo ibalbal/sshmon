@@ -498,6 +498,7 @@ public final class SSHSFTPClient: @unchecked Sendable {
             configuration: configuration,
             helperURL: helperURL,
             credentialStore: credentialStore,
+            needsLocaleNegotiation: false,
             interaction: interaction
         )
         do {

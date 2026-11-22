@@ -653,9 +653,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     private func updateTimerCadence() {
         let needsFast = session.interaction.overDock
-            || session.interaction.overPreview
             || session.interaction.hasPendingTransition
-            || session.previewID != nil
+            || (!session.workspaceExpanded && (session.interaction.overPreview || session.previewID != nil))
         scheduleTimer(fast: needsFast)
     }
     func closePreview() { session.dismiss() }

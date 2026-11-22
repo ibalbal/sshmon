@@ -769,6 +769,24 @@ function openRenameDialog(node: NodeInfo) {
   renameOpen.value = true
 }
 
+async function toggleNodeApproval(node: NodeInfo, approved: boolean) {
+  try {
+    const updated = await api.nodes.approve(node.id, approved)
+    nodes.value = nodes.value.map((n) => (n.id === updated.id ? updated : n))
+    toast({
+      title: approved ? `已批准「${updated.name}」接入组网` : `已将「${updated.name}」移入隔离态`,
+      description: approved ? '对端密钥已分发至已授权节点目录' : '已立即切断该节点的中继与打洞互通权限',
+      variant: 'success',
+    })
+  } catch (err) {
+    toast({
+      title: '变更设备审批状态失败',
+      description: err instanceof Error ? err.message : '请稍后重试',
+      variant: 'destructive',
+    })
+  }
+}
+
 async function submitRename() {
   if (!renameTarget.value || !renameInput.value.trim()) return
   renameSubmitting.value = true
@@ -1282,11 +1300,27 @@ async function rotateWatchToken() {
                         </Tooltip>
 
                         <Badge
+                          v-if="row.node.pendingApproval"
+                          variant="destructive"
+                          class="font-mono text-[11px] font-normal"
+                        >
+                          待审批隔离
+                        </Badge>
+
+                        <Badge
                           v-if="getNodeRouteDisplay(row.node).pty"
                           variant="outline"
                           class="font-mono text-[11px] font-normal"
                         >
                           PTY
+                        </Badge>
+
+                        <Badge
+                          v-if="row.node.keyFingerprint"
+                          variant="secondary"
+                          class="font-mono text-[10px] font-normal"
+                        >
+                          {{ row.node.keyFingerprint }}
                         </Badge>
 
                         <span
@@ -1388,6 +1422,20 @@ async function rotateWatchToken() {
                       </DropdownMenuItem>
 
                       <template v-if="row.node && !row.node.isSharedWithMe">
+                        <DropdownMenuItem
+                          v-if="row.node.pendingApproval"
+                          @select="toggleNodeApproval(row.node, true)"
+                        >
+                          <ShieldCheck class="size-4" />
+                          批准设备入网
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          v-else
+                          @select="toggleNodeApproval(row.node, false)"
+                        >
+                          <ShieldCheck class="size-4" />
+                          隔离暂停互通
+                        </DropdownMenuItem>
                         <DropdownMenuItem @select="goCreateShare(row.node)">
                           <Share2 class="size-4" />
                           签发共享票据
@@ -1617,6 +1665,16 @@ async function rotateWatchToken() {
                   </p>
                 </div>
 
+                <Alert v-if="inspectorRow.node.keyVerified" class="py-2.5">
+                  <ShieldCheck class="size-4" />
+                  <AlertTitle class="text-xs font-medium">
+                    零信任本机私钥锁已生效（{{ inspectorRow.node.keyFingerprint || 'Ed25519' }}）
+                  </AlertTitle>
+                  <AlertDescription class="text-xs">
+                    开启交互式终端与内网转发须在目标设备本机授权验签；云端控制台仅允许紧急关闭权限。
+                  </AlertDescription>
+                </Alert>
+
                 <div class="divide-y rounded-lg border">
                   <div class="flex items-center justify-between gap-4 p-3.5">
                     <div class="space-y-0.5">
@@ -1633,13 +1691,20 @@ async function rotateWatchToken() {
                       <div class="space-y-0.5">
                         <Label class="text-sm font-medium">交互式 PTY 终端</Label>
                         <p class="text-xs text-muted-foreground">
-                          允许同账号受信设备或显式授权票据打开本机交互式 Shell。
+                          {{
+                            inspectorRow.node.keyVerified && !inspectorRow.node.allowHostPTY
+                              ? '当前已关闭 · 须在该设备本机客户端通过系统验证后开启'
+                              : '允许同账号受信设备或显式授权票据打开本机交互式 Shell。'
+                          }}
                         </p>
                       </div>
-                      <Switch v-model="policyAllowPTY" />
+                      <Switch
+                        v-model="policyAllowPTY"
+                        :disabled="Boolean(inspectorRow.node.keyVerified && !inspectorRow.node.allowHostPTY)"
+                      />
                     </div>
                     <p v-if="policyAllowPTY" class="text-xs text-muted-foreground">
-                      安全提示：开启后授权客户端可执行当前运行身份下的本机系统命令。
+                      安全提示：开启后授权客户端可执行当前运行身份下的本机系统命令；若设备不在身边可在此一键关闭。
                     </p>
                   </div>
 
@@ -1647,11 +1712,16 @@ async function rotateWatchToken() {
                     <div class="space-y-0.5">
                       <Label class="text-sm font-medium">内网子网连接器</Label>
                       <p class="text-xs text-muted-foreground">
-                        将此节点作为零信任子网网关，代理转发局域网或指定 CIDR 流量。
+                        {{
+                          inspectorRow.node.keyVerified && !inspectorRow.node.actAsConnector
+                            ? '当前已关闭 · 须在该设备本机客户端开启内网网关转发'
+                            : '将此节点作为零信任子网网关，代理转发局域网或指定 CIDR 流量。'
+                        }}
                       </p>
                     </div>
                     <Switch
                       :model-value="policyActAsConnector"
+                      :disabled="Boolean(inspectorRow.node.keyVerified && !inspectorRow.node.actAsConnector)"
                       @update:model-value="
                         (v) => {
                           policyActAsConnector = v

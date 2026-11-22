@@ -290,8 +290,8 @@ func TestNodesAdminCRUDAndSettings(t *testing.T) {
 	env := newTestEnv(t)
 
 	var adminAuth, userAuth proto.AuthResponse
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "admin", Password: "pw1"}, &adminAuth)
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "user1", Password: "pw2"}, &userAuth)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "admin", Password: "AdminPassword#1"}, &adminAuth)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "user1", Password: "UserPassword#2"}, &userAuth)
 
 	// Non-admin must be rejected on /api/v1/admin/*
 	if st := env.doJSON(http.MethodGet, "/api/v1/admin/stats", userAuth.AccessToken, nil, nil); st != http.StatusForbidden {
@@ -381,7 +381,7 @@ func TestNodesAdminCRUDAndSettings(t *testing.T) {
 	// Open registration should now be blocked
 	if st := env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{
 		Username: "outsider",
-		Password: "pw",
+		Password: "OutsiderPass#123",
 	}, nil); st != http.StatusForbidden {
 		t.Fatalf("expected 403 when open registration disabled, got %d", st)
 	}
@@ -451,9 +451,9 @@ func TestShareRedeemLimitsGrantTicketsAndRevokePush(t *testing.T) {
 	env := newTestEnv(t)
 
 	var ownerAuth, granteeAuth, thirdAuth proto.AuthResponse
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "owner", Password: "pw"}, &ownerAuth)
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "grantee", Password: "pw"}, &granteeAuth)
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "third", Password: "pw"}, &thirdAuth)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "owner", Password: "OwnerPass#123"}, &ownerAuth)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "grantee", Password: "GranteePass#123"}, &granteeAuth)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "third", Password: "ThirdPass#123"}, &thirdAuth)
 
 	ownerPub := genNodePubKeyB64(t)
 	var ownerNode proto.NodeInfo
@@ -650,9 +650,9 @@ func TestWebSocketPunchSignalingAndUnauthorizedRejection(t *testing.T) {
 	env := newTestEnv(t)
 
 	var userA, userB, userRogue proto.AuthResponse
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ua", Password: "pw"}, &userA)
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ub", Password: "pw"}, &userB)
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "rogue", Password: "pw"}, &userRogue)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ua", Password: "UserAPass#123"}, &userA)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ub", Password: "UserBPass#123"}, &userB)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "rogue", Password: "RoguePass#123"}, &userRogue)
 
 	var nodeA, nodeB, nodeRogue proto.NodeInfo
 	env.doJSON(http.MethodPost, "/api/v1/nodes/register", userA.AccessToken, proto.RegisterNodeRequest{
@@ -921,9 +921,9 @@ func TestZeroKnowledgeRelayForwardingAndImmediateRevokeBlock(t *testing.T) {
 	env := newTestEnv(t)
 
 	var adminAuth, userB, userRogue proto.AuthResponse
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ownerA", Password: "pw"}, &adminAuth)
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "granteeB", Password: "pw"}, &userB)
-	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "rogueC", Password: "pw"}, &userRogue)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ownerA", Password: "OwnerAPass#123"}, &adminAuth)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "granteeB", Password: "GranteeBPass#123"}, &userB)
+	env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "rogueC", Password: "RogueCPass#123"}, &userRogue)
 
 	var nodeA, nodeB, nodeC proto.NodeInfo
 	env.doJSON(http.MethodPost, "/api/v1/nodes/register", adminAuth.AccessToken, proto.RegisterNodeRequest{
