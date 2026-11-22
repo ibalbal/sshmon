@@ -463,7 +463,12 @@ final class AppModel: ObservableObject {
     }
     func setActiveTerminalTab(_ tabID: UUID) {
         guard let session = session(byTabID: tabID) else { return }
-        activeTerminalByHost[session.server.id] = tabID
+        let hostID = session.server.id
+        let changed = (activeTerminalByHost[hostID] != tabID)
+        activeTerminalByHost[hostID] = tabID
+        if changed, let sftp = sftpSessions[hostID], sftp.isLiveFollowingActive {
+            sftp.followTerminalPath(silentIfUnavailable: true)
+        }
     }
     func removeIdleDuplicateSessionIfUnused(_ tabID: UUID) {
         guard let idx = terminalSessions.firstIndex(where: { $0.id == tabID }) else { return }
@@ -499,9 +504,25 @@ final class AppModel: ObservableObject {
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
             }
         )
-        session.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
-        session.onRemoteDirectoryChanged = { [weak self] dir in
-            self?.sftpSessions[id]?.handleTerminalDirectoryChanged(dir)
+        session.didConnect = { [weak self] in
+            guard let self else { return }
+            self.start(id, automatic: true, reveal: false)
+            if let sftp = self.sftpSessions[id], sftp.isLiveFollowingActive {
+                sftp.followTerminalPath(silentIfUnavailable: true)
+            }
+        }
+        session.shouldLiveSyncDirectory = { [weak self, weak session] in
+            guard let self, let session else { return false }
+            return self.existingTerminalSession(for: id)?.id == session.id
+                && self.sftpSessions[id]?.isLiveFollowingActive == true
+        }
+        session.onRemoteDirectoryChanged = { [weak self, weak session] dir in
+            guard let self, let session, self.existingTerminalSession(for: id)?.id == session.id else { return }
+            self.sftpSessions[id]?.handleTerminalDirectoryChanged(dir, verified: true)
+        }
+        session.onHeuristicDirectoryChanged = { [weak self, weak session] dir in
+            guard let self, let session, self.existingTerminalSession(for: id)?.id == session.id else { return }
+            self.sftpSessions[id]?.handleTerminalDirectoryChanged(dir, verified: false)
         }
         if let lastSameHostIndex = terminalSessions.lastIndex(where: { $0.server.id == id }) {
             terminalSessions.insert(session, at: lastSameHostIndex + 1)

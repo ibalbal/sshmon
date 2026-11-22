@@ -87,6 +87,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
 
     static let maxConcurrentTransfers = 2
     private static let showHiddenKey = "sftp.show-hidden.v1"
+    private static let autoFollowKey = "sftp.auto-follow-terminal.v1"
 
     let id: UUID
     let server: ServerDefinition
@@ -116,7 +117,14 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     @Published var sortField: SortField = .name
     @Published var sortAscending = true
     @Published var selectedPaths: Set<String> = []
-    @Published var autoFollowTerminal = false
+    @Published var autoFollowTerminal: Bool = false {
+        didSet {
+            if !isDemo, oldValue != autoFollowTerminal {
+                UserDefaults.standard.set(autoFollowTerminal, forKey: Self.autoFollowKey)
+            }
+        }
+    }
+    @Published private(set) var homeDirectory: String = "/"
     @Published private(set) var transfers: [TransferItem] = []
     @Published var pendingUploadConflict: PendingUploadConflict?
     @Published var editingDocument: EditingDocument?
@@ -174,9 +182,15 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         self.ensureMeshDaemonReady = ensureMeshDaemonReady
         self.restartMeshDaemon = restartMeshDaemon
         self.showHiddenFiles = isDemo ? false : UserDefaults.standard.bool(forKey: Self.showHiddenKey)
+        self.autoFollowTerminal = isDemo ? false : UserDefaults.standard.bool(forKey: Self.autoFollowKey)
         if isDemo {
+            self.homeDirectory = "/home/deploy"
             seedDemoFileSystem()
         }
+    }
+
+    var isLiveFollowingActive: Bool {
+        autoFollowTerminal && isPresented
     }
 
     var statusText: String {
@@ -235,10 +249,15 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     func activate() {
         if isDemo {
             showPreview()
+            if autoFollowTerminal {
+                followTerminalPath(silentIfUnavailable: true)
+            }
             return
         }
         if status == .idle || (status == .connected && client?.isConnected != true) {
             start()
+        } else if autoFollowTerminal {
+            followTerminalPath(silentIfUnavailable: true)
         }
     }
 
@@ -369,7 +388,17 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                 self.didConnect?()
                 self.statusMessage = warning ? "已连接（凭据未能保存到钥匙串）" : ""
 
-                let targetRaw = initialDirectory ?? (self.hasInitializedPath ? self.currentPath : ".")
+                let detectedHome = (try? await connectedClient.realPath(".")) ?? "/"
+                self.homeDirectory = SFTPPath.normalize(detectedHome)
+
+                var targetRaw = initialDirectory ?? (self.hasInitializedPath ? self.currentPath : detectedHome)
+                if initialDirectory == nil,
+                   self.autoFollowTerminal,
+                   let terminal = self.activeTerminalProvider?(),
+                   let terminalDir = await terminal.resolveCurrentRemoteDirectory(),
+                   !terminalDir.isEmpty {
+                    targetRaw = self.resolveTerminalPathCandidate(terminalDir)
+                }
                 let resolvedPath = (try? await connectedClient.realPath(targetRaw)) ?? SFTPPath.normalize(targetRaw == "." ? "/" : targetRaw)
                 guard !Task.isCancelled, self.generation == currentGen else { return }
                 self.hasInitializedPath = true
@@ -473,36 +502,115 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         }
     }
 
-    func followTerminalPath() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let terminal = self.activeTerminalProvider?() else {
-                self.errorMessage = "尚未开启此服务器的 SSH 终端，无法获取终端当前目录。"
-                return
+    func toggleAutoFollowTerminal() {
+        setAutoFollowTerminal(!autoFollowTerminal)
+    }
+
+    func setAutoFollowTerminal(_ enabled: Bool) {
+        guard autoFollowTerminal != enabled else {
+            if enabled {
+                followTerminalPath(silentIfUnavailable: false)
             }
-            if !terminal.isDemo && terminal.status != .connected && terminal.fullRemoteDirectory.isEmpty {
-                self.errorMessage = "SSH 终端尚未连接，请先连接终端后再同步目录。"
-                return
-            }
-            let previousStatus = self.statusMessage
-            self.statusMessage = "正在读取终端路径…"
-            guard let directory = await terminal.resolveCurrentRemoteDirectory(), !directory.isEmpty else {
-                self.statusMessage = previousStatus
-                self.errorMessage = "暂时无法读取终端当前路径。"
-                return
-            }
-            self.errorMessage = ""
-            self.statusMessage = "已同步终端路径：\(directory)"
-            self.navigate(to: directory)
+            return
+        }
+        autoFollowTerminal = enabled
+        errorMessage = ""
+        if enabled {
+            statusMessage = "已开启跟随终端目录"
+            followTerminalPath(silentIfUnavailable: true)
+        } else {
+            statusMessage = "已关闭跟随终端目录"
         }
     }
 
-    func handleTerminalDirectoryChanged(_ path: String) {
+    func resolveTerminalPathCandidate(_ rawPath: String) -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return currentPath }
+        if trimmed == "-" {
+            return backHistory.last ?? currentPath
+        }
+        if trimmed == "~" {
+            return SFTPPath.normalize(homeDirectory)
+        }
+        if trimmed.hasPrefix("~/") || trimmed.hasPrefix("~\\") {
+            let suffix = String(trimmed.dropFirst(2)).replacingOccurrences(of: "\\", with: "/")
+            return SFTPPath.join(homeDirectory, suffix)
+        }
+        let normalized = SFTPPath.normalize(trimmed)
+        if normalized.hasPrefix("/") {
+            return normalized
+        }
+        return SFTPPath.join(currentPath, trimmed.replacingOccurrences(of: "\\", with: "/"))
+    }
+
+    func followTerminalPath(silentIfUnavailable: Bool = false) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let terminal = self.activeTerminalProvider?() else {
+                if silentIfUnavailable {
+                    self.statusMessage = "已开启跟随（打开终端后自动同步目录）"
+                } else {
+                    self.errorMessage = "尚未开启此服务器的 SSH 终端，无法获取终端当前目录。"
+                }
+                return
+            }
+            if !terminal.isDemo && terminal.status != .connected && terminal.fullRemoteDirectory.isEmpty {
+                if silentIfUnavailable {
+                    self.statusMessage = "已开启跟随（终端连接后自动同步目录）"
+                } else {
+                    self.errorMessage = "SSH 终端尚未连接，请先连接终端后再同步目录。"
+                }
+                return
+            }
+            let previousStatus = self.statusMessage
+            if !silentIfUnavailable {
+                self.statusMessage = "正在读取终端路径…"
+            }
+            guard let directory = await terminal.resolveCurrentRemoteDirectory(), !directory.isEmpty else {
+                if silentIfUnavailable {
+                    self.statusMessage = self.autoFollowTerminal ? "跟随终端已开启" : previousStatus
+                } else {
+                    self.statusMessage = previousStatus
+                    self.errorMessage = "暂时无法读取终端当前路径。"
+                }
+                return
+            }
+            let resolved = self.resolveTerminalPathCandidate(directory)
+            self.errorMessage = ""
+            self.statusMessage = self.autoFollowTerminal ? "跟随中：\(resolved)" : "已同步终端路径：\(resolved)"
+            self.navigate(to: resolved)
+        }
+    }
+
+    func handleTerminalDirectoryChanged(_ path: String, verified: Bool = true) {
         guard autoFollowTerminal, isPresented, !path.isEmpty else { return }
-        let normalized = SFTPPath.normalize(path)
-        guard normalized != currentPath else { return }
-        statusMessage = "自动跟随：\(normalized)"
-        navigate(to: normalized)
+        let resolved = resolveTerminalPathCandidate(path)
+        guard !resolved.isEmpty, resolved != currentPath else { return }
+        if isDemo || verified {
+            statusMessage = "跟随中：\(resolved)"
+            navigate(to: resolved)
+            if !verified {
+                activeTerminalProvider?()?.recordSyncedDirectoryFromSFTP(resolved)
+            }
+            return
+        }
+        // Unverified heuristic `cd <arg>` (e.g. minimal PEER_PTY shell without OSC 7):
+        // verify the target directory actually exists before navigating so failed `cd` commands never show errors.
+        guard status == .connected, let activeClient = client, activeClient.isConnected else { return }
+        directoryTask?.cancel()
+        directoryTask = Task { [weak self] in
+            guard let self else { return }
+            guard let canonical = try? await activeClient.realPath(resolved),
+                  let attrs = try? await activeClient.stat(canonical, followSymlinks: true),
+                  attrs.isDirectory,
+                  !Task.isCancelled,
+                  canonical != self.currentPath else {
+                return
+            }
+            self.statusMessage = "跟随中：\(canonical)"
+            self.activeTerminalProvider?()?.recordSyncedDirectoryFromSFTP(canonical)
+            await self.loadDirectoryInternal(path: canonical, recordHistory: true)
+        }
     }
 
     private func loadDirectoryInternal(path: String, recordHistory: Bool) async {

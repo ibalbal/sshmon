@@ -92,11 +92,48 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         }
         XCTAssertEqual(sftp.currentPath, deepPath)
 
-        // Auto-follow mode updates SFTP immediately when terminal changes directory
-        sftp.autoFollowTerminal = true
+        // Auto-follow toggle button turns ON continuous live syncing (OSC 7, OSC 0 title, plain `cd`, and tab switches)
+        XCTAssertFalse(sftp.autoFollowTerminal)
+        terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01/var/log")
+        sftp.toggleAutoFollowTerminal()
+        XCTAssertTrue(sftp.autoFollowTerminal, "Toolbar button must enable persistent live-follow mode")
+        for _ in 0..<40 {
+            if sftp.currentPath == "/var/log" { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(sftp.currentPath, "/var/log", "Turning ON follow must immediately sync to current terminal directory")
+
+        // 1) OSC 7 update syncs SFTP immediately
         terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01/etc/nginx")
         XCTAssertEqual(sftp.currentPath, "/etc/nginx")
         XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "nginx.conf" })
+
+        // 2) OSC 0 window title (`user@host: ~/app`) without OSC 7 expands `~` to SFTP homeDirectory and syncs
+        terminal.setTerminalTitle(source: terminal.terminal, title: "deploy@prod-01: ~/app")
+        XCTAssertEqual(sftp.currentPath, "/home/deploy/app")
+
+        // 3) Plain `cd` command without OSC 7 or OSC 0 (`cd ..`, `cd /etc/nginx`) syncs SFTP continuously
+        terminal.recordSubmittedCommandLine("deploy@prod-01:~/app$ cd ..")
+        XCTAssertEqual(sftp.currentPath, "/home/deploy")
+        terminal.recordSubmittedCommandLine("deploy@prod-01:~$ cd /etc/nginx")
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx")
+
+        // 4) Switching active terminal tab on the same server syncs SFTP to that tab's directory
+        let secondTab = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
+        secondTab.hostCurrentDirectoryUpdate(source: secondTab.terminal, directory: "file://prod-01/var/log")
+        XCTAssertEqual(sftp.currentPath, "/var/log")
+        model.setActiveTerminalTab(terminal.id)
+        for _ in 0..<40 {
+            if sftp.currentPath == "/etc/nginx" { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx")
+
+        // 5) Toggling OFF stops following terminal directory changes
+        sftp.toggleAutoFollowTerminal()
+        XCTAssertFalse(sftp.autoFollowTerminal)
+        terminal.recordSubmittedCommandLine("deploy@prod-01:/etc/nginx$ cd /var/log")
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx", "When toggled OFF, terminal cd must no longer move SFTP")
 
         // Create folder, rename, drag-upload, and download to custom path
         let created = await sftp.createFolder(named: "sites-enabled")

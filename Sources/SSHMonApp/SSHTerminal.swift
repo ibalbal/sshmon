@@ -51,6 +51,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published private(set) var hasUnreadOutput = false
     private var oscPromptDirectory = ""
     private var streamQuietTask: Task<Void, Never>?
+    private var directoryProbeTask: Task<Void, Never>?
+    private var directoryChangeSeq: UInt64 = 0
     var isPresented = false {
         didSet {
             if isPresented && hasUnreadOutput {
@@ -60,6 +62,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     }
     var didConnect: (() -> Void)?
     var onRemoteDirectoryChanged: ((String) -> Void)?
+    var onHeuristicDirectoryChanged: ((String) -> Void)?
+    var shouldLiveSyncDirectory: (() -> Bool)?
     private static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")
     private var preferencesCancellable: AnyCancellable?
     private let presenter: AuthenticationPresenter
@@ -236,7 +240,26 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     private var compactDirectoryLabel: String {
         let raw = !remoteDirectory.isEmpty ? remoteDirectory : oscPromptDirectory
         guard !raw.isEmpty else { return "" }
-        return Self.shortenDirectory(raw, username: server.username)
+        let effectiveUser = (isDemo && server.username.isEmpty) ? "deploy" : server.username
+        return Self.shortenDirectory(raw, username: effectiveUser)
+    }
+
+    /// Clean iTerm2-style inline context shown after the server title on a single-line tab
+    /// (omits noisy filler states like "尚未连接" / "空闲待命" / "· 空闲").
+    var tabInlineContext: String? {
+        switch status {
+        case .idle, .connecting, .failed, .ended:
+            return nil
+        case .preview, .connected:
+            if !activeCommand.isEmpty {
+                return activeCommand
+            }
+            let dir = compactDirectoryLabel
+            if !dir.isEmpty && dir != "~" {
+                return dir
+            }
+            return nil
+        }
     }
 
     static func shortenDirectory(_ raw: String, username: String = "") -> String {
@@ -362,6 +385,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                     self.status = .connected
                     self.terminal.acceptsShellInput = true
                     self.didConnect?()
+                    self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
                     if self.isPresented && focusOnConnect { self.terminal.window?.makeFirstResponder(self.terminal) }
                     return
                 }
@@ -400,6 +424,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 status = .connected
                 terminal.acceptsShellInput = true
                 didConnect?()
+                schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
                 if launch.credentialWarning { message = "已连接；凭据未能保存到钥匙串。" }
                 if isPresented && focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
             } catch {
@@ -417,6 +442,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         generation = UUID(); task?.cancel(); task = nil
         bellTask?.cancel(); bellTask = nil
         streamQuietTask?.cancel(); streamQuietTask = nil
+        directoryProbeTask?.cancel(); directoryProbeTask = nil
         if bellActive { bellActive = false }
         remoteDirectory = ""
         fullRemoteDirectory = ""
@@ -488,8 +514,9 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if inAlternateScreen != alternateScreen {
             inAlternateScreen = alternateScreen
             if !alternateScreen {
-                // Exiting vim/htop/tmux alternate screen returns to shell prompt
+                // Exiting vim/htop/tmux/yazi alternate screen returns to shell prompt
                 activeCommand = ""
+                schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 180)
             }
         }
         if !isPresented && hasStarted && !hasUnreadOutput {
@@ -507,8 +534,13 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             if self.inAlternateScreen != nowAlt {
                 self.inAlternateScreen = nowAlt
             }
-            if !nowAlt, !self.activeCommand.isEmpty, self.looksLikeIdlePromptBeforeCursor() {
-                self.activeCommand = ""
+            if !nowAlt, self.looksLikeIdlePromptBeforeCursor() {
+                if !self.activeCommand.isEmpty {
+                    self.activeCommand = ""
+                }
+                if self.shouldLiveSyncDirectory?() == true {
+                    self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 40)
+                }
             }
         }
     }
@@ -530,6 +562,15 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     }
 
     func recordSubmittedCommandLine(_ echoedRow: String) {
+        let cdTarget = Self.extractCDTarget(fromEchoedRow: echoedRow)
+        if isDemo {
+            if let cdTarget {
+                onHeuristicDirectoryChanged?(cdTarget)
+            }
+        } else if status == .connected {
+            schedulePostCommandDirectorySync(cdTarget: cdTarget, delayMilliseconds: 170)
+        }
+
         guard let extracted = Self.extractCommandSummary(fromEchoedRow: echoedRow) else {
             if !terminal.isAlternateScreen {
                 activeCommand = ""
@@ -539,6 +580,238 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if activeCommand != extracted {
             activeCommand = extracted
         }
+    }
+
+    func recordSyncedDirectoryFromSFTP(_ confirmedPath: String) {
+        let cleaned = confirmedPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let fullNext = String(cleaned.prefix(4_096))
+        let displayNext = String(cleanLabel(cleaned).prefix(64))
+        if remoteDirectory != displayNext {
+            remoteDirectory = displayNext
+        }
+        if fullRemoteDirectory != fullNext {
+            fullRemoteDirectory = fullNext
+            directoryChangeSeq &+= 1
+        }
+    }
+
+    private func publishVerifiedDirectory(_ rawPath: String) {
+        let cleaned = String(
+            SSHOutputSanitizer.clean(rawPath)
+                .unicodeScalars
+                .filter { !CharacterSet.controlCharacters.contains($0) }
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullNext = String(cleaned.prefix(4_096))
+        let displayNext = String(cleanLabel(cleaned).prefix(64))
+        if remoteDirectory != displayNext {
+            remoteDirectory = displayNext
+        }
+        if fullRemoteDirectory != fullNext {
+            fullRemoteDirectory = fullNext
+            directoryChangeSeq &+= 1
+            if !fullNext.isEmpty {
+                onRemoteDirectoryChanged?(fullNext)
+            }
+        }
+    }
+
+    private func schedulePostCommandDirectorySync(cdTarget: String?, delayMilliseconds: Int) {
+        guard !isDemo, status == .connected else { return }
+        guard cdTarget != nil || shouldLiveSyncDirectory?() == true else { return }
+        directoryProbeTask?.cancel()
+        let baselineSeq = directoryChangeSeq
+        let expectedGen = generation
+        directoryProbeTask = Task { @MainActor [weak self] in
+            if delayMilliseconds > 0 {
+                do { try await Task.sleep(for: .milliseconds(delayMilliseconds)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.generation == expectedGen, self.status == .connected else { return }
+
+            // 1. SSH connections: probe real foreground shell CWD via multiplexed ControlMaster
+            if let activeConnection = self.connection {
+                guard cdTarget != nil || self.shouldLiveSyncDirectory?() == true else { return }
+                if let probed = await activeConnection.probeInteractiveDirectory(),
+                   !Task.isCancelled,
+                   self.generation == expectedGen,
+                   !probed.isEmpty {
+                    self.publishVerifiedDirectory(probed)
+                    return
+                }
+            }
+
+            // 2. If OSC 7 / OSC 0 already updated directory after Enter was pressed, nothing else needed
+            if self.directoryChangeSeq != baselineSeq {
+                return
+            }
+
+            // 3. Inspect live cursor prompt line (PowerShell `PS C:\...>`, CMD `C:\...>`, `user@host:/dir$`)
+            if !self.terminal.isAlternateScreen,
+               let promptPath = self.extractCurrentCursorPromptDirectory() {
+                self.publishVerifiedDirectory(promptPath)
+                return
+            }
+
+            // 4. Fallback for minimal prompts without OSC 7/0 (e.g. PEER_PTY zsh `% ` or `➜  dir`):
+            // forward parsed `cd <target>` so SFTP resolves & verifies it via SFTP stat
+            if let cdTarget {
+                self.onHeuristicDirectoryChanged?(cdTarget)
+            }
+        }
+    }
+
+    private func extractCurrentCursorPromptDirectory() -> String? {
+        let term = terminal.getTerminal()
+        let col = max(0, term.buffer.x)
+        guard col > 0 else { return nil }
+        let fullRow = term.getLine(row: term.buffer.y)?.translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
+        let prefix = String(fullRow.prefix(min(fullRow.count, col + 1)))
+        return Self.extractDirectoryFromPromptPrefix(prefix)
+    }
+
+    static func extractDirectoryFromPromptPrefix(_ rawPrefix: String) -> String? {
+        let trimmed = SSHOutputSanitizer.clean(rawPrefix).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Windows PowerShell: `PS C:\Users\Admin\Downloads>`
+        if let psMatch = trimmed.range(of: #"^PS\s+([A-Za-z]:[\\/][^\r\n>]*?)>$"#, options: .regularExpression) {
+            let inner = trimmed[psMatch].dropFirst(2).dropLast().trimmingCharacters(in: .whitespaces)
+            return inner.isEmpty ? nil : inner
+        }
+        // Windows CMD: `C:\Users\Admin>`
+        if let cmdMatch = trimmed.range(of: #"^([A-Za-z]:[\\/][^\r\n>]*?)>$"#, options: .regularExpression) {
+            let inner = String(trimmed[cmdMatch].dropLast()).trimmingCharacters(in: .whitespaces)
+            return inner.isEmpty ? nil : inner
+        }
+        // Classic `[user@host /var/log]#` or `[root@db ~/app]$`
+        if let bracketRegex = try? NSRegularExpression(pattern: #"^\[[^\]@]+@[^\]:\s]+\s+([~/][^\]]*)\][\$#%]$"#),
+           let m = bracketRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           let r = Range(m.range(at: 1), in: trimmed) {
+            return String(trimmed[r]).trimmingCharacters(in: .whitespaces)
+        }
+        // Standard `user@host:/var/log$` or `user@host:~/app %` or `user@host ~/Downloads %`
+        if let posixRegex = try? NSRegularExpression(pattern: #"^[^@\s]+@[^:\s]+(?::|\s+)([~/][^\$#%❯➜>]*?)\s*[\$#%❯➜>]$"#),
+           let m = posixRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           let r = Range(m.range(at: 1), in: trimmed) {
+            let path = String(trimmed[r]).trimmingCharacters(in: .whitespaces)
+            return path.isEmpty ? nil : path
+        }
+        return nil
+    }
+
+    static func extractCommandAfterPrompt(fromEchoedRow rawRow: String) -> String? {
+        let sanitized = cleanLabel(SSHOutputSanitizer.clean(rawRow))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sanitized.isEmpty else { return nil }
+
+        let lower = sanitized.lowercased()
+        let sensitivePromptMarkers = [
+            "password", "passphrase", "verification code", "one-time", "otp",
+            "secret", "pin:", "密码", "口令", "验证码"
+        ]
+        if sensitivePromptMarkers.contains(where: { lower.contains($0) }) {
+            return nil
+        }
+
+        let glyphDelimiters = ["❯", "➜", "λ", "›"]
+        if let lastGlyphRange = glyphDelimiters.compactMap({ sanitized.range(of: $0, options: .backwards) }).max(by: { $0.lowerBound < $1.lowerBound }) {
+            let candidate = String(sanitized[lastGlyphRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+            return candidate.isEmpty ? nil : candidate
+        }
+        if let promptMatch = sanitized.range(of: #"^[^\n]*?[\$#%>]\s+"#, options: .regularExpression) {
+            let candidate = String(sanitized[promptMatch.upperBound...]).trimmingCharacters(in: .whitespaces)
+            return candidate.isEmpty ? nil : candidate
+        }
+        return nil
+    }
+
+    static func extractCDTarget(fromEchoedRow rawRow: String) -> String? {
+        guard let commandLine = extractCommandAfterPrompt(fromEchoedRow: rawRow) else { return nil }
+        // Split simple `;` or `&&` chains and take the last `cd` command in the submitted line
+        let segments = commandLine
+            .replacingOccurrences(of: "&&", with: "\n")
+            .replacingOccurrences(of: ";", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        var lastTarget: String?
+        for segment in segments {
+            guard segment == "cd" || segment.hasPrefix("cd ") || segment.hasPrefix("cd\t") else { continue }
+            let rest = String(segment.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            if rest.isEmpty {
+                lastTarget = "~"
+                continue
+            }
+            let args = parseShellWords(rest)
+            var idx = 0
+            while idx < args.count {
+                let tok = args[idx]
+                if tok == "--" { idx += 1; break }
+                if tok == "-P" || tok == "-L" || tok == "-e" || tok == "-@" {
+                    idx += 1
+                    continue
+                }
+                break
+            }
+            guard idx < args.count else {
+                lastTarget = "~"
+                continue
+            }
+            var target = args[idx]
+            if target == "$HOME" || target == "${HOME}" {
+                target = "~"
+            } else if target.hasPrefix("$HOME/") {
+                target = "~/" + target.dropFirst(6)
+            } else if target.hasPrefix("${HOME}/") {
+                target = "~/" + target.dropFirst(8)
+            }
+            // Skip unexpanded shell variables or command substitutions
+            if target.contains("$") || target.contains("`") {
+                continue
+            }
+            lastTarget = target
+        }
+        return lastTarget
+    }
+
+    private static func parseShellWords(_ input: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        for ch in input {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" && !inSingle {
+                escaped = true
+                continue
+            }
+            if ch == "'" && !inDouble {
+                inSingle.toggle()
+                continue
+            }
+            if ch == "\"" && !inSingle {
+                inDouble.toggle()
+                continue
+            }
+            if ch.isWhitespace && !inSingle && !inDouble {
+                if !current.isEmpty {
+                    words.append(current)
+                    current = ""
+                }
+                continue
+            }
+            current.append(ch)
+        }
+        if !current.isEmpty {
+            words.append(current)
+        }
+        return words
     }
 
     static func extractCommandSummary(fromEchoedRow rawRow: String) -> String? {
@@ -722,15 +995,20 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             if !nowAlt, !activeCommand.isEmpty { activeCommand = "" }
             return
         }
-        // Directory-only title (e.g. `~/app`, `/var/log`, `~/app — zsh`) means shell returned to prompt
-        if body.hasPrefix("~") || body.hasPrefix("/") {
+        // Directory-only title (e.g. `~/app`, `/var/log`, `~/app — zsh`, `C:\Users\Admin`) means shell returned to prompt
+        let isWindowsTitlePath = body.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil
+        if body.hasPrefix("~") || body.hasPrefix("/") || isWindowsTitlePath {
             let pathPart = body.components(separatedBy: " — ").first?
                 .components(separatedBy: " - ").first?
                 .trimmingCharacters(in: .whitespaces) ?? body
-            if !pathPart.contains(" ") {
+            let looksLikeCommandFlag = pathPart.contains(" -")
+            if !looksLikeCommandFlag {
                 let short = String(pathPart.prefix(64))
                 if oscPromptDirectory != short { oscPromptDirectory = short }
-                if !nowAlt, !activeCommand.isEmpty { activeCommand = "" }
+                if !nowAlt {
+                    if !activeCommand.isEmpty { activeCommand = "" }
+                    publishVerifiedDirectory(pathPart)
+                }
                 return
             }
         }
@@ -748,8 +1026,6 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if !nowAlt && !activeCommand.isEmpty {
             activeCommand = ""
         }
-        let fullNext: String
-        let displayNext: String
         if let directory, !directory.isEmpty {
             let rawPath: String
             if let url = URL(string: directory), url.scheme?.lowercased() == "file" {
@@ -757,38 +1033,31 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             } else {
                 rawPath = directory
             }
-            let cleaned = String(
-                SSHOutputSanitizer.clean(rawPath)
-                    .unicodeScalars
-                    .filter { !CharacterSet.controlCharacters.contains($0) }
-            ).trimmingCharacters(in: .whitespacesAndNewlines)
-            fullNext = String(cleaned.prefix(4_096))
-            displayNext = String(cleanLabel(cleaned).prefix(64))
+            publishVerifiedDirectory(rawPath)
         } else {
-            fullNext = ""
-            displayNext = ""
-        }
-        if remoteDirectory != displayNext {
-            remoteDirectory = displayNext
-        }
-        if fullRemoteDirectory != fullNext {
-            fullRemoteDirectory = fullNext
-            if !fullNext.isEmpty {
-                onRemoteDirectoryChanged?(fullNext)
-            }
+            remoteDirectory = ""
+            fullRemoteDirectory = ""
         }
     }
 
     func resolveCurrentRemoteDirectory() async -> String? {
         if isDemo {
-            return !fullRemoteDirectory.isEmpty ? fullRemoteDirectory : "/srv/app"
+            if !fullRemoteDirectory.isEmpty { return fullRemoteDirectory }
+            if !oscPromptDirectory.isEmpty { return oscPromptDirectory }
+            return "/srv/app"
         }
         if status == .connected, let activeConnection = connection {
             if let probed = await activeConnection.probeInteractiveDirectory(), !probed.isEmpty {
+                publishVerifiedDirectory(probed)
                 return probed
             }
         }
-        return !fullRemoteDirectory.isEmpty ? fullRemoteDirectory : nil
+        if !fullRemoteDirectory.isEmpty { return fullRemoteDirectory }
+        if let promptPath = extractCurrentCursorPromptDirectory() {
+            publishVerifiedDirectory(promptPath)
+            return promptPath
+        }
+        return !oscPromptDirectory.isEmpty ? oscPromptDirectory : nil
     }
 
     func insertEscapedPath(_ path: String) {
@@ -948,8 +1217,15 @@ struct SSHTerminalPane: View {
 
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(effectiveTabs) { tab in
+                    HStack(spacing: 2) {
+                        ForEach(Array(effectiveTabs.enumerated()), id: \.element.id) { index, tab in
+                            if index > 0 {
+                                let prevTab = effectiveTabs[index - 1]
+                                let hideDivider = (prevTab.id == session.id) || (tab.id == session.id)
+                                lineSeparator
+                                    .opacity(hideDivider ? 0 : 0.85)
+                                    .frame(width: 1, height: 13)
+                            }
                             TerminalTabChip(
                                 tab: tab,
                                 isSelected: tab.id == session.id,
@@ -967,7 +1243,7 @@ struct SSHTerminalPane: View {
                             .id(tab.id)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                 }
                 .onChange(of: session.id) { _, activeID in
                     session.markRead()
@@ -1276,7 +1552,7 @@ private struct TerminalTabChip: View {
     let select: () -> Void
     let close: () -> Void
     @State private var hovered = false
-    @State private var alertBlink = false
+    @State private var closeHovered = false
 
     private var activityState: SSHTerminalSession.TabActivityState {
         tab.tabActivityState
@@ -1284,54 +1560,74 @@ private struct TerminalTabChip: View {
     private var isAbnormal: Bool {
         activityState == .abnormal
     }
-    private var shouldBlinkAbnormal: Bool {
-        !reduceMotion && isAbnormal
+    private var coralRed: Color {
+        Color(red: 0.95, green: 0.37, blue: 0.37)
     }
-    private var subtitleColor: Color {
-        switch activityState {
-        case .abnormal:
-            return Color.red.opacity(0.92)
-        case .runningCommand:
-            return isSelected ? mint : mint.opacity(0.85)
-        case .interactiveTUI:
-            return isSelected ? MonitorColor.blue : MonitorColor.blue.opacity(0.88)
-        case .connecting:
-            return Color.orange.opacity(0.92)
-        case .idlePrompt, .unstarted:
-            return secondary.opacity(isSelected ? 0.92 : 0.76)
+    private var skyBlue: Color {
+        Color(red: 0.33, green: 0.68, blue: 0.98)
+    }
+    private var warmAmber: Color {
+        Color(red: 0.98, green: 0.66, blue: 0.22)
+    }
+    private var contextTint: Color {
+        if !tab.activeCommand.isEmpty {
+            return isSelected ? secondary.opacity(0.92) : secondary.opacity(0.72)
         }
+        return isSelected ? secondary.opacity(0.76) : secondary.opacity(0.58)
+    }
+    private var surfaceFill: Color {
+        if isSelected {
+            return isDark ? Color.white.opacity(0.095) : Color.black.opacity(0.065)
+        }
+        if hovered {
+            return isDark ? Color.white.opacity(0.048) : Color.black.opacity(0.038)
+        }
+        return .clear
+    }
+    private var borderStroke: Color {
+        guard isSelected else { return .clear }
+        if isAbnormal {
+            return coralRed.opacity(0.32)
+        }
+        return isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.075)
+    }
+    private var activeUnderlineTint: Color {
+        if isAbnormal { return coralRed }
+        if activityState == .connecting { return warmAmber }
+        if activityState == .interactiveTUI { return MonitorColor.blue }
+        return mint
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 2) {
+        HStack(spacing: 4) {
             Button(action: select) {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 4.5) {
-                        statusBadge
-                            .frame(width: 8, height: 8, alignment: .center)
+                HStack(spacing: 6) {
+                    statusIndicator
+                        .frame(width: 13, height: 13, alignment: .center)
+
+                    HStack(spacing: 4) {
                         Text(tab.tabServerTitle)
-                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? primaryText : secondary)
+                            .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(isSelected ? primaryText : secondary.opacity(0.92))
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        if !isSelected && tab.hasUnreadOutput && !isAbnormal {
-                            Circle()
-                                .fill(MonitorColor.blue)
-                                .frame(width: 4.5, height: 4.5)
-                                .help("此后台终端有新输出")
+                            .layoutPriority(1)
+
+                        if let inlineContext = tab.tabInlineContext {
+                            Text("—")
+                                .font(.system(size: 10))
+                                .foregroundStyle(secondary.opacity(0.45))
+                            Text(inlineContext)
+                                .font(.system(size: 10.5, weight: .regular, design: tab.activeCommand.isEmpty ? .default : .monospaced))
+                                .foregroundStyle(contextTint)
+                                .lineLimit(1)
+                                .truncationMode(tab.activeCommand.isEmpty ? .middle : .tail)
                         }
                     }
-                    Text(tab.tabActivitySubtitle)
-                        .font(.system(size: 9.5, weight: .regular, design: .monospaced))
-                        .foregroundStyle(subtitleColor)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.leading, 12.5)
                 }
-                .padding(.leading, 7)
+                .padding(.leading, 8)
                 .padding(.trailing, 2)
-                .padding(.vertical, 3.5)
-                .frame(minWidth: 96, maxWidth: 148, minHeight: 30, maxHeight: 30, alignment: .leading)
+                .frame(height: 27, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1339,85 +1635,83 @@ private struct TerminalTabChip: View {
 
             Button(action: close) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle((isSelected || hovered) ? secondary : secondary.opacity(0.42))
-                    .frame(width: 15, height: 18)
-                    .contentShape(Rectangle())
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(closeHovered ? primaryText : secondary.opacity(0.78))
+                    .frame(width: 15, height: 15)
+                    .background(
+                        Circle()
+                            .fill(closeHovered ? (isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.09)) : .clear)
+                    )
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .opacity((isSelected || hovered) ? 1 : 0)
+            .allowsHitTesting(isSelected || hovered)
+            .onHover { closeHovered = $0 }
             .help("关闭此终端标签页（保持后台 SSH 连接不断开）")
             .accessibilityLabel("关闭 \(tab.tabServerTitle) 标签页")
-            .padding(.top, 3)
-            .padding(.trailing, 3)
+            .padding(.trailing, 5)
         }
+        .frame(minWidth: 104, maxWidth: 210, minHeight: 27, maxHeight: 27)
         .background(
-            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                .fill(isSelected
-                      ? (isDark ? Color.white.opacity(0.115) : Color.black.opacity(0.08))
-                      : (hovered ? (isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.045)) : (isDark ? Color.white.opacity(0.025) : Color.black.opacity(0.02))))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(surfaceFill)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                .strokeBorder(
-                    isAbnormal ? Color.red.opacity(0.45) : (isSelected ? mint.opacity(0.42) : (isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.07))),
-                    lineWidth: 0.75
-                )
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(borderStroke, lineWidth: 0.65)
         }
-        .onHover { hovered = $0 }
-        .onAppear { syncBlink() }
-        .onChange(of: shouldBlinkAbnormal) { _, _ in syncBlink() }
+        .overlay(alignment: .bottom) {
+            if isSelected {
+                Capsule()
+                    .fill(activeUnderlineTint.opacity(isDark ? 0.85 : 0.92))
+                    .frame(height: 1.5)
+                    .padding(.horizontal, 9)
+            }
+        }
+        .onHover { isHovering in
+            hovered = isHovering
+            if !isHovering { closeHovered = false }
+        }
     }
 
     @ViewBuilder
-    private var statusBadge: some View {
+    private var statusIndicator: some View {
         if tab.bellActive {
-            Circle()
-                .fill(primaryText)
-                .frame(width: 5.5, height: 5.5)
+            Image(systemName: "bell.fill")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(warmAmber)
         } else {
             switch activityState {
-            case .idlePrompt:
-                Circle()
-                    .fill(mint)
-                    .frame(width: 5.5, height: 5.5)
-            case .runningCommand:
-                Image(systemName: "play.fill")
-                    .font(.system(size: 6.5, weight: .bold))
-                    .foregroundStyle(mint)
-            case .interactiveTUI:
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .strokeBorder(MonitorColor.blue, lineWidth: 1)
-                    .frame(width: 7.5, height: 6.5)
-                    .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(MonitorColor.blue)
-                            .frame(height: 1.8)
-                    }
             case .connecting:
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: 5.5, height: 5.5)
+                ITermMicroSpinner(tint: warmAmber, paused: reduceMotion)
+            case .runningCommand:
+                ITermMicroSpinner(tint: isSelected ? mint : skyBlue, paused: reduceMotion)
+            case .interactiveTUI:
+                Image(systemName: "apple.terminal")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(MonitorColor.blue)
+            case .idlePrompt:
+                if !isSelected && tab.hasUnreadOutput {
+                    Circle()
+                        .fill(skyBlue)
+                        .frame(width: 6, height: 6)
+                        .shadow(color: skyBlue.opacity(0.45), radius: 2)
+                        .help("后台终端有新输出")
+                } else {
+                    Circle()
+                        .fill(mint.opacity(isSelected ? 0.95 : 0.58))
+                        .frame(width: 6, height: 6)
+                }
             case .abnormal:
                 Circle()
-                    .fill(Color.red)
-                    .frame(width: 5.5, height: 5.5)
-                    .opacity(shouldBlinkAbnormal ? (alertBlink ? 0.22 : 1.0) : 1.0)
+                    .fill(coralRed)
+                    .frame(width: 6, height: 6)
             case .unstarted:
                 Circle()
-                    .fill(secondary.opacity(0.48))
-                    .frame(width: 5.5, height: 5.5)
+                    .strokeBorder(secondary.opacity(0.45), lineWidth: 1.2)
+                    .frame(width: 6, height: 6)
             }
-        }
-    }
-
-    private func syncBlink() {
-        guard shouldBlinkAbnormal else {
-            withAnimation(nil) { alertBlink = false }
-            return
-        }
-        alertBlink = false
-        withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
-            alertBlink = true
         }
     }
 
@@ -1427,6 +1721,48 @@ private struct TerminalTabChip: View {
             parts.append(tab.remoteDirectory)
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Crisp 8-spoke macOS / iTerm2 micro-activity wheel (`11×11` pt).
+/// Only mounted while `.connecting` or `.runningCommand`, consuming 0% CPU when idle.
+private struct ITermMicroSpinner: View {
+    let tint: Color
+    let paused: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: paused)) { context in
+            let step = paused
+                ? 0
+                : Int(floor(context.date.timeIntervalSinceReferenceDate * 12.0)) % 8
+            Canvas { graphics, size in
+                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                let innerR = min(size.width, size.height) * 0.24
+                let outerR = min(size.width, size.height) * 0.46
+                for index in 0..<8 {
+                    let age = (step - index + 8) % 8
+                    let alpha = max(0.16, 1.0 - Double(age) * 0.115)
+                    let angle = Double(index) * (.pi / 4.0) - (.pi / 2.0)
+                    let p0 = CGPoint(
+                        x: center.x + CGFloat(cos(angle)) * innerR,
+                        y: center.y + CGFloat(sin(angle)) * innerR
+                    )
+                    let p1 = CGPoint(
+                        x: center.x + CGFloat(cos(angle)) * outerR,
+                        y: center.y + CGFloat(sin(angle)) * outerR
+                    )
+                    var spoke = Path()
+                    spoke.move(to: p0)
+                    spoke.addLine(to: p1)
+                    graphics.stroke(
+                        spoke,
+                        with: .color(tint.opacity(alpha)),
+                        style: StrokeStyle(lineWidth: 1.35, lineCap: .round)
+                    )
+                }
+            }
+            .frame(width: 11, height: 11)
+        }
     }
 }
 

@@ -245,15 +245,26 @@ struct SSHSFTPPane: View {
 
             HStack(spacing: 2) {
                 Button {
-                    session.followTerminalPath()
+                    session.toggleAutoFollowTerminal()
                 } label: {
                     Image(systemName: session.autoFollowTerminal ? "location.fill.viewfinder" : "location.viewfinder")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11, weight: session.autoFollowTerminal ? .semibold : .medium))
                         .foregroundStyle(session.autoFollowTerminal ? MonitorColor.mint : MonitorColor.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            session.autoFollowTerminal ? MonitorColor.mint.opacity(0.16) : .clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .overlay {
+                            if session.autoFollowTerminal {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(MonitorColor.mint.opacity(0.45), lineWidth: 0.75)
+                            }
+                        }
                 }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .help("一键跟随 SSH 终端当前路径（可在更多菜单开启自动实时跟随）")
-                .accessibilityLabel("一键跟随终端路径")
+                .buttonStyle(.plain)
+                .help(session.autoFollowTerminal ? "已开启跟随终端目录：SSH 终端进入或切换目录时自动同步（点击关闭）" : "开启跟随终端目录：开启后 SSH 终端进入目录自动同步")
+                .accessibilityLabel(session.autoFollowTerminal ? "关闭跟随终端目录" : "开启跟随终端目录")
 
                 Button {
                     session.promptUploadPicker(in: NSApp.keyWindow)
@@ -326,15 +337,21 @@ struct SSHSFTPPane: View {
             }
         }
         .padding(.horizontal, 10)
-        .frame(height: 34)
+        .frame(height: 38)
     }
 
     private var moreOptionsMenu: some View {
         Menu {
-            Button("一键跟随终端当前路径") {
+            Toggle(
+                "实时跟随终端目录",
+                isOn: Binding(
+                    get: { session.autoFollowTerminal },
+                    set: { session.setAutoFollowTerminal($0) }
+                )
+            )
+            Button("立即同步一次终端当前路径") {
                 session.followTerminalPath()
             }
-            Toggle("终端切换目录时自动跟随", isOn: $session.autoFollowTerminal)
             if !terminalOpen {
                 Button("打开 SSH 终端") { openTerminal() }
             }

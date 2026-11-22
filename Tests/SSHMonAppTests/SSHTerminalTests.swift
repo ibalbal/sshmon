@@ -881,9 +881,11 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertEqual(tabA1.tabServerTitle, model.servers[0].displayName, "Tab title must show clean server name without serial suffix")
         XCTAssertEqual(tabA2.tabServerTitle, model.servers[0].displayName, "Second tab on same server must also omit serial suffix")
         tabA2.showPreview()
+        XCTAssertNil(tabA2.tabInlineContext, "Idle at ~ must keep iTerm2-style single-line tab clean with no filler text")
         tabA2.recordSubmittedCommandLine("deploy@production-01:~/app$ docker logs -f api-server")
         XCTAssertEqual(tabA2.tabActivityState, .runningCommand)
         XCTAssertEqual(tabA2.tabActivitySubtitle, "docker logs -f api-server")
+        XCTAssertEqual(tabA2.tabInlineContext, "docker logs -f api-server")
         // Verify password prompts are never captured into tab subtitle
         tabA1.recordSubmittedCommandLine("[sudo] password for deploy: supersecret")
         XCTAssertEqual(tabA1.activeCommand, "")
@@ -891,6 +893,7 @@ final class SSHTerminalTests: XCTestCase {
         tabA2.hostCurrentDirectoryUpdate(source: tabA2.terminal, directory: "file://production-01/home/deploy/workspace")
         XCTAssertEqual(tabA2.tabActivityState, .idlePrompt)
         XCTAssertTrue(tabA2.tabActivitySubtitle.contains("workspace"), "Expected directory in idle subtitle, got: \(tabA2.tabActivitySubtitle)")
+        XCTAssertEqual(tabA2.tabInlineContext, "~/workspace")
         // Verify TUI alternate screen + OSC title detection
         tabA2.terminal.feed(text: "\u{1b}[?1049h")
         tabA2.setTerminalTitle(source: tabA2.terminal, title: "deploy@production-01: vim /etc/nginx/nginx.conf")
