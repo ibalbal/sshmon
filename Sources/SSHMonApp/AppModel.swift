@@ -548,6 +548,9 @@ final class AppModel: ObservableObject {
             meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
+            },
+            restartMeshDaemon: { [weak self] in
+                await self?.meshController.restartDaemonForBridgeUpgrade() ?? false
             }
         )
         created.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }

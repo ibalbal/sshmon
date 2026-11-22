@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	DaemonVersion = "0.6.1"
+	DaemonVersion = "0.7.0"
 	identityFile  = "identity.json"
 	sessionFile   = "session.json"
 )

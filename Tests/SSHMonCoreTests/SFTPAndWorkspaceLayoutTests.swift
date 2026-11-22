@@ -149,6 +149,18 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
             ),
             .peerDirectFailed("组网访问授权无效或已被撤销，无法建立直连 SFTP。")
         )
+        XCTAssertEqual(
+            SSHSFTPClient.classifyPeerDirectFailure(
+                stderr: "sshmon-netd attach-sftp: bridge failed (HTTP 404): 404 page not found\n",
+                fallback: SFTPError.disconnected
+            ),
+            .localMeshDaemonOutdated
+        )
+        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible(""))
+        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.6.1"))
+        XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("0.7.0"))
+        XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("0.7.2"))
+        XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("1.0.0"))
     }
 
     func testRealOpenSSHSFTPServerRoundTripOverLocalPipes() async throws {

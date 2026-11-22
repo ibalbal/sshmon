@@ -619,7 +619,11 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct MeshDaemonStatus: Codable, Equatable, Sendable {
+    public static let minimumRequiredDaemonVersion = "0.7.0"
+
     public var running: Bool
+    public var version: String
+    public var pid: Int
     public var loggedIn: Bool
     public var serverUrl: String
     public var signalConnected: Bool
@@ -633,6 +637,8 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     public var receivedGrants: [MeshShareGrantInfo]
 
     public init(running: Bool = false,
+                version: String = "",
+                pid: Int = 0,
                 loggedIn: Bool = false,
                 serverUrl: String = "",
                 signalConnected: Bool = false,
@@ -645,6 +651,8 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
                 myShares: [MeshShareCodeInfo] = [],
                 receivedGrants: [MeshShareGrantInfo] = []) {
         self.running = running
+        self.version = version
+        self.pid = pid
         self.loggedIn = loggedIn
         self.serverUrl = serverUrl
         self.signalConnected = signalConnected
@@ -658,8 +666,45 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         self.receivedGrants = receivedGrants
     }
 
+    public static func isVersionCompatible(
+        _ actual: String,
+        minimum: String = minimumRequiredDaemonVersion
+    ) -> Bool {
+        let actualParts = parseVersionComponents(actual)
+        let minimumParts = parseVersionComponents(minimum)
+        guard !actualParts.isEmpty else { return false }
+        let count = max(actualParts.count, minimumParts.count)
+        for index in 0..<count {
+            let lhs = index < actualParts.count ? actualParts[index] : 0
+            let rhs = index < minimumParts.count ? minimumParts[index] : 0
+            if lhs != rhs {
+                return lhs > rhs
+            }
+        }
+        return true
+    }
+
+    private static func parseVersionComponents(_ raw: String) -> [Int] {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
+            trimmed.removeFirst()
+        }
+        if let dash = trimmed.firstIndex(of: "-") {
+            trimmed = String(trimmed[..<dash])
+        }
+        guard !trimmed.isEmpty else { return [] }
+        let tokens = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        var out: [Int] = []
+        out.reserveCapacity(tokens.count)
+        for token in tokens {
+            guard let num = Int(token), num >= 0 else { return [] }
+            out.append(num)
+        }
+        return out
+    }
+
     enum CodingKeys: String, CodingKey {
-        case running, loggedIn, serverUrl, signalConnected
+        case running, version, pid, loggedIn, serverUrl, signalConnected
         case selfNodeId, selfPublicKey, selfNatType, selfPolicy
         case user, peers, myShares, receivedGrants
     }
@@ -667,6 +712,8 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        pid = try c.decodeIfPresent(Int.self, forKey: .pid) ?? 0
         loggedIn = try c.decodeIfPresent(Bool.self, forKey: .loggedIn) ?? false
         serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl) ?? ""
         signalConnected = try c.decodeIfPresent(Bool.self, forKey: .signalConnected) ?? false

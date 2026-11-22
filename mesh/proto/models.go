@@ -350,6 +350,8 @@ type PeerRuntimeStatus struct {
 
 type DaemonStatus struct {
 	Running         bool                `json:"running"`
+	Version         string              `json:"version,omitempty"`
+	PID             int                 `json:"pid,omitempty"`
 	LoggedIn        bool                `json:"loggedIn"`
 	ServerURL       string              `json:"serverUrl"`
 	SignalConnected bool                `json:"signalConnected"`

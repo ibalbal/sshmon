@@ -1143,6 +1143,8 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 
 	return proto.DaemonStatus{
 		Running:         true,
+		Version:         DaemonVersion,
+		PID:             os.Getpid(),
 		LoggedIn:        loggedIn,
 		ServerURL:       serverURL,
 		SignalConnected: d.signalConnected.Load(),

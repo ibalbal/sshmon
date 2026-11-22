@@ -65,6 +65,7 @@ func (d *Daemon) ControlHandler() http.Handler {
 
 func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/status", d.handleControlStatus)
+	mux.HandleFunc("/v1/shutdown", d.handleControlShutdown)
 	mux.HandleFunc("/v1/auth/login", d.handleControlLogin)
 	mux.HandleFunc("/v1/auth/register", d.handleControlRegister)
 	mux.HandleFunc("/v1/auth/logout", d.handleControlLogout)
@@ -110,6 +111,21 @@ func (d *Daemon) handleControlStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+}
+
+func (d *Daemon) handleControlShutdown(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	writeControlJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		if p, err := os.FindProcess(os.Getpid()); err == nil {
+			_ = p.Signal(syscall.SIGTERM)
+		}
+		_ = d.Close()
+	}()
 }
 
 type controlAuthReq struct {

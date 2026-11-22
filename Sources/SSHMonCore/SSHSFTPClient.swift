@@ -8,6 +8,7 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
     case localFileError(String)
     case invalidFileName(String)
     case unsupportedPeerDirect
+    case localMeshDaemonOutdated
     case peerDirectFailed(String)
     case fileTooLargeForEditor(UInt64)
     case binaryFileNotEditable
@@ -41,6 +42,8 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
             return reason
         case .unsupportedPeerDirect:
             return "当前节点暂不支持 SFTP 文件通道。"
+        case .localMeshDaemonOutdated:
+            return "本地组网守护进程版本较旧（缺少 SFTP 桥接接口），请重启 SSH Mon 自动升级组件后再试。"
         case .peerDirectFailed(let detail):
             return detail
         case .fileTooLargeForEditor(let limit):
@@ -664,6 +667,9 @@ public final class SSHSFTPClient: @unchecked Sendable {
             .replacingOccurrences(of: "sshmon-netd attach-sftp:", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = cleaned.lowercased()
+        if lower.contains("http 404") || lower.contains("404 page not found") {
+            return .localMeshDaemonOutdated
+        }
         if lower.contains("unsupported stream kind") || lower.contains("unknown stream kind") || lower.contains("unknown subcommand") {
             return .peerDirectFailed("对端或本机组件版本较旧，升级 SSH Mon 后即可使用直连 SFTP。")
         }

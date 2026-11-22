@@ -38,6 +38,7 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
 
 public protocol MeshIPCClientProtocol: Sendable {
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func shutdown(timeout: TimeInterval) async throws
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus
@@ -56,6 +57,8 @@ public extension MeshIPCClientProtocol {
     func status() async throws -> MeshDaemonStatus {
         try await status(timeout: 5)
     }
+
+    func shutdown(timeout: TimeInterval = 2) async throws {}
 
     func login(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
         try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: 20)
@@ -126,6 +129,61 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     public func status(timeout: TimeInterval = 5) async throws -> MeshDaemonStatus {
         try await request(method: "GET", path: "/v1/status", body: Optional<EmptyBody>.none, timeout: timeout)
+    }
+
+    public func shutdown(timeout: TimeInterval = 2) async throws {
+        let _: MeshOKResponse = try await request(method: "POST", path: "/v1/shutdown", body: EmptyBody(), timeout: timeout)
+    }
+
+    public static func isSSHMonNetdProcess(pid: pid_t) -> Bool {
+        guard pid > 1, pid != getpid() else { return false }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return false }
+        let path = buffer.withUnsafeBufferPointer { ptr in
+            String(decoding: UnsafeRawBufferPointer(ptr).prefix(Int(length)), as: UTF8.self)
+        }
+        let lastComponent = (path as NSString).lastPathComponent
+        return lastComponent.hasPrefix("sshmon-netd")
+    }
+
+    /// Queries the kernel (`LOCAL_PEERPID` + `getpeereid`) for the PID of the same-UID
+    /// `sshmon-netd` process listening on `socketPath`, even when the daemon predates `/v1/shutdown`.
+    public static func resolveListeningDaemonPID(socketPath: String) -> pid_t? {
+        guard !socketPath.isEmpty, !socketPath.contains("\0") else { return nil }
+        var addr = sockaddr_un()
+        let pathBytes = Array(socketPath.utf8) + [0]
+        guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
+        addr.sun_family = sa_family_t(AF_UNIX)
+        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &addr.sun_path) { dest in
+            dest.copyBytes(from: pathBytes)
+        }
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+
+        let rc = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard rc == 0 else { return nil }
+
+        var peerUID: uid_t = 0
+        var peerGID: gid_t = 0
+        guard getpeereid(fd, &peerUID, &peerGID) == 0, peerUID == getuid() else {
+            return nil
+        }
+
+        var peerPID: pid_t = 0
+        var pidLen = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidLen) == 0,
+              isSSHMonNetdProcess(pid: peerPID) else {
+            return nil
+        }
+        return peerPID
     }
 
     public func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {

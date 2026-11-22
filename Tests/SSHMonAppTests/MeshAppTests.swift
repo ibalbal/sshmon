@@ -322,6 +322,48 @@ final class MeshAppTests: XCTestCase {
         let created = await sftpSession.createFolder(named: "mesh-uploads")
         XCTAssertTrue(created)
         XCTAssertTrue(sftpSession.entries.contains { $0.name == "mesh-uploads" })
+
+        // Verify stale local sshmon-netd returning HTTP 404 on /v1/bridge/sftp triggers automatic daemon upgrade & retry
+        let upgradedMarker = tempDir.appendingPathComponent("daemon-upgraded.flag")
+        let staleAwareNetd = tempDir.appendingPathComponent("sshmon-netd-upgrade")
+        let upgradeScript = """
+        #!/bin/sh
+        if [ ! -f "\(upgradedMarker.path)" ]; then
+          printf 'sshmon-netd attach-sftp: bridge failed (HTTP 404): 404 page not found\\n' >&2
+          exit 1
+        fi
+        cd "\(remoteSandbox.path)" || exit 4
+        exec "\(sftpServerPath)"
+        """
+        try Data(upgradeScript.utf8).write(to: staleAwareNetd)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staleAwareNetd.path)
+
+        var restartCalls = 0
+        let recoverySession = SSHSFTPSession(
+            server: peerServer,
+            isDemo: false,
+            presenter: AuthenticationPresenter(),
+            netdURLProvider: { staleAwareNetd },
+            meshControlSocketProvider: { sockPath },
+            ensureMeshDaemonReady: { true },
+            restartMeshDaemon: {
+                restartCalls += 1
+                try? Data("0.7.0".utf8).write(to: upgradedMarker)
+                return true
+            }
+        )
+        defer { recoverySession.stop() }
+
+        recoverySession.activate()
+        for _ in 0..<80 {
+            if recoverySession.status == .connected && !recoverySession.isLoadingDirectory && !recoverySession.entries.isEmpty {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(restartCalls, 1, "HTTP 404 from stale local sshmon-netd must auto-restart daemon once and retry")
+        XCTAssertEqual(recoverySession.status, .connected)
+        XCTAssertTrue(recoverySession.entries.contains { $0.name == "readme.txt" })
     }
 
     @MainActor

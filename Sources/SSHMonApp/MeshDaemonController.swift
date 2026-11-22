@@ -59,6 +59,7 @@ final class MeshDaemonController: ObservableObject {
     let controlSocketPath: String
 
     private let client: any MeshIPCClientProtocol
+    private let usesInjectedIPCClient: Bool
     private let defaults: UserDefaults
     private let autoLaunchDaemon: Bool
     private let snapshotDebounceDuration: Duration
@@ -94,6 +95,7 @@ final class MeshDaemonController: ObservableObject {
         self.stateDirectory = customStateDirectory
             ?? appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
         self.controlSocketPath = customSocketPath ?? "/tmp/sm-mesh-\(getuid())/control.sock"
+        self.usesInjectedIPCClient = (ipcClient != nil)
         self.client = ipcClient ?? MeshIPCClient(socketPath: self.controlSocketPath)
 
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")
@@ -232,8 +234,15 @@ final class MeshDaemonController: ObservableObject {
     func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         if let reachable = try? await client.status(timeout: 1.2) {
-            applyStatus(reachable)
-            return true
+            let requiresUpgrade = autoLaunchDaemon
+                && !usesInjectedIPCClient
+                && !MeshDaemonStatus.isVersionCompatible(reachable.version)
+                && SSHAppSupport.netdURL() != nil
+            if !requiresUpgrade {
+                applyStatus(reachable)
+                return true
+            }
+            await stopExistingDaemonForUpgrade(reportedPID: reachable.pid)
         }
         guard autoLaunchDaemon else {
             if !silent {
@@ -303,6 +312,48 @@ final class MeshDaemonController: ObservableObject {
             setBanner("本地组网守护进程启动失败\(detail)", isError: true)
         }
         return false
+    }
+
+    @discardableResult
+    func restartDaemonForBridgeUpgrade() async -> Bool {
+        guard !isDemo, !isShuttingDown else { return isDemo }
+        await stopExistingDaemonForUpgrade(reportedPID: status.pid)
+        return await ensureDaemonRunningIfNeeded(silent: true)
+    }
+
+    private func stopExistingDaemonForUpgrade(reportedPID: Int) async {
+        let socketPath = controlSocketPath
+        let kernelPID = MeshIPCClient.resolveListeningDaemonPID(socketPath: socketPath)
+        let candidatePID: pid_t? = {
+            if let kernelPID { return kernelPID }
+            let raw = pid_t(reportedPID)
+            return MeshIPCClient.isSSHMonNetdProcess(pid: raw) ? raw : nil
+        }()
+
+        if let proc = daemonProcess {
+            daemonProcess = nil
+            if proc.isRunning {
+                proc.terminate()
+            }
+        }
+
+        try? await client.shutdown(timeout: 0.6)
+
+        if let pid = candidatePID {
+            _ = Darwin.kill(pid, SIGTERM)
+            for _ in 0..<20 {
+                if Darwin.kill(pid, 0) != 0 { break }
+                try? await Task.sleep(for: .milliseconds(35))
+            }
+            if Darwin.kill(pid, 0) == 0 {
+                _ = Darwin.kill(pid, SIGKILL)
+                for _ in 0..<10 {
+                    if Darwin.kill(pid, 0) != 0 { break }
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+            }
+        }
+        try? FileManager.default.removeItem(atPath: socketPath)
     }
 
     private func prepareDirectories() throws {

@@ -97,6 +97,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     private let netdURLProvider: () -> URL?
     private let meshControlSocketProvider: () -> String?
     private let ensureMeshDaemonReady: () async -> Bool
+    private let restartMeshDaemon: () async -> Bool
 
     @Published private(set) var status: Status = .idle
     @Published private(set) var currentPath: String = "/"
@@ -159,7 +160,8 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         useSavedCredentials: @escaping () -> Bool = { true },
         netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
         meshControlSocketProvider: @escaping () -> String? = { nil },
-        ensureMeshDaemonReady: @escaping () async -> Bool = { true }
+        ensureMeshDaemonReady: @escaping () async -> Bool = { true },
+        restartMeshDaemon: @escaping () async -> Bool = { false }
     ) {
         self.id = id
         self.server = server
@@ -170,6 +172,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         self.netdURLProvider = netdURLProvider
         self.meshControlSocketProvider = meshControlSocketProvider
         self.ensureMeshDaemonReady = ensureMeshDaemonReady
+        self.restartMeshDaemon = restartMeshDaemon
         self.showHiddenFiles = isDemo ? false : UserDefaults.standard.bool(forKey: Self.showHiddenKey)
         if isDemo {
             seedDemoFileSystem()
@@ -295,11 +298,26 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                           let controlSocket = resolvedControlSocket, !controlSocket.isEmpty else {
                         throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
                     }
-                    connectedClient = try await SSHSFTPClient.connectPeerDirect(
-                        peerNodeID: peerNodeID,
-                        netdURL: netdURL,
-                        controlSocket: controlSocket
-                    )
+                    do {
+                        connectedClient = try await SSHSFTPClient.connectPeerDirect(
+                            peerNodeID: peerNodeID,
+                            netdURL: netdURL,
+                            controlSocket: controlSocket
+                        )
+                    } catch SFTPError.localMeshDaemonOutdated {
+                        self.statusMessage = "正在升级本地组网守护进程…"
+                        let restarted = await self.restartMeshDaemon()
+                        let refreshedNetd = self.netdURLProvider() ?? netdURL
+                        let refreshedSocket = self.meshControlSocketProvider() ?? controlSocket
+                        guard restarted else {
+                            throw SFTPError.localMeshDaemonOutdated
+                        }
+                        connectedClient = try await SSHSFTPClient.connectPeerDirect(
+                            peerNodeID: peerNodeID,
+                            netdURL: refreshedNetd,
+                            controlSocket: refreshedSocket
+                        )
+                    }
                 } else if let reusableConnection = self.activeTerminalProvider?()?.activeInteractiveConnection,
                           let reused = try? await SSHSFTPClient.connectReusing(existingConnection: reusableConnection) {
                     // Instant zero-prompt attachment onto the active terminal's ControlMaster!
