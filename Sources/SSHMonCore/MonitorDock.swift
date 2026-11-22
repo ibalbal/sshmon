@@ -83,12 +83,12 @@ public struct MonitorDockInteraction: Equatable, Sendable {
         if let dock { overDock = dock; if !dock { pendingHover = nil; hoverDue = nil } }
         if let preview { overPreview = preview }
         lastAdvance = now
-        if overDock || overPreview { closeDue = nil }
+        if overDock || overPreview || terminalExpanded { closeDue = nil }
         else if !held && !menuOpen && previewID != nil { closeDue = now + 0.35 }
     }
     public mutating func setMenuOpen(_ value: Bool, now: TimeInterval) {
         menuOpen = value; lastAdvance = now
-        if value { closeDue = nil }
+        if value || terminalExpanded { closeDue = nil }
         else if !overDock && !overPreview && !held && previewID != nil { closeDue = now + 0.35 }
     }
     public mutating func setDragging(_ value: Bool, now: TimeInterval, dismissPreview: Bool = true) {
@@ -123,7 +123,7 @@ public struct MonitorDockInteraction: Equatable, Sendable {
         if let due = hoverDue, now >= due, let id = pendingHover, ids.contains(id), (!held || terminalExpanded), !terminalInputFocused, !dragging, !menuOpen {
             previewID = id; pendingHover = nil; hoverDue = nil
         }
-        if let due = closeDue, now >= due, !overDock, !overPreview, !held, !menuOpen {
+        if let due = closeDue, now >= due, !overDock, !overPreview, !held, !terminalExpanded, !menuOpen {
             dismiss(now: now)
         }
         let rotation = ids.filter { !preferences.rotationExcluded.contains($0) }

@@ -35,6 +35,10 @@ class FloatingMonitorPanel: NSPanel {
         defer { onInputFocusChanged?(isKeyWindow && firstResponder is any FloatingDragExcluding) }
         switch event.type {
         case .leftMouseDown:
+            if level == .normal && !NSApp.isActive {
+                NSApp.activate(ignoringOtherApps: true)
+                makeKeyAndOrderFront(nil)
+            }
             if let replay = replayDownNumber {
                 replayDownNumber = nil
                 if replay == event.eventNumber { super.sendEvent(event); return }

@@ -183,7 +183,7 @@ final class SSHTerminalTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchingToAnotherApplicationDismissesExpandedDetailsAndRetainsShell() async throws {
+    func testSwitchingToAnotherApplicationKeepsExpandedTerminalVisibleAndDismissesMonitorOnlyPreview() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
@@ -192,21 +192,28 @@ final class SSHTerminalTests: XCTestCase {
         dock.openTerminal(for: id)
         try await settle(dock.presentation)
         let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
-        shell.terminal.feed(text: "retained-after-dismiss")
-        XCTAssertTrue(shell.isPinned, "Opened terminal must stay pinned on desktop by default")
-        dock.applicationActivated(processIdentifier: -1)
-        XCTAssertEqual(dock.session.previewID, id, "Switching apps must keep monitor + terminal visible by default")
-        XCTAssertTrue(dock.preview.isVisible)
+        shell.terminal.feed(text: "retained-after-app-switch")
 
-        // Explicitly unpinning restores auto-dismiss on app switch while retaining shell buffer.
+        // Clicking another application or outside keeps the expanded SSH terminal window open (not dismissed),
+        // while using normal window level so other active apps can naturally cover it without forced always-on-top.
+        XCTAssertEqual(dock.preview.level, .normal)
         shell.isPinned = false
-        dock.applicationActivated(processIdentifier: ProcessInfo.processInfo.processIdentifier)
-        XCTAssertNotNil(dock.session.previewID, "Returning to our own native auth window must keep details")
+        dock.applicationActivated(processIdentifier: -1)
+        dock.closeIfOutside()
+        XCTAssertEqual(dock.session.previewID, id, "Visible SSH terminal window must never disappear when clicking another application")
+        XCTAssertTrue(dock.preview.isVisible)
+        XCTAssertTrue(buffer(shell.terminal).contains("retained-after-app-switch"))
+
+        // Once the SSH terminal pane is explicitly closed (monitor-only preview), floating level and auto-dismiss are restored.
+        dock.session.closeTerminalPane()
+        try await settle(dock.presentation)
+        XCTAssertFalse(dock.session.terminalExpanded)
+        XCTAssertGreaterThan(dock.preview.level.rawValue, NSWindow.Level.normal.rawValue)
         dock.applicationActivated(processIdentifier: -1)
         XCTAssertNil(dock.session.previewID)
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertTrue(dock.panel.isVisible)
-        XCTAssertTrue(buffer(shell.terminal).contains("retained-after-dismiss"))
+        XCTAssertTrue(buffer(shell.terminal).contains("retained-after-app-switch"))
         dock.shutdown(); await model.shutdown()
     }
 

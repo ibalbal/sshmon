@@ -76,11 +76,7 @@ final class MonitorDockSession: ObservableObject {
     func interactionClockReset() { interaction.resetClock(now: now); publish() }
     func hover(_ id: UUID, entered: Bool) {
         guard preferences.hoverPreview else { return }
-        if terminalExpanded, let previewID {
-            let activeSession = activeTerminalTabID.flatMap { model.session(byTabID: $0) }
-                ?? model.existingTerminalSession(for: previewID)
-            if activeSession?.isPinned == true { return }
-        }
+        if terminalExpanded { return }
         refreshTerminalFocus()
         interaction.hover(id, entered: entered, now: now); publish()
     }
@@ -378,8 +374,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     private var draggingPreview = false
     private var hostIDs: [UUID] = []
     private var presentedTerminal: SSHTerminalSession?
-    private var isTerminalPinned: Bool {
-        session.terminalExpanded && presentedTerminal?.isPinned == true
+    private var keepsPreviewPersistent: Bool {
+        session.terminalExpanded
     }
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
     private var previewHeight: CGFloat = 680
@@ -398,12 +394,13 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         for window in [panel, preview] {
             window.hidesOnDeactivate = false; window.isReleasedWhenClosed = false
             window.isFloatingPanel = true; window.becomesKeyOnlyIfNeeded = true
-            window.level = .floating; window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.level = .floating; window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
             window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true; window.delegate = self
             window.onEscape = { [weak self] in
-                self?.session.dismiss()
-                self?.panel.makeKeyAndOrderFront(nil)
-                self?.panel.makeFirstResponder(nil)
+                guard let self, !self.session.terminalExpanded else { return }
+                self.session.dismiss()
+                self.panel.makeKeyAndOrderFront(nil)
+                self.panel.makeFirstResponder(nil)
             }
         }
         preview.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
@@ -413,8 +410,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         panel.onOpen = { [weak self] in if let id = self?.session.currentID { self?.session.open(id) } }
         let hosting = floatingHostingView(rootView: MonitorDockView(model: model, session: session),
             drag: { [weak self] moving in
-                self?.session.drag(moving)
-                if !moving { self?.persist(); self?.updateDemoPositionTitle() }
+                guard let self else { return }
+                self.session.drag(moving, dismissPreview: !self.session.terminalExpanded)
+                if !moving { self.persist(); self.updateDemoPositionTitle() }
             })
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -665,11 +663,16 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         return nil
     }
     func applicationActivated(processIdentifier: pid_t) {
-        guard !isTerminalPinned else { return }
+        guard !keepsPreviewPersistent else {
+            // Keep the expanded SSH terminal window alive without forcing it in front;
+            // letting the newly focused app cover it naturally is standard macOS behavior.
+            preview.hidesOnDeactivate = false
+            return
+        }
         if processIdentifier != ProcessInfo.processInfo.processIdentifier { session.dismiss() }
     }
     func closeIfOutside(event: NSEvent? = nil) {
-        guard session.previewID != nil, !isTerminalPinned, !session.interaction.menuOpen, !draggingPreview else { return }
+        guard session.previewID != nil, !keepsPreviewPersistent, !session.interaction.menuOpen, !draggingPreview else { return }
         // Native authentication is a separate window owned by this app.
         if let window = event?.window, window === panel || window === preview || window.level == .modalPanel { return }
         let point = NSEvent.mouseLocation
@@ -809,11 +812,21 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             }
             renderedHostID = id
         }
+        preview.hidesOnDeactivate = false
+        if session.terminalExpanded {
+            preview.isFloatingPanel = false
+            preview.level = .normal
+        } else {
+            preview.isFloatingPanel = true
+            preview.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+        }
         preview.appearance = model.appAppearance.nativeAppearance
         preview.alphaValue = state.preferences.opacity
         preview.ignoresMouseEvents = false
         positionPreview(animated: modeChanged)
-        preview.orderFrontRegardless()
+        if !preview.isVisible || !session.terminalExpanded || modeChanged {
+            preview.orderFrontRegardless()
+        }
         model.refreshDetailVisibility()
         DispatchQueue.main.async { [weak self] in
             self?.preview.contentView?.layoutSubtreeIfNeeded()

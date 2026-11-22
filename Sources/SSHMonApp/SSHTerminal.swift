@@ -694,19 +694,6 @@ struct SSHTerminalPane: View {
 
                 appearanceMenu
 
-                if showsPin {
-                    Button {
-                        let next = !session.isPinned
-                        for tab in effectiveTabs { tab.isPinned = next }
-                    } label: {
-                        Image(systemName: session.isPinned ? "pin.fill" : "pin")
-                            .foregroundStyle(session.isPinned ? mint : secondary)
-                    }
-                    .buttonStyle(MonitorControlStyle(icon: true))
-                    .help(session.isPinned ? "已常驻桌面（切换应用不隐藏；点击取消）" : "固定在桌面（切换应用或点击外部时不隐藏）")
-                    .accessibilityLabel(session.isPinned ? "取消常驻桌面" : "固定终端窗口")
-                }
-
                 Button(action: collapse) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
@@ -1053,31 +1040,36 @@ private struct ServerOnlineStatusIndicator: View {
     let mint: Color
     let secondary: Color
     let reduceMotion: Bool
-    @State private var pulsing = false
+    @State private var blinking = false
 
     private var isOnline: Bool {
-        hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: now))
+        hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: now) && hostState.alertMessage.isEmpty && !hostState.hostKeyChanged)
     }
     private var isConnecting: Bool {
         !hostState.isDemo && hostState.connecting
     }
-    private var isWarning: Bool {
-        !hostState.isDemo && (!hostState.alertMessage.isEmpty || (hostState.isMonitoring && hostState.isStale(at: now)))
+    private var isAbnormal: Bool {
+        guard !hostState.isDemo else { return false }
+        return hostState.hostKeyChanged
+            || !hostState.diagnostic.isEmpty
+            || !hostState.alertMessage.isEmpty
+            || (hostState.isMonitoring && hostState.isStale(at: now))
     }
-    private var shouldAnimate: Bool {
-        !reduceMotion && (isOnline || isConnecting)
+    private var shouldBlinkAlert: Bool {
+        !reduceMotion && isAbnormal
     }
     private var tint: Color {
+        if isAbnormal { return .red }
         if isOnline { return mint }
-        if isConnecting || isWarning { return .orange }
-        return secondary.opacity(0.68)
+        if isConnecting { return .orange }
+        return secondary.opacity(0.6)
     }
     private var statusLabel: String {
-        if hostState.isDemo { return "联网预览" }
-        if isOnline { return "联网在线" }
-        if isConnecting { return "联网中" }
-        if isWarning { return "采样延迟" }
-        return "监控待命"
+        if hostState.isDemo { return "联网正常" }
+        if isAbnormal { return "监控异常" }
+        if isOnline { return "联网正常" }
+        if isConnecting { return "连接中" }
+        return "未监控"
     }
 
     var body: some View {
@@ -1090,14 +1082,13 @@ private struct ServerOnlineStatusIndicator: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .scaleEffect(shouldAnimate && pulsing ? 1.12 : 0.96)
-                    .opacity(shouldAnimate ? (pulsing ? 1.0 : 0.45) : 1.0)
-                    .shadow(color: isOnline && shouldAnimate && pulsing ? mint.opacity(0.65) : .clear, radius: 3)
+                Circle()
+                    .fill(tint)
+                    .frame(width: 6, height: 6)
+                    .opacity(shouldBlinkAlert ? (blinking ? 0.22 : 1.0) : 1.0)
+                    .shadow(color: isAbnormal ? Color.red.opacity(shouldBlinkAlert && blinking ? 0.1 : 0.55) : .clear, radius: 2.5)
                 Text(statusLabel)
-                    .foregroundStyle(isOnline ? mint.opacity(0.95) : secondary)
+                    .foregroundStyle(isAbnormal ? Color.red.opacity(0.92) : secondary)
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -1105,19 +1096,18 @@ private struct ServerOnlineStatusIndicator: View {
         .buttonStyle(.plain)
         .help("\(cleanLabel(hostState.title)) · \(hostState.isDemo ? "演示模式" : hostState.connectionMessage)\(hostState.isDemo ? "" : "（点击切换监控连接）")")
         .accessibilityLabel("服务器联网状态：\(statusLabel)")
-        .onAppear { syncPulse() }
-        .onChange(of: shouldAnimate) { _, _ in syncPulse() }
+        .onAppear { syncBlink() }
+        .onChange(of: shouldBlinkAlert) { _, _ in syncBlink() }
     }
 
-    private func syncPulse() {
-        guard shouldAnimate else {
-            withAnimation(nil) { pulsing = false }
+    private func syncBlink() {
+        guard shouldBlinkAlert else {
+            withAnimation(nil) { blinking = false }
             return
         }
-        pulsing = false
-        let duration = isConnecting ? 0.5 : 1.15
-        withAnimation(.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
-            pulsing = true
+        blinking = false
+        withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
+            blinking = true
         }
     }
 }
@@ -1127,31 +1117,34 @@ private struct SSHLightningStatusIndicator: View {
     let mint: Color
     let secondary: Color
     let reduceMotion: Bool
-    @State private var jumping = false
+    @State private var blinking = false
 
-    private var isConnected: Bool { session.status == .connected }
-    private var isConnecting: Bool { session.status == .connecting }
-    private var shouldJump: Bool { !reduceMotion && (isConnected || isConnecting) }
+    private var isAbnormal: Bool {
+        !session.isDemo && (session.status == .failed || (session.hasStarted && session.status == .ended))
+    }
+    private var shouldBlinkAlert: Bool {
+        !reduceMotion && isAbnormal
+    }
 
     private var iconName: String {
         switch session.status {
         case .connected, .connecting, .preview:
             return "bolt.fill"
         case .ended, .failed:
-            return "nosign"
-        case .idle:
             return "bolt.slash.fill"
+        case .idle:
+            return "bolt.fill"
         }
     }
 
     private var iconTint: Color {
         if session.bellActive { return MonitorColor.text }
+        if isAbnormal { return .red }
         switch session.status {
-        case .connected: return mint
-        case .connecting, .preview: return .orange
-        case .failed: return .red
-        case .ended: return .orange
-        case .idle: return secondary.opacity(0.65)
+        case .connected, .preview: return mint
+        case .connecting: return .orange
+        case .failed, .ended: return .red
+        case .idle: return secondary.opacity(0.45)
         }
     }
 
@@ -1160,10 +1153,9 @@ private struct SSHLightningStatusIndicator: View {
             Image(systemName: iconName)
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(iconTint)
-                .scaleEffect(session.bellActive ? 1.3 : (shouldJump && jumping ? 1.16 : 0.94))
-                .offset(y: shouldJump ? (jumping ? -1.0 : 0.6) : 0)
-                .opacity(shouldJump ? (jumping ? 1.0 : 0.52) : 1.0)
-                .shadow(color: (isConnected && shouldJump && jumping) ? mint.opacity(0.75) : .clear, radius: 3.5)
+                .scaleEffect(session.bellActive ? 1.25 : 1.0)
+                .opacity(shouldBlinkAlert ? (blinking ? 0.22 : 1.0) : 1.0)
+                .shadow(color: isAbnormal ? Color.red.opacity(shouldBlinkAlert && blinking ? 0.1 : 0.55) : .clear, radius: 2.5)
 
             if session.status == .connected {
                 Text(session.isPeerDirect ? cleanLabel(session.server.displayName) : "\(session.userLabel)@\(cleanLabel(session.server.host))")
@@ -1178,30 +1170,31 @@ private struct SSHLightningStatusIndicator: View {
                 }
             } else {
                 Text(session.statusText)
+                    .foregroundStyle(isAbnormal ? Color.red.opacity(0.92) : secondary)
                     .lineLimit(1)
                 if !session.message.isEmpty {
                     Text("·")
                     Text(session.message)
+                        .foregroundStyle(isAbnormal ? Color.red.opacity(0.85) : secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(session.message)
                 }
             }
         }
-        .onAppear { syncJump() }
-        .onChange(of: shouldJump) { _, _ in syncJump() }
-        .onChange(of: session.status) { _, _ in syncJump() }
+        .onAppear { syncBlink() }
+        .onChange(of: shouldBlinkAlert) { _, _ in syncBlink() }
+        .onChange(of: session.status) { _, _ in syncBlink() }
     }
 
-    private func syncJump() {
-        guard shouldJump else {
-            withAnimation(nil) { jumping = false }
+    private func syncBlink() {
+        guard shouldBlinkAlert else {
+            withAnimation(nil) { blinking = false }
             return
         }
-        jumping = false
-        let duration = isConnecting ? 0.45 : 0.85
-        withAnimation(.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
-            jumping = true
+        blinking = false
+        withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
+            blinking = true
         }
     }
 }

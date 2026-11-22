@@ -75,9 +75,18 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
 
     func applyPreferences(animated: Bool = false) {
         let activeState = terminalSession.flatMap { hostStateProvider?($0.server.id) } ?? model
+        panel.hidesOnDeactivate = false
         panel.appearance = activeState.preferences.appearance.nativeAppearance
-        panel.level = activeState.preferences.alwaysOnTop ? .floating : .normal
-        panel.collectionBehavior = activeState.preferences.allSpaces ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.fullScreenAuxiliary]
+        if terminalSession != nil {
+            panel.isFloatingPanel = false
+            panel.level = .normal
+        } else {
+            panel.isFloatingPanel = activeState.preferences.alwaysOnTop
+            panel.level = activeState.preferences.alwaysOnTop ? .floating : .normal
+        }
+        panel.collectionBehavior = (activeState.preferences.allSpaces || terminalSession != nil)
+            ? [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+            : [.stationary, .fullScreenAuxiliary]
         panel.ignoresMouseEvents = activeState.preferences.clickThrough && terminalSession == nil
         panel.alphaValue = activeState.preferences.opacity
         let oldFrame = panel.frame
