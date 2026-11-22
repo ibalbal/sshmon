@@ -50,6 +50,11 @@ func main() {
 			}
 		}
 		os.Exit(code)
+	case "attach-sftp":
+		if err := runAttachSFTPCmd(args); err != nil {
+			fmt.Fprintf(os.Stderr, "sshmon-netd attach-sftp: %v\n", err)
+			os.Exit(1)
+		}
 	case "-h", "--help", "help":
 		printUsage()
 	case "-v", "--version", "version":
@@ -66,7 +71,8 @@ func printUsage() {
   sshmon-netd daemon --state-dir <dir> --control-socket <sock> [--udp-port 0]
   sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>
   sshmon-netd stream-metrics --control-socket <sock> --peer <nodeID>
-  sshmon-netd attach-pty --control-socket <sock> --peer <nodeID>`)
+  sshmon-netd attach-pty --control-socket <sock> --peer <nodeID>
+  sshmon-netd attach-sftp --control-socket <sock> --peer <nodeID>`)
 }
 
 func runDaemonCmd(args []string) error {
@@ -150,4 +156,19 @@ func runAttachPTYCmd(args []string) (int, error) {
 	defer stop()
 
 	return netd.RunAttachPTY(ctx, *controlSocket, *peerID, os.Stdin, os.Stdout)
+}
+
+func runAttachSFTPCmd(args []string) error {
+	fs := flag.NewFlagSet("attach-sftp", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	controlSocket := fs.String("control-socket", "", "Unix control socket path")
+	peerID := fs.String("peer", "", "Target peer node ID")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return netd.RunAttachSFTP(ctx, *controlSocket, *peerID, os.Stdin, os.Stdout)
 }

@@ -53,6 +53,7 @@ type StreamKind string
 const (
 	StreamPeerMetrics StreamKind = "PEER_METRICS"
 	StreamPeerPTY     StreamKind = "PEER_PTY"
+	StreamPeerSFTP    StreamKind = "PEER_SFTP"
 	StreamSubnetTCP   StreamKind = "SUBNET_TCP"
 	StreamPingDiag    StreamKind = "PING_DIAG"
 )

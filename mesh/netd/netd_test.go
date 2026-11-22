@@ -24,6 +24,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
+	"github.com/pkg/sftp"
 	"sshmon/mesh/proto"
 )
 
@@ -697,6 +698,220 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(cliOut.String(), "cli-pty-ok") {
 		t.Fatalf("expected RunAttachPTY stdout to contain 'cli-pty-ok', got %q", cliOut.String())
+	}
+}
+
+func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
+	peerA, peerB, sockA, _ := newTestPeerPair(t, time.Second)
+	connectSameAccountPair(t, peerA, peerB)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1. Default SelfPolicy has AllowHostPTY=false -> PEER_SFTP MUST be rejected just like PEER_PTY!
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerSFTP,
+	}); err == nil || !strings.Contains(err.Error(), "host PTY shell disabled") {
+		t.Fatalf("expected PEER_SFTP to be rejected when AllowHostPTY=false, got %v", err)
+	}
+
+	// 2. Enable AllowHostPTY=true -> RunAttachSFTP over Unix Control Socket bridges clean SFTP v3 binary packets!
+	if err := peerB.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostPTY:     true,
+		ActAsConnector:   false,
+		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	c2sRead, c2sWrite := io.Pipe()
+	s2cRead, s2cWrite := io.Pipe()
+	bridgeCtx, cancelBridge := context.WithCancel(ctx)
+	defer cancelBridge()
+
+	bridgeDone := make(chan error, 1)
+	go func() {
+		err := RunAttachSFTP(bridgeCtx, sockA, peerB.SelfNodeID(), c2sRead, s2cWrite)
+		_ = s2cWrite.Close()
+		bridgeDone <- err
+	}()
+
+	sftpClient, err := sftp.NewClientPipe(s2cRead, c2sWrite)
+	if err != nil {
+		t.Fatalf("sftp.NewClientPipe over RunAttachSFTP failed: %v", err)
+	}
+
+	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+		wd, werr := sftpClient.Getwd()
+		if werr != nil {
+			t.Fatalf("sftpClient.Getwd: %v", werr)
+		}
+		if filepath.Clean(wd) != filepath.Clean(home) {
+			t.Fatalf("expected initial SFTP working directory %q, got %q", home, wd)
+		}
+	}
+
+	sandbox := shortTempDir(t, "sm-sftp-")
+	remoteDir := filepath.Join(sandbox, "中文目录 2026")
+	if err := sftpClient.Mkdir(remoteDir); err != nil {
+		t.Fatalf("sftp Mkdir: %v", err)
+	}
+
+	// Binary payload containing \n, \r\n, NUL, and 0x00..0xFF bytes to prove zero TTY mangling
+	rawPayload := make([]byte, 96*1024)
+	for i := range rawPayload {
+		rawPayload[i] = byte(i & 0xFF)
+	}
+	copy(rawPayload[:16], []byte("LF\nCRLF\r\n\x00\xFFBIN!"))
+
+	remoteFile := filepath.Join(remoteDir, "payload.bin")
+	wf, err := sftpClient.Create(remoteFile)
+	if err != nil {
+		t.Fatalf("sftp Create: %v", err)
+	}
+	if _, err := wf.Write(rawPayload); err != nil {
+		t.Fatalf("sftp Write: %v", err)
+	}
+	if err := wf.Close(); err != nil {
+		t.Fatalf("sftp Close write: %v", err)
+	}
+
+	entries, err := sftpClient.ReadDir(remoteDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "payload.bin" || entries[0].Size() != int64(len(rawPayload)) {
+		t.Fatalf("unexpected ReadDir result: entries=%v err=%v", entries, err)
+	}
+
+	renamedFile := filepath.Join(remoteDir, "renamed.bin")
+	if err := sftpClient.Rename(remoteFile, renamedFile); err != nil {
+		t.Fatalf("sftp Rename: %v", err)
+	}
+
+	rf, err := sftpClient.Open(renamedFile)
+	if err != nil {
+		t.Fatalf("sftp Open: %v", err)
+	}
+	downloaded, err := io.ReadAll(rf)
+	_ = rf.Close()
+	if err != nil {
+		t.Fatalf("sftp ReadAll: %v", err)
+	}
+	if !bytes.Equal(downloaded, rawPayload) {
+		t.Fatal("downloaded SFTP binary payload mismatch")
+	}
+
+	if err := sftpClient.Remove(renamedFile); err != nil {
+		t.Fatalf("sftp Remove: %v", err)
+	}
+	if err := sftpClient.RemoveDirectory(remoteDir); err != nil {
+		t.Fatalf("sftp RemoveDirectory: %v", err)
+	}
+
+	_ = sftpClient.Close()
+	_ = c2sWrite.Close()
+	_ = s2cRead.Close()
+	cancelBridge()
+	<-bridgeDone
+
+	// 3. Cross-account GrantTicket Dual-ACL + live revocation on active SFTP stream
+	srvPub, srvPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerB.SetServerPublicKey(srvPub)
+	peerA.SetOwnerUserForTest(proto.UserInfo{ID: "sftp-grantee", Username: "grantee", Role: proto.RoleUser})
+	peerB.SetOwnerUserForTest(proto.UserInfo{ID: "sftp-owner", Username: "owner", Role: proto.RoleUser})
+
+	noPTYTicket, err := proto.SignGrantTicket(proto.GrantTicketPayload{
+		GrantID:          "grant-sftp-nopty",
+		ShareCodeID:      "share-sftp-1",
+		TargetNodeID:     peerB.SelfNodeID(),
+		OwnerUserID:      "sftp-owner",
+		GranteeUserID:    "sftp-grantee",
+		AllowedPubKeys:   []string{peerA.SelfPublicKeyBase64()},
+		AllowHostMetrics: true,
+		AllowHostPTY:     false,
+		IssuedAt:         time.Now().Unix(),
+		ExpiresAt:        time.Now().Add(time.Hour).Unix(),
+	}, srvPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sharedNodeB := proto.NodeInfo{
+		ID:             peerB.SelfNodeID(),
+		OwnerUserID:    "sftp-owner",
+		Name:           "shared-sftp-b",
+		PublicKey:      peerB.SelfPublicKeyBase64(),
+		NATType:        proto.NATEasyCone,
+		Online:         true,
+		IsSharedWithMe: true,
+		GrantID:        "grant-sftp-nopty",
+		GrantTicket:    noPTYTicket,
+		Endpoints:      []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "lan"}},
+	}
+	peerA.UpsertPeer(sharedNodeB)
+
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerSFTP,
+	}); err == nil || !strings.Contains(err.Error(), "grantTicket does not allow host PTY") {
+		t.Fatalf("expected Dual-ACL to reject PEER_SFTP when AllowHostPTY=false on ticket, got %v", err)
+	}
+
+	withPTYTicket, err := proto.SignGrantTicket(proto.GrantTicketPayload{
+		GrantID:          "grant-sftp-live",
+		ShareCodeID:      "share-sftp-2",
+		TargetNodeID:     peerB.SelfNodeID(),
+		OwnerUserID:      "sftp-owner",
+		GranteeUserID:    "sftp-grantee",
+		AllowedPubKeys:   []string{peerA.SelfPublicKeyBase64()},
+		AllowHostMetrics: true,
+		AllowHostPTY:     true,
+		IssuedAt:         time.Now().Unix(),
+		ExpiresAt:        time.Now().Add(time.Hour).Unix(),
+	}, srvPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedNodeB.GrantID = "grant-sftp-live"
+	sharedNodeB.GrantTicket = withPTYTicket
+	peerA.UpsertPeer(sharedNodeB)
+
+	sftpStream, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerSFTP,
+	})
+	if err != nil {
+		t.Fatalf("expected cross-account PEER_SFTP with AllowHostPTY=true to succeed: %v", err)
+	}
+	defer sftpStream.Close()
+
+	sharedClient, err := sftp.NewClientPipe(sftpStream, sftpStream)
+	if err != nil {
+		t.Fatalf("sftp.NewClientPipe on shared QUIC stream: %v", err)
+	}
+	defer sharedClient.Close()
+
+	if _, err := sharedClient.Stat(sandbox); err != nil {
+		t.Fatalf("sharedClient.Stat before revocation failed: %v", err)
+	}
+
+	// Revoke grant live and verify active SFTP connection is severed immediately
+	peerB.processSignalEnvelope(proto.SignalEnvelope{
+		Type:    "grant_revoked",
+		GrantID: "grant-sftp-live",
+	})
+
+	revokedDead := false
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := sharedClient.Stat(sandbox); err != nil {
+			revokedDead = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !revokedDead {
+		t.Fatal("active cross-account SFTP stream was NOT terminated within 1s upon grant_revoked!")
 	}
 }
 

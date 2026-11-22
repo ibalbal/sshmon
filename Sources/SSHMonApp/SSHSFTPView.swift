@@ -630,13 +630,15 @@ struct SSHSFTPPane: View {
                 Image(systemName: "externaldrive.badge.xmark")
                     .font(.system(size: 24, weight: .light))
                     .foregroundStyle(MonitorColor.secondary)
-                Text("直连本机节点暂不支持 SFTP")
+                Text("当前节点暂不支持 SFTP")
                     .font(.system(size: 12, weight: .medium))
-                Text("此节点未经过 SSHD 服务；需要传输文件时请配置标准 SSH 或子网代理主机。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 18)
+                if !session.errorMessage.isEmpty {
+                    Text(session.errorMessage)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(MonitorColor.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -678,7 +680,7 @@ struct SSHSFTPPane: View {
                     .foregroundStyle(MonitorColor.secondary)
                 Text("浏览 " + cleanLabel(session.server.displayName) + " 文件")
                     .font(.system(size: 12, weight: .medium))
-                Button("连接 SFTP") { session.start() }
+                Button(session.isPeerDirect ? "连接直连 SFTP" : "连接 SFTP") { session.start() }
                     .buttonStyle(.bordered)
                     .tint(MonitorColor.mint)
                     .controlSize(.small)

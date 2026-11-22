@@ -82,6 +82,7 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/bridge/tcp", d.handleBridgeTCP)
 	mux.HandleFunc("/v1/bridge/metrics", d.handleBridgeMetrics)
 	mux.HandleFunc("/v1/bridge/pty", d.handleBridgePTY)
+	mux.HandleFunc("/v1/bridge/sftp", d.handleBridgeSFTP)
 }
 
 func writeControlJSON(w http.ResponseWriter, code int, v any) {
@@ -576,6 +577,33 @@ func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 	bridgeHalfCloseBidirectional(uconn, qstream)
 }
 
+func (d *Daemon) handleBridgeSFTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	peerID := strings.TrimSpace(r.URL.Query().Get("peer"))
+	if peerID == "" {
+		writeControlError(w, http.StatusBadRequest, errors.New("peer query parameter is required"))
+		return
+	}
+
+	qstream, _, err := d.OpenPeerStream(r.Context(), peerID, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerSFTP,
+	})
+	if err != nil {
+		writeControlError(w, http.StatusBadGateway, err)
+		return
+	}
+
+	uconn, err := upgradeUnixConn(w)
+	if err != nil {
+		_ = qstream.Close()
+		return
+	}
+	bridgeHalfCloseBidirectional(uconn, qstream)
+}
+
 // ============================================================================
 // CLI Client Bridge Implementations (dial-tcp, stream-metrics, attach-pty)
 // ============================================================================
@@ -830,4 +858,43 @@ func RunAttachPTY(ctx context.Context, controlSocket, peerID string, stdin *os.F
 			return 0, nil
 		}
 	}
+}
+
+// RunAttachSFTP implements `sshmon-netd attach-sftp --control-socket <sock> --peer <nodeID>`.
+// Bridges raw SFTP v3 binary packets over stdin/stdout without TTY line discipline.
+func RunAttachSFTP(ctx context.Context, controlSocket, peerID string, stdin io.Reader, stdout io.Writer) error {
+	if strings.TrimSpace(peerID) == "" {
+		return errors.New("--peer is required")
+	}
+	q := url.Values{}
+	q.Set("peer", peerID)
+
+	bc, err := dialControlBridge(ctx, controlSocket, "/v1/bridge/sftp?"+q.Encode())
+	if err != nil {
+		return err
+	}
+	defer bc.Close()
+
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = bc.Close()
+		case <-stopWatch:
+		}
+	}()
+
+	go func() {
+		if stdin != nil {
+			_, _ = io.Copy(bc, stdin)
+		}
+		_ = bc.CloseWrite()
+	}()
+
+	_, err = io.Copy(stdout, bc)
+	if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+		return nil
+	}
+	return err
 }

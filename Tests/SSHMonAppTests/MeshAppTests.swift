@@ -257,6 +257,74 @@ final class MeshAppTests: XCTestCase {
     }
 
     @MainActor
+    func testPeerSelfDirectSFTPSessionLaunchesNetdAttachSFTPAndBrowsesDirectory() async throws {
+        let sftpCandidates = ["/usr/libexec/sftp-server", "/usr/lib/openssh/sftp-server", "/usr/lib/ssh/sftp-server"]
+        guard let sftpServerPath = sftpCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            throw XCTSkip("Local sftp-server binary not present on this host")
+        }
+
+        let tempDir = URL(fileURLWithPath: "/tmp/sm-sftp-peer-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let remoteSandbox = tempDir.appendingPathComponent("remote-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: remoteSandbox, withIntermediateDirectories: true)
+        try Data("hello-peer-sftp".utf8).write(to: remoteSandbox.appendingPathComponent("readme.txt"))
+
+        let mockNetd = tempDir.appendingPathComponent("sshmon-netd")
+        let script = """
+        #!/bin/sh
+        if [ "$1" != "attach-sftp" ] || [ "$2" != "--control-socket" ] || [ "$4" != "--peer" ] || [ "$5" != "node-studio-99" ]; then
+          printf 'BAD_SFTP_ARGS:%s\\n' "$*" >&2
+          exit 3
+        fi
+        cd "\(remoteSandbox.path)" || exit 4
+        exec "\(sftpServerPath)"
+        """
+        try Data(script.utf8).write(to: mockNetd)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
+
+        let peerServer = ServerDefinition(
+            name: "Studio Mac",
+            host: "peer.local",
+            port: 22,
+            username: "",
+            authentication: .agent,
+            usesSSHConfig: false,
+            peerNodeID: "node-studio-99",
+            isPeerSelfHost: true
+        )
+        let sockPath = tempDir.appendingPathComponent("control.sock").path
+        let sftpSession = SSHSFTPSession(
+            server: peerServer,
+            isDemo: false,
+            presenter: AuthenticationPresenter(),
+            netdURLProvider: { mockNetd },
+            meshControlSocketProvider: { sockPath },
+            ensureMeshDaemonReady: { true }
+        )
+        defer { sftpSession.stop() }
+
+        XCTAssertTrue(sftpSession.isPeerDirect)
+        sftpSession.activate()
+
+        for _ in 0..<80 {
+            if sftpSession.status == .connected && !sftpSession.isLoadingDirectory && !sftpSession.entries.isEmpty {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(sftpSession.status, .connected)
+        XCTAssertEqual(sftpSession.statusText, "直连 SFTP 已连接")
+        XCTAssertTrue(sftpSession.entries.contains { $0.name == "readme.txt" })
+
+        let created = await sftpSession.createFolder(named: "mesh-uploads")
+        XCTAssertTrue(created)
+        XCTAssertTrue(sftpSession.entries.contains { $0.name == "mesh-uploads" })
+    }
+
+    @MainActor
     func testSettingsViewRendersMeshCenterAndPeerRoutesCleanly() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)

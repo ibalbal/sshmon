@@ -117,6 +117,38 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         XCTAssertThrowsError(try SFTPPath.validateSingleName(""))
         XCTAssertThrowsError(try SFTPPath.validateSingleName(".."))
         XCTAssertThrowsError(try SFTPPath.validateSingleName("a/b"))
+
+        // Cross-platform Windows peer path normalization & breadcrumbs
+        XCTAssertEqual(SFTPPath.normalize("C:\\Users\\Alice\\..\\Bob"), "/C:/Users/Bob")
+        XCTAssertEqual(SFTPPath.normalize("/C:\\Users\\Alice/Documents/"), "/C:/Users/Alice/Documents")
+        XCTAssertEqual(SFTPPath.parent(of: "/C:/Users"), "/C:")
+        XCTAssertEqual(SFTPPath.parent(of: "/C:"), "/")
+        let winCrumbs = SFTPPath.breadcrumbs(for: "/C:/Users/Alice")
+        XCTAssertEqual(winCrumbs.map(\.title), ["/", "C:", "Users", "Alice"])
+        XCTAssertEqual(winCrumbs.map(\.path), ["/", "/C:", "/C:/Users", "/C:/Users/Alice"])
+
+        // Peer direct error classification
+        XCTAssertEqual(
+            SSHSFTPClient.classifyPeerDirectFailure(
+                stderr: #"sshmon-netd attach-sftp: unsupported stream kind "PEER_SFTP""#,
+                fallback: SFTPError.disconnected
+            ),
+            .peerDirectFailed("对端或本机组件版本较旧，升级 SSH Mon 后即可使用直连 SFTP。")
+        )
+        XCTAssertEqual(
+            SSHSFTPClient.classifyPeerDirectFailure(
+                stderr: "sshmon-netd attach-sftp: host PTY shell disabled by target node self-policy",
+                fallback: SFTPError.disconnected
+            ),
+            .peerDirectFailed("对端未开启本机终端 / SFTP 访问权限（请在组网设置或分享权限中开启终端访问）。")
+        )
+        XCTAssertEqual(
+            SSHSFTPClient.classifyPeerDirectFailure(
+                stderr: "sshmon-netd attach-sftp: grantTicket revoked",
+                fallback: SFTPError.disconnected
+            ),
+            .peerDirectFailed("组网访问授权无效或已被撤销，无法建立直连 SFTP。")
+        )
     }
 
     func testRealOpenSSHSFTPServerRoundTripOverLocalPipes() async throws {

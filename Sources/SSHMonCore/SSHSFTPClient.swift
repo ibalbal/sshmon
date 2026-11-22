@@ -8,6 +8,7 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
     case localFileError(String)
     case invalidFileName(String)
     case unsupportedPeerDirect
+    case peerDirectFailed(String)
     case cancelled
 
     public static let statusOK: UInt32 = 0
@@ -37,7 +38,9 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
         case .invalidFileName(let reason):
             return reason
         case .unsupportedPeerDirect:
-            return "当前节点为纯组网直连终端模式（未经过 SSHD），暂不支持 SFTP 文件通道。"
+            return "当前节点暂不支持 SFTP 文件通道。"
+        case .peerDirectFailed(let detail):
+            return detail
         case .cancelled:
             return "传输已取消。"
         }
@@ -45,8 +48,25 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
 }
 
 public enum SFTPPath {
+    private static func normalizeWindowsDriveInput(_ trimmed: String) -> String {
+        let bytes = Array(trimmed.utf8)
+        if bytes.count >= 2,
+           ((bytes[0] >= 65 && bytes[0] <= 90) || (bytes[0] >= 97 && bytes[0] <= 122)),
+           bytes[1] == 58,
+           (bytes.count == 2 || bytes[2] == 47 || bytes[2] == 92) {
+            return "/" + trimmed.replacingOccurrences(of: "\\", with: "/")
+        }
+        if bytes.count >= 3,
+           bytes[0] == 47,
+           ((bytes[1] >= 65 && bytes[1] <= 90) || (bytes[1] >= 97 && bytes[1] <= 122)),
+           bytes[2] == 58 {
+            return trimmed.replacingOccurrences(of: "\\", with: "/")
+        }
+        return trimmed
+    }
+
     public static func normalize(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = normalizeWindowsDriveInput(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !trimmed.isEmpty else { return "/" }
         guard trimmed.hasPrefix("/") else { return trimmed }
         var parts: [String] = []
@@ -461,6 +481,123 @@ public final class SSHSFTPClient: @unchecked Sendable {
             transport.cancel()
             throw error
         }
+    }
+
+    public static func connectPeerDirect(
+        peerNodeID: String,
+        netdURL: URL,
+        controlSocket: String
+    ) async throws -> SSHSFTPClient {
+        guard MeshNodeIDValidator.isValid(peerNodeID) else {
+            throw SSHError.invalidConfiguration("组网节点标识格式无效。")
+        }
+        guard !controlSocket.isEmpty,
+              !controlSocket.contains(where: { $0 == "\0" || $0 == "\n" || $0 == "\r" }) else {
+            throw SSHError.invalidConfiguration("本地组网控制套接字路径无效。")
+        }
+        guard FileManager.default.isExecutableFile(atPath: netdURL.path) else {
+            throw SSHError.localPreparationFailed("找不到组网辅助组件 sshmon-netd。")
+        }
+
+        let proc = Process()
+        proc.executableURL = netdURL
+        proc.arguments = [
+            "attach-sftp",
+            "--control-socket", controlSocket,
+            "--peer", peerNodeID
+        ]
+        var env = ProcessInfo.processInfo.environment
+        env["LC_ALL"] = "C"
+        env["SSH_ASKPASS_REQUIRE"] = "never"
+        env.removeValue(forKey: "SSH_ASKPASS")
+        env.removeValue(forKey: "SSHMON_ASKPASS_TOKEN")
+        env.removeValue(forKey: "SSHMON_ASKPASS_SOCKET")
+        proc.environment = env
+
+        let input = Pipe()
+        let output = Pipe()
+        let err = Pipe()
+        proc.standardInput = input
+        proc.standardOutput = output
+        proc.standardError = err
+
+        do {
+            try proc.run()
+        } catch {
+            try? input.fileHandleForReading.close(); try? input.fileHandleForWriting.close()
+            try? output.fileHandleForReading.close(); try? output.fileHandleForWriting.close()
+            try? err.fileHandleForReading.close(); try? err.fileHandleForWriting.close()
+            throw SSHError.localPreparationFailed(error.localizedDescription)
+        }
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        try? err.fileHandleForWriting.close()
+
+        let stderrCollector = PeerSFTPStderrCollector()
+        let errRead = err.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            defer {
+                try? errRead.close()
+                stderrCollector.markFinished()
+            }
+            while let chunk = SSHStreamPipe.readChunk(from: errRead, maxBytes: 4_096) {
+                stderrCollector.append(chunk)
+            }
+        }
+
+        let client = SSHSFTPClient(
+            writeHandle: input.fileHandleForWriting,
+            readHandle: output.fileHandleForReading,
+            errorHandle: nil,
+            process: proc,
+            ownedConnection: nil
+        )
+
+        do {
+            try await client.performHandshake()
+            return client
+        } catch {
+            if error is CancellationError {
+                client.close()
+                throw SFTPError.cancelled
+            }
+            for _ in 0..<8 {
+                if stderrCollector.isFinished { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            let capturedStderr = stderrCollector.string
+            client.close()
+            throw Self.classifyPeerDirectFailure(stderr: capturedStderr, fallback: error)
+        }
+    }
+
+    public static func classifyPeerDirectFailure(stderr: String, fallback: Error) -> SFTPError {
+        let cleaned = SSHOutputSanitizer.clean(stderr)
+            .replacingOccurrences(of: "sshmon-netd attach-sftp:", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = cleaned.lowercased()
+        if lower.contains("unsupported stream kind") || lower.contains("unknown stream kind") || lower.contains("unknown subcommand") {
+            return .peerDirectFailed("对端或本机组件版本较旧，升级 SSH Mon 后即可使用直连 SFTP。")
+        }
+        if lower.contains("self-policy") || lower.contains("host pty") {
+            return .peerDirectFailed("对端未开启本机终端 / SFTP 访问权限（请在组网设置或分享权限中开启终端访问）。")
+        }
+        if lower.contains("grantticket") || lower.contains("unauthorized") || lower.contains("revoked") {
+            return .peerDirectFailed("组网访问授权无效或已被撤销，无法建立直连 SFTP。")
+        }
+        if lower.contains("maxsessions") || lower.contains("session limit") || lower.contains("max sessions") {
+            return .peerDirectFailed("已达到该分享授权的最大并发会话数上限。")
+        }
+        if lower.contains("control socket") {
+            return .peerDirectFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
+        }
+        if !cleaned.isEmpty {
+            return .peerDirectFailed("直连 SFTP 连接失败：\(cleaned)")
+        }
+        if let sftpErr = fallback as? SFTPError {
+            return sftpErr
+        }
+        return .peerDirectFailed(SSHOutputSanitizer.clean(fallback.localizedDescription))
     }
 
     public var isConnected: Bool {
@@ -1275,5 +1412,37 @@ private final class TransferByteAccumulator: @unchecked Sendable {
                 self.add(delta)
             }
         }
+    }
+}
+
+private final class PeerSFTPStderrCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var finished = false
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        let remaining = 16_384 - data.count
+        guard remaining > 0 else { return }
+        data.append(chunk.prefix(remaining))
+    }
+
+    func markFinished() {
+        lock.lock()
+        finished = true
+        lock.unlock()
+    }
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
+
+    var string: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(decoding: data, as: UTF8.self)
     }
 }

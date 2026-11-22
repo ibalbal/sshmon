@@ -269,6 +269,9 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 	case proto.StreamPeerPTY:
 		d.serveInboundPTY(streamCtx, bs, req, linkType)
 
+	case proto.StreamPeerSFTP:
+		d.serveInboundSFTP(streamCtx, bs, linkType)
+
 	case proto.StreamSubnetTCP:
 		var ticketSubnet *proto.SubnetPolicy
 		if ticketPayload != nil {
@@ -352,7 +355,7 @@ func (d *Daemon) authorizeInboundStream(
 		if !payload.AllowHostMetrics {
 			return nil, nil, errors.New("grantTicket does not allow host metrics")
 		}
-	case proto.StreamPeerPTY:
+	case proto.StreamPeerPTY, proto.StreamPeerSFTP:
 		if !payload.AllowHostPTY {
 			return nil, nil, errors.New("grantTicket does not allow host PTY")
 		}
@@ -379,7 +382,7 @@ func checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind
 		if !policy.AllowHostMetrics {
 			return errors.New("host metrics disabled by target node self-policy")
 		}
-	case proto.StreamPeerPTY:
+	case proto.StreamPeerPTY, proto.StreamPeerSFTP:
 		if !policy.AllowHostPTY {
 			return errors.New("host PTY shell disabled by target node self-policy")
 		}

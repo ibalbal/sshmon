@@ -137,9 +137,9 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         case .idle: return "未连接"
         case .preview: return "DEMO · 示例目录"
         case .connecting: return "正在连接…"
-        case .connected: return "SFTP 已连接"
+        case .connected: return isPeerDirect ? "直连 SFTP 已连接" : "SFTP 已连接"
         case .failed: return "连接失败"
-        case .unsupported: return "直连节点暂不支持"
+        case .unsupported: return "暂不支持"
         }
     }
 
@@ -188,11 +188,6 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             showPreview()
             return
         }
-        if isPeerDirect {
-            status = .unsupported
-            errorMessage = SFTPError.unsupportedPeerDirect.localizedDescription
-            return
-        }
         if status == .idle || (status == .connected && client?.isConnected != true) {
             start()
         }
@@ -218,11 +213,6 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             }
             return
         }
-        if isPeerDirect {
-            status = .unsupported
-            errorMessage = SFTPError.unsupportedPeerDirect.localizedDescription
-            return
-        }
         guard status != .connecting else { return }
         if status == .connected, client?.isConnected == true {
             if let initialDirectory {
@@ -238,42 +228,66 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         generation = currentGen
         status = .connecting
         errorMessage = ""
-        statusMessage = "正在建立 SFTP 通道…"
+        statusMessage = isPeerDirect ? "正在建立组网直连 SFTP 通道…" : "正在建立 SFTP 通道…"
 
         connectTask = Task { [weak self] in
             guard let self else { return }
             do {
-                guard let helper = SSHAppSupport.helperURL() else {
-                    throw SSHError.helperUnavailable
-                }
-                var resolvedNetdURL: URL?
-                var resolvedControlSocket: String?
-                if self.server.peerNodeID != nil {
+                let connectedClient: SSHSFTPClient
+                var warning = false
+
+                if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
+                    guard MeshNodeIDValidator.isValid(peerNodeID) else {
+                        throw SSHError.invalidConfiguration("组网节点标识格式无效。")
+                    }
                     let ready = await self.ensureMeshDaemonReady()
-                    resolvedNetdURL = self.netdURLProvider()
-                    resolvedControlSocket = self.meshControlSocketProvider()
+                    let resolvedNetdURL = self.netdURLProvider()
+                    let resolvedControlSocket = self.meshControlSocketProvider()
                     guard ready,
-                          let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
-                          let sock = resolvedControlSocket, !sock.isEmpty else {
+                          let netdURL = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netdURL.path),
+                          let controlSocket = resolvedControlSocket, !controlSocket.isEmpty else {
                         throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
                     }
-                }
-                let presenter = self.presenter
-                let scope = self.authenticationScope
-                let allowSaved = self.useSavedCredentials()
-                var configuration = self.server.sshConfiguration(
-                    useSavedCredentials: allowSaved,
-                    jumpHost: self.jumpHost,
-                    netdURL: resolvedNetdURL,
-                    meshControlSocket: resolvedControlSocket
-                )
-                configuration.jumpUsesSavedCredentials = allowSaved
+                    connectedClient = try await SSHSFTPClient.connectPeerDirect(
+                        peerNodeID: peerNodeID,
+                        netdURL: netdURL,
+                        controlSocket: controlSocket
+                    )
+                } else {
+                    guard let helper = SSHAppSupport.helperURL() else {
+                        throw SSHError.helperUnavailable
+                    }
+                    var resolvedNetdURL: URL?
+                    var resolvedControlSocket: String?
+                    if self.server.peerNodeID != nil {
+                        let ready = await self.ensureMeshDaemonReady()
+                        resolvedNetdURL = self.netdURLProvider()
+                        resolvedControlSocket = self.meshControlSocketProvider()
+                        guard ready,
+                              let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
+                              let sock = resolvedControlSocket, !sock.isEmpty else {
+                            throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
+                        }
+                    }
+                    let presenter = self.presenter
+                    let scope = self.authenticationScope
+                    let allowSaved = self.useSavedCredentials()
+                    var configuration = self.server.sshConfiguration(
+                        useSavedCredentials: allowSaved,
+                        jumpHost: self.jumpHost,
+                        netdURL: resolvedNetdURL,
+                        meshControlSocket: resolvedControlSocket
+                    )
+                    configuration.jumpUsesSavedCredentials = allowSaved
 
-                let (connectedClient, warning) = try await SSHSFTPClient.connect(
-                    configuration: configuration,
-                    helperURL: helper
-                ) { request in
-                    await presenter.respond(to: request, hostID: scope)
+                    let result = try await SSHSFTPClient.connect(
+                        configuration: configuration,
+                        helperURL: helper
+                    ) { request in
+                        await presenter.respond(to: request, hostID: scope)
+                    }
+                    connectedClient = result.client
+                    warning = result.credentialWarning
                 }
                 guard !Task.isCancelled, self.generation == currentGen else {
                     connectedClient.close()
