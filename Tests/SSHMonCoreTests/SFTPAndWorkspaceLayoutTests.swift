@@ -197,40 +197,101 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         let remoteSubdir = SFTPPath.join(resolvedSandbox, "部署目录 2026")
         try await client.makeDirectory(remoteSubdir)
 
-        // 2. Upload multi-chunk binary file (150 KiB)
+        // 2. Upload multi-chunk binary file (640 KiB > 8 * 32 KiB sliding window)
         let uploadSourceURL = sandboxDir.appendingPathComponent("local-source.bin")
-        let payload = Data((0..<(150 * 1024)).map { UInt8($0 & 0xFF) })
+        let payload = Data((0..<(640 * 1024)).map { UInt8(($0 * 31 + 7) & 0xFF) })
         try payload.write(to: uploadSourceURL)
         let remoteUploadedFile = SFTPPath.join(remoteSubdir, "uploaded payload.bin")
         try await client.uploadFile(localURL: uploadSourceURL, remotePath: remoteUploadedFile)
 
-        // 3. List directory & verify size
+        // 3. List directory & verify size + chmod permissions update
         let listed = try await client.listDirectory(remoteSubdir)
         XCTAssertEqual(listed.count, 1)
         XCTAssertEqual(listed.first?.name, "uploaded payload.bin")
         XCTAssertEqual(listed.first?.size, UInt64(payload.count))
+        try await client.setPermissions(remoteUploadedFile, permissions: 0o750)
+        let chmodAttrs = try await client.stat(remoteUploadedFile)
+        XCTAssertEqual((chmodAttrs.permissions ?? 0) & 0o777, 0o750)
 
-        // 4. Rename file
+        // 4. Oversized (> 512 KiB) and binary (NUL byte) files must be rejected; UTF-8 text file round-trips cleanly
+        do {
+            _ = try await client.readTextFile(remoteUploadedFile)
+            XCTFail("640 KiB file must be rejected by readTextFile size cap")
+        } catch let err as SFTPError {
+            XCTAssertEqual(err, .fileTooLargeForEditor(SSHSFTPClient.maxEditableTextBytes))
+        }
+        let smallBinaryLocal = sandboxDir.appendingPathComponent("small-binary.bin")
+        try Data([0x7F, 0x45, 0x4C, 0x46, 0x00, 0x01, 0x02, 0x03]).write(to: smallBinaryLocal)
+        let remoteSmallBinary = SFTPPath.join(remoteSubdir, "small-binary.bin")
+        try await client.uploadFile(localURL: smallBinaryLocal, remotePath: remoteSmallBinary)
+        do {
+            _ = try await client.readTextFile(remoteSmallBinary)
+            XCTFail("Binary payload with NUL bytes must be rejected by readTextFile")
+        } catch let err as SFTPError {
+            XCTAssertEqual(err, .binaryFileNotEditable)
+        }
+        try await client.removeFile(remoteSmallBinary)
+        let remoteConfigPath = SFTPPath.join(remoteSubdir, "service.yaml")
+        try await client.writeTextFile("port: 8080\nenv: prod\n", to: remoteConfigPath, permissions: 0o640)
+        let (loadedText, loadedPerms) = try await client.readTextFile(remoteConfigPath)
+        XCTAssertEqual(loadedText, "port: 8080\nenv: prod\n")
+        XCTAssertEqual((loadedPerms ?? 0) & 0o777, 0o640)
+        try await client.writeTextFile("port: 9090\nenv: staging\n", to: remoteConfigPath, permissions: loadedPerms)
+        let (updatedText, _) = try await client.readTextFile(remoteConfigPath)
+        XCTAssertEqual(updatedText, "port: 9090\nenv: staging\n")
+
+        // 5. Rename file & pipelined multi-chunk download verifying exact byte equality
         let renamedRemote = SFTPPath.join(remoteSubdir, "renamed.bin")
         try await client.rename(from: remoteUploadedFile, to: renamedRemote)
 
-        // 5. Download file & verify exact byte equality
         let downloadedURL = sandboxDir.appendingPathComponent("downloaded-back.bin")
         try await client.downloadFile(remotePath: renamedRemote, localURL: downloadedURL)
         let downloadedData = try Data(contentsOf: downloadedURL)
         XCTAssertEqual(downloadedData, payload)
 
-        // 6. Symlink inside directory must NOT be traversed when recursively deleting directory
+        // 6. Recursive directory download reports exact pre-scanned total bytes
+        let downloadedDirURL = sandboxDir.appendingPathComponent("downloaded-folder", isDirectory: true)
+        final class TotalBox: @unchecked Sendable {
+            let lock = NSLock()
+            var observedTotals: [UInt64] = []
+        }
+        let totalBox = TotalBox()
+        try await client.downloadDirectory(remotePath: remoteSubdir, localDirectoryURL: downloadedDirURL) { _, total in
+            if let total {
+                totalBox.lock.withLock { totalBox.observedTotals.append(total) }
+            }
+        }
+        let expectedDirTotal = UInt64(payload.count + "port: 9090\nenv: staging\n".utf8.count)
+        XCTAssertTrue(totalBox.observedTotals.contains(expectedDirTotal))
+        XCTAssertEqual(try Data(contentsOf: downloadedDirURL.appendingPathComponent("renamed.bin")), payload)
+
+        // 7. Batched concurrent symlink resolution (30 symlinks across >2 batches of 12) + safe recursive delete
+        for i in 0..<30 {
+            let linkURL = URL(fileURLWithPath: remoteSubdir).appendingPathComponent("sym-\(i)")
+            try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: externalSafeDir)
+        }
         let symlinkInside = URL(fileURLWithPath: remoteSubdir).appendingPathComponent("external-link")
         try FileManager.default.createSymbolicLink(at: symlinkInside, withDestinationURL: externalSafeDir)
         let listedWithLink = try await client.listDirectory(remoteSubdir)
-        let linkEntry = try XCTUnwrap(listedWithLink.first { $0.name == "external-link" })
-        XCTAssertEqual(linkEntry.kind, .symlink)
-        XCTAssertTrue(linkEntry.targetIsDirectory)
+        let resolvedLinks = listedWithLink.filter { $0.kind == .symlink && $0.targetIsDirectory }
+        XCTAssertEqual(resolvedLinks.count, 31)
 
         try await client.removeDirectoryRecursive(remoteSubdir)
         XCTAssertFalse(FileManager.default.fileExists(atPath: remoteSubdir))
         XCTAssertTrue(FileManager.default.fileExists(atPath: sentinelURL.path),
                       "Recursive SFTP delete must never follow symlinks into external directories")
+    }
+
+    func testOctalPermissionParsingAndUniqueConflictRenaming() {
+        XCTAssertEqual(SFTPDirectoryEntry.parseOctalPermissions("755"), 0o755)
+        XCTAssertEqual(SFTPDirectoryEntry.parseOctalPermissions("0600"), 0o600)
+        XCTAssertNil(SFTPDirectoryEntry.parseOctalPermissions("888"))
+        XCTAssertNil(SFTPDirectoryEntry.parseOctalPermissions("75"))
+        XCTAssertNil(SFTPDirectoryEntry.parseOctalPermissions("abc"))
+
+        let existing: Set<String> = ["nginx.conf", "nginx-2.conf", ".env"]
+        XCTAssertEqual(SFTPDirectoryEntry.uniqueNonConflictingName("nginx.conf", existingNames: existing), "nginx-3.conf")
+        XCTAssertEqual(SFTPDirectoryEntry.uniqueNonConflictingName(".env", existingNames: existing), ".env-2")
+        XCTAssertEqual(SFTPDirectoryEntry.uniqueNonConflictingName("fresh.txt", existingNames: existing), "fresh.txt")
     }
 }

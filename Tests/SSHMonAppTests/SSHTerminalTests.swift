@@ -867,19 +867,39 @@ final class SSHTerminalTests: XCTestCase {
         let tabA1 = try XCTUnwrap(dock.presentation.terminal)
         tabA1.terminal.feed(text: "\r\nTAB_A1_OUTPUT\r\n")
         XCTAssertEqual(dock.presentation.openTabs.count, 1)
-        XCTAssertEqual(tabA1.tabTitle(sameHostCount: 1), model.servers[0].displayName)
+        XCTAssertEqual(tabA1.tabServerTitle, model.servers[0].displayName)
         XCTAssertTrue(dock.presentation.hostState === model.states[hostA])
         let initialHostingView = dock.preview.contentView?.subviews.last
 
-        // 2. Open second terminal tab on the SAME server (Icon 1)
+        // 2. Open second terminal tab on the SAME server (Icon 1) -> no serial numbers, differentiated by execution content & status
         dock.session.addSameServerTerminalTab()
         try await settle(dock.presentation)
         let tabA2 = try XCTUnwrap(dock.presentation.terminal)
         XCTAssertFalse(tabA2 === tabA1, "Adding a same-server tab must create an independent terminal session")
         XCTAssertEqual(tabA2.server.id, hostA)
         XCTAssertEqual(dock.presentation.openTabs.count, 2)
-        XCTAssertEqual(tabA1.tabTitle(sameHostCount: 2), "\(model.servers[0].displayName) · 1")
-        XCTAssertEqual(tabA2.tabTitle(sameHostCount: 2), "\(model.servers[0].displayName) · 2")
+        XCTAssertEqual(tabA1.tabServerTitle, model.servers[0].displayName, "Tab title must show clean server name without serial suffix")
+        XCTAssertEqual(tabA2.tabServerTitle, model.servers[0].displayName, "Second tab on same server must also omit serial suffix")
+        tabA2.showPreview()
+        tabA2.recordSubmittedCommandLine("deploy@production-01:~/app$ docker logs -f api-server")
+        XCTAssertEqual(tabA2.tabActivityState, .runningCommand)
+        XCTAssertEqual(tabA2.tabActivitySubtitle, "docker logs -f api-server")
+        // Verify password prompts are never captured into tab subtitle
+        tabA1.recordSubmittedCommandLine("[sudo] password for deploy: supersecret")
+        XCTAssertEqual(tabA1.activeCommand, "")
+        // Verify OSC 7 directory update clears completed foreground command back to idle directory state
+        tabA2.hostCurrentDirectoryUpdate(source: tabA2.terminal, directory: "file://production-01/home/deploy/workspace")
+        XCTAssertEqual(tabA2.tabActivityState, .idlePrompt)
+        XCTAssertTrue(tabA2.tabActivitySubtitle.contains("workspace"), "Expected directory in idle subtitle, got: \(tabA2.tabActivitySubtitle)")
+        // Verify TUI alternate screen + OSC title detection
+        tabA2.terminal.feed(text: "\u{1b}[?1049h")
+        tabA2.setTerminalTitle(source: tabA2.terminal, title: "deploy@production-01: vim /etc/nginx/nginx.conf")
+        XCTAssertEqual(tabA2.tabActivityState, .interactiveTUI)
+        XCTAssertEqual(tabA2.tabActivitySubtitle, "vim /etc/nginx/nginx.conf")
+        tabA2.terminal.feed(text: "\u{1b}[?1049l")
+        tabA2.setTerminalTitle(source: tabA2.terminal, title: "deploy@production-01: ~/workspace")
+        XCTAssertEqual(tabA2.tabActivityState, .idlePrompt)
+
         tabA2.terminal.feed(text: "\r\nTAB_A2_OUTPUT\r\n")
         XCTAssertFalse(buffer(tabA1.terminal).contains("TAB_A2_OUTPUT"))
         XCTAssertTrue(buffer(tabA2.terminal).contains("TAB_A2_OUTPUT"))

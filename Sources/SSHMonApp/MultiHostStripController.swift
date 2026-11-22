@@ -933,7 +933,13 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                 selectTerminalTab: { [weak self] tabID in self?.session.selectTerminalTab(tabID) },
                 closeTerminalTab: { [weak self] tabID in self?.session.closeTerminalTab(tabID) },
                 addSameServerTab: { [weak self] in self?.session.addSameServerTerminalTab() },
-                openServerTab: { [weak self] serverID in self?.session.openServerTerminalTab(serverID) }
+                openServerTab: { [weak self] serverID in self?.session.openServerTerminalTab(serverID) },
+                onColumnWidthsAdjusted: { [weak self] _, nextSFTP in
+                    guard let self else { return }
+                    if let nextSFTP, nextSFTP >= ServerDetailLayout.minimumSFTPWidth {
+                        self.sftpWidth = nextSFTP
+                    }
+                }
             )
             let hosting = floatingHostingView(rootView: content
                 .onHover { [weak self] entered in self?.session.pointer(preview: entered) }

@@ -14,6 +14,9 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var toggleOptionAsMetaRequested: (() -> Void)?
     var reconnectRequested: (() -> Void)?
     var bellTriggered: (() -> Void)?
+    var outputActivityReceived: ((Bool) -> Void)?
+    var commandLineSubmitted: ((String) -> Void)?
+    var interruptSent: (() -> Void)?
     var connectionMenuAction: (() -> (title: String, action: () -> Void)?)?
     var appearanceChanged: (() -> Void)?
 
@@ -75,6 +78,9 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func dataReceived(slice: ArraySlice<UInt8>) {
         let readingHistory = scrollbackDistance > 0
         super.dataReceived(slice: slice)
+        if !slice.isEmpty {
+            outputActivityReceived?(isAlternateScreen)
+        }
         notifyViewport(newOutput: readingHistory)
     }
 
@@ -136,7 +142,26 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             }
             return
         }
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if !isAlternateScreen && !hasMarkedText() {
+            if mods.isEmpty && (event.keyCode == 36 || event.keyCode == 76) {
+                let rawRow = currentEchoedCursorRow()
+                commandLineSubmitted?(rawRow)
+            } else if mods == .control, event.charactersIgnoringModifiers?.lowercased() == "c" {
+                interruptSent?()
+            }
+        }
         super.keyDown(with: event)
+    }
+
+    func currentEchoedCursorRow() -> String {
+        let term = getTerminal()
+        let raw = term.getLine(row: term.buffer.y)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
+        // Strip Zsh/p10k right-aligned RPROMPT separated by >= 4 spaces
+        if let rpromptGap = raw.range(of: "    ") {
+            return String(raw[..<rpromptGap.lowerBound])
+        }
+        return raw
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

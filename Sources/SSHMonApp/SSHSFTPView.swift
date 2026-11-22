@@ -111,16 +111,20 @@ struct SSHSFTPPane: View {
     @State private var newFolderName = ""
     @State private var renamingEntry: SFTPDirectoryEntry?
     @State private var renameDraft = ""
+    @State private var chmodEntry: SFTPDirectoryEntry?
+    @State private var chmodDraft = ""
     @State private var pendingDeleteEntries: [SFTPDirectoryEntry] = []
     @State private var isDropTargeted = false
     @State private var transfersExpanded = true
     @FocusState private var focusedField: InlineField?
+    @FocusState private var listFocused: Bool
 
     private enum InlineField: Hashable {
         case path
         case search
         case newFolder
         case rename
+        case chmod
     }
 
     private var entries: [SFTPDirectoryEntry] { session.filteredEntries }
@@ -151,6 +155,16 @@ struct SSHSFTPPane: View {
                     .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
             }
 
+            if let target = chmodEntry {
+                chmodStrip(for: target)
+                    .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+            }
+
+            if let conflict = session.pendingUploadConflict {
+                uploadConflictStrip(conflict)
+                    .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+            }
+
             if !pendingDeleteEntries.isEmpty {
                 deleteConfirmStrip
                     .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
@@ -164,12 +178,15 @@ struct SSHSFTPPane: View {
             SFTPDropSurface(
                 isTargeted: $isDropTargeted,
                 onDropURLs: { urls in
-                    session.uploadURLs(urls, destinationDirectory: session.currentPath)
+                    session.requestUploadURLs(urls, destinationDirectory: session.currentPath)
                 }
             ) {
                 ZStack {
                     mainContent
-                    if isDropTargeted {
+                    if session.editingDocument != nil {
+                        textEditorOverlay
+                    }
+                    if isDropTargeted && session.editingDocument == nil {
                         dropOverlay
                     }
                 }
@@ -187,6 +204,12 @@ struct SSHSFTPPane: View {
         .font(.system(size: 11))
         .foregroundStyle(MonitorColor.text)
         .background(MonitorColor.background)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($listFocused)
+        .onKeyPress(phases: .down) { press in
+            handleKeyPress(press)
+        }
         .onAppear {
             session.activate()
         }
@@ -194,6 +217,7 @@ struct SSHSFTPPane: View {
             editingPath = false
             creatingFolder = false
             renamingEntry = nil
+            chmodEntry = nil
             pendingDeleteEntries = []
             session.activate()
         }
@@ -252,7 +276,7 @@ struct SSHSFTPPane: View {
                 }
                 .buttonStyle(MonitorControlStyle(icon: true))
                 .disabled(selectedEntries.isEmpty || !canOperateFiles)
-                .help(selectedEntries.isEmpty ? "请先选择要下载的文件或文件夹" : "下载所选的 \(selectedEntries.count) 项（默认保存至「下载」文件夹，可修改路径）")
+                .help(selectedEntries.isEmpty ? "请先选择要下载的文件或文件夹（也支持直接拖出到桌面下载）" : "下载所选的 \(selectedEntries.count) 项（默认保存至「下载」文件夹，可修改路径）")
                 .accessibilityLabel("下载所选文件")
 
                 Button {
@@ -275,7 +299,7 @@ struct SSHSFTPPane: View {
                         .foregroundStyle(MonitorColor.secondary)
                 }
                 .buttonStyle(MonitorControlStyle(icon: true))
-                .help("刷新当前目录")
+                .help("刷新当前目录（⌘R）")
                 .accessibilityLabel("刷新目录")
 
                 moreOptionsMenu
@@ -385,7 +409,7 @@ struct SSHSFTPPane: View {
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .disabled(!session.canGoUp)
-            .help("返回上级目录")
+            .help("返回上级目录（⌘↑）")
             .accessibilityLabel("上级目录")
 
             if editingPath {
@@ -489,7 +513,7 @@ struct SSHSFTPPane: View {
         .frame(height: 29)
     }
 
-    // MARK: - Inline Strips
+    // MARK: - Inline Strips (Search, New Folder, Rename, Chmod, Conflict, Delete)
 
     private var searchStrip: some View {
         HStack(spacing: 6) {
@@ -567,6 +591,98 @@ struct SSHSFTPPane: View {
         .background(MonitorColor.line.opacity(0.35))
     }
 
+    private func chmodStrip(for entry: SFTPDirectoryEntry) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "lock.shield")
+                .font(.system(size: 10.5))
+                .foregroundStyle(MonitorColor.mint)
+            TextField("755", text: $chmodDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 10.5, design: .monospaced))
+                .frame(width: 42)
+                .focused($focusedField, equals: .chmod)
+                .onSubmit { submitChmod(entry) }
+                .onExitCommand { chmodEntry = nil }
+            ForEach(["644", "755", "600", "700"], id: \.self) { preset in
+                Button(preset) {
+                    chmodDraft = preset
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 9, weight: chmodDraft == preset ? .semibold : .regular, design: .monospaced))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(
+                    (chmodDraft == preset ? MonitorColor.mint.opacity(0.22) : MonitorColor.line.opacity(0.6)),
+                    in: RoundedRectangle(cornerRadius: 4)
+                )
+            }
+            Spacer(minLength: 2)
+            Button("应用") { submitChmod(entry) }
+                .buttonStyle(.borderedProminent)
+                .tint(MonitorColor.mint)
+                .controlSize(.mini)
+            Button("取消") { chmodEntry = nil }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(MonitorColor.secondary)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(MonitorColor.line.opacity(0.35))
+    }
+
+    private func uploadConflictStrip(_ conflict: SSHSFTPSession.PendingUploadConflict) -> some View {
+        let first = conflict.conflictingNames.first ?? ""
+        let summary = conflict.conflictingNames.count == 1
+            ? "已存在「\(first)」"
+            : "已存在「\(first)」等 \(conflict.conflictingNames.count) 项"
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(MonitorColor.copper)
+                Text("同名冲突：\(summary)")
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 2)
+            }
+            HStack(spacing: 5) {
+                Button("覆盖") {
+                    session.resolveUploadConflict(.overwrite)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(MonitorColor.copper)
+                .controlSize(.mini)
+
+                Button("保留两者") {
+                    session.resolveUploadConflict(.keepBoth)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                if conflict.urls.count > conflict.conflictingNames.count {
+                    Button("跳过同名") {
+                        session.resolveUploadConflict(.skipExisting)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+
+                Spacer(minLength: 2)
+                Button("取消") {
+                    session.dismissUploadConflict()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(MonitorColor.secondary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(MonitorColor.copper.opacity(0.11))
+    }
+
     private var deleteConfirmStrip: some View {
         let count = pendingDeleteEntries.count
         let label = count == 1 ? "确认删除「\(pendingDeleteEntries[0].name)」？" : "确认删除选中的 \(count) 项？"
@@ -618,6 +734,72 @@ struct SSHSFTPPane: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(MonitorColor.copper.opacity(0.10))
+    }
+
+    // MARK: - In-Pane Quick Text Viewer / Editor
+
+    @ViewBuilder
+    private var textEditorOverlay: some View {
+        if let doc = session.editingDocument {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(MonitorColor.mint)
+                    Text(cleanLabel(doc.entry.name))
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if doc.isModified {
+                        Text("已修改")
+                            .font(.system(size: 8.5, weight: .medium))
+                            .foregroundStyle(MonitorColor.copper)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(MonitorColor.copper.opacity(0.15), in: Capsule())
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        Task { _ = await session.saveEditingDocument() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            if doc.isSaving {
+                                ProgressView().controlSize(.mini)
+                            }
+                            Text("保存")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(MonitorColor.mint)
+                    .controlSize(.mini)
+                    .disabled(!doc.isModified || doc.isSaving)
+                    .keyboardShortcut("s", modifiers: [.command])
+
+                    Button("关闭") {
+                        session.closeTextEditor()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(MonitorColor.secondary)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(MonitorColor.line.opacity(0.4))
+                .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+
+                TextEditor(text: Binding(
+                    get: { session.editingDocument?.draftText ?? "" },
+                    set: { next in session.editingDocument?.draftText = next }
+                ))
+                .font(.system(size: 11, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(MonitorColor.background)
+            }
+            .background(MonitorColor.background)
+            .transition(.opacity)
+        }
     }
 
     // MARK: - Main Content & File List
@@ -697,13 +879,20 @@ struct SSHSFTPPane: View {
                         SFTPEntryRow(
                             entry: entry,
                             isSelected: session.selectedPaths.contains(entry.path),
-                            onSelect: { toggleSelection(for: entry) },
+                            onSelect: {
+                                listFocused = true
+                                toggleSelection(for: entry)
+                            },
                             onActivate: { activateEntry(entry) },
+                            onQuickEdit: { session.openTextEditor(for: entry) },
                             onDownload: {
                                 session.promptAndDownload(entries: [entry], in: NSApp.keyWindow)
                             },
                             onDropIntoFolder: { urls in
-                                session.uploadURLs(urls, destinationDirectory: entry.path)
+                                session.requestUploadURLs(urls, destinationDirectory: entry.path)
+                            },
+                            makeDragOutProvider: {
+                                makeFilePromiseProvider(for: entry)
                             }
                         )
                         .contextMenu { entryContextMenu(for: entry) }
@@ -782,6 +971,10 @@ struct SSHSFTPPane: View {
     private func entryContextMenu(for entry: SFTPDirectoryEntry) -> some View {
         if entry.navigatesAsDirectory {
             Button("打开目录") { session.navigate(to: entry.path) }
+        } else if (entry.size ?? 0) <= SSHSFTPClient.maxEditableTextBytes {
+            Button("快速查看 / 编辑文本…") {
+                session.openTextEditor(for: entry)
+            }
         }
         Button(entry.navigatesAsDirectory ? "下载文件夹…" : "下载文件…") {
             let targets = session.selectedPaths.contains(entry.path) && selectedEntries.count > 1
@@ -793,7 +986,14 @@ struct SSHSFTPPane: View {
         Button("重命名…") {
             renameDraft = entry.name
             renamingEntry = entry
+            chmodEntry = nil
             focusedField = .rename
+        }
+        Button("修改权限 (chmod · \(entry.octalPermissions))…") {
+            chmodDraft = entry.octalPermissions
+            chmodEntry = entry
+            renamingEntry = nil
+            focusedField = .chmod
         }
         Button("复制远端路径") {
             copyString(entry.path)
@@ -841,7 +1041,7 @@ struct SSHSFTPPane: View {
 
                 Spacer()
 
-                if session.transfers.contains(where: { !$0.isRunning }) {
+                if session.transfers.contains(where: { !$0.isActive }) {
                     Button("清除已完成") {
                         session.clearFinishedTransfers()
                     }
@@ -857,7 +1057,7 @@ struct SSHSFTPPane: View {
             if transfersExpanded {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(spacing: 4) {
-                        ForEach(session.transfers.prefix(8)) { item in
+                        ForEach(session.transfers.prefix(12)) { item in
                             SFTPTransferRow(
                                 item: item,
                                 onCancel: { session.cancelTransfer(item.id) },
@@ -868,7 +1068,7 @@ struct SSHSFTPPane: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                 }
-                .frame(maxHeight: min(116, CGFloat(session.transfers.prefix(8).count) * 34 + 8))
+                .frame(maxHeight: min(116, CGFloat(session.transfers.prefix(12).count) * 34 + 8))
             }
         }
     }
@@ -877,7 +1077,7 @@ struct SSHSFTPPane: View {
 
     private var footerBar: some View {
         HStack(spacing: 6) {
-            if session.isLoadingDirectory {
+            if session.isLoadingDirectory || session.isLoadingDocument {
                 ProgressView().controlSize(.mini)
             }
             Text("\(entries.count) 项" + (session.selectedPaths.isEmpty ? "" : " · 已选 \(session.selectedPaths.count)"))
@@ -894,7 +1094,84 @@ struct SSHSFTPPane: View {
         .frame(height: 24)
     }
 
-    // MARK: - Helpers
+    // MARK: - Keyboard Navigation & Helpers
+
+    private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        guard focusedField == nil, session.editingDocument == nil else {
+            if press.key == .escape, session.editingDocument != nil, session.editingDocument?.isModified == false {
+                session.closeTextEditor()
+                return .handled
+            }
+            return .ignored
+        }
+        guard canOperateFiles else { return .ignored }
+
+        if press.modifiers == .command {
+            switch press.characters.lowercased() {
+            case "r":
+                session.refresh()
+                return .handled
+            case "c":
+                if !selectedEntries.isEmpty {
+                    copyString(selectedEntries.map(\.path).joined(separator: "\n"))
+                    return .handled
+                }
+            default:
+                break
+            }
+            if press.key == .upArrow {
+                session.goUp()
+                return .handled
+            }
+            if press.key == .downArrow, let first = selectedEntries.first {
+                activateEntry(first)
+                return .handled
+            }
+            if press.key == .delete {
+                if !selectedEntries.isEmpty {
+                    pendingDeleteEntries = selectedEntries
+                    return .handled
+                }
+            }
+            return .ignored
+        }
+
+        if press.modifiers.isEmpty {
+            switch press.key {
+            case .upArrow:
+                stepSelection(by: -1)
+                return .handled
+            case .downArrow:
+                stepSelection(by: 1)
+                return .handled
+            case .return:
+                if let first = selectedEntries.first {
+                    activateEntry(first)
+                    return .handled
+                }
+            case .space:
+                if let first = selectedEntries.first, !first.navigatesAsDirectory {
+                    session.openTextEditor(for: first)
+                    return .handled
+                }
+            default:
+                break
+            }
+        }
+        return .ignored
+    }
+
+    private func stepSelection(by delta: Int) {
+        let list = entries
+        guard !list.isEmpty else { return }
+        if let current = selectedEntries.first,
+           let idx = list.firstIndex(where: { $0.path == current.path }) {
+            let nextIdx = min(max(0, idx + delta), list.count - 1)
+            session.selectedPaths = [list[nextIdx].path]
+        } else {
+            session.selectedPaths = [list[delta >= 0 ? 0 : list.count - 1].path]
+        }
+    }
 
     private var canOperateFiles: Bool {
         session.status == .connected || session.status == .preview
@@ -915,6 +1192,13 @@ struct SSHSFTPPane: View {
             if !session.selectedPaths.insert(entry.path).inserted {
                 session.selectedPaths.remove(entry.path)
             }
+        } else if flags.contains(.shift),
+                  let anchorPath = session.selectedPaths.first,
+                  let anchorIdx = entries.firstIndex(where: { $0.path == anchorPath }),
+                  let targetIdx = entries.firstIndex(where: { $0.path == entry.path }) {
+            let lo = min(anchorIdx, targetIdx)
+            let hi = max(anchorIdx, targetIdx)
+            session.selectedPaths = Set(entries[lo...hi].map(\.path))
         } else {
             session.selectedPaths = [entry.path]
         }
@@ -931,6 +1215,8 @@ struct SSHSFTPPane: View {
     private func beginCreateFolder() {
         newFolderName = ""
         creatingFolder = true
+        renamingEntry = nil
+        chmodEntry = nil
         focusedField = .newFolder
     }
 
@@ -953,6 +1239,22 @@ struct SSHSFTPPane: View {
         }
     }
 
+    private func submitChmod(_ entry: SFTPDirectoryEntry) {
+        let draft = chmodDraft
+        Task {
+            if await session.changePermissions(for: entry, octalString: draft) {
+                chmodEntry = nil
+            }
+        }
+    }
+
+    private func makeFilePromiseProvider(for entry: SFTPDirectoryEntry) -> NSItemProvider {
+        let sessionRef = session
+        return SFTPFilePromiseItemProvider.make(for: entry) { targetEntry, destinationURL in
+            try await sessionRef.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+    }
+
     private func copyString(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -965,11 +1267,17 @@ private struct SFTPEntryRow: View {
     let isSelected: Bool
     let onSelect: () -> Void
     let onActivate: () -> Void
+    let onQuickEdit: () -> Void
     let onDownload: () -> Void
     let onDropIntoFolder: ([URL]) -> Void
+    let makeDragOutProvider: () -> NSItemProvider
 
     @State private var hovered = false
     @State private var folderDropTargeted = false
+
+    private var canQuickEdit: Bool {
+        !entry.navigatesAsDirectory && (entry.size ?? 0) <= SSHSFTPClient.maxEditableTextBytes
+    }
 
     var body: some View {
         HStack(spacing: 7) {
@@ -988,6 +1296,9 @@ private struct SFTPEntryRow: View {
                 HStack(spacing: 5) {
                     Text(entry.navigatesAsDirectory ? (entry.kind == .symlink ? "链接目录" : "文件夹") : MetricFormat.bytes(entry.size))
                         .monospacedDigit()
+                    Text("·")
+                    Text(entry.octalPermissions)
+                        .monospacedDigit()
                     if let modified = entry.modifiedAt {
                         Text("·")
                         Text(Self.shortDateFormatter.string(from: modified))
@@ -1002,6 +1313,17 @@ private struct SFTPEntryRow: View {
 
             if hovered || isSelected {
                 HStack(spacing: 2) {
+                    if canQuickEdit {
+                        Button(action: onQuickEdit) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(MonitorColor.secondary)
+                                .frame(width: 18, height: 20)
+                        }
+                        .buttonStyle(MonitorControlStyle(icon: true))
+                        .help("快速查看 / 编辑文本（空格键）")
+                    }
+
                     Button(action: onDownload) {
                         Image(systemName: "arrow.down.to.line")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -1009,7 +1331,7 @@ private struct SFTPEntryRow: View {
                             .frame(width: 20, height: 20)
                     }
                     .buttonStyle(MonitorControlStyle(icon: true))
-                    .help(entry.navigatesAsDirectory ? "下载此文件夹…" : "下载此文件…")
+                    .help(entry.navigatesAsDirectory ? "下载此文件夹…" : "下载此文件…（也可直接拖出到桌面下载）")
 
                     if entry.navigatesAsDirectory {
                         Button(action: onActivate) {
@@ -1047,6 +1369,9 @@ private struct SFTPEntryRow: View {
             }
         }
         .onHover { hovered = $0 }
+        .onDrag {
+            makeDragOutProvider()
+        }
         .onDrop(of: [UTType.fileURL], isTargeted: Binding(
             get: { entry.navigatesAsDirectory && folderDropTargeted },
             set: { folderDropTargeted = entry.navigatesAsDirectory && $0 }
@@ -1055,7 +1380,7 @@ private struct SFTPEntryRow: View {
             extractDroppedFileURLs(from: providers, completion: onDropIntoFolder)
             return true
         }
-        .help("\(entry.path) · \(entry.permissionText)\(entry.navigatesAsDirectory ? "（双击打开，右键更多操作）" : "（双击下载，右键更多操作）")")
+        .help("\(entry.path) · \(entry.permissionText)\(entry.navigatesAsDirectory ? "（双击打开，右键更多操作）" : "（双击下载，空格快编，支持拖出到桌面）")")
     }
 
     private var iconSymbol: String {
@@ -1138,11 +1463,25 @@ private struct SFTPTransferRow: View {
     @ViewBuilder
     private var statusAccessory: some View {
         switch item.state {
+        case .queued:
+            HStack(spacing: 4) {
+                Text("排队中")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(MonitorColor.secondary)
+                Button(action: onCancel) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("取消排队")
+            }
+
         case .running:
             HStack(spacing: 4) {
                 let speedText = item.speedBytesPerSecond > 0 ? MetricFormat.rate(item.speedBytesPerSecond) : ""
-                let bytesText = MetricFormat.bytes(item.transferredBytes)
-                Text(speedText.isEmpty ? bytesText : "\(bytesText) · \(speedText)")
+                let pctText = item.progressFraction.map { String(format: "%.0f%%", $0 * 100) } ?? MetricFormat.bytes(item.transferredBytes)
+                Text(speedText.isEmpty ? pctText : "\(pctText) · \(speedText)")
                     .font(.system(size: 8.5))
                     .monospacedDigit()
                     .foregroundStyle(MonitorColor.secondary)
@@ -1184,6 +1523,86 @@ private struct SFTPTransferRow: View {
                 .font(.system(size: 8.5))
                 .foregroundStyle(MonitorColor.secondary)
         }
+    }
+}
+
+// MARK: - Finder Drag-Out File Promise Support
+
+enum SFTPFilePromiseItemProvider {
+    private final class CompletionBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var handler: ((URL?, Bool, (any Error)?) -> Void)?
+
+        init(_ handler: @escaping (URL?, Bool, (any Error)?) -> Void) {
+            self.handler = handler
+        }
+
+        func finish(_ url: URL?, _ inPlace: Bool, _ error: (any Error)?) {
+            let callback = lock.withLock { () -> ((URL?, Bool, (any Error)?) -> Void)? in
+                defer { handler = nil }
+                return handler
+            }
+            callback?(url, inPlace, error)
+        }
+    }
+
+    static func stagePromisedFile(
+        for entry: SFTPDirectoryEntry,
+        in baseDirectory: URL = FileManager.default.temporaryDirectory,
+        performDownload: @escaping @Sendable (SFTPDirectoryEntry, URL) async throws -> Void
+    ) async throws -> (stagingDir: URL, stagedURL: URL) {
+        let stagingDir = baseDirectory
+            .appendingPathComponent("sshmon-dragout-\(UUID().uuidString)", isDirectory: true)
+        let stagedURL = stagingDir.appendingPathComponent(entry.name)
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        do {
+            try await performDownload(entry, stagedURL)
+            return (stagingDir, stagedURL)
+        } catch {
+            try? FileManager.default.removeItem(at: stagingDir)
+            throw error
+        }
+    }
+
+    static func make(
+        for entry: SFTPDirectoryEntry,
+        performDownload: @escaping @Sendable (SFTPDirectoryEntry, URL) async throws -> Void
+    ) -> NSItemProvider {
+        guard !entry.navigatesAsDirectory else {
+            return NSItemProvider(object: entry.path as NSString)
+        }
+        let provider = NSItemProvider()
+        provider.suggestedName = entry.name
+        let ext = (entry.name as NSString).pathExtension
+        let candidateType = ext.isEmpty ? nil : UTType(filenameExtension: ext)
+        let contentType = (candidateType?.isDynamic == false ? candidateType : nil) ?? .data
+        provider.registerFileRepresentation(
+            forTypeIdentifier: contentType.identifier,
+            fileOptions: [],
+            visibility: .all
+        ) { completion in
+            let box = CompletionBox(completion)
+            let progress = Progress(totalUnitCount: max(1, Int64(entry.size ?? 1)))
+            let task = Task {
+                do {
+                    let (stagingDir, stagedURL) = try await stagePromisedFile(
+                        for: entry,
+                        performDownload: performDownload
+                    )
+                    progress.completedUnitCount = progress.totalUnitCount
+                    box.finish(stagedURL, false, nil)
+                    try? await Task.sleep(for: .seconds(2))
+                    try? FileManager.default.removeItem(at: stagingDir)
+                } catch {
+                    box.finish(nil, false, error)
+                }
+            }
+            progress.cancellationHandler = {
+                task.cancel()
+            }
+            return progress
+        }
+        return provider
     }
 }
 
@@ -1266,14 +1685,21 @@ private final class SFTPInteractiveHostView<Content: View>: NSView, FloatingDrag
 
     override var mouseDownCanMoveWindow: Bool { false }
 
+    private func isInternalDrag(_ sender: any NSDraggingInfo) -> Bool {
+        if let sourceView = sender.draggingSource as? NSView, sourceView.isDescendant(of: self) {
+            return true
+        }
+        return false
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard hasFileURLs(in: sender) else { return [] }
+        guard !isInternalDrag(sender), hasFileURLs(in: sender) else { return [] }
         onTargetChanged?(true)
         return .copy
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard hasFileURLs(in: sender) else {
+        guard !isInternalDrag(sender), hasFileURLs(in: sender) else {
             onTargetChanged?(false)
             return []
         }
@@ -1290,6 +1716,7 @@ private final class SFTPInteractiveHostView<Content: View>: NSView, FloatingDrag
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         onTargetChanged?(false)
+        guard !isInternalDrag(sender) else { return false }
         let urls = (sender.draggingPasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]

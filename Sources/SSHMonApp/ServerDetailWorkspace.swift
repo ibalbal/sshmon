@@ -27,6 +27,7 @@ struct ServerDetailWorkspace: View {
     var closeTerminalTab: (UUID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
     var openServerTab: (UUID) -> Void = { _ in }
+    var onColumnWidthsAdjusted: ((CGFloat?, CGFloat?) -> Void)? = nil
 
     private var activeState: HostState {
         presentation.hostState ?? state
@@ -45,7 +46,8 @@ struct ServerDetailWorkspace: View {
             selectTerminalTab: selectTerminalTab,
             closeTerminalTab: closeTerminalTab,
             addSameServerTab: addSameServerTab,
-            openServerTab: openServerTab
+            openServerTab: openServerTab,
+            onColumnWidthsAdjusted: onColumnWidthsAdjusted
         )
     }
 }
@@ -63,8 +65,12 @@ private struct ServerDetailColumnsStage: View {
     var closeTerminalTab: (UUID) -> Void
     var addSameServerTab: () -> Void
     var openServerTab: (UUID) -> Void
+    var onColumnWidthsAdjusted: ((CGFloat?, CGFloat?) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var activeDividerIndex: Int?
+    @State private var dragStartMonitorWidth: CGFloat = 0
+    @State private var dragStartSFTPWidth: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
@@ -106,7 +112,54 @@ private struct ServerDetailColumnsStage: View {
             HStack(spacing: 0) {
                 ForEach(Array(visibleColumns.enumerated()), id: \.element) { index, column in
                     if index > 0 {
-                        MonitorColor.line.frame(width: 1)
+                        let leftCol = visibleColumns[index - 1]
+                        let rightCol = column
+                        WorkspaceColumnResizerLine(
+                            isDragging: activeDividerIndex == index,
+                            onDragStart: {
+                                activeDividerIndex = index
+                                dragStartMonitorWidth = widths.monitor
+                                dragStartSFTPWidth = widths.sftp
+                            },
+                            onDragDelta: { deltaX in
+                                handleDividerDrag(
+                                    left: leftCol,
+                                    right: rightCol,
+                                    deltaX: deltaX,
+                                    availableWidth: availableWidth,
+                                    showMonitor: showMonitor,
+                                    hasTerminal: hasTerminal,
+                                    hasSFTP: hasSFTP
+                                )
+                            },
+                            onDragEnd: {
+                                activeDividerIndex = nil
+                                presentation.terminal?.refreshDimensions()
+                                onColumnWidthsAdjusted?(
+                                    showMonitor ? presentation.monitorWidth : nil,
+                                    hasSFTP ? presentation.sftpWidth : nil
+                                )
+                            },
+                            onDoubleClickReset: {
+                                let defaultMon = ServerDetailLayout.monitorColumnWidth(
+                                    activeState.preferences.width,
+                                    terminalExpanded: hasTerminal,
+                                    monitorCollapsed: presentation.monitorCollapsed,
+                                    sftpExpanded: hasSFTP
+                                )
+                                let defaultSFTP = hasSFTP ? ServerDetailLayout.defaultSFTPWidth : 0
+                                presentation.applyInteractiveColumnWidths(
+                                    monitorWidth: showMonitor ? defaultMon : nil,
+                                    sftpWidth: hasSFTP ? defaultSFTP : nil
+                                )
+                                presentation.terminal?.refreshDimensions()
+                                onColumnWidthsAdjusted?(
+                                    showMonitor ? defaultMon : nil,
+                                    hasSFTP ? defaultSFTP : nil
+                                )
+                            }
+                        )
+                        .zIndex(5)
                     }
                     switch column {
                     case .monitor:
@@ -195,6 +248,74 @@ private struct ServerDetailColumnsStage: View {
         .preferredColorScheme(activeState.preferences.appearance.colorScheme)
     }
 
+    private func handleDividerDrag(
+        left: WorkspaceColumn,
+        right: WorkspaceColumn,
+        deltaX: CGFloat,
+        availableWidth: CGFloat,
+        showMonitor: Bool,
+        hasTerminal: Bool,
+        hasSFTP: Bool
+    ) {
+        let minMon: CGFloat = 210
+        let maxMon: CGFloat = 440
+        let minSFTP = ServerDetailLayout.minimumSFTPWidth
+        let minTerm = ServerDetailLayout.minimumTerminalWidth
+
+        switch (left, right) {
+        case (.monitor, .terminal):
+            let maxAllowed = min(maxMon, max(minMon, availableWidth - (hasSFTP ? dragStartSFTPWidth : 0) - minTerm))
+            let nextMon = min(maxAllowed, max(minMon, dragStartMonitorWidth + deltaX))
+            presentation.applyInteractiveColumnWidths(monitorWidth: nextMon)
+
+        case (.terminal, .monitor):
+            let maxAllowed = min(maxMon, max(minMon, availableWidth - (hasSFTP ? dragStartSFTPWidth : 0) - minTerm))
+            let nextMon = min(maxAllowed, max(minMon, dragStartMonitorWidth - deltaX))
+            presentation.applyInteractiveColumnWidths(monitorWidth: nextMon)
+
+        case (.terminal, .sftp):
+            let monUsed = showMonitor ? dragStartMonitorWidth : 0
+            let maxAllowed = max(minSFTP, availableWidth - monUsed - minTerm)
+            let nextSFTP = min(maxAllowed, max(minSFTP, dragStartSFTPWidth - deltaX))
+            presentation.applyInteractiveColumnWidths(sftpWidth: nextSFTP)
+
+        case (.sftp, .terminal):
+            let monUsed = showMonitor ? dragStartMonitorWidth : 0
+            let maxAllowed = max(minSFTP, availableWidth - monUsed - minTerm)
+            let nextSFTP = min(maxAllowed, max(minSFTP, dragStartSFTPWidth + deltaX))
+            presentation.applyInteractiveColumnWidths(sftpWidth: nextSFTP)
+
+        case (.monitor, .sftp):
+            if hasTerminal {
+                let pairTotal = dragStartMonitorWidth + dragStartSFTPWidth
+                let nextMon = min(min(maxMon, pairTotal - minSFTP), max(minMon, dragStartMonitorWidth + deltaX))
+                let nextSFTP = max(minSFTP, pairTotal - nextMon)
+                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
+            } else {
+                let maxAllowedMon = min(maxMon, max(minMon, availableWidth - minSFTP))
+                let nextMon = min(maxAllowedMon, max(minMon, dragStartMonitorWidth + deltaX))
+                let nextSFTP = max(minSFTP, availableWidth - nextMon)
+                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
+            }
+
+        case (.sftp, .monitor):
+            if hasTerminal {
+                let pairTotal = dragStartMonitorWidth + dragStartSFTPWidth
+                let nextSFTP = min(pairTotal - minMon, max(minSFTP, dragStartSFTPWidth + deltaX))
+                let nextMon = min(maxMon, max(minMon, pairTotal - nextSFTP))
+                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
+            } else {
+                let maxAllowedMon = min(maxMon, max(minMon, availableWidth - minSFTP))
+                let nextMon = min(maxAllowedMon, max(minMon, dragStartMonitorWidth - deltaX))
+                let nextSFTP = max(minSFTP, availableWidth - nextMon)
+                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
+            }
+
+        default:
+            break
+        }
+    }
+
     private func computeColumnWidths(
         availableWidth: CGFloat,
         showMonitor: Bool,
@@ -274,6 +395,135 @@ private struct ServerDetailColumnsStage: View {
         let normalized = WorkspaceColumn.normalizedOrder(preset)
         activeState.updatePreferences { prefs in
             prefs.workspaceColumnOrder = normalized
+        }
+    }
+}
+
+/// 1pt visual separator line with a 7pt interactive AppKit resize handle overlay
+/// (conforming to `FloatingDragExcluding` so dragging the divider never moves the window).
+private struct WorkspaceColumnResizerLine: View {
+    let isDragging: Bool
+    let onDragStart: () -> Void
+    let onDragDelta: (CGFloat) -> Void
+    let onDragEnd: () -> Void
+    let onDoubleClickReset: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Rectangle()
+            .fill((isDragging || hovered) ? MonitorColor.mint.opacity(isDragging ? 0.85 : 0.48) : MonitorColor.line)
+            .frame(width: 1)
+            .overlay {
+                DividerDragHandleRepresentable(
+                    onHoverChanged: { hovered = $0 },
+                    onDragStart: onDragStart,
+                    onDragDelta: onDragDelta,
+                    onDragEnd: onDragEnd,
+                    onDoubleClick: onDoubleClickReset
+                )
+                .frame(width: 7)
+            }
+            .help("按住左右拖动调整分栏宽度（双击恢复默认比例）")
+    }
+}
+
+private struct DividerDragHandleRepresentable: NSViewRepresentable {
+    let onHoverChanged: (Bool) -> Void
+    let onDragStart: () -> Void
+    let onDragDelta: (CGFloat) -> Void
+    let onDragEnd: () -> Void
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> DividerGrabNSView {
+        let view = DividerGrabNSView()
+        view.onHoverChanged = onHoverChanged
+        view.onDragStart = onDragStart
+        view.onDragDelta = onDragDelta
+        view.onDragEnd = onDragEnd
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: DividerGrabNSView, context: Context) {
+        nsView.onHoverChanged = onHoverChanged
+        nsView.onDragStart = onDragStart
+        nsView.onDragDelta = onDragDelta
+        nsView.onDragEnd = onDragEnd
+        nsView.onDoubleClick = onDoubleClick
+    }
+}
+
+private final class DividerGrabNSView: NSView, FloatingDragExcluding {
+    var onHoverChanged: ((Bool) -> Void)?
+    var onDragStart: (() -> Void)?
+    var onDragDelta: ((CGFloat) -> Void)?
+    var onDragEnd: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    private var tracking: NSTrackingArea?
+    private var startScreenX: CGFloat?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .mouseEnteredAndExited, .cursorUpdate, .activeAlways],
+            owner: self
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.resizeLeftRight.set()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHoverChanged?(true)
+        NSCursor.resizeLeftRight.push()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if startScreenX == nil {
+            onHoverChanged?(false)
+            NSCursor.pop()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            startScreenX = nil
+            onDoubleClick?()
+            return
+        }
+        startScreenX = NSEvent.mouseLocation.x
+        onDragStart?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let startX = startScreenX else { return }
+        let delta = NSEvent.mouseLocation.x - startX
+        onDragDelta?(delta)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard startScreenX != nil else { return }
+        startScreenX = nil
+        onDragEnd?()
+        let local = convert(event.locationInWindow, from: nil)
+        if !bounds.contains(local) {
+            onHoverChanged?(false)
+            NSCursor.pop()
         }
     }
 }

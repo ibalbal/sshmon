@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
@@ -151,6 +152,99 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let terminal = try XCTUnwrap(model.existingTerminalSession(for: hostID))
         XCTAssertTrue(sftp.isPresented)
         XCTAssertTrue(terminal.isPresented)
+
+        dock.shutdown()
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testUploadConflictResolutionChmodOnlineTextEditorDragOutPromiseAndDividerResize() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let hostID = model.servers[0].id
+        dock.openTerminal(for: hostID)
+        dock.openSFTP(for: hostID)
+        try await settle(dock.presentation)
+
+        // 1. Interactive divider column width adjustment
+        dock.presentation.applyInteractiveColumnWidths(monitorWidth: 260, sftpWidth: 380)
+        XCTAssertEqual(dock.presentation.monitorWidth, 260, accuracy: 0.5)
+        XCTAssertEqual(dock.presentation.sftpWidth, 380, accuracy: 0.5)
+
+        let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
+        sftp.navigate(to: "/etc/nginx")
+
+        // 2. Upload conflict detection & Keep Both resolution
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sshmon-sftp-polish-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let conflictingUpload = tempDir.appendingPathComponent("nginx.conf")
+        try Data("user nginx;\n".utf8).write(to: conflictingUpload)
+        let freshUpload = tempDir.appendingPathComponent("upstream.conf")
+        try Data("upstream backend { server 127.0.0.1:8080; }\n".utf8).write(to: freshUpload)
+
+        sftp.requestUploadURLs([conflictingUpload, freshUpload])
+        let conflict = try XCTUnwrap(sftp.pendingUploadConflict)
+        XCTAssertEqual(conflict.conflictingNames, ["nginx.conf"])
+
+        sftp.resolveUploadConflict(.keepBoth)
+        XCTAssertNil(sftp.pendingUploadConflict)
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "nginx.conf" })
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "nginx-2.conf" })
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "upstream.conf" })
+
+        // 3. Chmod permission change
+        let upstreamEntry = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "upstream.conf" })
+        let chmodOK = await sftp.changePermissions(for: upstreamEntry, octalString: "600")
+        XCTAssertTrue(chmodOK)
+        let updatedUpstream = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "upstream.conf" })
+        XCTAssertEqual(updatedUpstream.octalPermissions, "600")
+
+        // 4. Online text quick-look & save round-trip
+        sftp.openTextEditor(for: updatedUpstream)
+        XCTAssertNotNil(sftp.editingDocument)
+        XCTAssertFalse(sftp.editingDocument?.isModified ?? true)
+        sftp.editingDocument?.draftText = "upstream backend { server 127.0.0.1:9000; }\n"
+        XCTAssertTrue(sftp.editingDocument?.isModified ?? false)
+        let saved = await sftp.saveEditingDocument()
+        XCTAssertTrue(saved)
+        XCTAssertFalse(sftp.editingDocument?.isModified ?? true)
+        sftp.closeTextEditor()
+
+        // 5. Finder drag-out promise download verifies saved edited text content
+        let dragOutTarget = tempDir.appendingPathComponent("dragged-out-upstream.conf")
+        let refreshedUpstream = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "upstream.conf" })
+        try await sftp.downloadEntryForFilePromise(refreshedUpstream, toExactLocalURL: dragOutTarget)
+        let draggedOutContent = try String(contentsOf: dragOutTarget, encoding: .utf8)
+        XCTAssertEqual(draggedOutContent, "upstream backend { server 127.0.0.1:9000; }\n")
+
+        let dragProvider = SFTPFilePromiseItemProvider.make(for: refreshedUpstream) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        XCTAssertEqual(dragProvider.suggestedName, "upstream.conf")
+        XCTAssertEqual(dragProvider.registeredTypeIdentifiers, [UTType.data.identifier])
+        XCTAssertTrue(dragProvider.hasItemConformingToTypeIdentifier(UTType.data.identifier))
+        let (stagingDir, stagedURL) = try await SFTPFilePromiseItemProvider.stagePromisedFile(
+            for: refreshedUpstream,
+            in: tempDir
+        ) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
+        XCTAssertEqual(stagedURL.lastPathComponent, "upstream.conf")
+        let promisedCopy = try String(contentsOf: stagedURL, encoding: .utf8)
+        XCTAssertEqual(promisedCopy, "upstream backend { server 127.0.0.1:9000; }\n")
+
+        // 6. Progress throttler suppresses sub-80ms spam while always emitting 100% completion
+        let throttler = TransferProgressThrottler(minInterval: 0.5)
+        XCTAssertNotNil(throttler.record(transferred: 32_768, total: 1_000_000))
+        XCTAssertNil(throttler.record(transferred: 65_536, total: 1_000_000))
+        let finalSample = throttler.record(transferred: 1_000_000, total: 1_000_000)
+        XCTAssertEqual(finalSample?.bytes, 1_000_000)
 
         dock.shutdown()
         await model.shutdown()

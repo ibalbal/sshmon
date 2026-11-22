@@ -354,7 +354,13 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             selectTerminalTab: { [weak self] tabID in self?.selectTab(tabID) },
             closeTerminalTab: { [weak self] tabID in self?.closeTab(tabID) },
             addSameServerTab: { [weak self] in self?.addSameServerTab() },
-            openServerTab: { [weak self] serverID in self?.openServerTab(serverID) }
+            openServerTab: { [weak self] serverID in self?.openServerTab(serverID) },
+            onColumnWidthsAdjusted: { [weak self] _, nextSFTP in
+                guard let self else { return }
+                if let nextSFTP, nextSFTP >= ServerDetailLayout.minimumSFTPWidth {
+                    self.sftpWidth = nextSFTP
+                }
+            }
         )
         let hosting = floatingHostingView(rootView: view)
         hosting.sizingOptions = []

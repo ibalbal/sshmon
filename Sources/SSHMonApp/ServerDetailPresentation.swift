@@ -170,6 +170,16 @@ final class ServerDetailPresentation: ObservableObject {
         releaseGeometry()
     }
 
+    func applyInteractiveColumnWidths(monitorWidth nextMonitor: CGFloat? = nil, sftpWidth nextSFTP: CGFloat? = nil) {
+        cancel()
+        if let nextMonitor {
+            monitorWidth = nextMonitor
+        }
+        if let nextSFTP, sftp != nil {
+            sftpWidth = nextSFTP
+        }
+    }
+
     private func releaseGeometry() {
         frozenTerminal?.endGeometryTransition()
         frozenTerminal?.superview?.needsLayout = true

@@ -20,6 +20,28 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         case size = "大小"
     }
 
+    enum UploadConflictResolution: Equatable {
+        case overwrite
+        case keepBoth
+        case skipExisting
+    }
+
+    struct PendingUploadConflict: Equatable {
+        let urls: [URL]
+        let destinationDirectory: String
+        let conflictingNames: [String]
+    }
+
+    struct EditingDocument: Equatable {
+        let entry: SFTPDirectoryEntry
+        var originalText: String
+        var draftText: String
+        let permissions: UInt32?
+        var isSaving: Bool = false
+
+        var isModified: Bool { draftText != originalText }
+    }
+
     struct TransferItem: Identifiable, Equatable {
         enum Direction: String, Equatable {
             case upload
@@ -27,6 +49,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         }
 
         enum State: Equatable {
+            case queued
             case running
             case completed(localURL: URL?)
             case failed(String)
@@ -49,12 +72,20 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             return false
         }
 
+        var isActive: Bool {
+            switch state {
+            case .queued, .running: return true
+            default: return false
+            }
+        }
+
         var progressFraction: Double? {
             guard let totalBytes, totalBytes > 0 else { return nil }
             return min(1.0, max(0.0, Double(transferredBytes) / Double(totalBytes)))
         }
     }
 
+    static let maxConcurrentTransfers = 2
     private static let showHiddenKey = "sftp.show-hidden.v1"
 
     let id: UUID
@@ -86,21 +117,34 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     @Published var selectedPaths: Set<String> = []
     @Published var autoFollowTerminal = false
     @Published private(set) var transfers: [TransferItem] = []
+    @Published var pendingUploadConflict: PendingUploadConflict?
+    @Published var editingDocument: EditingDocument?
+    @Published private(set) var isLoadingDocument = false
 
     var isPresented = false
     var didConnect: (() -> Void)?
     var activeTerminalProvider: (() -> SSHTerminalSession?)?
     var openTerminalAction: (() -> Void)?
 
+    private struct QueuedTransferJob {
+        let id: UUID
+        let execute: @MainActor () -> Task<Void, Never>
+        var onFinish: ((Result<Void, Error>) -> Void)?
+    }
+
     private let authenticationScope = UUID()
     private var client: SSHSFTPClient?
+    private(set) var usesSharedTerminalMux = false
     private var connectTask: Task<Void, Never>?
     private var directoryTask: Task<Void, Never>?
-    private var transferTasks: [UUID: Task<Void, Never>] = [:]
+    private var queuedTransferJobs: [QueuedTransferJob] = []
+    private var runningTransferTasks: [UUID: Task<Void, Never>] = [:]
+    private var runningTransferCallbacks: [UUID: (Result<Void, Error>) -> Void] = [:]
     private var generation = UUID()
     private var hasInitializedPath = false
     private var backHistory: [String] = []
     private var demoFileSystem: [String: [SFTPDirectoryEntry]] = [:]
+    private var demoTextContents: [String: String] = [:]
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
     var canGoBack: Bool { !backHistory.isEmpty }
@@ -137,7 +181,9 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         case .idle: return "未连接"
         case .preview: return "DEMO · 示例目录"
         case .connecting: return "正在连接…"
-        case .connected: return isPeerDirect ? "直连 SFTP 已连接" : "SFTP 已连接"
+        case .connected:
+            if isPeerDirect { return "直连 SFTP 已连接" }
+            return usesSharedTerminalMux ? "SFTP · 共享终端通道" : "SFTP 已连接"
         case .failed: return "连接失败"
         case .unsupported: return "暂不支持"
         }
@@ -235,6 +281,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             do {
                 let connectedClient: SSHSFTPClient
                 var warning = false
+                var sharedMux = false
 
                 if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
                     guard MeshNodeIDValidator.isValid(peerNodeID) else {
@@ -253,6 +300,11 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                         netdURL: netdURL,
                         controlSocket: controlSocket
                     )
+                } else if let reusableConnection = self.activeTerminalProvider?()?.activeInteractiveConnection,
+                          let reused = try? await SSHSFTPClient.connectReusing(existingConnection: reusableConnection) {
+                    // Instant zero-prompt attachment onto the active terminal's ControlMaster!
+                    connectedClient = reused
+                    sharedMux = true
                 } else {
                     guard let helper = SSHAppSupport.helperURL() else {
                         throw SSHError.helperUnavailable
@@ -294,6 +346,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                     return
                 }
                 self.client = connectedClient
+                self.usesSharedTerminalMux = sharedMux
                 self.status = .connected
                 self.didConnect?()
                 self.statusMessage = warning ? "已连接（凭据未能保存到钥匙串）" : ""
@@ -303,6 +356,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                 guard !Task.isCancelled, self.generation == currentGen else { return }
                 self.hasInitializedPath = true
                 await self.loadDirectoryInternal(path: resolvedPath, recordHistory: false)
+                self.pumpTransferQueue()
             } catch {
                 guard !Task.isCancelled, self.generation == currentGen else { return }
                 self.stopClientOnly()
@@ -314,9 +368,19 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     }
 
     func stop() {
-        for task in transferTasks.values { task.cancel() }
-        transferTasks.removeAll()
-        for idx in transfers.indices where transfers[idx].isRunning {
+        pendingUploadConflict = nil
+        editingDocument = nil
+        for queued in queuedTransferJobs {
+            queued.onFinish?(.failure(SFTPError.cancelled))
+        }
+        queuedTransferJobs.removeAll()
+        for task in runningTransferTasks.values { task.cancel() }
+        runningTransferTasks.removeAll()
+        for cb in runningTransferCallbacks.values {
+            cb(.failure(SFTPError.cancelled))
+        }
+        runningTransferCallbacks.removeAll()
+        for idx in transfers.indices where transfers[idx].isActive {
             transfers[idx].state = .cancelled
         }
         stopClientOnly()
@@ -329,6 +393,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         directoryTask?.cancel(); directoryTask = nil
         presenter.cancel(hostID: authenticationScope)
         client?.close(); client = nil
+        usesSharedTerminalMux = false
         isLoadingDirectory = false
     }
 
@@ -345,7 +410,6 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                 if backHistory.count > 32 { backHistory.removeFirst() }
             }
             if demoFileSystem[normalized] == nil {
-                // Dynamically synthesize an empty directory if navigating to an arbitrary path in Demo mode
                 demoFileSystem[normalized] = []
             }
             currentPath = normalized
@@ -444,13 +508,19 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             guard !Task.isCancelled else { isLoadingDirectory = false; return }
             isLoadingDirectory = false
             if case SFTPError.disconnected = error {
+                if usesSharedTerminalMux {
+                    // Shared terminal mux closed; seamlessly reconnect on own transport!
+                    usesSharedTerminalMux = false
+                    start(initialDirectory: path)
+                    return
+                }
                 status = .failed
             }
             errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
         }
     }
 
-    // MARK: - File Management Actions
+    // MARK: - File Management Actions (Folder, Rename, Delete, Chmod, Text Editor)
 
     func createFolder(named rawName: String) async -> Bool {
         let validName: String
@@ -532,6 +602,9 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                 if entry.kind == .directory, let children = demoFileSystem.removeValue(forKey: entry.path) {
                     demoFileSystem[newPath] = children
                 }
+                if let text = demoTextContents.removeValue(forKey: entry.path) {
+                    demoTextContents[newPath] = text
+                }
                 if parentDir == currentPath { entries = list }
                 selectedPaths = [newPath]
             }
@@ -555,6 +628,144 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         }
     }
 
+    func changePermissions(for entry: SFTPDirectoryEntry, octalString: String) async -> Bool {
+        guard let parsed = SFTPDirectoryEntry.parseOctalPermissions(octalString) else {
+            errorMessage = "请输入有效的八进制权限（如 644、755、0600）。"
+            return false
+        }
+        if isDemo {
+            let parentDir = SFTPPath.parent(of: entry.path)
+            if var list = demoFileSystem[parentDir],
+               let index = list.firstIndex(where: { $0.path == entry.path }) {
+                let typeBits = (entry.permissions ?? (entry.kind == .directory ? 0o040000 : 0o100000)) & 0o170000
+                list[index] = SFTPDirectoryEntry(
+                    name: entry.name,
+                    path: entry.path,
+                    kind: entry.kind,
+                    targetIsDirectory: entry.targetIsDirectory,
+                    size: entry.size,
+                    permissions: typeBits | parsed,
+                    modifiedAt: entry.modifiedAt
+                )
+                demoFileSystem[parentDir] = list
+                if parentDir == currentPath { entries = list }
+            }
+            errorMessage = ""
+            statusMessage = "已更新「\(entry.name)」权限为 \(String(format: "%03o", parsed))"
+            return true
+        }
+        guard let activeClient = client, status == .connected else {
+            errorMessage = "SFTP 尚未连接。"
+            return false
+        }
+        do {
+            try await activeClient.setPermissions(entry.path, permissions: parsed)
+            await loadDirectoryInternal(path: currentPath, recordHistory: false)
+            statusMessage = "已更新「\(entry.name)」权限为 \(String(format: "%03o", parsed))"
+            return true
+        } catch {
+            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            return false
+        }
+    }
+
+    func openTextEditor(for entry: SFTPDirectoryEntry) {
+        guard !entry.navigatesAsDirectory else { return }
+        if let sz = entry.size, sz > SSHSFTPClient.maxEditableTextBytes {
+            errorMessage = SFTPError.fileTooLargeForEditor(SSHSFTPClient.maxEditableTextBytes).localizedDescription
+            return
+        }
+        if isDemo {
+            let content = demoTextContents[entry.path] ?? "# \(entry.name)\n# Path: \(entry.path)\n"
+            editingDocument = EditingDocument(
+                entry: entry,
+                originalText: content,
+                draftText: content,
+                permissions: entry.permissions
+            )
+            errorMessage = ""
+            return
+        }
+        guard let activeClient = client, status == .connected else {
+            errorMessage = "SFTP 尚未连接。"
+            return
+        }
+        isLoadingDocument = true
+        errorMessage = ""
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let (text, perms) = try await activeClient.readTextFile(entry.path)
+                self.isLoadingDocument = false
+                self.editingDocument = EditingDocument(
+                    entry: entry,
+                    originalText: text,
+                    draftText: text,
+                    permissions: perms ?? entry.permissions
+                )
+            } catch {
+                self.isLoadingDocument = false
+                self.errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            }
+        }
+    }
+
+    func saveEditingDocument() async -> Bool {
+        guard var doc = editingDocument, !doc.isSaving else { return false }
+        doc.isSaving = true
+        editingDocument = doc
+        let content = doc.draftText
+        let targetEntry = doc.entry
+        if isDemo {
+            demoTextContents[targetEntry.path] = content
+            let byteCount = UInt64(content.utf8.count)
+            let parentDir = SFTPPath.parent(of: targetEntry.path)
+            if var list = demoFileSystem[parentDir],
+               let idx = list.firstIndex(where: { $0.path == targetEntry.path }) {
+                list[idx] = SFTPDirectoryEntry(
+                    name: targetEntry.name,
+                    path: targetEntry.path,
+                    kind: targetEntry.kind,
+                    targetIsDirectory: targetEntry.targetIsDirectory,
+                    size: byteCount,
+                    permissions: targetEntry.permissions,
+                    modifiedAt: Date()
+                )
+                demoFileSystem[parentDir] = list
+                if parentDir == currentPath { entries = list }
+            }
+            doc.originalText = content
+            doc.isSaving = false
+            editingDocument = doc
+            statusMessage = "已保存：\(targetEntry.name)"
+            return true
+        }
+        guard let activeClient = client, status == .connected else {
+            doc.isSaving = false
+            editingDocument = doc
+            errorMessage = "SFTP 尚未连接。"
+            return false
+        }
+        do {
+            try await activeClient.writeTextFile(content, to: targetEntry.path, permissions: doc.permissions)
+            doc.originalText = content
+            doc.isSaving = false
+            editingDocument = doc
+            statusMessage = "已保存写回：\(targetEntry.name)"
+            await loadDirectoryInternal(path: currentPath, recordHistory: false)
+            return true
+        } catch {
+            doc.isSaving = false
+            editingDocument = doc
+            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            return false
+        }
+    }
+
+    func closeTextEditor() {
+        editingDocument = nil
+    }
+
     func deleteEntries(_ targets: [SFTPDirectoryEntry]) async -> Bool {
         guard !targets.isEmpty else { return true }
         if isDemo {
@@ -562,8 +773,11 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             var list = demoFileSystem[currentPath] ?? []
             list.removeAll { removedSet.contains($0.path) }
             demoFileSystem[currentPath] = list
-            for item in targets where item.kind == .directory {
-                demoFileSystem.removeValue(forKey: item.path)
+            for item in targets {
+                demoTextContents.removeValue(forKey: item.path)
+                if item.kind == .directory {
+                    demoFileSystem.removeValue(forKey: item.path)
+                }
             }
             entries = list
             selectedPaths.subtract(removedSet)
@@ -593,7 +807,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         }
     }
 
-    // MARK: - Upload & Download Queue
+    // MARK: - Upload Conflict Protection & Bounded Transfer Queue
 
     func promptUploadPicker(in window: NSWindow?) {
         NSApp.activate(ignoringOtherApps: true)
@@ -610,19 +824,124 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             guard response == .OK else { return }
             let urls = panel.urls
             Task { @MainActor [weak self] in
-                self?.uploadURLs(urls, destinationDirectory: targetDir)
+                self?.requestUploadURLs(urls, destinationDirectory: targetDir)
             }
         }
     }
 
-    func uploadURLs(_ urls: [URL], destinationDirectory: String? = nil) {
+    /// Checks for existing remote entries in the target directory before uploading;
+    /// presents an inline confirmation bar if any filenames collide.
+    func requestUploadURLs(_ urls: [URL], destinationDirectory: String? = nil) {
+        let remoteDir = SFTPPath.normalize(destinationDirectory ?? currentPath)
+        let validURLs = urls.filter { $0.isFileURL }
+        guard !validURLs.isEmpty else { return }
+
+        if remoteDir == currentPath {
+            let existingNames = Set(entries.map(\.name))
+            let conflicts = validURLs.map(\.lastPathComponent).filter { existingNames.contains($0) }
+            if !conflicts.isEmpty {
+                pendingUploadConflict = PendingUploadConflict(
+                    urls: validURLs,
+                    destinationDirectory: remoteDir,
+                    conflictingNames: conflicts
+                )
+                return
+            }
+            uploadURLs(validURLs, destinationDirectory: remoteDir)
+            return
+        }
+
+        if isDemo {
+            let existingNames = Set((demoFileSystem[remoteDir] ?? []).map(\.name))
+            let conflicts = validURLs.map(\.lastPathComponent).filter { existingNames.contains($0) }
+            if !conflicts.isEmpty {
+                pendingUploadConflict = PendingUploadConflict(
+                    urls: validURLs,
+                    destinationDirectory: remoteDir,
+                    conflictingNames: conflicts
+                )
+                return
+            }
+            uploadURLs(validURLs, destinationDirectory: remoteDir)
+            return
+        }
+
+        guard status == .connected, let activeClient = client else {
+            errorMessage = "请先连接 SFTP 后再拖拽上传文件。"
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let remoteItems = (try? await activeClient.listDirectory(remoteDir)) ?? []
+            let existingNames = Set(remoteItems.map(\.name))
+            let conflicts = validURLs.map(\.lastPathComponent).filter { existingNames.contains($0) }
+            if !conflicts.isEmpty {
+                self.pendingUploadConflict = PendingUploadConflict(
+                    urls: validURLs,
+                    destinationDirectory: remoteDir,
+                    conflictingNames: conflicts
+                )
+            } else {
+                self.uploadURLs(validURLs, destinationDirectory: remoteDir)
+            }
+        }
+    }
+
+    func resolveUploadConflict(_ resolution: UploadConflictResolution) {
+        guard let conflict = pendingUploadConflict else { return }
+        pendingUploadConflict = nil
+
+        switch resolution {
+        case .overwrite:
+            uploadURLs(conflict.urls, destinationDirectory: conflict.destinationDirectory)
+
+        case .skipExisting:
+            let conflictSet = Set(conflict.conflictingNames)
+            let remaining = conflict.urls.filter { !conflictSet.contains($0.lastPathComponent) }
+            if remaining.isEmpty {
+                statusMessage = "已跳过同名文件"
+            } else {
+                uploadURLs(remaining, destinationDirectory: conflict.destinationDirectory)
+            }
+
+        case .keepBoth:
+            var occupied: Set<String>
+            if conflict.destinationDirectory == currentPath {
+                occupied = Set(entries.map(\.name))
+            } else if isDemo {
+                occupied = Set((demoFileSystem[conflict.destinationDirectory] ?? []).map(\.name))
+            } else {
+                occupied = Set(conflict.conflictingNames)
+            }
+            var overrides: [URL: String] = [:]
+            for url in conflict.urls {
+                let original = url.lastPathComponent
+                let unique = SFTPDirectoryEntry.uniqueNonConflictingName(original, existingNames: occupied)
+                occupied.insert(unique)
+                if unique != original {
+                    overrides[url] = unique
+                }
+            }
+            uploadURLs(conflict.urls, destinationDirectory: conflict.destinationDirectory, overrideNames: overrides)
+        }
+    }
+
+    func dismissUploadConflict() {
+        pendingUploadConflict = nil
+    }
+
+    func uploadURLs(
+        _ urls: [URL],
+        destinationDirectory: String? = nil,
+        overrideNames: [URL: String] = [:]
+    ) {
         let remoteDir = SFTPPath.normalize(destinationDirectory ?? currentPath)
         let validURLs = urls.filter { $0.isFileURL }
         guard !validURLs.isEmpty else { return }
 
         if isDemo {
             for url in validURLs {
-                let name = url.lastPathComponent
+                let name = overrideNames[url] ?? url.lastPathComponent
                 let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
                 let size = UInt64(max(0, (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 4_096))
                 let remotePath = SFTPPath.join(remoteDir, name)
@@ -639,6 +958,9 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                     state: .completed(localURL: url),
                     startedAt: Date()
                 ), at: 0)
+                if !isDir, let text = try? String(contentsOf: url, encoding: .utf8) {
+                    demoTextContents[remotePath] = text
+                }
                 var list = demoFileSystem[remoteDir] ?? []
                 list.removeAll { $0.name == name }
                 list.append(SFTPDirectoryEntry(
@@ -658,69 +980,71 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                     entries = list
                 }
             }
-            statusMessage = "DEMO · 已模拟上传 \(validURLs.count) 项至 \(remoteDir)"
+            statusMessage = "DEMO · 已上传 \(validURLs.count) 项至 \(remoteDir)"
             return
         }
 
-        guard status == .connected, let activeClient = client else {
+        guard status == .connected, client != nil else {
             errorMessage = "请先连接 SFTP 后再拖拽上传文件。"
             return
         }
 
         for url in validURLs {
             let itemID = UUID()
-            let name = url.lastPathComponent
-            let remotePath = SFTPPath.join(remoteDir, name)
+            let customName = overrideNames[url]
+            let displayName = customName ?? url.lastPathComponent
+            let remotePath = SFTPPath.join(remoteDir, displayName)
             let initialTotal = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64(max(0, $0)) }
             let item = TransferItem(
                 id: itemID,
-                name: name,
+                name: displayName,
                 direction: .upload,
                 remotePath: remotePath,
                 localURL: url,
                 transferredBytes: 0,
                 totalBytes: initialTotal,
                 speedBytesPerSecond: 0,
-                state: .running,
+                state: .queued,
                 startedAt: Date()
             )
             transfers.insert(item, at: 0)
             trimTransfersIfNeeded()
 
-            let task = Task { [weak self] in
-                let startedTime = ProcessInfo.processInfo.systemUptime
-                do {
-                    try await activeClient.uploadItem(localURL: url, remoteParentDirectory: remoteDir) { [weak self] current, total in
-                        let elapsed = max(0.05, ProcessInfo.processInfo.systemUptime - startedTime)
-                        let speed = Double(current) / elapsed
-                        Task { @MainActor [weak self] in
-                            self?.updateTransferProgress(id: itemID, transferred: current, total: total, speed: speed)
+            enqueueTransferJob(id: itemID, onFinish: nil) { [weak self] in
+                Task { [weak self] in
+                    guard let self, let activeClient = self.client else {
+                        await MainActor.run { [weak self] in
+                            self?.finishTransfer(id: itemID, state: .failed("SFTP 连接已断开。"), error: SFTPError.disconnected)
                         }
+                        return
                     }
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        self.finishTransfer(id: itemID, state: .completed(localURL: url))
-                        self.statusMessage = "上传完成：\(name)"
-                        if self.currentPath == remoteDir {
-                            self.refresh()
+                    let throttler = TransferProgressThrottler()
+                    do {
+                        try await activeClient.uploadItem(
+                            localURL: url,
+                            remoteParentDirectory: remoteDir,
+                            overrideName: customName
+                        ) { [weak self] current, total in
+                            guard let sample = throttler.record(transferred: current, total: total) else { return }
+                            Task { @MainActor [weak self] in
+                                self?.updateTransferProgress(id: itemID, transferred: sample.bytes, total: sample.total, speed: sample.speed)
+                            }
                         }
-                    }
-                } catch {
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        if case SFTPError.cancelled = error {
-                            self.finishTransfer(id: itemID, state: .cancelled)
-                        } else if error is CancellationError {
-                            self.finishTransfer(id: itemID, state: .cancelled)
-                        } else {
-                            let clean = SSHOutputSanitizer.clean(error.localizedDescription)
-                            self.finishTransfer(id: itemID, state: .failed(clean))
-                            self.errorMessage = clean
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            self.finishTransfer(id: itemID, state: .completed(localURL: url), error: nil)
+                            self.statusMessage = "上传完成：\(displayName)"
+                            if self.currentPath == remoteDir {
+                                self.refresh()
+                            }
+                        }
+                    } catch {
+                        await MainActor.run { [weak self] in
+                            self?.handleTransferTaskError(id: itemID, error: error)
                         }
                     }
                 }
             }
-            transferTasks[itemID] = task
         }
     }
 
@@ -775,7 +1099,20 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         }
     }
 
-    func downloadSingleEntry(_ entry: SFTPDirectoryEntry, toExactLocalURL destinationURL: URL) {
+    /// Used by `NSFilePromiseProvider` when a user drags a file directly out of SFTP onto Finder/Desktop.
+    func downloadEntryForFilePromise(_ entry: SFTPDirectoryEntry, toExactLocalURL destinationURL: URL) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            downloadSingleEntry(entry, toExactLocalURL: destinationURL) { result in
+                continuation.resume(with: result)
+            }
+        }
+    }
+
+    func downloadSingleEntry(
+        _ entry: SFTPDirectoryEntry,
+        toExactLocalURL destinationURL: URL,
+        completion: ((Result<Void, Error>) -> Void)? = nil
+    ) {
         if isDemo {
             let size = entry.size ?? 2_048
             do {
@@ -783,7 +1120,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                     try FileManager.default.createDirectory(at: destinationURL, withIntermediateDirectories: true)
                 } else {
                     try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let sampleText = "# SSH Mon DEMO downloaded file: \(entry.path)\n"
+                    let sampleText = demoTextContents[entry.path] ?? "# SSH Mon DEMO downloaded file: \(entry.path)\n"
                     try Data(sampleText.utf8).write(to: destinationURL, options: .atomic)
                 }
                 transfers.insert(TransferItem(
@@ -799,14 +1136,18 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                     startedAt: Date()
                 ), at: 0)
                 statusMessage = "DEMO · 已下载至 \(destinationURL.lastPathComponent)"
+                completion?(.success(()))
             } catch {
                 errorMessage = "本地写入失败：\(error.localizedDescription)"
+                completion?(.failure(error))
             }
             return
         }
 
-        guard status == .connected, let activeClient = client else {
+        guard status == .connected, client != nil else {
+            let err = SFTPError.disconnected
             errorMessage = "SFTP 尚未连接。"
+            completion?(.failure(err))
             return
         }
 
@@ -820,65 +1161,107 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             transferredBytes: 0,
             totalBytes: entry.size,
             speedBytesPerSecond: 0,
-            state: .running,
+            state: .queued,
             startedAt: Date()
         )
         transfers.insert(item, at: 0)
         trimTransfersIfNeeded()
 
-        let task = Task { [weak self] in
-            let startedTime = ProcessInfo.processInfo.systemUptime
-            do {
-                if entry.navigatesAsDirectory {
-                    try await activeClient.downloadDirectory(remotePath: entry.path, localDirectoryURL: destinationURL) { [weak self] current, total in
-                        let elapsed = max(0.05, ProcessInfo.processInfo.systemUptime - startedTime)
-                        let speed = Double(current) / elapsed
-                        Task { @MainActor [weak self] in
-                            self?.updateTransferProgress(id: itemID, transferred: current, total: total, speed: speed)
-                        }
+        enqueueTransferJob(id: itemID, onFinish: completion) { [weak self] in
+            Task { [weak self] in
+                guard let self, let activeClient = self.client else {
+                    await MainActor.run { [weak self] in
+                        self?.finishTransfer(id: itemID, state: .failed("SFTP 连接已断开。"), error: SFTPError.disconnected)
                     }
-                } else {
-                    try await activeClient.downloadFile(remotePath: entry.path, expectedSize: entry.size, localURL: destinationURL) { [weak self] current, total in
-                        let elapsed = max(0.05, ProcessInfo.processInfo.systemUptime - startedTime)
-                        let speed = Double(current) / elapsed
-                        Task { @MainActor [weak self] in
-                            self?.updateTransferProgress(id: itemID, transferred: current, total: total, speed: speed)
+                    return
+                }
+                let throttler = TransferProgressThrottler()
+                do {
+                    if entry.navigatesAsDirectory {
+                        try await activeClient.downloadDirectory(remotePath: entry.path, localDirectoryURL: destinationURL) { [weak self] current, total in
+                            guard let sample = throttler.record(transferred: current, total: total) else { return }
+                            Task { @MainActor [weak self] in
+                                self?.updateTransferProgress(id: itemID, transferred: sample.bytes, total: sample.total, speed: sample.speed)
+                            }
                         }
-                    }
-                }
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.finishTransfer(id: itemID, state: .completed(localURL: destinationURL))
-                    self.statusMessage = "已下载：\(entry.name)"
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if case SFTPError.cancelled = error {
-                        self.finishTransfer(id: itemID, state: .cancelled)
-                    } else if error is CancellationError {
-                        self.finishTransfer(id: itemID, state: .cancelled)
                     } else {
-                        let clean = SSHOutputSanitizer.clean(error.localizedDescription)
-                        self.finishTransfer(id: itemID, state: .failed(clean))
-                        self.errorMessage = clean
+                        try await activeClient.downloadFile(remotePath: entry.path, expectedSize: entry.size, localURL: destinationURL) { [weak self] current, total in
+                            guard let sample = throttler.record(transferred: current, total: total) else { return }
+                            Task { @MainActor [weak self] in
+                                self?.updateTransferProgress(id: itemID, transferred: sample.bytes, total: sample.total, speed: sample.speed)
+                            }
+                        }
+                    }
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.finishTransfer(id: itemID, state: .completed(localURL: destinationURL), error: nil)
+                        self.statusMessage = "已下载：\(entry.name)"
+                    }
+                } catch {
+                    await MainActor.run { [weak self] in
+                        self?.handleTransferTaskError(id: itemID, error: error)
                     }
                 }
             }
         }
-        transferTasks[itemID] = task
     }
 
-    func cancelTransfer(_ id: UUID) {
-        transferTasks[id]?.cancel()
-        transferTasks.removeValue(forKey: id)
-        if let idx = transfers.firstIndex(where: { $0.id == id }) {
-            transfers[idx].state = .cancelled
+    private func enqueueTransferJob(
+        id: UUID,
+        onFinish: ((Result<Void, Error>) -> Void)?,
+        execute: @escaping @MainActor () -> Task<Void, Never>
+    ) {
+        queuedTransferJobs.append(QueuedTransferJob(id: id, execute: execute, onFinish: onFinish))
+        pumpTransferQueue()
+    }
+
+    private func pumpTransferQueue() {
+        while runningTransferTasks.count < Self.maxConcurrentTransfers, !queuedTransferJobs.isEmpty {
+            let nextJob = queuedTransferJobs.removeFirst()
+            guard let idx = transfers.firstIndex(where: { $0.id == nextJob.id }),
+                  transfers[idx].state == .queued else {
+                nextJob.onFinish?(.failure(SFTPError.cancelled))
+                continue
+            }
+            transfers[idx].state = .running
+            if let cb = nextJob.onFinish {
+                runningTransferCallbacks[nextJob.id] = cb
+            }
+            runningTransferTasks[nextJob.id] = nextJob.execute()
         }
     }
 
+    private func handleTransferTaskError(id: UUID, error: Error) {
+        if case SFTPError.cancelled = error {
+            finishTransfer(id: id, state: .cancelled, error: SFTPError.cancelled)
+        } else if error is CancellationError {
+            finishTransfer(id: id, state: .cancelled, error: SFTPError.cancelled)
+        } else {
+            let clean = SSHOutputSanitizer.clean(error.localizedDescription)
+            finishTransfer(id: id, state: .failed(clean), error: error)
+            errorMessage = clean
+        }
+    }
+
+    func cancelTransfer(_ id: UUID) {
+        if let qIdx = queuedTransferJobs.firstIndex(where: { $0.id == id }) {
+            let removed = queuedTransferJobs.remove(at: qIdx)
+            removed.onFinish?(.failure(SFTPError.cancelled))
+        }
+        runningTransferTasks[id]?.cancel()
+        runningTransferTasks.removeValue(forKey: id)
+        if let cb = runningTransferCallbacks.removeValue(forKey: id) {
+            cb(.failure(SFTPError.cancelled))
+        }
+        if let idx = transfers.firstIndex(where: { $0.id == id }) {
+            transfers[idx].speedBytesPerSecond = 0
+            transfers[idx].state = .cancelled
+        }
+        pumpTransferQueue()
+    }
+
     func clearFinishedTransfers() {
-        transfers.removeAll { !$0.isRunning }
+        transfers.removeAll { !$0.isActive }
     }
 
     func revealInFinder(_ url: URL) {
@@ -892,19 +1275,27 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         transfers[idx].speedBytesPerSecond = speed
     }
 
-    private func finishTransfer(id: UUID, state: TransferItem.State) {
-        transferTasks.removeValue(forKey: id)
-        guard let idx = transfers.firstIndex(where: { $0.id == id }) else { return }
-        if case .completed = state, let total = transfers[idx].totalBytes {
-            transfers[idx].transferredBytes = max(transfers[idx].transferredBytes, total)
+    private func finishTransfer(id: UUID, state: TransferItem.State, error: Error?) {
+        runningTransferTasks.removeValue(forKey: id)
+        let callback = runningTransferCallbacks.removeValue(forKey: id)
+        if let idx = transfers.firstIndex(where: { $0.id == id }) {
+            if case .completed = state, let total = transfers[idx].totalBytes {
+                transfers[idx].transferredBytes = max(transfers[idx].transferredBytes, total)
+            }
+            transfers[idx].speedBytesPerSecond = 0
+            transfers[idx].state = state
         }
-        transfers[idx].speedBytesPerSecond = 0
-        transfers[idx].state = state
+        if let error {
+            callback?(.failure(error))
+        } else {
+            callback?(.success(()))
+        }
+        pumpTransferQueue()
     }
 
     private func trimTransfersIfNeeded() {
-        guard transfers.count > 40 else { return }
-        while transfers.count > 40, let lastFinished = transfers.lastIndex(where: { !$0.isRunning }) {
+        guard transfers.count > 60 else { return }
+        while transfers.count > 60, let lastFinished = transfers.lastIndex(where: { !$0.isActive }) {
             transfers.remove(at: lastFinished)
         }
     }
@@ -913,6 +1304,47 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
 
     private func seedDemoFileSystem() {
         let now = Date()
+        demoTextContents = [
+            "/home/deploy/docker-compose.yml": """
+            services:
+              api:
+                image: ghcr.io/acme/api:2026.11
+                restart: always
+                ports:
+                  - "8080:8080"
+                env_file: ./app/.env.production
+              redis:
+                image: redis:7-alpine
+            """,
+            "/home/deploy/deploy.sh": """
+            #!/usr/bin/env bash
+            set -euo pipefail
+            cd /home/deploy
+            docker compose pull && docker compose up -d
+            """,
+            "/home/deploy/app/.env.production": """
+            NODE_ENV=production
+            PORT=8080
+            LOG_LEVEL=info
+            """,
+            "/home/deploy/app/config.yaml": """
+            server:
+              listen: 0.0.0.0:8080
+              workers: 4
+            """,
+            "/etc/nginx/nginx.conf": """
+            worker_processes auto;
+            events { worker_connections 4096; }
+            http {
+                sendfile on;
+                keepalive_timeout 65;
+            }
+            """,
+            "/srv/app/README.md": """
+            # Production Release Bundle
+            Managed via SSH Mon SFTP Workspace.
+            """
+        ]
         demoFileSystem = [
             "/": [
                 SFTPDirectoryEntry(name: "etc", path: "/etc", kind: .directory, targetIsDirectory: true, permissions: 0o040755, modifiedAt: now.addingTimeInterval(-86_400 * 10)),
@@ -967,5 +1399,53 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                 SFTPDirectoryEntry(name: "error.log", path: "/var/log/nginx/error.log", kind: .regularFile, size: 42_180, permissions: 0o100640, modifiedAt: now.addingTimeInterval(-420))
             ]
         ]
+    }
+}
+
+/// Throttles high-frequency chunk progress callbacks (~80 ms cadence) and computes
+/// an exponentially smoothed transfer rate so gigabit SFTP streams do not flood `@MainActor`.
+final class TransferProgressThrottler: @unchecked Sendable {
+    struct Sample: Sendable {
+        let bytes: UInt64
+        let total: UInt64?
+        let speed: Double
+    }
+
+    private let lock = NSLock()
+    private let minInterval: TimeInterval
+    private var startedAt: TimeInterval
+    private var lastEmitAt: TimeInterval = 0
+    private var lastEmitBytes: UInt64 = 0
+    private var smoothedSpeed: Double = 0
+
+    init(minInterval: TimeInterval = 0.08) {
+        self.minInterval = minInterval
+        self.startedAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    func record(transferred: UInt64, total: UInt64?) -> Sample? {
+        let now = ProcessInfo.processInfo.systemUptime
+        return lock.withLock {
+            let isComplete = total.map { $0 > 0 && transferred >= $0 } ?? false
+            let dt = now - lastEmitAt
+            guard lastEmitAt == 0 || dt >= minInterval || isComplete else {
+                return nil
+            }
+            let instantSpeed: Double
+            if lastEmitAt > 0, dt > 0.005, transferred >= lastEmitBytes {
+                instantSpeed = Double(transferred - lastEmitBytes) / dt
+            } else {
+                let totalElapsed = max(0.02, now - startedAt)
+                instantSpeed = Double(transferred) / totalElapsed
+            }
+            if smoothedSpeed <= 0 {
+                smoothedSpeed = instantSpeed
+            } else {
+                smoothedSpeed = smoothedSpeed * 0.65 + instantSpeed * 0.35
+            }
+            lastEmitAt = now
+            lastEmitBytes = transferred
+            return Sample(bytes: transferred, total: total, speed: smoothedSpeed)
+        }
     }
 }

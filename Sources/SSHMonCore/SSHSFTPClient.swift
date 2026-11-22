@@ -9,6 +9,8 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
     case invalidFileName(String)
     case unsupportedPeerDirect
     case peerDirectFailed(String)
+    case fileTooLargeForEditor(UInt64)
+    case binaryFileNotEditable
     case cancelled
 
     public static let statusOK: UInt32 = 0
@@ -41,6 +43,10 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
             return "当前节点暂不支持 SFTP 文件通道。"
         case .peerDirectFailed(let detail):
             return detail
+        case .fileTooLargeForEditor(let limit):
+            return "文件超过在线快速编辑上限（\(limit / 1024) KiB），请下载到本地编辑。"
+        case .binaryFileNotEditable:
+            return "该文件为二进制或非 UTF-8 文本格式，暂不支持在线文本编辑，请直接下载查看。"
         case .cancelled:
             return "传输已取消。"
         }
@@ -231,6 +237,47 @@ public struct SFTPDirectoryEntry: Identifiable, Equatable, Sendable {
         }
         return String(chars)
     }
+
+    public var octalPermissions: String {
+        let low = (permissions ?? (kind == .directory ? 0o755 : 0o644)) & 0o7777
+        if low > 0o777 {
+            return String(format: "%04o", low)
+        }
+        return String(format: "%03o", low)
+    }
+
+    public static func parseOctalPermissions(_ raw: String) -> UInt32? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...4).contains(trimmed.count),
+              trimmed.unicodeScalars.allSatisfy({ $0.value >= 0x30 && $0.value <= 0x37 }),
+              let value = UInt32(trimmed, radix: 8),
+              value <= 0o7777 else {
+            return nil
+        }
+        return value
+    }
+
+    public static func uniqueNonConflictingName(_ originalName: String, existingNames: Set<String>) -> String {
+        guard existingNames.contains(originalName) else { return originalName }
+        let ns = originalName as NSString
+        let ext = ns.pathExtension
+        let stem: String
+        let suffixDot: String
+        if !ext.isEmpty && originalName != ".\(ext)" {
+            stem = ns.deletingPathExtension
+            suffixDot = ".\(ext)"
+        } else {
+            stem = originalName
+            suffixDot = ""
+        }
+        for index in 2...999 {
+            let candidate = "\(stem)-\(index)\(suffixDot)"
+            if !existingNames.contains(candidate) {
+                return candidate
+            }
+        }
+        return "\(stem)-\(UUID().uuidString.prefix(6))\(suffixDot)"
+    }
 }
 
 // MARK: - SFTP v3 Binary Wire Codec
@@ -397,8 +444,10 @@ struct SFTPBufferReader {
 /// (such as `/usr/bin/ssh ... -s sftp` or `/usr/libexec/sftp-server`).
 public final class SSHSFTPClient: @unchecked Sendable {
     public static let maxPacketLength: UInt32 = 4 * 1_024 * 1_024
-    public static let transferChunkSize: Int = 32_768
-    public static let maxPipelineDepth: Int = 6
+    public static let transferChunkSize: Int = 65_536
+    public static let readChunkSize: Int = 32_768
+    public static let maxPipelineDepth: Int = 8
+    public static let maxEditableTextBytes: UInt64 = 512 * 1_024
 
     private static let openRead: UInt32 = 0x0000_0001
     private static let openWrite: UInt32 = 0x0000_0002
@@ -479,6 +528,45 @@ public final class SSHSFTPClient: @unchecked Sendable {
             return (client, launch.credentialWarning)
         } catch {
             transport.cancel()
+            throw error
+        }
+    }
+
+    /// Attaches a fresh SFTP subsystem stream onto an already-authenticated terminal
+    /// ControlMaster without taking ownership of its lifecycle (avoiding duplicate 2FA prompts).
+    public static func connectReusing(existingConnection: SSHInteractiveConnection) async throws -> SSHSFTPClient {
+        guard await existingConnection.checkAlive() else {
+            throw SSHError.connectionFailed
+        }
+        let (proc, input, output, err) = try existingConnection.makeSFTPSubsystemProcess()
+        do {
+            try proc.run()
+        } catch {
+            try? input.fileHandleForReading.close(); try? input.fileHandleForWriting.close()
+            try? output.fileHandleForReading.close(); try? output.fileHandleForWriting.close()
+            try? err.fileHandleForReading.close(); try? err.fileHandleForWriting.close()
+            throw SSHError.localPreparationFailed(error.localizedDescription)
+        }
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        try? err.fileHandleForWriting.close()
+        let errRead = err.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            defer { try? errRead.close() }
+            while SSHStreamPipe.readChunk(from: errRead, maxBytes: 4_096) != nil {}
+        }
+        let client = SSHSFTPClient(
+            writeHandle: input.fileHandleForWriting,
+            readHandle: output.fileHandleForReading,
+            errorHandle: nil,
+            process: proc,
+            ownedConnection: nil
+        )
+        do {
+            try await client.performHandshake()
+            return client
+        } catch {
+            client.close()
             throw error
         }
     }
@@ -710,10 +798,45 @@ public final class SSHSFTPClient: @unchecked Sendable {
             throw error
         }
 
-        // Resolve symlink targets concurrently in small batches so folder symlinks navigate naturally.
+        // Resolve symlink targets concurrently in bounded batches (up to 12 in flight)
+        // so directories like /usr/bin with hundreds of symlinks load in milliseconds.
+        let filteredRaw = rawEntries.filter { $0.name != "." && $0.name != ".." && !$0.name.isEmpty }
+        var symlinkResolutions: [Int: (isDir: Bool, size: UInt64?)] = [:]
+        let symlinkIndices = filteredRaw.enumerated().compactMap { index, item in
+            item.attrs.isSymlink ? index : nil
+        }
+
+        if !symlinkIndices.isEmpty {
+            let batchSize = 12
+            var cursor = 0
+            while cursor < symlinkIndices.count {
+                try Task.checkCancellation()
+                let end = min(cursor + batchSize, symlinkIndices.count)
+                let slice = symlinkIndices[cursor..<end]
+                await withTaskGroup(of: (Int, Bool, UInt64?)?.self) { group in
+                    for idx in slice {
+                        let fullPath = SFTPPath.join(normalizedDir, filteredRaw[idx].name)
+                        group.addTask { [self] in
+                            guard let targetAttrs = try? await self.stat(fullPath, followSymlinks: true) else {
+                                return nil
+                            }
+                            return (idx, targetAttrs.isDirectory, targetAttrs.isDirectory ? nil : targetAttrs.size)
+                        }
+                    }
+                    for await resolved in group {
+                        if let (idx, isDir, sz) = resolved {
+                            symlinkResolutions[idx] = (isDir, sz)
+                        }
+                    }
+                }
+                cursor = end
+            }
+        }
+
         var entries: [SFTPDirectoryEntry] = []
-        entries.reserveCapacity(rawEntries.count)
-        for (name, attrs) in rawEntries where name != "." && name != ".." && !name.isEmpty {
+        entries.reserveCapacity(filteredRaw.count)
+        for (index, item) in filteredRaw.enumerated() {
+            let (name, attrs) = item
             let fullPath = SFTPPath.join(normalizedDir, name)
             let kind: SFTPDirectoryEntry.Kind
             if attrs.isDirectory {
@@ -725,16 +848,8 @@ public final class SSHSFTPClient: @unchecked Sendable {
             } else {
                 kind = .other
             }
-            var targetIsDir = false
-            var resolvedSize = attrs.size
-            if kind == .symlink {
-                if let targetAttrs = try? await stat(fullPath, followSymlinks: true) {
-                    targetIsDir = targetAttrs.isDirectory
-                    if !targetIsDir, let s = targetAttrs.size {
-                        resolvedSize = s
-                    }
-                }
-            }
+            let targetIsDir = symlinkResolutions[index]?.isDir ?? false
+            let resolvedSize = symlinkResolutions[index]?.size ?? attrs.size
             entries.append(SFTPDirectoryEntry(
                 name: name,
                 path: fullPath,
@@ -819,6 +934,96 @@ public final class SSHSFTPClient: @unchecked Sendable {
         try verifyOKStatus(type: type, payload: payload)
     }
 
+    public func readTextFile(
+        _ remotePath: String,
+        maxBytes: UInt64 = maxEditableTextBytes
+    ) async throws -> (text: String, permissions: UInt32?) {
+        try Task.checkCancellation()
+        let attrs = try await stat(remotePath, followSymlinks: true)
+        if let size = attrs.size, size > maxBytes {
+            throw SFTPError.fileTooLargeForEditor(maxBytes)
+        }
+        let handle = try await openFile(remotePath, pflags: Self.openRead, attrs: SFTPFileAttributes())
+        var collected = Data()
+        if let size = attrs.size, size > 0 {
+            collected.reserveCapacity(Int(min(size, maxBytes)))
+        }
+        do {
+            var offset: UInt64 = 0
+            while true {
+                try Task.checkCancellation()
+                let chunk = try await readChunk(handle: handle, offset: offset, length: UInt32(Self.readChunkSize))
+                if chunk.isEmpty { break }
+                if UInt64(collected.count + chunk.count) > maxBytes {
+                    throw SFTPError.fileTooLargeForEditor(maxBytes)
+                }
+                if chunk.contains(0) {
+                    throw SFTPError.binaryFileNotEditable
+                }
+                collected.append(chunk)
+                offset += UInt64(chunk.count)
+            }
+            try await closeHandle(handle)
+        } catch {
+            try? await closeHandle(handle)
+            throw error
+        }
+        guard let decoded = String(data: collected, encoding: .utf8) else {
+            throw SFTPError.binaryFileNotEditable
+        }
+        return (decoded, attrs.permissions)
+    }
+
+    public func writeTextFile(
+        _ text: String,
+        to remotePath: String,
+        permissions: UInt32? = nil
+    ) async throws {
+        try Task.checkCancellation()
+        let payload = Data(text.utf8)
+        let resolvedPerms = ((permissions ?? 0o644) & 0o7777)
+        let canPosix = lock.withLock { supportsPosixRename }
+
+        if canPosix {
+            let parent = SFTPPath.parent(of: remotePath)
+            let baseName = (remotePath as NSString).lastPathComponent
+            let tempRemote = SFTPPath.join(parent, ".\(baseName).sshmon-tmp-\(UUID().uuidString.prefix(8))")
+            do {
+                try await writeInMemoryBuffer(payload, to: tempRemote, permissions: resolvedPerms)
+                try await rename(from: tempRemote, to: remotePath, overwrite: true)
+                return
+            } catch {
+                try? await removeFile(tempRemote)
+                if error is CancellationError { throw SFTPError.cancelled }
+                if case SFTPError.cancelled = error { throw error }
+                // Fall back to direct in-place write (e.g. bind-mounted file or restricted parent directory)
+            }
+        }
+        try await writeInMemoryBuffer(payload, to: remotePath, permissions: resolvedPerms)
+    }
+
+    private func writeInMemoryBuffer(_ payload: Data, to remotePath: String, permissions: UInt32) async throws {
+        let handle = try await openFile(
+            remotePath,
+            pflags: Self.openWrite | Self.openCreate | Self.openTruncate,
+            attrs: SFTPFileAttributes(permissions: permissions)
+        )
+        do {
+            var offset = 0
+            while offset < payload.count {
+                try Task.checkCancellation()
+                let end = min(offset + Self.transferChunkSize, payload.count)
+                let slice = Data(payload[offset..<end])
+                try await writeChunk(handle: handle, offset: UInt64(offset), data: slice)
+                offset = end
+            }
+            try await closeHandle(handle)
+        } catch {
+            try? await closeHandle(handle)
+            throw error
+        }
+    }
+
     public func uploadFile(
         localURL: URL,
         remotePath: String,
@@ -885,16 +1090,24 @@ public final class SSHSFTPClient: @unchecked Sendable {
     public func uploadItem(
         localURL: URL,
         remoteParentDirectory: String,
+        overrideName: String? = nil,
         progress: (@Sendable (UInt64, UInt64) -> Void)? = nil
     ) async throws {
         let totalBytes = Self.computeLocalTotalSize(at: localURL)
         let counter = TransferByteAccumulator(total: totalBytes, callback: progress)
-        try await uploadItemRecursive(localURL: localURL, remoteParentDirectory: remoteParentDirectory, accumulator: counter, depth: 0)
+        try await uploadItemRecursive(
+            localURL: localURL,
+            remoteParentDirectory: remoteParentDirectory,
+            overrideName: overrideName,
+            accumulator: counter,
+            depth: 0
+        )
     }
 
     private func uploadItemRecursive(
         localURL: URL,
         remoteParentDirectory: String,
+        overrideName: String? = nil,
         accumulator: TransferByteAccumulator,
         depth: Int
     ) async throws {
@@ -902,7 +1115,8 @@ public final class SSHSFTPClient: @unchecked Sendable {
             throw SFTPError.localFileError("本地文件夹层级过深。")
         }
         if Task.isCancelled { throw SFTPError.cancelled }
-        let name = try SFTPPath.validateSingleName(localURL.lastPathComponent)
+        let rawName = (depth == 0 ? overrideName : nil) ?? localURL.lastPathComponent
+        let name = try SFTPPath.validateSingleName(rawName)
         let remoteTarget = SFTPPath.join(remoteParentDirectory, name)
         let values = try localURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         if values.isSymbolicLink == true {
@@ -971,17 +1185,79 @@ public final class SSHSFTPClient: @unchecked Sendable {
         progress?(0, resolvedTotal)
 
         do {
-            while true {
-                if Task.isCancelled { throw SFTPError.cancelled }
-                let chunk = try await readChunk(handle: handle, offset: offset, length: UInt32(Self.transferChunkSize))
-                if chunk.isEmpty { break }
-                do {
-                    try localWrite.write(contentsOf: chunk)
-                } catch {
-                    throw SFTPError.localFileError(error.localizedDescription)
+            if let expectedTotal = resolvedTotal, expectedTotal > UInt64(Self.readChunkSize) {
+                // High-throughput sliding-window pipelined reads (up to 8 in-flight chunks = 256 KiB window).
+                var requestedOffset: UInt64 = 0
+                var inFlight: [Task<Data, Error>] = []
+
+                func enqueueNextIfAvailable() {
+                    guard requestedOffset < expectedTotal else { return }
+                    let remaining = expectedTotal - requestedOffset
+                    let reqLen = UInt32(min(UInt64(Self.readChunkSize), remaining))
+                    let slotOffset = requestedOffset
+                    requestedOffset += UInt64(reqLen)
+                    let readTask = Task {
+                        try await self.readExactOrEOF(handle: handle, offset: slotOffset, length: reqLen)
+                    }
+                    inFlight.append(readTask)
                 }
-                offset += UInt64(chunk.count)
-                progress?(offset, resolvedTotal)
+
+                while inFlight.count < Self.maxPipelineDepth && requestedOffset < expectedTotal {
+                    enqueueNextIfAvailable()
+                }
+
+                do {
+                    while !inFlight.isEmpty {
+                        if Task.isCancelled { throw SFTPError.cancelled }
+                        let oldest = inFlight.removeFirst()
+                        let chunk = try await oldest.value
+                        if !chunk.isEmpty {
+                            do {
+                                try localWrite.write(contentsOf: chunk)
+                            } catch {
+                                throw SFTPError.localFileError(error.localizedDescription)
+                            }
+                            offset += UInt64(chunk.count)
+                            progress?(offset, expectedTotal)
+                        }
+                        if chunk.count < Self.readChunkSize && offset < expectedTotal {
+                            // File truncated concurrently on server; cancel speculative reads and finish tail sequentially.
+                            for task in inFlight { task.cancel() }
+                            inFlight.removeAll()
+                            break
+                        }
+                        enqueueNextIfAvailable()
+                    }
+                    // Drain any extra bytes if the file grew on the server during download.
+                    while true {
+                        if Task.isCancelled { throw SFTPError.cancelled }
+                        let tail = try await readChunk(handle: handle, offset: offset, length: UInt32(Self.readChunkSize))
+                        if tail.isEmpty { break }
+                        do {
+                            try localWrite.write(contentsOf: tail)
+                        } catch {
+                            throw SFTPError.localFileError(error.localizedDescription)
+                        }
+                        offset += UInt64(tail.count)
+                        progress?(offset, max(offset, expectedTotal))
+                    }
+                } catch {
+                    for task in inFlight { task.cancel() }
+                    throw error
+                }
+            } else {
+                while true {
+                    if Task.isCancelled { throw SFTPError.cancelled }
+                    let chunk = try await readChunk(handle: handle, offset: offset, length: UInt32(Self.readChunkSize))
+                    if chunk.isEmpty { break }
+                    do {
+                        try localWrite.write(contentsOf: chunk)
+                    } catch {
+                        throw SFTPError.localFileError(error.localizedDescription)
+                    }
+                    offset += UInt64(chunk.count)
+                    progress?(offset, resolvedTotal)
+                }
             }
             try? localWrite.close()
             try await closeHandle(handle)
@@ -1001,6 +1277,83 @@ public final class SSHSFTPClient: @unchecked Sendable {
         }
     }
 
+    private func readExactOrEOF(handle: Data, offset: UInt64, length: UInt32) async throws -> Data {
+        var collected = Data()
+        collected.reserveCapacity(Int(length))
+        while collected.count < Int(length) {
+            try Task.checkCancellation()
+            let piece = try await readChunk(
+                handle: handle,
+                offset: offset + UInt64(collected.count),
+                length: length - UInt32(collected.count)
+            )
+            if piece.isEmpty { break }
+            collected.append(piece)
+        }
+        return collected
+    }
+
+    private struct DirectoryDownloadNode: Sendable {
+        let localDirectoryURL: URL
+        let files: [(remotePath: String, localURL: URL, size: UInt64)]
+        let subdirectories: [DirectoryDownloadNode]
+    }
+
+    private func buildDirectoryDownloadPlan(
+        remotePath: String,
+        localDirectoryURL: URL,
+        depth: Int
+    ) async throws -> (plan: DirectoryDownloadNode, totalBytes: UInt64) {
+        guard depth <= 32 else {
+            throw SFTPError.localFileError("远端目录层级过深。")
+        }
+        try Task.checkCancellation()
+        let entries = try await listDirectory(remotePath)
+        var files: [(remotePath: String, localURL: URL, size: UInt64)] = []
+        var subdirs: [DirectoryDownloadNode] = []
+        var total: UInt64 = 0
+        for entry in entries {
+            try Task.checkCancellation()
+            let childLocal = localDirectoryURL.appendingPathComponent(entry.name, isDirectory: entry.kind == .directory)
+            if entry.kind == .directory {
+                let (subPlan, subTotal) = try await buildDirectoryDownloadPlan(
+                    remotePath: entry.path,
+                    localDirectoryURL: childLocal,
+                    depth: depth + 1
+                )
+                subdirs.append(subPlan)
+                total += subTotal
+            } else if entry.kind == .regularFile {
+                let sz = entry.size ?? 0
+                files.append((entry.path, childLocal, sz))
+                total += sz
+            }
+        }
+        return (DirectoryDownloadNode(localDirectoryURL: localDirectoryURL, files: files, subdirectories: subdirs), total)
+    }
+
+    private func executeDirectoryDownloadPlan(
+        _ node: DirectoryDownloadNode,
+        accumulator: TransferByteAccumulator
+    ) async throws {
+        if Task.isCancelled { throw SFTPError.cancelled }
+        do {
+            try FileManager.default.createDirectory(at: node.localDirectoryURL, withIntermediateDirectories: true)
+        } catch {
+            throw SFTPError.localFileError(error.localizedDescription)
+        }
+        for file in node.files {
+            if Task.isCancelled { throw SFTPError.cancelled }
+            let reporter = accumulator.makeFileProgressHandler()
+            try await downloadFile(remotePath: file.remotePath, expectedSize: file.size, localURL: file.localURL) { current, _ in
+                reporter(current)
+            }
+        }
+        for sub in node.subdirectories {
+            try await executeDirectoryDownloadPlan(sub, accumulator: accumulator)
+        }
+    }
+
     public func downloadDirectory(
         remotePath: String,
         localDirectoryURL: URL,
@@ -1010,43 +1363,15 @@ public final class SSHSFTPClient: @unchecked Sendable {
         guard depth <= 32 else {
             throw SFTPError.localFileError("远端目录层级过深。")
         }
-        let accumulator = TransferByteAccumulator(total: nil, optionalCallback: progress)
-        try await downloadDirectoryRecursive(remotePath: remotePath, localDirectoryURL: localDirectoryURL, accumulator: accumulator, depth: depth)
-    }
-
-    private func downloadDirectoryRecursive(
-        remotePath: String,
-        localDirectoryURL: URL,
-        accumulator: TransferByteAccumulator,
-        depth: Int
-    ) async throws {
-        guard depth <= 32 else {
-            throw SFTPError.localFileError("远端目录层级过深。")
-        }
-        if Task.isCancelled { throw SFTPError.cancelled }
-        do {
-            try FileManager.default.createDirectory(at: localDirectoryURL, withIntermediateDirectories: true)
-        } catch {
-            throw SFTPError.localFileError(error.localizedDescription)
-        }
-        let entries = try await listDirectory(remotePath)
-        for entry in entries {
-            if Task.isCancelled { throw SFTPError.cancelled }
-            let childLocal = localDirectoryURL.appendingPathComponent(entry.name, isDirectory: entry.kind == .directory)
-            if entry.kind == .directory {
-                try await downloadDirectoryRecursive(
-                    remotePath: entry.path,
-                    localDirectoryURL: childLocal,
-                    accumulator: accumulator,
-                    depth: depth + 1
-                )
-            } else if entry.kind == .regularFile {
-                let reporter = accumulator.makeFileProgressHandler()
-                try await downloadFile(remotePath: entry.path, expectedSize: entry.size, localURL: childLocal) { current, _ in
-                    reporter(current)
-                }
-            }
-        }
+        let (plan, totalBytes) = try await buildDirectoryDownloadPlan(
+            remotePath: remotePath,
+            localDirectoryURL: localDirectoryURL,
+            depth: depth
+        )
+        progress?(0, totalBytes)
+        let accumulator = TransferByteAccumulator(total: totalBytes, optionalCallback: progress)
+        try await executeDirectoryDownloadPlan(plan, accumulator: accumulator)
+        progress?(totalBytes, totalBytes)
     }
 
     public func close() {
