@@ -13,6 +13,12 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var clearRequested: (() -> Void)?
     var toggleOptionAsMetaRequested: (() -> Void)?
     var reconnectRequested: (() -> Void)?
+    var newTabRequested: (() -> Void)?
+    var closeTabRequested: (() -> Void)?
+    var switchTabByDeltaRequested: ((Int) -> Void)?
+    var selectTabIndexRequested: ((Int) -> Void)?
+    var multilinePasteRequested: ((String) -> Void)?
+    var confirmMultilinePasteEnabled = true
     var bellTriggered: (() -> Void)?
     var outputActivityReceived: ((Bool) -> Void)?
     var commandLineSubmitted: ((String) -> Void)?
@@ -46,6 +52,56 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         appearanceChanged?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            registerForDraggedTypes([.fileURL, .string])
+        }
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard acceptsShellInput, extractDroppedTerminalPaths(from: sender.draggingPasteboard) != nil else {
+            return []
+        }
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard acceptsShellInput, extractDroppedTerminalPaths(from: sender.draggingPasteboard) != nil else {
+            return []
+        }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard acceptsShellInput, let escaped = extractDroppedTerminalPaths(from: sender.draggingPasteboard) else {
+            return false
+        }
+        send(source: self, data: Array(escaped.utf8)[...])
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    private func extractDroppedTerminalPaths(from pasteboard: NSPasteboard) -> String? {
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            let escaped = urls.map { Self.shellEscapePath($0.path) }.joined(separator: " ") + " "
+            return escaped
+        }
+        if let raw = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           raw.hasPrefix("/"),
+           !raw.contains("\n"),
+           !raw.contains("\r") {
+            return Self.shellEscapePath(raw) + " "
+        }
+        return nil
+    }
+
+    static func shellEscapePath(_ raw: String) -> String {
+        let safe = String(raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+        return "'" + safe.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     override func updateTrackingAreas() {
@@ -114,13 +170,63 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let mods = event.modifierFlags.intersection([.command, .control, .option])
-        guard ownsInputResponder, mods == .command else {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard ownsInputResponder else {
             return super.performKeyEquivalent(with: event)
         }
-        switch event.charactersIgnoringModifiers?.lowercased() {
+
+        // Ctrl+Tab / Ctrl+Shift+Tab switches terminal tabs
+        if event.keyCode == 48 && (mods == [.control] || mods == [.control, .shift]) {
+            if let switchTabByDeltaRequested {
+                switchTabByDeltaRequested(mods.contains(.shift) ? -1 : 1)
+                return true
+            }
+        }
+
+        // Cmd+Shift+[ / Cmd+Shift+] / Cmd+Shift+Left / Cmd+Shift+Right switches terminal tabs
+        if mods == [.command, .shift] {
+            let chars = event.charactersIgnoringModifiers ?? ""
+            if chars == "[" || chars == "{" || event.keyCode == 123 {
+                if let switchTabByDeltaRequested {
+                    switchTabByDeltaRequested(-1)
+                    return true
+                }
+            }
+            if chars == "]" || chars == "}" || event.keyCode == 124 {
+                if let switchTabByDeltaRequested {
+                    switchTabByDeltaRequested(1)
+                    return true
+                }
+            }
+            if chars.lowercased() == "g" {
+                findMatch(next: false)
+                return true
+            }
+        }
+
+        guard mods == [.command] else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if let digit = Int(key), (1...9).contains(digit), let selectTabIndexRequested {
+            selectTabIndexRequested(digit)
+            return true
+        }
+        switch key {
+        case "t":
+            if let newTabRequested {
+                newTabRequested()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        case "w":
+            if let closeTabRequested {
+                closeTabRequested()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
         case "f": findInOutput()
-        case "g": findMatch(next: !event.modifierFlags.contains(.shift))
+        case "g": findMatch(next: true)
         case "+", "=": fontAdjustment?(1)
         case "-": fontAdjustment?(-1)
         case "0": resetFontRequested?()
@@ -325,13 +431,27 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func paste(_ sender: Any) {
         guard acceptsShellInput else { return }
         let text = NSPasteboard.general.string(forType: .string) ?? ""
-        if text.contains("\n") || text.contains("\r") {
-            let alert = NSAlert()
-            alert.messageText = "粘贴多行命令？"
-            alert.informativeText = String(text.prefix(1_200))
-            alert.addButton(withTitle: "粘贴"); alert.addButton(withTitle: "取消")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if (text.contains("\n") || text.contains("\r")), confirmMultilinePasteEnabled {
+            if let multilinePasteRequested {
+                multilinePasteRequested(text)
+                return
+            }
         }
         super.paste(sender)
+    }
+
+    func sendPasteTextDirectly(_ text: String) {
+        guard acceptsShellInput, !text.isEmpty else { return }
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
+        if getTerminal().bracketedPasteMode {
+            let safeBody = normalized
+                .replacingOccurrences(of: "\u{1b}[201~", with: "")
+                .replacingOccurrences(of: "\u{1b}[200~", with: "")
+            let payload = "\u{1b}[200~\(safeBody)\u{1b}[201~"
+            send(source: self, data: Array(payload.utf8)[...])
+        } else {
+            send(source: self, data: Array(normalized.utf8)[...])
+        }
+        window?.makeFirstResponder(self)
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import SSHMonCore
 
 struct MonitorDockView: View {
@@ -7,9 +8,11 @@ struct MonitorDockView: View {
     @ObservedObject var session: MonitorDockSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selection
+    @State private var draggedServerID: UUID?
     private var cornerRadius: CGFloat { model.dockPreferences.expanded ? 14 : 20 }
     private var selectedID: UUID? { session.previewID ?? session.currentID }
     private var servers: [ServerDefinition] { session.visibleServers }
+    private var canDragReorder: Bool { session.query.isEmpty && !session.alertsOnly && servers.count > 1 }
     var body: some View {
         Group {
             if model.dockPreferences.expanded { expanded }
@@ -77,7 +80,7 @@ struct MonitorDockView: View {
                         LazyVStack(spacing: 3) {
                             ForEach(servers) { server in
                                 if let state = model.states[server.id] {
-                                    DockServerRow(state: state, now: now, selected: selectedID == server.id, selection: selection,
+                                    let row = DockServerRow(state: state, now: now, selected: selectedID == server.id, selection: selection,
                                                   favorite: model.dockPreferences.favorites.contains(server.id),
                                                   terminalOpen: session.terminalOpenHostIDs.contains(server.id),
                                                   sftpOpen: session.sftpOpenHostIDs.contains(server.id),
@@ -85,7 +88,30 @@ struct MonitorDockView: View {
                                                   openTerminal: { session.openTerminal(server.id) },
                                                   openSFTP: { session.openSFTP(server.id) },
                                                   hover: { session.hover(server.id, entered: $0) })
-                                    .contextMenu { serverMenu(server, state: state) }.id(server.id)
+                                        .contextMenu { serverMenu(server, state: state) }
+                                        .id(server.id)
+
+                                    if canDragReorder {
+                                        row
+                                            .onDrag {
+                                                draggedServerID = server.id
+                                                return NSItemProvider(object: server.id.uuidString as NSString)
+                                            }
+                                            .onDrop(
+                                                of: [UTType.text],
+                                                delegate: DockReorderDropDelegate(
+                                                    targetID: server.id,
+                                                    draggedID: $draggedServerID,
+                                                    onMove: { fromID, toID in
+                                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                                            model.reorderDockServer(fromID: fromID, toID: toID)
+                                                        }
+                                                    }
+                                                )
+                                            )
+                                    } else {
+                                        row
+                                    }
                                 }
                             }
                             if servers.isEmpty { emptyList }
@@ -200,6 +226,26 @@ private struct DockTableColumns: Sendable {
     let resources: CGFloat = 58
     let gap: CGFloat = 6
     static let expanded = Self()
+}
+
+private struct DockReorderDropDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var draggedID: UUID?
+    let onMove: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggedID, dragged != targetID else { return }
+        onMove(dragged, targetID)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggedID = nil
+        return true
+    }
 }
 
 private struct DockTableHeader: View {

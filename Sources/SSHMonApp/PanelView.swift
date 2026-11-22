@@ -427,12 +427,14 @@ struct PanelView: View {
                 if demo {
                     ForEach(Array(sampleContainers.prefix(containersExpanded ? 100 : 3))) { item in
                         resourceRow(item.name, percent: MetricFormat.percent(item.cpu), memory: MetricFormat.bytes(item.memory), running: item.running)
+                            .contextMenu { containerContextMenu(name: item.name, running: item.running) }
                     }
                     if sampleContainers.isEmpty { emptyNote("没有匹配的容器").padding(.vertical, 6) }
                 } else {
                     ForEach(Array(filteredContainers.prefix(containersExpanded ? 100 : 3))) { item in
                         resourceRow(cleanLabel(item.name), percent: MetricFormat.percent(item.cpuPercent), memory: MetricFormat.bytes(item.memoryBytes), running: item.state == "running")
-                            .help(cleanLabel(item.status))
+                            .help("\(cleanLabel(item.status))（右键可快速查看日志或进入容器终端）")
+                            .contextMenu { containerContextMenu(name: item.name, running: item.state == "running") }
                     }
                     if filteredContainers.isEmpty { emptyNote(model.moduleDescription("containers")).padding(.vertical, 6) }
                 }
@@ -481,6 +483,7 @@ struct PanelView: View {
                 if demo {
                     ForEach(Array(sampleProcesses.prefix(processesExpanded ? 100 : 3))) { item in
                         resourceRow(item.name, percent: MetricFormat.percent(item.cpu), memory: MetricFormat.bytes(item.memory), running: nil)
+                            .contextMenu { processContextMenu(pid: 101, name: item.name) }
                     }
                     if sampleProcesses.isEmpty { emptyNote("没有匹配的进程").padding(.vertical, 6) }
                 } else {
@@ -489,7 +492,9 @@ struct PanelView: View {
                             resourceRow(cleanLabel(process.name), percent: MetricFormat.percent(process.cpuPercent), memory: MetricFormat.bytes(process.residentBytes), running: nil)
                             if processesExpanded { Text("PID \(process.pid) · \(cleanLabel(process.state))")
                                 .font(.system(size: 9)).foregroundStyle(MonitorColor.secondary).padding(.bottom, 4) }
-                        }.help("PID \(process.pid) · \(cleanLabel(process.state))")
+                        }
+                        .help("PID \(process.pid) · \(cleanLabel(process.state))（右键可在终端定位或复制 PID）")
+                        .contextMenu { processContextMenu(pid: process.pid, name: process.name) }
                     }
                     if filteredProcesses.isEmpty { emptyNote(model.moduleDescription("processes")).padding(.vertical, 6) }
                 }
@@ -513,6 +518,68 @@ struct PanelView: View {
                 let b = processSort == .cpu ? second.cpuPercent ?? -1 : Double(second.residentBytes)
                 return a == b ? first.pid < second.pid : a > b
             }
+    }
+
+    @ViewBuilder
+    private func containerContextMenu(name: String, running: Bool) -> some View {
+        let trimmed = cleanLabel(name)
+        let escaped = SSHShellView.shellEscapePath(trimmed)
+        Button {
+            dispatchTerminalCommand("docker logs -f --tail 100 \(escaped)", execute: true)
+        } label: {
+            Label("在终端查看实时日志", systemImage: "doc.text.magnifyingglass")
+        }
+        if running {
+            Button {
+                dispatchTerminalCommand("docker exec -it \(escaped) /bin/sh", execute: true)
+            } label: {
+                Label("进入容器终端 (/bin/sh)", systemImage: "terminal")
+            }
+        }
+        Button {
+            dispatchTerminalCommand("docker restart \(escaped)", execute: false)
+        } label: {
+            Label("预填重启容器命令（不立即回车）", systemImage: "arrow.clockwise")
+        }
+        Divider()
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(trimmed, forType: .string)
+        } label: {
+            Label("复制容器名称", systemImage: "doc.on.doc")
+        }
+    }
+
+    @ViewBuilder
+    private func processContextMenu(pid: Int, name: String) -> some View {
+        let trimmed = cleanLabel(name)
+        Button {
+            dispatchTerminalCommand("ps -fp \(pid)", execute: true)
+        } label: {
+            Label("在终端查看进程详情 (PID \(pid))", systemImage: "magnifyingglass")
+        }
+        Button {
+            dispatchTerminalCommand("kill \(pid)", execute: false)
+        } label: {
+            Label("预填结束进程命令（kill \(pid)，不立即回车）", systemImage: "xmark.octagon")
+        }
+        Divider()
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("\(pid)", forType: .string)
+        } label: {
+            Label("复制 PID (\(pid))", systemImage: "number")
+        }
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(trimmed, forType: .string)
+        } label: {
+            Label("复制进程名称", systemImage: "doc.on.doc")
+        }
+    }
+
+    private func dispatchTerminalCommand(_ command: String, execute: Bool) {
+        model.runInTerminal?(command, execute)
     }
 
     private var compactContent: some View {

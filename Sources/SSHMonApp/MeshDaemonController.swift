@@ -265,7 +265,8 @@ final class MeshDaemonController: ObservableObject {
                 proc.arguments = [
                     "daemon",
                     "--state-dir", stateDirectory.path,
-                    "--control-socket", controlSocketPath
+                    "--control-socket", controlSocketPath,
+                    "--watch-ppid", "\(getpid())"
                 ]
                 var env = ProcessInfo.processInfo.environment
                 for key in Array(env.keys) where key.hasPrefix("LC_") {

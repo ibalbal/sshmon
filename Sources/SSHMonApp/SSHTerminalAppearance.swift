@@ -176,6 +176,7 @@ enum SSHTerminalAppearance {
 
     private static let fontSizeKey = "terminal.fontSize.v1"
     private static let optionAsMetaKey = "terminal.optionAsMeta.v1"
+    private static let confirmMultilinePasteKey = "terminal.confirmMultilinePaste.v1"
     private static let themeKey = "terminal.colorTheme.v1"
     private static let fontFamilyKey = "terminal.fontFamily.v1"
 
@@ -242,6 +243,14 @@ enum SSHTerminalAppearance {
 
     static func savePreferredOptionAsMeta(_ enabled: Bool, defaults: UserDefaults? = .standard) {
         defaults?.set(enabled, forKey: optionAsMetaKey)
+    }
+
+    static func preferredConfirmMultilinePaste(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: confirmMultilinePasteKey) as? Bool ?? true
+    }
+
+    static func savePreferredConfirmMultilinePaste(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: confirmMultilinePasteKey)
     }
 
     static func preferredTheme(defaults: UserDefaults? = .standard) -> TerminalColorTheme {

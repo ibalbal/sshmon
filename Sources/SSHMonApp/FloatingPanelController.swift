@@ -86,6 +86,15 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         let activeState = terminalSession.flatMap { hostStateProvider?($0.server.id) }
             ?? sftpSession.flatMap { hostStateProvider?($0.server.id) }
             ?? model
+        if let terminalSession {
+            SSHTerminalSession.installTabShortcutHandler(
+                for: terminalSession,
+                tabsProvider: { [weak self] in self?.openTabs ?? [] },
+                addSameServerTab: { [weak self] in self?.addSameServerTab() },
+                closeTab: { [weak self] tabID in self?.closeTab(tabID) },
+                selectTab: { [weak self] tabID in self?.selectTab(tabID) }
+            )
+        }
         let expanded = isWorkspaceExpanded
         let hasTerminal = terminalSession != nil
         let hasSFTP = sftpSession != nil

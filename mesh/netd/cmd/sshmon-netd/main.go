@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
+	"time"
 
 	"sshmon/mesh/netd"
 )
@@ -81,6 +83,7 @@ func runDaemonCmd(args []string) error {
 	stateDir := fs.String("state-dir", "", "State directory (0700)")
 	controlSocket := fs.String("control-socket", "", "Unix control socket path (0600)")
 	udpPort := fs.Int("udp-port", 0, "UDP listen port (0 = dynamic)")
+	watchPPID := fs.Int("watch-ppid", 0, "Exit automatically when parent process PID changes/exits")
 	stun1 := fs.String("stun-addr-1", "", "Optional override for primary STUN host:port")
 	stun2 := fs.String("stun-addr-2", "", "Optional override for secondary STUN host:port")
 	if err := fs.Parse(args); err != nil {
@@ -107,6 +110,31 @@ func runDaemonCmd(args []string) error {
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	stopWatchdog := make(chan struct{})
+	defer close(stopWatchdog)
+	if *watchPPID > 1 && runtime.GOOS != "windows" {
+		expectedPPID := *watchPPID
+		go func() {
+			ticker := time.NewTicker(1500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopWatchdog:
+					return
+				case <-ticker.C:
+					if os.Getppid() != expectedPPID {
+						select {
+						case sigCh <- syscall.SIGTERM:
+						default:
+						}
+						return
+					}
+				}
+			}
+		}()
+	}
+
 	<-sigCh
 	signal.Stop(sigCh)
 	return d.Close()

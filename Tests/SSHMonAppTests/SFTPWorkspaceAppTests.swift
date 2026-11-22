@@ -263,8 +263,9 @@ final class SFTPWorkspaceAppTests: XCTestCase {
             try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
         }
         XCTAssertEqual(dragProvider.suggestedName, "upstream.conf")
-        XCTAssertEqual(dragProvider.registeredTypeIdentifiers, [UTType.data.identifier])
+        XCTAssertEqual(dragProvider.registeredTypeIdentifiers.first, UTType.data.identifier)
         XCTAssertTrue(dragProvider.hasItemConformingToTypeIdentifier(UTType.data.identifier))
+        XCTAssertTrue(dragProvider.canLoadObject(ofClass: NSString.self))
         let (stagingDir, stagedURL) = try await SFTPFilePromiseItemProvider.stagePromisedFile(
             for: refreshedUpstream,
             in: tempDir
@@ -282,6 +283,102 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         XCTAssertNil(throttler.record(transferred: 65_536, total: 1_000_000))
         let finalSample = throttler.record(transferred: 1_000_000, total: 1_000_000)
         XCTAssertEqual(finalSample?.bytes, 1_000_000)
+
+        dock.shutdown()
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let hostID = model.servers[0].id
+        dock.openTerminal(for: hostID)
+        dock.openSFTP(for: hostID)
+        try await settle(dock.presentation)
+
+        // 1. Shell path escaping for Finder & SFTP drag-into-terminal
+        XCTAssertEqual(
+            SSHShellView.shellEscapePath("/var/log/app server/it's.log\n"),
+            "'/var/log/app server/it'\\''s.log'"
+        )
+
+        // 2. Non-blocking inline multi-line paste confirmation bar & disable-future-prompts toggle
+        let firstTab = try XCTUnwrap(model.existingTerminalSession(for: hostID))
+        XCTAssertTrue(firstTab.confirmMultilinePaste)
+        firstTab.stageMultilinePaste("cd /etc/nginx\nls -la\n")
+        XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 2)
+        firstTab.cancelPendingMultilinePaste()
+        XCTAssertNil(firstTab.pendingMultilinePaste)
+
+        firstTab.stageMultilinePaste("echo one\necho two\necho three")
+        XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 3)
+        firstTab.confirmPendingMultilinePaste(disableFuturePrompts: true)
+        XCTAssertNil(firstTab.pendingMultilinePaste)
+        XCTAssertFalse(firstTab.confirmMultilinePaste)
+        XCTAssertFalse(firstTab.terminal.confirmMultilinePasteEnabled)
+
+        // 3. iTerm2 terminal tab keyboard shortcuts (Cmd+T, Cmd+Shift+[/], Cmd+1..9, Cmd+W)
+        firstTab.onTabShortcut?(.newSameServerTab)
+        let hostTabs = model.sessions(for: hostID)
+        XCTAssertEqual(hostTabs.count, 2)
+        let secondTab = try XCTUnwrap(hostTabs.last)
+        XCTAssertEqual(dock.session.activeTerminalTabID, secondTab.id)
+
+        secondTab.onTabShortcut?(.stepTab(-1))
+        XCTAssertEqual(dock.session.activeTerminalTabID, firstTab.id)
+
+        firstTab.onTabShortcut?(.selectIndex(9)) // Cmd+9 jumps to last tab
+        XCTAssertEqual(dock.session.activeTerminalTabID, secondTab.id)
+
+        secondTab.onTabShortcut?(.closeCurrentTab) // Cmd+W closes only active tab from visible tab bar
+        XCTAssertEqual(dock.session.visibleTerminalTabIDs, [firstTab.id])
+        XCTAssertEqual(dock.session.activeTerminalTabID, firstTab.id)
+
+        // 4. Monitoring -> Terminal closed-loop command dispatch
+        model.runTerminalCommand(for: hostID, command: "docker logs -f --tail 100 'api-server'", execute: true)
+        XCTAssertEqual(firstTab.activeCommand, "docker logs -f --tail")
+
+        // 5. Drag-to-reorder servers in expanded dock preserving favorite boundaries
+        if model.orderedDockServers.count >= 2 {
+            let initialIDs = model.orderedDockServers.map(\.id)
+            model.reorderDockServer(fromID: initialIDs[0], toID: initialIDs[1])
+            let reorderedIDs = model.orderedDockServers.map(\.id)
+            XCTAssertEqual(reorderedIDs[0], initialIDs[1])
+            XCTAssertEqual(reorderedIDs[1], initialIDs[0])
+        }
+
+        // 6. Recursive folder drag-out from SFTP to Finder
+        let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
+        sftp.navigate(to: "/etc")
+        let nginxDirEntry = try XCTUnwrap(sftp.filteredEntries.first(where: { $0.name == "nginx" && $0.navigatesAsDirectory }))
+        let folderProvider = SFTPFilePromiseItemProvider.make(for: nginxDirEntry) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        XCTAssertTrue(folderProvider.hasItemConformingToTypeIdentifier(UTType.folder.identifier))
+        XCTAssertTrue(folderProvider.canLoadObject(ofClass: NSString.self))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sshmon-folder-drag-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (stagingDir, stagedFolderURL) = try await SFTPFilePromiseItemProvider.stagePromisedFile(
+            for: nginxDirEntry,
+            in: tempDir
+        ) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
+        XCTAssertEqual(stagedFolderURL.lastPathComponent, "nginx")
+        let exportedConf = stagedFolderURL.appendingPathComponent("nginx.conf")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportedConf.path))
+
+        // 7. SFTP sleep/wake check runs safely
+        sftp.handleNetworkOrWakeChange()
+        model.checkSFTPAfterNetworkOrWake()
 
         dock.shutdown()
         await model.shutdown()

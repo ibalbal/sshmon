@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Network
 import SwiftUI
 import SSHMonCore
@@ -37,6 +38,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var sleeping = false
     private var pathAvailable: Bool?
     private let pathMonitor = NWPathMonitor()
+    private var statusBarCancellables: Set<AnyCancellable> = []
+    private var statusBarStaleTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
@@ -53,7 +56,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             DispatchQueue.global(qos: .utility).async { SSHOrphanSweeper.sweep() }
         }
         model.openSettings = { [weak self] in self?.openSettings() }
-        createStatusItem(); model.showInitialPanels()
+        createStatusItem()
+        observeStatusBarUpdates()
+        model.showInitialPanels()
         if model.isDemo && CommandLine.arguments.contains("--terminal-preview") { model.showTerminalPreview() }
         for url in pendingHostURLs { openHostURL(url) }; pendingHostURLs = []
         if CommandLine.arguments.contains("--settings") { openSettings() }
@@ -95,6 +100,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if !available {
             model.suspendAll()
             model.checkTerminalsAfterNetworkOrWake()
+            model.checkSFTPAfterNetworkOrWake()
         } else if !sleeping, previous == false {
             model.resumeAll()
         }
@@ -103,7 +109,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard model != nil else { return .terminateNow }
         if terminationPending { return .terminateLater }
-        terminationPending = true; pathMonitor.cancel()
+        terminationPending = true
+        statusBarStaleTimer?.invalidate(); statusBarStaleTimer = nil
+        statusBarCancellables.removeAll()
+        pathMonitor.cancel()
         Task { [weak self] in guard let self else { return }; await model.shutdown(); finishTermination() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishTermination() }
         return .terminateLater
@@ -111,18 +120,56 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func finishTermination() { guard terminationPending, !terminationReplied else { return }; terminationReplied = true; NSApp.reply(toApplicationShouldTerminate: true) }
     func applicationWillTerminate(_ notification: Notification) { model?.presenter.cancelAll() }
     private func createStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: "SSH Mon")
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        refreshStatusItemIcon()
         let menu = NSMenu(); menu.delegate = self; statusItem.menu = menu; rebuildMenu(menu)
     }
-    func menuWillOpen(_ menu: NSMenu) { rebuildMenu(menu); refreshStatusItemIcon() }
+
+    private func observeStatusBarUpdates() {
+        model.objectWillChange
+            .debounce(for: .milliseconds(160), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshStatusItemIcon() }
+            }
+            .store(in: &statusBarCancellables)
+
+        statusBarStaleTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.model?.servers.contains(where: { self.model.states[$0.id]?.isMonitoring == true }) == true else { return }
+                self.refreshStatusItemIcon()
+            }
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        model.services.options.refreshLoginStatus()
+        rebuildMenu(menu)
+        refreshStatusItemIcon()
+    }
+
     private func refreshStatusItemIcon() {
-        let hasAlert = model?.servers.contains { server in
+        guard statusItem != nil, let model else { return }
+        let now = Date()
+        let alertCount = model.servers.filter { server in
             guard let state = model.states[server.id] else { return false }
-            return state.hostKeyChanged || !state.alertMessage.isEmpty || (state.isMonitoring && state.isStale(at: .now))
-        } ?? false
+            return state.hostKeyChanged || !state.alertMessage.isEmpty || (state.isMonitoring && state.isStale(at: now))
+        }.count
+        let hasAlert = alertCount > 0
         let symbol = hasAlert ? "exclamationmark.triangle.fill" : "waveform.path.ecg.rectangle"
-        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: hasAlert ? "SSH Mon（有异常主机）" : "SSH Mon")
+        if let button = statusItem.button {
+            let img = NSImage(systemSymbolName: symbol, accessibilityDescription: hasAlert ? "SSH Mon（\(alertCount) 台异常）" : "SSH Mon")
+            img?.isTemplate = !hasAlert
+            if hasAlert {
+                let config = NSImage.SymbolConfiguration(paletteColors: [.systemOrange])
+                button.image = img?.withSymbolConfiguration(config) ?? img
+                button.title = alertCount > 1 ? " \(alertCount)" : ""
+                button.imagePosition = alertCount > 1 ? .imageLeading : .imageOnly
+            } else {
+                button.image = img
+                button.title = ""
+                button.imagePosition = .imageOnly
+            }
+        }
     }
     private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -166,6 +213,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 openTerm.target = self; openTerm.representedObject = server.id.uuidString; openTerm.isEnabled = !model.isUpdatingServers
                 submenu.addItem(openTerm)
 
+                let openFiles = NSMenuItem(title: "打开 SFTP 文件管理", action: #selector(openHostSFTP(_:)), keyEquivalent: "")
+                openFiles.target = self; openFiles.representedObject = server.id.uuidString; openFiles.isEnabled = !model.isUpdatingServers
+                submenu.addItem(openFiles)
+
                 let show = NSMenuItem(title: "独立显示悬浮面板", action: #selector(showHost(_:)), keyEquivalent: "")
                 show.target = self; show.representedObject = server.id.uuidString
                 submenu.addItem(show)
@@ -197,6 +248,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.addItem(.separator())
         add(menu, "添加服务器…", #selector(addServer))
         if !model.isDemo {
+            add(menu, "登录时自动启动", #selector(toggleLaunchAtLogin), checked: model.services.options.launchAtLogin)
             add(menu, "导出脱敏配置…", #selector(exportConfiguration))
             add(menu, "导入配置文件…", #selector(importConfiguration))
         }
@@ -211,6 +263,15 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
             model.openTerminal(for: id, toggle: false)
         }
+    }
+    @objc private func openHostSFTP(_ sender: NSMenuItem) {
+        if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
+            model.openSFTP(for: id, toggle: false)
+        }
+    }
+    @objc private func toggleLaunchAtLogin() {
+        let options = model.services.options
+        options.setLaunchAtLogin(!options.launchAtLogin)
     }
     @objc private func editHost(_ sender: NSMenuItem) {
         if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {

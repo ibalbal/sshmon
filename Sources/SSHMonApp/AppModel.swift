@@ -287,6 +287,9 @@ final class AppModel: ObservableObject {
         state.showSettings = { [weak self] in self?.showPanelSettings(for: server.id); self?.openSettings?() }
         state.openTerminal = { [weak self] in self?.openTerminal(for: server.id) }
         state.openSFTP = { [weak self] in self?.openSFTP(for: server.id) }
+        state.runInTerminal = { [weak self] command, execute in
+            self?.runTerminalCommand(for: server.id, command: command, execute: execute)
+        }
         state.applyPanelPreferences = { [weak self, weak panel] in
             panel?.applyPreferences(); self?.strip?.refreshPreview(for: server.id)
         }
@@ -640,6 +643,23 @@ final class AppModel: ObservableObject {
         persistDetachedPanels()
         refreshDetailVisibility()
     }
+
+    func runTerminalCommand(for id: UUID, command: String, execute: Bool = true) {
+        guard !isUpdatingServers else { return }
+        if !detachedHostIDs.contains(id),
+           let strip,
+           strip.preview.isVisible,
+           strip.session.previewID == id {
+            if !strip.session.terminalExpanded {
+                strip.openTerminal(for: id)
+            }
+            (existingTerminalSession(for: id) ?? terminalSession(for: id))?
+                .sendShellCommand(command, execute: execute)
+            return
+        }
+        openTerminal(for: id, toggle: false)
+        existingTerminalSession(for: id)?.sendShellCommand(command, execute: execute)
+    }
     private func discardTerminal(for id: UUID) {
         panels[id]?.collapseTerminal()
         panels[id]?.collapseSFTP()
@@ -689,6 +709,17 @@ final class AppModel: ObservableObject {
         guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
         guard dockPreferences.favorites.contains(id) == dockPreferences.favorites.contains(ids[index + offset]) else { return }
         ids.swapAt(index, index + offset)
+        updateDockPreferences { $0.order = ids }
+    }
+
+    func reorderDockServer(fromID: UUID, toID: UUID) {
+        guard fromID != toID else { return }
+        var ids = orderedDockServers.map(\.id)
+        guard let fromIdx = ids.firstIndex(of: fromID),
+              let toIdx = ids.firstIndex(of: toID),
+              dockPreferences.favorites.contains(fromID) == dockPreferences.favorites.contains(toID) else { return }
+        let moved = ids.remove(at: fromIdx)
+        ids.insert(moved, at: toIdx)
         updateDockPreferences { $0.order = ids }
     }
     func startSelected() { if let id = selectedID { start(id) } }
@@ -961,11 +992,15 @@ final class AppModel: ObservableObject {
     func checkTerminalsAfterNetworkOrWake() {
         for terminal in terminalSessions { terminal.handleNetworkOrWakeChange() }
     }
+    func checkSFTPAfterNetworkOrWake() {
+        for sftp in sftpSessions.values { sftp.handleNetworkOrWakeChange() }
+    }
     func suspendAll() { strip?.setSuspended(true); for connection in connections.values { connection.suspend() } }
     func resumeAll() {
         strip?.setSuspended(false)
         for connection in connections.values { connection.resume() }
         checkTerminalsAfterNetworkOrWake()
+        checkSFTPAfterNetworkOrWake()
     }
 
     func exportConfigurationData() throws -> Data {
@@ -1023,40 +1058,54 @@ final class AppModel: ObservableObject {
 
     func exportConfigurationInteractive() {
         guard !isDemo else { backupMessage = "演示模式不导出真实配置。"; return }
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSSavePanel()
         panel.title = "导出 SSH Mon 脱敏配置"
         panel.message = "导出全部服务器与跳板拓扑配置（不含任何密码、私钥或访问令牌）。"
         panel.nameFieldStringValue = "ssh-mon-config.json"
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try exportConfigurationData()
-            try data.write(to: url, options: .atomic)
-            backupMessage = "已成功导出 \(servers.count) 台服务器与 \(jumpChannels.count) 条跳板配置（不含敏感凭据）。"
-        } catch {
-            backupMessage = "导出失败：\(cleanLabel(error.localizedDescription))"
+        panel.level = .modalPanel
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let data = try self.exportConfigurationData()
+                    try data.write(to: url, options: .atomic)
+                    self.backupMessage = "已成功导出 \(self.servers.count) 台服务器与 \(self.jumpChannels.count) 条跳板配置（不含敏感凭据）。"
+                } catch {
+                    self.backupMessage = "导出失败：\(cleanLabel(error.localizedDescription))"
+                }
+            }
         }
     }
 
     func importConfigurationInteractive() {
         guard !isDemo, !isUpdatingServers, !isShuttingDown else { return }
+        NSApp.activate(ignoringOtherApps: true)
         let picker = NSOpenPanel()
         picker.title = "导入 SSH Mon 配置文件"
         picker.message = "合并导入服务器与跳板拓扑（已有同地址连接会自动去重，不会覆盖现有配置）。"
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
-        guard picker.runModal() == .OK, let url = picker.url else { return }
-        do {
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey])
-            guard values.isSymbolicLink != true else { backupMessage = "拒绝导入符号链接文件。"; return }
-            if let size = values.fileSize, size > SSHMonConfigurationArchive.maximumBytes {
-                backupMessage = "配置文件过大，已停止导入。"; return
+        picker.level = .modalPanel
+        picker.begin { [weak self] response in
+            guard response == .OK, let url = picker.url else { return }
+            Task { @MainActor [weak self] in
+                guard let self, !self.isUpdatingServers, !self.isShuttingDown else { return }
+                do {
+                    let values = try url.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey])
+                    guard values.isSymbolicLink != true else { self.backupMessage = "拒绝导入符号链接文件。"; return }
+                    if let size = values.fileSize, size > SSHMonConfigurationArchive.maximumBytes {
+                        self.backupMessage = "配置文件过大，已停止导入。"; return
+                    }
+                    let data = try Data(contentsOf: url)
+                    let result = try self.importConfigurationData(data)
+                    self.backupMessage = "导入完成：新增 \(result.addedServers) 台服务器、\(result.addedChannels) 条跳板通道。"
+                } catch {
+                    self.backupMessage = "导入失败：\(cleanLabel(error.localizedDescription))"
+                }
             }
-            let data = try Data(contentsOf: url)
-            let result = try importConfigurationData(data)
-            backupMessage = "导入完成：新增 \(result.addedServers) 台服务器、\(result.addedChannels) 条跳板通道。"
-        } catch {
-            backupMessage = "导入失败：\(cleanLabel(error.localizedDescription))"
         }
     }
 

@@ -434,6 +434,36 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         if !isDemo { status = .idle }
     }
 
+    func handleNetworkOrWakeChange() {
+        guard !isDemo, status == .connected else { return }
+        let resumeDir = hasInitializedPath ? currentPath : nil
+        guard let activeClient = client, activeClient.isConnected else {
+            stopClientOnly()
+            if isPresented {
+                status = .idle
+                start(initialDirectory: resumeDir)
+            } else {
+                status = .idle
+                statusMessage = "网络变化后待重连"
+            }
+            return
+        }
+        let expectedGen = generation
+        Task { @MainActor [weak self] in
+            let probeOK = (try? await activeClient.realPath(".")) != nil
+            guard let self, self.generation == expectedGen, self.status == .connected else { return }
+            guard !probeOK else { return }
+            self.stopClientOnly()
+            if self.isPresented {
+                self.status = .idle
+                self.start(initialDirectory: resumeDir)
+            } else {
+                self.status = .idle
+                self.statusMessage = "休眠唤醒后待重连"
+            }
+        }
+    }
+
     private func stopClientOnly() {
         generation = UUID()
         connectTask?.cancel(); connectTask = nil
@@ -1243,7 +1273,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             let size = entry.size ?? 2_048
             do {
                 if entry.navigatesAsDirectory {
-                    try FileManager.default.createDirectory(at: destinationURL, withIntermediateDirectories: true)
+                    try writeDemoDirectoryRecursive(remotePath: entry.path, localURL: destinationURL)
                 } else {
                     try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                     let sampleText = demoTextContents[entry.path] ?? "# SSH Mon DEMO downloaded file: \(entry.path)\n"
@@ -1388,6 +1418,19 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
 
     func clearFinishedTransfers() {
         transfers.removeAll { !$0.isActive }
+    }
+
+    private func writeDemoDirectoryRecursive(remotePath: String, localURL: URL) throws {
+        try FileManager.default.createDirectory(at: localURL, withIntermediateDirectories: true)
+        for child in demoFileSystem[remotePath] ?? [] {
+            let childLocal = localURL.appendingPathComponent(child.name, isDirectory: child.navigatesAsDirectory)
+            if child.navigatesAsDirectory {
+                try writeDemoDirectoryRecursive(remotePath: child.path, localURL: childLocal)
+            } else {
+                let sample = demoTextContents[child.path] ?? "# SSH Mon DEMO downloaded file: \(child.path)\n"
+                try Data(sample.utf8).write(to: childLocal, options: .atomic)
+            }
+        }
     }
 
     func revealInFinder(_ url: URL) {

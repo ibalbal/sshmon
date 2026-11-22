@@ -18,6 +18,17 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         case interactiveTUI
         case abnormal
     }
+    enum TabShortcutAction: Equatable {
+        case newSameServerTab
+        case closeCurrentTab
+        case stepTab(Int)
+        case selectIndex(Int)
+    }
+    struct PendingMultilinePaste: Equatable {
+        let text: String
+        let lineCount: Int
+        let preview: String
+    }
     let id: UUID
     let instanceNumber: Int
     let server: ServerDefinition
@@ -40,6 +51,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published var inputFocused = false
     @Published var isPinned = true
     @Published private(set) var optionAsMeta = false
+    @Published private(set) var confirmMultilinePaste = true
+    @Published private(set) var pendingMultilinePaste: PendingMultilinePaste?
     @Published private(set) var colorTheme: TerminalColorTheme
     @Published private(set) var fontFamily: String
     @Published private(set) var remoteDirectory = ""
@@ -64,6 +77,42 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     var onRemoteDirectoryChanged: ((String) -> Void)?
     var onHeuristicDirectoryChanged: ((String) -> Void)?
     var shouldLiveSyncDirectory: (() -> Bool)?
+    var onTabShortcut: ((TabShortcutAction) -> Void)?
+
+    static func installTabShortcutHandler(
+        for session: SSHTerminalSession,
+        tabsProvider: @escaping () -> [SSHTerminalSession],
+        addSameServerTab: @escaping () -> Void,
+        closeTab: @escaping (UUID) -> Void,
+        selectTab: @escaping (UUID) -> Void
+    ) {
+        let sessionID = session.id
+        session.onTabShortcut = { action in
+            switch action {
+            case .newSameServerTab:
+                addSameServerTab()
+            case .closeCurrentTab:
+                closeTab(sessionID)
+            case .stepTab(let delta):
+                let list = tabsProvider()
+                guard list.count > 1,
+                      let currentIdx = list.firstIndex(where: { $0.id == sessionID }) else { return }
+                let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
+                let target = list[nextIdx]
+                target.markRead()
+                selectTab(target.id)
+            case .selectIndex(let oneBased):
+                let list = tabsProvider()
+                guard !list.isEmpty else { return }
+                let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
+                guard list.indices.contains(targetIdx) else { return }
+                let target = list[targetIdx]
+                target.markRead()
+                selectTab(target.id)
+            }
+        }
+    }
+    private var queuedCommandAfterConnect: (command: String, execute: Bool)?
     private static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")
     private var preferencesCancellable: AnyCancellable?
     private let presenter: AuthenticationPresenter
@@ -101,10 +150,12 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         self.ensureMeshDaemonReady = ensureMeshDaemonReady
         let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
+        let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
         let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
         let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
         fontSize = initialFontSize
         optionAsMeta = initialOptionAsMeta
+        confirmMultilinePaste = initialConfirmPaste
         colorTheme = initialTheme
         fontFamily = initialFontFamily
         status = .idle
@@ -112,6 +163,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         terminal.processDelegate = self
         terminal.acceptsShellInput = false
         terminal.optionAsMetaKey = initialOptionAsMeta
+        terminal.confirmMultilinePasteEnabled = initialConfirmPaste
         SSHTerminalAppearance.apply(
             to: terminal,
             fontSize: initialFontSize,
@@ -136,6 +188,11 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         terminal.resetFontRequested = { [weak self] in self?.resetFont() }
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.toggleOptionAsMetaRequested = { [weak self] in self?.toggleOptionAsMeta() }
+        terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
+        terminal.closeTabRequested = { [weak self] in self?.onTabShortcut?(.closeCurrentTab) }
+        terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
+        terminal.selectTabIndexRequested = { [weak self] idx in self?.onTabShortcut?(.selectIndex(idx)) }
+        terminal.multilinePasteRequested = { [weak self] text in self?.stageMultilinePaste(text) }
         terminal.reconnectRequested = { [weak self] in
             guard let self, !self.isDemo else { return }
             self.start(focusOnConnect: true)
@@ -385,6 +442,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                     self.status = .connected
                     self.terminal.acceptsShellInput = true
                     self.didConnect?()
+                    self.flushQueuedCommandIfNeeded()
                     self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
                     if self.isPresented && focusOnConnect { self.terminal.window?.makeFirstResponder(self.terminal) }
                     return
@@ -424,6 +482,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 status = .connected
                 terminal.acceptsShellInput = true
                 didConnect?()
+                flushQueuedCommandIfNeeded()
                 schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
                 if launch.credentialWarning { message = "已连接；凭据未能保存到钥匙串。" }
                 if isPresented && focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
@@ -451,6 +510,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         isStreamingOutput = false
         inAlternateScreen = false
         hasUnreadOutput = false
+        pendingMultilinePaste = nil
         presenter.cancel(hostID: authenticationScope)
         terminal.acceptsShellInput = false
         if terminal.process.running { terminal.terminate() }
@@ -463,6 +523,92 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         terminal.optionAsMetaKey = optionAsMeta
         if !isDemo {
             SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta)
+        }
+    }
+
+    func toggleConfirmMultilinePaste() {
+        confirmMultilinePaste.toggle()
+        terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
+        if !confirmMultilinePaste {
+            pendingMultilinePaste = nil
+        }
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredConfirmMultilinePaste(confirmMultilinePaste)
+        }
+    }
+
+    func stageMultilinePaste(_ text: String) {
+        guard !text.isEmpty else { return }
+        let lines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        let nonEmpty = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let count = max(1, nonEmpty.count)
+        let preview = nonEmpty.prefix(2).joined(separator: "  ↵  ")
+        pendingMultilinePaste = PendingMultilinePaste(
+            text: text,
+            lineCount: count,
+            preview: String(cleanLabel(preview).prefix(120))
+        )
+    }
+
+    func confirmPendingMultilinePaste(disableFuturePrompts: Bool = false) {
+        guard let staged = pendingMultilinePaste else { return }
+        pendingMultilinePaste = nil
+        if disableFuturePrompts && confirmMultilinePaste {
+            confirmMultilinePaste = false
+            terminal.confirmMultilinePasteEnabled = false
+            if !isDemo {
+                SSHTerminalAppearance.savePreferredConfirmMultilinePaste(false)
+            }
+        }
+        terminal.sendPasteTextDirectly(staged.text)
+    }
+
+    func cancelPendingMultilinePaste() {
+        pendingMultilinePaste = nil
+        terminal.window?.makeFirstResponder(terminal)
+    }
+
+    func sendShellCommand(_ rawCommand: String, execute: Bool = true) {
+        let sanitized = String(rawCommand.unicodeScalars.filter { $0 != "\r" && $0 != "\n" && $0 != "\0" })
+        guard !sanitized.isEmpty else { return }
+        if isDemo {
+            showPreview()
+            recordSubmittedCommandLine("deploy@\(cleanLabel(server.displayName)):~$ \(sanitized)")
+            terminal.feed(text: "\(sanitized)\r\n")
+            return
+        }
+        if status == .connected && terminal.acceptsShellInput {
+            let payload = execute ? "\(sanitized)\r" : sanitized
+            if execute {
+                recordSubmittedCommandLine("$ \(sanitized)")
+            }
+            terminal.send(source: terminal, data: Array(payload.utf8)[...])
+            terminal.window?.makeFirstResponder(terminal)
+        } else {
+            queuedCommandAfterConnect = (sanitized, execute)
+            if status != .connecting {
+                start(focusOnConnect: true)
+            }
+        }
+    }
+
+    private func flushQueuedCommandIfNeeded() {
+        guard let pending = queuedCommandAfterConnect else { return }
+        queuedCommandAfterConnect = nil
+        let cmd = pending.command
+        let exec = pending.execute
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard let self, self.status == .connected, self.terminal.acceptsShellInput else { return }
+            let payload = exec ? "\(cmd)\r" : cmd
+            if exec {
+                self.recordSubmittedCommandLine("$ \(cmd)")
+            }
+            self.terminal.send(source: self.terminal, data: Array(payload.utf8)[...])
+            self.terminal.window?.makeFirstResponder(self.terminal)
         }
     }
 
@@ -923,6 +1069,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         let savedTheme = SSHTerminalAppearance.preferredTheme()
         let savedFamily = SSHTerminalAppearance.preferredFontFamily()
         let savedMeta = SSHTerminalAppearance.preferredOptionAsMeta()
+        let savedConfirmPaste = SSHTerminalAppearance.preferredConfirmMultilinePaste()
         var fontChanged = false
         if fontSize != savedSize { fontSize = savedSize; fontChanged = true }
         if fontFamily != savedFamily { fontFamily = savedFamily; fontChanged = true }
@@ -933,6 +1080,10 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if optionAsMeta != savedMeta {
             optionAsMeta = savedMeta
             terminal.optionAsMetaKey = savedMeta
+        }
+        if confirmMultilinePaste != savedConfirmPaste {
+            confirmMultilinePaste = savedConfirmPaste
+            terminal.confirmMultilinePasteEnabled = savedConfirmPaste
         }
         if colorTheme != savedTheme {
             colorTheme = savedTheme
@@ -1144,6 +1295,10 @@ struct SSHTerminalPane: View {
             VStack(spacing: 0) {
                 toolbar
                     .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
+                if let pendingPaste = session.pendingMultilinePaste {
+                    multilinePasteBanner(pendingPaste)
+                        .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
+                }
                 ZStack(alignment: .bottomTrailing) {
                     if session.hasStarted {
                         TerminalEmulator(view: session.terminal).id(session.id)
@@ -1195,9 +1350,14 @@ struct SSHTerminalPane: View {
             }
             .onChange(of: session.id) { _, _ in
                 session.refreshAppearance(isDark: colorScheme == .dark)
+                bindTabShortcuts()
+            }
+            .onChange(of: tabs.map(\.id)) { _, _ in
+                bindTabShortcuts()
             }
             .onAppear {
                 session.refreshAppearance(isDark: colorScheme == .dark)
+                bindTabShortcuts()
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.historyOffset > 0 || isDisconnectedAfterStart)
     }
@@ -1393,6 +1553,14 @@ struct SSHTerminalPane: View {
                     }
                 }
             ))
+            Toggle("粘贴多行命令前确认", isOn: Binding(
+                get: { session.confirmMultilinePaste },
+                set: { enabled in
+                    if session.confirmMultilinePaste != enabled {
+                        session.toggleConfirmMultilinePaste()
+                    }
+                }
+            ))
         } label: {
             Image(systemName: "paintpalette")
                 .foregroundStyle(session.colorTheme == .adaptive ? secondary : mint)
@@ -1403,6 +1571,75 @@ struct SSHTerminalPane: View {
         .fixedSize()
         .help("终端配色、字体与按键选项（当前：\(session.colorTheme.shortTitle)）")
         .accessibilityLabel("终端配色与按键设置")
+    }
+
+    private func bindTabShortcuts() {
+        session.onTabShortcut = { action in
+            switch action {
+            case .newSameServerTab:
+                addSameServerTab()
+            case .closeCurrentTab:
+                closeTab(session.id)
+            case .stepTab(let delta):
+                let list = effectiveTabs
+                guard list.count > 1,
+                      let currentIdx = list.firstIndex(where: { $0.id == session.id }) else { return }
+                let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
+                let target = list[nextIdx]
+                target.markRead()
+                selectTab(target.id)
+            case .selectIndex(let oneBased):
+                let list = effectiveTabs
+                guard !list.isEmpty else { return }
+                let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
+                guard list.indices.contains(targetIdx) else { return }
+                let target = list[targetIdx]
+                target.markRead()
+                selectTab(target.id)
+            }
+        }
+    }
+
+    private func multilinePasteBanner(_ pending: SSHTerminalSession.PendingMultilinePaste) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc.on.clipboard.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("确认粘贴 \(pending.lineCount) 行内容到终端？")
+                    .font(.system(size: 10.5, weight: .semibold))
+                if !pending.preview.isEmpty {
+                    Text(pending.preview)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            Spacer(minLength: 4)
+            Button("粘贴") {
+                session.confirmPendingMultilinePaste()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(mint)
+            .controlSize(.mini)
+
+            Button("粘贴且不再提示") {
+                session.confirmPendingMultilinePaste(disableFuturePrompts: true)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+
+            Button("取消") {
+                session.cancelPendingMultilinePaste()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10))
+            .foregroundStyle(secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(isDark ? 0.12 : 0.09))
     }
 
     private var emptyState: some View {

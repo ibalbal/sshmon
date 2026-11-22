@@ -112,10 +112,11 @@ final class MonitorDockSession: ObservableObject {
         if hostSessions.isEmpty, let created = model.prepareSharedTerminal(for: id) {
             hostSessions = [created]
         }
-        for session in hostSessions where !visibleTerminalTabIDs.contains(session.id) {
-            if let lastSameHostIdx = visibleTerminalTabIDs.lastIndex(where: { model.session(byTabID: $0)?.server.id == id }) {
-                visibleTerminalTabIDs.insert(session.id, at: lastSameHostIdx + 1)
-            } else {
+        let alreadyHasVisibleTabForHost = visibleTerminalTabIDs.contains {
+            model.session(byTabID: $0)?.server.id == id
+        }
+        if !alreadyHasVisibleTabForHost {
+            for session in hostSessions where !visibleTerminalTabIDs.contains(session.id) {
                 visibleTerminalTabIDs.append(session.id)
             }
         }
@@ -879,6 +880,15 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         presentedSFTP = sftp
         terminal?.isPresented = true
         sftp?.isPresented = true
+        if let terminal {
+            SSHTerminalSession.installTabShortcutHandler(
+                for: terminal,
+                tabsProvider: { [weak self] in self?.session.resolvedVisibleTabs() ?? [] },
+                addSameServerTab: { [weak self] in self?.session.addSameServerTerminalTab() },
+                closeTab: { [weak self] tabID in self?.session.closeTerminalTab(tabID) },
+                selectTab: { [weak self] tabID in self?.session.selectTerminalTab(tabID) }
+            )
+        }
 
         let effectiveCollapsed = session.workspaceExpanded && session.monitorCollapsed
         if sameHost || reuseExpandedWorkspace, let container = preview.contentView {

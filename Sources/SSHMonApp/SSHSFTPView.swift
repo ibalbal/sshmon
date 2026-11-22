@@ -114,6 +114,7 @@ struct SSHSFTPPane: View {
     @State private var chmodEntry: SFTPDirectoryEntry?
     @State private var chmodDraft = ""
     @State private var pendingDeleteEntries: [SFTPDirectoryEntry] = []
+    @State private var confirmingDiscardEditor = false
     @State private var isDropTargeted = false
     @State private var transfersExpanded = true
     @FocusState private var focusedField: InlineField?
@@ -793,7 +794,7 @@ struct SSHSFTPPane: View {
                     .keyboardShortcut("s", modifiers: [.command])
 
                     Button("关闭") {
-                        session.closeTextEditor()
+                        requestCloseTextEditor()
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10))
@@ -803,6 +804,47 @@ struct SSHSFTPPane: View {
                 .frame(height: 30)
                 .background(MonitorColor.line.opacity(0.4))
                 .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+
+                if confirmingDiscardEditor && doc.isModified {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(MonitorColor.copper)
+                        Text("文件有未保存的修改")
+                            .font(.system(size: 10, weight: .medium))
+                        Spacer(minLength: 2)
+                        Button("保存并关闭") {
+                            Task {
+                                if await session.saveEditingDocument() {
+                                    confirmingDiscardEditor = false
+                                    session.closeTextEditor()
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(MonitorColor.mint)
+                        .controlSize(.mini)
+
+                        Button("放弃修改") {
+                            confirmingDiscardEditor = false
+                            session.closeTextEditor()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                        .controlSize(.mini)
+
+                        Button("继续编辑") {
+                            confirmingDiscardEditor = false
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10))
+                        .foregroundStyle(MonitorColor.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(MonitorColor.copper.opacity(0.12))
+                    .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+                }
 
                 TextEditor(text: Binding(
                     get: { session.editingDocument?.draftText ?? "" },
@@ -1113,10 +1155,19 @@ struct SSHSFTPPane: View {
 
     // MARK: - Keyboard Navigation & Helpers
 
+    private func requestCloseTextEditor() {
+        if session.editingDocument?.isModified == true {
+            confirmingDiscardEditor = true
+        } else {
+            confirmingDiscardEditor = false
+            session.closeTextEditor()
+        }
+    }
+
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
         guard focusedField == nil, session.editingDocument == nil else {
-            if press.key == .escape, session.editingDocument != nil, session.editingDocument?.isModified == false {
-                session.closeTextEditor()
+            if press.key == .escape, session.editingDocument != nil {
+                requestCloseTextEditor()
                 return .handled
             }
             return .ignored
@@ -1585,14 +1636,16 @@ enum SFTPFilePromiseItemProvider {
         for entry: SFTPDirectoryEntry,
         performDownload: @escaping @Sendable (SFTPDirectoryEntry, URL) async throws -> Void
     ) -> NSItemProvider {
-        guard !entry.navigatesAsDirectory else {
-            return NSItemProvider(object: entry.path as NSString)
-        }
         let provider = NSItemProvider()
         provider.suggestedName = entry.name
-        let ext = (entry.name as NSString).pathExtension
-        let candidateType = ext.isEmpty ? nil : UTType(filenameExtension: ext)
-        let contentType = (candidateType?.isDynamic == false ? candidateType : nil) ?? .data
+        let contentType: UTType
+        if entry.navigatesAsDirectory {
+            contentType = .folder
+        } else {
+            let ext = (entry.name as NSString).pathExtension
+            let candidateType = ext.isEmpty ? nil : UTType(filenameExtension: ext)
+            contentType = (candidateType?.isDynamic == false ? candidateType : nil) ?? .data
+        }
         provider.registerFileRepresentation(
             forTypeIdentifier: contentType.identifier,
             fileOptions: [],
@@ -1619,6 +1672,8 @@ enum SFTPFilePromiseItemProvider {
             }
             return progress
         }
+        // Also expose the remote path string so dragging an entry directly into the adjacent SSH Terminal inserts its path
+        provider.registerObject(entry.path as NSString, visibility: .ownProcess)
         return provider
     }
 }
