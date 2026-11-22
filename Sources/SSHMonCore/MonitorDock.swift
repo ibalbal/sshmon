@@ -45,11 +45,13 @@ public struct MonitorDockInteraction: Equatable, Sendable {
     public private(set) var menuOpen = false
     public private(set) var dragging = false
     public private(set) var terminalExpanded = false
+    public private(set) var sftpExpanded = false
     public private(set) var terminalInputFocused = false
     public private(set) var lastAdvance: TimeInterval = 0
     private var pendingHover: UUID?
     private var hoverDue: TimeInterval?
     private var closeDue: TimeInterval?
+    public var workspaceExpanded: Bool { terminalExpanded || sftpExpanded }
     public init() {}
 
     public mutating func synchronize(ids: [UUID], preferred: UUID?, now: TimeInterval) {
@@ -73,7 +75,7 @@ public struct MonitorDockInteraction: Equatable, Sendable {
         pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
     }
     public mutating func hover(_ id: UUID, entered: Bool, now: TimeInterval) {
-        guard (!held || terminalExpanded), !terminalInputFocused, !dragging else { return }
+        guard (!held || workspaceExpanded), !terminalInputFocused, !dragging else { return }
         if entered {
             if previewID == id { closeDue = nil; return }
             pendingHover = id; hoverDue = now + 0.25; closeDue = nil
@@ -83,12 +85,12 @@ public struct MonitorDockInteraction: Equatable, Sendable {
         if let dock { overDock = dock; if !dock { pendingHover = nil; hoverDue = nil } }
         if let preview { overPreview = preview }
         lastAdvance = now
-        if overDock || overPreview || terminalExpanded { closeDue = nil }
+        if overDock || overPreview || workspaceExpanded { closeDue = nil }
         else if !held && !menuOpen && previewID != nil { closeDue = now + 0.35 }
     }
     public mutating func setMenuOpen(_ value: Bool, now: TimeInterval) {
         menuOpen = value; lastAdvance = now
-        if value || terminalExpanded { closeDue = nil }
+        if value || workspaceExpanded { closeDue = nil }
         else if !overDock && !overPreview && !held && previewID != nil { closeDue = now + 0.35 }
     }
     public mutating func setDragging(_ value: Bool, now: TimeInterval, dismissPreview: Bool = true) {
@@ -100,13 +102,19 @@ public struct MonitorDockInteraction: Equatable, Sendable {
     }
     public mutating func dismiss(now: TimeInterval) {
         previewID = nil; held = false; overPreview = false
-        terminalExpanded = false; terminalInputFocused = false
+        terminalExpanded = false; sftpExpanded = false; terminalInputFocused = false
         pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
     }
     public mutating func resetClock(now: TimeInterval) { lastAdvance = now }
     public mutating func setTerminalExpanded(_ value: Bool, now: TimeInterval) {
         guard previewID != nil, terminalExpanded != value else { return }
         terminalExpanded = value; terminalInputFocused = false
+        if value { held = true }
+        pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
+    }
+    public mutating func setSFTPExpanded(_ value: Bool, now: TimeInterval) {
+        guard previewID != nil, sftpExpanded != value else { return }
+        sftpExpanded = value
         if value { held = true }
         pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
     }
@@ -120,10 +128,10 @@ public struct MonitorDockInteraction: Equatable, Sendable {
     public var hasPendingTransition: Bool { hoverDue != nil || closeDue != nil }
     public mutating func tick(ids: [UUID], preferences: MonitorDockPreferences, now: TimeInterval) {
         if !preferences.hoverPreview { pendingHover = nil; hoverDue = nil; if !held { previewID = nil } }
-        if let due = hoverDue, now >= due, let id = pendingHover, ids.contains(id), (!held || terminalExpanded), !terminalInputFocused, !dragging, !menuOpen {
+        if let due = hoverDue, now >= due, let id = pendingHover, ids.contains(id), (!held || workspaceExpanded), !terminalInputFocused, !dragging, !menuOpen {
             previewID = id; pendingHover = nil; hoverDue = nil
         }
-        if let due = closeDue, now >= due, !overDock, !overPreview, !held, !terminalExpanded, !menuOpen {
+        if let due = closeDue, now >= due, !overDock, !overPreview, !held, !workspaceExpanded, !menuOpen {
             dismiss(now: now)
         }
         let rotation = ids.filter { !preferences.rotationExcluded.contains($0) }

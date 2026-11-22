@@ -35,9 +35,11 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published private(set) var colorTheme: TerminalColorTheme
     @Published private(set) var fontFamily: String
     @Published private(set) var remoteDirectory = ""
+    @Published private(set) var fullRemoteDirectory = ""
     @Published private(set) var bellActive = false
     var isPresented = false
     var didConnect: (() -> Void)?
+    var onRemoteDirectoryChanged: ((String) -> Void)?
     private static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")
     private var preferencesCancellable: AnyCancellable?
     private let presenter: AuthenticationPresenter
@@ -151,9 +153,10 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     /// `ServerDetailPresentation` freezes layout or `startProcess` forks the PTY.
     /// Prevents starting zsh/p10k at a dummy 680x350 size and then resizing mid-startup
     /// (which leaves an orphan PROMPT_SP `%` at row 0 and reprints duplicate prompts).
-    func prepareViewport(windowSize: CGSize, monitorWidth: CGFloat) {
-        let divider: CGFloat = monitorWidth > 0.5 ? 1 : 0
-        let paneWidth = windowSize.width - monitorWidth - divider
+    func prepareViewport(windowSize: CGSize, monitorWidth: CGFloat, sftpWidth: CGFloat = 0) {
+        let monitorDivider: CGFloat = monitorWidth > 0.5 ? 1 : 0
+        let sftpDivider: CGFloat = sftpWidth > 0.5 ? 1 : 0
+        let paneWidth = windowSize.width - monitorWidth - sftpWidth - monitorDivider - sftpDivider
         let targetWidth = max(200, floor(paneWidth - 24))
         let targetHeight = max(80, floor(windowSize.height - 66))
         let targetFrame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
@@ -197,6 +200,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         stop()
         hasStarted = true
         remoteDirectory = ""
+        fullRemoteDirectory = ""
         let current = UUID(); generation = current
         status = .connecting; message = ""
         terminal.acceptsShellInput = false
@@ -286,6 +290,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         bellTask?.cancel(); bellTask = nil
         if bellActive { bellActive = false }
         remoteDirectory = ""
+        fullRemoteDirectory = ""
         presenter.cancel(hostID: authenticationScope)
         terminal.acceptsShellInput = false
         if terminal.process.running { terminal.terminate() }
@@ -449,7 +454,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { columns = newCols; rows = newRows }
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) { /* Keep the trusted host identity in the chrome. */ }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
-        let next: String
+        let fullNext: String
+        let displayNext: String
         if let directory, !directory.isEmpty {
             let rawPath: String
             if let url = URL(string: directory), url.scheme?.lowercased() == "file" {
@@ -457,21 +463,53 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             } else {
                 rawPath = directory
             }
-            let sanitized = cleanLabel(SSHOutputSanitizer.clean(rawPath))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            next = String(sanitized.prefix(64))
+            let cleaned = String(
+                SSHOutputSanitizer.clean(rawPath)
+                    .unicodeScalars
+                    .filter { !CharacterSet.controlCharacters.contains($0) }
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            fullNext = String(cleaned.prefix(4_096))
+            displayNext = String(cleanLabel(cleaned).prefix(64))
         } else {
-            next = ""
+            fullNext = ""
+            displayNext = ""
         }
-        if remoteDirectory != next {
-            remoteDirectory = next
+        if remoteDirectory != displayNext {
+            remoteDirectory = displayNext
+        }
+        if fullRemoteDirectory != fullNext {
+            fullRemoteDirectory = fullNext
+            if !fullNext.isEmpty {
+                onRemoteDirectoryChanged?(fullNext)
+            }
         }
     }
+
+    func resolveCurrentRemoteDirectory() async -> String? {
+        if isDemo {
+            return !fullRemoteDirectory.isEmpty ? fullRemoteDirectory : "/srv/app"
+        }
+        if status == .connected, let activeConnection = connection {
+            if let probed = await activeConnection.probeInteractiveDirectory(), !probed.isEmpty {
+                return probed
+            }
+        }
+        return !fullRemoteDirectory.isEmpty ? fullRemoteDirectory : nil
+    }
+
+    func insertEscapedPath(_ path: String) {
+        guard status == .connected && terminal.acceptsShellInput else { return }
+        let escaped = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' "
+        terminal.send(source: terminal, data: Array(escaped.utf8)[...])
+        terminal.window?.makeFirstResponder(terminal)
+    }
+
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard status == .connected else { return }
         status = exitCode == 0 ? .ended : .failed
         message = exitCode == 0 ? "" : "SSH 会话已中断，输出已保留。"
         remoteDirectory = ""
+        fullRemoteDirectory = ""
         terminal.acceptsShellInput = false
         connection?.cancel(); connection = nil
         terminal.feed(text: "\r\n\u{1b}[90m会话已结束。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
@@ -485,7 +523,14 @@ struct SSHTerminalPane: View {
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
     var monitorCollapsed = false
+    var sftpExpanded = false
+    var visibleColumns: [WorkspaceColumn] = [.monitor, .terminal]
+    var columnOrder: [WorkspaceColumn] = WorkspaceColumn.defaultOrder
     var toggleMonitorCollapsed: () -> Void = {}
+    var toggleSFTP: () -> Void = {}
+    var moveColumn: (Int) -> Void = { _ in }
+    var setColumnPlacement: (WorkspaceColumnPlacement) -> Void = { _ in }
+    var setColumnPreset: ([WorkspaceColumn]) -> Void = { _ in }
     var selectTab: (UUID) -> Void = { _ in }
     var closeTab: (UUID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
@@ -692,7 +737,27 @@ struct SSHTerminalPane: View {
                 .help("查找输出（⌘F）")
                 .accessibilityLabel("查找终端输出")
 
+                Button(action: toggleSFTP) {
+                    Image(systemName: sftpExpanded ? "folder.fill" : "folder")
+                        .foregroundStyle(sftpExpanded ? mint : secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help(sftpExpanded ? "收起 SFTP 文件面板" : "打开此服务器的 SFTP 文件管理")
+                .accessibilityLabel(sftpExpanded ? "收起 SFTP 文件面板" : "打开 SFTP 文件面板")
+
                 appearanceMenu
+
+                if visibleColumns.count >= 2 {
+                    WorkspaceColumnLayoutMenu(
+                        column: .terminal,
+                        currentOrder: columnOrder,
+                        visibleColumns: visibleColumns,
+                        tint: secondary,
+                        onMove: moveColumn,
+                        onSelectPlacement: setColumnPlacement,
+                        onSelectPreset: setColumnPreset
+                    )
+                }
 
                 Button(action: collapse) {
                     Image(systemName: "xmark")

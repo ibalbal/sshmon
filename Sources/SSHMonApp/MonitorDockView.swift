@@ -80,8 +80,10 @@ struct MonitorDockView: View {
                                     DockServerRow(state: state, now: now, selected: selectedID == server.id, selection: selection,
                                                   favorite: model.dockPreferences.favorites.contains(server.id),
                                                   terminalOpen: session.terminalOpenHostIDs.contains(server.id),
+                                                  sftpOpen: session.sftpOpenHostIDs.contains(server.id),
                                                   open: { session.open(server.id) },
                                                   openTerminal: { session.openTerminal(server.id) },
+                                                  openSFTP: { session.openSFTP(server.id) },
                                                   hover: { session.hover(server.id, entered: $0) })
                                     .contextMenu { serverMenu(server, state: state) }.id(server.id)
                                 }
@@ -181,6 +183,8 @@ struct MonitorDockView: View {
     }
     @ViewBuilder private func serverMenu(_ server: ServerDefinition, state: HostState) -> some View {
         Button("固定监控面板") { session.open(server.id) }
+        Button("打开 SSH 终端") { session.openTerminal(server.id) }
+        Button("打开 SFTP 文件管理") { session.openSFTP(server.id) }
         Button("独立显示") { session.detach(server.id) }
         Button(model.dockPreferences.favorites.contains(server.id) ? "取消收藏" : "收藏并排在前面") { session.favorite(server.id) }
         Divider()
@@ -218,8 +222,10 @@ private struct DockServerRow: View {
     let selection: Namespace.ID
     let favorite: Bool
     let terminalOpen: Bool
+    var sftpOpen: Bool = false
     let open: () -> Void
     let openTerminal: () -> Void
+    var openSFTP: () -> Void = {}
     let hover: (Bool) -> Void
     var columns: DockTableColumns = .expanded
     var showsSelection = true
@@ -261,6 +267,22 @@ private struct DockServerRow: View {
                             .buttonStyle(.plain)
                             .help(terminalOpen ? "终端已开启，点击直接打开监控与终端" : "打开此服务器的监控与终端")
                             .accessibilityLabel("打开 \(cleanLabel(state.title)) 终端")
+                        }
+                        if sftpOpen || hovered {
+                            Button(action: openSFTP) {
+                                Image(systemName: sftpOpen ? "folder.fill" : "folder")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(sftpOpen ? MonitorColor.mint : MonitorColor.secondary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        (sftpOpen ? MonitorColor.mint.opacity(0.16) : MonitorColor.line.opacity(0.8)),
+                                        in: RoundedRectangle(cornerRadius: 4)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(sftpOpen ? "SFTP 已开启，点击直接打开" : "打开此服务器的 SFTP 文件管理")
+                            .accessibilityLabel("打开 \(cleanLabel(state.title)) SFTP 文件管理")
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)

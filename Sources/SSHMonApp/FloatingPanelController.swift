@@ -8,9 +8,11 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     private let model: HostState
     private var applyingFrame = false
     private(set) var terminalSession: SSHTerminalSession?
+    private(set) var sftpSession: SSHSFTPSession?
     private var openTabs: [SSHTerminalSession] = []
     private(set) var monitorCollapsed = false
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
+    private var sftpWidth = ServerDetailLayout.defaultSFTPWidth
     private var terminalHeight: CGFloat = 680
     static let compactPanelHeight: CGFloat = 204
     let presentation = ServerDetailPresentation()
@@ -19,10 +21,13 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     var availableServersProvider: (() -> [ServerDefinition])?
     var createAdditionalTabProvider: ((UUID) -> SSHTerminalSession?)?
     var openServerTabProvider: ((UUID) -> SSHTerminalSession?)?
+    var sftpSessionProvider: ((UUID) -> SSHSFTPSession?)?
     var activateTabProvider: ((UUID) -> Void)?
     var removeUnusedTabProvider: ((UUID) -> Void)?
     var onTerminalCollapsed: (() -> Void)?
+    var onSFTPCollapsed: (() -> Void)?
     var isContentMounted: Bool { contentInstalled }
+    var isWorkspaceExpanded: Bool { terminalSession != nil || sftpSession != nil }
 
     init(model: HostState) {
         self.model = model
@@ -59,53 +64,85 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         applyPreferences()
         renderContent()
         terminalSession?.isPresented = true
+        sftpSession?.isPresented = true
         panel.orderFrontRegardless()
     }
+
     func hide() {
         presentation.finish()
         terminalSession?.isPresented = false
         terminalSession?.inputFocused = false
+        sftpSession?.isPresented = false
         panel.orderOut(nil)
-        if terminalSession == nil, contentInstalled {
+        if !isWorkspaceExpanded, contentInstalled {
             panel.contentView = NSView(frame: .zero)
             contentInstalled = false
         }
     }
+
     func toggle() { panel.isVisible ? hide() : show() }
 
     func applyPreferences(animated: Bool = false) {
-        let activeState = terminalSession.flatMap { hostStateProvider?($0.server.id) } ?? model
+        let activeState = terminalSession.flatMap { hostStateProvider?($0.server.id) }
+            ?? sftpSession.flatMap { hostStateProvider?($0.server.id) }
+            ?? model
+        let expanded = isWorkspaceExpanded
+        let hasTerminal = terminalSession != nil
+        let hasSFTP = sftpSession != nil
+
         panel.hidesOnDeactivate = false
         panel.appearance = activeState.preferences.appearance.nativeAppearance
-        if terminalSession != nil {
+        if expanded {
             panel.isFloatingPanel = false
             panel.level = .normal
         } else {
             panel.isFloatingPanel = activeState.preferences.alwaysOnTop
             panel.level = activeState.preferences.alwaysOnTop ? .floating : .normal
         }
-        panel.collectionBehavior = (activeState.preferences.allSpaces || terminalSession != nil)
+        panel.collectionBehavior = (activeState.preferences.allSpaces || expanded)
             ? [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
             : [.stationary, .fullScreenAuxiliary]
-        panel.ignoresMouseEvents = activeState.preferences.clickThrough && terminalSession == nil
+        panel.ignoresMouseEvents = activeState.preferences.clickThrough && !expanded
         panel.alphaValue = activeState.preferences.opacity
+
         let oldFrame = panel.frame
-        let isCompactOnly = terminalSession == nil && activeState.preferences.compact
+        let isCompactOnly = !expanded && activeState.preferences.compact
         let visibleCount = activeState.preferences.moduleOrder.filter { !activeState.preferences.hiddenModules.contains($0) }.count
-        let height: CGFloat = terminalSession != nil
+        let height: CGFloat = expanded
             ? terminalHeight
             : (isCompactOnly ? Self.compactPanelHeight : min(740, max(190, CGFloat(visibleCount) * 95 + 90)))
         let screen = MonitorScreenGeometry.visibleFrame(for: panel)
-        let effectiveCollapsed = terminalSession != nil && monitorCollapsed
-        let size = ServerDetailLayout.size(monitorWidth: activeState.preferences.width, terminalExpanded: terminalSession != nil,
-            monitorCollapsed: effectiveCollapsed, terminalWidth: terminalWidth, height: height, screen: screen.size)
-        let columnWidth = ServerDetailLayout.monitorColumnWidth(activeState.preferences.width, terminalExpanded: terminalSession != nil, monitorCollapsed: effectiveCollapsed)
+        let effectiveCollapsed = expanded && monitorCollapsed
+
+        let size = ServerDetailLayout.size(
+            monitorWidth: activeState.preferences.width,
+            terminalExpanded: hasTerminal,
+            monitorCollapsed: effectiveCollapsed,
+            terminalWidth: terminalWidth,
+            sftpExpanded: hasSFTP,
+            sftpWidth: sftpWidth,
+            height: height,
+            screen: screen.size
+        )
+        let columnWidth = ServerDetailLayout.monitorColumnWidth(
+            activeState.preferences.width,
+            terminalExpanded: hasTerminal,
+            monitorCollapsed: effectiveCollapsed,
+            sftpExpanded: hasSFTP
+        )
+        let targetSFTPWidth = ServerDetailLayout.sftpColumnWidth(sftpWidth, sftpExpanded: hasSFTP)
         let desired = CGRect(x: oldFrame.minX, y: oldFrame.maxY - size.height, width: size.width, height: size.height)
         let targetFrame = PanelLayout.reachableFrame(desired, visibleFrames: MonitorScreenGeometry.visibleFrames)
+
         let minSize: NSSize
         let maxSize: NSSize
-        if terminalSession != nil {
-            let minWidth = effectiveCollapsed ? ServerDetailLayout.minimumTerminalWidth : columnWidth + 401
+        if expanded {
+            let minWidth = ServerDetailLayout.minimumWindowWidth(
+                monitorWidth: activeState.preferences.width,
+                terminalExpanded: hasTerminal,
+                monitorCollapsed: effectiveCollapsed,
+                sftpExpanded: hasSFTP
+            )
             minSize = NSSize(width: minWidth, height: 280)
             maxSize = NSSize(width: screen.width, height: 1000)
         } else if isCompactOnly {
@@ -115,22 +152,30 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             minSize = NSSize(width: 280, height: 190)
             maxSize = NSSize(width: 440, height: 1000)
         }
+
         applyingFrame = true
-        if panel.isVisible || terminalSession != nil { renderContent() }
+        if panel.isVisible || expanded { renderContent() }
         presentation.syncWorkspaceContext(
             hostState: activeState,
             openTabs: openTabs,
             availableServers: availableServersProvider?() ?? activeState.servers,
-            monitorCollapsed: effectiveCollapsed
+            monitorCollapsed: effectiveCollapsed,
+            sftp: sftpSession
         )
         if let terminalSession, !terminalSession.hasStarted || !animated {
-            terminalSession.prepareViewport(windowSize: targetFrame.size, monitorWidth: columnWidth)
+            terminalSession.prepareViewport(windowSize: targetFrame.size, monitorWidth: columnWidth, sftpWidth: targetSFTPWidth)
         }
-        presentation.transition(window: panel,
+        presentation.transition(
+            window: panel,
             frame: targetFrame,
-            monitorWidth: columnWidth, terminal: terminalSession,
+            monitorWidth: columnWidth,
+            terminal: terminalSession,
+            sftp: sftpSession,
+            sftpWidth: targetSFTPWidth,
             minimumSize: minSize,
-            maximumSize: maxSize, animated: animated)
+            maximumSize: maxSize,
+            animated: animated
+        )
         applyingFrame = false
     }
 
@@ -161,8 +206,50 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         session.activate(in: panel, focus: true)
     }
 
+    func toggleSFTP(_ explicitSession: SSHSFTPSession? = nil) {
+        if sftpSession != nil { collapseSFTP(); return }
+        let activeHostID = terminalSession?.server.id ?? model.server.id
+        let activeServer = terminalSession?.server ?? model.server
+        let resolved = explicitSession
+            ?? sftpSessionProvider?(activeHostID)
+            ?? SSHSFTPSession(
+                server: activeServer,
+                isDemo: model.isDemo,
+                presenter: AuthenticationPresenter()
+            )
+        sftpSession = resolved
+        resolved.isPresented = true
+        renderContent()
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        applyPreferences(animated: true)
+        panel.makeKeyAndOrderFront(nil)
+        resolved.activate()
+    }
+
+    func presentSFTP(_ session: SSHSFTPSession, animated: Bool = true) {
+        sftpSession?.isPresented = false
+        sftpSession = session
+        session.isPresented = true
+        renderContent()
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        applyPreferences(animated: animated)
+        panel.makeKeyAndOrderFront(nil)
+        session.activate()
+    }
+
+    func collapseSFTP() {
+        guard let session = sftpSession else { return }
+        session.isPresented = false
+        sftpSession = nil
+        if terminalSession == nil {
+            monitorCollapsed = false
+        }
+        applyPreferences(animated: true)
+        onSFTPCollapsed?()
+    }
+
     func toggleMonitorCollapsed() {
-        guard terminalSession != nil else { return }
+        guard isWorkspaceExpanded else { return }
         monitorCollapsed.toggle()
         applyPreferences(animated: true)
     }
@@ -173,6 +260,13 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         terminalSession?.inputFocused = false
         terminalSession = target
         target.isPresented = true
+        if sftpSession != nil, sftpSession?.server.id != target.server.id,
+           let switchedSFTP = sftpSessionProvider?(target.server.id) {
+            sftpSession?.isPresented = false
+            sftpSession = switchedSFTP
+            switchedSFTP.isPresented = true
+            switchedSFTP.activate()
+        }
         activateTabProvider?(target.id)
         applyPreferences(animated: false)
         target.activate(in: panel, focus: true)
@@ -213,7 +307,9 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         removeUnusedTabProvider?(tabID)
         if openTabs.isEmpty {
             terminalSession = nil
-            monitorCollapsed = false
+            if sftpSession == nil {
+                monitorCollapsed = false
+            }
             panel.makeFirstResponder(nil)
             applyPreferences(animated: true)
             onTerminalCollapsed?()
@@ -234,10 +330,13 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         for tab in openTabs { tab.isPresented = false; tab.inputFocused = false }
         openTabs.removeAll()
         terminalSession = nil
-        monitorCollapsed = false
+        if sftpSession == nil {
+            monitorCollapsed = false
+        }
         applyPreferences(animated: true)
         onTerminalCollapsed?()
     }
+
     private func renderContent() {
         guard !contentInstalled else { return }
         contentInstalled = true
@@ -249,6 +348,8 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
                 terminal.activate(in: self.panel, focus: true)
             },
             collapseTerminal: { [weak self] in self?.collapseTerminal() },
+            toggleSFTP: { [weak self] in self?.toggleSFTP() },
+            collapseSFTP: { [weak self] in self?.collapseSFTP() },
             toggleMonitorCollapsed: { [weak self] in self?.toggleMonitorCollapsed() },
             selectTerminalTab: { [weak self] tabID in self?.selectTab(tabID) },
             closeTerminalTab: { [weak self] tabID in self?.closeTab(tabID) },
@@ -277,10 +378,22 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             terminalWidth = ServerDetailLayout.terminalWidthBudget(
                 windowWidth: panel.frame.width,
                 monitorWidth: activeState.preferences.width,
-                monitorCollapsed: monitorCollapsed
+                monitorCollapsed: monitorCollapsed,
+                sftpExpanded: sftpSession != nil,
+                sftpWidth: sftpWidth
             )
             terminalHeight = max(280, panel.frame.height)
             terminalSession.refreshDimensions(); persistFrame(); return
+        }
+        if let sftpSession {
+            let activeState = hostStateProvider?(sftpSession.server.id) ?? model
+            sftpWidth = ServerDetailLayout.sftpWidthBudget(
+                windowWidth: panel.frame.width,
+                monitorWidth: activeState.preferences.width,
+                monitorCollapsed: monitorCollapsed
+            )
+            terminalHeight = max(280, panel.frame.height)
+            persistFrame(); return
         }
         let width = panel.frame.width
         model.updatePreferences { $0.width = width }
@@ -296,9 +409,10 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     private func persistFrame() {
         guard !applyingFrame, !presentation.isAnimating, !model.isDemo else { return }
         var frame = panel.frame
-        if terminalSession != nil { frame.size.width = model.preferences.width }
+        if isWorkspaceExpanded { frame.size.width = model.preferences.width }
         UserDefaults.standard.set(NSStringFromRect(frame), forKey: "panel.frame.\(model.server.id).v1")
     }
+
     func windowDidResignKey(_ notification: Notification) { terminalSession?.inputFocused = false }
 
     /// Captures this app's own rendered view only; it never reads other windows.

@@ -77,6 +77,33 @@ struct PanelPreferencesEditor: View {
             }
 
             SettingsInspectorGroup(
+                "多栏工作台水平排列顺序",
+                badge: WorkspaceColumn.presetTitle(preferences.workspaceColumnOrder)
+            ) {
+                SettingsInspectorRow(
+                    "服务器信息 · SSH 终端 · SFTP 排列",
+                    subtitle: "开启终端或 SFTP 时按此顺序显示，也可在面板顶栏一键左移/右移"
+                ) {
+                    Picker(
+                        "三栏顺序",
+                        selection: Binding(
+                            get: { WorkspaceColumn.normalizedOrder(preferences.workspaceColumnOrder) },
+                            set: { preset in
+                                update { $0.workspaceColumnOrder = WorkspaceColumn.normalizedOrder(preset) }
+                            }
+                        )
+                    ) {
+                        ForEach(Array(WorkspaceColumn.presets.enumerated()), id: \.offset) { _, preset in
+                            Text(WorkspaceColumn.presetTitle(preset) + (preset == WorkspaceColumn.defaultOrder ? " (默认)" : ""))
+                                .tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 196)
+                }
+            }
+
+            SettingsInspectorGroup(
                 "监控模块编排 (按住 ≡ 拖拽调整顺序)",
                 badge: "启用 \(PanelModule.allCases.count - preferences.hiddenModules.count)/\(PanelModule.allCases.count)"
             ) {

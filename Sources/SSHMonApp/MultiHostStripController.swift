@@ -12,8 +12,10 @@ final class MonitorDockSession: ObservableObject {
     @Published private(set) var held = false
     @Published private(set) var paused = false
     @Published private(set) var terminalExpanded = false
+    @Published private(set) var sftpExpanded = false
     @Published private(set) var terminalInputFocused = false
     @Published private(set) var terminalOpenHostIDs: Set<UUID> = []
+    @Published private(set) var sftpOpenHostIDs: Set<UUID> = []
     @Published private(set) var visibleTerminalTabIDs: [UUID] = []
     @Published private(set) var activeTerminalTabID: UUID?
     @Published var monitorCollapsed = false {
@@ -26,6 +28,7 @@ final class MonitorDockSession: ObservableObject {
     @Published private(set) var lastAdvance: TimeInterval = 0
     @Published var query = "" { didSet { changedFilter?() } }
     @Published var alertsOnly = false { didSet { changedFilter?() } }
+    var workspaceExpanded: Bool { terminalExpanded || sftpExpanded }
     var resetDockPosition: (() -> Void)?
     var changedFilter: (() -> Void)?
     var visibleServers: [ServerDefinition] {
@@ -40,12 +43,14 @@ final class MonitorDockSession: ObservableObject {
     var changedPreview: (() -> Void)?
     var focusPreview: (() -> Void)?
     var activateTerminal: (() -> Void)?
+    var activateSFTP: (() -> Void)?
     var changedWorkspace: (() -> Void)?
     var changedMonitorLayout: (() -> Void)?
     var terminalInputIsFocused: (() -> Bool)?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     init(model: AppModel) { self.model = model }
+
     func configure(ids: [UUID], preferences: MonitorDockPreferences) {
         let selectedChanged = self.preferences.selectedHostID != preferences.selectedHostID
         let behaviorChanged = self.preferences.expanded != preferences.expanded
@@ -54,6 +59,7 @@ final class MonitorDockSession: ObservableObject {
         self.ids = preferences.orderedIDs(ids); self.preferences = preferences
         let validIDSet = Set(self.ids)
         terminalOpenHostIDs.formIntersection(validIDSet)
+        sftpOpenHostIDs.formIntersection(validIDSet)
         visibleTerminalTabIDs = visibleTerminalTabIDs.filter {
             guard let tab = model.session(byTabID: $0) else { return false }
             return validIDSet.contains(tab.server.id)
@@ -69,17 +75,21 @@ final class MonitorDockSession: ObservableObject {
         interaction.tick(ids: self.ids, preferences: preferences, now: now)
         publish()
     }
+
     func tick() {
         refreshTerminalFocus()
         interaction.tick(ids: ids, preferences: preferences, now: now); publish()
     }
+
     func interactionClockReset() { interaction.resetClock(now: now); publish() }
+
     func hover(_ id: UUID, entered: Bool) {
         guard preferences.hoverPreview else { return }
-        if terminalExpanded { return }
+        if workspaceExpanded { return }
         refreshTerminalFocus()
         interaction.hover(id, entered: entered, now: now); publish()
     }
+
     func refreshTerminalFocus() { interaction.setTerminalInputFocused(terminalInputIsFocused?() ?? false, now: now) }
 
     func resolvedVisibleTabs() -> [SSHTerminalSession] {
@@ -123,7 +133,7 @@ final class MonitorDockSession: ObservableObject {
     }
 
     func toggleMonitorCollapsed() {
-        guard terminalExpanded else { return }
+        guard workspaceExpanded else { return }
         monitorCollapsed.toggle()
     }
 
@@ -166,6 +176,7 @@ final class MonitorDockSession: ObservableObject {
         terminalOpenHostIDs.insert(tab.server.id)
         interaction.choose(tab.server.id, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)
+        interaction.setSFTPExpanded(sftpOpenHostIDs.contains(tab.server.id), now: now)
         publish()
         model.updateDockPreferences { $0.selectedHostID = tab.server.id }
         if previousHost == tab.server.id {
@@ -185,7 +196,9 @@ final class MonitorDockSession: ObservableObject {
         }
         guard !remaining.isEmpty else {
             activeTerminalTabID = nil
-            monitorCollapsed = false
+            if !sftpExpanded {
+                monitorCollapsed = false
+            }
             interaction.setTerminalExpanded(false, now: now)
             publish()
             return
@@ -206,6 +219,7 @@ final class MonitorDockSession: ObservableObject {
         terminalOpenHostIDs.insert(nextTab.server.id)
         interaction.choose(nextTab.server.id, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)
+        interaction.setSFTPExpanded(sftpOpenHostIDs.contains(nextTab.server.id), now: now)
         publish()
         model.updateDockPreferences { $0.selectedHostID = nextTab.server.id }
         if previousHost == nextTab.server.id {
@@ -218,7 +232,9 @@ final class MonitorDockSession: ObservableObject {
         visibleTerminalTabIDs.removeAll()
         activeTerminalTabID = nil
         terminalOpenHostIDs.removeAll()
-        monitorCollapsed = false
+        if !sftpExpanded {
+            monitorCollapsed = false
+        }
         interaction.setTerminalExpanded(false, now: now)
         publish()
     }
@@ -231,23 +247,26 @@ final class MonitorDockSession: ObservableObject {
             } else {
                 terminalOpenHostIDs.remove(id)
                 visibleTerminalTabIDs.removeAll { model.session(byTabID: $0)?.server.id == id }
-                monitorCollapsed = false
+                if !sftpExpanded { monitorCollapsed = false }
             }
-        } else if !value {
+        } else if !value && !sftpExpanded {
             monitorCollapsed = false
         }
         interaction.setTerminalExpanded(value, now: now); publish()
     }
+
     func openTerminal(_ id: UUID) {
         guard ids.contains(id) else { return }
         terminalOpenHostIDs.insert(id)
         ensureHostTabsVisible(id)
         interaction.choose(id, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)
+        interaction.setSFTPExpanded(sftpOpenHostIDs.contains(id), now: now)
         publish()
         model.updateDockPreferences { $0.selectedHostID = id }
         activateTerminal?()
     }
+
     func closeTerminal(for id: UUID? = nil) {
         guard let target = id else {
             closeTerminalPane()
@@ -256,62 +275,143 @@ final class MonitorDockSession: ObservableObject {
         terminalOpenHostIDs.remove(target)
         visibleTerminalTabIDs.removeAll { model.session(byTabID: $0)?.server.id == target }
         if previewID == target {
-            monitorCollapsed = false
+            if !sftpExpanded { monitorCollapsed = false }
             interaction.setTerminalExpanded(false, now: now)
             publish()
         } else {
             changedWorkspace?()
         }
     }
-    func pointer(dock: Bool? = nil, preview: Bool? = nil) {
-        interaction.pointer(dock: dock, preview: preview, now: now); publish()
+
+    // MARK: - SFTP Expansion Controls
+
+    func setSFTPExpanded(_ value: Bool) {
+        if let id = previewID {
+            if value {
+                sftpOpenHostIDs.insert(id)
+            } else {
+                sftpOpenHostIDs.remove(id)
+                if !terminalExpanded { monitorCollapsed = false }
+            }
+        } else if !value && !terminalExpanded {
+            monitorCollapsed = false
+        }
+        interaction.setSFTPExpanded(value, now: now)
+        publish()
+        if value {
+            activateSFTP?()
+        }
     }
-    func open(_ id: UUID) {
+
+    func openSFTP(_ id: UUID) {
         guard ids.contains(id) else { return }
-        interaction.choose(id, hold: true, now: now)
+        sftpOpenHostIDs.insert(id)
         let restoreTerminal = terminalOpenHostIDs.contains(id)
         if restoreTerminal {
             ensureHostTabsVisible(id)
         }
+        interaction.choose(id, hold: true, now: now)
         interaction.setTerminalExpanded(restoreTerminal, now: now)
+        interaction.setSFTPExpanded(true, now: now)
+        publish()
+        model.updateDockPreferences { $0.selectedHostID = id }
+        activateSFTP?()
+        focusPreview?()
+    }
+
+    func closeSFTPPane() {
+        if let id = previewID {
+            sftpOpenHostIDs.remove(id)
+        }
+        if !terminalExpanded {
+            monitorCollapsed = false
+        }
+        interaction.setSFTPExpanded(false, now: now)
+        publish()
+    }
+
+    func closeSFTP(for id: UUID? = nil) {
+        guard let target = id else {
+            closeSFTPPane()
+            return
+        }
+        sftpOpenHostIDs.remove(target)
+        if previewID == target {
+            if !terminalExpanded { monitorCollapsed = false }
+            interaction.setSFTPExpanded(false, now: now)
+            publish()
+        } else {
+            changedWorkspace?()
+        }
+    }
+
+    func toggleSFTP() {
+        setSFTPExpanded(!sftpExpanded)
+    }
+
+    func pointer(dock: Bool? = nil, preview: Bool? = nil) {
+        interaction.pointer(dock: dock, preview: preview, now: now); publish()
+    }
+
+    func open(_ id: UUID) {
+        guard ids.contains(id) else { return }
+        interaction.choose(id, hold: true, now: now)
+        let restoreTerminal = terminalOpenHostIDs.contains(id)
+        let restoreSFTP = sftpOpenHostIDs.contains(id)
+        if restoreTerminal {
+            ensureHostTabsVisible(id)
+        }
+        interaction.setTerminalExpanded(restoreTerminal, now: now)
+        interaction.setSFTPExpanded(restoreSFTP, now: now)
         publish()
         model.updateDockPreferences { $0.selectedHostID = id }
         if restoreTerminal {
             activateTerminal?()
+        } else if restoreSFTP {
+            activateSFTP?()
+            focusPreview?()
         } else {
             focusPreview?()
         }
     }
+
     func keepOpen() {
         guard !held, let id = previewID else { return }
         interaction.choose(id, hold: true, now: now)
         publish()
         model.updateDockPreferences { $0.selectedHostID = id }
     }
+
     func dismiss() { interaction.dismiss(now: now); publish() }
+
     func step(_ delta: Int) {
         interaction.step(delta, ids: ids, now: now); publish()
         let selected = interaction.currentID
         model.updateDockPreferences { $0.selectedHostID = selected }
     }
+
     func select(_ id: UUID) {
         guard let destination = ids.firstIndex(of: id), let currentID,
               let current = ids.firstIndex(of: currentID) else { return }
         step(destination - current)
     }
+
     func setMenuOpen(_ value: Bool) { interaction.setMenuOpen(value, now: now); publish() }
     func drag(_ value: Bool, dismissPreview: Bool = true) { interaction.setDragging(value, now: now, dismissPreview: dismissPreview); publish() }
+
     func toggleExpanded() {
         if let id = previewID { interaction.choose(id, hold: false, now: now) }
         dismiss(); query = ""; alertsOnly = false
         model.updateDockPreferences { $0.expanded.toggle(); $0.selectedHostID = interaction.currentID }
     }
+
     func detach(_ id: UUID) {
         let expandTerminal = (terminalExpanded && previewID == id) || terminalOpenHostIDs.contains(id)
+        let expandSFTP = (sftpExpanded && previewID == id) || sftpOpenHostIDs.contains(id)
         dismiss()
-        if expandTerminal { model.openTerminal(for: id, toggle: false) }
-        else { model.showPanel(for: id) }
+        model.detachWorkspace(for: id, expandTerminal: expandTerminal, expandSFTP: expandSFTP)
     }
+
     func favorite(_ id: UUID) {
         model.updateDockPreferences { if !$0.favorites.insert(id).inserted { $0.favorites.remove(id) } }
     }
@@ -325,31 +425,46 @@ final class MonitorDockSession: ObservableObject {
         guard let state = model.states[id] else { return false }
         return !state.alertMessage.isEmpty || (state.isMonitoring && state.isStale(at: date))
     }
+
     private func publish() {
         var restoredTerminal = false
+        var restoredSFTP = false
         if let nextPreview = interaction.previewID, nextPreview != previewID {
-            let shouldExpand = terminalOpenHostIDs.contains(nextPreview)
-            if shouldExpand {
+            let shouldExpandTerminal = terminalOpenHostIDs.contains(nextPreview)
+            let shouldExpandSFTP = sftpOpenHostIDs.contains(nextPreview)
+            if shouldExpandTerminal {
                 ensureHostTabsVisible(nextPreview)
             }
-            if interaction.terminalExpanded != shouldExpand {
-                interaction.setTerminalExpanded(shouldExpand, now: now)
+            if interaction.terminalExpanded != shouldExpandTerminal {
+                interaction.setTerminalExpanded(shouldExpandTerminal, now: now)
             }
-            restoredTerminal = shouldExpand
+            if interaction.sftpExpanded != shouldExpandSFTP {
+                interaction.setSFTPExpanded(shouldExpandSFTP, now: now)
+            }
+            restoredTerminal = shouldExpandTerminal
+            restoredSFTP = shouldExpandSFTP
         }
         let previewChanged = previewID != interaction.previewID
-        let workspaceChanged = terminalExpanded != interaction.terminalExpanded
+        let termChanged = terminalExpanded != interaction.terminalExpanded
+        let sftpChanged = sftpExpanded != interaction.sftpExpanded
+        let workspaceChanged = termChanged || sftpChanged
+
         if currentID != interaction.currentID { currentID = interaction.currentID }
         if previewChanged { previewID = interaction.previewID }
         if held != interaction.held { held = interaction.held }
         if paused != interaction.paused { paused = interaction.paused }
         if lastAdvance != interaction.lastAdvance { lastAdvance = interaction.lastAdvance }
-        if workspaceChanged { terminalExpanded = interaction.terminalExpanded }
+        if termChanged { terminalExpanded = interaction.terminalExpanded }
+        if sftpChanged { sftpExpanded = interaction.sftpExpanded }
         if terminalInputFocused != interaction.terminalInputFocused { terminalInputFocused = interaction.terminalInputFocused }
+
         if previewChanged { changedPreview?() }
         else if workspaceChanged { changedWorkspace?() }
         if restoredTerminal && previewChanged {
             activateTerminal?()
+        }
+        if restoredSFTP && previewChanged {
+            activateSFTP?()
         }
     }
 }
@@ -374,12 +489,15 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     private var draggingPreview = false
     private var hostIDs: [UUID] = []
     private var presentedTerminal: SSHTerminalSession?
+    private var presentedSFTP: SSHSFTPSession?
     private var keepsPreviewPersistent: Bool {
-        session.terminalExpanded
+        session.workspaceExpanded
     }
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
+    private var sftpWidth = ServerDetailLayout.defaultSFTPWidth
     private var previewHeight: CGFloat = 680
     private var layoutWasExpanded = false
+    private var previousExpansionState: (terminal: Bool, sftp: Bool) = (false, false)
     private var narrowFrameBeforeExpansion: CGRect?
     let presentation = ServerDetailPresentation()
     private var renderedHostID: UUID?
@@ -397,7 +515,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             window.level = .floating; window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
             window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true; window.delegate = self
             window.onEscape = { [weak self] in
-                guard let self, !self.session.terminalExpanded else { return }
+                guard let self, !self.session.workspaceExpanded else { return }
                 self.session.dismiss()
                 self.panel.makeKeyAndOrderFront(nil)
                 self.panel.makeFirstResponder(nil)
@@ -411,7 +529,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         let hosting = floatingHostingView(rootView: MonitorDockView(model: model, session: session),
             drag: { [weak self] moving in
                 guard let self else { return }
-                self.session.drag(moving, dismissPreview: !self.session.terminalExpanded)
+                self.session.drag(moving, dismissPreview: !self.session.workspaceExpanded)
                 if !moving { self.persist(); self.updateDemoPositionTitle() }
             })
         hosting.sizingOptions = []
@@ -437,7 +555,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                     hostState: state,
                     openTabs: self.session.resolvedVisibleTabs(),
                     availableServers: self.model.orderedDockServers,
-                    monitorCollapsed: self.session.monitorCollapsed
+                    monitorCollapsed: self.session.monitorCollapsed,
+                    sftp: self.presentedSFTP
                 )
             }
             self.positionPreview(animated: true)
@@ -463,9 +582,11 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             guard let self else { return }
             self.presentedTerminal?.activate(in: self.preview, focus: true)
         }
+        session.activateSFTP = { [weak self] in
+            guard let self else { return }
+            self.presentedSFTP?.activate()
+        }
         synchronizeModel()
-        // @Published emits in willSet. Resizing synchronously there can force
-        // NSHostingView to render the previous mode inside the new window size.
         model.$servers.sink { [weak self] _ in
             Task { @MainActor in self?.synchronizeModel() }
         }.store(in: &subscriptions)
@@ -543,6 +664,12 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     func collapseTerminal(for id: UUID) {
         session.closeTerminal(for: id)
     }
+    func openSFTP(for id: UUID) {
+        session.openSFTP(id)
+    }
+    func collapseSFTP(for id: UUID) {
+        session.closeSFTP(for: id)
+    }
     func handoffTerminalPreview(for id: UUID) {
         if session.previewID == id {
             session.dismiss()
@@ -555,6 +682,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             session.setTerminalExpanded(true)
             presentedTerminal?.activate(in: preview, focus: true)
         }
+    }
+    private func toggleSFTP() {
+        session.toggleSFTP()
     }
     func refreshPreview(for id: UUID) {
         guard session.previewID == id, let state = model.states[id] else { return }
@@ -613,11 +743,23 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         guard (notification.object as? NSWindow) === preview else { return }
         detailPlacement.pin(preview.frame); persistDetailPlacement()
         previewHeight = preview.frame.height
-        if session.terminalExpanded, let id = session.previewID {
-            terminalWidth = ServerDetailLayout.terminalWidthBudget(
-                windowWidth: preview.frame.width,
-                monitorWidth: model.states[id]?.preferences.width ?? 320,
-                monitorCollapsed: session.monitorCollapsed)
+        if let id = session.previewID {
+            let monW = model.states[id]?.preferences.width ?? 320
+            if session.terminalExpanded {
+                terminalWidth = ServerDetailLayout.terminalWidthBudget(
+                    windowWidth: preview.frame.width,
+                    monitorWidth: monW,
+                    monitorCollapsed: session.monitorCollapsed,
+                    sftpExpanded: session.sftpExpanded,
+                    sftpWidth: sftpWidth
+                )
+            } else if session.sftpExpanded {
+                sftpWidth = ServerDetailLayout.sftpWidthBudget(
+                    windowWidth: preview.frame.width,
+                    monitorWidth: monW,
+                    monitorCollapsed: session.monitorCollapsed
+                )
+            }
         }
         presentedTerminal?.refreshDimensions()
     }
@@ -629,8 +771,6 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     private func tick() {
         guard !stopped, panel.isVisible else { return }
-        // Coordinate-only hit testing keeps the card alive across the 8 pt gap,
-        // scrolling and nested native controls, without observing keyboard input.
         let point = NSEvent.mouseLocation
         let dockInside = panel.frame.contains(point)
         var previewInside = preview.isVisible && preview.frame.contains(point)
@@ -664,8 +804,6 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     func applicationActivated(processIdentifier: pid_t) {
         guard !keepsPreviewPersistent else {
-            // Keep the expanded SSH terminal window alive without forcing it in front;
-            // letting the newly focused app cover it naturally is standard macOS behavior.
             preview.hidesOnDeactivate = false
             return
         }
@@ -673,7 +811,6 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     func closeIfOutside(event: NSEvent? = nil) {
         guard session.previewID != nil, !keepsPreviewPersistent, !session.interaction.menuOpen, !draggingPreview else { return }
-        // Native authentication is a separate window owned by this app.
         if let window = event?.window, window === panel || window === preview || window.level == .modalPanel { return }
         let point = NSEvent.mouseLocation
         if !panel.frame.contains(point) && !(preview.isVisible && preview.frame.contains(point)) { session.dismiss() }
@@ -688,24 +825,32 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         panel.setFrame(PanelLayout.clampedFrame(frame, visibleFrames: MonitorScreenGeometry.visibleFrames, minimumSize: CGSize(width: 1, height: 1)), display: true)
         sizing = false; positionPreview()
     }
+
     private func renderPreview() {
-        let modeChanged = layoutWasExpanded != session.terminalExpanded
+        let currentExpansion = (terminal: session.terminalExpanded, sftp: session.sftpExpanded)
+        let modeChanged = previousExpansionState != currentExpansion
         let previousTerminal = presentedTerminal
+        let previousSFTP = presentedSFTP
         presentedTerminal?.isPresented = false
         presentedTerminal?.inputFocused = false
+        presentedSFTP?.isPresented = false
         if preview.firstResponder is any FloatingDragExcluding { preview.makeFirstResponder(nil) }
-        let wasExpanded = previousTerminal != nil
+        let wasExpanded = previousTerminal != nil || previousSFTP != nil
         presentedTerminal = nil
+        presentedSFTP = nil
+
         guard !stopped, panel.isVisible, let id = session.previewID, let state = model.states[id] else {
-            presentation.prepare(terminal: nil, monitorWidth: 320)
+            presentation.prepare(terminal: nil, monitorWidth: 320, sftp: nil, sftpWidth: 0)
             preview.orderOut(nil); preview.contentView = nil; renderedHostID = nil
-            layoutWasExpanded = false; narrowFrameBeforeExpansion = nil
+            layoutWasExpanded = false; previousExpansionState = (false, false); narrowFrameBeforeExpansion = nil
             model.refreshDetailVisibility()
             return
         }
+
         let sameHost = renderedHostID == id && preview.contentView != nil
-        let reuseExpandedWorkspace = preview.contentView != nil && session.terminalExpanded && wasExpanded
-        let switching = !sameHost && preview.isVisible && preview.contentView != nil && !session.terminalExpanded && !wasExpanded
+        let reuseExpandedWorkspace = preview.contentView != nil && session.workspaceExpanded && wasExpanded
+        let switching = !sameHost && preview.isVisible && preview.contentView != nil && !session.workspaceExpanded && !wasExpanded
+
         let visibleTabs: [SSHTerminalSession]
         let terminal: SSHTerminalSession?
         if session.terminalExpanded {
@@ -722,29 +867,46 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             visibleTabs = []
             terminal = nil
         }
+
+        let sftp: SSHSFTPSession?
+        if session.sftpExpanded {
+            sftp = model.prepareSharedSFTP(for: id)
+        } else {
+            sftp = nil
+        }
+
         presentedTerminal = terminal
+        presentedSFTP = sftp
         terminal?.isPresented = true
-        let effectiveCollapsed = session.terminalExpanded && session.monitorCollapsed
+        sftp?.isPresented = true
+
+        let effectiveCollapsed = session.workspaceExpanded && session.monitorCollapsed
         if sameHost || reuseExpandedWorkspace, let container = preview.contentView {
-            // A previous narrow host fade must not retain a second observer of
-            // this presentation when the shell starts expanding or switches tabs.
             for child in container.subviews.dropLast() { child.removeFromSuperview() }
             container.subviews.last?.alphaValue = 1
             presentation.syncWorkspaceContext(
                 hostState: state,
                 openTabs: visibleTabs,
                 availableServers: model.orderedDockServers,
-                monitorCollapsed: effectiveCollapsed
+                monitorCollapsed: effectiveCollapsed,
+                sftp: sftp
             )
             renderedHostID = id
         } else {
             presentation.prepare(
                 terminal: terminal,
-                monitorWidth: ServerDetailLayout.monitorColumnWidth(state.preferences.width, terminalExpanded: session.terminalExpanded, monitorCollapsed: effectiveCollapsed),
+                monitorWidth: ServerDetailLayout.monitorColumnWidth(
+                    state.preferences.width,
+                    terminalExpanded: session.terminalExpanded,
+                    monitorCollapsed: effectiveCollapsed,
+                    sftpExpanded: session.sftpExpanded
+                ),
                 hostState: state,
                 openTabs: visibleTabs,
                 availableServers: model.orderedDockServers,
-                monitorCollapsed: effectiveCollapsed
+                monitorCollapsed: effectiveCollapsed,
+                sftp: sftp,
+                sftpWidth: ServerDetailLayout.sftpColumnWidth(sftpWidth, sftpExpanded: session.sftpExpanded)
             )
             let actions = PanelPreviewActions(
                 detach: { [weak self] in
@@ -753,6 +915,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                 },
                 dismiss: { [weak self] in self?.session.dismiss() },
                 openTerminal: { [weak self] in self?.toggleTerminal() },
+                openSFTP: { [weak self] in self?.toggleSFTP() },
                 resetPosition: { [weak self] in self?.resetPreviewPosition() }
             )
             let content = ServerDetailWorkspace(
@@ -764,6 +927,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                     self.presentedTerminal?.activate(in: self.preview, focus: true)
                 },
                 collapseTerminal: { [weak self] in self?.session.closeTerminalPane() },
+                toggleSFTP: { [weak self] in self?.toggleSFTP() },
+                collapseSFTP: { [weak self] in self?.session.closeSFTPPane() },
                 toggleMonitorCollapsed: { [weak self] in self?.session.toggleMonitorCollapsed() },
                 selectTerminalTab: { [weak self] tabID in self?.session.selectTerminalTab(tabID) },
                 closeTerminalTab: { [weak self] tabID in self?.session.closeTerminalTab(tabID) },
@@ -789,8 +954,6 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             let duration = reduced ? 0.12 : 0.34
             let container = preview.contentView ?? NSView(frame: NSRect(x: 0, y: 0, width: state.preferences.width, height: 680))
             container.wantsLayer = true
-            // Keep the previous opaque card underneath. Fading the entire hosting
-            // view against the desktop was producing a flash on each host change.
             let previous = container.subviews.last
             for child in container.subviews where !switching || child !== previous { child.removeFromSuperview() }
             previous?.alphaValue = 1
@@ -812,8 +975,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             }
             renderedHostID = id
         }
+
         preview.hidesOnDeactivate = false
-        if session.terminalExpanded {
+        if session.workspaceExpanded {
             preview.isFloatingPanel = false
             preview.level = .normal
         } else {
@@ -824,56 +988,89 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         preview.alphaValue = state.preferences.opacity
         preview.ignoresMouseEvents = false
         positionPreview(animated: modeChanged)
-        if !preview.isVisible || !session.terminalExpanded || modeChanged {
+        if !preview.isVisible || !session.workspaceExpanded || modeChanged {
             preview.orderFrontRegardless()
         }
+        sftp?.activate()
         model.refreshDetailVisibility()
         DispatchQueue.main.async { [weak self] in
             self?.preview.contentView?.layoutSubtreeIfNeeded()
             self?.presentedTerminal?.refreshDimensions()
         }
     }
+
     private func panelsCollapseSharedHost(_ id: UUID) {
         _ = model.prepareSharedTerminal(for: id)
     }
+
     private func positionPreview(animated: Bool = false, resetAnchor: Bool = false) {
         guard session.previewID != nil, !presentation.isAnimating || animated else { return }
         let screen = MonitorScreenGeometry.visibleFrame(for: panel)
         let width = session.previewID.flatMap { model.states[$0]?.preferences.width } ?? 340
-        let effectiveCollapsed = session.terminalExpanded && session.monitorCollapsed
-        let size = ServerDetailLayout.size(monitorWidth: width, terminalExpanded: session.terminalExpanded,
-            monitorCollapsed: effectiveCollapsed, terminalWidth: terminalWidth, height: previewHeight, screen: screen.size)
-        let columnWidth = ServerDetailLayout.monitorColumnWidth(width, terminalExpanded: session.terminalExpanded, monitorCollapsed: effectiveCollapsed)
-        if session.terminalExpanded && !layoutWasExpanded && preview.isVisible && narrowFrameBeforeExpansion == nil { narrowFrameBeforeExpansion = preview.frame }
+        let expanded = session.workspaceExpanded
+        let effectiveCollapsed = expanded && session.monitorCollapsed
+        let size = ServerDetailLayout.size(
+            monitorWidth: width,
+            terminalExpanded: session.terminalExpanded,
+            monitorCollapsed: effectiveCollapsed,
+            terminalWidth: terminalWidth,
+            sftpExpanded: session.sftpExpanded,
+            sftpWidth: sftpWidth,
+            height: previewHeight,
+            screen: screen.size
+        )
+        let columnWidth = ServerDetailLayout.monitorColumnWidth(
+            width,
+            terminalExpanded: session.terminalExpanded,
+            monitorCollapsed: effectiveCollapsed,
+            sftpExpanded: session.sftpExpanded
+        )
+        let targetSFTPWidth = ServerDetailLayout.sftpColumnWidth(sftpWidth, sftpExpanded: session.sftpExpanded)
+
+        if expanded && !layoutWasExpanded && preview.isVisible && narrowFrameBeforeExpansion == nil {
+            narrowFrameBeforeExpansion = preview.frame
+        }
         let manual = detailPlacement.topLeft != nil
-        let keepPosition = !resetAnchor && preview.isVisible && (session.terminalExpanded || layoutWasExpanded)
+        let keepPosition = !resetAnchor && preview.isVisible && (expanded || layoutWasExpanded)
         var frame = keepPosition
             ? ServerDetailLayout.resizedFrame(preview.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
             : MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
-        if !manual && !resetAnchor, !session.terminalExpanded, layoutWasExpanded, let narrow = narrowFrameBeforeExpansion {
+        if !manual && !resetAnchor, !expanded, layoutWasExpanded, let narrow = narrowFrameBeforeExpansion {
             frame = ServerDetailLayout.resizedFrame(narrow, size: size, screens: MonitorScreenGeometry.visibleFrames)
         }
-        // Keep the monitor bar reachable: clamping a rightward expansion at
-        // the screen edge must not cover the very hosts used for switching.
-        if manual { frame = detailPlacement.frame(size: size, dock: panel.frame, screens: MonitorScreenGeometry.visibleFrames) }
-        if !manual && session.terminalExpanded && frame.intersects(panel.frame) {
+        if manual {
+            frame = detailPlacement.frame(size: size, dock: panel.frame, screens: MonitorScreenGeometry.visibleFrames)
+        }
+        if !manual && expanded && frame.intersects(panel.frame) {
             frame = MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
         }
         if session.terminalExpanded, let presentedTerminal, !presentedTerminal.hasStarted || !animated {
-            presentedTerminal.prepareViewport(windowSize: frame.size, monitorWidth: columnWidth)
+            presentedTerminal.prepareViewport(windowSize: frame.size, monitorWidth: columnWidth, sftpWidth: targetSFTPWidth)
         }
-        let minWidth: CGFloat = session.terminalExpanded
-            ? (effectiveCollapsed ? ServerDetailLayout.minimumTerminalWidth : columnWidth + 401)
-            : width
-        presentation.transition(window: preview, frame: frame, monitorWidth: columnWidth, terminal: presentedTerminal,
+        let minWidth = ServerDetailLayout.minimumWindowWidth(
+            monitorWidth: width,
+            terminalExpanded: session.terminalExpanded,
+            monitorCollapsed: effectiveCollapsed,
+            sftpExpanded: session.sftpExpanded
+        )
+        presentation.transition(
+            window: preview,
+            frame: frame,
+            monitorWidth: columnWidth,
+            terminal: presentedTerminal,
+            sftp: presentedSFTP,
+            sftpWidth: targetSFTPWidth,
             minimumSize: NSSize(width: minWidth, height: 280),
-            maximumSize: NSSize(width: session.terminalExpanded ? screen.width : width, height: screen.height),
-            animated: animated) { [weak self] in
-                guard let self else { return }
-                if !self.session.terminalExpanded { self.narrowFrameBeforeExpansion = nil }
-            }
-        layoutWasExpanded = session.terminalExpanded
+            maximumSize: NSSize(width: expanded ? screen.width : width, height: screen.height),
+            animated: animated
+        ) { [weak self] in
+            guard let self else { return }
+            if !self.session.workspaceExpanded { self.narrowFrameBeforeExpansion = nil }
+        }
+        layoutWasExpanded = expanded
+        previousExpansionState = (session.terminalExpanded, session.sftpExpanded)
     }
+
     private func updateDemoPositionTitle() {
         if model.isDemo {
             let top = (NSScreen.screens.first?.frame.maxY ?? 900) - panel.frame.maxY
@@ -906,7 +1103,6 @@ final class DockPanel: FloatingMonitorPanel {
         if event.phase == .began || event.momentumPhase == .began {
             scrollAccumulator = 0
         }
-        // Ignore momentum tail so a quick flick switches cleanly by 1 host
         guard event.momentumPhase.isEmpty else { return }
         let delta = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) ? event.scrollingDeltaY : event.scrollingDeltaX
         let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 22 : 1

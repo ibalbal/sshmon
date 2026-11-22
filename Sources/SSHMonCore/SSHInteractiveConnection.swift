@@ -182,7 +182,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         let requiresBootstrap: Bool
     }
 
-    private func runQuickMuxCommand(_ arguments: [String], environment: [String: String], timeout: TimeInterval = 0.4) -> String? {
+    private func runQuickMuxCommand(_ arguments: [String], environment: [String: String], timeout: TimeInterval = 0.4, maxBytes: Int = 256) -> String? {
         if (try? checkCancellation()) == nil { return nil }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
@@ -220,10 +220,11 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         let collected = CollectedBuffer()
         let outGroup = DispatchGroup()
         outGroup.enter()
+        let chunkLimit = max(256, maxBytes)
         DispatchQueue.global(qos: .utility).async {
             defer { try? outRead.close(); outGroup.leave() }
-            while let chunk = SSHStreamPipe.readChunk(from: outRead, maxBytes: 256) {
-                collected.append(chunk, limit: 256)
+            while let chunk = SSHStreamPipe.readChunk(from: outRead, maxBytes: min(4_096, chunkLimit)) {
+                collected.append(chunk, limit: chunkLimit)
             }
         }
         let deadline = Date().addingTimeInterval(timeout)
@@ -319,6 +320,62 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                 }
                 let alive = (try? checkMasterReady()) ?? false
                 continuation.resume(returning: alive)
+            }
+        }
+    }
+
+    public func makeSFTPSubsystemProcess() throws -> (process: Process, input: Pipe, output: Pipe, error: Pipe) {
+        try checkCancellation()
+        guard started, master.isRunning, FileManager.default.fileExists(atPath: controlPath) else {
+            throw SSHError.connectionFailed
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        proc.arguments = SSHArguments.sftpSubsystem(configuration, controlPath: controlPath)
+        var environment = ProcessInfo.processInfo.environment
+        for key in Array(environment.keys) where key.hasPrefix("SSHMON_ASKPASS_") || key == "SSH_ASKPASS" {
+            environment.removeValue(forKey: key)
+        }
+        environment["LC_ALL"] = "C"
+        environment["SSH_ASKPASS_REQUIRE"] = "never"
+        proc.environment = environment
+        let input = Pipe()
+        let output = Pipe()
+        let err = Pipe()
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        proc.standardInput = input
+        proc.standardOutput = output
+        proc.standardError = err
+        return (proc, input, output, err)
+    }
+
+    /// Queries the live working directory of the interactive PTY shell sharing this private
+    /// SSH mux master without writing anything into the user's terminal or shell history.
+    public func probeInteractiveDirectory() async -> String? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                lock.lock()
+                let canProbe = !stopped && started
+                lock.unlock()
+                guard canProbe, master.isRunning, FileManager.default.fileExists(atPath: controlPath) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let script = #"sh -c 'me=$$; sshd_pid=$PPID; if [ -d /proc ]; then p=$me; while [ "$p" -gt 1 ] 2>/dev/null; do comm=$(cat "/proc/$p/comm" 2>/dev/null); case "$comm" in sshd*) sshd_pid=$p; break ;; esac; read -r line < "/proc/$p/stat" 2>/dev/null || break; rest=${line##*) }; set -- $rest; next=$2; [ -n "$next" ] && [ "$next" != "$p" ] || break; p=$next; done; best=""; for d in /proc/[0-9]*; do sp=${d#/proc/}; [ "$sp" = "$me" ] && continue; read -r line < "$d/stat" 2>/dev/null || continue; rest=${line##*) }; set -- $rest; [ "$2" = "$sshd_pid" ] || continue; if [ -n "$5" ] && [ "$5" != "0" ]; then tpgid=$6; if [ -n "$tpgid" ] && [ "$tpgid" -gt 0 ] 2>/dev/null && [ -e "/proc/$tpgid/cwd" ]; then best=$(readlink "/proc/$tpgid/cwd" 2>/dev/null); fi; if [ -z "$best" ] && [ -e "$d/cwd" ]; then best=$(readlink "$d/cwd" 2>/dev/null); fi; [ -n "$best" ] && break; fi; done; if [ -n "$best" ]; then printf "%s" "$best"; exit 0; fi; fi; if command -v pgrep >/dev/null 2>&1 && command -v lsof >/dev/null 2>&1; then for sp in $(pgrep -P "$sshd_pid" 2>/dev/null); do [ "$sp" = "$me" ] && continue; cwd=$(lsof -a -p "$sp" -d cwd -Fn 2>/dev/null | sed -n "s/^n//p" | head -n 1); if [ -n "$cwd" ]; then printf "%s" "$cwd"; exit 0; fi; done; fi; pwd'"#
+                let muxPrefix = Array(SSHArguments.monitorSession(configuration, controlPath: controlPath).dropLast(2))
+                let cleanEnv = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
+                let raw = runQuickMuxCommand(
+                    muxPrefix + [configuration.host, script],
+                    environment: cleanEnv,
+                    timeout: 0.85,
+                    maxBytes: 4_096
+                )
+                let cleaned = raw.map { SSHOutputSanitizer.clean($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                if let cleaned, cleaned.hasPrefix("/") {
+                    continuation.resume(returning: cleaned)
+                } else {
+                    continuation.resume(returning: nil)
+                }
             }
         }
     }
@@ -482,6 +539,11 @@ extension SSHArguments {
             return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=LANG", value.host]
         }
         return base + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=-LANG", value.host]
+    }
+
+    static func sftpSubsystem(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
+        let base = Array(monitorSession(value, controlPath: controlPath).dropLast(2))
+        return base + ["-s", value.host, "sftp"]
     }
 }
 

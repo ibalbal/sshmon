@@ -75,6 +75,7 @@ final class HostState: ObservableObject {
     let isDemo: Bool
     var showSettings: (() -> Void)?
     var openTerminal: (() -> Void)?
+    var openSFTP: (() -> Void)?
     var applyPanelPreferences: (() -> Void)?
     var resetPosition: (() -> Void)?
     var hidePanel: (() -> Void)?

@@ -40,6 +40,7 @@ final class AppModel: ObservableObject {
     private var connections: [UUID: ConnectionController] = [:]
     private var panels: [UUID: FloatingPanelController] = [:]
     private var terminalSessions: [SSHTerminalSession] = []
+    private var sftpSessions: [UUID: SSHSFTPSession] = [:]
     private var activeTerminalByHost: [UUID: UUID] = [:]
     private var nextTerminalInstanceByHost: [UUID: Int] = [:]
     private var observations: [UUID: AnyCancellable] = [:]
@@ -256,10 +257,14 @@ final class AppModel: ObservableObject {
         panel.availableServersProvider = { [weak self] in self?.orderedDockServers ?? [] }
         panel.createAdditionalTabProvider = { [weak self] hostID in self?.createAdditionalTerminalSession(for: hostID) }
         panel.openServerTabProvider = { [weak self] hostID in self?.terminalSession(for: hostID) }
+        panel.sftpSessionProvider = { [weak self] hostID in self?.sftpSession(for: hostID) }
         panel.activateTabProvider = { [weak self] tabID in self?.setActiveTerminalTab(tabID) }
         panel.removeUnusedTabProvider = { [weak self] tabID in self?.removeIdleDuplicateSessionIfUnused(tabID) }
         panel.onTerminalCollapsed = { [weak self] in
             self?.strip?.collapseTerminal(for: server.id)
+        }
+        panel.onSFTPCollapsed = { [weak self] in
+            self?.strip?.collapseSFTP(for: server.id)
         }
         if !isDemo, defaults.string(forKey: "panel.frame.\(server.id).v1") == nil, let screen = NSScreen.main?.visibleFrame {
             let offset = CGFloat(states.count % 5) * 24
@@ -281,6 +286,7 @@ final class AppModel: ObservableObject {
         state.showHost = { [weak self] in self?.showPanel(for: $0) }
         state.showSettings = { [weak self] in self?.showPanelSettings(for: server.id); self?.openSettings?() }
         state.openTerminal = { [weak self] in self?.openTerminal(for: server.id) }
+        state.openSFTP = { [weak self] in self?.openSFTP(for: server.id) }
         state.applyPanelPreferences = { [weak self, weak panel] in
             panel?.applyPreferences(); self?.strip?.refreshPreview(for: server.id)
         }
@@ -494,6 +500,9 @@ final class AppModel: ObservableObject {
             }
         )
         session.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
+        session.onRemoteDirectoryChanged = { [weak self] dir in
+            self?.sftpSessions[id]?.handleTerminalDirectoryChanged(dir)
+        }
         if let lastSameHostIndex = terminalSessions.lastIndex(where: { $0.server.id == id }) {
             terminalSessions.insert(session, at: lastSameHostIndex + 1)
         } else {
@@ -521,6 +530,76 @@ final class AppModel: ObservableObject {
         panels[id]?.collapseTerminal()
         return terminalSession(for: id)
     }
+
+    func existingSFTPSession(for id: UUID) -> SSHSFTPSession? {
+        sftpSessions[id]
+    }
+
+    func sftpSession(for id: UUID) -> SSHSFTPSession? {
+        if let existing = sftpSessions[id] { return existing }
+        guard !isShuttingDown, let state = states[id] else { return nil }
+        let created = SSHSFTPSession(
+            server: state.server,
+            isDemo: isDemo,
+            presenter: presenter,
+            jumpHost: jumpChannel(for: state.server),
+            useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
+            netdURLProvider: { SSHAppSupport.netdURL() },
+            meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
+            ensureMeshDaemonReady: { [weak self] in
+                await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
+            }
+        )
+        created.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
+        created.activeTerminalProvider = { [weak self] in
+            self?.existingTerminalSession(for: id)
+        }
+        created.openTerminalAction = { [weak self] in
+            self?.openTerminal(for: id, toggle: false)
+        }
+        sftpSessions[id] = created
+        return created
+    }
+
+    func prepareSharedSFTP(for id: UUID) -> SSHSFTPSession? {
+        panels[id]?.collapseSFTP()
+        return sftpSession(for: id)
+    }
+
+    func openSFTP(for id: UUID, toggle: Bool = true) {
+        guard !isUpdatingServers, let session = sftpSession(for: id), let panel = panels[id] else { return }
+        strip?.handoffTerminalPreview(for: id)
+        detachedHostIDs.insert(id)
+        if panel.sftpSession != nil && (!toggle || !panel.panel.isVisible) {
+            panel.presentSFTP(session, animated: false)
+        } else {
+            panel.toggleSFTP(session)
+        }
+        persistDetachedPanels()
+        refreshDetailVisibility()
+    }
+
+    func detachWorkspace(for id: UUID, expandTerminal: Bool, expandSFTP: Bool) {
+        guard !isUpdatingServers, let panel = panels[id] else { return }
+        strip?.handoffTerminalPreview(for: id)
+        detachedHostIDs.insert(id)
+        if expandTerminal, let termSession = terminalSession(for: id) {
+            let hostTabs = sessions(for: id)
+            panel.syncTabs(hostTabs, active: termSession)
+        }
+        if expandSFTP, let fileSession = sftpSession(for: id) {
+            panel.presentSFTP(fileSession, animated: false)
+        } else {
+            panel.show()
+            panel.panel.makeKeyAndOrderFront(nil)
+        }
+        if expandTerminal, let termSession = panel.terminalSession {
+            termSession.activate(in: panel.panel, focus: true)
+        }
+        persistDetachedPanels()
+        refreshDetailVisibility()
+    }
+
     func openTerminal(for id: UUID, toggle: Bool = true) {
         guard !isUpdatingServers, let session = terminalSession(for: id), let panel = panels[id] else { return }
         let hostTabs = sessions(for: id)
@@ -539,12 +618,17 @@ final class AppModel: ObservableObject {
     }
     private func discardTerminal(for id: UUID) {
         panels[id]?.collapseTerminal()
+        panels[id]?.collapseSFTP()
         strip?.collapseTerminal(for: id)
+        strip?.collapseSFTP(for: id)
         let matching = terminalSessions.filter { $0.server.id == id }
         terminalSessions.removeAll { $0.server.id == id }
         activeTerminalByHost.removeValue(forKey: id)
         nextTerminalInstanceByHost.removeValue(forKey: id)
         for session in matching { session.stop() }
+        if let sftp = sftpSessions.removeValue(forKey: id) {
+            sftp.stop()
+        }
     }
     func showTerminalPreview() {
         guard isDemo, let id = selectedID else { return }
@@ -776,6 +860,8 @@ final class AppModel: ObservableObject {
         strip?.shutdown()
         for terminal in terminalSessions { terminal.stop() }
         terminalSessions.removeAll()
+        for sftp in sftpSessions.values { sftp.stop() }
+        sftpSessions.removeAll()
         activeTerminalByHost.removeAll()
         nextTerminalInstanceByHost.removeAll()
         pendingPasswords.discardAll()

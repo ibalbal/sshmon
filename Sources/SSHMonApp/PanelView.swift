@@ -5,6 +5,7 @@ struct PanelPreviewActions {
     let detach: () -> Void
     let dismiss: () -> Void
     let openTerminal: () -> Void
+    var openSFTP: () -> Void = {}
     var resetPosition: (() -> Void)? = nil
 }
 
@@ -12,7 +13,13 @@ struct PanelView: View {
     @ObservedObject var model: HostState
     var previewActions: PanelPreviewActions? = nil
     var terminalExpanded = false
+    var sftpExpanded = false
     var terminalCompression: CGFloat = 0
+    var visibleColumns: [WorkspaceColumn] = [.monitor]
+    var moveColumn: (Int) -> Void = { _ in }
+    var setColumnPlacement: (WorkspaceColumnPlacement) -> Void = { _ in }
+    var setColumnPreset: ([WorkspaceColumn]) -> Void = { _ in }
+    private var workspaceExpanded: Bool { terminalExpanded || sftpExpanded }
     private var horizontalInset: CGFloat { 15 - 3 * terminalCompression }
     @State private var cpuExpanded = false
     @State private var networkExpanded = false
@@ -39,7 +46,7 @@ struct PanelView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(spacing: 0) {
                 header(at: context.date)
-                if model.preferences.compact && previewActions == nil && !terminalExpanded { compactContent }
+                if model.preferences.compact && previewActions == nil && !workspaceExpanded { compactContent }
                 else {
                     ScrollView(showsIndicators: true) {
                         VStack(spacing: 0) {
@@ -83,8 +90,8 @@ struct PanelView: View {
             .font(.system(size: 11.5))
             .foregroundStyle(MonitorColor.text)
             .background(MonitorColor.background)
-            .clipShape(RoundedRectangle(cornerRadius: terminalExpanded ? 0 : 15, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(terminalExpanded ? .clear : MonitorColor.border, lineWidth: 0.75))
+            .clipShape(RoundedRectangle(cornerRadius: workspaceExpanded ? 0 : 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(workspaceExpanded ? .clear : MonitorColor.border, lineWidth: 0.75))
             .preferredColorScheme(model.preferences.appearance.colorScheme)
             .accessibilityElement(children: .contain)
         }
@@ -109,7 +116,7 @@ struct PanelView: View {
                     }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                HStack(spacing: terminalExpanded ? 1 : 3) {
+                HStack(spacing: workspaceExpanded ? 1 : 3) {
                     if !terminalExpanded {
                         Button {
                             if let previewActions { previewActions.openTerminal() }
@@ -119,6 +126,16 @@ struct PanelView: View {
                                 .foregroundStyle(MonitorColor.secondary)
                         }.help(model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端")
                             .accessibilityLabel("打开 \(cleanLabel(model.title)) SSH 终端")
+                    }
+                    if !sftpExpanded {
+                        Button {
+                            if let previewActions { previewActions.openSFTP() }
+                            else { model.openSFTP?() }
+                        } label: {
+                            Image(systemName: "folder").frame(width: 20, height: 22)
+                                .foregroundStyle(MonitorColor.secondary)
+                        }.help(model.isDemo ? "预览 SFTP 文件管理" : "打开此服务器的 SFTP 文件管理")
+                            .accessibilityLabel("打开 \(cleanLabel(model.title)) SFTP 文件管理")
                     }
                     Button { showHistory() } label: {
                         Image(systemName: "clock.arrow.circlepath").frame(width: 20, height: 22)
@@ -147,15 +164,36 @@ struct PanelView: View {
                             .foregroundStyle(previewActions == nil && model.preferences.alwaysOnTop ? MonitorColor.mint : MonitorColor.secondary)
                     }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
                         .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
-                    if !terminalExpanded {
+                    if visibleColumns.count >= 2 {
+                        WorkspaceColumnLayoutMenu(
+                            column: .monitor,
+                            currentOrder: model.preferences.workspaceColumnOrder,
+                            visibleColumns: visibleColumns,
+                            onMove: moveColumn,
+                            onSelectPlacement: setColumnPlacement,
+                            onSelectPreset: setColumnPreset
+                        )
+                    } else if !workspaceExpanded {
                         Button { model.showSettings?() } label: {
                             Image(systemName: "gearshape").frame(width: 20, height: 22)
                                 .foregroundStyle(MonitorColor.secondary)
                         }.help("服务器设置…").accessibilityLabel("打开服务器设置")
                     }
                     Menu {
-                        if terminalExpanded {
+                        if workspaceExpanded {
                             Button("服务器设置…") { model.showSettings?() }
+                        }
+                        if !terminalExpanded {
+                            Button("打开 SSH 终端") {
+                                if let previewActions { previewActions.openTerminal() }
+                                else { model.openTerminal?() }
+                            }
+                        }
+                        if !sftpExpanded {
+                            Button("打开 SFTP 文件管理") {
+                                if let previewActions { previewActions.openSFTP() }
+                                else { model.openSFTP?() }
+                            }
                         }
                         if let previewActions { Button("独立显示", action: previewActions.detach) }
                         Button("复位窗口位置") { resetPosition() }
