@@ -42,7 +42,12 @@ const (
 	defaultKeepalivePeriod  = 20 * time.Second
 	directPathFreshDuration = 35 * time.Second
 	birthdayAuxSocketCount  = 24
+	relayPingPeriod         = 25 * time.Second
+	relayReadTimeout        = 75 * time.Second
 )
+
+// RelayAuthProvider supplies a fresh (or force-refreshed) serverURL, JWT accessToken, and selfNodeID for /relay dials.
+type RelayAuthProvider func(ctx context.Context, forceRefresh bool) (serverURL string, accessToken string, selfNodeID string, err error)
 
 // RelayAddr is a virtual net.Addr representing a peer reachable through the zero-knowledge WebSocket relay.
 // Passing RelayAddr to quic.Transport runs full end-to-end Ed25519 mTLS QUIC over the relay without decryption.
@@ -90,6 +95,7 @@ type DirectReadyHook func(nodeID string, addr *net.UDPAddr, rtt time.Duration)
 // direct QUIC UDP packets, and encrypted WebSocket Relay datagrams onto a single net.PacketConn for quic.Transport.
 type MagicSock struct {
 	udpConn   *net.UDPConn
+	udp6Conn  *net.UDPConn
 	selfIDMu  sync.RWMutex
 	selfID    string
 	pubKey    ed25519.PublicKey
@@ -105,12 +111,14 @@ type MagicSock struct {
 	peerMu sync.Mutex
 	peers  map[string]*peerDirectState
 
-	relayMu     sync.Mutex
-	relayWriteM sync.Mutex
-	relayURL    string
-	relayToken  string
-	relayConn   *websocket.Conn
-	relayDialer *websocket.Dialer
+	relayMu       sync.Mutex
+	relayWriteM   sync.Mutex
+	relayURL      string
+	relayToken    string
+	relayConn     *websocket.Conn
+	relayDialer   *websocket.Dialer
+	relayAuthFn   RelayAuthProvider
+	relayWakeCh   chan struct{}
 
 	deadlineMu   sync.Mutex
 	readDeadline time.Time
@@ -122,9 +130,24 @@ type MagicSock struct {
 }
 
 func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook) (*MagicSock, error) {
-	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{Port: udpPort})
-	if err != nil {
-		udpConn, err = net.ListenUDP("udp4", &net.UDPAddr{Port: udpPort})
+	// Bind native AF_INET (udp4) first so IPv4 LAN/STUN packets never traverse IPv4-mapped AF_INET6 [::]
+	// routes (which can fail with EHOSTUNREACH on macOS when FakeIP/TUN proxies manipulate IPv6 routing).
+	var udpConn, udp6Conn *net.UDPConn
+	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: udpPort})
+	if err == nil {
+		boundPort := udpPort
+		if ua, ok := udpConn.LocalAddr().(*net.UDPAddr); ok && ua.Port > 0 {
+			boundPort = ua.Port
+		}
+		if c6, err6 := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero, Port: boundPort}); err6 == nil {
+			udp6Conn = c6
+		} else if udpPort == 0 {
+			if c6, err6 := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero, Port: 0}); err6 == nil {
+				udp6Conn = c6
+			}
+		}
+	} else {
+		udpConn, err = net.ListenUDP("udp", &net.UDPAddr{Port: udpPort})
 		if err != nil {
 			return nil, fmt.Errorf("listen udp port %d: %w", udpPort, err)
 		}
@@ -132,6 +155,7 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 
 	m := &MagicSock{
 		udpConn:         udpConn,
+		udp6Conn:        udp6Conn,
 		selfID:          selfNodeID,
 		pubKey:          pub,
 		privKey:         priv,
@@ -141,14 +165,25 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		pendingSTUN:     make(map[[12]byte]chan netip.AddrPort),
 		peers:           make(map[string]*peerDirectState),
 		relayDialer:     &websocket.Dialer{HandshakeTimeout: 8 * time.Second},
+		relayWakeCh:     make(chan struct{}, 1),
 		deadlineWake:    make(chan struct{}, 1),
 		keepalivePeriod: defaultKeepalivePeriod,
 		closedCh:        make(chan struct{}),
 	}
 
 	go m.readUDPLoop(udpConn, nil)
+	if udp6Conn != nil {
+		go m.readUDPLoop(udp6Conn, nil)
+	}
 	go m.keepaliveLoop()
+	go m.relayMaintainLoop()
 	return m, nil
+}
+
+func (m *MagicSock) SetRelayAuthProvider(fn RelayAuthProvider) {
+	m.relayMu.Lock()
+	m.relayAuthFn = fn
+	m.relayMu.Unlock()
 }
 
 func (m *MagicSock) SetSelfNodeID(id string) {
@@ -177,11 +212,17 @@ func (m *MagicSock) LocalAddr() net.Addr {
 // SetReadBuffer & SetWriteBuffer satisfy quic-go's buffer tuning without exposing OOBCapablePacketConn.
 func (m *MagicSock) SetReadBuffer(bytes int) error {
 	_ = m.udpConn.SetReadBuffer(bytes)
+	if m.udp6Conn != nil {
+		_ = m.udp6Conn.SetReadBuffer(bytes)
+	}
 	return nil
 }
 
 func (m *MagicSock) SetWriteBuffer(bytes int) error {
 	_ = m.udpConn.SetWriteBuffer(bytes)
+	if m.udp6Conn != nil {
+		_ = m.udp6Conn.SetWriteBuffer(bytes)
+	}
 	return nil
 }
 
@@ -202,6 +243,9 @@ func (m *MagicSock) SetReadDeadline(t time.Time) error {
 }
 
 func (m *MagicSock) SetWriteDeadline(t time.Time) error {
+	if m.udp6Conn != nil {
+		_ = m.udp6Conn.SetWriteDeadline(t)
+	}
 	return m.udpConn.SetWriteDeadline(t)
 }
 
@@ -222,6 +266,9 @@ func (m *MagicSock) Close() error {
 			ps.waiters = nil
 		}
 		m.peerMu.Unlock()
+		if m.udp6Conn != nil {
+			_ = m.udp6Conn.Close()
+		}
 		err = m.udpConn.Close()
 	})
 	return err
@@ -292,18 +339,28 @@ func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
 		return len(p), nil
 	case *net.UDPAddr:
 		if aux := m.findPinnedAuxByAddr(dst); aux != nil {
-			if n, err := aux.conn.WriteToUDP(p, dst); err == nil {
+			if n, err := aux.conn.WriteToUDP(p, normalizeUDPAddrForSocket(aux.conn, dst)); err == nil {
 				return n, nil
 			}
 		}
-		return m.udpConn.WriteToUDP(p, normalizeUDPAddrForSocket(m.udpConn, dst))
+		return m.writePrimaryUDP(p, dst)
 	default:
 		ua, err := net.ResolveUDPAddr("udp", addr.String())
 		if err != nil {
 			return 0, fmt.Errorf("unsupported packet addr %T (%s): %w", addr, addr.String(), err)
 		}
-		return m.udpConn.WriteToUDP(p, normalizeUDPAddrForSocket(m.udpConn, ua))
+		return m.writePrimaryUDP(p, ua)
 	}
+}
+
+func (m *MagicSock) writePrimaryUDP(p []byte, dst *net.UDPAddr) (int, error) {
+	if dst == nil {
+		return 0, errors.New("nil udp destination")
+	}
+	if dst.IP.To4() == nil && m.udp6Conn != nil {
+		return m.udp6Conn.WriteToUDP(p, dst)
+	}
+	return m.udpConn.WriteToUDP(p, normalizeUDPAddrForSocket(m.udpConn, dst))
 }
 
 func normalizeUDPAddrForSocket(sock *net.UDPConn, dst *net.UDPAddr) *net.UDPAddr {
@@ -608,7 +665,7 @@ func (m *MagicSock) querySTUNOnce(ctx context.Context, serverAddr string) (netip
 
 	req := BuildSTUNBindingRequest(txID)
 	for attempt := 0; attempt < 2; attempt++ {
-		if _, err := m.udpConn.WriteToUDP(req, normalizeUDPAddrForSocket(m.udpConn, ua)); err != nil {
+		if _, err := m.writePrimaryUDP(req, ua); err != nil {
 			return netip.AddrPort{}, err
 		}
 		wait := 500 * time.Millisecond
@@ -944,6 +1001,20 @@ func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.U
 	return ps.bestAddr, time.Duration(ps.rttNano), true
 }
 
+// InvalidatePeerDirect clears a peer's cached direct UDP address when a direct QUIC dial fails.
+func (m *MagicSock) InvalidatePeerDirect(peerID string) {
+	m.peerMu.Lock()
+	if ps, ok := m.peers[peerID]; ok {
+		if ps.pinnedAux != nil {
+			ps.pinnedAux.Close()
+			ps.pinnedAux = nil
+		}
+		ps.bestAddr = nil
+		ps.lastPong = time.Time{}
+	}
+	m.peerMu.Unlock()
+}
+
 // WaitDirectAddr waits until a verified SMDC PONG arrives for peerID or ctx expires.
 func (m *MagicSock) WaitDirectAddr(ctx context.Context, peerID string) (*net.UDPAddr, error) {
 	if addr, _, ok := m.VerifiedUDPAddr(peerID, directPathFreshDuration); ok {
@@ -1010,7 +1081,7 @@ func (m *MagicSock) StartPunch(ctx context.Context, selfNAT proto.NATType, peer 
 				}
 				nonce := m.registerSentNonce(peer.ID)
 				ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
-				_, _ = m.udpConn.WriteToUDP(ping, normalizeUDPAddrForSocket(m.udpConn, dst))
+				_, _ = m.writePrimaryUDP(ping, dst)
 			}
 			timer := time.NewTimer(90 * time.Millisecond)
 			select {
@@ -1178,7 +1249,7 @@ func (m *MagicSock) sendKeepalives() {
 		if t.aux != nil {
 			_, _ = t.aux.conn.WriteToUDP(ping, normalizeUDPAddrForSocket(t.aux.conn, t.addr))
 		} else {
-			_, _ = m.udpConn.WriteToUDP(ping, normalizeUDPAddrForSocket(m.udpConn, t.addr))
+			_, _ = m.writePrimaryUDP(ping, t.addr)
 		}
 	}
 }
@@ -1206,25 +1277,59 @@ func toWebSocketURL(serverURL, pathPath string, query url.Values) (string, error
 	return u.String(), nil
 }
 
+func (m *MagicSock) wakeRelayLoop() {
+	select {
+	case m.relayWakeCh <- struct{}{}:
+	default:
+	}
+}
+
 func (m *MagicSock) ConfigureRelay(serverURL, accessToken, selfNodeID string) {
 	m.SetSelfNodeID(selfNodeID)
 	m.relayMu.Lock()
-	changed := m.relayURL != serverURL || m.relayToken != accessToken
+	urlChanged := m.relayURL != serverURL
 	m.relayURL = serverURL
 	m.relayToken = accessToken
-	old := m.relayConn
-	if changed {
+	var old *websocket.Conn
+	// Keep an already-open healthy /relay WebSocket intact when only the JWT token rotated!
+	if urlChanged || serverURL == "" || accessToken == "" {
+		old = m.relayConn
 		m.relayConn = nil
 	}
+	needConnect := serverURL != "" && accessToken != "" && selfNodeID != "" && m.relayConn == nil
 	m.relayMu.Unlock()
 
-	if changed && old != nil {
+	if old != nil {
 		_ = old.Close()
 	}
-	if serverURL != "" && accessToken != "" && selfNodeID != "" {
-		go func() {
-			_, _ = m.ensureRelayConnected()
-		}()
+	if needConnect {
+		m.wakeRelayLoop()
+	}
+}
+
+// WakeRelay immediately triggers a /relay check or reconnect (e.g. when a peer sends punch_start).
+func (m *MagicSock) WakeRelay() {
+	if !m.HasRelay() {
+		return
+	}
+	m.wakeRelayLoop()
+	go func() {
+		_, _ = m.ensureRelayConnected()
+	}()
+}
+
+// ForceReconnectRelay drops any potentially half-open /relay socket and establishes a fresh one immediately.
+func (m *MagicSock) ForceReconnectRelay() {
+	m.relayMu.Lock()
+	old := m.relayConn
+	m.relayConn = nil
+	m.relayMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	if m.HasRelay() {
+		_, _ = m.ensureRelayConnected()
+		m.wakeRelayLoop()
 	}
 }
 
@@ -1243,7 +1348,72 @@ func (m *MagicSock) DisconnectRelay() {
 func (m *MagicSock) HasRelay() bool {
 	m.relayMu.Lock()
 	defer m.relayMu.Unlock()
-	return m.relayURL != "" && m.relayToken != ""
+	return m.relayURL != "" && (m.relayToken != "" || m.relayAuthFn != nil)
+}
+
+func (m *MagicSock) relayMaintainLoop() {
+	backoff := 500 * time.Millisecond
+	for {
+		select {
+		case <-m.closedCh:
+			return
+		default:
+		}
+
+		if m.HasRelay() {
+			m.relayMu.Lock()
+			alreadyConnected := m.relayConn != nil
+			m.relayMu.Unlock()
+			if alreadyConnected {
+				backoff = 500 * time.Millisecond
+				select {
+				case <-m.closedCh:
+					return
+				case <-m.relayWakeCh:
+				}
+				continue
+			}
+
+			if _, err := m.ensureRelayConnected(); err == nil {
+				backoff = 500 * time.Millisecond
+				continue
+			}
+
+			timer := time.NewTimer(backoff)
+			select {
+			case <-m.closedCh:
+				timer.Stop()
+				return
+			case <-m.relayWakeCh:
+				timer.Stop()
+			case <-timer.C:
+			}
+			if backoff < 5*time.Second {
+				backoff *= 2
+			}
+			continue
+		}
+
+		backoff = 500 * time.Millisecond
+		select {
+		case <-m.closedCh:
+			return
+		case <-m.relayWakeCh:
+		}
+	}
+}
+
+func (m *MagicSock) dialRelayWithAuth(ctx context.Context, serverURL, token, selfID string) (*websocket.Conn, *http.Response, error) {
+	q := url.Values{}
+	q.Set("token", token)
+	q.Set("nodeId", selfID)
+	wsURL, err := toWebSocketURL(serverURL, "/relay", q)
+	if err != nil {
+		return nil, nil, err
+	}
+	hdr := http.Header{}
+	hdr.Set("Authorization", "Bearer "+token)
+	return m.relayDialer.DialContext(ctx, wsURL, hdr)
 }
 
 func (m *MagicSock) ensureRelayConnected() (*websocket.Conn, error) {
@@ -1255,26 +1425,67 @@ func (m *MagicSock) ensureRelayConnected() (*websocket.Conn, error) {
 	}
 	serverURL := m.relayURL
 	token := m.relayToken
+	authFn := m.relayAuthFn
 	m.relayMu.Unlock()
 
+	dialCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
 	selfID := m.getSelfNodeID()
+	if authFn != nil {
+		if freshURL, freshTok, freshID, aerr := authFn(dialCtx, false); aerr == nil && freshURL != "" && freshTok != "" {
+			serverURL = freshURL
+			token = freshTok
+			if freshID != "" {
+				selfID = freshID
+				m.SetSelfNodeID(freshID)
+			}
+			m.relayMu.Lock()
+			if m.relayURL != "" {
+				m.relayURL = serverURL
+				m.relayToken = token
+			}
+			m.relayMu.Unlock()
+		}
+	}
+
 	if serverURL == "" || token == "" || selfID == "" {
 		return nil, errors.New("relay is not configured")
 	}
 
-	q := url.Values{}
-	q.Set("token", token)
-	q.Set("nodeId", selfID)
-	wsURL, err := toWebSocketURL(serverURL, "/relay", q)
-	if err != nil {
-		return nil, err
+	conn, wsResp, err := m.dialRelayWithAuth(dialCtx, serverURL, token, selfID)
+	if err != nil && wsResp != nil && wsResp.StatusCode == http.StatusUnauthorized && authFn != nil {
+		if freshURL, freshTok, freshID, rerr := authFn(dialCtx, true); rerr == nil && freshURL != "" && freshTok != "" {
+			serverURL = freshURL
+			token = freshTok
+			if freshID != "" {
+				selfID = freshID
+				m.SetSelfNodeID(freshID)
+			}
+			m.relayMu.Lock()
+			if m.relayURL != "" {
+				m.relayURL = serverURL
+				m.relayToken = token
+			}
+			m.relayMu.Unlock()
+			conn, _, err = m.dialRelayWithAuth(dialCtx, serverURL, token, selfID)
+		}
 	}
-	hdr := http.Header{}
-	hdr.Set("Authorization", "Bearer "+token)
-	conn, _, err := m.relayDialer.Dial(wsURL, hdr)
 	if err != nil {
-		return nil, fmt.Errorf("dial relay %s: %w", wsURL, err)
+		return nil, fmt.Errorf("dial relay %s: %w", serverURL, err)
 	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
+		return nil
+	})
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
+		m.relayWriteM.Lock()
+		defer m.relayWriteM.Unlock()
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
 
 	m.relayMu.Lock()
 	if m.relayConn != nil {
@@ -1292,18 +1503,47 @@ func (m *MagicSock) ensureRelayConnected() (*websocket.Conn, error) {
 	m.relayConn = conn
 	m.relayMu.Unlock()
 
-	go m.readRelayLoop(conn)
+	done := make(chan struct{})
+	go m.pingRelayLoop(conn, done)
+	go m.readRelayLoop(conn, done)
 	return conn, nil
 }
 
-func (m *MagicSock) readRelayLoop(conn *websocket.Conn) {
+func (m *MagicSock) pingRelayLoop(conn *websocket.Conn, done <-chan struct{}) {
+	ticker := time.NewTicker(relayPingPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.closedCh:
+			return
+		case <-done:
+			return
+		case <-ticker.C:
+			m.relayWriteM.Lock()
+			err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+			m.relayWriteM.Unlock()
+			if err != nil {
+				_ = conn.Close()
+				return
+			}
+		}
+	}
+}
+
+func (m *MagicSock) readRelayLoop(conn *websocket.Conn, done chan struct{}) {
 	defer func() {
+		close(done)
+		stillConfigured := false
 		m.relayMu.Lock()
 		if m.relayConn == conn {
 			m.relayConn = nil
 		}
+		stillConfigured = m.relayURL != "" && (m.relayToken != "" || m.relayAuthFn != nil)
 		m.relayMu.Unlock()
 		_ = conn.Close()
+		if stillConfigured {
+			m.wakeRelayLoop()
+		}
 	}()
 
 	for {
@@ -1311,6 +1551,7 @@ func (m *MagicSock) readRelayLoop(conn *websocket.Conn) {
 		if err != nil {
 			return
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
 		if msgType != websocket.BinaryMessage || len(data) <= relayHeaderSize {
 			continue
 		}

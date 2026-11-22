@@ -19,15 +19,15 @@ enum SSHAppSupport {
                 URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("sshmon-netd")
             ]
             let cwd = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
-            urls.append(cwd.appendingPathComponent(".build/mesh/sshmon-netd"))
             urls.append(cwd.appendingPathComponent("build/SSH Mon.app/Contents/Helpers/sshmon-netd"))
+            urls.append(cwd.appendingPathComponent(".build/mesh/sshmon-netd"))
 
             var parent = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
             for _ in 0..<5 {
                 parent = parent.deletingLastPathComponent()
                 if fm.fileExists(atPath: parent.appendingPathComponent("Package.swift").path) {
-                    urls.append(parent.appendingPathComponent(".build/mesh/sshmon-netd"))
                     urls.append(parent.appendingPathComponent("build/SSH Mon.app/Contents/Helpers/sshmon-netd"))
+                    urls.append(parent.appendingPathComponent(".build/mesh/sshmon-netd"))
                     break
                 }
             }

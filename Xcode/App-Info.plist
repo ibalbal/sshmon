@@ -29,7 +29,7 @@
 	<key>SSHMonAppGroup</key>
 	<string>$(SSHMON_APP_GROUP)</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。</string>
+	<string>用于在局域网内通过 SSH 监控服务器、建立 P2P 加密组网直连，并在开启时向 Apple Watch 共享监控快照。</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

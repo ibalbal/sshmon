@@ -619,7 +619,7 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct MeshDaemonStatus: Codable, Equatable, Sendable {
-    public static let minimumRequiredDaemonVersion = "0.7.0"
+    public static let minimumRequiredDaemonVersion = "0.7.1"
 
     public var running: Bool
     public var version: String

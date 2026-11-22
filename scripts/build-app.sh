@@ -35,7 +35,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>NSLocalNetworkUsageDescription</key><string>通过 SSH 监控局域网 Linux 服务器，并在你开启时向 Apple Watch 共享监控快照。</string>
+<key>NSLocalNetworkUsageDescription</key><string>用于在局域网内通过 SSH 监控服务器、建立 P2P 加密组网直连，并在开启时向 Apple Watch 共享监控快照。</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.sshmon.mac.host</string><key>CFBundleURLSchemes</key><array><string>sshmon</string></array></dict></array>
 </dict></plist>
 PLIST
@@ -72,10 +72,11 @@ elif [[ -x "$PWD/.build/mesh/sshmon-netd" ]]; then
   cp "$PWD/.build/mesh/sshmon-netd" "$app_dir/Contents/Helpers/sshmon-netd"
 fi
 
-codesign --force --sign - --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+sign_identity="${CODESIGN_IDENTITY:--}"
+codesign --force --sign "$sign_identity" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
 if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
-  codesign --force --sign - --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
+  codesign --force --sign "$sign_identity" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
 fi
-codesign --force --sign - --identifier com.sshmon.mac "$app_dir"
+codesign --force --sign "$sign_identity" --identifier com.sshmon.mac "$app_dir"
 codesign --verify --strict "$app_dir"
 printf '%s\n' "Built local development app: $app_dir"

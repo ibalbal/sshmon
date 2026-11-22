@@ -250,6 +250,21 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 		ws:     ws,
 	}
 
+	_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
+	ws.SetPongHandler(func(string) error {
+		_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
+		return nil
+	})
+	ws.SetPingHandler(func(appData string) error {
+		_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
+		rc.writeMu.Lock()
+		defer rc.writeMu.Unlock()
+		if rc.closed {
+			return websocket.ErrCloseSent
+		}
+		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
+
 	r.mu.Lock()
 	prev := r.conns[selfNodeID]
 	r.conns[selfNodeID] = rc
@@ -261,8 +276,33 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 	r.activeSessions.Add(1)
 	srcHdr := formatPaddedNodeID(selfNodeID)
 	kbpsCap := user.RelayKbpsCap
+	doneCh := make(chan struct{})
+
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-doneCh:
+				return
+			case <-ticker.C:
+				rc.writeMu.Lock()
+				closed := rc.closed
+				var perr error
+				if !closed {
+					perr = ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+				}
+				rc.writeMu.Unlock()
+				if closed || perr != nil {
+					rc.Close()
+					return
+				}
+			}
+		}
+	}()
 
 	defer func() {
+		close(doneCh)
 		r.activeSessions.Add(-1)
 		rc.Close()
 		r.mu.Lock()
@@ -277,6 +317,7 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return
 		}
+		_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
 		if msgType != websocket.BinaryMessage {
 			continue
 		}

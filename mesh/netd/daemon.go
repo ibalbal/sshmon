@@ -241,6 +241,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		cancel()
 		return nil, err
 	}
+	ms.SetRelayAuthProvider(d.provideRelayAuth)
 	d.magicsock = ms
 
 	// Discover initial local interface candidates and LAN subnets immediately
@@ -823,64 +824,137 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo) (*peerC
 			if entry.acquire() {
 				return entry, nil
 			}
+		} else {
+			d.magicsock.InvalidatePeerDirect(peer.ID)
 		}
 	}
 
 	// Trigger punch_request over signaling WSS + UDP SMDC Disco hole-punching in background
+	// (also wakes target node's /relay WebSocket via punch_start!)
 	d.triggerHolePunch(peer)
 
 	// Step 2: 0ms Instant Relay! If relay is configured, dial QUIC over RelayAddr immediately while punch runs!
+	var lastRelayErr error
 	if d.magicsock.HasRelay() {
 		relayDst := RelayAddr{NodeID: peer.ID}
-		relayCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		for relayAttempt := 0; relayAttempt < 2; relayAttempt++ {
+			if relayAttempt == 1 {
+				d.magicsock.ForceReconnectRelay()
+				timer := time.NewTimer(250 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return nil, ctx.Err()
+				case <-timer.C:
+				}
+			}
+			relayCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			rConn, rerr := d.dialQUIC(relayCtx, peer.ID, relayDst, expectedPub)
+			cancel()
+			if rerr == nil {
+				entry := d.installActiveConn(peer.ID, rConn, proto.LinkRelay, relayDst.String(), -1)
+				// Also watch for direct P2P upgrade in background if hole-punch completes shortly after!
+				go func(pid string) {
+					waitCtx, cancelWait := context.WithTimeout(d.ctx, 10*time.Second)
+					defer cancelWait()
+					if addr, err := d.magicsock.WaitDirectAddr(waitCtx, pid); err == nil && addr != nil {
+						d.tryUpgradeToDirect(pid, addr)
+					}
+				}(peer.ID)
+
+				if entry.acquire() {
+					return entry, nil
+				}
+			}
+			lastRelayErr = rerr
+		}
+	}
+
+	// Step 3: Direct P2P wait (when no relay is configured or relay temporarily failed)
+	waitDur := 6 * time.Second
+	if lastRelayErr != nil {
+		waitDur = 3500 * time.Millisecond
+	}
+	waitCtx, cancelWait := context.WithTimeout(ctx, waitDur)
+	punchedAddr, werr := d.magicsock.WaitDirectAddr(waitCtx, peer.ID)
+	cancelWait()
+
+	var candidateAddrs []*net.UDPAddr
+	seenCand := make(map[string]bool)
+	appendCandidate := func(ua *net.UDPAddr) {
+		if ua == nil || ua.Port <= 0 || ua.Port > 65535 {
+			return
+		}
+		norm := canonicalizeUDPAddr(ua)
+		key := norm.String()
+		if !seenCand[key] {
+			seenCand[key] = true
+			candidateAddrs = append(candidateAddrs, norm)
+		}
+	}
+	if werr == nil && punchedAddr != nil {
+		appendCandidate(punchedAddr)
+	}
+	for _, ep := range peer.Endpoints {
+		if ua, err := net.ResolveUDPAddr("udp", ep.Addr); err == nil && ua != nil {
+			appendCandidate(ua)
+		}
+	}
+
+	if len(candidateAddrs) == 0 && lastRelayErr == nil {
+		return nil, fmt.Errorf("unreachable peer %s: no direct path and no relay available", peer.ID)
+	}
+
+	var lastDirectAddr *net.UDPAddr
+	var lastDirectErr error
+	for _, cand := range candidateAddrs {
+		if ctx.Err() != nil {
+			break
+		}
+		dialCtx, cancelDial := context.WithTimeout(ctx, 3500*time.Millisecond)
+		conn, derr := d.dialQUIC(dialCtx, peer.ID, cand, expectedPub)
+		cancelDial()
+		if derr == nil {
+			_, rtt, _ := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration)
+			entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, cand.String(), rtt)
+			if !entry.acquire() {
+				return nil, errors.New("connection closed immediately after dial")
+			}
+			return entry, nil
+		}
+		lastDirectAddr = cand
+		lastDirectErr = derr
+	}
+
+	// Step 4: Final fast Relay retry in case target peer finished reconnecting /relay during Step 3
+	if d.magicsock.HasRelay() && ctx.Err() == nil {
+		relayDst := RelayAddr{NodeID: peer.ID}
+		relayCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		rConn, rerr := d.dialQUIC(relayCtx, peer.ID, relayDst, expectedPub)
 		cancel()
 		if rerr == nil {
 			entry := d.installActiveConn(peer.ID, rConn, proto.LinkRelay, relayDst.String(), -1)
-			// Also watch for direct P2P upgrade in background if hole-punch completes shortly after!
-			go func(pid string) {
-				waitCtx, cancelWait := context.WithTimeout(d.ctx, 10*time.Second)
-				defer cancelWait()
-				if addr, err := d.magicsock.WaitDirectAddr(waitCtx, pid); err == nil && addr != nil {
-					d.tryUpgradeToDirect(pid, addr)
-				}
-			}(peer.ID)
-
 			if entry.acquire() {
 				return entry, nil
 			}
 		}
+		lastRelayErr = rerr
 	}
 
-	// Step 3: Direct P2P wait (when no relay is configured or relay failed)
-	waitCtx, cancelWait := context.WithTimeout(ctx, 6*time.Second)
-	directAddr, werr := d.magicsock.WaitDirectAddr(waitCtx, peer.ID)
-	cancelWait()
-	if werr != nil {
-		// Best-effort fallback to first candidate UDP endpoint if direct punch didn't PONG yet
-		for _, ep := range peer.Endpoints {
-			if ua, err := net.ResolveUDPAddr("udp", ep.Addr); err == nil && ua != nil {
-				directAddr = ua
-				break
-			}
+	if lastDirectErr != nil {
+		msg := fmt.Sprintf("dial direct quic to %s (%s): %v", peer.ID, lastDirectAddr, lastDirectErr)
+		if lastRelayErr != nil {
+			msg += fmt.Sprintf(" (relay fallback also failed: %v)", lastRelayErr)
 		}
+		if runtime.GOOS == "darwin" && strings.Contains(strings.ToLower(lastDirectErr.Error()), "no route to host") {
+			msg += " — 请检查两台 Mac 的「系统设置 → 隐私与安全性 → 本地网络」是否已允许 SSH Mon 访问局域网"
+		}
+		return nil, errors.New(msg)
 	}
-	if directAddr == nil {
-		return nil, fmt.Errorf("unreachable peer %s: no direct path and no relay available", peer.ID)
+	if lastRelayErr != nil {
+		return nil, fmt.Errorf("dial relay quic to %s: %w", peer.ID, lastRelayErr)
 	}
-
-	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
-	conn, derr := d.dialQUIC(dialCtx, peer.ID, directAddr, expectedPub)
-	cancelDial()
-	if derr != nil {
-		return nil, fmt.Errorf("dial direct quic to %s (%s): %w", peer.ID, directAddr, derr)
-	}
-	_, rtt, _ := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration)
-	entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, directAddr.String(), rtt)
-	if !entry.acquire() {
-		return nil, errors.New("connection closed immediately after dial")
-	}
-	return entry, nil
+	return nil, fmt.Errorf("unreachable peer %s: no direct path and no relay available", peer.ID)
 }
 
 func (d *Daemon) dialQUIC(ctx context.Context, peerID string, addr net.Addr, expectedPub ed25519.PublicKey) (quic.Connection, error) {
@@ -1329,9 +1403,33 @@ func (d *Daemon) ensureFreshToken(ctx context.Context) (serverURL string, token 
 			token = d.session.AccessToken
 			d.stateMu.Unlock()
 			_ = saveSession(d.cfg.StateDir, &sessCopy)
+			if d.magicsock != nil {
+				d.magicsock.ConfigureRelay(serverURL, token, d.SelfNodeID())
+			}
 		}
 	}
 	return serverURL, token, nil
+}
+
+func (d *Daemon) provideRelayAuth(ctx context.Context, forceRefresh bool) (string, string, string, error) {
+	if !forceRefresh {
+		srvURL, tok, err := d.ensureFreshToken(ctx)
+		if err != nil {
+			return "", "", "", err
+		}
+		return srvURL, tok, d.SelfNodeID(), nil
+	}
+	d.stateMu.RLock()
+	srvURL := d.session.ServerURL
+	d.stateMu.RUnlock()
+	if srvURL == "" {
+		return "", "", "", errors.New("daemon is not logged in")
+	}
+	tok, err := d.forceRefreshToken(ctx, srvURL)
+	if err != nil {
+		return "", "", "", err
+	}
+	return srvURL, tok, d.SelfNodeID(), nil
 }
 
 func (d *Daemon) syncWithServer(ctx context.Context) error {
@@ -1484,6 +1582,9 @@ func (d *Daemon) forceRefreshToken(ctx context.Context, serverURL string) (strin
 	d.stateMu.Unlock()
 
 	_ = saveSession(d.cfg.StateDir, &sessCopy)
+	if d.magicsock != nil {
+		d.magicsock.ConfigureRelay(serverURL, newToken, d.SelfNodeID())
+	}
 	return newToken, nil
 }
 
@@ -1777,6 +1878,7 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 		}
 
 	case "punch_start":
+		d.magicsock.WakeRelay()
 		if env.FromNodeID != "" && env.FromNodeID != selfID {
 			d.stateMu.Lock()
 			peer := d.peers[env.FromNodeID]

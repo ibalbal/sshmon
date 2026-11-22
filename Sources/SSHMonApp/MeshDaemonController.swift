@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import IOKit.pwr_mgt
 import LocalAuthentication
+import Network
 import SSHMonCore
 
 @MainActor
@@ -74,6 +75,8 @@ final class MeshDaemonController: ObservableObject {
     private var isSettingsVisible = false
     private var isShuttingDown = false
     private var sleepAssertionID: IOPMAssertionID = IOPMAssertionID(0)
+    private var localNetworkProbeBrowser: NWBrowser?
+    private static var didTriggerLocalNetworkProbe = false
 
     init(isDemo: Bool,
          autoLaunchDaemon: Bool = true,
@@ -155,7 +158,32 @@ final class MeshDaemonController: ObservableObject {
             let ready = await self.ensureDaemonRunningIfNeeded(silent: true)
             guard ready, !self.isShuttingDown else { return }
             await self.refreshStatusSilently()
+            if self.status.loggedIn {
+                self.triggerLocalNetworkAuthorizationIfNeeded()
+            }
             self.updatePollingLoop()
+        }
+    }
+
+    /// Triggers macOS 15+ Local Network Privacy registration for the parent .app bundle so the
+    /// child `sshmon-netd` helper can send LAN UDP hole-punch/QUIC datagrams without hitting
+    /// `EHOSTUNREACH` (`sendto: no route to host`).
+    func triggerLocalNetworkAuthorizationIfNeeded() {
+        guard !isDemo,
+              !usesInjectedIPCClient,
+              !Self.didTriggerLocalNetworkProbe,
+              Bundle.main.bundlePath.hasSuffix(".app") else { return }
+        Self.didTriggerLocalNetworkProbe = true
+        let params = NWParameters()
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjour(type: "_sshmon-mesh._udp", domain: nil), using: params)
+        localNetworkProbeBrowser = browser
+        browser.stateUpdateHandler = { _ in }
+        browser.start(queue: .main)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.localNetworkProbeBrowser?.cancel()
+            self?.localNetworkProbeBrowser = nil
         }
     }
 
@@ -619,6 +647,7 @@ final class MeshDaemonController: ObservableObject {
                 : try await client.login(serverURL: validServer, username: cleanUser, password: password, deviceName: resolvedDevice)
             serverURLInput = validServer
             applyStatus(next)
+            triggerLocalNetworkAuthorizationIfNeeded()
             setBanner(isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。", isError: false)
         } catch {
             setBanner(cleanLabel(error.localizedDescription), isError: true)

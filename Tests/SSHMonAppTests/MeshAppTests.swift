@@ -348,7 +348,7 @@ final class MeshAppTests: XCTestCase {
             ensureMeshDaemonReady: { true },
             restartMeshDaemon: {
                 restartCalls += 1
-                try? Data("0.7.0".utf8).write(to: upgradedMarker)
+                try? Data("0.7.1".utf8).write(to: upgradedMarker)
                 return true
             }
         )

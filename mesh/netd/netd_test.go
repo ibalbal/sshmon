@@ -1400,3 +1400,83 @@ func TestControlAPIAndSignalingWithMockServer(t *testing.T) {
 		t.Fatalf("expected LoggedIn=false after logout, got %+v", st)
 	}
 }
+
+func TestRelayAutoReconnectAndTokenRefreshOn401(t *testing.T) {
+	_, pub, priv, err := loadOrCreateIdentity(t.TempDir())
+	if err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+	ms, err := NewMagicSock(0, "11111111-2222-3333-4444-555555555555", pub, priv, nil, nil)
+	if err != nil {
+		t.Fatalf("NewMagicSock: %v", err)
+	}
+	defer ms.Close()
+
+	var mu sync.Mutex
+	var activeConns []*websocket.Conn
+	connCh := make(chan struct{}, 8)
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/relay" {
+			http.NotFound(w, r)
+			return
+		}
+		tok := r.URL.Query().Get("token")
+		if tok != "fresh-jwt" {
+			http.Error(w, "expired", http.StatusUnauthorized)
+			return
+		}
+		c, uerr := upgrader.Upgrade(w, r, nil)
+		if uerr != nil {
+			return
+		}
+		mu.Lock()
+		activeConns = append(activeConns, c)
+		mu.Unlock()
+		select {
+		case connCh <- struct{}{}:
+		default:
+		}
+		for {
+			if _, _, rerr := c.ReadMessage(); rerr != nil {
+				_ = c.Close()
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	var refreshCalls int
+	ms.SetRelayAuthProvider(func(_ context.Context, forceRefresh bool) (string, string, string, error) {
+		if forceRefresh {
+			refreshCalls++
+			return srv.URL, "fresh-jwt", "11111111-2222-3333-4444-555555555555", nil
+		}
+		return srv.URL, "expired-jwt", "11111111-2222-3333-4444-555555555555", nil
+	})
+	ms.ConfigureRelay(srv.URL, "expired-jwt", "11111111-2222-3333-4444-555555555555")
+
+	// 1. Initial connect hits 401 on expired-jwt, triggers forceRefresh -> connects with fresh-jwt
+	select {
+	case <-connCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for initial /relay connect after 401 refresh")
+	}
+	if refreshCalls == 0 {
+		t.Fatal("expected forceRefresh to be invoked after HTTP 401")
+	}
+
+	// 2. Drop server-side WebSocket to simulate NAT/proxy idle timeout -> relayMaintainLoop must auto-reconnect!
+	mu.Lock()
+	for _, c := range activeConns {
+		_ = c.Close()
+	}
+	mu.Unlock()
+
+	select {
+	case <-connCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for automatic /relay reconnect after server drop")
+	}
+}
