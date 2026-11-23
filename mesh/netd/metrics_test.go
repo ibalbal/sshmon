@@ -1,7 +1,11 @@
 package netd
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,9 +15,9 @@ import (
 	"time"
 )
 
-func TestDaemonVersionIs076(t *testing.T) {
-	if DaemonVersion != "0.7.6" {
-		t.Fatalf("expected DaemonVersion 0.7.6, got %q", DaemonVersion)
+func TestDaemonVersionIs077(t *testing.T) {
+	if DaemonVersion != "0.7.7" {
+		t.Fatalf("expected DaemonVersion 0.7.7, got %q", DaemonVersion)
 	}
 }
 
@@ -282,5 +286,140 @@ func TestMachCPUTickDeltaAndLiveDarwinSampling(t *testing.T) {
 				t.Fatalf("unexpected second basic frame on darwin+cgo: cpuPct=%v cpuLines=%d", f1.CPUPercent, len(f1.CPU))
 			}
 		}
+	}
+}
+
+func TestStreamMetricsSlowCollectorSleep5sDoesNotBlock1sBasicFrames(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	collector := newMetricsCollector()
+	collector.slowCollectHook = func(seq int64, uptime float64) []SM2RawFrame {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(5 * time.Second):
+			return []SM2RawFrame{{
+				Kind:     "containers",
+				Sequence: seq,
+				Uptime:   uptime,
+				BootID:   collector.bootID,
+				State:    "unavailable",
+				Message:  "slow-finished",
+			}}
+		}
+	}
+
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- streamMetricsWithCollector(ctx, pw, time.Second, "all", collector)
+		_ = pw.Close()
+	}()
+
+	var basicTimes []time.Time
+	scanner := bufio.NewScanner(pr)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "SM2\t") {
+			t.Fatalf("unexpected frame prefix: %q", line)
+		}
+		var frame SM2RawFrame
+		if err := json.Unmarshal([]byte(line[4:]), &frame); err != nil {
+			t.Fatalf("unmarshal SM2 frame: %v", err)
+		}
+		if frame.Kind == "basic" {
+			basicTimes = append(basicTimes, time.Now())
+			if len(basicTimes) >= 4 {
+				cancel()
+				break
+			}
+		}
+	}
+	_ = pr.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("streamMetricsWithCollector returned error: %v", err)
+	}
+	if len(basicTimes) < 4 {
+		t.Fatalf("expected at least 4 basic frames while slow collector slept 5s, got %d", len(basicTimes))
+	}
+	for i := 1; i < len(basicTimes); i++ {
+		dt := basicTimes[i].Sub(basicTimes[i-1])
+		if dt < 600*time.Millisecond || dt > 1700*time.Millisecond {
+			t.Fatalf("expected ~1s basic frame interval while slow collector slept 5s, got delta[%d]=%v", i, dt)
+		}
+	}
+}
+
+func TestContainerSocketCacheAnd30sUnreachableBackoffAndStatsTimeout(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	mc := &metricsCollector{
+		bootID:  "boot-cache",
+		nowFunc: func() time.Time { return now },
+	}
+	orbSock := "/tmp/fake-orb.sock"
+	deadSock := "/tmp/fake-dead.sock"
+	candidates := []string{deadSock, orbSock}
+	statFn := func(string) bool { return true }
+
+	var calls []string
+	var statsTimeoutSeen time.Duration
+	orbHealthy := true
+	runner := func(timeout time.Duration, extraEnv []string, _ string, args ...string) (string, error) {
+		envTag := strings.Join(extraEnv, ",")
+		calls = append(calls, args[0]+"@"+envTag)
+		if args[0] == "ps" {
+			if orbHealthy && envTag == "DOCKER_HOST=unix://"+orbSock {
+				return `{"ID":"c1","Names":"web","State":"running","Status":"Up 1m"}` + "\n", nil
+			}
+			return "", fmt.Errorf("engine unreachable")
+		}
+		if args[0] == "stats" {
+			statsTimeoutSeen = timeout
+			return `{"ID":"c1","Name":"web","CPUPerc":"15.0%","MemUsage":"32MiB / 1GiB","MemPerc":"3.1%"}` + "\n", nil
+		}
+		return "", fmt.Errorf("unexpected %v", args)
+	}
+
+	// 1. First tick probes default -> deadSock -> orbSock, caches orbSock, and uses >=4s stats timeout (#8)
+	f1 := mc.collectContainersFrameStateful(0, 10, "/usr/local/bin/docker", "", candidates, statFn, runner)
+	if f1.State != "available" || len(f1.ContainerStats) != 1 {
+		t.Fatalf("expected available container frame, got %+v", f1)
+	}
+	if statsTimeoutSeen < 4*time.Second {
+		t.Fatalf("expected container stats timeout >= 4s, got %v", statsTimeoutSeen)
+	}
+
+	// 2. Second tick reuses cached orbSock directly without probing default or deadSock
+	calls = nil
+	f2 := mc.collectContainersFrameStateful(5, 15, "/usr/local/bin/docker", "", candidates, statFn, runner)
+	if f2.State != "available" || len(calls) != 2 || calls[0] != "ps@DOCKER_HOST=unix://"+orbSock {
+		t.Fatalf("expected cached socket direct reuse (2 calls: ps+stats), got calls=%v state=%s", calls, f2.State)
+	}
+
+	// 3. Engine goes down -> probes fail -> enters 30s backoff
+	orbHealthy = false
+	calls = nil
+	f3 := mc.collectContainersFrameStateful(10, 20, "/usr/local/bin/docker", "", candidates, statFn, runner)
+	if f3.State != "unavailable" || len(calls) == 0 {
+		t.Fatalf("expected unavailable after probe failure, got state=%s calls=%v", f3.State, calls)
+	}
+
+	// 4. Within 30s backoff window (t + 15s), zero CLI commands are spawned
+	now = now.Add(15 * time.Second)
+	calls = nil
+	f4 := mc.collectContainersFrameStateful(15, 35, "/usr/local/bin/docker", "", candidates, statFn, runner)
+	if f4.State != "unavailable" || len(calls) != 0 {
+		t.Fatalf("expected 0 calls during 30s unreachable backoff, got calls=%v state=%s", calls, f4.State)
+	}
+
+	// 5. After 30s backoff expires (t + 31s), engine recovers and resumes reporting
+	now = now.Add(16 * time.Second)
+	orbHealthy = true
+	calls = nil
+	f5 := mc.collectContainersFrameStateful(20, 51, "/usr/local/bin/docker", "", candidates, statFn, runner)
+	if f5.State != "available" || len(f5.ContainerList) != 1 {
+		t.Fatalf("expected recovery after 30s backoff window, got %+v (calls=%v)", f5, calls)
 	}
 }

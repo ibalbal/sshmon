@@ -146,6 +146,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     private(set) var usesSharedTerminalMux = false
     private var connectTask: Task<Void, Never>?
     private var directoryTask: Task<Void, Never>?
+    private var directoryToken = UUID()
     private var queuedTransferJobs: [QueuedTransferJob] = []
     private var runningTransferTasks: [UUID: Task<Void, Never>] = [:]
     private var runningTransferCallbacks: [UUID: (Result<Void, Error>) -> Void] = [:]
@@ -466,6 +467,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
 
     private func stopClientOnly() {
         generation = UUID()
+        directoryToken = UUID()
         connectTask?.cancel(); connectTask = nil
         directoryTask?.cancel(); directoryTask = nil
         presenter.cancel(hostID: authenticationScope)
@@ -500,8 +502,10 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             return
         }
         directoryTask?.cancel()
+        let token = UUID()
+        directoryToken = token
         directoryTask = Task { [weak self] in
-            await self?.loadDirectoryInternal(path: normalized, recordHistory: recordHistory)
+            await self?.loadDirectoryInternal(path: normalized, recordHistory: recordHistory, token: token)
         }
     }
 
@@ -527,8 +531,10 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         }
         directoryTask?.cancel()
         let path = currentPath
+        let token = UUID()
+        directoryToken = token
         directoryTask = Task { [weak self] in
-            await self?.loadDirectoryInternal(path: path, recordHistory: false)
+            await self?.loadDirectoryInternal(path: path, recordHistory: false, token: token)
         }
     }
 
@@ -628,29 +634,46 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         // verify the target directory actually exists before navigating so failed `cd` commands never show errors.
         guard status == .connected, let activeClient = client, activeClient.isConnected else { return }
         directoryTask?.cancel()
+        let token = UUID()
+        directoryToken = token
         directoryTask = Task { [weak self] in
             guard let self else { return }
             guard let canonical = try? await activeClient.realPath(resolved),
                   let attrs = try? await activeClient.stat(canonical, followSymlinks: true),
                   attrs.isDirectory,
                   !Task.isCancelled,
+                  self.directoryToken == token,
                   canonical != self.currentPath else {
                 return
             }
             self.statusMessage = "跟随中：\(canonical)"
             self.activeTerminalProvider?()?.recordSyncedDirectoryFromSFTP(canonical)
-            await self.loadDirectoryInternal(path: canonical, recordHistory: true)
+            await self.loadDirectoryInternal(path: canonical, recordHistory: true, token: token)
         }
     }
 
-    private func loadDirectoryInternal(path: String, recordHistory: Bool) async {
+    private func loadDirectoryInternal(path: String, recordHistory: Bool, token: UUID? = nil) async {
         guard let activeClient = client else { return }
+        let effectiveToken: UUID
+        if let token {
+            effectiveToken = token
+        } else {
+            let fresh = UUID()
+            directoryToken = fresh
+            effectiveToken = fresh
+        }
+        defer {
+            if directoryToken == effectiveToken {
+                isLoadingDirectory = false
+                directoryTask = nil
+            }
+        }
         isLoadingDirectory = true
         errorMessage = ""
         do {
             let resolved = (try? await activeClient.realPath(path)) ?? SFTPPath.normalize(path)
             let listed = try await activeClient.listDirectory(resolved)
-            guard !Task.isCancelled else { isLoadingDirectory = false; return }
+            guard !Task.isCancelled, directoryToken == effectiveToken else { return }
             if recordHistory && currentPath != resolved && hasInitializedPath {
                 backHistory.append(currentPath)
                 if backHistory.count > 32 { backHistory.removeFirst() }
@@ -659,10 +682,8 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             hasInitializedPath = true
             entries = listed
             selectedPaths.formIntersection(Set(listed.map(\.path)))
-            isLoadingDirectory = false
         } catch {
-            guard !Task.isCancelled else { isLoadingDirectory = false; return }
-            isLoadingDirectory = false
+            guard !Task.isCancelled, directoryToken == effectiveToken else { return }
             if case SFTPError.disconnected = error {
                 if usesSharedTerminalMux {
                     // Shared terminal mux closed; seamlessly reconnect on own transport!

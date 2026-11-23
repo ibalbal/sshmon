@@ -10,7 +10,7 @@ struct PanelPreviewActions {
 }
 
 struct PanelView: View {
-    @ObservedObject var model: HostState
+    @Bindable var model: HostState
     var previewActions: PanelPreviewActions? = nil
     var terminalExpanded = false
     var sftpExpanded = false
@@ -629,6 +629,14 @@ struct PanelView: View {
             else if let sampledAt = model.lastChecked {
                 let seconds = max(0, Int(date.timeIntervalSince(sampledAt)))
                 Text("\(model.isStale(at: date) ? "已过期 · " : "")\(seconds) 秒前采样").foregroundStyle(model.isStale(at: date) ? MonitorColor.copper : MonitorColor.secondary)
+            } else if model.isWaitingToRetry {
+                HStack(spacing: 4) {
+                    Text(model.connectionMessage).foregroundStyle(MonitorColor.copper)
+                    Button("立即重试") { model.connectSelected?() }
+                        .buttonStyle(.plain)
+                        .underline()
+                        .foregroundStyle(MonitorColor.mint)
+                }
             } else { Text(model.connecting ? "正在等待服务器数据" : "点击顶部开始监控").foregroundStyle(MonitorColor.secondary) }
             Spacer(minLength: 2)
             if !model.diagnostic.isEmpty {

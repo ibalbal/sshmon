@@ -169,6 +169,7 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         slowGeneration = generation
         slowPaused = false
         slowFailure = nil
+        slowError.reset()
         lock.unlock()
 
         do {
@@ -302,7 +303,13 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
                 }
             } catch {
                 guard let self else { return }
-                if isBasic { self.cancel(reason: .invalidMetrics) }
+                if isBasic {
+                    let alreadyStreamingBasic: Bool = {
+                        self.lock.lock(); defer { self.lock.unlock() }
+                        return self.hasBasic
+                    }()
+                    self.cancel(reason: alreadyStreamingBasic ? .connectionFailed : .invalidMetrics)
+                }
                 else {
                     let intentionallyPaused: Bool = {
                         self.lock.lock(); defer { self.lock.unlock() }
@@ -329,25 +336,27 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         } else if frame.kind != "volumes" {
             hasSlowSample = true
         }
-        onSnapshot(snapshot)
         lock.unlock()
+        onSnapshot(snapshot)
         if shouldFireFirstFrame { onFirstFrame?() }
     }
 
     private func reportSlowFailure(_ message: String) {
-        lock.lock(); defer { lock.unlock() }
-        guard reason == nil else { return }
+        lock.lock()
+        guard reason == nil else { lock.unlock(); return }
         slowFailure = message
-        if let snapshot = processor.slowChannelEnded(message) { onSnapshot(snapshot) }
+        let snapshot = processor.slowChannelEnded(message)
+        lock.unlock()
+        if let snapshot { onSnapshot(snapshot) }
     }
 
     private func readError(_ handle: FileHandle, into buffer: SSHMonitorBuffer) {
         let group = errorReaders
         group.enter()
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        DispatchQueue.global(qos: .utility).async {
             defer { try? handle.close(); group.leave() }
             while let data = SSHStreamPipe.readChunk(from: handle, maxBytes: 8_192) {
-                if !buffer.append(data) { self?.cancel(reason: .outputLimitExceeded); break }
+                buffer.append(data)
             }
         }
     }
@@ -391,13 +400,36 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
     }
 }
 
-private final class SSHMonitorBuffer: @unchecked Sendable {
+final class SSHMonitorBuffer: @unchecked Sendable {
+    static let maximumBytes = 65_536
     private let lock = NSLock()
     private var data = Data()
-    func append(_ value: Data) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard data.count + value.count <= 65_536 else { return false }
-        data.append(value); return true
+
+    func reset() {
+        lock.lock()
+        data.removeAll(keepingCapacity: true)
+        lock.unlock()
     }
-    var string: String { lock.lock(); defer { lock.unlock() }; return String(decoding: data, as: UTF8.self) }
+
+    func append(_ value: Data) {
+        guard !value.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if value.count >= Self.maximumBytes {
+            data = Data(value.suffix(Self.maximumBytes))
+            return
+        }
+        let overflow = (data.count + value.count) - Self.maximumBytes
+        if overflow > 0 {
+            data.removeFirst(overflow)
+        }
+        data.append(value)
+    }
+
+    var string: String {
+        lock.lock()
+        let copy = data
+        lock.unlock()
+        return String(decoding: copy, as: UTF8.self)
+    }
 }

@@ -262,7 +262,7 @@ private struct DockTableHeader: View {
 }
 
 private struct DockServerRow: View {
-    @ObservedObject var state: HostState
+    var state: HostState
     let now: Date
     let selected: Bool
     let selection: Namespace.ID
@@ -381,7 +381,7 @@ private struct DockServerRow: View {
 private struct DockMiniCard: View {
     @ObservedObject var model: AppModel
     @ObservedObject var session: MonitorDockSession
-    @ObservedObject var state: HostState
+    var state: HostState
     private var anyMonitoring: Bool {
         model.servers.contains { model.states[$0.id]?.isMonitoring == true || model.states[$0.id]?.connecting == true }
     }

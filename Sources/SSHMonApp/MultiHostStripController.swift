@@ -48,6 +48,7 @@ final class MonitorDockSession: ObservableObject {
     var activateSFTP: (() -> Void)?
     var changedWorkspace: (() -> Void)?
     var changedMonitorLayout: (() -> Void)?
+    var didPublishInteraction: (() -> Void)?
     var terminalInputIsFocused: (() -> Bool)?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -503,6 +504,37 @@ final class MonitorDockSession: ObservableObject {
         if restoredSFTP && previewChanged {
             activateSFTP?()
         }
+        didPublishInteraction?()
+    }
+}
+
+private final class DockTrackingHostView: NSView {
+    var onMousePresenceChanged: ((Bool) -> Void)?
+    private var trackingAreaRef: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onMousePresenceChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onMousePresenceChanged?(false)
     }
 }
 
@@ -512,10 +544,30 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     let preview = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
     private unowned let model: AppModel
     let session: MonitorDockSession
+    private enum ScheduledTimerMode: Equatable {
+        case none
+        case transition
+        case carousel(TimeInterval)
+    }
+
     private var subscriptions: Set<AnyCancellable> = []
     private var timer: Timer?
-    private var timerFast = false
+    private var timerMode: ScheduledTimerMode = .none
+    private var isTrackingBridgeCorridor = false
     private var suspended = false
+
+    var hasActiveTimerForTesting: Bool { timer != nil }
+    var activeTimerIntervalForTesting: TimeInterval? {
+        guard timer != nil else { return nil }
+        switch timerMode {
+        case .none:
+            return nil
+        case .transition:
+            return 0.05
+        case .carousel(let dueIn):
+            return dueIn
+        }
+    }
     private var notifications: [NSObjectProtocol] = []
     private var localMouse: Any?
     private var globalMouse: Any?
@@ -570,7 +622,14 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                 if !moving { self.persist(); self.updateDemoPositionTitle() }
             })
         hosting.sizingOptions = []
-        panel.contentView = hosting
+        let dockTrackingContainer = DockTrackingHostView(frame: NSRect(origin: .zero, size: initial.size))
+        hosting.frame = dockTrackingContainer.bounds
+        hosting.autoresizingMask = [.width, .height]
+        dockTrackingContainer.addSubview(hosting)
+        dockTrackingContainer.onMousePresenceChanged = { [weak self] entered in
+            self?.handleSurfaceTrackingChanged(isDock: true, entered: entered)
+        }
+        panel.contentView = dockTrackingContainer
         if !model.isDemo, let saved = UserDefaults.standard.string(forKey: "dock.frame.v2") {
             let old = NSRectFromString(saved)
             panel.setFrameOrigin(CGPoint(x: old.maxX - size.width, y: old.minY))
@@ -583,8 +642,9 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                       app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
                 MainActor.assumeIsolated { self?.applicationActivated(processIdentifier: app.processIdentifier) }
             }
-        session.changedPreview = { [weak self] in self?.renderPreview(); self?.updateTimerCadence() }
-        session.changedWorkspace = { [weak self] in self?.renderPreview(); self?.updateTimerCadence() }
+        session.changedPreview = { [weak self] in self?.renderPreview(); self?.reconcileTimerSchedule() }
+        session.changedWorkspace = { [weak self] in self?.renderPreview(); self?.reconcileTimerSchedule() }
+        session.didPublishInteraction = { [weak self] in self?.reconcileTimerSchedule() }
         session.changedMonitorLayout = { [weak self] in
             guard let self else { return }
             if let id = self.session.previewID, let state = self.model.states[id] {
@@ -654,44 +714,112 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         guard !stopped else { return }
         panel.orderFrontRegardless()
         updateDemoPositionTitle()
-        guard timer == nil, !suspended else { return }
+        guard !suspended else { return }
+        syncPointerFromCurrentMouseLocation()
         session.interactionClockReset()
-        scheduleTimer(fast: true)
+        reconcileTimerSchedule()
     }
     func hide() {
-        timer?.invalidate(); timer = nil
+        stopTimer()
+        isTrackingBridgeCorridor = false
         session.dismiss(); preview.orderOut(nil); panel.orderOut(nil)
     }
     func setSuspended(_ value: Bool) {
         guard suspended != value else { return }
         suspended = value
         if value {
-            timer?.invalidate(); timer = nil
+            stopTimer()
+            isTrackingBridgeCorridor = false
         } else if !stopped, panel.isVisible {
+            syncPointerFromCurrentMouseLocation()
             session.interactionClockReset()
-            scheduleTimer(fast: false)
+            reconcileTimerSchedule()
         }
     }
-    private func scheduleTimer(fast: Bool) {
-        guard !stopped, !suspended, panel.isVisible else {
-            timer?.invalidate(); timer = nil; return
-        }
-        if timer != nil && timerFast == fast { return }
+    private func stopTimer() {
         timer?.invalidate()
-        timerFast = fast
-        let interval: TimeInterval = fast ? 0.08 : 0.45
-        let next = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
-        next.tolerance = fast ? 0.02 : 0.12
-        RunLoop.main.add(next, forMode: .common)
-        timer = next
+        timer = nil
+        timerMode = .none
     }
-    private func updateTimerCadence() {
-        let needsFast = session.interaction.overDock
-            || session.interaction.hasPendingTransition
-            || (!session.workspaceExpanded && (session.interaction.overPreview || session.previewID != nil))
-        scheduleTimer(fast: needsFast)
+    private var needsCarouselTimer: Bool {
+        guard !session.preferences.expanded,
+              session.preferences.carouselEnabled,
+              !session.interaction.paused else { return false }
+        let rotationCount = session.ids.filter { !session.preferences.rotationExcluded.contains($0) }.count
+        return rotationCount > 1
+    }
+    func reconcileTimerSchedule() {
+        guard !stopped, !suspended, panel.isVisible else {
+            stopTimer()
+            return
+        }
+        if session.interaction.hasPendingTransition || isTrackingBridgeCorridor {
+            guard timer == nil || timerMode != .transition else { return }
+            stopTimer()
+            timerMode = .transition
+            let next = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            next.tolerance = 0.015
+            RunLoop.main.add(next, forMode: .common)
+            timer = next
+            return
+        }
+        if needsCarouselTimer {
+            let now = ProcessInfo.processInfo.systemUptime
+            let elapsed = max(0, now - session.interaction.lastAdvance)
+            let dueIn = max(0.05, session.preferences.carouselInterval - elapsed)
+            if case .carousel(let existingInterval) = timerMode,
+               timer != nil,
+               abs(existingInterval - dueIn) < 0.05 {
+                return
+            }
+            stopTimer()
+            timerMode = .carousel(dueIn)
+            let next = Timer(timeInterval: dueIn, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.timer = nil
+                    self.timerMode = .none
+                    self.tick()
+                }
+            }
+            next.tolerance = min(0.4, dueIn * 0.1)
+            RunLoop.main.add(next, forMode: .common)
+            timer = next
+            return
+        }
+        stopTimer()
+    }
+    private func handleSurfaceTrackingChanged(isDock: Bool, entered: Bool) {
+        guard !stopped, panel.isVisible else { return }
+        if entered {
+            isTrackingBridgeCorridor = false
+            if isDock {
+                session.pointer(dock: true)
+            } else {
+                session.pointer(preview: true)
+            }
+        } else {
+            syncPointerFromCurrentMouseLocation()
+        }
+        reconcileTimerSchedule()
+    }
+    private func syncPointerFromCurrentMouseLocation() {
+        guard !stopped, panel.isVisible else { return }
+        let point = NSEvent.mouseLocation
+        let dockInside = panel.frame.contains(point)
+        var previewInside = preview.isVisible && preview.frame.contains(point)
+        if !dockInside && !previewInside && preview.isVisible && (session.interaction.overDock || session.interaction.overPreview) {
+            let inBridge = Self.bridgeCorridor(between: panel.frame, and: preview.frame)?.contains(point) == true
+            isTrackingBridgeCorridor = inBridge
+            previewInside = inBridge
+        } else {
+            isTrackingBridgeCorridor = false
+        }
+        if dockInside != session.interaction.overDock || previewInside != session.interaction.overPreview {
+            session.pointer(dock: dockInside, preview: previewInside)
+        }
     }
     func closePreview() { session.dismiss() }
     func openTerminal(for id: UUID) {
@@ -806,19 +934,17 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         resize()
     }
     private func tick() {
-        guard !stopped, panel.isVisible else { return }
-        let point = NSEvent.mouseLocation
-        let dockInside = panel.frame.contains(point)
-        var previewInside = preview.isVisible && preview.frame.contains(point)
-        if !dockInside && !previewInside && preview.isVisible && (session.interaction.overDock || session.interaction.overPreview) {
-            previewInside = Self.bridgeCorridor(between: panel.frame, and: preview.frame)?.contains(point) == true
+        guard !stopped, panel.isVisible else {
+            stopTimer()
+            return
         }
-        if dockInside != session.interaction.overDock { session.pointer(dock: dockInside) }
-        if previewInside != session.interaction.overPreview { session.pointer(preview: previewInside) }
+        if isTrackingBridgeCorridor || session.interaction.hasPendingTransition {
+            syncPointerFromCurrentMouseLocation()
+        }
         session.tick()
         let focused = session.terminalInputFocused
         if let terminal = presentedTerminal, terminal.inputFocused != focused { terminal.inputFocused = focused }
-        updateTimerCadence()
+        reconcileTimerSchedule()
     }
 
     private static func bridgeCorridor(between a: CGRect, and b: CGRect) -> CGRect? {
@@ -1005,7 +1131,16 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             hosting.sizingOptions = []
             let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             let duration = reduced ? 0.12 : 0.34
-            let container = preview.contentView ?? NSView(frame: NSRect(x: 0, y: 0, width: state.preferences.width, height: 680))
+            let container: DockTrackingHostView = {
+                if let existing = preview.contentView as? DockTrackingHostView {
+                    return existing
+                }
+                let created = DockTrackingHostView(frame: NSRect(x: 0, y: 0, width: state.preferences.width, height: 680))
+                created.onMousePresenceChanged = { [weak self] entered in
+                    self?.handleSurfaceTrackingChanged(isDock: false, entered: entered)
+                }
+                return created
+            }()
             container.wantsLayer = true
             let previous = container.subviews.last
             for child in container.subviews where !switching || child !== previous { child.removeFromSuperview() }
@@ -1014,7 +1149,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             hosting.autoresizingMask = [.width, .height]
             hosting.alphaValue = switching ? 0 : 1
             container.addSubview(hosting)
-            if preview.contentView == nil { preview.contentView = container }
+            if preview.contentView !== container { preview.contentView = container }
             if switching {
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = duration

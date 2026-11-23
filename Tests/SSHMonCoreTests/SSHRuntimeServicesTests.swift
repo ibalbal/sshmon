@@ -139,6 +139,81 @@ final class SSHRuntimeServicesTests: XCTestCase {
         wait(for: [arrived], timeout: 0.5)
         XCTAssertEqual(box.value, payload.count)
     }
+
+    func testLongRunningMonitorStreamSurvivesOver64KBStderrWithTailRetained() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("sshmon-stderr-ring-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fakeNetd = dir.appendingPathComponent("fake-netd")
+        let script = """
+        #!/bin/sh
+        printf 'SM2\\t{"kind":"basic","sequence":0,"uptime":10.0,"bootID":"b1","hostname":"mac","operatingSystem":"macOS 15","coreCount":8,"cpuPercent":12.5,"memory":["MemTotal: 8388608 kB","MemAvailable: 4194304 kB"]}\\n'
+        i=0
+        while [ "$i" -lt 900 ]; do
+          printf 'warn-%04d-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n' "$i" >&2
+          i=$((i + 1))
+        done
+        printf 'TAIL_MARKER_899\\n' >&2
+        printf 'SM2\\t{"kind":"basic","sequence":1,"uptime":11.0,"bootID":"b1","hostname":"mac","operatingSystem":"macOS 15","coreCount":8,"cpuPercent":15.0,"memory":["MemTotal: 8388608 kB","MemAvailable: 4194304 kB"]}\\n'
+        exit 0
+        """
+        try Data(script.utf8).write(to: fakeNetd)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeNetd.path)
+
+        let peerID = UUID().uuidString.lowercased()
+        let countBox = ByteCountBox()
+        let runner = try MeshPeerMonitorRunner(
+            netdURL: fakeNetd,
+            controlSocket: dir.appendingPathComponent("ctrl.sock").path,
+            peerNodeID: peerID,
+            timeoutSeconds: 10,
+            onSnapshot: { snap in countBox.set(Int(snap.sequence) + 1) }
+        )
+        let result = try runner.execute()
+        XCTAssertEqual(result.exitCode, 0)
+        XCTAssertEqual(countBox.value, 2)
+        XCTAssertTrue(result.standardError.contains("TAIL_MARKER_899"))
+        XCTAssertLessThanOrEqual(result.standardError.utf8.count, 65_536)
+    }
+
+    func testOnSnapshotCallbackRunsUnlockedWithoutReentrantDeadlock() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("sshmon-unlock-cb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fakeNetd = dir.appendingPathComponent("fake-netd")
+        let script = """
+        #!/bin/sh
+        printf 'SM2\\t{"kind":"basic","sequence":0,"uptime":10.0,"bootID":"b1","hostname":"mac","operatingSystem":"macOS 15","coreCount":8,"cpuPercent":20.0,"memory":["MemTotal: 8388608 kB","MemAvailable: 4194304 kB"]}\\n'
+        sleep 5
+        """
+        try Data(script.utf8).write(to: fakeNetd)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeNetd.path)
+
+        final class RunnerHolder: @unchecked Sendable {
+            var runner: MeshPeerMonitorRunner?
+        }
+        let holder = RunnerHolder()
+        let peerID = UUID().uuidString.lowercased()
+        let runner = try MeshPeerMonitorRunner(
+            netdURL: fakeNetd,
+            controlSocket: dir.appendingPathComponent("ctrl.sock").path,
+            peerNodeID: peerID,
+            timeoutSeconds: 10,
+            onSnapshot: { _ in
+                // Re-entering cancel() synchronously inside onSnapshot acquires runner.lock.
+                // If onSnapshot were called while holding NSLock, this would deadlock immediately.
+                holder.runner?.cancel(reason: .cancelled)
+            }
+        )
+        holder.runner = runner
+        XCTAssertThrowsError(try runner.execute()) { err in
+            XCTAssertEqual(err as? SSHError, .cancelled)
+        }
+    }
 }
 
 private final class ByteCountBox: @unchecked Sendable {

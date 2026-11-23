@@ -19,7 +19,7 @@ public final class MeshPeerMonitorRunner: SSHCancelable, @unchecked Sendable {
     private var hasBasic = false
     private var firedFirstFrame = false
     private var lastBasic = Date()
-    private let stderrBuffer = MeshStderrBuffer()
+    private let stderrBuffer = SSHMonitorBuffer()
     private let ioGroup = DispatchGroup()
 
     public init(netdURL: URL,
@@ -120,10 +120,7 @@ public final class MeshPeerMonitorRunner: SSHCancelable, @unchecked Sendable {
             defer { try? errRead.close(); group.leave() }
             while let data = SSHStreamPipe.readChunk(from: errRead, maxBytes: 8_192) {
                 guard let self else { return }
-                if !self.stderrBuffer.append(data) {
-                    self.cancel(reason: .outputLimitExceeded)
-                    break
-                }
+                self.stderrBuffer.append(data)
             }
         }
 
@@ -147,7 +144,12 @@ public final class MeshPeerMonitorRunner: SSHCancelable, @unchecked Sendable {
                     try decoder.finish()
                 }
             } catch {
-                self?.cancel(reason: .invalidMetrics)
+                guard let self else { return }
+                let alreadyHadBasic: Bool = {
+                    self.lock.lock(); defer { self.lock.unlock() }
+                    return self.hasBasic
+                }()
+                self.cancel(reason: alreadyHadBasic ? .connectionFailed : .invalidMetrics)
             }
         }
 
@@ -193,8 +195,8 @@ public final class MeshPeerMonitorRunner: SSHCancelable, @unchecked Sendable {
                 shouldFireFirst = true
             }
         }
-        onSnapshot(snapshot)
         lock.unlock()
+        onSnapshot(snapshot)
         if shouldFireFirst {
             onFirstFrame?()
         }
@@ -242,22 +244,5 @@ public final class MeshPeerMonitorRunner: SSHCancelable, @unchecked Sendable {
             return .authenticationFailed
         }
         return .connectionFailed
-    }
-}
-
-private final class MeshStderrBuffer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-
-    func append(_ chunk: Data) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard data.count + chunk.count <= 65_536 else { return false }
-        data.append(chunk)
-        return true
-    }
-
-    var string: String {
-        lock.lock(); defer { lock.unlock() }
-        return String(decoding: data, as: UTF8.self)
     }
 }

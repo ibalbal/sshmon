@@ -1,6 +1,6 @@
 import AppKit
-import Combine
 import Foundation
+import Observation
 import SSHMonCore
 
 struct MetricPoint: Identifiable, Sendable {
@@ -23,80 +23,202 @@ struct HistoryChartPoint: Sendable {
 }
 
 @MainActor
-final class HostState: ObservableObject {
-    @Published var server: ServerDefinition
-    var availableServers: (() -> [ServerDefinition])?
-    var jumpHostProvider: (() -> SSHJumpChannel?)?
-    var netdURLProvider: (() -> URL?)?
-    var meshControlSocketProvider: (() -> String?)?
-    var ensureMeshDaemonReady: (() async -> Bool)?
-    var showHost: ((UUID) -> Void)?
-    var servers: [ServerDefinition] { availableServers?() ?? [server] }
-    var selectedID: UUID? { server.id }
-    @Published var preferences = PanelPreferences()
-    @Published var connecting = false
-    @Published var connectionMessage = "尚未连接"
-    @Published var diagnostic = ""
-    @Published var credentialMessage = ""
-    @Published var lastChecked: Date?
-    @Published var useSavedCredentials = true
-    @Published var isMonitoring = false
-    @Published var isShuttingDown = false
-    @Published var isManagingCredentials = false
-    @Published var hostKeyChanged = false
-    var isDetailVisible = false
-    var resetHostTrust: (() -> Void)?
-    @Published private(set) var snapshot: LinuxMetricsSnapshot?
-    var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
-    var connectionStateDidChange: ((UUID) -> Void)?
-    var connectionAttemptDidBegin: (() -> Void)?
-    var requestHistory: ((HistoryPeriod) async throws -> [HistoryChartPoint])?
-    @Published private(set) var storedHistory: [HistoryChartPoint] = []
-    @Published private(set) var historyMessage = "仅记录 Mac 连接期间的数据；断线留空。"
-    @Published private(set) var loadingHistory = false
-    @Published var historyVisible = false
-    @Published var historyPeriod: HistoryPeriod = .hour
-    @Published var historyMetric: HistoryMetric = .cpu
-    @Published var alertMessage = ""
-    @Published var persistenceWarning = ""
-    private var historyQueryTask: Task<Void, Never>?
-    private var historyQueryGeneration = UUID()
-    private var lastHistoryRefresh: Date?
-    @Published private(set) var cpuHistory: [MetricPoint] = []
-    @Published private(set) var memoryHistory: [MetricPoint] = []
-    @Published private(set) var uploadHistory: [MetricPoint] = []
-    @Published private(set) var downloadHistory: [MetricPoint] = []
-    @Published private(set) var diskReadHistory: [MetricPoint] = []
-    @Published private(set) var diskWriteHistory: [MetricPoint] = []
-    @Published private(set) var networkName: String?
-    @Published private(set) var diskID: String?
-    @Published var volumeID: String?
-    @Published var temperatureID: String?
-    @Published var demoMaximum = false
+@Observable
+final class HostState {
+    let connectionState: HostConnectionState
+    let telemetry: HostTelemetry
     let isDemo: Bool
-    var showSettings: (() -> Void)?
-    var openTerminal: (() -> Void)?
-    var openSFTP: (() -> Void)?
-    var runInTerminal: ((String, Bool) -> Void)?
-    var applyPanelPreferences: (() -> Void)?
-    var resetPosition: (() -> Void)?
-    var hidePanel: (() -> Void)?
-    var connectionTask: Task<Void, Never>?
-    private(set) var connectionGeneration = UUID()
-    var cancelConnection: (() -> Void)?
-    var connectSelected: (() -> Void)?
-    var forgetCredentials: ((ServerDefinition) -> Void)?
-    var preferencesDidChange: ((PanelPreferences) -> Void)?
-    private var lastCPUAt: Date?
-    private var lastMemoryAt: Date?
-    private var lastNetworkAt: Date?
-    private var lastDiskAt: Date?
-    private var userSelectedNetwork = false
+
+    @ObservationIgnored var availableServers: (() -> [ServerDefinition])?
+    @ObservationIgnored var jumpHostProvider: (() -> SSHJumpChannel?)?
+    @ObservationIgnored var netdURLProvider: (() -> URL?)?
+    @ObservationIgnored var meshControlSocketProvider: (() -> String?)?
+    @ObservationIgnored var ensureMeshDaemonReady: (() async -> Bool)?
+    @ObservationIgnored var showHost: ((UUID) -> Void)?
+    @ObservationIgnored var isDetailVisible = false
+    @ObservationIgnored var resetHostTrust: (() -> Void)?
+    @ObservationIgnored var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
+    @ObservationIgnored var connectionStateDidChange: ((UUID) -> Void)?
+    @ObservationIgnored var connectionAttemptDidBegin: (() -> Void)?
+    @ObservationIgnored var requestHistory: ((HistoryPeriod) async throws -> [HistoryChartPoint])?
+    @ObservationIgnored private var historyQueryTask: Task<Void, Never>?
+    @ObservationIgnored private var historyQueryGeneration = UUID()
+    @ObservationIgnored private var lastHistoryRefresh: Date?
+    @ObservationIgnored var showSettings: (() -> Void)?
+    @ObservationIgnored var openTerminal: (() -> Void)?
+    @ObservationIgnored var openSFTP: (() -> Void)?
+    @ObservationIgnored var runInTerminal: ((String, Bool) -> Void)?
+    @ObservationIgnored var applyPanelPreferences: (() -> Void)?
+    @ObservationIgnored var resetPosition: (() -> Void)?
+    @ObservationIgnored var hidePanel: (() -> Void)?
+    @ObservationIgnored var connectionTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var connectionGeneration = UUID()
+    @ObservationIgnored var cancelConnection: (() -> Void)?
+    @ObservationIgnored var connectSelected: (() -> Void)?
+    @ObservationIgnored var forgetCredentials: ((ServerDefinition) -> Void)?
+    @ObservationIgnored var preferencesDidChange: ((PanelPreferences) -> Void)?
+    @ObservationIgnored private var lastCPUAt: Date?
+    @ObservationIgnored private var lastMemoryAt: Date?
+    @ObservationIgnored private var lastNetworkAt: Date?
+    @ObservationIgnored private var lastDiskAt: Date?
+    @ObservationIgnored private var userSelectedNetwork = false
 
     init(server: ServerDefinition, isDemo: Bool = false) {
-        self.server = server
+        self.connectionState = HostConnectionState(server: server)
+        self.telemetry = HostTelemetry()
         self.isDemo = isDemo
-        preferences.clickThrough = false
+    }
+
+    private func recordLegacyAccessIfNeeded() {
+        if !ObservationMigrationSwitch.isFineGrainedEnabled {
+            _ = connectionState.legacyBroadcastEpoch
+        }
+    }
+
+    private func bumpLegacyEpochIfNeeded() {
+        if !ObservationMigrationSwitch.isFineGrainedEnabled {
+            connectionState.legacyBroadcastEpoch &+= 1
+        }
+    }
+
+    // MARK: - Low-Frequency Connection & UI Forwarding
+
+    var server: ServerDefinition {
+        get { recordLegacyAccessIfNeeded(); return connectionState.server }
+        set { connectionState.server = newValue }
+    }
+    var servers: [ServerDefinition] { availableServers?() ?? [server] }
+    var selectedID: UUID? { server.id }
+    var preferences: PanelPreferences {
+        get { recordLegacyAccessIfNeeded(); return connectionState.preferences }
+        set { connectionState.preferences = newValue }
+    }
+    var connecting: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.connecting }
+        set { connectionState.connecting = newValue }
+    }
+    var connectionMessage: String {
+        get { recordLegacyAccessIfNeeded(); return connectionState.connectionMessage }
+        set { connectionState.connectionMessage = newValue }
+    }
+    var diagnostic: String {
+        get { recordLegacyAccessIfNeeded(); return connectionState.diagnostic }
+        set { connectionState.diagnostic = newValue }
+    }
+    var credentialMessage: String {
+        get { recordLegacyAccessIfNeeded(); return connectionState.credentialMessage }
+        set { connectionState.credentialMessage = newValue }
+    }
+    var useSavedCredentials: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.useSavedCredentials }
+        set { connectionState.useSavedCredentials = newValue }
+    }
+    var isMonitoring: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.isMonitoring }
+        set { connectionState.isMonitoring = newValue }
+    }
+    var isShuttingDown: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.isShuttingDown }
+        set { connectionState.isShuttingDown = newValue }
+    }
+    var isManagingCredentials: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.isManagingCredentials }
+        set { connectionState.isManagingCredentials = newValue }
+    }
+    var hostKeyChanged: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.hostKeyChanged }
+        set { connectionState.hostKeyChanged = newValue }
+    }
+    var isWaitingToRetry: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.isWaitingToRetry }
+        set { connectionState.isWaitingToRetry = newValue }
+    }
+    var storedHistory: [HistoryChartPoint] {
+        get { recordLegacyAccessIfNeeded(); return connectionState.storedHistory }
+        set { connectionState.storedHistory = newValue }
+    }
+    var historyMessage: String {
+        get { recordLegacyAccessIfNeeded(); return connectionState.historyMessage }
+        set { connectionState.historyMessage = newValue }
+    }
+    var loadingHistory: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.loadingHistory }
+        set { connectionState.loadingHistory = newValue }
+    }
+    var historyVisible: Bool {
+        get { recordLegacyAccessIfNeeded(); return connectionState.historyVisible }
+        set { connectionState.historyVisible = newValue }
+    }
+    var historyPeriod: HistoryPeriod {
+        get { recordLegacyAccessIfNeeded(); return connectionState.historyPeriod }
+        set { connectionState.historyPeriod = newValue }
+    }
+    var historyMetric: HistoryMetric {
+        get { recordLegacyAccessIfNeeded(); return connectionState.historyMetric }
+        set { connectionState.historyMetric = newValue }
+    }
+    var alertMessage: String {
+        get { recordLegacyAccessIfNeeded(); return connectionState.alertMessage }
+        set { connectionState.alertMessage = newValue }
+    }
+    var persistenceWarning: String {
+        get { recordLegacyAccessIfNeeded(); return connectionState.persistenceWarning }
+        set { connectionState.persistenceWarning = newValue }
+    }
+
+    // MARK: - High-Frequency Telemetry Forwarding
+
+    private(set) var snapshot: LinuxMetricsSnapshot? {
+        get { telemetry.snapshot }
+        set { telemetry.snapshot = newValue; bumpLegacyEpochIfNeeded() }
+    }
+    var lastChecked: Date? {
+        get { telemetry.lastChecked }
+        set { telemetry.lastChecked = newValue; bumpLegacyEpochIfNeeded() }
+    }
+    private(set) var cpuHistory: [MetricPoint] {
+        get { telemetry.cpuHistory }
+        set { telemetry.cpuHistory = newValue }
+    }
+    private(set) var memoryHistory: [MetricPoint] {
+        get { telemetry.memoryHistory }
+        set { telemetry.memoryHistory = newValue }
+    }
+    private(set) var uploadHistory: [MetricPoint] {
+        get { telemetry.uploadHistory }
+        set { telemetry.uploadHistory = newValue }
+    }
+    private(set) var downloadHistory: [MetricPoint] {
+        get { telemetry.downloadHistory }
+        set { telemetry.downloadHistory = newValue }
+    }
+    private(set) var diskReadHistory: [MetricPoint] {
+        get { telemetry.diskReadHistory }
+        set { telemetry.diskReadHistory = newValue }
+    }
+    private(set) var diskWriteHistory: [MetricPoint] {
+        get { telemetry.diskWriteHistory }
+        set { telemetry.diskWriteHistory = newValue }
+    }
+    private(set) var networkName: String? {
+        get { telemetry.networkName }
+        set { telemetry.networkName = newValue }
+    }
+    private(set) var diskID: String? {
+        get { telemetry.diskID }
+        set { telemetry.diskID = newValue }
+    }
+    var volumeID: String? {
+        get { telemetry.volumeID }
+        set { telemetry.volumeID = newValue }
+    }
+    var temperatureID: String? {
+        get { telemetry.temperatureID }
+        set { telemetry.temperatureID = newValue }
+    }
+    var demoMaximum: Bool {
+        get { telemetry.demoMaximum }
+        set { telemetry.demoMaximum = newValue; bumpLegacyEpochIfNeeded() }
     }
 
     var selectedServer: ServerDefinition? { server }
@@ -113,13 +235,13 @@ final class HostState: ObservableObject {
     }
 
     func updatePreferences(_ update: (inout PanelPreferences) -> Void) {
-        update(&preferences)
-        preferencesDidChange?(preferences)
+        update(&connectionState.preferences)
+        preferencesDidChange?(connectionState.preferences)
         applyPanelPreferences?()
     }
 
     func applyPreferences(_ value: PanelPreferences) {
-        preferences = value
+        connectionState.preferences = value
         applyPanelPreferences?()
     }
 
@@ -127,6 +249,7 @@ final class HostState: ObservableObject {
         connectionGeneration = UUID()
         connecting = true
         isMonitoring = false
+        if isWaitingToRetry { isWaitingToRetry = false }
         if hostKeyChanged { hostKeyChanged = false }
         connectionMessage = (server.isPeerSelfHost && server.peerNodeID != nil) ? "正在连接组网节点" : "正在连接 SSH"
         diagnostic = ""
@@ -145,6 +268,7 @@ final class HostState: ObservableObject {
         if lastChecked != nextChecked { lastChecked = nextChecked }
         if connecting { connecting = false }
         if !isMonitoring { isMonitoring = true }
+        if isWaitingToRetry { isWaitingToRetry = false }
         let liveLabel = (server.isPeerSelfHost && server.peerNodeID != nil) ? "组网直连 · 实时" : "SSH · 实时"
         if connectionMessage != liveLabel { connectionMessage = liveLabel }
         let currentNetwork = value.networks.first(where: { $0.name == networkName })
@@ -245,6 +369,7 @@ final class HostState: ObservableObject {
     func finishConnection() {
         connecting = false
         isMonitoring = false
+        if isWaitingToRetry { isWaitingToRetry = false }
         connectionStateDidChange?(server.id)
     }
 
@@ -329,7 +454,6 @@ final class HostState: ObservableObject {
         if next.count > 120 { next.removeFirst(next.count - 120) }
         return next
     }
-
 }
 
 func cleanLabel(_ text: String) -> String {

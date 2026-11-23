@@ -116,7 +116,7 @@ public enum LinuxCollectorScript {
         list=$(timeout 3 docker ps -a --no-trunc --format '{{json .}}' 2>&1)
         list_status=$?
         if [ "$list_status" -eq 0 ]; then
-          stats=$(timeout 4 docker stats --no-stream --no-trunc --format '{{json .}}' 2>/dev/null)
+          stats=$(timeout 5 docker stats --no-stream --no-trunc --format '{{json .}}' 2>/dev/null)
           stats_status=$?
           if [ "$stats_status" -eq 0 ]; then
             printf '@LIST\n%s\n@STATS\n%s\n' "$list" "$stats" | awk -v seq="$seq" -v boot="$boot" '
@@ -215,8 +215,17 @@ public enum LinuxCollectorScript {
 
 /// Choose on the remote host, rather than inferring its OS from an address.
 enum RemoteCollectorScript {
-    static var basic: String { dispatch(linux: LinuxCollectorScript.basic, darwin: DarwinCollectorScript.basic) }
-    static var slow: String { dispatch(linux: LinuxCollectorScript.slow, darwin: DarwinCollectorScript.slow) }
+    static var preferDarwinNetd: Bool {
+        UserDefaults.standard.object(forKey: DarwinCollectorScript.preferNetdDefaultsKey) as? Bool ?? true
+    }
+    static var basic: String { basic(preferDarwinNetd: preferDarwinNetd) }
+    static var slow: String { slow(preferDarwinNetd: preferDarwinNetd) }
+    static func basic(preferDarwinNetd: Bool) -> String {
+        dispatch(linux: LinuxCollectorScript.basic, darwin: DarwinCollectorScript.remoteBasic(preferNetd: preferDarwinNetd))
+    }
+    static func slow(preferDarwinNetd: Bool) -> String {
+        dispatch(linux: LinuxCollectorScript.slow, darwin: DarwinCollectorScript.remoteSlow(preferNetd: preferDarwinNetd))
+    }
     private static func dispatch(linux: String, darwin: String) -> String {
         "case $(uname -s) in\nDarwin)\n" + darwin + "\n;;\nLinux)\n" + linux + "\n;;\n*) printf '%s\\n' 'Unsupported monitoring OS' >&2; exit 65;;\nesac\n"
     }

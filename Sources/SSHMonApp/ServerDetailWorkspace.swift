@@ -15,7 +15,7 @@ enum MonitorScreenGeometry {
 /// One window and one outer surface hosting up to three user-orderable columns:
 /// Server Monitor, SSH Terminal, and SFTP File Manager.
 struct ServerDetailWorkspace: View {
-    @ObservedObject var state: HostState
+    var state: HostState
     @ObservedObject var presentation: ServerDetailPresentation
     var previewActions: PanelPreviewActions?
     let connectTerminal: () -> Void
@@ -55,7 +55,7 @@ struct ServerDetailWorkspace: View {
 }
 
 private struct ServerDetailColumnsStage: View {
-    @ObservedObject var activeState: HostState
+    var activeState: HostState
     @ObservedObject var presentation: ServerDetailPresentation
     var previewActions: PanelPreviewActions?
     let connectTerminal: () -> Void

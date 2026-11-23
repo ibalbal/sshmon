@@ -48,9 +48,15 @@ final class SSHTimeoutTests: XCTestCase {
 
     func testTypedTimeoutFailuresRetainBoundedRetryPolicy() {
         for error in [SSHError.firstSampleTimedOut(30), .sampleStreamTimedOut(120)] {
-            var policy = ReconnectPolicy(); policy.startManually()
-            XCTAssertEqual((0..<5).compactMap { _ in policy.nextDelay(for: error) }, [1, 2, 4, 8, 16])
-            XCTAssertNil(policy.nextDelay(for: error))
+            var v2Policy = ReconnectPolicy(v2Enabled: true, jitterProvider: { _ in 1.0 })
+            v2Policy.startManually()
+            XCTAssertEqual((0..<7).compactMap { _ in v2Policy.nextDelay(for: error) }, [1, 2, 4, 8, 16, 32, 60])
+            XCTAssertEqual(v2Policy.nextDelay(for: error), 60)
+
+            var legacyPolicy = ReconnectPolicy(v2Enabled: false, jitterProvider: { _ in 1.0 })
+            legacyPolicy.startManually()
+            XCTAssertEqual((0..<5).compactMap { _ in legacyPolicy.nextDelay(for: error) }, [1, 2, 4, 8, 16])
+            XCTAssertNil(legacyPolicy.nextDelay(for: error))
         }
     }
 

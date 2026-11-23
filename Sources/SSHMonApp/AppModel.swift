@@ -9,10 +9,10 @@ enum SettingsRoute: Hashable { case connection, hostPanel, global, channels, mes
 /// App-owned registry. Selecting a settings row never tears down another host.
 @MainActor
 final class AppModel: ObservableObject {
-    @Published private(set) var servers: [ServerDefinition] = []
-    @Published private(set) var jumpChannels: [SSHJumpChannel] = []
+    @Published var servers: [ServerDefinition] = []
+    @Published var jumpChannels: [SSHJumpChannel] = []
     @Published var channelMessage = ""
-    @Published private(set) var selectedID: UUID?
+    @Published var selectedID: UUID?
     @Published var settingsRoute: SettingsRoute = .connection
     @Published var globalSettingsPage: GlobalSettingsPage = .panels
     @Published private(set) var defaultPanelPreferences = PanelPreferences()
@@ -27,8 +27,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var appAppearance: PanelAppearance = .dark
     @Published private(set) var globalHotKeyEnabled = true
     @Published var backupMessage = ""
-    @Published private(set) var dockPreferences = MonitorDockPreferences()
-    @Published private(set) var detachedHostIDs: Set<UUID> = []
+    @Published var dockPreferences = MonitorDockPreferences()
+    @Published var detachedHostIDs: Set<UUID> = []
     @Published private(set) var demoMaximum = false
     @Published var pendingPeerNodeIDForNewServer: String?
     let isDemo: Bool
@@ -37,17 +37,16 @@ final class AppModel: ObservableObject {
     let watchBridge = WatchBridgeServer()
     let presenter = AuthenticationPresenter()
     private(set) var states: [UUID: HostState] = [:]
-    private var connections: [UUID: ConnectionController] = [:]
-    private var panels: [UUID: FloatingPanelController] = [:]
-    private var terminalSessions: [SSHTerminalSession] = []
-    private var sftpSessions: [UUID: SSHSFTPSession] = [:]
-    private var activeTerminalByHost: [UUID: UUID] = [:]
-    private var nextTerminalInstanceByHost: [UUID: Int] = [:]
-    private var observations: [UUID: AnyCancellable] = [:]
+    var connections: [UUID: ConnectionController] = [:]
+    var panels: [UUID: FloatingPanelController] = [:]
+    var terminalSessions: [SSHTerminalSession] = []
+    var sftpSessions: [UUID: SSHSFTPSession] = [:]
+    var activeTerminalByHost: [UUID: UUID] = [:]
+    var nextTerminalInstanceByHost: [UUID: Int] = [:]
     private var meshObservation: AnyCancellable?
-    private var strip: MultiHostStripController?
+    var strip: MultiHostStripController?
     private var lastObservedHostStatus: [UUID: String] = [:]
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     var openSettings: (() -> Void)?
     var appearanceDidChange: ((PanelAppearance) -> Void)?
     var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
@@ -242,7 +241,7 @@ final class AppModel: ObservableObject {
     } }
     var forgetCredentials: ((ServerDefinition) -> Void)? { { [weak self] in self?.forget(for: $0) } }
 
-    private func createSession(_ server: ServerDefinition, existing: Bool = false) {
+    func createSession(_ server: ServerDefinition, existing: Bool = false) {
         panelPreferences.register(hostID: server.id, existing: existing)
         let state = HostState(server: server, isDemo: isDemo)
         if isDemo, server.name == "staging" { state.alertMessage = "演示异常 · 用于预览筛选效果" }
@@ -319,22 +318,9 @@ final class AppModel: ObservableObject {
         }
         state.requestHistory = { [weak self] period in try await self?.services.history(hostID: server.id, period: period) ?? [] }
         // Relay only connection/alert/preference transitions to AppModel; per-second
-        // metric snapshots are observed directly by each visible HostState view.
-        let statusRelay = Publishers.MergeMany(
-            state.$connecting.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$isMonitoring.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$connectionMessage.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$diagnostic.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$credentialMessage.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$alertMessage.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$persistenceWarning.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$isManagingCredentials.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$hostKeyChanged.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$useSavedCredentials.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            state.$preferences.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
-        ).dropFirst(11)
-        observations[server.id] = statusRelay.sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        // metric snapshots are observed directly via @Observable HostTelemetry.
+        state.connectionState.onLowFrequencyChange = { [weak self] in
+            self?.objectWillChange.send()
         }
     }
 
@@ -458,278 +444,6 @@ final class AppModel: ObservableObject {
         panels[id]?.hide(); detachedHostIDs.remove(id); persistDetachedPanels()
         refreshDetailVisibility()
     }
-    func sessions(for id: UUID) -> [SSHTerminalSession] {
-        terminalSessions.filter { $0.server.id == id }
-    }
-    func session(byTabID tabID: UUID) -> SSHTerminalSession? {
-        terminalSessions.first { $0.id == tabID }
-    }
-    func setActiveTerminalTab(_ tabID: UUID) {
-        guard let session = session(byTabID: tabID) else { return }
-        let hostID = session.server.id
-        let changed = (activeTerminalByHost[hostID] != tabID)
-        activeTerminalByHost[hostID] = tabID
-        if changed, let sftp = sftpSessions[hostID], sftp.isLiveFollowingActive {
-            sftp.followTerminalPath(silentIfUnavailable: true)
-        }
-    }
-    func removeIdleDuplicateSessionIfUnused(_ tabID: UUID) {
-        guard let idx = terminalSessions.firstIndex(where: { $0.id == tabID }) else { return }
-        let target = terminalSessions[idx]
-        target.stop()
-        terminalSessions.remove(at: idx)
-        if activeTerminalByHost[target.server.id] == tabID {
-            activeTerminalByHost[target.server.id] = sessions(for: target.server.id).last?.id
-        }
-    }
-    func openTabInCurrentDirectory(from sourceTabID: UUID) {
-        guard let source = session(byTabID: sourceTabID) else { return }
-        if let ownerPanel = panels.values.first(where: { $0.hasOpenTab(sourceTabID) }) {
-            ownerPanel.openTabInCurrentDirectory(from: sourceTabID)
-            return
-        }
-        if let strip {
-            strip.session.openTabInCurrentDirectory(from: sourceTabID)
-            return
-        }
-        panels[source.server.id]?.openTabInCurrentDirectory(from: sourceTabID)
-    }
-    private func makeTerminalSession(for id: UUID) -> SSHTerminalSession? {
-        guard !isShuttingDown, let state = states[id] else { return nil }
-        let instance = (nextTerminalInstanceByHost[id] ?? 0) + 1
-        nextTerminalInstanceByHost[id] = instance
-        let session = SSHTerminalSession(
-            instanceNumber: instance,
-            server: state.server,
-            isDemo: isDemo,
-            presenter: presenter,
-            jumpHost: jumpChannel(for: state.server),
-            useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
-            netdURLProvider: { SSHAppSupport.netdURL() },
-            meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
-            ensureMeshDaemonReady: { [weak self] in
-                await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
-            }
-        )
-        session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
-            guard let self, let session else { return }
-            self.openTabInCurrentDirectory(from: session.id)
-        }
-        session.didConnect = { [weak self] in
-            guard let self else { return }
-            self.start(id, automatic: true, reveal: false)
-            if let sftp = self.sftpSessions[id], sftp.isLiveFollowingActive {
-                sftp.followTerminalPath(silentIfUnavailable: true)
-            }
-        }
-        session.shouldLiveSyncDirectory = { [weak self, weak session] in
-            guard let self, let session else { return false }
-            return self.existingTerminalSession(for: id)?.id == session.id
-                && self.sftpSessions[id]?.isLiveFollowingActive == true
-        }
-        session.onRemoteDirectoryChanged = { [weak self, weak session] dir in
-            guard let self, let session, self.existingTerminalSession(for: id)?.id == session.id else { return }
-            self.sftpSessions[id]?.handleTerminalDirectoryChanged(dir, verified: true)
-        }
-        session.onHeuristicDirectoryChanged = { [weak self, weak session] dir in
-            guard let self, let session, self.existingTerminalSession(for: id)?.id == session.id else { return }
-            self.sftpSessions[id]?.handleTerminalDirectoryChanged(dir, verified: false)
-        }
-        if let lastSameHostIndex = terminalSessions.lastIndex(where: { $0.server.id == id }) {
-            terminalSessions.insert(session, at: lastSameHostIndex + 1)
-        } else {
-            terminalSessions.append(session)
-        }
-        activeTerminalByHost[id] = session.id
-        return session
-    }
-    func terminalSession(for id: UUID) -> SSHTerminalSession? {
-        if let existing = existingTerminalSession(for: id) { return existing }
-        return makeTerminalSession(for: id)
-    }
-    @discardableResult
-    func createAdditionalTerminalSession(for id: UUID) -> SSHTerminalSession? {
-        makeTerminalSession(for: id)
-    }
-    func existingTerminalSession(for id: UUID) -> SSHTerminalSession? {
-        if let activeID = activeTerminalByHost[id],
-           let match = terminalSessions.first(where: { $0.id == activeID && $0.server.id == id }) {
-            return match
-        }
-        return terminalSessions.first { $0.server.id == id }
-    }
-    func prepareSharedTerminal(for id: UUID) -> SSHTerminalSession? {
-        panels[id]?.collapseTerminal()
-        return terminalSession(for: id)
-    }
-
-    func existingSFTPSession(for id: UUID) -> SSHSFTPSession? {
-        sftpSessions[id]
-    }
-
-    func sftpSession(for id: UUID) -> SSHSFTPSession? {
-        if let existing = sftpSessions[id] { return existing }
-        guard !isShuttingDown, let state = states[id] else { return nil }
-        let created = SSHSFTPSession(
-            server: state.server,
-            isDemo: isDemo,
-            presenter: presenter,
-            jumpHost: jumpChannel(for: state.server),
-            useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
-            netdURLProvider: { SSHAppSupport.netdURL() },
-            meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
-            ensureMeshDaemonReady: { [weak self] in
-                await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
-            },
-            restartMeshDaemon: { [weak self] in
-                await self?.meshController.restartDaemonForBridgeUpgrade() ?? false
-            }
-        )
-        created.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
-        created.activeTerminalProvider = { [weak self] in
-            self?.existingTerminalSession(for: id)
-        }
-        created.openTerminalAction = { [weak self] in
-            self?.openTerminal(for: id, toggle: false)
-        }
-        sftpSessions[id] = created
-        return created
-    }
-
-    func prepareSharedSFTP(for id: UUID) -> SSHSFTPSession? {
-        panels[id]?.collapseSFTP()
-        return sftpSession(for: id)
-    }
-
-    func openSFTP(for id: UUID, toggle: Bool = true) {
-        guard !isUpdatingServers, let session = sftpSession(for: id), let panel = panels[id] else { return }
-        strip?.handoffTerminalPreview(for: id)
-        detachedHostIDs.insert(id)
-        if panel.sftpSession != nil && (!toggle || !panel.panel.isVisible) {
-            panel.presentSFTP(session, animated: false)
-        } else {
-            panel.toggleSFTP(session)
-        }
-        persistDetachedPanels()
-        refreshDetailVisibility()
-    }
-
-    func detachWorkspace(for id: UUID, expandTerminal: Bool, expandSFTP: Bool) {
-        guard !isUpdatingServers, let panel = panels[id] else { return }
-        strip?.handoffTerminalPreview(for: id)
-        detachedHostIDs.insert(id)
-        if expandTerminal, let termSession = terminalSession(for: id) {
-            let hostTabs = sessions(for: id)
-            panel.syncTabs(hostTabs, active: termSession)
-        }
-        if expandSFTP, let fileSession = sftpSession(for: id) {
-            panel.presentSFTP(fileSession, animated: false)
-        } else {
-            panel.show()
-            panel.panel.makeKeyAndOrderFront(nil)
-        }
-        if expandTerminal, let termSession = panel.terminalSession {
-            termSession.activate(in: panel.panel, focus: true)
-        }
-        persistDetachedPanels()
-        refreshDetailVisibility()
-    }
-
-    func openTerminal(for id: UUID, toggle: Bool = true) {
-        guard !isUpdatingServers, let session = terminalSession(for: id), let panel = panels[id] else { return }
-        let hostTabs = sessions(for: id)
-        strip?.handoffTerminalPreview(for: id)
-        detachedHostIDs.insert(id)
-        if panel.terminalSession != nil && (!toggle || !panel.panel.isVisible) {
-            panel.syncTabs(hostTabs, active: session)
-            panel.show()
-            panel.panel.makeKeyAndOrderFront(nil)
-            session.activate(in: panel.panel, focus: true)
-        } else {
-            panel.toggleTerminal(session, initialTabs: hostTabs)
-        }
-        persistDetachedPanels()
-        refreshDetailVisibility()
-    }
-
-    func runTerminalCommand(for id: UUID, command: String, execute: Bool = true) {
-        guard !isUpdatingServers else { return }
-        if !detachedHostIDs.contains(id),
-           let strip,
-           strip.preview.isVisible,
-           strip.session.previewID == id {
-            if !strip.session.terminalExpanded {
-                strip.openTerminal(for: id)
-            }
-            (existingTerminalSession(for: id) ?? terminalSession(for: id))?
-                .sendShellCommand(command, execute: execute)
-            return
-        }
-        openTerminal(for: id, toggle: false)
-        existingTerminalSession(for: id)?.sendShellCommand(command, execute: execute)
-    }
-    private func discardTerminal(for id: UUID) {
-        panels[id]?.collapseTerminal()
-        panels[id]?.collapseSFTP()
-        strip?.collapseTerminal(for: id)
-        strip?.collapseSFTP(for: id)
-        let matching = terminalSessions.filter { $0.server.id == id }
-        terminalSessions.removeAll { $0.server.id == id }
-        activeTerminalByHost.removeValue(forKey: id)
-        nextTerminalInstanceByHost.removeValue(forKey: id)
-        for session in matching { session.stop() }
-        if let sftp = sftpSessions.removeValue(forKey: id) {
-            sftp.stop()
-        }
-    }
-    func showTerminalPreview() {
-        guard isDemo, let id = selectedID else { return }
-        showStrip()
-        strip?.openTerminal(for: id)
-    }
-    private func persistDetachedPanels() {
-        if !isDemo { defaults.set(detachedHostIDs.map(\.uuidString).sorted(), forKey: "panel.detached.v2") }
-    }
-    var orderedDockServers: [ServerDefinition] {
-        let indexed = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return dockPreferences.orderedIDs(servers.map(\.id)).compactMap { indexed[$0] }
-    }
-    func updateDockPreferences(_ update: (inout MonitorDockPreferences) -> Void) {
-        var value = dockPreferences; update(&value); value.sanitize()
-        guard value != dockPreferences else { return }
-        dockPreferences = value
-        if !isDemo, let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: "dock.preferences.v1") }
-    }
-    func showDock(focus id: UUID? = nil) {
-        if let id { updateDockPreferences { $0.selectedHostID = id } }
-        stripVisible = true
-        if !isDemo { defaults.set(true, forKey: "strip.visible.v1") }
-        showStrip()
-    }
-    func collectPanels() {
-        strip?.closePreview()
-        for panel in panels.values { panel.hide() }
-        detachedHostIDs.removeAll(); persistDetachedPanels(); showDock()
-        refreshDetailVisibility()
-    }
-    func moveDockServer(_ id: UUID, by offset: Int) {
-        var ids = orderedDockServers.map(\.id)
-        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
-        guard dockPreferences.favorites.contains(id) == dockPreferences.favorites.contains(ids[index + offset]) else { return }
-        ids.swapAt(index, index + offset)
-        updateDockPreferences { $0.order = ids }
-    }
-
-    func reorderDockServer(fromID: UUID, toID: UUID) {
-        guard fromID != toID else { return }
-        var ids = orderedDockServers.map(\.id)
-        guard let fromIdx = ids.firstIndex(of: fromID),
-              let toIdx = ids.firstIndex(of: toID),
-              dockPreferences.favorites.contains(fromID) == dockPreferences.favorites.contains(toID) else { return }
-        let moved = ids.remove(at: fromIdx)
-        ids.insert(moved, at: toIdx)
-        updateDockPreferences { $0.order = ids }
-    }
     func startSelected() { if let id = selectedID { start(id) } }
     func start(_ id: UUID, automatic: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
         guard !isUpdatingServers, !isShuttingDown, !isDemo, let state = states[id],
@@ -810,7 +524,7 @@ final class AppModel: ObservableObject {
         }
     }
     func writeSelectedSnapshot(to url: URL) throws { if let id = selectedID { try panels[id]?.writeSnapshot(to: url) } }
-    private func showStrip() { if strip == nil { strip = MultiHostStripController(model: self) }; strip?.show() }
+    func showStrip() { if strip == nil { strip = MultiHostStripController(model: self) }; strip?.show() }
 
     func save(server: ServerDefinition, connect: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
         guard !isUpdatingServers, !isShuttingDown else { return }
@@ -859,7 +573,7 @@ final class AppModel: ObservableObject {
                 return
             }
             panels.removeValue(forKey: server.id)?.hide()
-            observations.removeValue(forKey: server.id)
+            states[server.id]?.connectionState.onLowFrequencyChange = nil
             connections.removeValue(forKey: server.id); states.removeValue(forKey: server.id)
             servers.removeAll { $0.id == server.id }
             detachedHostIDs.remove(server.id); persistDetachedPanels()
@@ -936,7 +650,7 @@ final class AppModel: ObservableObject {
         meshController.shutdown()
         await services.shutdown()
     }
-    private func persist() { if !isDemo, let data = try? JSONEncoder().encode(servers) { defaults.set(data, forKey: "servers.v1") } }
+    func persist() { if !isDemo, let data = try? JSONEncoder().encode(servers) { defaults.set(data, forKey: "servers.v1") } }
 
     func jumpChannel(for server: ServerDefinition) -> SSHJumpChannel? {
         jumpChannels.first { $0.id == server.jumpChannelID }
@@ -996,128 +710,5 @@ final class AppModel: ObservableObject {
             } catch { channelMessage = "无法清理通道凭据，已保留通道，请重试。" }
             isUpdatingServers = false
         }
-    }
-    func checkTerminalsAfterNetworkOrWake() {
-        for terminal in terminalSessions { terminal.handleNetworkOrWakeChange() }
-    }
-    func checkSFTPAfterNetworkOrWake() {
-        for sftp in sftpSessions.values { sftp.handleNetworkOrWakeChange() }
-    }
-    func suspendAll() { strip?.setSuspended(true); for connection in connections.values { connection.suspend() } }
-    func resumeAll() {
-        strip?.setSuspended(false)
-        for connection in connections.values { connection.resume() }
-        checkTerminalsAfterNetworkOrWake()
-        checkSFTPAfterNetworkOrWake()
-    }
-
-    func exportConfigurationData() throws -> Data {
-        let archive = SSHMonConfigurationArchive(
-            jumpChannels: jumpChannels,
-            servers: servers,
-            defaultPanelPreferences: defaultPanelPreferences,
-            dockPreferences: dockPreferences
-        )
-        return try archive.encoded()
-    }
-
-    @discardableResult
-    func importConfigurationData(_ data: Data) throws -> (addedServers: Int, addedChannels: Int) {
-        let archive = try SSHMonConfigurationArchive.decode(from: data)
-        var addedChannels = 0
-        var channelIDMap: [UUID: UUID] = [:]
-        for incoming in archive.jumpChannels {
-            if let existing = jumpChannels.first(where: { $0.id == incoming.id || ($0.host == incoming.host && $0.port == incoming.port && $0.username == incoming.username) }) {
-                channelIDMap[incoming.id] = existing.id
-            } else {
-                jumpChannels.append(incoming)
-                channelIDMap[incoming.id] = incoming.id
-                addedChannels += 1
-            }
-        }
-        persistJumpChannels()
-
-        var addedServers = 0
-        for var incoming in archive.servers {
-            if let oldJump = incoming.jumpChannelID {
-                incoming.jumpChannelID = channelIDMap[oldJump] ?? oldJump
-            }
-            let duplicate = servers.contains {
-                $0.id == incoming.id || ($0.host == incoming.host && $0.port == incoming.port && $0.username == incoming.username && $0.jumpChannelID == incoming.jumpChannelID && $0.peerNodeID == incoming.peerNodeID && $0.isPeerSelfHost == incoming.isPeerSelfHost)
-            }
-            guard !duplicate else { continue }
-            createSession(incoming)
-            servers.append(incoming)
-            addedServers += 1
-        }
-        if selectedID == nil { selectedID = servers.first?.id }
-        persist()
-        synchronizeStripIfNeeded()
-        if addedServers > 0 {
-            meshController.notifyServerStateChanged()
-        }
-        return (addedServers, addedChannels)
-    }
-
-    private func synchronizeStripIfNeeded() {
-        objectWillChange.send()
-        refreshDetailVisibility()
-    }
-
-    func exportConfigurationInteractive() {
-        guard !isDemo else { backupMessage = "演示模式不导出真实配置。"; return }
-        NSApp.activate(ignoringOtherApps: true)
-        let panel = NSSavePanel()
-        panel.title = "导出 SSH Mon 脱敏配置"
-        panel.message = "导出全部服务器与跳板拓扑配置（不含任何密码、私钥或访问令牌）。"
-        panel.nameFieldStringValue = "ssh-mon-config.json"
-        panel.canCreateDirectories = true
-        panel.level = .modalPanel
-        panel.begin { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    let data = try self.exportConfigurationData()
-                    try data.write(to: url, options: .atomic)
-                    self.backupMessage = "已成功导出 \(self.servers.count) 台服务器与 \(self.jumpChannels.count) 条跳板配置（不含敏感凭据）。"
-                } catch {
-                    self.backupMessage = "导出失败：\(cleanLabel(error.localizedDescription))"
-                }
-            }
-        }
-    }
-
-    func importConfigurationInteractive() {
-        guard !isDemo, !isUpdatingServers, !isShuttingDown else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        let picker = NSOpenPanel()
-        picker.title = "导入 SSH Mon 配置文件"
-        picker.message = "合并导入服务器与跳板拓扑（已有同地址连接会自动去重，不会覆盖现有配置）。"
-        picker.canChooseDirectories = false
-        picker.allowsMultipleSelection = false
-        picker.level = .modalPanel
-        picker.begin { [weak self] response in
-            guard response == .OK, let url = picker.url else { return }
-            Task { @MainActor [weak self] in
-                guard let self, !self.isUpdatingServers, !self.isShuttingDown else { return }
-                do {
-                    let values = try url.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey])
-                    guard values.isSymbolicLink != true else { self.backupMessage = "拒绝导入符号链接文件。"; return }
-                    if let size = values.fileSize, size > SSHMonConfigurationArchive.maximumBytes {
-                        self.backupMessage = "配置文件过大，已停止导入。"; return
-                    }
-                    let data = try Data(contentsOf: url)
-                    let result = try self.importConfigurationData(data)
-                    self.backupMessage = "导入完成：新增 \(result.addedServers) 台服务器、\(result.addedChannels) 条跳板通道。"
-                } catch {
-                    self.backupMessage = "导入失败：\(cleanLabel(error.localizedDescription))"
-                }
-            }
-        }
-    }
-
-    private func persistJumpChannels() {
-        if !isDemo, let data = try? JSONEncoder().encode(jumpChannels) { defaults.set(data, forKey: "ssh.jump-channels.v1") }
     }
 }

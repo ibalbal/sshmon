@@ -51,6 +51,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     private var scrollAccumulator = TerminalScrollAccumulator()
     private var tracking: NSTrackingArea?
     private var fadeTask: Task<Void, Never>?
+    private var fadeToken = UUID()
     private var viewportPending = false
     private var pendingNewOutput = false
     private var lastNotifiedScrollback = 0
@@ -499,15 +500,24 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     private func showScrollIndicator() {
+        fadeToken = UUID()
         fadeTask?.cancel()
+        fadeTask = nil
         for indicator in subviews.compactMap({ $0 as? NSScroller }) { indicator.alphaValue = 0.65 }
     }
 
     private func fadeScrollIndicator() {
         fadeTask?.cancel()
+        let token = UUID()
+        fadeToken = token
         fadeTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.fadeToken == token {
+                    self.fadeTask = nil
+                }
+            }
             do { try await Task.sleep(for: .milliseconds(850)) } catch { return }
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.fadeToken == token else { return }
             await NSAnimationContext.runAnimationGroup { context in
                 context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
                 for indicator in self.subviews.compactMap({ $0 as? NSScroller }) {

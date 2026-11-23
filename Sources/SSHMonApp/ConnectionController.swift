@@ -7,12 +7,15 @@ final class ConnectionController {
     private let presenter: AuthenticationPresenter
     private var coordinator: SSHCoordinator?
     private var retryTask: Task<Void, Never>?
+    private var retryToken = UUID()
     private var retry = ReconnectPolicy()
     init(model: HostState, presenter: AuthenticationPresenter) { self.model = model; self.presenter = presenter }
 
     func connect(automatic: Bool = false, password: PasswordSubmission? = nil) {
         guard let model, !model.connecting, !model.isMonitoring, !model.isShuttingDown, !model.isDemo else { return }
-        retryTask?.cancel(); retry.startManually(); runAttempt(automatic: automatic, password: password)
+        retryToken = UUID(); retryTask?.cancel(); retryTask = nil
+        model.isWaitingToRetry = false
+        retry.startManually(); runAttempt(automatic: automatic, password: password)
     }
     private func runAttempt(automatic: Bool, password: PasswordSubmission? = nil) {
         guard let model, retry.desired, !retry.suspended, !model.isShuttingDown, !model.connecting, !model.isMonitoring else { return }
@@ -155,28 +158,74 @@ final class ConnectionController {
         }
     }
     private func scheduleRetry(error: SSHError, generation: UUID) {
-        guard let model, let delay = retry.nextDelay(for: error) else { return }
-        model.connectionMessage = "\(Int(delay)) 秒后重连（\(retry.attempts)/5）"
+        guard let model, let delay = retry.nextDelay(for: error) else {
+            model?.isWaitingToRetry = false
+            return
+        }
+        let roundedSeconds = max(1, Int(delay.rounded()))
+        model.isWaitingToRetry = true
+        model.connectionMessage = retry.v2Enabled
+            ? "下次重试 \(roundedSeconds) 秒 · 立即重试"
+            : "\(roundedSeconds) 秒后重连（\(retry.attempts)/5）"
         retryTask?.cancel()
+        let token = UUID()
+        retryToken = token
         retryTask = Task { [weak self, weak model] in
+            defer {
+                if let self, self.retryToken == token {
+                    self.retryTask = nil
+                }
+            }
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self, let model, model.connectionGeneration == generation else { return }
+            guard !Task.isCancelled, let self, self.retryToken == token,
+                  let model, model.connectionGeneration == generation else { return }
+            model.isWaitingToRetry = false
             self.runAttempt(automatic: true)
         }
     }
     func disconnect() {
-        retry.stopManually(); retryTask?.cancel(); retryTask = nil
+        retry.stopManually(); retryToken = UUID(); retryTask?.cancel(); retryTask = nil
+        model?.isWaitingToRetry = false
         cancelOwnedSession()
     }
     func suspend() {
-        retry.suspend(); retryTask?.cancel(); retryTask = nil
+        retry.suspend(); retryToken = UUID(); retryTask?.cancel(); retryTask = nil
+        model?.isWaitingToRetry = false
         cancelOwnedSession()
         if retry.desired { model?.connectionMessage = "已暂停 · 等待网络或唤醒" }
     }
     func resume() {
-        retry.resume()
-        guard retry.desired, model?.isShuttingDown == false else { return }
-        runAttempt(automatic: true)
+        guard let settleDelay = retry.resumeAfterNetworkOrWake(),
+              let model, !model.isShuttingDown else { return }
+        retryToken = UUID()
+        retryTask?.cancel()
+        if settleDelay <= 0 {
+            model.isWaitingToRetry = false
+            runAttempt(automatic: true)
+            return
+        }
+        model.isWaitingToRetry = true
+        model.connectionMessage = "网络已恢复 · 即将重连"
+        let generation = model.connectionGeneration
+        let token = UUID()
+        retryToken = token
+        retryTask = Task { [weak self, weak model] in
+            defer {
+                if let self, self.retryToken == token {
+                    self.retryTask = nil
+                }
+            }
+            try? await Task.sleep(for: .seconds(settleDelay))
+            guard !Task.isCancelled, let self, self.retryToken == token,
+                  let model, model.connectionGeneration == generation, !model.isShuttingDown else { return }
+            model.isWaitingToRetry = false
+            self.runAttempt(automatic: true)
+        }
+    }
+    func handleNetworkRouteChange() {
+        guard retry.desired, !retry.suspended, retryTask != nil,
+              let model, !model.isShuttingDown, !model.connecting, !model.isMonitoring else { return }
+        resume()
     }
     private func cancelOwnedSession() {
         guard let model else { return }

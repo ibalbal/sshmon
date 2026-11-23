@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"sshmon/mesh/proto"
@@ -59,18 +60,23 @@ type SM2RawFrame struct {
 }
 
 type metricsCollector struct {
-	bootID          string
-	bootEpoch       int64
-	baseUptime      float64
-	startTime       time.Time
-	hostname        string
-	operatingSystem string
-	kernel          string
-	coreCount       int
-	clockTicks      int
-	pageSize        int
-	prevLinuxCPU    []uint64
-	prevDarwinCPU   []uint64
+	bootID                string
+	bootEpoch             int64
+	baseUptime            float64
+	startTime             time.Time
+	hostname              string
+	operatingSystem       string
+	kernel                string
+	coreCount             int
+	clockTicks            int
+	pageSize              int
+	prevLinuxCPU          []uint64
+	prevDarwinCPU         []uint64
+	hasCachedContainerEnv bool
+	cachedContainerEnv    []string
+	containerBackoffUntil time.Time
+	nowFunc               func() time.Time
+	slowCollectHook       func(seq int64, uptime float64) []SM2RawFrame
 }
 
 func newMetricsCollector() *metricsCollector {
@@ -156,68 +162,181 @@ func newMetricsCollector() *metricsCollector {
 	return c
 }
 
+type syncFrameWriter struct {
+	mu     sync.Mutex
+	w      io.Writer
+	cancel context.CancelFunc
+	err    error
+}
+
+func (sw *syncFrameWriter) writeFrame(frame SM2RawFrame) error {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	if sw.err != nil {
+		return sw.err
+	}
+	if err := writeSM2Frame(sw.w, frame); err != nil {
+		sw.err = err
+		if sw.cancel != nil {
+			sw.cancel()
+		}
+		return err
+	}
+	return nil
+}
+
+func (sw *syncFrameWriter) firstErr() error {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	return sw.err
+}
+
+const (
+	containerUnreachableBackoff = 30 * time.Second
+	defaultContainerStatsWait   = 4500 * time.Millisecond
+)
+
 // StreamMetrics writes live SM2\t{json}\n frames to w at the configured interval (default 1s) until ctx is canceled or write fails.
+// Basic 1s frames and slow 5s/30s frames run in independent goroutines with a synchronized writer so slow collection never stalls basic frames.
 func StreamMetrics(ctx context.Context, w io.Writer, interval time.Duration) error {
+	return StreamMetricsMode(ctx, w, interval, "all")
+}
+
+// StreamMetricsMode streams SM2 frames in "all" (concurrent basic + slow), "basic" (1s basic + 30s volumes), or "slow" (5s slow + 30s volumes/temperatures) mode.
+func StreamMetricsMode(ctx context.Context, w io.Writer, interval time.Duration, mode string) error {
+	return streamMetricsWithCollector(ctx, w, interval, mode, newMetricsCollector())
+}
+
+func streamMetricsWithCollector(ctx context.Context, w io.Writer, interval time.Duration, mode string, collector *metricsCollector) error {
 	if interval <= 0 {
 		interval = time.Second
 	}
-	collector := newMetricsCollector()
-	var seq int64
-
-	emitTick := func() error {
-		basic := collector.collectBasicFrame(seq)
-		if err := writeSM2Frame(w, basic); err != nil {
-			return err
-		}
-		if seq%30 == 0 {
-			vol := collector.collectVolumesFrame(seq, basic.Uptime)
-			if err := writeSM2Frame(w, vol); err != nil {
-				return err
-			}
-			if runtime.GOOS == "darwin" {
-				tempFrame := SM2RawFrame{
-					Kind:     "temperatures",
-					Sequence: seq,
-					Uptime:   basic.Uptime,
-					BootID:   collector.bootID,
-					State:    "unavailable",
-					Message:  "macOS 未开放免权限温度传感器",
-				}
-				if err := writeSM2Frame(w, tempFrame); err != nil {
-					return err
-				}
-			}
-		}
-		if seq%5 == 0 && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
-			procFrame := collector.collectProcessesFrame(seq, basic.Uptime)
-			if err := writeSM2Frame(w, procFrame); err != nil {
-				return err
-			}
-			contFrame := collector.collectContainersFrame(seq, basic.Uptime)
-			if err := writeSM2Frame(w, contFrame); err != nil {
-				return err
-			}
-		}
-		seq++
-		return nil
+	switch mode {
+	case "", "all", "basic", "slow":
+	default:
+		return fmt.Errorf("invalid metrics stream mode %q", mode)
 	}
 
-	if err := emitTick(); err != nil {
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	sw := &syncFrameWriter{w: w, cancel: cancel}
+	runBasic := mode == "" || mode == "all" || mode == "basic"
+	runSlow := mode == "" || mode == "all" || mode == "slow"
+	basicIncludesVolumes := mode == "basic"
+
+	var wg sync.WaitGroup
+
+	if runBasic {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var seq int64
+			emitBasic := func() bool {
+				basic := collector.collectBasicFrame(seq)
+				if sw.writeFrame(basic) != nil {
+					return false
+				}
+				if basicIncludesVolumes && seq%30 == 0 {
+					vol := collector.collectVolumesFrame(seq, basic.Uptime)
+					if sw.writeFrame(vol) != nil {
+						return false
+					}
+				}
+				seq++
+				return true
+			}
+			if !emitBasic() {
+				return
+			}
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-streamCtx.Done():
+					return
+				case <-ticker.C:
+					if !emitBasic() {
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	if runSlow {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var slowTick int64
+			emitSlow := func() bool {
+				seq := slowTick * 5
+				up := collector.currentUptime()
+				if collector.slowCollectHook != nil {
+					for _, frame := range collector.slowCollectHook(seq, up) {
+						if streamCtx.Err() != nil || sw.writeFrame(frame) != nil {
+							return false
+						}
+					}
+					slowTick++
+					return true
+				}
+				if slowTick%6 == 0 {
+					vol := collector.collectVolumesFrame(seq, up)
+					if streamCtx.Err() != nil || sw.writeFrame(vol) != nil {
+						return false
+					}
+					if runtime.GOOS == "darwin" {
+						tempFrame := SM2RawFrame{
+							Kind:     "temperatures",
+							Sequence: seq,
+							Uptime:   collector.currentUptime(),
+							BootID:   collector.bootID,
+							State:    "unavailable",
+							Message:  "macOS 未开放免权限温度传感器",
+						}
+						if streamCtx.Err() != nil || sw.writeFrame(tempFrame) != nil {
+							return false
+						}
+					}
+				}
+				if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+					procFrame := collector.collectProcessesFrame(seq, collector.currentUptime())
+					if streamCtx.Err() != nil || sw.writeFrame(procFrame) != nil {
+						return false
+					}
+					contFrame := collector.collectContainersFrame(seq, collector.currentUptime())
+					if streamCtx.Err() != nil || sw.writeFrame(contFrame) != nil {
+						return false
+					}
+				}
+				slowTick++
+				return true
+			}
+			if !emitSlow() {
+				return
+			}
+			slowInterval := 5 * interval
+			ticker := time.NewTicker(slowInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-streamCtx.Done():
+					return
+				case <-ticker.C:
+					if !emitSlow() {
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	wg.Wait()
+	if err := sw.firstErr(); err != nil && ctx.Err() == nil {
 		return err
 	}
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			if err := emitTick(); err != nil {
-				return err
-			}
-		}
-	}
+	return nil
 }
 
 func writeSM2Frame(w io.Writer, frame SM2RawFrame) error {
@@ -1166,10 +1285,16 @@ func candidateDockerSockets(home string) []string {
 	return socks
 }
 
+func (c *metricsCollector) currentTime() time.Time {
+	if c != nil && c.nowFunc != nil {
+		return c.nowFunc()
+	}
+	return time.Now()
+}
+
 func (c *metricsCollector) collectContainersFrame(seq int64, uptime float64) SM2RawFrame {
 	home, _ := os.UserHomeDir()
-	return collectContainersFrameWithEnv(
-		c.bootID,
+	return c.collectContainersFrameStateful(
 		seq,
 		uptime,
 		findContainerCLI(),
@@ -1181,6 +1306,115 @@ func (c *metricsCollector) collectContainersFrame(seq int64, uptime float64) SM2
 		},
 		runCmdTimeoutEnv,
 	)
+}
+
+func (c *metricsCollector) collectContainersFrameStateful(
+	seq int64,
+	uptime float64,
+	cli string,
+	existingDockerHost string,
+	candidateSockets []string,
+	statSocket func(string) bool,
+	runner func(timeout time.Duration, extraEnv []string, name string, args ...string) (string, error),
+) SM2RawFrame {
+	if cli == "" {
+		return SM2RawFrame{
+			Kind:     "containers",
+			Sequence: seq,
+			Uptime:   uptime,
+			BootID:   c.bootID,
+			State:    "notInstalled",
+			Message:  "未安装 Docker / OrbStack",
+		}
+	}
+	now := c.currentTime()
+	if !c.containerBackoffUntil.IsZero() && now.Before(c.containerBackoffUntil) {
+		return SM2RawFrame{
+			Kind:     "containers",
+			Sequence: seq,
+			Uptime:   uptime,
+			BootID:   c.bootID,
+			State:    "unavailable",
+			Message:  "容器引擎未运行",
+		}
+	}
+
+	var psOut string
+	var activeEnv []string
+	var err error
+	triedDefault := false
+
+	if c.hasCachedContainerEnv {
+		if len(c.cachedContainerEnv) == 0 {
+			triedDefault = true
+		}
+		psOut, err = runner(2*time.Second, c.cachedContainerEnv, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}")
+		if err == nil {
+			activeEnv = append([]string(nil), c.cachedContainerEnv...)
+		} else {
+			c.hasCachedContainerEnv = false
+			c.cachedContainerEnv = nil
+		}
+	}
+
+	if !c.hasCachedContainerEnv {
+		if !triedDefault {
+			psOut, err = runner(2*time.Second, nil, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}")
+		}
+		if err == nil {
+			activeEnv = nil
+			c.hasCachedContainerEnv = true
+			c.cachedContainerEnv = nil
+		} else if existingDockerHost == "" && !strings.Contains(strings.ToLower(filepath.Base(cli)), "podman") {
+			for _, sockPath := range candidateSockets {
+				if sockPath == "" || (statSocket != nil && !statSocket(sockPath)) {
+					continue
+				}
+				tryEnv := []string{"DOCKER_HOST=unix://" + sockPath}
+				if retryOut, retryErr := runner(2*time.Second, tryEnv, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}"); retryErr == nil {
+					psOut = retryOut
+					err = nil
+					activeEnv = tryEnv
+					c.hasCachedContainerEnv = true
+					c.cachedContainerEnv = append([]string(nil), tryEnv...)
+					break
+				}
+			}
+		}
+	}
+
+	if err != nil {
+		c.containerBackoffUntil = now.Add(containerUnreachableBackoff)
+		return SM2RawFrame{
+			Kind:     "containers",
+			Sequence: seq,
+			Uptime:   uptime,
+			BootID:   c.bootID,
+			State:    "unavailable",
+			Message:  "容器引擎未运行",
+		}
+	}
+
+	c.containerBackoffUntil = time.Time{}
+	listLines := splitNonEmptyLines(psOut)
+	var statsLines []string
+	if len(listLines) > 0 {
+		if statsOut, serr := runner(defaultContainerStatsWait, activeEnv, cli, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"); serr == nil {
+			statsLines = splitNonEmptyLines(statsOut)
+		}
+	}
+	if listLines == nil {
+		listLines = []string{}
+	}
+	return SM2RawFrame{
+		Kind:           "containers",
+		Sequence:       seq,
+		Uptime:         uptime,
+		BootID:         c.bootID,
+		State:          "available",
+		ContainerList:  listLines,
+		ContainerStats: statsLines,
+	}
 }
 
 func collectContainersFrameWith(
@@ -1214,61 +1448,8 @@ func collectContainersFrameWithEnv(
 	statSocket func(string) bool,
 	runner func(timeout time.Duration, extraEnv []string, name string, args ...string) (string, error),
 ) SM2RawFrame {
-	if cli == "" {
-		return SM2RawFrame{
-			Kind:     "containers",
-			Sequence: seq,
-			Uptime:   uptime,
-			BootID:   bootID,
-			State:    "notInstalled",
-			Message:  "未安装 Docker / OrbStack",
-		}
-	}
-	var activeEnv []string
-	psOut, err := runner(2*time.Second, nil, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}")
-	if err != nil && existingDockerHost == "" && !strings.Contains(strings.ToLower(filepath.Base(cli)), "podman") {
-		for _, sockPath := range candidateSockets {
-			if sockPath == "" || (statSocket != nil && !statSocket(sockPath)) {
-				continue
-			}
-			tryEnv := []string{"DOCKER_HOST=unix://" + sockPath}
-			if retryOut, retryErr := runner(2*time.Second, tryEnv, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}"); retryErr == nil {
-				psOut = retryOut
-				err = nil
-				activeEnv = tryEnv
-				break
-			}
-		}
-	}
-	if err != nil {
-		return SM2RawFrame{
-			Kind:     "containers",
-			Sequence: seq,
-			Uptime:   uptime,
-			BootID:   bootID,
-			State:    "unavailable",
-			Message:  "容器引擎未运行",
-		}
-	}
-	listLines := splitNonEmptyLines(psOut)
-	var statsLines []string
-	if len(listLines) > 0 {
-		if statsOut, serr := runner(2500*time.Millisecond, activeEnv, cli, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"); serr == nil {
-			statsLines = splitNonEmptyLines(statsOut)
-		}
-	}
-	if listLines == nil {
-		listLines = []string{}
-	}
-	return SM2RawFrame{
-		Kind:           "containers",
-		Sequence:       seq,
-		Uptime:         uptime,
-		BootID:         bootID,
-		State:          "available",
-		ContainerList:  listLines,
-		ContainerStats: statsLines,
-	}
+	mc := &metricsCollector{bootID: bootID}
+	return mc.collectContainersFrameStateful(seq, uptime, cli, existingDockerHost, candidateSockets, statSocket, runner)
 }
 
 func splitNonEmptyLines(raw string) []string {

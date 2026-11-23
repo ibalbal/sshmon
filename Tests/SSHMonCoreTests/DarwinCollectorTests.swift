@@ -291,6 +291,127 @@ final class DarwinCollectorTests: XCTestCase {
         XCTAssertEqual(snap.containers.first?.cpuPercent ?? -1, 2.0, accuracy: 0.01)
     }
 
+    func testDarwinBasicSubsecondUptimeAvoidsSameSecondRateHoles() throws {
+        let twoIterations = DarwinCollectorScript.basic
+            .replacingOccurrences(of: "while :; do", with: "for sample in one two; do")
+        let netstatSeq = #"""
+        count_file="${TMPDIR:-/tmp}/sshmon-netstat-seq.$$"
+        if [ -f "$count_file" ]; then
+          bytes=1058576
+        else
+          : > "$count_file"
+          bytes=10240
+        fi
+        printf 'Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#1> abc 10 0 %d 20 0 20480 0\n' "$bytes"
+        """#
+        let frames = try collect(twoIterations, overrides: [
+            "top": "sleep 0.12; echo 'CPU usage: 12.00% user, 4.00% sys, 84.00% idle'",
+            "netstat": netstatSeq
+        ]).filter { $0.kind == "basic" }
+        XCTAssertEqual(frames.count, 2)
+        let f0 = frames[0], f1 = frames[1]
+        XCTAssertGreaterThan(f1.uptime, f0.uptime, "Sub-second samples must have strictly increasing uptime instead of integer-second quantization")
+        let dt = f1.uptime - f0.uptime
+        XCTAssertGreaterThan(dt, 0.05)
+        XCTAssertLessThan(dt, 0.95, "Expected sub-second uptime resolution, got integer jump dt=\(dt)")
+
+        var processor = LinuxMetricsProcessor()
+        _ = try XCTUnwrap(processor.process(f0))
+        let snap1 = try XCTUnwrap(processor.process(f1))
+        let en0 = try XCTUnwrap(snap1.networks.first(where: { $0.name == "en0" }))
+        XCTAssertNotNil(en0.receiveBytesPerSecond, "Sub-second Darwin sample must not drop rate to nil")
+    }
+
+    func testDarwinDiskstats5sThrottlingPreservesSnapshotAndPrefersRemoteNetdWhenAvailable() throws {
+        // 1. Verify 6 iterations only invoke ioreg on seq 0, 1, and 5 (3 times instead of 6),
+        // while LinuxMetricsProcessor keeps disk rates continuous across seq 2, 3, 4.
+        let sixIterations = DarwinCollectorScript.basic
+            .replacingOccurrences(of: "while :; do", with: "for sample in 0 1 2 3 4 5; do")
+        let counterDir = FileManager.default.temporaryDirectory.appendingPathComponent("sshmon-ioreg-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: counterDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: counterDir) }
+        let counterFile = counterDir.appendingPathComponent("count")
+        let ioregScript = """
+        c=0
+        if [ -f "\(counterFile.path)" ]; then c=$(cat "\(counterFile.path)"); fi
+        c=$((c + 1))
+        printf '%d' "$c" > "\(counterFile.path)"
+        bytes=$((c * 1048576))
+        cat <<EOF
+        +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7>
+          | {
+          |   "Statistics" = {"Operations (Write)"=20,"Bytes (Read)"=$bytes,"Total Time (Read)"=10000000,"Total Time (Write)"=20000000,"Bytes (Write)"=$bytes,"Operations (Read)"=10}
+          | }
+          +-o APPLE SSD Media  <class IOMedia, id 0x100000af8>
+            | {
+            |   "BSD Name" = "disk0"
+            | }
+        EOF
+        """
+        let frames = try collect(sixIterations, overrides: [
+            "top": "echo 'CPU usage: 10.00% user, 5.00% sys, 85.00% idle'",
+            "ioreg": ioregScript
+        ]).filter { $0.kind == "basic" }
+        XCTAssertEqual(frames.count, 6)
+        let invokedCount = Int((try? String(contentsOf: counterFile, encoding: .utf8)) ?? "0") ?? 0
+        XCTAssertEqual(invokedCount, 3, "ioreg must only run on seq 0, 1, and 5 across 6 ticks")
+        XCTAssertNotNil(frames[0].diskstats)
+        XCTAssertNotNil(frames[1].diskstats)
+        XCTAssertNil(frames[2].diskstats)
+        XCTAssertNil(frames[3].diskstats)
+        XCTAssertNil(frames[4].diskstats)
+        XCTAssertNotNil(frames[5].diskstats)
+
+        var processor = LinuxMetricsProcessor()
+        var lastSnap: LinuxMetricsSnapshot?
+        for (idx, var f) in frames.enumerated() {
+            f.uptime = 100.0 + Double(idx)
+            lastSnap = try XCTUnwrap(processor.process(f))
+            if idx >= 1 {
+                let disk = try XCTUnwrap(lastSnap?.disks.first)
+                XCTAssertGreaterThan(disk.readBytesPerSecond ?? 0, 0, "Disk rate must stay populated on tick \(idx)")
+            }
+        }
+
+        // 2. Verify RemoteCollectorScript prefers sshmon-netd --local when available and falls back when older/absent
+        let netdSuccessFrames = try collect(
+            DarwinCollectorScript.remoteBasic(preferNetd: true)
+                .replacingOccurrences(of: "while :; do", with: "for sample in one; do"),
+            overrides: [
+                "sshmon-netd": #"printf 'SM2\t{"kind":"basic","sequence":0,"uptime":42.5,"bootID":"netd-boot","hostname":"mac-netd","operatingSystem":"macOS 15.7","coreCount":10,"cpuPercent":8.5,"memory":["MemTotal: 16777216 kB","MemAvailable: 8388608 kB"]}\n'; exit 0"#
+            ]
+        )
+        XCTAssertEqual(netdSuccessFrames.first?.bootID, "netd-boot")
+
+        let netdLegacyFallbackFrames = try collect(
+            DarwinCollectorScript.remoteBasic(preferNetd: true)
+                .replacingOccurrences(of: "while :; do", with: "for sample in one; do"),
+            overrides: [
+                "sshmon-netd": "exit 2"
+            ]
+        )
+        XCTAssertEqual(netdLegacyFallbackFrames.first?.bootID, "100", "Legacy netd without --local must fall back to Darwin shell script")
+
+        // 3. Verify Darwin slow container stats timeout tolerates 3.1s multi-container collection (#8)
+        let slowOnce = DarwinCollectorScript.slow
+            .replacingOccurrences(of: "while :; do", with: "for sample in one; do")
+            .replacingOccurrences(of: "sleep 5 || exit", with: ":")
+        let slowDocker = #"""
+        if [ "$1" = "ps" ]; then
+          printf '%s\n' '{"ID":"c1","Names":"busy-stack","State":"running","Status":"Up 2h"}'
+        elif [ "$1" = "stats" ]; then
+          sleep 2.8
+          printf '%s\n' '{"ID":"c1","Name":"busy-stack","CPUPerc":"40.0%","MemUsage":"128MiB / 1GiB","MemPerc":"12.5%"}'
+        fi
+        """#
+        let slowFrames = try collect(slowOnce, overrides: [
+            "ps": "echo '  101 Ss 0.5 16384 /sbin/launchd'",
+            "docker": slowDocker
+        ])
+        let contFrame = try XCTUnwrap(slowFrames.first(where: { $0.kind == "containers" }))
+        XCTAssertEqual(contFrame.containerStats?.count, 1, "4.5s container stats timeout must keep 2.8s stats output intact")
+    }
+
     private func collect(
         _ script: String,
         overrides: [String: String] = [:],

@@ -107,7 +107,7 @@ struct CachedPreparedSegment {
 }
 
 struct RowRenderCacheKey: Equatable {
-    let lineID: ObjectIdentifier
+    let lineID: UInt64
     let renderVersion: UInt64
     let renderMode: BufferLine.RenderLineMode
     let cols: Int
@@ -1262,7 +1262,7 @@ extension TerminalView {
             let prevLines = prev.lines
             let prevCount = prevLines.count
             let prevYDisp = prev.yDisp
-            var prevByIdentity: [ObjectIdentifier: BufferLine]? = nil
+            var prevByIdentity: [UInt64: BufferLine]? = nil
 
             for idx in startRow..<endRow {
                 let srcLine = displayBuffer.lines[idx]
@@ -1276,7 +1276,7 @@ extension TerminalView {
                         if candidate.renderVersion == srcVer {
                             snapshotLines.append(candidate)
                         } else {
-                            snapshotLines.append(BufferLine(from: srcLine))
+                            snapshotLines.append(BufferLine(snapshotOf: srcLine))
                         }
                         continue
                     }
@@ -1289,14 +1289,14 @@ extension TerminalView {
                         if candidate.renderVersion == srcVer {
                             snapshotLines.append(candidate)
                         } else {
-                            snapshotLines.append(BufferLine(from: srcLine))
+                            snapshotLines.append(BufferLine(snapshotOf: srcLine))
                         }
                         continue
                     }
                 }
 
                 if prevByIdentity == nil {
-                    var map = [ObjectIdentifier: BufferLine](minimumCapacity: prevCount)
+                    var map = [UInt64: BufferLine](minimumCapacity: prevCount)
                     for prevLine in prevLines {
                         map[prevLine.cacheIdentity] = prevLine
                     }
@@ -1306,12 +1306,12 @@ extension TerminalView {
                 if let matched = prevByIdentity?[srcId], matched.renderVersion == srcVer {
                     snapshotLines.append(matched)
                 } else {
-                    snapshotLines.append(BufferLine(from: srcLine))
+                    snapshotLines.append(BufferLine(snapshotOf: srcLine))
                 }
             }
         } else {
             for idx in startRow..<endRow {
-                snapshotLines.append(BufferLine(from: displayBuffer.lines[idx]))
+                snapshotLines.append(BufferLine(snapshotOf: displayBuffer.lines[idx]))
             }
         }
 
@@ -1953,8 +1953,10 @@ extension TerminalView {
         terminal.clearUpdateRange ()
                 
         #if os(macOS)
+        let displayBuffer = terminal.displayBuffer
         let region: CGRect
-        if cellDimension != nil,
+        if displayBuffer.yDisp == displayBuffer.yBase,
+           cellDimension != nil,
            cellDimension.height > 0,
            rowStart >= 0,
            rowEnd >= rowStart,
@@ -1995,9 +1997,10 @@ extension TerminalView {
                 let maxRow = buffer.lines.count - 1
                 let visibleStart = buffer.yDisp
                 let visibleEnd = min(maxRow, buffer.yDisp + buffer.rows - 1)
-                if rowStart >= 0 && rowEnd >= rowStart && rowEnd < terminal.rows {
-                    let absStart = buffer.yDisp + rowStart
-                    let absEnd = buffer.yDisp + rowEnd
+                if buffer.yDisp == buffer.yBase,
+                   rowStart >= 0 && rowEnd >= rowStart && rowEnd < terminal.rows {
+                    let absStart = buffer.yBase + rowStart
+                    let absEnd = buffer.yBase + rowEnd
                     let clampedStart = max(0, min(absStart, maxRow))
                     let clampedEnd = max(0, min(absEnd, maxRow))
                     if clampedStart <= clampedEnd {

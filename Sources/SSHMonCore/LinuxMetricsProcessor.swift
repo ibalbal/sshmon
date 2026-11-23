@@ -53,6 +53,8 @@ struct LinuxMetricsProcessor {
     ]
     private var bootID: String?
     private var basicUptime: Double?
+    private var diskUptime: Double?
+    private var lastBasicReceivedAt: Date?
     private var cpuCounters: [String: [UInt64]] = [:]
     private var networkCounters: [String: [UInt64]] = [:]
     private var diskCounters: [String: [UInt64]] = [:]
@@ -83,15 +85,29 @@ struct LinuxMetricsProcessor {
             coreCount = max(1, frame.coreCount ?? cpu.filter { $0.hasPrefix("cpu") && !$0.hasPrefix("cpu ") }.count)
             clockTicks = max(0, frame.clockTicks ?? clockTicks)
             pageSize = max(0, frame.pageSize ?? pageSize)
-            let elapsed = basicUptime.map { frame.uptime - $0 }
+            let host = LinuxHostInfo(hostname: clean(frame.hostname ?? ""), operatingSystem: clean(frame.operatingSystem ?? "Linux"),
+                                    kernel: clean(frame.kernel ?? ""), coreCount: coreCount)
+            let isDarwinHost = host.operatingSystem.hasPrefix("macOS ")
+            let rawElapsed = basicUptime.map { frame.uptime - $0 }
+            let receivedElapsed = lastBasicReceivedAt.map { receivedAt.timeIntervalSince($0) }
+            let elapsed: Double?
+            if let rawElapsed {
+                if rawElapsed > 0 {
+                    elapsed = rawElapsed
+                } else if isDarwinHost, rawElapsed == 0, let receivedElapsed, receivedElapsed >= 0.05 {
+                    elapsed = receivedElapsed
+                } else {
+                    elapsed = rawElapsed
+                }
+            } else {
+                elapsed = nil
+            }
             if snapshot == nil {
                 let unavailable = LinuxModuleStatus(.warmingUp, message: "等待采样")
                 snapshot = LinuxMetricsSnapshot(receivedAt: receivedAt, serverUptime: frame.uptime, sequence: frame.sequence,
                     host: nil, cpu: nil, memory: nil, networks: [], disks: [], volumes: [], temperatures: [], processes: [], containers: [],
                     modules: Dictionary(uniqueKeysWithValues: ["cpu", "memory", "network", "disks", "volumes", "temperatures", "processes", "containers"].map { ($0, unavailable) }))
             }
-            let host = LinuxHostInfo(hostname: clean(frame.hostname ?? ""), operatingSystem: clean(frame.operatingSystem ?? "Linux"),
-                                    kernel: clean(frame.kernel ?? ""), coreCount: coreCount)
             snapshot?.host = host
             var cpuUsage = updateCPU(cpu, load: frame.load ?? "")
             if let directCPU { cpuUsage.overallPercent = directCPU }
@@ -100,13 +116,34 @@ struct LinuxMetricsProcessor {
             snapshot?.memory = memoryResult.0
             status("memory", memoryResult.0 == nil ? .unavailable : .available, frame, receivedAt, message: memoryResult.1)
             let networks = updateNetworks(frame.network ?? [], elapsed: elapsed)
-            let disks = updateDisks(frame.diskstats ?? [], partitions: Set(frame.partitionNames ?? []), elapsed: elapsed)
-            snapshot?.networks = networks; snapshot?.disks = disks
+            snapshot?.networks = networks
             status("cpu", hasCPU ? (snapshot?.cpu?.overallPercent == nil ? .warmingUp : .available) : .unavailable, frame, receivedAt)
             status("network", networks.isEmpty ? .unavailable : .available, frame, receivedAt)
-            status("disks", disks.isEmpty ? .unavailable : .available, frame, receivedAt,
-                   message: disks.isEmpty && host.operatingSystem.hasPrefix("macOS ") ? "未能读取磁盘 I/O 计数器" : nil)
+            if let rawDiskstats = frame.diskstats {
+                let rawDiskElapsed = diskUptime.map { frame.uptime - $0 }
+                let effectiveDiskElapsed: Double?
+                if let rawDiskElapsed {
+                    if rawDiskElapsed > 0 {
+                        effectiveDiskElapsed = rawDiskElapsed
+                    } else if isDarwinHost, rawDiskElapsed == 0, let receivedElapsed, receivedElapsed >= 0.05 {
+                        effectiveDiskElapsed = receivedElapsed
+                    } else {
+                        effectiveDiskElapsed = rawDiskElapsed
+                    }
+                } else {
+                    effectiveDiskElapsed = nil
+                }
+                let disks = updateDisks(rawDiskstats, partitions: Set(frame.partitionNames ?? []), elapsed: effectiveDiskElapsed)
+                snapshot?.disks = disks
+                diskUptime = frame.uptime
+                status("disks", disks.isEmpty ? .unavailable : .available, frame, receivedAt,
+                       message: disks.isEmpty && isDarwinHost ? "未能读取磁盘 I/O 计数器" : nil)
+            } else if snapshot?.disks.isEmpty != false && diskUptime == nil {
+                status("disks", .unavailable, frame, receivedAt,
+                       message: isDarwinHost ? "未能读取磁盘 I/O 计数器" : nil)
+            }
             basicUptime = frame.uptime
+            lastBasicReceivedAt = receivedAt
             snapshot?.receivedAt = receivedAt; snapshot?.serverUptime = frame.uptime; snapshot?.sequence = frame.sequence
         } else {
             guard snapshot != nil, bootID == frame.bootID else { return nil }

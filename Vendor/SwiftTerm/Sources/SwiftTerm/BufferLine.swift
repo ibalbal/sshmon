@@ -21,6 +21,15 @@ public final class BufferLine: CustomDebugStringConvertible {
         /// Renders the bottom of a character, using two cells
         case doubledDown
     }
+    private static let identityLock = NSLock()
+    private static var nextIdentityValue: UInt64 = 0
+    private static func allocateCacheIdentity() -> UInt64 {
+        identityLock.lock()
+        defer { identityLock.unlock() }
+        nextIdentityValue &+= 1
+        return nextIdentityValue
+    }
+
     var isWrapped: Bool {
         didSet {
             if isWrapped != oldValue {
@@ -28,10 +37,7 @@ public final class BufferLine: CustomDebugStringConvertible {
             }
         }
     }
-    private var sourceIdentity: ObjectIdentifier? = nil
-    public var cacheIdentity: ObjectIdentifier {
-        sourceIdentity ?? ObjectIdentifier(self)
-    }
+    public private(set) var cacheIdentity: UInt64
     public internal(set) var renderVersion: UInt64 = 0
     var renderMode: RenderLineMode = .single {
         didSet {
@@ -61,6 +67,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         data = buf
         dataSize = cols
         self.isWrapped = isWrapped
+        self.cacheIdentity = Self.allocateCacheIdentity()
     }
 
     public init (from other: BufferLine)
@@ -81,7 +88,29 @@ public final class BufferLine: CustomDebugStringConvertible {
         
         data = buf
         dataSize = otherSize
-        self.sourceIdentity = other.cacheIdentity
+        self.cacheIdentity = Self.allocateCacheIdentity()
+        self.renderVersion = 0
+    }
+
+    init (snapshotOf other: BufferLine)
+    {
+        fillCharacter = other.fillCharacter
+        isWrapped = other.isWrapped
+        renderMode = other.renderMode
+        images = other.images
+        let otherSize = other.dataSize
+        let buf = UnsafeMutableBufferPointer<CharData>.allocate(capacity: otherSize)
+        #if os(Linux) || os(Windows)
+        for i in 0..<otherSize {
+            buf.initializeElement(at: i, to: other.data[i])
+        }
+        #else
+        _ = buf.initialize(fromContentsOf: other.data[0..<otherSize])
+        #endif
+
+        data = buf
+        dataSize = otherSize
+        self.cacheIdentity = other.cacheIdentity
         self.renderVersion = other.renderVersion
     }
 
@@ -151,8 +180,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         isWrapped = false
         renderMode = .single
         images = nil
-        sourceIdentity = nil
-        renderVersion &+= 1
+        cacheIdentity = Self.allocateCacheIdentity()
+        renderVersion = 0
     }
     /// Test whether contains any chars.
     public func hasContent (index: Int) -> Bool {

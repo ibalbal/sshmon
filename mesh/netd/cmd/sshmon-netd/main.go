@@ -72,7 +72,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, `Usage:
   sshmon-netd daemon --state-dir <dir> --control-socket <sock> [--udp-port 0]
   sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>
-  sshmon-netd stream-metrics --control-socket <sock> --peer <nodeID>
+  sshmon-netd stream-metrics (--control-socket <sock> --peer <nodeID> | --local [--mode all|basic|slow])
   sshmon-netd attach-pty --control-socket <sock> --peer <nodeID>
   sshmon-netd attach-sftp --control-socket <sock> --peer <nodeID>`)
 }
@@ -161,6 +161,8 @@ func runStreamMetricsCmd(args []string) error {
 	fs.SetOutput(os.Stderr)
 	controlSocket := fs.String("control-socket", "", "Unix control socket path")
 	peerID := fs.String("peer", "", "Target peer node ID")
+	local := fs.Bool("local", false, "Stream local host SM2 metrics directly to stdout")
+	mode := fs.String("mode", "all", "Local stream mode: all, basic, or slow")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -168,6 +170,9 @@ func runStreamMetricsCmd(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if *local {
+		return netd.StreamMetricsMode(ctx, os.Stdout, time.Second, *mode)
+	}
 	return netd.RunStreamMetrics(ctx, *controlSocket, *peerID, os.Stdout)
 }
 

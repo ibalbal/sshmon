@@ -37,6 +37,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var terminationReplied = false
     private var sleeping = false
     private var pathAvailable: Bool?
+    private var activeInterfaceNames: [String]?
     private let pathMonitor = NWPathMonitor()
     private var statusBarCancellables: Set<AnyCancellable> = []
     private var statusBarStaleTimer: Timer?
@@ -67,7 +68,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         center.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let available = path.status == .satisfied
-            Task { @MainActor [weak self] in self?.networkChanged(available) }
+            let interfaces = path.availableInterfaces.map(\.name).sorted()
+            Task { @MainActor [weak self] in self?.networkChanged(available, interfaces: interfaces) }
         }
         pathMonitor.start(queue: DispatchQueue(label: "sshmon.network-path"))
         if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
@@ -94,15 +96,21 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
     @objc private func willSleep() { sleeping = true; model.suspendAll() }
     @objc private func didWake() { sleeping = false; if pathAvailable != false { model.resumeAll() } }
-    private func networkChanged(_ available: Bool) {
-        guard pathAvailable != available else { return }
-        let previous = pathAvailable; pathAvailable = available
-        if !available {
-            model.suspendAll()
-            model.checkTerminalsAfterNetworkOrWake()
-            model.checkSFTPAfterNetworkOrWake()
-        } else if !sleeping, previous == false {
-            model.resumeAll()
+    private func networkChanged(_ available: Bool, interfaces: [String] = []) {
+        let previous = pathAvailable
+        let previousInterfaces = activeInterfaceNames
+        pathAvailable = available
+        activeInterfaceNames = interfaces
+        if previous != available {
+            if !available {
+                model.suspendAll()
+                model.checkTerminalsAfterNetworkOrWake()
+                model.checkSFTPAfterNetworkOrWake()
+            } else if !sleeping, previous == false {
+                model.resumeAll()
+            }
+        } else if available, !sleeping, let previousInterfaces, previousInterfaces != interfaces {
+            model.handleNetworkRouteChanged()
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
