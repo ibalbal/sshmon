@@ -69,6 +69,10 @@ enum WatchCredential {
         return fields
     }
 
+    private static func isAccessGroupFallbackStatus(_ status: OSStatus) -> Bool {
+        status == errSecMissingEntitlement || status == errSecParam
+    }
+
     static var hasToken: Bool { !read().isEmpty }
 
     static func read() -> String {
@@ -122,15 +126,19 @@ enum WatchCredential {
         if status == errSecSuccess {
             return true
         }
-        if status == errSecMissingEntitlement {
+        if isAccessGroupFallbackStatus(status) {
             return false
         }
         if status == errSecItemNotFound {
             var fields = baseQuery
             fields.merge(attributes) { _, new in new }
-            let addStatus = SecItemAdd(fields as CFDictionary, nil)
+            var addStatus = SecItemAdd(fields as CFDictionary, nil)
+            if addStatus == errSecDuplicateItem {
+                _ = SecItemDelete(baseQuery as CFDictionary)
+                addStatus = SecItemAdd(fields as CFDictionary, nil)
+            }
             if addStatus == errSecSuccess { return true }
-            if addStatus == errSecMissingEntitlement { return false }
+            if isAccessGroupFallbackStatus(addStatus) { return false }
         }
         throw CredentialError.save
     }
@@ -139,7 +147,9 @@ enum WatchCredential {
         for account in [unifiedAccount] + legacyAccounts {
             for includeGroup in [true, false] {
                 let status = SecItemDelete(query(account: account, includeAccessGroup: includeGroup) as CFDictionary)
-                if status != errSecSuccess && status != errSecItemNotFound && status != errSecMissingEntitlement {
+                if status != errSecSuccess
+                    && status != errSecItemNotFound
+                    && !isAccessGroupFallbackStatus(status) {
                     throw CredentialError.save
                 }
             }
@@ -164,6 +174,7 @@ enum WatchConnection {
     private static let pairedKey = "watch.phone.paired.v2"
     private static let disconnectedAtKey = "watch.phone.disconnectedAt.v2"
     private static let lastPhonePushAtKey = "watch.phone.lastPushAt.v2"
+    private static let lastPhonePayloadSyncedAtKey = "watch.phone.lastPayloadSyncedAt.v2"
     private static let lastCacheUpdatedAtKey = "watch.cache.updatedAt.v2"
     private static let savedChannelKey = "watch.cache.channel.v2"
     private static let selectedHostKey = "watch.selected-host.v2"
@@ -175,23 +186,49 @@ enum WatchConnection {
         return value
     }
 
+    static var sharedContainerURL: URL? {
+        guard let group else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+    }
+
+    static var isAppGroupAvailable: Bool {
+        sharedContainerURL != nil
+    }
+
     static var defaults: UserDefaults {
-        group.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        if let group, sharedContainerURL != nil, let sharedDefaults = UserDefaults(suiteName: group) {
+            return sharedDefaults
+        }
+        return .standard
     }
 
     private static var containerRootURL: URL? {
-        if let group, let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
+        if let shared = sharedContainerURL {
             return shared
         }
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("SSHMonWatchCache", isDirectory: true)
     }
 
     static var cacheURL: URL? {
         containerRootURL?.appendingPathComponent(unifiedCacheFilename)
     }
 
-    private static func legacyCacheURL(_ rawSource: String) -> URL? {
-        containerRootURL?.appendingPathComponent("watch-\(rawSource)-snapshots-v1.json")
+    private static func legacyCacheURLs(_ rawSource: String) -> [URL] {
+        let filename = "watch-\(rawSource)-snapshots-v1.json"
+        var urls: [URL] = []
+        if let root = containerRootURL {
+            urls.append(root.appendingPathComponent(filename))
+        }
+        if sharedContainerURL == nil,
+           let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let fallback = caches.appendingPathComponent(filename)
+            if !urls.contains(fallback) {
+                urls.append(fallback)
+            }
+        }
+        return urls
     }
 
     static var serverURL: String {
@@ -228,6 +265,19 @@ enum WatchConnection {
         return seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil
     }
 
+    static var lastPhonePayloadSyncedAt: Date? {
+        let seconds = defaults.double(forKey: lastPhonePayloadSyncedAtKey)
+        return seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil
+    }
+
+    static func setLastPhonePayloadSyncedAt(_ date: Date?) {
+        if let date, date.timeIntervalSince1970.isFinite, date.timeIntervalSince1970 > 0 {
+            defaults.set(date.timeIntervalSince1970, forKey: lastPhonePayloadSyncedAtKey)
+        } else {
+            defaults.removeObject(forKey: lastPhonePayloadSyncedAtKey)
+        }
+    }
+
     static var lastCacheUpdatedAt: Date? {
         let seconds = defaults.double(forKey: lastCacheUpdatedAtKey)
         return seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil
@@ -256,10 +306,26 @@ enum WatchConnection {
         return isPaired || (!serverURL.isEmpty && WatchCredential.hasToken) || cached() != nil
     }
 
+    @discardableResult
+    private static func writeAtomically(_ data: Data, to url: URL) -> Bool {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch {
+            do {
+                try data.write(to: url, options: [.atomic])
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
     static func migrateLegacyIfNeeded() {
         let store = defaults
         guard !store.bool(forKey: legacyMigratedKey) else { return }
-        store.set(true, forKey: legacyMigratedKey)
 
         let preferredLegacy = store.string(forKey: "watch.source.v1") ?? "server"
         let legacyOrder = preferredLegacy == "mac" ? ["mac", "server"] : ["server", "mac"]
@@ -274,19 +340,49 @@ enum WatchConnection {
             }
         }
 
-        if let unifiedURL = cacheURL, !FileManager.default.fileExists(atPath: unifiedURL.path) {
-            for source in legacyOrder {
-                if let url = legacyCacheURL(source), let catalog = readCatalog(at: url),
+        guard let unifiedURL = cacheURL else { return }
+        let dir = unifiedURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        if FileManager.default.fileExists(atPath: unifiedURL.path) {
+            removeLegacyCacheFiles()
+            store.set(true, forKey: legacyMigratedKey)
+            return
+        }
+
+        var foundValidLegacy = false
+        var migratedWriteSucceeded = false
+        outerLoop: for source in legacyOrder {
+            for url in legacyCacheURLs(source) {
+                if let catalog = readCatalog(at: url),
                    let data = try? catalog.encoded() {
-                    try? data.write(to: unifiedURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                    store.set(WatchDataChannel.cached.rawValue, forKey: savedChannelKey)
-                    break
+                    foundValidLegacy = true
+                    if writeAtomically(data, to: unifiedURL) {
+                        let effectiveAt = WatchSyncContract.effectiveCacheTimestamp(
+                            syncedAt: nil,
+                            catalogGeneratedAt: catalog.generatedAt
+                        )
+                        store.set(effectiveAt.timeIntervalSince1970, forKey: lastCacheUpdatedAtKey)
+                        store.set(WatchDataChannel.cached.rawValue, forKey: savedChannelKey)
+                        migratedWriteSucceeded = true
+                    }
+                    break outerLoop
                 }
             }
         }
 
+        if foundValidLegacy {
+            guard migratedWriteSucceeded else { return }
+            removeLegacyCacheFiles()
+            store.set(true, forKey: legacyMigratedKey)
+        } else {
+            store.set(true, forKey: legacyMigratedKey)
+        }
+    }
+
+    private static func removeLegacyCacheFiles() {
         for source in ["mac", "server"] {
-            if let url = legacyCacheURL(source) {
+            for url in legacyCacheURLs(source) {
                 try? FileManager.default.removeItem(at: url)
             }
         }
@@ -305,15 +401,16 @@ enum WatchConnection {
         return readCatalog(at: url)
     }
 
+    @discardableResult
     static func save(
         _ catalog: WatchCatalog,
         channel: WatchDataChannel,
         syncedAt: Date? = nil,
         receivedAt: Date = Date()
-    ) {
+    ) -> Bool {
         migrateLegacyIfNeeded()
-        guard let url = cacheURL, let data = try? catalog.encoded() else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard let url = cacheURL, let data = try? catalog.encoded() else { return false }
+        guard writeAtomically(data, to: url) else { return false }
 
         let store = defaults
         let effectiveAt = WatchSyncContract.effectiveCacheTimestamp(
@@ -327,21 +424,18 @@ enum WatchConnection {
             store.set(effectiveAt.timeIntervalSince1970, forKey: lastPhonePushAtKey)
             setPaired(true)
         }
+        return true
     }
 
     static func clearAll(markDisconnected: Bool = false) {
         if let url = cacheURL {
             try? FileManager.default.removeItem(at: url)
         }
-        for source in ["mac", "server"] {
-            if let url = legacyCacheURL(source) {
-                try? FileManager.default.removeItem(at: url)
-            }
-        }
+        removeLegacyCacheFiles()
         let store = defaults
         let keysToRemove = [
-            serverURLKey, pairedKey, lastPhonePushAtKey, lastCacheUpdatedAtKey,
-            savedChannelKey, selectedHostKey,
+            serverURLKey, pairedKey, lastPhonePushAtKey, lastPhonePayloadSyncedAtKey,
+            lastCacheUpdatedAtKey, savedChannelKey, selectedHostKey,
             "watch.source.v1", "watch.mac.address.v1", "watch.server.address.v1",
             "watch.mac.selected-host.v1", "watch.server.selected-host.v1"
         ]

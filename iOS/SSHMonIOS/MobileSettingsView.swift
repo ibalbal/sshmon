@@ -166,7 +166,7 @@ struct MobileSettingsView: View {
                     settingsRowContent(
                         icon: "applewatch",
                         title: "Apple Watch 同步",
-                        value: watchSync.isReachable ? "蓝牙可达" : (watchSync.isPaired ? "后台同步" : "等待配对")
+                        value: watchStatusSummary
                     )
                 }
                 .buttonStyle(.plain)
@@ -236,6 +236,19 @@ struct MobileSettingsView: View {
                 }
             }
         }
+    }
+
+    private var watchStatusSummary: String {
+        if !watchSync.isPaired {
+            return "未配对手表"
+        }
+        if watchSync.isReachable {
+            return "蓝牙直连可达"
+        }
+        if !watchSync.isWatchAppInstalled {
+            return "未安装手表应用"
+        }
+        return "后台队列同步"
     }
 
     private var pushStatusLabel: String {
@@ -933,6 +946,21 @@ private struct WatchSyncDetailSheet: View {
     @ObservedObject private var watchSync = WatchSyncCoordinator.shared
     @Environment(\.dismiss) private var dismiss
     @State private var statusMessage = ""
+    @State private var isPushing = false
+    @State private var isStatusError = false
+
+    private var pairingStatusText: String {
+        if !watchSync.isPaired {
+            return "未配对手表"
+        }
+        if watchSync.isReachable {
+            return "蓝牙直连可达"
+        }
+        if !watchSync.isWatchAppInstalled {
+            return "未安装手表应用"
+        }
+        return "后台队列同步"
+    }
 
     var body: some View {
         NavigationStack {
@@ -945,42 +973,62 @@ private struct WatchSyncDetailSheet: View {
                             VStack(alignment: .leading, spacing: 11) {
                                 MobileBentoHeader(icon: "applewatch", title: "WATCH 蓝牙与云端双通道")
 
-                                row("配对状态", watchSync.isReachable ? "蓝牙直连可达" : (watchSync.isPaired ? "后台队列同步" : "等待配对"))
+                                row("配对状态", pairingStatusText)
+                                row("手表端应用", watchSync.isWatchAppInstalled ? "已安装" : (watchSync.isReachable ? "运行中" : "未检测到"))
                                 row("只读云令牌", watchSync.maskedWatchToken)
                                 row("表盘复杂功能", watchSync.isComplicationEnabled ? "高优直推通道" : "标准同步")
                                 row("最近同步", MobileFormat.clockTime(watchSync.lastSyncedAt))
 
-                                if !statusMessage.isEmpty {
+                                if !watchSync.lastSyncError.isEmpty {
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(MobilePalette.coral)
+                                            .padding(.top, 1)
+                                        Text(watchSync.lastSyncError)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(MobilePalette.coral)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(10)
+                                    .background(MobilePalette.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+
+                                if !statusMessage.isEmpty && (!isStatusError || statusMessage != watchSync.lastSyncError) {
                                     Text(statusMessage)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(MobilePalette.mint)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(isStatusError ? MobilePalette.coral : MobilePalette.mint)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
 
                                 HStack(spacing: 10) {
                                     Button {
                                         Task { await pushSnapshotNow() }
                                     } label: {
-                                        Label("立即推送至手表", systemImage: "bolt.horizontal.fill")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 11)
-                                            .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                            .foregroundStyle(MobilePalette.ctaForeground)
+                                        HStack(spacing: 6) {
+                                            if isPushing {
+                                                ProgressView()
+                                                    .scaleEffect(0.8)
+                                                    .tint(MobilePalette.ctaForeground)
+                                            } else {
+                                                Image(systemName: "bolt.horizontal.fill")
+                                            }
+                                            Text(isPushing ? "正在同步…" : "立即推送至手表")
+                                        }
+                                        .font(.system(size: 13, weight: .bold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .foregroundStyle(MobilePalette.ctaForeground)
+                                        .opacity(isPushing ? 0.72 : 1.0)
                                     }
                                     .buttonStyle(.plain)
+                                    .disabled(isPushing)
 
                                     if let bundle = model.authBundle {
                                         Button {
-                                            Task {
-                                                let catalog = WatchCatalog(hosts: Array(model.mergedHosts.prefix(128)))
-                                                try? await watchSync.rotateWatchToken(
-                                                    serverURL: bundle.serverUrl,
-                                                    accessToken: bundle.accessToken,
-                                                    apiClient: model.apiClient,
-                                                    catalog: catalog
-                                                )
-                                                statusMessage = "已轮换只读令牌并同步至手表。"
-                                            }
+                                            Task { await rotateTokenNow(bundle: bundle) }
                                         } label: {
                                             Text("轮换令牌")
                                                 .font(.system(size: 13, weight: .semibold))
@@ -988,8 +1036,10 @@ private struct WatchSyncDetailSheet: View {
                                                 .padding(.vertical, 11)
                                                 .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                                 .foregroundStyle(MobilePalette.text)
+                                                .opacity(isPushing ? 0.6 : 1.0)
                                         }
                                         .buttonStyle(.plain)
+                                        .disabled(isPushing)
                                     }
                                 }
                                 .padding(.top, 4)
@@ -1007,28 +1057,62 @@ private struct WatchSyncDetailSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func pushSnapshotNow() async {
-        let catalog = WatchCatalog(hosts: Array(model.mergedHosts.prefix(128)))
-        if let bundle = model.authBundle {
-            await watchSync.ensureWatchTokenAndPush(
-                serverURL: bundle.serverUrl,
-                accessToken: bundle.accessToken,
+        guard !isPushing else { return }
+        isPushing = true
+        defer { isPushing = false }
+
+        let outcome = await model.pushWatchSnapshotNow()
+        switch outcome {
+        case .deliveredRealtime(let hostCount):
+            isStatusError = false
+            statusMessage = "已通过蓝牙实时送达手表（共 \(hostCount) 台主机）。"
+        case .queuedBackground(let hostCount):
+            isStatusError = false
+            statusMessage = "手表未在前台，已写入后台同步队列（共 \(hostCount) 台主机）。"
+        case .notConfiguredOnPhone(let reason):
+            isStatusError = true
+            statusMessage = reason
+        case .failed(let reason):
+            isStatusError = true
+            statusMessage = reason
+        }
+    }
+
+    private func rotateTokenNow(bundle: MobileAuthBundle) async {
+        guard !isPushing else { return }
+        isPushing = true
+        defer { isPushing = false }
+
+        do {
+            let catalog = WatchCatalog(hosts: Array(model.realMergedHosts.prefix(128)))
+            let activeBundle = model.authBundle ?? bundle
+            let outcome = try await watchSync.rotateWatchToken(
+                serverURL: activeBundle.serverUrl,
+                accessToken: activeBundle.accessToken,
                 apiClient: model.apiClient,
                 catalog: catalog,
-                forceComplicationPush: true
+                authState: .authenticated,
+                userInitiated: true
             )
-        } else {
-            watchSync.pushToWatch(
-                serverURL: "",
-                watchToken: MobileKeychainStore.shared.readWatchToken(),
-                catalog: catalog,
-                forceComplicationPush: true
-            )
+            switch outcome {
+            case .deliveredRealtime(let hostCount):
+                isStatusError = false
+                statusMessage = "已轮换只读令牌并通过蓝牙实时送达手表（共 \(hostCount) 台主机）。"
+            case .queuedBackground(let hostCount):
+                isStatusError = false
+                statusMessage = "已轮换只读令牌，手表未在前台，已写入后台同步队列（共 \(hostCount) 台主机）。"
+            case .notConfiguredOnPhone(let reason), .failed(let reason):
+                isStatusError = true
+                statusMessage = "令牌已轮换，但同步手表失败：\(reason)"
+            }
+        } catch {
+            isStatusError = true
+            statusMessage = "轮换令牌失败：\(error.localizedDescription)"
         }
-        statusMessage = "已向手表发送最新主机快照。"
     }
 
     private func row(_ label: String, _ value: String) -> some View {

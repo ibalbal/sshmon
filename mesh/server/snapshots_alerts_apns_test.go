@@ -877,3 +877,189 @@ func TestOfficialAPNsHTTP2ES256SigningMaskingAnd410Cleanup(t *testing.T) {
 		t.Fatal("expected APNs ES256 JWT to refresh after 50 minutes")
 	}
 }
+
+func TestPureClientNodeFilteringAndSnapshotNameEmojiBidiSanitization(t *testing.T) {
+	e := newTestEnv(t)
+	alice := registerTestUser(t, e, "iosviewer", "Password123!")
+	bob := registerTestUser(t, e, "sharepeer", "Password123!")
+
+	// 1. Register an iPhone pure-client netd node (AllowHostMetrics=false) and connect /ws/signal.
+	iphoneNodeID := uuid.NewString()
+	var iphoneNode proto.NodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", alice.AccessToken, proto.RegisterNodeRequest{
+		NodeID:    iphoneNodeID,
+		Name:      "Alice iPhone 16 Pro",
+		Hostname:  "iphone.local",
+		OSType:    "ios",
+		PublicKey: genNodePubKeyB64(t),
+		Policy:    proto.NodeSelfPolicy{AllowHostMetrics: false},
+	}, &iphoneNode); code != http.StatusOK {
+		t.Fatalf("register iPhone client node failed: %d", code)
+	}
+	iphoneWS := dialTestSignal(t, e, alice.AccessToken, iphoneNodeID)
+	_ = iphoneWS.waitType(t, "peers_snapshot", 2*time.Second)
+
+	// Even if a pure-client node sends a stray "metrics" frame, server ignores it and must not synthesize a host.
+	strayCPU := 19.0
+	if err := iphoneWS.conn.WriteJSON(proto.SignalEnvelope{
+		Type:    "metrics",
+		Metrics: &proto.NodeMetricsPayload{CPUPercent: &strayCPU},
+	}); err != nil {
+		t.Fatalf("write stray metrics: %v", err)
+	}
+
+	// 2. Register a shared node from Bob with AllowHostMetrics=false (e.g. connector-only share).
+	var bobConnectorNode proto.NodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", bob.AccessToken, proto.RegisterNodeRequest{
+		NodeID:    "bob-connector-only",
+		Name:      "Bob Connector Gateway",
+		OSType:    "linux",
+		PublicKey: genNodePubKeyB64(t),
+		Policy:    proto.NodeSelfPolicy{AllowHostMetrics: true, ActAsConnector: true},
+	}, &bobConnectorNode); code != http.StatusOK {
+		t.Fatalf("register bob connector node failed: %d", code)
+	}
+	var noMetricsShare proto.ShareCodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/shares", bob.AccessToken, proto.CreateShareRequest{
+		NodeID:           bobConnectorNode.ID,
+		AllowHostMetrics: false,
+		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetCustomList, AllowedRules: []string{"10.0.0.5:22"}},
+	}, &noMetricsShare); code != http.StatusOK {
+		t.Fatalf("create connector-only share failed: %d", code)
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/shares/redeem", alice.AccessToken, proto.RedeemShareRequest{
+		Code: noMetricsShare.Code,
+	}, nil); code != http.StatusOK {
+		t.Fatalf("redeem connector-only share failed: %d", code)
+	}
+
+	// 3. Register an owned monitored Mac node (AllowHostMetrics=true) with compound ZWJ Emoji + Bidi/control pollution.
+	macNodeID := uuid.NewString()
+	dirtyMacName := "\uFEFF👨\u200D💻\u202E mac-studio-01\u2066 🖥️\u2028\x07"
+	wantMacName := "👨‍💻 mac-studio-01 🖥️"
+	var macNode proto.NodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", alice.AccessToken, proto.RegisterNodeRequest{
+		NodeID:    macNodeID,
+		Name:      dirtyMacName,
+		OSType:    "darwin",
+		PublicKey: genNodePubKeyB64(t),
+		Policy:    proto.NodeSelfPolicy{AllowHostMetrics: true},
+	}, &macNode); code != http.StatusOK {
+		t.Fatalf("register mac node failed: %d", code)
+	}
+	macWS := dialTestSignal(t, e, alice.AccessToken, macNodeID)
+	_ = macWS.waitType(t, "peers_snapshot", 2*time.Second)
+
+	// 4. Report a pure SSH host whose name also contains ZWJ flag Emoji + Bidi/line-separator characters.
+	sshHostID := uuid.NewString()
+	dirtySSHName := " \u202A👨‍💻 hk-prod-01\u202C\u2029\u2069 🏳️‍🌈\x1b "
+	wantSSHName := "👨‍💻 hk-prod-01 🏳️‍🌈"
+	sampledTS := proto.EpochMillis(time.Now().Add(-2 * time.Second).UnixMilli())
+	sshCPU := 36.4
+	sshMem := 61.2
+	sshDisk := 55.0
+	var reportResp proto.SnapshotReportResponse
+	if code := e.doJSON(http.MethodPost, "/api/v1/snapshots/report", alice.AccessToken, proto.SnapshotReportRequest{
+		SourceNodeID: iphoneNodeID,
+		Hosts: []proto.ScalarHostSnapshot{
+			{
+				HostID:        sshHostID,
+				Name:          dirtySSHName,
+				Status:        proto.SnapshotStatusConnected,
+				SampledAt:     &sampledTS,
+				CPUPercent:    &sshCPU,
+				MemoryPercent: &sshMem,
+				DiskPercent:   &sshDisk,
+			},
+		},
+	}, &reportResp); code != http.StatusOK {
+		t.Fatalf("report pure SSH host failed: %d", code)
+	}
+
+	// Poll GET /v1/snapshots and inspect raw JSON contract + filtered host list.
+	req, _ := http.NewRequest(http.MethodGet, e.baseURL+"/v1/snapshots", nil)
+	req.Header.Set("Authorization", "Bearer "+alice.AccessToken)
+	resp, err := e.httpCli.Do(req)
+	if err != nil {
+		t.Fatalf("GET /v1/snapshots failed: %v", err)
+	}
+	rawBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from GET /v1/snapshots, got %d: %s", resp.StatusCode, string(rawBody))
+	}
+
+	var catalog proto.WatchCatalog
+	if err := json.Unmarshal(rawBody, &catalog); err != nil {
+		t.Fatalf("unmarshal WatchCatalog: %v", err)
+	}
+
+	byID := make(map[string]proto.HostSnapshot, len(catalog.Hosts))
+	for _, h := range catalog.Hosts {
+		byID[h.HostID] = h
+	}
+
+	// Verify iPhone client node (AllowHostMetrics=false) and connector-only shared node are NOT synthesized!
+	if leaked, exists := byID[NodeHostUUID(iphoneNodeID)]; exists {
+		t.Fatalf("expected AllowHostMetrics=false iPhone client node to be excluded from WatchCatalog, got %+v", leaked)
+	}
+	if leaked, exists := byID[NodeHostUUID(bobConnectorNode.ID)]; exists {
+		t.Fatalf("expected AllowHostMetrics=false shared node to be excluded from WatchCatalog, got %+v", leaked)
+	}
+	if len(catalog.Hosts) != 2 {
+		t.Fatalf("expected exactly 2 monitored hosts (1 AllowHostMetrics Mac + 1 reported SSH), got %d: %s", len(catalog.Hosts), string(rawBody))
+	}
+
+	gotMac, ok := byID[NodeHostUUID(macNodeID)]
+	if !ok {
+		t.Fatalf("missing AllowHostMetrics=true Mac node in catalog: %+v", catalog.Hosts)
+	}
+	if gotMac.Name != wantMacName {
+		t.Fatalf("expected sanitized Mac name %q, got %q", wantMacName, gotMac.Name)
+	}
+
+	gotSSH, ok := byID[sshHostID]
+	if !ok {
+		t.Fatalf("missing reported pure SSH host in catalog: %+v", catalog.Hosts)
+	}
+	if gotSSH.Name != wantSSHName {
+		t.Fatalf("expected sanitized SSH name %q, got %q", wantSSHName, gotSSH.Name)
+	}
+	for _, h := range catalog.Hosts {
+		for _, r := range h.Name {
+			if isForbiddenSnapshotNameRune(r) {
+				t.Fatalf("forbidden control/bidi rune U+%04X leaked in host name %q", r, h.Name)
+			}
+		}
+	}
+
+	// Send live metrics from Mac node, then disable AllowHostMetrics -> stale netd snapshot must also be hidden!
+	liveCPU := 44.0
+	if err := macWS.conn.WriteJSON(proto.SignalEnvelope{
+		Type:    "metrics",
+		Metrics: &proto.NodeMetricsPayload{CPUPercent: &liveCPU},
+	}); err != nil {
+		t.Fatalf("macWS write metrics: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, ok := e.srv.SnapshotPool().getHostWithSource(alice.User.ID, NodeHostUUID(macNodeID)); ok {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	if code := e.doJSON(http.MethodPut, "/api/v1/nodes/"+macNodeID+"/policy", alice.AccessToken, proto.NodeSelfPolicy{
+		AllowHostMetrics: false,
+	}, nil); code != http.StatusOK {
+		t.Fatalf("disable Mac AllowHostMetrics failed: %d", code)
+	}
+
+	var afterDisable proto.WatchCatalog
+	if code := e.doJSON(http.MethodGet, "/v1/snapshots", alice.AccessToken, nil, &afterDisable); code != http.StatusOK {
+		t.Fatalf("GET /v1/snapshots after policy disable failed: %d", code)
+	}
+	if len(afterDisable.Hosts) != 1 || afterDisable.Hosts[0].HostID != sshHostID {
+		t.Fatalf("expected only reported SSH host after disabling Mac AllowHostMetrics, got %+v", afterDisable.Hosts)
+	}
+}

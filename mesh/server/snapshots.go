@@ -450,11 +450,21 @@ func sanitizeTemperaturePtr(p *float64) *float64 {
 	return &v
 }
 
+func isForbiddenSnapshotNameRune(r rune) bool {
+	if unicode.IsControl(r) {
+		return true
+	}
+	if r == 0x2028 || r == 0x2029 || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) || r == 0xFEFF {
+		return true
+	}
+	return false
+}
+
 func sanitizeSnapshotName(raw string) string {
 	var b strings.Builder
 	count := 0
 	for _, r := range raw {
-		if unicode.IsControl(r) {
+		if isForbiddenSnapshotNameRune(r) {
 			continue
 		}
 		b.WriteRune(r)
@@ -673,12 +683,11 @@ func (s *Server) handleGetSnapshots(w http.ResponseWriter, r *http.Request) {
 			cleanNodeName = "Mesh Node"
 		}
 
-		if n.IsSharedWithMe && n.AllowHostMetrics {
-			s.snapshots.RecordViewerPoll(n.OwnerUserID, now)
-			s.signal.NotifyNodeMetricsRate(n.ID, fastSyncIntervalSeconds)
-		}
-
 		if existing, ok := merged[hid]; ok {
+			if existing.source == "netd" && !n.AllowHostMetrics {
+				delete(merged, hid)
+				continue
+			}
 			snap := existing.snap
 			if existing.source == "netd" && !n.Online {
 				snap.Status = proto.SnapshotStatusDisconnected
@@ -690,7 +699,16 @@ func (s *Server) handleGetSnapshots(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if (!n.IsSharedWithMe || n.AllowHostMetrics) && n.OwnerUserID != "" {
+		if !n.AllowHostMetrics {
+			continue
+		}
+
+		if n.IsSharedWithMe {
+			s.snapshots.RecordViewerPoll(n.OwnerUserID, now)
+			s.signal.NotifyNodeMetricsRate(n.ID, fastSyncIntervalSeconds)
+		}
+
+		if n.OwnerUserID != "" {
 			if ownerSnap, src, ok := s.snapshots.getHostWithSource(n.OwnerUserID, hid); ok {
 				if src == "netd" && !n.Online {
 					ownerSnap.Status = proto.SnapshotStatusDisconnected

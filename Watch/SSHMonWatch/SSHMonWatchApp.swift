@@ -5,10 +5,6 @@ struct SSHMonWatchApp: App {
     @StateObject private var model = WatchModel()
     @Environment(\.scenePhase) private var scenePhase
 
-    init() {
-        WatchPhoneSync.shared.activate()
-    }
-
     var body: some Scene {
         WindowGroup {
             WatchFleetView(model: model)

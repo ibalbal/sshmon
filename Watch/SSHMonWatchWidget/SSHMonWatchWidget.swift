@@ -81,6 +81,8 @@ struct MonitorWatchEntry: TimelineEntry {
     var hosts: [HostSnapshot] = []
     var failed = false
     var configured = true
+    var appGroupUnavailable = false
+    var hostRemoved = false
     var preview = false
     // WidgetKit scheduling is not a realtime sampling clock. The sample time is always visible.
     static let maximumAge = WatchDisplayPolicy.maximumAge
@@ -88,9 +90,9 @@ struct MonitorWatchEntry: TimelineEntry {
     var value: Double? { metric.value(in: host) }
     var status: String {
         if preview { return "预览" }
-        if !configured { return "请在 iPhone 配对" }
+        if !configured { return appGroupUnavailable ? "需签名共享组" : "请在 iPhone 配对" }
         if failed { return "连接失败" }
-        guard let host else { return "暂无服务器" }
+        guard let host else { return hostRemoved ? "服务器已移除" : "暂无服务器" }
         switch host.status {
         case .connecting: return "采样中"
         case .disconnected: return "已断开"
@@ -188,7 +190,8 @@ struct MonitorWatchProvider: AppIntentTimelineProvider {
                 metric: configuration.metric,
                 layout: configuration.layout,
                 style: displayStyle,
-                configured: false
+                configured: false,
+                appGroupUnavailable: !WatchConnection.isAppGroupAvailable
             )
         }
 
@@ -205,27 +208,44 @@ struct MonitorWatchProvider: AppIntentTimelineProvider {
         if !isFreshCache, hasCloudFallback {
             do {
                 let fetched = try await WatchFetcher.fetch(address: serverURL, token: token)
-                guard WatchConnection.serverURL == serverURL else {
-                    return MonitorWatchEntry(
-                        date: .now,
-                        host: nil,
-                        metric: configuration.metric,
-                        layout: configuration.layout,
-                        style: displayStyle,
-                        configured: false
-                    )
+                if WatchConnection.serverURL == serverURL {
+                    catalog = fetched
+                    WatchConnection.save(fetched, channel: .cloudServer, syncedAt: fetched.generatedAt)
+                } else {
+                    let latestCached = WatchConnection.cached()
+                    guard latestCached != nil || WatchConnection.isConfigured else {
+                        return MonitorWatchEntry(
+                            date: .now,
+                            host: nil,
+                            metric: configuration.metric,
+                            layout: configuration.layout,
+                            style: displayStyle,
+                            configured: false,
+                            appGroupUnavailable: !WatchConnection.isAppGroupAvailable
+                        )
+                    }
+                    catalog = latestCached
                 }
-                catalog = fetched
-                WatchConnection.save(fetched, channel: .cloudServer, syncedAt: fetched.generatedAt)
             } catch {
-                failed = true
+                let latestCached = WatchConnection.cached()
+                if WatchSyncContract.isFreshWidgetCache(
+                    hasCatalog: latestCached != nil,
+                    updatedAt: WatchConnection.lastCacheUpdatedAt,
+                    now: Date()
+                ) {
+                    catalog = latestCached
+                } else {
+                    failed = true
+                }
             }
         }
 
         let hosts = catalog?.hosts ?? []
         let host: HostSnapshot?
+        var hostRemoved = false
         if let selected = configuration.host, let targetID = selected.hostID {
             host = hosts.first { $0.hostID == targetID }
+            hostRemoved = host == nil && !hosts.isEmpty
         } else if displayStyle == .attention {
             host = WatchDisplayPolicy.attentionHost(hosts, at: now)
         } else if let defaultID = WatchConnection.selectedWidgetHostID {
@@ -241,7 +261,8 @@ struct MonitorWatchProvider: AppIntentTimelineProvider {
             layout: configuration.layout,
             style: displayStyle,
             hosts: WatchDisplayPolicy.fleet(hosts, preferredID: configuration.host?.hostID),
-            failed: failed
+            failed: failed,
+            hostRemoved: hostRemoved
         )
     }
 }

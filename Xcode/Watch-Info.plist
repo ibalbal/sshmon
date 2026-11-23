@@ -19,7 +19,7 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.sshmon.ios</string>
+	<string>$(SSHMON_IOS_BUNDLE_ID)</string>
 	<key>WKRunsIndependentlyOfCompanionApp</key>
 	<true/>
 	<key>WKPrefersNetworkUponForeground</key>

@@ -16,7 +16,16 @@ private final class WatchFleetUIState: ObservableObject {
 
 struct WatchFleetView: View {
     @ObservedObject var model: WatchModel
+    @ObservedObject private var phoneSync = WatchPhoneSync.shared
     @StateObject private var ui = WatchFleetUIState()
+
+    private var companionInstalled: Bool {
+        phoneSync.isCompanionAppInstalled
+    }
+
+    private var phoneReachable: Bool {
+        model.isPhoneReachable || phoneSync.isPhoneReachable
+    }
 
     var body: some View {
         NavigationStack(path: $ui.path) {
@@ -34,11 +43,23 @@ struct WatchFleetView: View {
                             .font(.footnote).foregroundStyle(WatchPalette.secondary)
                         HStack(spacing: 5) {
                             Circle()
-                                .fill(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                .fill(
+                                    !companionInstalled
+                                        ? WatchPalette.warning
+                                        : (phoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                )
                                 .frame(width: 6, height: 6)
-                            Text(model.isPhoneReachable ? "iPhone 蓝牙已就绪" : "等待连接 iPhone")
-                                .font(.system(size: 11))
-                                .foregroundStyle(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                            Text(
+                                !companionInstalled
+                                    ? "等待安装手机端 SSH Mon"
+                                    : (phoneReachable ? "iPhone 蓝牙可达" : "等待连接 iPhone")
+                            )
+                            .font(.system(size: 11))
+                            .foregroundStyle(
+                                !companionInstalled
+                                    ? WatchPalette.warning
+                                    : (phoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                            )
                         }
                         if !model.message.isEmpty {
                             Label(model.message, systemImage: "exclamationmark.circle")
@@ -48,11 +69,11 @@ struct WatchFleetView: View {
                             Task { await model.syncNow() }
                         } label: {
                             Label(
-                                model.isLoading ? "同步中…" : "立即从 iPhone 同步",
+                                model.isSyncingManually ? "同步中…" : "立即从 iPhone 同步",
                                 systemImage: "iphone.radiowaves.left.and.right"
                             )
                         }
-                        .disabled(model.isLoading)
+                        .disabled(model.isSyncingManually)
                         Button("体验演示", systemImage: "play") { model.showDemo() }
                     }
                 } else {
@@ -63,9 +84,12 @@ struct WatchFleetView: View {
                             Spacer(minLength: 1)
                             Text("\(model.hosts.count)台").monospacedDigit()
                         }.font(.footnote).foregroundStyle(WatchPalette.secondary)
-                        if model.refreshFailed {
-                            Label(model.message, systemImage: "wifi.exclamationmark")
-                                .font(.footnote).foregroundStyle(WatchPalette.warning)
+                        if !model.message.isEmpty && !model.isDemo {
+                            Label(
+                                model.message,
+                                systemImage: model.refreshFailed ? "wifi.exclamationmark" : "exclamationmark.circle"
+                            )
+                            .font(.footnote).foregroundStyle(WatchPalette.warning)
                         }
                         if model.hosts.isEmpty {
                             Text(model.isLoading ? "正在同步服务器…" : "暂无服务器")
@@ -84,8 +108,8 @@ struct WatchFleetView: View {
                         }
                         if !model.isDemo {
                             Button { Task { await model.syncNow() } } label: {
-                                Label(model.isLoading ? "同步中…" : "立即同步", systemImage: "arrow.clockwise")
-                            }.disabled(model.isLoading)
+                                Label(model.isSyncingManually ? "同步中…" : "立即同步", systemImage: "arrow.clockwise")
+                            }.disabled(model.isSyncingManually)
                             if let received = model.lastReceived {
                                 Text("同步于 \(WatchFormat.time(received)) · \(model.activeChannel.badgeTitle)")
                                     .font(.footnote).foregroundStyle(WatchPalette.secondary)
@@ -211,8 +235,8 @@ struct WatchHostDetail: View {
                     }
                     if !model.isDemo {
                         Button { Task { await model.syncNow() } } label: {
-                            Label(model.isLoading ? "同步中…" : "立即同步", systemImage: "arrow.clockwise")
-                        }.disabled(model.isLoading).frame(maxWidth: .infinity)
+                            Label(model.isSyncingManually ? "同步中…" : "立即同步", systemImage: "arrow.clockwise")
+                        }.disabled(model.isSyncingManually).frame(maxWidth: .infinity)
                     }
                 }.padding(.horizontal, 2).padding(.bottom, 12)
             }.navigationTitle(host.name)
@@ -295,8 +319,17 @@ private final class WatchSetupSheetState: ObservableObject {
 
 struct WatchSetupView: View {
     @ObservedObject var model: WatchModel
+    @ObservedObject private var phoneSync = WatchPhoneSync.shared
     @Environment(\.dismiss) private var dismiss
     @StateObject private var sheet = WatchSetupSheetState()
+
+    private var companionInstalled: Bool {
+        phoneSync.isCompanionAppInstalled
+    }
+
+    private var phoneReachable: Bool {
+        model.isPhoneReachable || phoneSync.isPhoneReachable
+    }
 
     var body: some View {
         NavigationStack {
@@ -323,18 +356,32 @@ struct WatchSetupView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 5) {
                                 Circle()
-                                    .fill(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                    .fill(
+                                        !companionInstalled
+                                            ? WatchPalette.warning
+                                            : (phoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                    )
                                     .frame(width: 6, height: 6)
                                 Text("iPhone 蓝牙")
                                     .font(.system(size: 12, weight: .semibold))
                                 Spacer(minLength: 2)
-                                Text(model.isPhoneReachable ? "已连接" : "待机")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                                Text(
+                                    !companionInstalled
+                                        ? "等待安装手机端 SSH Mon"
+                                        : (phoneReachable ? "iPhone 蓝牙可达" : "待机")
+                                )
+                                .font(.system(size: 11))
+                                .foregroundStyle(
+                                    !companionInstalled
+                                        ? WatchPalette.warning
+                                        : (phoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                                )
                             }
                             Text(
-                                model.lastPhonePushAt.map { "上次蓝牙同步 \(WatchFormat.time($0))" }
-                                ?? (model.isPhoneReachable ? "WCSession 通道就绪" : "靠近手机时自动直推")
+                                !companionInstalled
+                                    ? "请在配对的 iPhone 上安装相同签名的 SSH Mon"
+                                    : (model.lastPhonePushAt.map { "上次蓝牙同步 \(WatchFormat.time($0))" }
+                                        ?? (phoneReachable ? "WCSession 通道就绪" : "靠近手机时自动直推"))
                             )
                             .font(.system(size: 10)).foregroundStyle(WatchPalette.secondary)
                         }.padding(.vertical, 2)
@@ -362,9 +409,11 @@ struct WatchSetupView: View {
                         }.padding(.vertical, 2)
                     }
 
-                    if !sheet.error.isEmpty || model.refreshFailed {
-                        Text(!sheet.error.isEmpty ? sheet.error : model.message)
-                            .font(.footnote).foregroundStyle(WatchColor.warning)
+                    if !sheet.error.isEmpty || (!model.message.isEmpty && !model.isDemo) {
+                        Section {
+                            Label(!sheet.error.isEmpty ? sheet.error : model.message, systemImage: "exclamationmark.circle")
+                                .font(.footnote).foregroundStyle(WatchColor.warning)
+                        }
                     }
 
                     Section {
@@ -372,9 +421,9 @@ struct WatchSetupView: View {
                             sheet.error = ""
                             Task { await model.syncNow() }
                         } label: {
-                            Label(model.isLoading ? "同步中…" : "立即同步", systemImage: "arrow.triangle.2.circlepath")
+                            Label(model.isSyncingManually ? "同步中…" : "立即同步", systemImage: "arrow.triangle.2.circlepath")
                         }
-                        .disabled(model.isLoading)
+                        .disabled(model.isSyncingManually)
 
                         Button {
                             if model.isDemo { model.endDemo() } else { model.showDemo() }
@@ -398,17 +447,31 @@ struct WatchSetupView: View {
                             .font(.footnote).foregroundStyle(WatchColor.secondary)
                         HStack(spacing: 5) {
                             Circle()
-                                .fill(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                .fill(
+                                    !companionInstalled
+                                        ? WatchPalette.warning
+                                        : (phoneReachable ? WatchPalette.accent : WatchPalette.secondary.opacity(0.6))
+                                )
                                 .frame(width: 6, height: 6)
-                            Text(model.isPhoneReachable ? "iPhone 蓝牙可达" : "等待 iPhone 连接")
-                                .font(.system(size: 11))
-                                .foregroundStyle(model.isPhoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                            Text(
+                                !companionInstalled
+                                    ? "等待安装手机端 SSH Mon"
+                                    : (phoneReachable ? "iPhone 蓝牙可达" : "等待 iPhone 连接")
+                            )
+                            .font(.system(size: 11))
+                            .foregroundStyle(
+                                !companionInstalled
+                                    ? WatchPalette.warning
+                                    : (phoneReachable ? WatchPalette.accent : WatchPalette.secondary)
+                            )
                         }
                     }
 
                     if !sheet.error.isEmpty || !model.message.isEmpty {
-                        Text(!sheet.error.isEmpty ? sheet.error : model.message)
-                            .font(.footnote).foregroundStyle(WatchColor.warning)
+                        Section {
+                            Label(!sheet.error.isEmpty ? sheet.error : model.message, systemImage: "exclamationmark.circle")
+                                .font(.footnote).foregroundStyle(WatchColor.warning)
+                        }
                     }
 
                     Section {
@@ -417,11 +480,11 @@ struct WatchSetupView: View {
                             Task { await model.syncNow() }
                         } label: {
                             Label(
-                                model.isLoading ? "同步中…" : "立即从 iPhone 同步",
+                                model.isSyncingManually ? "同步中…" : "立即从 iPhone 同步",
                                 systemImage: "iphone.radiowaves.left.and.right"
                             )
                         }
-                        .disabled(model.isLoading)
+                        .disabled(model.isSyncingManually)
 
                         Button {
                             if model.isDemo { model.endDemo() } else { model.showDemo() }

@@ -55,11 +55,18 @@ SWIFT_VERSION = 6.0
 CODE_SIGN_STYLE = Automatic
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 DEVELOPMENT_TEAM =
+SSHMON_IOS_BUNDLE_ID = com.sshmon.ios
+SSHMON_WATCH_BUNDLE_ID = $(SSHMON_IOS_BUNDLE_ID).watchkitapp
+SSHMON_EMBED_WATCH = NO
 SSHMON_APP_GROUP =
 SSHMON_IOS_GROUP = group.com.sshmon.ios
 SSHMON_WATCH_GROUP = group.com.sshmon.watch
 SSHMON_APP_ENTITLEMENTS = Xcode/App.entitlements
 SSHMON_WIDGET_ENTITLEMENTS = Xcode/Widget.entitlements
+SSHMON_IOS_ENTITLEMENTS = Xcode/IOS.entitlements
+SSHMON_IOS_WIDGET_ENTITLEMENTS = Xcode/IOSWidget.entitlements
+SSHMON_WATCH_ENTITLEMENTS = Xcode/Watch.entitlements
+SSHMON_WATCH_WIDGET_ENTITLEMENTS = Xcode/WatchWidget.entitlements
 #include? "Local.xcconfig"
 #include? "../.build/XcodeConfig/Signing.xcconfig"
 ''')
@@ -118,7 +125,7 @@ for name, extra in plists.items():
     'CFBundleName': '$(PRODUCT_NAME)', 'CFBundleDisplayName': 'SSH Mon', 'CFBundlePackageType': 'APPL',
     'CFBundleShortVersionString': '0.3.0', 'CFBundleVersion': '12',
     'WKApplication': True,
-    'WKCompanionAppBundleIdentifier': 'com.sshmon.ios',
+    'WKCompanionAppBundleIdentifier': '$(SSHMON_IOS_BUNDLE_ID)',
     'WKRunsIndependentlyOfCompanionApp': True,
     'WKPrefersNetworkUponForeground': True,
     'NSLocalNetworkUsageDescription': '读取你开启的监控共享服务。',
@@ -144,23 +151,32 @@ for name, extra in plists.items():
 # tracked source files. Run this generator before opening a fresh Xcode project.
 local = ROOT / 'Xcode' / 'Local.xcconfig'
 local_text = local.read_text() if local.exists() else ''
-def local_setting(key):
+def local_override(key):
     if key in os.environ:
-        return os.environ[key].strip()
+        return True, os.environ[key].strip()
     for line in local_text.splitlines():
         line = line.partition('//')[0]
         match = re.fullmatch(r'\s*' + key + r'\s*=\s*(.*?)\s*', line)
         if match:
-            return match.group(1).strip().strip('"')
-    return ''
+            return True, match.group(1).strip().strip('"')
+    return False, ''
+
+def local_setting(key):
+    return local_override(key)[1]
+
+def is_disabled_flag(raw):
+    return raw.strip().upper() in ('NO', '0', 'FALSE', 'OFF')
+
+embed_watch = local_setting('SSHMON_EMBED_WATCH').upper() in ('YES', '1', 'TRUE')
 team, group = local_setting('DEVELOPMENT_TEAM'), local_setting('SSHMON_APP_GROUP')
 if group and (not re.fullmatch(r'[A-Z0-9]{10}', team) or not group.startswith(team + '.') or '$' in group):
     raise SystemExit('macOS App Group 必须使用你的真实 Team ID 前缀；请配置 DEVELOPMENT_TEAM 和 SSHMON_APP_GROUP。')
-if os.environ.get('CODE_SIGNING_ALLOWED') == 'YES' and (not team or not group):
+if os.environ.get('CODE_SIGNING_ALLOWED') == 'YES' and not os.environ.get('IOS_DESTINATION') and not os.environ.get('WATCH_DESTINATION') and (not team or not group):
     raise SystemExit('签名小组件构建需要真实 DEVELOPMENT_TEAM 与 SSHMON_APP_GROUP；先配置 Xcode/Local.xcconfig。')
 entitlement_directory = ROOT / '.build' / 'XcodeConfig'
 entitlement_directory.mkdir(parents=True, exist_ok=True)
 signing_xcconfig = entitlement_directory / 'Signing.xcconfig'
+signing_lines = []
 for name, sandbox in [('App', False), ('Widget', True)]:
     baseline = {'com.apple.security.app-sandbox': True} if sandbox else {}
     (ROOT / 'Xcode' / f'{name}.entitlements').write_bytes(plistlib.dumps(baseline))
@@ -169,30 +185,68 @@ for name, sandbox in [('App', False), ('Widget', True)]:
         values['com.apple.security.application-groups'] = [group]
     (entitlement_directory / f'{name}.entitlements').write_bytes(plistlib.dumps(values))
 if group:
-    signing_xcconfig.write_text('''// Generated team App Group entitlement overrides (gitignored).
-SSHMON_APP_ENTITLEMENTS = .build/XcodeConfig/App.entitlements
-SSHMON_WIDGET_ENTITLEMENTS = .build/XcodeConfig/Widget.entitlements
-''')
-elif signing_xcconfig.exists():
-    signing_xcconfig.unlink()
+    signing_lines.extend([
+        'SSHMON_APP_ENTITLEMENTS = .build/XcodeConfig/App.entitlements',
+        'SSHMON_WIDGET_ENTITLEMENTS = .build/XcodeConfig/Widget.entitlements',
+    ])
 
-(ROOT / 'Xcode' / 'IOS.entitlements').write_bytes(plistlib.dumps({
+ios_baseline = {
     'com.apple.security.application-groups': ['$(SSHMON_IOS_GROUP)'],
     'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.ios.shared'],
     'aps-environment': 'development',
     'com.apple.developer.usernotifications.time-sensitive': True,
-}))
-
-(ROOT / 'Xcode' / 'IOSWidget.entitlements').write_bytes(plistlib.dumps({
+}
+ios_widget_baseline = {
     'com.apple.security.application-groups': ['$(SSHMON_IOS_GROUP)'],
     'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.ios.shared'],
-}))
+}
+(ROOT / 'Xcode' / 'IOS.entitlements').write_bytes(plistlib.dumps(ios_baseline))
+(ROOT / 'Xcode' / 'IOSWidget.entitlements').write_bytes(plistlib.dumps(ios_widget_baseline))
 
+has_ios_group, ios_group = local_override('SSHMON_IOS_GROUP')
+has_ios_push, ios_push = local_override('SSHMON_IOS_PUSH')
+has_ios_ts, ios_ts = local_override('SSHMON_IOS_TIME_SENSITIVE')
+ios_group_empty = has_ios_group and not ios_group
+ios_push_disabled = has_ios_push and is_disabled_flag(ios_push)
+ios_ts_disabled = ios_push_disabled or (has_ios_ts and is_disabled_flag(ios_ts))
+if ios_group_empty or ios_push_disabled or ios_ts_disabled:
+    ios_override = {'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.ios.shared']}
+    ios_widget_override = {'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.ios.shared']}
+    if not ios_group_empty:
+        ios_override['com.apple.security.application-groups'] = ['$(SSHMON_IOS_GROUP)']
+        ios_widget_override['com.apple.security.application-groups'] = ['$(SSHMON_IOS_GROUP)']
+    if not ios_push_disabled:
+        ios_override['aps-environment'] = 'development'
+        if not ios_ts_disabled:
+            ios_override['com.apple.developer.usernotifications.time-sensitive'] = True
+    (entitlement_directory / 'IOS.entitlements').write_bytes(plistlib.dumps(ios_override))
+    (entitlement_directory / 'IOSWidget.entitlements').write_bytes(plistlib.dumps(ios_widget_override))
+    signing_lines.extend([
+        'SSHMON_IOS_ENTITLEMENTS = .build/XcodeConfig/IOS.entitlements',
+        'SSHMON_IOS_WIDGET_ENTITLEMENTS = .build/XcodeConfig/IOSWidget.entitlements',
+    ])
+
+watch_baseline = {
+    'com.apple.security.application-groups': ['$(SSHMON_WATCH_GROUP)'],
+    'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.watch.shared'],
+}
 for name in ['Watch', 'WatchWidget']:
-    (ROOT / 'Xcode' / f'{name}.entitlements').write_bytes(plistlib.dumps({
-        'com.apple.security.application-groups': ['$(SSHMON_WATCH_GROUP)'],
-        'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.watch.shared'],
-    }))
+    (ROOT / 'Xcode' / f'{name}.entitlements').write_bytes(plistlib.dumps(watch_baseline))
+
+has_watch_group, watch_group = local_override('SSHMON_WATCH_GROUP')
+if has_watch_group and not watch_group:
+    watch_override = {'keychain-access-groups': ['$(AppIdentifierPrefix)com.sshmon.watch.shared']}
+    for name in ['Watch', 'WatchWidget']:
+        (entitlement_directory / f'{name}.entitlements').write_bytes(plistlib.dumps(watch_override))
+    signing_lines.extend([
+        'SSHMON_WATCH_ENTITLEMENTS = .build/XcodeConfig/Watch.entitlements',
+        'SSHMON_WATCH_WIDGET_ENTITLEMENTS = .build/XcodeConfig/WatchWidget.entitlements',
+    ])
+
+if signing_lines:
+    signing_xcconfig.write_text('// Generated local entitlement overrides (gitignored).\n' + '\n'.join(signing_lines) + '\n')
+elif signing_xcconfig.exists():
+    signing_xcconfig.unlink()
 
 ios_shared_core_files = [
     'Models.swift',
@@ -440,6 +494,12 @@ fi
         native_dependencies.append(obj('dependency:' + child, 'PBXTargetDependency', f'target = {uid("target:" + child)}; targetProxy = {proxy};'))
         embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
         phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = ({embed},); name = "Embed iOS Widgets"; runOnlyForDeploymentPostprocessing = 0;'))
+        if embed_watch:
+            watch_child = 'SSHMonWatch'
+            watch_proxy = obj('proxy:ios:' + watch_child, 'PBXContainerItemProxy', f'containerPortal = {project_id}; proxyType = 1; remoteGlobalIDString = {uid("target:" + watch_child)}; remoteInfo = {watch_child};')
+            native_dependencies.append(obj('dependency:ios:' + watch_child, 'PBXTargetDependency', f'target = {uid("target:" + watch_child)}; targetProxy = {watch_proxy};'))
+            watch_embed = obj('embed:ios:' + watch_child, 'PBXBuildFile', f'fileRef = {uid("product:" + watch_child)}; settings = {{ ATTRIBUTES = (RemoveHeadersOnCopy,); }};')
+            phases.append(obj('copy:ios:' + watch_child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = "$(CONTENTS_FOLDER_PATH)/Watch"; dstSubfolderSpec = 16; files = ({watch_embed},); name = "Embed Watch Content"; runOnlyForDeploymentPostprocessing = 0;'))
     if name == 'SSHMonWatch':
         child = 'SSHMonWatchWidget'
         proxy = obj('proxy:' + child, 'PBXContainerItemProxy', f'containerPortal = {project_id}; proxyType = 1; remoteGlobalIDString = {uid("target:" + child)}; remoteInfo = {child};')
@@ -450,12 +510,12 @@ fi
         'SSHMonApp': 'com.sshmon.mac',
         'SSHMonAskpass': 'com.sshmon.mac.askpass',
         'SSHMonWidget': 'com.sshmon.mac.widgets',
-        'SSHMonIOS': 'com.sshmon.ios',
-        'SSHMonIOSWidget': 'com.sshmon.ios.widgets',
+        'SSHMonIOS': '$(SSHMON_IOS_BUNDLE_ID)',
+        'SSHMonIOSWidget': '$(SSHMON_IOS_BUNDLE_ID).widgets',
         # watchOS requires the watch app ID to be prefixed by its companion
         # (WKCompanionAppBundleIdentifier) ID, and the widget by the watch app ID.
-        'SSHMonWatch': 'com.sshmon.ios.watchkitapp',
-        'SSHMonWatchWidget': 'com.sshmon.ios.watchkitapp.widgets',
+        'SSHMonWatch': '$(SSHMON_WATCH_BUNDLE_ID)',
+        'SSHMonWatchWidget': '$(SSHMON_WATCH_BUNDLE_ID).widgets',
     }
     base = {'PRODUCT_NAME': 'SSH Mon' if name == 'SSHMonApp' else name,
             'PRODUCT_BUNDLE_IDENTIFIER': bundle_ids[name],
@@ -468,6 +528,7 @@ fi
         base.update({'INFOPLIST_FILE': 'Xcode/Widget-Info.plist', 'ENABLE_APP_SANDBOX': 'YES', 'CODE_SIGN_ENTITLEMENTS': '$(SSHMON_WIDGET_ENTITLEMENTS)', 'APPLICATION_EXTENSION_API_ONLY': 'YES', 'SWIFT_EMIT_LOC_STRINGS': 'YES'})
     elif name in ('SSHMonIOS', 'SSHMonIOSWidget'):
         ios_kind = 'IOS' if name == 'SSHMonIOS' else 'IOSWidget'
+        ios_entitlements = '$(SSHMON_IOS_ENTITLEMENTS)' if ios_kind == 'IOS' else '$(SSHMON_IOS_WIDGET_ENTITLEMENTS)'
         base.update({
             'INFOPLIST_FILE': f'Xcode/{ios_kind}-Info.plist',
             'SDKROOT': 'iphoneos',
@@ -476,7 +537,7 @@ fi
             'TARGETED_DEVICE_FAMILY': '1,2',
             'SKIP_INSTALL': 'NO' if ios_kind == 'IOS' else 'YES',
             'ENABLE_HARDENED_RUNTIME': 'NO',
-            'CODE_SIGN_ENTITLEMENTS': f'Xcode/{ios_kind}.entitlements',
+            'CODE_SIGN_ENTITLEMENTS': ios_entitlements,
             'SWIFT_EMIT_LOC_STRINGS': 'YES',
             'OTHER_SWIFT_FLAGS': ['-disable-sandbox'],
         })
@@ -488,10 +549,12 @@ fi
             base['APPLICATION_EXTENSION_API_ONLY'] = 'YES'
     elif name in ('SSHMonWatch', 'SSHMonWatchWidget'):
         watch_kind = 'Watch' if name == 'SSHMonWatch' else 'WatchWidget'
+        watch_entitlements = '$(SSHMON_WATCH_ENTITLEMENTS)' if watch_kind == 'Watch' else '$(SSHMON_WATCH_WIDGET_ENTITLEMENTS)'
+        watch_skip_install = ('YES' if embed_watch else 'NO') if watch_kind == 'Watch' else 'YES'
         base.update({'INFOPLIST_FILE': f'Xcode/{watch_kind}-Info.plist', 'SDKROOT': 'watchos',
                      'WATCHOS_DEPLOYMENT_TARGET': '10.0', 'SUPPORTED_PLATFORMS': 'watchos watchsimulator',
-                     'TARGETED_DEVICE_FAMILY': '4', 'SKIP_INSTALL': 'NO' if watch_kind == 'Watch' else 'YES', 'ENABLE_HARDENED_RUNTIME': 'NO',
-                     'CODE_SIGN_ENTITLEMENTS': f'Xcode/{watch_kind}.entitlements',
+                     'TARGETED_DEVICE_FAMILY': '4', 'SKIP_INSTALL': watch_skip_install, 'ENABLE_HARDENED_RUNTIME': 'NO',
+                     'CODE_SIGN_ENTITLEMENTS': watch_entitlements,
                      'SWIFT_EMIT_LOC_STRINGS': 'YES'})
         if watch_kind == 'WatchWidget':
             base['APPLICATION_EXTENSION_API_ONLY'] = 'YES'

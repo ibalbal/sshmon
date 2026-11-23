@@ -79,9 +79,13 @@ public final class MobileAppModel: ObservableObject {
 
     public init() {
         setupHistoryStore()
-        loadLocalConfigurations()
-        if let cachedCatalog = MobileAppGroupCache.loadCatalog() {
-            cloudHosts = cachedCatalog.hosts
+        restoreCachedStateIfNeeded()
+        if authBundle == nil && localServers.isEmpty,
+           let staleCatalog = MobileAppGroupCache.loadCatalog() {
+            let demoSet = Set(Self.demoIDs)
+            if !staleCatalog.hosts.isEmpty && staleCatalog.hosts.allSatisfy({ demoSet.contains($0.hostID) }) {
+                MobileAppGroupCache.clear()
+            }
         }
         if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
            let mode = MobileAppearanceMode(rawValue: savedMode) {
@@ -102,11 +106,49 @@ public final class MobileAppModel: ObservableObject {
         historyStore = try? HistoryStore(url: dbURL)
     }
 
+    private func restoreCachedStateIfNeeded() {
+        if localServers.isEmpty {
+            loadLocalConfigurations()
+        }
+        if authBundle == nil,
+           let data = MobileKeychainStore.shared.readAuthBundleData(),
+           let savedBundle = try? MeshJSON.makeDecoder().decode(MobileAuthBundle.self, from: data) {
+            self.authBundle = savedBundle
+            if let st = savedBundle.status {
+                self.daemonStatus = st
+            }
+        }
+        if authBundle != nil && cloudHosts.isEmpty,
+           let cachedCatalog = MobileAppGroupCache.loadCatalog() {
+            let demoSet = Set(Self.demoIDs)
+            cloudHosts = cachedCatalog.hosts.filter { !demoSet.contains($0.hostID) }
+        }
+    }
+
     private func setupCallbacks() {
+        watchSync.onRefreshAccessToken = { [weak self] in
+            guard let self else { return nil }
+            guard let refreshed = try? await MobileBridgeClient.shared.refreshToken() else {
+                return nil
+            }
+            self.authBundle = refreshed
+            if let st = refreshed.status {
+                self.daemonStatus = st
+            }
+            self.persistAuthBundle(refreshed)
+            return refreshed.accessToken
+        }
+
         watchSync.onWatchPullRequest = { [weak self] in
-            guard let self else { return WatchCatalog(hosts: []) }
-            await self.refreshSnapshotsOnce()
-            return WatchCatalog(hosts: self.mergedHosts)
+            guard let self else {
+                return WatchPullResponseData(
+                    serverURL: "",
+                    watchToken: "",
+                    catalog: WatchCatalog(hosts: []),
+                    authState: .unauthenticated
+                )
+            }
+            return await self.handleWatchPullRequest()
         }
 
         pushCoordinator.onDeviceTokenReady = { [weak self] hex in
@@ -118,6 +160,183 @@ public final class MobileAppModel: ObservableObject {
             guard let self else { return }
             self.handleNotificationDeepLink(payload)
         }
+    }
+
+    private final class OnceGate<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Never>?
+        private var bufferedValue: T?
+        private var hasResolved = false
+
+        func resolve(_ value: T) -> Bool {
+            lock.lock()
+            if hasResolved {
+                lock.unlock()
+                return false
+            }
+            hasResolved = true
+            if let cont = continuation {
+                continuation = nil
+                lock.unlock()
+                cont.resume(returning: value)
+            } else {
+                bufferedValue = value
+                lock.unlock()
+            }
+            return true
+        }
+
+        func wait() async -> T {
+            await withCheckedContinuation { cont in
+                lock.lock()
+                if let value = bufferedValue {
+                    bufferedValue = nil
+                    lock.unlock()
+                    cont.resume(returning: value)
+                } else {
+                    continuation = cont
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
+    private func handleWatchPullRequest() async -> WatchPullResponseData {
+        if authBundle == nil {
+            restoreCachedStateIfNeeded()
+        }
+
+        if authBundle == nil && localServers.isEmpty {
+            return WatchPullResponseData(
+                serverURL: "",
+                watchToken: "",
+                catalog: WatchCatalog(hosts: []),
+                authState: .unauthenticated
+            )
+        }
+
+        guard let bundle = authBundle else {
+            if !MobileKeychainStore.shared.readWatchToken().isEmpty {
+                MobileKeychainStore.shared.clearWatchToken()
+                watchSync.refreshCachedTokenDisplay()
+            }
+            let localCatalog = WatchCatalog(hosts: Array(realMergedHosts.prefix(128)))
+            return WatchPullResponseData(
+                serverURL: "",
+                watchToken: "",
+                catalog: localCatalog,
+                authState: .localOnly
+            )
+        }
+
+        var watchToken = MobileKeychainStore.shared.readWatchToken()
+        if !watchToken.isEmpty && !WatchSyncContract.isValidWatchToken(watchToken) {
+            watchToken = ""
+        }
+
+        if watchToken.isEmpty && !bundle.serverUrl.isEmpty && !bundle.accessToken.isEmpty {
+            let tokenGate = OnceGate<String>()
+            let tokenTimeout = Task.detached {
+                try? await Task.sleep(for: .milliseconds(2000))
+                _ = tokenGate.resolve("")
+            }
+            let initialServerURL = bundle.serverUrl
+            let initialAccessToken = bundle.accessToken
+
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    tokenTimeout.cancel()
+                    _ = tokenGate.resolve("")
+                    return
+                }
+                var issuedToken = ""
+                do {
+                    let resp = try await self.apiClient.createOrFetchWatchToken(
+                        serverURL: initialServerURL,
+                        accessToken: initialAccessToken
+                    )
+                    issuedToken = resp.token
+                } catch MobileAPIError.unauthorized {
+                    if let refreshed = try? await MobileBridgeClient.shared.refreshToken() {
+                        self.authBundle = refreshed
+                        if let st = refreshed.status {
+                            self.daemonStatus = st
+                        }
+                        self.persistAuthBundle(refreshed)
+                        if let resp = try? await self.apiClient.createOrFetchWatchToken(
+                            serverURL: refreshed.serverUrl,
+                            accessToken: refreshed.accessToken
+                        ) {
+                            issuedToken = resp.token
+                        }
+                    }
+                } catch {
+                    // Keep empty; Watch still gets L1 Bluetooth catalog + serverURL immediately
+                }
+
+                if !issuedToken.isEmpty {
+                    try? MobileKeychainStore.shared.saveWatchToken(issuedToken)
+                    self.watchSync.refreshCachedTokenDisplay()
+                }
+                tokenTimeout.cancel()
+                let completedInTime = tokenGate.resolve(issuedToken)
+                if !completedInTime, !issuedToken.isEmpty, let latestBundle = self.authBundle {
+                    let latestCatalog = WatchCatalog(hosts: Array(self.realMergedHosts.prefix(128)))
+                    _ = await self.watchSync.pushToWatch(
+                        serverURL: latestBundle.serverUrl,
+                        watchToken: issuedToken,
+                        catalog: latestCatalog,
+                        explicitClear: false,
+                        authState: .authenticated,
+                        userInitiated: true,
+                        forceComplicationPush: false
+                    )
+                }
+            }
+            watchToken = await tokenGate.wait()
+        }
+
+        let refreshGate = OnceGate<Bool>()
+        let refreshTimeout = Task.detached {
+            try? await Task.sleep(for: .milliseconds(2200))
+            _ = refreshGate.resolve(false)
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else {
+                refreshTimeout.cancel()
+                _ = refreshGate.resolve(false)
+                return
+            }
+            await self.refreshSnapshotsOnce()
+            refreshTimeout.cancel()
+            let finishedWithinBudget = refreshGate.resolve(true)
+            if !finishedWithinBudget, let latestBundle = self.authBundle {
+                let freshCatalog = WatchCatalog(hosts: Array(self.realMergedHosts.prefix(128)))
+                let latestToken = MobileKeychainStore.shared.readWatchToken()
+                _ = await self.watchSync.pushToWatch(
+                    serverURL: latestBundle.serverUrl,
+                    watchToken: latestToken,
+                    catalog: freshCatalog,
+                    explicitClear: false,
+                    authState: .authenticated,
+                    userInitiated: true,
+                    forceComplicationPush: false
+                )
+            }
+        }
+
+        _ = await refreshGate.wait()
+
+        let finalServerURL = self.authBundle?.serverUrl ?? bundle.serverUrl
+        let finalToken = watchToken.isEmpty ? MobileKeychainStore.shared.readWatchToken() : watchToken
+        let finalCatalog = WatchCatalog(hosts: Array(realMergedHosts.prefix(128)))
+        return WatchPullResponseData(
+            serverURL: finalServerURL,
+            watchToken: finalToken,
+            catalog: finalCatalog,
+            authState: .authenticated
+        )
     }
 
     public func setSceneActive(_ active: Bool) {
@@ -139,10 +358,9 @@ public final class MobileAppModel: ObservableObject {
     private func bootstrapSession() async {
         try? MobileBridgeClient.shared.initializeIfNeeded()
         trustedHostKeys = await MobileBridgeClient.shared.listTrustedHostKeys()
+        restoreCachedStateIfNeeded()
 
-        if let data = MobileKeychainStore.shared.readAuthBundleData(),
-           let savedBundle = try? MeshJSON.makeDecoder().decode(MobileAuthBundle.self, from: data) {
-            self.authBundle = savedBundle
+        if let savedBundle = self.authBundle {
             startForegroundPollingLoop()
             do {
                 let restored = try await MobileBridgeClient.shared.restoreSession(savedBundle)
@@ -158,6 +376,7 @@ public final class MobileAppModel: ObservableObject {
             } catch {
                 // Keep cached credentials so temporary offline launch does not log the user out
                 pollError = error.localizedDescription
+                rebuildCatalogAndPublish()
             }
         } else if cloudHosts.isEmpty && localServers.isEmpty {
             isDemoMode = true
@@ -222,7 +441,10 @@ public final class MobileAppModel: ObservableObject {
         cloudHosts = []
         alertEvents = []
         pushCoordinator.markTokenUploaded(false)
-        watchSync.pushLoggedOutClear()
+        if localServers.isEmpty {
+            MobileAppGroupCache.clear()
+        }
+        await watchSync.pushLoggedOutClear()
         rebuildCatalogAndPublish()
     }
 
@@ -287,8 +509,14 @@ public final class MobileAppModel: ObservableObject {
                 }
             }
             pollError = "登录令牌已过期，请在设置页重新登录。"
+            if authBundle != nil {
+                rebuildCatalogAndPublish()
+            }
         } catch {
             pollError = error.localizedDescription
+            if authBundle != nil {
+                rebuildCatalogAndPublish()
+            }
         }
     }
 
@@ -353,10 +581,7 @@ public final class MobileAppModel: ObservableObject {
         rebuildCatalogAndPublish()
     }
 
-    public var mergedHosts: [HostSnapshot] {
-        if isDemoMode && cloudHosts.isEmpty && localServers.isEmpty {
-            return Self.demoFleetSnapshots()
-        }
+    public var realMergedHosts: [HostSnapshot] {
         var byID: [UUID: HostSnapshot] = [:]
         for h in cloudHosts {
             byID[h.hostID] = h
@@ -374,6 +599,13 @@ public final class MobileAppModel: ObservableObject {
             }
         }
         return sortAnomalyFirst(Array(byID.values))
+    }
+
+    public var mergedHosts: [HostSnapshot] {
+        if isDemoMode && cloudHosts.isEmpty && localServers.isEmpty {
+            return Self.demoFleetSnapshots()
+        }
+        return realMergedHosts
     }
 
     public func isHostOffline(_ host: HostSnapshot, now: Date = Date()) -> Bool {
@@ -520,11 +752,15 @@ public final class MobileAppModel: ObservableObject {
         }
     }
 
-    private func rebuildCatalogAndPublish() {
-        let hosts = Array(mergedHosts.prefix(128))
-        let catalog = WatchCatalog(hosts: hosts)
-        guard catalog.isValid else { return }
-        MobileAppGroupCache.saveCatalog(catalog)
+    private func rebuildCatalogAndPublish(userInitiated: Bool = false, forceComplicationPush: Bool = false) {
+        if authBundle == nil && localServers.isEmpty {
+            return
+        }
+
+        let hosts = Array(realMergedHosts.prefix(128))
+        let realCatalog = WatchCatalog(hosts: hosts)
+        guard realCatalog.isValid else { return }
+        MobileAppGroupCache.saveCatalog(realCatalog)
 
         if let bundle = authBundle {
             Task {
@@ -532,12 +768,70 @@ public final class MobileAppModel: ObservableObject {
                     serverURL: bundle.serverUrl,
                     accessToken: bundle.accessToken,
                     apiClient: apiClient,
-                    catalog: catalog
+                    catalog: realCatalog,
+                    authState: .authenticated,
+                    userInitiated: userInitiated,
+                    forceComplicationPush: forceComplicationPush
                 )
             }
         } else {
-            let token = MobileKeychainStore.shared.readWatchToken()
-            watchSync.pushToWatch(serverURL: "", watchToken: token, catalog: catalog)
+            if !MobileKeychainStore.shared.readWatchToken().isEmpty {
+                MobileKeychainStore.shared.clearWatchToken()
+                watchSync.refreshCachedTokenDisplay()
+            }
+            Task {
+                await watchSync.pushToWatch(
+                    serverURL: "",
+                    watchToken: "",
+                    catalog: realCatalog,
+                    explicitClear: false,
+                    authState: .localOnly,
+                    userInitiated: userInitiated,
+                    forceComplicationPush: forceComplicationPush
+                )
+            }
+        }
+    }
+
+    public func pushWatchSnapshotNow() async -> WatchPushOutcome {
+        if authBundle == nil {
+            restoreCachedStateIfNeeded()
+        }
+        if authBundle == nil && localServers.isEmpty {
+            return .notConfiguredOnPhone("请先登录组网账号或添加本地 SSH 主机后再推送至手表。")
+        }
+
+        await refreshSnapshotsOnce()
+        let hosts = Array(realMergedHosts.prefix(128))
+        let realCatalog = WatchCatalog(hosts: hosts)
+        if realCatalog.isValid {
+            MobileAppGroupCache.saveCatalog(realCatalog)
+        }
+
+        if let bundle = authBundle {
+            return await watchSync.ensureWatchTokenAndPush(
+                serverURL: bundle.serverUrl,
+                accessToken: bundle.accessToken,
+                apiClient: apiClient,
+                catalog: realCatalog,
+                authState: .authenticated,
+                userInitiated: true,
+                forceComplicationPush: true
+            )
+        } else {
+            if !MobileKeychainStore.shared.readWatchToken().isEmpty {
+                MobileKeychainStore.shared.clearWatchToken()
+                watchSync.refreshCachedTokenDisplay()
+            }
+            return await watchSync.pushToWatch(
+                serverURL: "",
+                watchToken: "",
+                catalog: realCatalog,
+                explicitClear: false,
+                authState: .localOnly,
+                userInitiated: true,
+                forceComplicationPush: true
+            )
         }
     }
 
@@ -676,7 +970,12 @@ public final class MobileAppModel: ObservableObject {
         localLiveSnapshots.removeValue(forKey: id)
         MobileKeychainStore.shared.deleteServerSecrets(serverID: id)
         saveLocalConfigurations()
-        rebuildCatalogAndPublish()
+        if authBundle == nil && localServers.isEmpty {
+            MobileAppGroupCache.clear()
+            Task { await watchSync.pushLoggedOutClear() }
+        } else {
+            rebuildCatalogAndPublish()
+        }
     }
 
     public func upsertJumpChannel(_ jump: SSHJumpChannel, secrets: MobileKeychainStore.StoredSSHSecrets) throws {

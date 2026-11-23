@@ -2,6 +2,28 @@
 // macOS groups use the real Team ID prefix; do not paste a placeholder Team ID.
 DEVELOPMENT_TEAM = YOUR_REAL_TEAM_ID
 SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.sshmon.shared
-// Optional for direct distribution: choose an installed Developer ID identity.
+
+// Custom iOS & Apple Watch Bundle IDs (all 4 mobile/watch targets + WKCompanionAppBundleIdentifier
+// automatically align from SSHMON_IOS_BUNDLE_ID; re-run `python3 scripts/generate-xcode-project.py`
+// if changing SSHMON_EMBED_WATCH or entitlement group/push toggles below):
+// SSHMON_IOS_BUNDLE_ID = com.yourname.sshmon.ios
+// SSHMON_WATCH_BUNDLE_ID = $(SSHMON_IOS_BUNDLE_ID).watchkitapp
+// SSHMON_IOS_GROUP = group.com.yourname.sshmon.ios
+// SSHMON_WATCH_GROUP = group.com.yourname.sshmon.watch
+
+// Optional: embed SSHMonWatch.app inside SSHMonIOS.app (`Embed Watch Content` + SKIP_INSTALL=YES)
+// for single-click paired device installation or App Store / TestFlight Archive.
+// Keep NO (default) for standalone unsigned Simulator scripts (`./scripts/build-ios.sh`).
+// SSHMON_EMBED_WATCH = YES
+
+// Optional: Free Personal Apple ID (个人免费账号真机调试) compatibility.
+// Personal Teams do not support App Groups, APNs Push, or Time-Sensitive Notifications;
+// set these empty / NO and re-run `python3 scripts/generate-xcode-project.py` to strip them cleanly:
+// SSHMON_IOS_GROUP =
+// SSHMON_WATCH_GROUP =
+// SSHMON_IOS_PUSH = NO
+// SSHMON_IOS_TIME_SENSITIVE = NO
+
+// Optional for direct macOS distribution: choose an installed Developer ID identity.
 // CODE_SIGN_STYLE = Manual
 // CODE_SIGN_IDENTITY = Developer ID Application: Your Name (YOUR_REAL_TEAM_ID)
