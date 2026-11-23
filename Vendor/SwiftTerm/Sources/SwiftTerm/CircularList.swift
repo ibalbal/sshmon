@@ -20,15 +20,18 @@ class CircularList<T> {
             return _count
         }
         set {
-            precondition(newValue <= maxLength)
-
-            if newValue > array.count {
+            let clamped = max(0, min(newValue, maxLength))
+            if clamped > array.count {
                 let start = array.count
-                for _ in start..<newValue {
+                for _ in start..<clamped {
                     array.append (nil)
                 }
+            } else if clamped < _count && !array.isEmpty {
+                for i in clamped..<_count {
+                    array[getCyclicIndex(i)] = nil
+                }
             }
-            _count = newValue
+            _count = clamped
         }
     }
 
@@ -36,14 +39,16 @@ class CircularList<T> {
     var maxLength: Int {
         didSet {
             if maxLength != oldValue {
+                let safeMax = max(0, maxLength)
                 let empty : T? = nil
-                var newArray = Array(repeating: empty, count:Int(maxLength))
-                let top = min (maxLength, array.count)
+                var newArray = Array(repeating: empty, count: safeMax)
+                let top = array.isEmpty ? 0 : min(safeMax, _count)
                 for i in 0..<top {
                     newArray [i] = array [getCyclicIndex(i)]
                 }
                 startIndex = 0
                 array = newArray
+                _count = top
                 return
             }
         }
@@ -57,116 +62,160 @@ class CircularList<T> {
 
     public init (maxLength: Int)
     {
-        array = Array.init(repeating: nil, count: Int(maxLength))
-        self.maxLength = maxLength
+        let safeMax = max(0, maxLength)
+        array = Array.init(repeating: nil, count: safeMax)
+        self.maxLength = safeMax
         self._count = 0
         self.startIndex = 0
     }
 
+    @inline(__always)
     private func getCyclicIndex(_ index: Int) -> Int {
-        return Int(startIndex + index) % (array.count)
+        let cap = array.count
+        let raw = (startIndex &+ index) % cap
+        return raw >= 0 ? raw : raw + cap
     }
 
     func debugGetCyclicIndex(_ index: Int) -> Int {
-        getCyclicIndex(index)
+        guard !array.isEmpty else { return 0 }
+        return getCyclicIndex(index)
     }
 
     subscript (index: Int) -> T {
         get {
+            guard !array.isEmpty, index >= 0, index < array.count else {
+                return makeEmpty! (-1)
+            }
             let idx = getCyclicIndex(index)
             if let p = array [idx] {
                 return p
             } else {
-                // print ("Making empty for \(index) on type \(String (describing: self))")
-                let new = makeEmpty! (idx)
+                let new = makeEmpty! (index)
                 array [idx] = new
                 return new
             }
         }
         set (newValue){
+            guard !array.isEmpty, index >= 0, index < array.count else {
+                return
+            }
             array [getCyclicIndex(index)] = newValue
-      }
+        }
     }
 
     func push (_ value: T)
     {
-        array [getCyclicIndex(count)] = value
-        if count == array.count {
-            startIndex = startIndex + 1
-            if startIndex == array.count {
-                startIndex = 0
-            }
+        guard !array.isEmpty else { return }
+        array [getCyclicIndex(_count)] = value
+        if _count == array.count {
+            startIndex = (startIndex + 1) % array.count
         } else {
-            count = count + 1
+            _count += 1
         }
     }
 
     func recycle ()
     {
-        if count != maxLength {
+        if _count != maxLength || array.isEmpty {
             print ("can only recycle when the buffer is full")
             abort ()
         }
-        let index = getCyclicIndex(count)
-        startIndex += 1
-        startIndex = startIndex % maxLength
+        let index = getCyclicIndex(_count)
+        startIndex = (startIndex + 1) % maxLength
         array [index] = makeEmpty! (-1)
     }
 
     @discardableResult
     func pop () -> T {
-        let v = array [getCyclicIndex(count-1)]!
-        count = count - 1
+        let idx = getCyclicIndex(_count - 1)
+        let v = array [idx]!
+        array [idx] = nil
+        _count -= 1
         return v
     }
 
     func splice (start: Int, deleteCount: Int, items: [T], change: (Int) -> Void)
     {
-        if deleteCount > 0 {
-            var i = start
-            let limit = count-deleteCount
+        guard !array.isEmpty else { return }
+        let clampedStart = max(0, min(start, _count))
+        let actualDelete = max(0, min(deleteCount, _count - clampedStart))
+        if actualDelete > 0 {
+            var i = clampedStart
+            let limit = _count - actualDelete
             while i < limit {
-                array [getCyclicIndex(i)] = array [getCyclicIndex(i+deleteCount)]
+                array [getCyclicIndex(i)] = array [getCyclicIndex(i + actualDelete)]
                 change(i)
                 i += 1
             }
-            count = count - deleteCount
+            for clearIdx in (_count - actualDelete)..<_count {
+                array [getCyclicIndex(clearIdx)] = nil
+            }
+            _count -= actualDelete
         }
         // add items
-        var i = count-1
         let ic = items.count
-        while i >= start {
-#if DEBUG
-            // print("Moving line \(i) to \(i + ic): \(array[getCyclicIndex(i)].debugDescription)")
-#endif
-            array [getCyclicIndex(i + ic)] = array [getCyclicIndex(i)]
-            change(i + ic)
-            i -= 1
-        }
-        for i in 0..<ic {
-            change(start + i)
-            array [getCyclicIndex(start + i)] = items [i]
-        }
+        guard ic > 0 else { return }
 
-        // Adjust length as needed
-        if Int(count) + ic > array.count {
-            let countToTrim = count + items.count - array.count
-            startIndex = startIndex + countToTrim
-            count = array.count
+        let newTotal = _count + ic
+        if newTotal > array.count {
+            let countToTrim = newTotal - array.count
+            if clampedStart >= countToTrim {
+                var i = _count - 1
+                while i >= clampedStart {
+                    array [getCyclicIndex(i + ic)] = array [getCyclicIndex(i)]
+                    change(i + ic)
+                    i -= 1
+                }
+                for j in 0..<ic {
+                    change(clampedStart + j)
+                    array [getCyclicIndex(clampedStart + j)] = items [j]
+                }
+                startIndex = (startIndex + countToTrim) % array.count
+                _count = array.count
+            } else {
+                var combined: [T?] = []
+                combined.reserveCapacity(newTotal)
+                for idx in 0..<clampedStart {
+                    combined.append(array[getCyclicIndex(idx)])
+                }
+                for item in items {
+                    combined.append(item)
+                }
+                for idx in clampedStart..<_count {
+                    combined.append(array[getCyclicIndex(idx)])
+                }
+                let sliceStart = combined.count - array.count
+                for idx in 0..<array.count {
+                    array[idx] = combined[sliceStart + idx]
+                    change(idx)
+                }
+                startIndex = 0
+                _count = array.count
+            }
         } else {
-            count = count + items.count
+            var i = _count - 1
+            while i >= clampedStart {
+                array [getCyclicIndex(i + ic)] = array [getCyclicIndex(i)]
+                change(i + ic)
+                i -= 1
+            }
+            for j in 0..<ic {
+                change(clampedStart + j)
+                array [getCyclicIndex(clampedStart + j)] = items [j]
+            }
+            _count = newTotal
         }
-     }
+    }
 
     func trimStart (count: Int)
     {
-        guard count > 0, self.count > 0, !array.isEmpty else { return }
-        let c = count > self.count ? self.count : count
+        guard count > 0, _count > 0, !array.isEmpty else { return }
+        let c = count > _count ? _count : count
         for i in 0..<c {
             array[getCyclicIndex(i)] = nil
         }
-        self.count -= c
-        if self.count == 0 {
+        _count -= c
+        if _count == 0 {
             startIndex = 0
         } else {
             startIndex = (startIndex + c) % array.count
@@ -183,33 +232,34 @@ class CircularList<T> {
         if count < 0 {
             return dumpState ("count < 0")
         }
+        if count == 0 {
+            return true
+        }
         if start < 0 {
             return dumpState ("start < 0")
         }
         if start >= self.count {
             return dumpState ("start >= self.count")
         }
-        if start+offset <= 0 {
-            return dumpState ("start+offset <= 0")
+        if start + offset < 0 {
+            return dumpState ("start+offset < 0")
         }
-//        precondition (count > 0)
-//        precondition (start >= 0)
-//        precondition (start < self.count)
-//        precondition (start+offset > 0)
+        guard !array.isEmpty else {
+            return false
+        }
         if offset > 0 {
             for i in (0..<count).reversed() {
                 self [start + i + offset] = self [start + i]
             }
-            let expandListBy = start + count + offset - self.count
+            let expandListBy = start + count + offset - self._count
             if expandListBy > 0 {
                 self._count += expandListBy
                 while self._count > maxLength {
                     self._count -= 1
-                    startIndex += 1
-                    // trimmed callback invoke
+                    startIndex = (startIndex + 1) % array.count
                 }
             }
-        } else {
+        } else if offset < 0 {
             for i in 0..<count {
                 self [start + i + offset] = self [start + i]
             }
@@ -232,15 +282,23 @@ internal class CircularBufferLineList {
             return _count
         }
         set {
-            precondition(newValue <= maxLength)
-
-            if newValue > array.count {
+            let clamped = max(0, min(newValue, maxLength))
+            if clamped > array.count {
                 let start = array.count
-                for _ in start..<newValue {
+                for _ in start..<clamped {
                     array.append (nil)
                 }
+            } else if clamped < _count && !array.isEmpty {
+                for i in clamped..<_count {
+                    let idx = getCyclicIndex(i)
+                    let hadImages = array[idx]?.images != nil
+                    array[idx] = nil
+                    if hadImages {
+                        onLineRecycled?(true)
+                    }
+                }
             }
-            _count = newValue
+            _count = clamped
         }
     }
 
@@ -257,14 +315,16 @@ internal class CircularBufferLineList {
     var maxLength: Int {
         didSet {
             if maxLength != oldValue {
+                let safeMax = max(0, maxLength)
                 let empty : BufferLine? = nil
-                var newArray = Array(repeating: empty, count:Int(maxLength))
-                let top = min (maxLength, array.count)
+                var newArray = Array(repeating: empty, count: safeMax)
+                let top = array.isEmpty ? 0 : min(safeMax, _count)
                 for i in 0..<top {
                     newArray [i] = array [getCyclicIndex(i)]
                 }
                 startIndex = 0
                 array = newArray
+                _count = top
                 return
             }
         }
@@ -284,119 +344,184 @@ internal class CircularBufferLineList {
 
     public init (maxLength: Int)
     {
-        array = Array.init(repeating: nil, count: Int(maxLength))
-        self.maxLength = maxLength
+        let safeMax = max(0, maxLength)
+        array = Array.init(repeating: nil, count: safeMax)
+        self.maxLength = safeMax
         self._count = 0
         self.startIndex = 0
     }
 
     /// The private version exists to allow the Swift optimizer to avoid calls to
     /// `swift_beginAccess`
+    @inline(__always)
     private func getCyclicIndex(_ index: Int) -> Int {
-        return Int(startIndex &+ index) % (array.count)
+        let cap = array.count
+        let raw = (startIndex &+ index) % cap
+        return raw >= 0 ? raw : raw + cap
     }
 
     /// Public version of the same method
     func debugGetCyclicIndex(_ index: Int) -> Int {
+        guard !array.isEmpty else { return 0 }
         return getCyclicIndex(index)
     }
 
     subscript (index: Int) -> BufferLine {
         _read {
-            let idx = getCyclicIndex(index)
-            if array[idx] == nil {
-                array[idx] = makeEmpty!(idx)
+            if array.isEmpty || index < 0 || index >= array.count {
+                let fallback = makeEmpty!(-1)
+                yield fallback
+            } else {
+                let idx = getCyclicIndex(index)
+                if array[idx] == nil {
+                    array[idx] = makeEmpty!(index)
+                }
+                yield array[idx]!
             }
-            yield array[idx]!
         }
         set (newValue){
+            guard !array.isEmpty, index >= 0, index < array.count else {
+                return
+            }
             array [getCyclicIndex(index)] = newValue
-      }
+        }
     }
 
     func push (_ value: BufferLine)
     {
-        array [getCyclicIndex(count)] = value
-        if count == array.count {
-            startIndex = startIndex + 1
-            if startIndex == array.count {
-                startIndex = 0
+        guard !array.isEmpty else { return }
+        let targetIdx = getCyclicIndex(_count)
+        if _count == array.count {
+            let evictedHadImages = array[targetIdx]?.images != nil
+            array [targetIdx] = value
+            startIndex = (startIndex + 1) % array.count
+            if evictedHadImages {
+                onLineRecycled?(true)
             }
         } else {
-            count = count + 1
+            array [targetIdx] = value
+            _count += 1
         }
         onLinePushed?(value.images != nil)
     }
 
     func recycle (clearAttribute: Attribute)
     {
-        if count != maxLength {
+        if _count != maxLength || array.isEmpty {
             print ("can only recycle when the buffer is full")
             abort ()
         }
-        let index = getCyclicIndex(count)
-        startIndex += 1
-        startIndex = startIndex % maxLength
+        let index = getCyclicIndex(_count)
+        startIndex = (startIndex + 1) % maxLength
         let hadImages = array[index]?.images != nil
-        array[index]?.clear(with: clearAttribute)
+        if isKnownUniquelyReferenced(&array[index]) {
+            array[index]?.clear(with: clearAttribute)
+        } else if let makeEmpty = makeEmpty {
+            let fresh = makeEmpty(-1)
+            fresh.clear(with: clearAttribute)
+            array[index] = fresh
+        } else {
+            array[index]?.clear(with: clearAttribute)
+        }
         onLineRecycled?(hadImages)
-        //array [index] = makeEmpty! (-1)
     }
 
     @discardableResult
     func pop () -> BufferLine {
-        let v = array [getCyclicIndex(count-1)]!
-        count = count - 1
+        let idx = getCyclicIndex(_count - 1)
+        let v = array [idx]!
+        array [idx] = nil
+        _count -= 1
         return v
     }
 
     func splice (start: Int, deleteCount: Int, items: [BufferLine], change: (Int) -> Void)
     {
-        if deleteCount > 0 {
-            var i = start
-            let limit = count-deleteCount
+        guard !array.isEmpty else { return }
+        let clampedStart = max(0, min(start, _count))
+        let actualDelete = max(0, min(deleteCount, _count - clampedStart))
+        if actualDelete > 0 {
+            var i = clampedStart
+            let limit = _count - actualDelete
             while i < limit {
-                array [getCyclicIndex(i)] = array [getCyclicIndex(i+deleteCount)]
+                array [getCyclicIndex(i)] = array [getCyclicIndex(i + actualDelete)]
                 change(i)
                 i += 1
             }
-            count = count - deleteCount
+            for clearIdx in (_count - actualDelete)..<_count {
+                array [getCyclicIndex(clearIdx)] = nil
+            }
+            _count -= actualDelete
         }
         // add items
-        var i = count-1
         let ic = items.count
-        while i >= start {
-#if DEBUG
-            // print("Moving line \(i) to \(i + ic): \(array[getCyclicIndex(i)].debugDescription)")
-#endif
-            array [getCyclicIndex(i + ic)] = array [getCyclicIndex(i)]
-            change(i + ic)
-            i -= 1
-        }
-        for i in 0..<ic {
-            change(start + i)
-            array [getCyclicIndex(start + i)] = items [i]
-        }
+        guard ic > 0 else { return }
 
-        // Adjust length as needed
-        if Int(count) + ic > array.count {
-            let countToTrim = count + items.count - array.count
-            startIndex = startIndex + countToTrim
-            count = array.count
+        let newTotal = _count + ic
+        if newTotal > array.count {
+            let countToTrim = newTotal - array.count
+            if clampedStart >= countToTrim {
+                var i = _count - 1
+                while i >= clampedStart {
+                    array [getCyclicIndex(i + ic)] = array [getCyclicIndex(i)]
+                    change(i + ic)
+                    i -= 1
+                }
+                for j in 0..<ic {
+                    change(clampedStart + j)
+                    array [getCyclicIndex(clampedStart + j)] = items [j]
+                }
+                startIndex = (startIndex + countToTrim) % array.count
+                _count = array.count
+            } else {
+                var combined: [BufferLine?] = []
+                combined.reserveCapacity(newTotal)
+                for idx in 0..<clampedStart {
+                    combined.append(array[getCyclicIndex(idx)])
+                }
+                for item in items {
+                    combined.append(item)
+                }
+                for idx in clampedStart..<_count {
+                    combined.append(array[getCyclicIndex(idx)])
+                }
+                let sliceStart = combined.count - array.count
+                for idx in 0..<array.count {
+                    array[idx] = combined[sliceStart + idx]
+                    change(idx)
+                }
+                startIndex = 0
+                _count = array.count
+            }
         } else {
-            count = count + items.count
+            var i = _count - 1
+            while i >= clampedStart {
+                array [getCyclicIndex(i + ic)] = array [getCyclicIndex(i)]
+                change(i + ic)
+                i -= 1
+            }
+            for j in 0..<ic {
+                change(clampedStart + j)
+                array [getCyclicIndex(clampedStart + j)] = items [j]
+            }
+            _count = newTotal
         }
-     }
+    }
 
     func trimStart (count: Int)
     {
-        guard count > 0, self.count > 0, !array.isEmpty else { return }
-        let c = count > self.count ? self.count : count
+        guard count > 0, _count > 0, !array.isEmpty else { return }
+        let c = count > _count ? _count : count
         for i in 0..<c {
-            array[getCyclicIndex(i)] = nil
+            let idx = getCyclicIndex(i)
+            let hadImages = array[idx]?.images != nil
+            array[idx] = nil
+            if hadImages {
+                onLineRecycled?(true)
+            }
         }
-        self.count -= c
-        if self.count == 0 {
+        _count -= c
+        if _count == 0 {
             startIndex = 0
         } else {
             startIndex = (startIndex + c) % array.count
@@ -413,29 +538,34 @@ internal class CircularBufferLineList {
         if count < 0 {
             return dumpState ("count < 0")
         }
+        if count == 0 {
+            return true
+        }
         if start < 0 {
             return dumpState ("start < 0")
         }
         if start >= self.count {
             return dumpState ("start >= self.count")
         }
-        if start+offset <= 0 {
-            return dumpState ("start+offset <= 0")
+        if start + offset < 0 {
+            return dumpState ("start+offset < 0")
+        }
+        guard !array.isEmpty else {
+            return false
         }
         if offset > 0 {
             for i in (0..<count).reversed() {
                 array[getCyclicIndex(start + i + offset)] = array[getCyclicIndex(start + i)]
             }
-            let expandListBy = start + count + offset - self.count
+            let expandListBy = start + count + offset - self._count
             if expandListBy > 0 {
                 self._count += expandListBy
                 while self._count > maxLength {
                     self._count -= 1
-                    startIndex += 1
-                    // trimmed callback invoke
+                    startIndex = (startIndex + 1) % array.count
                 }
             }
-        } else {
+        } else if offset < 0 {
             for i in 0..<count {
                 array[getCyclicIndex(start + i + offset)] = array[getCyclicIndex(start + i)]
             }
@@ -449,4 +579,3 @@ internal class CircularBufferLineList {
         }
     }
 }
-

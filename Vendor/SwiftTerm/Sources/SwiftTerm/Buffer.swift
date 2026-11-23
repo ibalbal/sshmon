@@ -47,14 +47,7 @@ public final class Buffer {
     public var yDisp: Int {
         get { return _yDisp }
         set {
-            if _yDisp < 0 {
-                #if DEBUG
-                abort()
-                #else
-                return
-                #endif
-            }
-            _yDisp = newValue
+            _yDisp = max(0, newValue)
         }
     }
     /**
@@ -360,6 +353,7 @@ public final class Buffer {
         _lines.makeEmpty = { [unowned self] line in getBlankLine(attribute: CharData.defaultAttr, isWrapped: false) }
         setupLinesCallbacks()
         _linesWithImagesCount = 0
+        lastBufferStorage = (0, 0, 0, 0)
         scrollTop = 0
         scrollBottom = rows - 1
 
@@ -421,7 +415,7 @@ public final class Buffer {
             // Deal with columns increasing (reducing needs to happen after reflow)
             
             if cols < newCols {
-                for i in 0..<lines.maxLength {
+                for i in 0..<lines.count {
                     lines [i].resize (cols: newCols, fillData: CharData.Null)
                 }
 
@@ -503,7 +497,7 @@ public final class Buffer {
             reflow (newCols, newRows)
             // Trim the end of the line off if cols shrunk
             if cols > newCols {
-                for i in 0..<lines.maxLength {
+                for i in 0..<lines.count {
                     lines [i].resize (cols: newCols, fillData: CharData.Null)
                 }
             }
@@ -511,7 +505,7 @@ public final class Buffer {
         
         // DEBUG: Post-condition
         if lines.count > 0 {
-            for i in 0..<lines.maxLength {
+            for i in 0..<lines.count {
                 let line = lines [i]
                 if line.count < newCols {
                     print ("stop here newCols=\(newCols) but the element has: \(line.count)")
@@ -519,6 +513,7 @@ public final class Buffer {
                 }
             }
         }
+        lastBufferStorage = (0, 0, 0, 0)
         rows = newRows
         cols = newCols
     }
@@ -543,6 +538,7 @@ public final class Buffer {
                     yBase = max(yBase - amountToTrim, 0)
                     yDisp = max(yDisp - amountToTrim, 0)
                     savedY = max(savedY - amountToTrim, 0)
+                    lastBufferStorage = (0, 0, 0, 0)
                 }
                 lines.maxLength = newMaxLength
             }
@@ -1143,7 +1139,7 @@ public final class Buffer {
                     scroll(true)
                 } else {
                     _y += 1
-                    _lines[_y].isWrapped = true
+                    _lines[_y + _yBase].isWrapped = true
                 }
             }
             let available = right - _x + 1
@@ -1183,7 +1179,7 @@ public final class Buffer {
                     // The line already exists (eg. the initial viewport), mark it as a
                     // wrapped line
                     _y += 1
-                    _lines [_y].isWrapped = true
+                    _lines [_y + _yBase].isWrapped = true
                 }
                 // row changed, get it again
             } else {

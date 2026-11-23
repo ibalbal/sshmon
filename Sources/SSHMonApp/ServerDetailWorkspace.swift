@@ -181,7 +181,7 @@ private struct ServerDetailColumnsStage: View {
 
                     case .terminal:
                         if let terminal = presentation.terminal {
-                            SSHTerminalPane(
+                            WorkspaceTerminalColumnHost(
                                 session: terminal,
                                 hostState: activeState,
                                 tabs: presentation.openTabs.isEmpty ? [terminal] : presentation.openTabs,
@@ -190,6 +190,7 @@ private struct ServerDetailColumnsStage: View {
                                 sftpExpanded: hasSFTP,
                                 visibleColumns: visibleColumns,
                                 columnOrder: columnOrder,
+                                showsPin: previewActions != nil,
                                 toggleMonitorCollapsed: toggleMonitorCollapsed,
                                 toggleSFTP: toggleSFTP,
                                 moveColumn: { delta in moveColumn(.terminal, by: delta, visible: activeSet) },
@@ -200,9 +201,9 @@ private struct ServerDetailColumnsStage: View {
                                 addSameServerTab: addSameServerTab,
                                 openServerTab: openServerTab,
                                 connect: connectTerminal,
-                                collapse: collapseTerminal,
-                                showsPin: previewActions != nil
+                                collapse: collapseTerminal
                             )
+                            .equatable()
                             .frame(width: widths.terminal, height: geometry.size.height)
                             .opacity(presentation.terminalOpacity)
                             .clipped()
@@ -396,6 +397,74 @@ private struct ServerDetailColumnsStage: View {
         activeState.updatePreferences { prefs in
             prefs.workspaceColumnOrder = normalized
         }
+    }
+}
+
+/// Isolates `SSHTerminalPane` from 1Hz `HostState` metric publications in `ServerDetailColumnsStage`
+/// so neither `TerminalGlass` nor `TerminalEmulator` re-evaluates unless workspace structure or tab identity changes.
+private struct WorkspaceTerminalColumnHost: View, Equatable {
+    let session: SSHTerminalSession
+    let hostState: HostState
+    let tabs: [SSHTerminalSession]
+    let availableServers: [ServerDefinition]
+    let monitorCollapsed: Bool
+    let sftpExpanded: Bool
+    let visibleColumns: [WorkspaceColumn]
+    let columnOrder: [WorkspaceColumn]
+    let showsPin: Bool
+    let toggleMonitorCollapsed: () -> Void
+    let toggleSFTP: () -> Void
+    let moveColumn: (Int) -> Void
+    let setColumnPlacement: (WorkspaceColumnPlacement) -> Void
+    let setColumnPreset: ([WorkspaceColumn]) -> Void
+    let selectTab: (UUID) -> Void
+    let closeTab: (UUID) -> Void
+    let addSameServerTab: () -> Void
+    let openServerTab: (UUID) -> Void
+    let connect: () -> Void
+    let collapse: () -> Void
+
+    nonisolated static func == (lhs: WorkspaceTerminalColumnHost, rhs: WorkspaceTerminalColumnHost) -> Bool {
+        guard lhs.session === rhs.session,
+              lhs.hostState === rhs.hostState,
+              lhs.tabs.count == rhs.tabs.count,
+              lhs.availableServers == rhs.availableServers,
+              lhs.monitorCollapsed == rhs.monitorCollapsed,
+              lhs.sftpExpanded == rhs.sftpExpanded,
+              lhs.visibleColumns == rhs.visibleColumns,
+              lhs.columnOrder == rhs.columnOrder,
+              lhs.showsPin == rhs.showsPin else {
+            return false
+        }
+        for (a, b) in zip(lhs.tabs, rhs.tabs) where a !== b {
+            return false
+        }
+        return true
+    }
+
+    var body: some View {
+        SSHTerminalPane(
+            session: session,
+            hostState: hostState,
+            tabs: tabs,
+            availableServers: availableServers,
+            monitorCollapsed: monitorCollapsed,
+            sftpExpanded: sftpExpanded,
+            visibleColumns: visibleColumns,
+            columnOrder: columnOrder,
+            toggleMonitorCollapsed: toggleMonitorCollapsed,
+            toggleSFTP: toggleSFTP,
+            moveColumn: moveColumn,
+            setColumnPlacement: setColumnPlacement,
+            setColumnPreset: setColumnPreset,
+            selectTab: selectTab,
+            closeTab: closeTab,
+            addSameServerTab: addSameServerTab,
+            openServerTab: openServerTab,
+            connect: connect,
+            collapse: collapse,
+            showsPin: showsPin
+        )
     }
 }
 

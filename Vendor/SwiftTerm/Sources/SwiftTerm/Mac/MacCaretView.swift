@@ -12,7 +12,6 @@ import Foundation
 import AppKit
 import CoreText
 import CoreGraphics
-import CoreText
 
 // The CaretView is used to show the cursor
 class CaretView: NSView, CALayerDelegate {
@@ -20,12 +19,18 @@ class CaretView: NSView, CALayerDelegate {
     var ctline: CTLine?
     var bgColor: CGColor
     var tracksFocus = true
+    private var lastCharData: CharData?
+    private var lastRenderedCharacter: Character?
+    private var lastRenderedAttribute: Attribute?
+    private var lastRenderedCaretColor: NSColor?
+    private var lastRenderedTextColor: NSColor?
     
     public init (frame: CGRect, cursorStyle: CursorStyle, terminal: TerminalView)
     {
         self.terminal = terminal
         style = cursorStyle
         bgColor = caretColor.cgColor
+        ctline = CTLineCreateWithAttributedString(NSAttributedString(string: " "))
         super.init(frame: frame)
         wantsLayer = true
 
@@ -43,12 +48,45 @@ class CaretView: NSView, CALayerDelegate {
         layer.backgroundColor = NSColor.clear.cgColor
         return layer
     }
+
+    func invalidateCachedText() {
+        lastRenderedCharacter = nil
+        lastRenderedAttribute = nil
+        lastRenderedCaretColor = nil
+        lastRenderedTextColor = nil
+        if (style == .steadyBlock || style == .blinkBlock), let ch = lastCharData {
+            rebuildBlockTextIfNeeded(ch: ch)
+        }
+    }
     
     func setText (ch: CharData) {
-        let character = terminal?.terminal.getCharacter(for: ch) ?? " "
+        lastCharData = ch
+        if ctline == nil {
+            ctline = CTLineCreateWithAttributedString(NSAttributedString(string: " "))
+        }
+        guard style == .steadyBlock || style == .blinkBlock else {
+            return
+        }
+        rebuildBlockTextIfNeeded(ch: ch)
+    }
+
+    private func rebuildBlockTextIfNeeded(ch: CharData) {
+        let character: Character = ch.code == 0 ? " " : (terminal?.terminal.getCharacter(for: ch) ?? " ")
+        let resolvedTextColor = caretTextColor ?? terminal?.nativeForegroundColor ?? NSColor.black
+        if ctline != nil,
+           lastRenderedCharacter == character,
+           lastRenderedAttribute == ch.attribute,
+           lastRenderedCaretColor == caretColor,
+           lastRenderedTextColor == resolvedTextColor {
+            return
+        }
+        lastRenderedCharacter = character
+        lastRenderedAttribute = ch.attribute
+        lastRenderedCaretColor = caretColor
+        lastRenderedTextColor = resolvedTextColor
         let res = NSAttributedString (
             string: String (character),
-            attributes: terminal?.getAttributedValue(ch.attribute, usingFg: caretColor, andBg: caretTextColor ?? terminal?.nativeForegroundColor ?? NSColor.black))
+            attributes: terminal?.getAttributedValue(ch.attribute, usingFg: caretColor, andBg: resolvedTextColor))
         ctline = CTLineCreateWithAttributedString(res)
 
         setNeedsDisplay(bounds)
@@ -61,9 +99,16 @@ class CaretView: NSView, CALayerDelegate {
     }
     
     func updateCursorStyle () {
+        if (style == .steadyBlock || style == .blinkBlock), let ch = lastCharData {
+            rebuildBlockTextIfNeeded(ch: ch)
+        }
         switch style {
         case .blinkUnderline, .blinkBlock, .blinkBar:
-            updateAnimation(to: true)
+            if !isHidden {
+                updateAnimation(to: true)
+            } else {
+                disableAnimations()
+            }
         case .steadyBar, .steadyBlock, .steadyUnderline:
             updateAnimation(to: false)
         }
@@ -95,6 +140,10 @@ class CaretView: NSView, CALayerDelegate {
     public var caretColor: NSColor = NSColor.selectedControlColor {
         didSet {
             bgColor = caretColor.cgColor
+            lastRenderedCaretColor = nil
+            if (style == .steadyBlock || style == .blinkBlock), let ch = lastCharData {
+                rebuildBlockTextIfNeeded(ch: ch)
+            }
             updateView()
         }
     }
@@ -102,6 +151,10 @@ class CaretView: NSView, CALayerDelegate {
     public var defaultCaretTextColor: NSColor? = nil
     public var caretTextColor: NSColor? = nil {
         didSet {
+            lastRenderedTextColor = nil
+            if (style == .steadyBlock || style == .blinkBlock), let ch = lastCharData {
+                rebuildBlockTextIfNeeded(ch: ch)
+            }
             updateView()
         }
     }

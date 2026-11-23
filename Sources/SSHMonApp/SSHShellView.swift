@@ -5,6 +5,12 @@ import SSHMonCore
 /// The emulator owns keyboard input, selection, bracketed paste and terminal
 /// resizing. It is deliberately excluded from the monitor's drag recognizer.
 final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
+    struct AppliedColorKey: Equatable {
+        let theme: TerminalColorTheme
+        let paletteIsDark: Bool
+    }
+
+    var appliedColorKey: AppliedColorKey?
     var acceptsShellInput = true
     var viewportChanged: ((Int, Bool) -> Void)?
     var selectionDidChange: ((Bool) -> Void)?
@@ -23,8 +29,13 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var outputActivityReceived: ((Int, Bool) -> Void)?
     var commandLineSubmitted: ((String) -> Void)?
     var interruptSent: (() -> Void)?
+    var synchronizedOutputActiveChanged: ((Bool) -> Void)?
+    var progressReportReceived: ((Terminal.ProgressReport) -> Void)?
+    var alternateScreenChanged: ((Bool) -> Void)?
     var connectionMenuAction: (() -> (title: String, action: () -> Void)?)?
     var appearanceChanged: (() -> Void)?
+    private(set) var lastUserTypingAt: ContinuousClock.Instant?
+    private(set) var isCursorHidden = false
 
     var ownsInputResponder: Bool {
         guard let responder = window?.firstResponder else { return false }
@@ -117,27 +128,58 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     override func scrollWheel(with event: NSEvent) {
         let term = getTerminal()
-        // When an interactive TUI / AI CLI enables mouse reporting (e.g. Codex, OpenCode, tmux),
-        // forward wheel steps as VT/SGR mouse wheel events unless Option is held to bypass.
-        if allowMouseReporting && term.mouseMode != .off && !event.modifierFlags.contains(.option) {
-            let lines = scrollAccumulator.consume(
-                delta: event.scrollingDeltaY,
-                precise: event.hasPreciseScrollingDeltas,
-                rowHeight: Double(rowHeight),
-                began: event.phase == .began
-            )
-            _ = sendMouseWheel(lines: lines, with: event)
+        // Only forward wheel steps as VT/SGR mouse wheel events inside alternate screen
+        // (e.g. tmux, vim, full-screen OpenCode/Codex TUI) unless Option is held to bypass.
+        // In normal screen (`!isAlternateScreen`), always scroll terminal history so normal-screen
+        // AI CLIs or stale `mouseMode` flags never hijack trackpad history scrolling or echo raw SGR garbage.
+        if isAlternateScreen {
+            if allowMouseReporting && term.mouseMode != .off && !event.modifierFlags.contains(.option) {
+                let lines = scrollAccumulator.consume(
+                    delta: event.scrollingDeltaY,
+                    precise: event.hasPreciseScrollingDeltas,
+                    rowHeight: Double(rowHeight),
+                    began: event.phase == .began
+                )
+                _ = sendMouseWheel(lines: lines, with: event)
+                return
+            }
+            super.scrollWheel(with: event)
             return
         }
-        // Keep alternate-screen behavior with the emulator, never scroll normal
-        // history over a full-screen program.
-        if isAlternateScreen { super.scrollWheel(with: event); return }
         let lines = scrollAccumulator.consume(delta: event.scrollingDeltaY,
             precise: event.hasPreciseScrollingDeltas, rowHeight: Double(rowHeight), began: event.phase == .began)
         if lines > 0 { scrollUp(lines: lines) }
         else if lines < 0 { scrollDown(lines: -lines) }
         showScrollIndicator(); fadeScrollIndicator()
         notifyViewport()
+    }
+
+    override func synchronizedOutputChanged(source: Terminal, active: Bool) {
+        super.synchronizedOutputChanged(source: source, active: active)
+        synchronizedOutputActiveChanged?(active)
+        if !active {
+            notifyViewport()
+        }
+    }
+
+    override func progressReport(source: Terminal, report: Terminal.ProgressReport) {
+        super.progressReport(source: source, report: report)
+        progressReportReceived?(report)
+    }
+
+    override func bufferActivated(source: Terminal) {
+        super.bufferActivated(source: source)
+        alternateScreenChanged?(isAlternateScreen)
+    }
+
+    override func showCursor(source: Terminal) {
+        isCursorHidden = false
+        super.showCursor(source: source)
+    }
+
+    override func hideCursor(source: Terminal) {
+        isCursorHidden = true
+        super.hideCursor(source: source)
     }
 
     override func scrolled(source: TerminalView, position: Double) {
@@ -269,15 +311,31 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             return
         }
         let mods = event.modifierFlags.intersection([.command, .control, .option])
+        let isReturnKey = event.keyCode == 36 || event.keyCode == 76
+        let isControlC = (mods == .control && event.charactersIgnoringModifiers?.lowercased() == "c")
+        if isReturnKey || isControlC {
+            lastUserTypingAt = nil
+        } else if !mods.contains(.command) {
+            lastUserTypingAt = .now
+        }
         if !isAlternateScreen && !hasMarkedText() {
-            if mods.isEmpty && (event.keyCode == 36 || event.keyCode == 76) {
+            if mods.isEmpty && isReturnKey {
                 let rawRow = currentEchoedCursorRow()
                 commandLineSubmitted?(rawRow)
-            } else if mods == .control, event.charactersIgnoringModifiers?.lowercased() == "c" {
+            } else if isControlC {
                 interruptSent?()
             }
         }
         super.keyDown(with: event)
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let committedText = (string as? NSAttributedString)?.string ?? (string as? String)
+        if acceptsShellInput, let committedText, !committedText.isEmpty,
+           !committedText.contains("\r"), !committedText.contains("\n") {
+            lastUserTypingAt = .now
+        }
+        super.insertText(string, replacementRange: replacementRange)
     }
 
     func currentEchoedCursorRow() -> String {

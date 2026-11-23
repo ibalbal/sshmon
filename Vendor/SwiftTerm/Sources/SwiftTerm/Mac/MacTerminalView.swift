@@ -117,8 +117,23 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     private var findBar: TerminalFindBarView?
     private var findBarTerm: String = ""
     private var findBarOptions: SearchOptions = SearchOptions()
+    struct CommittedViewportSnapshot {
+        let lines: [BufferLine]
+        let yDisp: Int
+        let yBase: Int
+        let cols: Int
+        let rows: Int
+        let totalLines: Int
+    }
+
     var debug: TerminalDebugView?
     var pendingDisplay: Bool = false
+    var displayWorkItem: DispatchWorkItem?
+    var coalesceWindowStartNs: UInt64 = 0
+    var pendingFrameHasErase: Bool = false
+    var completedSyncFrameInFeed: Bool = false
+    var isFeeding: Bool = false
+    var committedViewport: CommittedViewportSnapshot?
     var lastDisplayNanoseconds: UInt64 = 0
     var lastAccessibilityNotificationNs: UInt64 = 0
     var rowRenderCache: [ObjectIdentifier: CachedRowRenderEntry] = [:]
@@ -276,8 +291,8 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             try updateMetalRenderer(enabled: true)
             useMetalRenderer = true
         } else {
-            try updateMetalRenderer(enabled: false)
             useMetalRenderer = false
+            try updateMetalRenderer(enabled: false)
         }
     }
 
@@ -312,10 +327,8 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             metalView?.removeFromSuperview()
             metalView = nil
             metalRenderer = nil
-            if let caretView = caretView {
-                caretView.isHidden = false
-                caretView.updateCursorStyle()
-            }
+            updateCursorPosition()
+            caretView?.updateCursorStyle()
             needsDisplay = true
         }
     }
@@ -340,6 +353,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         if let resignMainObserver {
             NotificationCenter.default.removeObserver (resignMainObserver)
         }
+        displayWorkItem?.cancel()
         progressReportTimer?.invalidate()
     }
     
@@ -471,6 +485,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             if clearsDefaultBackground {
                 layer?.backgroundColor = NSColor.clear.cgColor
                 disableFullRedrawOnAnyChanges = false
+                if layer?.contentsFormat == .RGBA8Uint {
+                    layer?.contentsFormat = .automatic
+                }
             } else {
                 layer?.backgroundColor = nativeBackgroundColor.cgColor
             }
@@ -557,7 +574,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             guard scrollerStyle != oldValue else { return }
             setupScroller()
             scrollerWidthConstraint?.constant = scrollerWidth
-            _ = processSizeChange(newSize: frame.size)
+            _ = processSizeChange(newSize: bounds.size)
         }
     }
     private var scrollerWidthConstraint: NSLayoutConstraint?
@@ -608,6 +625,21 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     open func bufferActivated(source: Terminal) {
         updateScroller ()
+    }
+
+    open func synchronizedOutputChanged(source: Terminal, active: Bool) {
+        if active {
+            displayWorkItem?.cancel()
+            displayWorkItem = nil
+            pendingDisplay = false
+            completedSyncFrameInFeed = false
+            return
+        }
+        completedSyncFrameInFeed = true
+        updateScroller()
+        if !isFeeding {
+            queuePendingDisplay()
+        }
     }
     
     open func send(source: Terminal, data: ArraySlice<UInt8>) {
@@ -677,21 +709,36 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     func updateScroller () {
-        scroller.isEnabled = canScroll
-        if scrollerStyle == .overlay { scroller.isHidden = !canScroll }
-        scroller.doubleValue = scrollPosition
-        scroller.knobProportion = scrollThumbsize
+        guard let scroller else { return }
+        let enabled = canScroll
+        if scroller.isEnabled != enabled {
+            scroller.isEnabled = enabled
+        }
+        if scrollerStyle == .overlay {
+            let hidden = !enabled
+            if scroller.isHidden != hidden {
+                scroller.isHidden = hidden
+            }
+        }
+        let newPosition = scrollPosition
+        if abs(scroller.doubleValue - newPosition) > 0.0005 {
+            scroller.doubleValue = newPosition
+        }
+        let newThumb = scrollThumbsize
+        if abs(scroller.knobProportion - newThumb) > 0.0005 {
+            scroller.knobProportion = newThumb
+        }
     }
     
     var userScrolling = false
 
     override open func viewWillDraw() {
-        
         // Starting with BigSur, it looks like even sending one pixel to be redrawn will trigger
         // a call to draw() for the whole surface
-        if disableFullRedrawOnAnyChanges {
-            let layer = self.layer
-            layer?.contentsFormat = .RGBA8Uint
+        if disableFullRedrawOnAnyChanges && !clearsDefaultBackground {
+            self.layer?.contentsFormat = .RGBA8Uint
+        } else if self.layer?.contentsFormat == .RGBA8Uint {
+            self.layer?.contentsFormat = .automatic
         }
     }
     #if false
@@ -740,7 +787,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         updateScrollerFrame()
         updateProgressBarFrame()
         guard cellDimension != nil else { return }
-        _ = processSizeChange(newSize: frame.size)
+        _ = processSizeChange(newSize: bounds.size)
 #if canImport(MetalKit)
         if useMetalRenderer {
             if inLiveResize && TerminalView.metalLiveResizeThrottleEnabled {
@@ -2078,7 +2125,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         let displayBuffer = terminal.displayBuffer
         let col = Int (point.x / cellDimension.width)
-        let row = Int ((frame.height-point.y) / cellDimension.height)
+        let row = Int ((bounds.height-point.y) / cellDimension.height)
         let colValue = min (max (0, col), terminal.cols-1)
         let bufferRow = row + displayBuffer.yDisp
         let maxRow = max (0, displayBuffer.lines.count - 1)
@@ -2437,36 +2484,44 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open func showCursor(source: Terminal) {
+        #if canImport(MetalKit)
         if useMetalRenderer {
             queueMetalDisplay()
             return
         }
-        if caretView.superview == nil {
-            addSubview(caretView)
+        #endif
+        if !terminal.isSynchronizedOutputActive {
+            queuePendingDisplay()
         }
     }
 
     open func hideCursor(source: Terminal) {
+        #if canImport(MetalKit)
         if useMetalRenderer {
             queueMetalDisplay()
             return
         }
-        caretView.removeFromSuperview()
+        #endif
+        if !terminal.isSynchronizedOutputActive {
+            queuePendingDisplay()
+        }
     }
     
     open func cursorStyleChanged (source: Terminal, newStyle: CursorStyle) {
         caretView.style = newStyle
         updateCaretView()
+        #if canImport(MetalKit)
         if useMetalRenderer {
             queueMetalDisplay()
         }
+        #endif
     }
 
     open func bell(source: Terminal) {
         terminalDelegate?.bell (source: self)
     }
 
-    public func progressReport(source: Terminal, report: Terminal.ProgressReport) {
+    open func progressReport(source: Terminal, report: Terminal.ProgressReport) {
         if Thread.isMainThread {
             handleProgressReport(report)
         } else {

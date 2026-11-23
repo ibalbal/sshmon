@@ -362,6 +362,11 @@ enum SSHTerminalAppearance {
     @MainActor static func applyColors(to terminal: SSHShellView, theme: TerminalColorTheme = .adaptive, isDark: Bool) {
         let palette = theme.palette(appIsDark: isDark)
         let desiredName: NSAppearance.Name = palette.isDark ? .darkAqua : .aqua
+        let nextKey = SSHShellView.AppliedColorKey(theme: theme, paletteIsDark: palette.isDark)
+        if terminal.appliedColorKey == nextKey, terminal.appearance?.name == desiredName {
+            return
+        }
+        terminal.appliedColorKey = nextKey
         if terminal.appearance?.name != desiredName {
             terminal.appearance = NSAppearance(named: desiredName)
         }

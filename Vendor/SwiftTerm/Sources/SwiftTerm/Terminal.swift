@@ -325,14 +325,26 @@ open class Terminal {
      */
     public private(set) var buffer: Buffer
 
-    private let synchronizedOutputTimeoutSeconds: TimeInterval = 0.2
+    private let synchronizedOutputTimeoutSeconds: TimeInterval = 1.0
     private var synchronizedOutputActive: Bool = false
+    private var synchronizedOutputCursorHidden: Bool = false
     private var synchronizedOutputBuffer: Buffer?
     private var synchronizedOutputBufferIsAlternate: Bool = false
     private var synchronizedOutputTimeoutItem: DispatchWorkItem?
+    private var pendingDestructiveErase: Bool = false
 
     public var isSynchronizedOutputActive: Bool {
         synchronizedOutputActive
+    }
+
+    public var displayCursorHidden: Bool {
+        synchronizedOutputActive ? synchronizedOutputCursorHidden : cursorHidden
+    }
+
+    public func consumePendingDestructiveErase() -> Bool {
+        let value = pendingDestructiveErase
+        pendingDestructiveErase = false
+        return value
     }
 
     var displayBuffer: Buffer {
@@ -1291,7 +1303,7 @@ open class Terminal {
                 // Also check if the previous character ends with ZWJ - if so, we should combine
                 if !shouldTryCombine {
                     let last = buffer.lastBufferStorage
-                    if last.cols == cols && last.rows == rows {
+                    if last.cols == cols && last.rows == rows && last.y >= 0 && last.y < buffer.lines.count {
                         let existingLine = buffer.lines [last.y]
                         let lastx = last.x >= cols ? cols-1 : last.x
                         let lastChar = getCharacter (for: existingLine [lastx])
@@ -1311,7 +1323,7 @@ open class Terminal {
                 if shouldTryCombine {
                     // Determine if the last time we poked at a character is still valid
                     let last = buffer.lastBufferStorage
-                    if last.cols == cols && last.rows == rows {
+                    if last.cols == cols && last.rows == rows && last.y >= 0 && last.y < buffer.lines.count {
                         // Fetch the old character, and attempt to combine it:
                         let existingLine = buffer.lines [last.y]
                         let lastx = last.x >= cols ? cols-1 : last.x
@@ -2300,6 +2312,9 @@ open class Terminal {
     func cmdEraseInLine (_ pars: [Int], _ collect: cstring)
     {
         let p = pars.count == 0 ? 0 : pars [0]
+        if p == 2 || (p == 0 && buffer.x == 0) {
+            pendingDestructiveErase = true
+        }
         
         switch p {
         case 0:
@@ -2332,6 +2347,7 @@ open class Terminal {
         var j: Int
         switch p {
         case 0:
+            pendingDestructiveErase = true
             j = buffer.y
             updateRange (j)
             eraseInBufferLine (y: j, start: buffer.x, end: cols, clearWrap: buffer.x == 0)
@@ -2343,13 +2359,14 @@ open class Terminal {
             updateRange (j - 1)
             
         case 1:
+            pendingDestructiveErase = true
             j = buffer.y
             updateRange (j)
             // Deleted front part of line and everything before. This line will no longer be wrapped.
             eraseInBufferLine (y: j, start: 0, end: buffer.x + 1, clearWrap: true)
-            if buffer.x + 1 >= cols {
+            if buffer.x + 1 >= cols && j + 1 < rows {
                 // Deleted entire previous line. This next line can no longer be wrapped.
-                buffer.lines [j + 1].isWrapped = false
+                buffer.lines [buffer.yBase + j + 1].isWrapped = false
             }
             while (j != 0) {
                 j -= 1
@@ -2357,6 +2374,7 @@ open class Terminal {
             }
             updateRange (0)
         case 2:
+            pendingDestructiveErase = true
             j = rows
             updateRange (j - 1)
             while (j != 0) {
@@ -2366,6 +2384,7 @@ open class Terminal {
             clearAllKittyImages()
             updateRange (0)
         case 3:
+            pendingDestructiveErase = true
             // Clear scrollback (everything not in viewport)
             let scrollBackSize = buffer.lines.count - rows
             if scrollBackSize > 0 {
@@ -2373,6 +2392,7 @@ open class Terminal {
                 buffer.linesTop = 0
                 buffer.yBase = max (buffer.yBase - scrollBackSize, 0)
                 buffer.yDisp = max (buffer.yDisp - scrollBackSize, 0)
+                buffer.lastBufferStorage = (0, 0, 0, 0)
                 if buffer.yDisp >= buffer.yBase {
                     userScrolling = false
                 }
@@ -2420,6 +2440,7 @@ open class Terminal {
         if buffer.y < buffer.scrollTop || buffer.y > buffer.scrollBottom {
             return
         }
+        pendingDestructiveErase = true
         // to prevent a Denial of Service
         let maxLines = buffer.lines.maxLength * 2
         var p = min (maxLines, max (pars.count == 0 ? 1 : pars [0], 1))
@@ -3172,6 +3193,12 @@ open class Terminal {
     //
     func cmdSetCursorStyle (_ pars: [Int], _ collect: cstring)
     {
+        if collect == [UInt8(ascii: ">")] {
+            if pars.isEmpty || pars[0] == 0 {
+                sendResponse(cc.DCS, ">|SwiftTerm(1.0)", cc.ST)
+            }
+            return
+        }
         if collect.count == 0 || collect != [32] { /* space */
             return
         }
@@ -3477,17 +3504,18 @@ open class Terminal {
     func cmdDeviceStatus (_ pars: [Int], _ collect: cstring)
     {
         let buffer = self.buffer
+        let param = pars.first ?? 0
         if collect.count == 0 {
-            switch (pars [0]) {
+            switch (param) {
             case 5:
                 // status report
                 sendResponse (cc.CSI, "0n")
             case 6:
                 // cursor position
                 let y = max (1, buffer.y + 1 - (originMode ? buffer.scrollTop : 0))
-                
+                let clampedX = min(buffer.x, max(0, cols - 1))
                 // Need the max, because the cursor could be before the leftMargin
-                let x = max (1, buffer.x + 1 - (originMode ? buffer.marginLeft : 0))
+                let x = max (1, clampedX + 1 - (originMode ? buffer.marginLeft : 0))
                 sendResponse (cc.CSI, "\(y);\(x)R")
             default:
                 break;
@@ -3495,12 +3523,13 @@ open class Terminal {
         } else if (collect == [UInt8 (ascii: "?")]) {
             // modern xterm doesnt seem to
             // respond to any of these except ?6, 6, and 5
-            switch pars [0] {
+            switch param {
             case 6:
                 // cursor position
-                let y = buffer.y + 1 - (originMode ? buffer.scrollTop : 0)
+                let y = max (1, buffer.y + 1 - (originMode ? buffer.scrollTop : 0))
+                let clampedX = min(buffer.x, max(0, cols - 1))
                 // Need the max, because the cursor could be before the leftMargin
-                let x = max (1, buffer.x + 1  - (usingMargins () ? buffer.marginLeft : 0))
+                let x = max (1, clampedX + 1 - (usingMargins () ? buffer.marginLeft : 0))
                 sendResponse (cc.CSI, "?\(y);\(x);1R")
             case 15:
                 // Request printer status report, we respond "We are ready"
@@ -4747,6 +4776,7 @@ open class Terminal {
     func cmdDeleteLines (_ pars: [Int], _ collect: cstring)
     {
         restrictCursor()
+        pendingDestructiveErase = true
         let buffer = self.buffer
         // No point deleting more lines than the available rows, prevents
         // a denial of service caused by very large numbers passed here
@@ -5250,6 +5280,7 @@ open class Terminal {
             if bottomRow == lines.count - 1 {
                 if willBufferBeTrimmed {
                     lines.recycle (clearAttribute: eraseAttr())
+                    lines [bottomRow].isWrapped = isWrapped
                 } else {
                     lines.push (BufferLine (from: newLine))
                 }
@@ -5471,6 +5502,9 @@ open class Terminal {
     private func beginSynchronizedOutput ()
     {
         let wasActive = synchronizedOutputActive
+        if !wasActive {
+            synchronizedOutputCursorHidden = cursorHidden
+        }
         if !synchronizedOutputActive {
             synchronizedOutputActive = true
             synchronizedOutputBuffer = snapshotBuffer(buffer)
@@ -5541,19 +5575,20 @@ open class Terminal {
 
         let total = source.lines.count
         if total > 0 {
-            let dispStart = max(0, source.yDisp - 32)
-            let dispEnd = min(total, source.yDisp + source.rows + 32)
-            if dispStart < dispEnd {
-                for idx in dispStart..<dispEnd {
+            let activeCloneStart = max(0, min(source.yBase, source.yDisp) - 4)
+            if activeCloneStart > 0 {
+                let shareEnd = min(activeCloneStart, total)
+                for idx in 0..<shareEnd {
+                    copy.lines[idx] = source.lines[idx]
+                }
+            }
+            if activeCloneStart < total {
+                for idx in activeCloneStart..<total {
                     copy.lines[idx] = BufferLine(from: source.lines[idx])
                 }
             }
-            let baseStart = max(0, source.yBase)
-            let baseEnd = min(total, source.yBase + source.rows)
-            if baseStart < baseEnd {
-                for idx in baseStart..<baseEnd where idx < dispStart || idx >= dispEnd {
-                    copy.lines[idx] = BufferLine(from: source.lines[idx])
-                }
+            if source.hasAnyImages {
+                copy.recalculateLinesWithImagesCount()
             }
         }
         return copy

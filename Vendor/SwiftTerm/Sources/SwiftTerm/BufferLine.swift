@@ -21,8 +21,18 @@ public final class BufferLine: CustomDebugStringConvertible {
         /// Renders the bottom of a character, using two cells
         case doubledDown
     }
-    var isWrapped: Bool
-    var renderVersion: UInt64 = 0
+    var isWrapped: Bool {
+        didSet {
+            if isWrapped != oldValue {
+                renderVersion &+= 1
+            }
+        }
+    }
+    private var sourceIdentity: ObjectIdentifier? = nil
+    public var cacheIdentity: ObjectIdentifier {
+        sourceIdentity ?? ObjectIdentifier(self)
+    }
+    public internal(set) var renderVersion: UInt64 = 0
     var renderMode: RenderLineMode = .single {
         didSet {
             if renderMode != oldValue {
@@ -35,7 +45,13 @@ public final class BufferLine: CustomDebugStringConvertible {
 
     private var fillCharacter: CharData //used to initialise data
 
-    var images: [TerminalImage]?
+    var images: [TerminalImage]? = nil {
+        didSet {
+            if images != nil || oldValue != nil {
+                renderVersion &+= 1
+            }
+        }
+    }
 
     public init (cols: Int, fillData: CharData? = nil, isWrapped: Bool = false)
     {
@@ -65,6 +81,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         
         data = buf
         dataSize = otherSize
+        self.sourceIdentity = other.cacheIdentity
+        self.renderVersion = other.renderVersion
     }
 
     deinit {
@@ -89,6 +107,12 @@ public final class BufferLine: CustomDebugStringConvertible {
             // The x value in a buffer can point beyond the column, due to the way that we allow
             // buffer.x to grow (this is to support some wrapmodes and write on the edge)
             let dataSize = self.dataSize
+            guard dataSize > 0 else {
+                return fillCharacter
+            }
+            if index < 0 {
+                return data [0]
+            }
             if index >= dataSize {
                 /* print ("Warning: the method \(callingMethod) has not been audited to clamp buffer.x to cols-1; fixing") */
                 return data [dataSize-1]
@@ -96,7 +120,12 @@ public final class BufferLine: CustomDebugStringConvertible {
             return data [index]
         }
         set(value) {
-            if index >= dataSize {
+            guard dataSize > 0 else {
+                return
+            }
+            if index < 0 {
+                data[0] = value
+            } else if index >= dataSize {
                 // All bugs I was aware of have been handled, but keep this message here to
                 // help future refactorings.
                 print("BufferLine: You passed an index out of range, adjusting to prevent crash, but you should debug")
@@ -110,18 +139,27 @@ public final class BufferLine: CustomDebugStringConvertible {
 
     /// Returns the number of character cells the element at this position occupies.
     public func getWidth (index: Int) -> Int {
+        guard index >= 0 && index < dataSize else {
+            return 1
+        }
         return Int (data [index].width)
     }
 
     func clear(with attribute: Attribute) {
         let empty = CharData(attribute: attribute)
         data.update(repeating: empty)
+        isWrapped = false
+        renderMode = .single
         images = nil
+        sourceIdentity = nil
         renderVersion &+= 1
     }
     /// Test whether contains any chars.
     public func hasContent (index: Int) -> Bool {
-        data [index].code != 0 || data [index].attribute != CharData.defaultAttr;
+        guard index >= 0 && index < dataSize else {
+            return false
+        }
+        return data [index].code != 0 || data [index].attribute != CharData.defaultAttr;
     }
 
     /// True if the buffer line has any values stored in it, false otherwise
@@ -182,7 +220,7 @@ public final class BufferLine: CustomDebugStringConvertible {
     public func replaceCells (start: Int, end: Int, fillData : CharData)
     {
         let length = dataSize
-        var idx = start
+        var idx = max(0, start)
         while idx < end && idx < length {
             data [idx] = fillData
             idx += 1
@@ -260,8 +298,12 @@ public final class BufferLine: CustomDebugStringConvertible {
     ///  - len: number of columns to fill
     public func fill (with: CharData, atCol: Int, len: Int)
     {
-        for i in 0..<len {
-            data [i+atCol] = with
+        let start = max(0, atCol)
+        let end = min(dataSize, atCol + max(0, len))
+        if start < end {
+            for col in start..<end {
+                data [col] = with
+            }
         }
         renderVersion &+= 1
     }
@@ -289,6 +331,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         }
         dataSize = srcSize
         isWrapped = line.isWrapped
+        renderMode = line.renderMode
+        images = line.images
         renderVersion &+= 1
     }
 

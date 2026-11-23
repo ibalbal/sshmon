@@ -94,8 +94,8 @@ public class LocalProcess {
     private var readSource: DispatchSourceRead?
 
     private let usesMainQueue: Bool
-    private let maxCoalescedDeliveryBytes = 65_536
-    private let pendingTimeSliceNs: UInt64 = 4_000_000
+    private let maxCoalescedDeliveryBytes = 262_144
+    private let pendingTimeSliceNs: UInt64 = 8_000_000
     private var pendingBytes: [UInt8] = []
     private var pendingReadOffset: Int = 0
     private var pendingScheduled = false

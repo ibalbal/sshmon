@@ -15,8 +15,30 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         case connecting
         case idlePrompt
         case runningCommand
+        case interactiveIdle
         case interactiveTUI
         case abnormal
+    }
+    enum ForegroundContextMode: Equatable {
+        case shellPrompt
+        case batchCommand
+        case interactiveCLI
+        case alternateScreen
+    }
+    enum OSCTitleActivityHint: Equatable {
+        case none
+        case idle
+        case busy
+    }
+    @MainActor
+    final class CanvasViewState: ObservableObject {
+        @Published fileprivate(set) var hasStarted: Bool
+        @Published fileprivate(set) var colorTheme: TerminalColorTheme
+
+        init(hasStarted: Bool = false, colorTheme: TerminalColorTheme) {
+            self.hasStarted = hasStarted
+            self.colorTheme = colorTheme
+        }
     }
     enum TabShortcutAction: Equatable {
         case newSameServerTab
@@ -39,7 +61,14 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     private let ensureMeshDaemonReady: () async -> Bool
     let isDemo: Bool
     let terminal: SSHShellView
-    @Published private(set) var status: Status
+    let canvasState: CanvasViewState
+    @Published private(set) var status: Status {
+        didSet {
+            if status != oldValue {
+                reconcileActivityTransition()
+            }
+        }
+    }
     @Published private(set) var message = ""
     @Published private(set) var columns = 80
     @Published private(set) var rows = 24
@@ -47,13 +76,25 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published private(set) var historyOffset = 0
     @Published private(set) var hasNewOutput = false
     @Published private(set) var canCopy = false
-    @Published private(set) var hasStarted = false
+    @Published private(set) var hasStarted = false {
+        didSet {
+            if canvasState.hasStarted != hasStarted {
+                canvasState.hasStarted = hasStarted
+            }
+        }
+    }
     @Published var inputFocused = false
     @Published var isPinned = true
     @Published private(set) var optionAsMeta = false
     @Published private(set) var confirmMultilinePaste = true
     @Published private(set) var pendingMultilinePaste: PendingMultilinePaste?
-    @Published private(set) var colorTheme: TerminalColorTheme
+    @Published private(set) var colorTheme: TerminalColorTheme {
+        didSet {
+            if canvasState.colorTheme != colorTheme {
+                canvasState.colorTheme = colorTheme
+            }
+        }
+    }
     @Published private(set) var fontFamily: String
     @Published private(set) var remoteDirectory = ""
     @Published private(set) var fullRemoteDirectory = ""
@@ -62,17 +103,30 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published private(set) var isStreamingOutput = false
     @Published private(set) var inAlternateScreen = false
     @Published private(set) var hasUnreadOutput = false
+    @Published private(set) var hasCompletedUnreadTask = false
+    @Published private(set) var foregroundMode: ForegroundContextMode = .shellPrompt
+    @Published private(set) var oscTitleHint: OSCTitleActivityHint = .none
+    @Published private(set) var oscProgressBusy = false
     private var oscPromptDirectory = ""
     private var streamQuietTask: Task<Void, Never>?
+    private var busyTitleLeaseTask: Task<Void, Never>?
+    private var progressTimeoutTask: Task<Void, Never>?
     private var lastOutputActivityAt: ContinuousClock.Instant = .now
     private var burstWindowStartAt: ContinuousClock.Instant = .now
     private var burstAccumulatedBytes: Int = 0
+    private var lastInteractiveSubmitAt: ContinuousClock.Instant?
+    private var lastExplicitIdleTitleAt: ContinuousClock.Instant?
+    private var lastAlternateScreenExitAt: ContinuousClock.Instant?
+    private var lastObservedActivityState: TabActivityState = .unstarted
+    private var runningCommandStartedAt: ContinuousClock.Instant?
+    private var sawExplicitBusySignalDuringRun = false
     private var directoryProbeTask: Task<Void, Never>?
     private var directoryChangeSeq: UInt64 = 0
     var isPresented = false {
         didSet {
-            if isPresented && hasUnreadOutput {
-                hasUnreadOutput = false
+            if isPresented {
+                if hasUnreadOutput { hasUnreadOutput = false }
+                if hasCompletedUnreadTask { hasCompletedUnreadTask = false }
             }
         }
     }
@@ -160,6 +214,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         optionAsMeta = initialOptionAsMeta
         confirmMultilinePaste = initialConfirmPaste
         colorTheme = initialTheme
+        canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme)
         fontFamily = initialFontFamily
         status = .idle
         terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))
@@ -210,6 +265,27 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         terminal.interruptSent = { [weak self] in
             self?.handleInterruptSent()
         }
+        terminal.synchronizedOutputActiveChanged = { [weak self] active in
+            self?.handleSynchronizedOutputChanged(active: active)
+        }
+        terminal.progressReportReceived = { [weak self] report in
+            self?.handleProgressReport(report)
+        }
+        terminal.alternateScreenChanged = { [weak self] isAlt in
+            self?.handleAlternateScreenChanged(isAlt)
+        }
+        terminal.getTerminal().registerOscHandler(code: 133) { [weak self] data in
+            let payload = String(decoding: data, as: UTF8.self)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.handleSemanticPromptOSC133(payload)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.handleSemanticPromptOSC133(payload)
+                }
+            }
+        }
         if !isDemo {
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
@@ -253,14 +329,26 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             return .abnormal
         case .ended:
             return hasStarted ? .abnormal : .unstarted
-        case .preview:
-            if inAlternateScreen { return .interactiveTUI }
-            if !activeCommand.isEmpty || isStreamingOutput { return .runningCommand }
-            return .idlePrompt
-        case .connected:
-            if inAlternateScreen { return .interactiveTUI }
-            if !activeCommand.isEmpty || isStreamingOutput { return .runningCommand }
-            return .idlePrompt
+        case .preview, .connected:
+            if inAlternateScreen || foregroundMode == .alternateScreen {
+                return .interactiveTUI
+            }
+            switch foregroundMode {
+            case .alternateScreen:
+                return .interactiveTUI
+            case .interactiveCLI:
+                if oscTitleHint == .busy || oscProgressBusy || isStreamingOutput {
+                    return .runningCommand
+                }
+                return .interactiveIdle
+            case .batchCommand:
+                return .runningCommand
+            case .shellPrompt:
+                if oscProgressBusy || isStreamingOutput {
+                    return .runningCommand
+                }
+                return .idlePrompt
+            }
         }
     }
     var tabActivitySubtitle: String {
@@ -274,26 +362,32 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         case .ended:
             return hasStarted ? "连接已中断" : "会话已结束"
         case .preview:
-            if inAlternateScreen {
+            switch tabActivityState {
+            case .interactiveTUI:
                 return activeCommand.isEmpty ? "全屏交互" : activeCommand
+            case .interactiveIdle:
+                return activeCommand.isEmpty ? "等待输入" : "\(activeCommand) · 待输入"
+            case .runningCommand:
+                return activeCommand.isEmpty ? "正在输出…" : activeCommand
+            default:
+                let dir = compactDirectoryLabel
+                return dir.isEmpty ? "终端预览" : "\(dir) · 预览"
             }
-            if !activeCommand.isEmpty {
-                return activeCommand
-            }
-            let dir = compactDirectoryLabel
-            return dir.isEmpty ? "终端预览" : "\(dir) · 预览"
         case .connected:
-            if inAlternateScreen {
+            switch tabActivityState {
+            case .interactiveTUI:
                 return activeCommand.isEmpty ? "全屏交互" : activeCommand
-            }
-            if !activeCommand.isEmpty {
-                return activeCommand
-            }
-            if isStreamingOutput {
+            case .interactiveIdle:
+                return activeCommand.isEmpty ? "等待输入" : "\(activeCommand) · 待输入"
+            case .runningCommand:
+                if !activeCommand.isEmpty {
+                    return activeCommand
+                }
                 return "正在输出…"
+            default:
+                let dir = compactDirectoryLabel
+                return dir.isEmpty ? "空闲待命" : "\(dir) · 空闲"
             }
-            let dir = compactDirectoryLabel
-            return dir.isEmpty ? "空闲待命" : "\(dir) · 空闲"
         }
     }
 
@@ -412,6 +506,15 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         isStreamingOutput = false
         inAlternateScreen = false
         hasUnreadOutput = false
+        hasCompletedUnreadTask = false
+        foregroundMode = .shellPrompt
+        oscTitleHint = .none
+        oscProgressBusy = false
+        lastInteractiveSubmitAt = nil
+        lastExplicitIdleTitleAt = nil
+        lastAlternateScreenExitAt = nil
+        runningCommandStartedAt = nil
+        sawExplicitBusySignalDuringRun = false
         let current = UUID(); generation = current
         status = .connecting; message = ""
         terminal.acceptsShellInput = false
@@ -504,6 +607,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         generation = UUID(); task?.cancel(); task = nil
         bellTask?.cancel(); bellTask = nil
         streamQuietTask?.cancel(); streamQuietTask = nil
+        busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
+        progressTimeoutTask?.cancel(); progressTimeoutTask = nil
         directoryProbeTask?.cancel(); directoryProbeTask = nil
         if bellActive { bellActive = false }
         remoteDirectory = ""
@@ -513,12 +618,22 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         isStreamingOutput = false
         inAlternateScreen = false
         hasUnreadOutput = false
+        hasCompletedUnreadTask = false
+        foregroundMode = .shellPrompt
+        oscTitleHint = .none
+        oscProgressBusy = false
+        lastInteractiveSubmitAt = nil
+        lastExplicitIdleTitleAt = nil
+        lastAlternateScreenExitAt = nil
+        runningCommandStartedAt = nil
+        sawExplicitBusySignalDuringRun = false
         pendingMultilinePaste = nil
         presenter.cancel(hostID: authenticationScope)
         terminal.acceptsShellInput = false
         if terminal.process.running { terminal.terminate() }
         connection?.cancel(); connection = nil
         if !isDemo { status = hasStarted ? .ended : .idle }
+        reconcileActivityTransition()
     }
 
     func toggleOptionAsMeta() {
@@ -657,21 +772,153 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
     func markRead() {
         if hasUnreadOutput { hasUnreadOutput = false }
+        if hasCompletedUnreadTask { hasCompletedUnreadTask = false }
+    }
+
+    private func reconcileActivityTransition(explicitIdleAfterBusy: Bool = false) {
+        let current = tabActivityState
+        if current == .runningCommand {
+            if lastObservedActivityState != .runningCommand {
+                runningCommandStartedAt = .now
+            }
+            if oscTitleHint == .busy || oscProgressBusy {
+                sawExplicitBusySignalDuringRun = true
+            }
+        } else {
+            if lastObservedActivityState == .runningCommand,
+               (current == .interactiveIdle || current == .idlePrompt) {
+                let ranLongEnough: Bool = {
+                    guard let startedAt = runningCommandStartedAt else { return false }
+                    return ContinuousClock.now - startedAt >= .milliseconds(800)
+                }()
+                let completedAfterExplicitBusy = explicitIdleAfterBusy || (sawExplicitBusySignalDuringRun && oscTitleHint == .idle)
+                if !isPresented && (ranLongEnough || completedAfterExplicitBusy) && !hasCompletedUnreadTask {
+                    hasCompletedUnreadTask = true
+                }
+            }
+            runningCommandStartedAt = nil
+            sawExplicitBusySignalDuringRun = false
+        }
+        lastObservedActivityState = current
+    }
+
+    private func resetToShellPrompt() {
+        busyTitleLeaseTask?.cancel()
+        busyTitleLeaseTask = nil
+        progressTimeoutTask?.cancel()
+        progressTimeoutTask = nil
+        streamQuietTask?.cancel()
+        streamQuietTask = nil
+        if oscTitleHint != .none { oscTitleHint = .none }
+        if oscProgressBusy { oscProgressBusy = false }
+        if foregroundMode != .shellPrompt { foregroundMode = .shellPrompt }
+        if !activeCommand.isEmpty { activeCommand = "" }
+        if isStreamingOutput { isStreamingOutput = false }
+        reconcileActivityTransition()
+    }
+
+    private func handleSynchronizedOutputChanged(active: Bool) {
+        guard active, !terminal.isAlternateScreen else { return }
+        if foregroundMode == .batchCommand || foregroundMode == .shellPrompt {
+            foregroundMode = .interactiveCLI
+            reconcileActivityTransition()
+        }
+    }
+
+    private func handleProgressReport(_ report: Terminal.ProgressReport) {
+        progressTimeoutTask?.cancel()
+        progressTimeoutTask = nil
+        switch report.state {
+        case .set, .indeterminate:
+            if !oscProgressBusy { oscProgressBusy = true }
+            sawExplicitBusySignalDuringRun = true
+            progressTimeoutTask = Task { @MainActor [weak self] in
+                do {
+                    try await Task.sleep(for: .seconds(15))
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled else { return }
+                if self.oscProgressBusy {
+                    self.oscProgressBusy = false
+                    self.reconcileActivityTransition()
+                }
+            }
+            reconcileActivityTransition()
+        case .remove, .pause, .error:
+            let wasBusy = oscProgressBusy
+            if oscProgressBusy { oscProgressBusy = false }
+            reconcileActivityTransition(explicitIdleAfterBusy: wasBusy && report.state == .remove)
+        }
+    }
+
+    private func handleAlternateScreenChanged(_ alternateScreen: Bool) {
+        guard inAlternateScreen != alternateScreen else { return }
+        inAlternateScreen = alternateScreen
+        if alternateScreen {
+            foregroundMode = .alternateScreen
+            if isStreamingOutput { isStreamingOutput = false }
+            reconcileActivityTransition()
+        } else {
+            lastAlternateScreenExitAt = .now
+            busyTitleLeaseTask?.cancel()
+            busyTitleLeaseTask = nil
+            if oscTitleHint != .none { oscTitleHint = .none }
+            if !activeCommand.isEmpty { activeCommand = "" }
+            if isStreamingOutput { isStreamingOutput = false }
+            foregroundMode = terminal.getTerminal().keyboardEnhancementFlags.isEmpty ? .shellPrompt : .interactiveCLI
+            schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 180)
+            reconcileActivityTransition()
+        }
+    }
+
+    private func handleSemanticPromptOSC133(_ payload: String) {
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let kind = trimmed.first else { return }
+        let nowAlt = terminal.isAlternateScreen
+        if inAlternateScreen != nowAlt {
+            inAlternateScreen = nowAlt
+        }
+        guard !nowAlt else { return }
+        switch kind {
+        case "A", "a", "B", "b", "D", "d":
+            resetToShellPrompt()
+            if (kind == "A" || kind == "a" || kind == "D" || kind == "d"),
+               shouldLiveSyncDirectory?() == true {
+                schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 60)
+            }
+        case "C", "c":
+            if foregroundMode == .shellPrompt {
+                foregroundMode = .batchCommand
+                reconcileActivityTransition()
+            }
+        default:
+            break
+        }
     }
 
     private func handleOutputActivity(byteCount: Int, alternateScreen: Bool) {
         if inAlternateScreen != alternateScreen {
-            inAlternateScreen = alternateScreen
-            if !alternateScreen {
-                // Exiting vim/htop/tmux/yazi alternate screen returns to shell prompt
-                activeCommand = ""
-                schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 180)
-            }
+            handleAlternateScreenChanged(alternateScreen)
         }
         if !isPresented && hasStarted && !hasUnreadOutput {
             hasUnreadOutput = true
         }
         let nowInstant = ContinuousClock.now
+        let term = terminal.getTerminal()
+        if !alternateScreen && !term.keyboardEnhancementFlags.isEmpty && foregroundMode != .interactiveCLI {
+            foregroundMode = .interactiveCLI
+            reconcileActivityTransition()
+        }
+
+        // Ignore small interactive keystroke echoes (< 2048 bytes within 180ms of typing)
+        // so typing `/usage` or chat messages into an idle AI CLI never spins the tab wheel.
+        if let typedAt = terminal.lastUserTypingAt,
+           nowInstant - typedAt <= .milliseconds(180),
+           byteCount < 2_048 {
+            return
+        }
+
         if nowInstant - burstWindowStartAt > .milliseconds(220) {
             burstWindowStartAt = nowInstant
             burstAccumulatedBytes = byteCount
@@ -680,18 +927,40 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         }
         lastOutputActivityAt = nowInstant
 
-        // Avoid flipping @Published `isStreamingOutput` (and mounting a 12Hz SwiftUI TimelineView spinner)
-        // on small interactive keystroke echoes at an idle shell prompt!
-        let shouldMarkStreaming = !alternateScreen && (!activeCommand.isEmpty || burstAccumulatedBytes >= 512)
+        let shouldMarkStreaming: Bool
+        if alternateScreen {
+            shouldMarkStreaming = false
+        } else {
+            switch foregroundMode {
+            case .alternateScreen:
+                shouldMarkStreaming = false
+            case .batchCommand:
+                shouldMarkStreaming = true
+            case .interactiveCLI:
+                let justSetExplicitIdle = lastExplicitIdleTitleAt.map { nowInstant - $0 < .milliseconds(25) } ?? false
+                if justSetExplicitIdle {
+                    shouldMarkStreaming = false
+                } else {
+                    let submittedRecently = lastInteractiveSubmitAt.map { nowInstant - $0 <= .seconds(2) } ?? false
+                    shouldMarkStreaming = burstAccumulatedBytes >= 512 || (submittedRecently && burstAccumulatedBytes >= 64)
+                }
+            case .shellPrompt:
+                let justExitedAlt = lastAlternateScreenExitAt.map { nowInstant - $0 < .milliseconds(80) } ?? false
+                shouldMarkStreaming = !justExitedAlt && burstAccumulatedBytes >= 512
+            }
+        }
+
         if shouldMarkStreaming && !isStreamingOutput {
             isStreamingOutput = true
+            reconcileActivityTransition()
         }
-        guard isStreamingOutput || !activeCommand.isEmpty else { return }
+        guard isStreamingOutput || foregroundMode == .batchCommand || foregroundMode == .interactiveCLI else { return }
         guard streamQuietTask == nil else { return }
         streamQuietTask = Task { @MainActor [weak self] in
             defer { self?.streamQuietTask = nil }
             while let self, !Task.isCancelled {
-                let quietDeadline = self.lastOutputActivityAt + .milliseconds(1_200)
+                let quietWindowMs = (self.foregroundMode == .interactiveCLI) ? 450 : 1_200
+                let quietDeadline = self.lastOutputActivityAt + .milliseconds(quietWindowMs)
                 let now = ContinuousClock.now
                 if now >= quietDeadline {
                     break
@@ -710,20 +979,40 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             if self.inAlternateScreen != nowAlt {
                 self.inAlternateScreen = nowAlt
             }
-            if !nowAlt, self.looksLikeIdlePromptBeforeCursor() {
-                if !self.activeCommand.isEmpty {
-                    self.activeCommand = ""
-                }
-                if self.shouldLiveSyncDirectory?() == true {
-                    self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 40)
+            let currentTerm = self.terminal.getTerminal()
+            let tuiModesOff = currentTerm.keyboardEnhancementFlags.isEmpty
+                && !self.terminal.isCursorHidden
+                && currentTerm.mouseMode == .off
+                && self.oscTitleHint == .none
+            if !nowAlt, tuiModesOff, self.looksLikeIdlePromptBeforeCursor() {
+                let shouldResetToShell = (self.foregroundMode != .interactiveCLI) || self.looksLikeShellPromptReturnBeforeCursor()
+                if shouldResetToShell {
+                    if self.foregroundMode != .shellPrompt {
+                        self.foregroundMode = .shellPrompt
+                    }
+                    if !self.activeCommand.isEmpty {
+                        self.activeCommand = ""
+                    }
+                    if self.shouldLiveSyncDirectory?() == true {
+                        self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 40)
+                    }
                 }
             }
+            self.reconcileActivityTransition()
         }
     }
 
     private func handleInterruptSent() {
-        if !terminal.isAlternateScreen, !activeCommand.isEmpty {
-            activeCommand = ""
+        guard !terminal.isAlternateScreen else { return }
+        if foregroundMode == .interactiveCLI {
+            busyTitleLeaseTask?.cancel()
+            busyTitleLeaseTask = nil
+            if oscTitleHint == .busy { oscTitleHint = .idle }
+            if oscProgressBusy { oscProgressBusy = false }
+            if isStreamingOutput { isStreamingOutput = false }
+            reconcileActivityTransition()
+        } else {
+            resetToShellPrompt()
         }
     }
 
@@ -734,7 +1023,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         let fullRow = term.getLine(row: term.buffer.y)?.translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
         let prefix = String(fullRow.prefix(min(fullRow.count, col + 1))).trimmingCharacters(in: .whitespaces)
         guard let last = prefix.last,
-              (last == "$" || last == "#" || last == "%" || last == "❯" || last == "➜" || last == ">") else {
+              (last == "$" || last == "#" || last == "%" || last == "❯" || last == "➜" || last == ">" || last == "λ" || last == "›") else {
             return false
         }
         // Real idle shell prompts have blank screen rows below the cursor row, whereas AI CLIs
@@ -751,7 +1040,29 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         return true
     }
 
+    private func looksLikeShellPromptReturnBeforeCursor() -> Bool {
+        let term = terminal.getTerminal()
+        let col = max(0, term.buffer.x)
+        guard col > 0 else { return false }
+        let fullRow = term.getLine(row: term.buffer.y)?.translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
+        let prefix = String(fullRow.prefix(min(fullRow.count, col + 1))).trimmingCharacters(in: .whitespaces)
+        guard let last = prefix.last else { return false }
+        if last == "$" || last == "%" || last == "❯" || last == "➜" || last == "λ" {
+            return true
+        }
+        if last == "#" && !prefix.hasSuffix("=#") && !prefix.hasSuffix("-#") {
+            return true
+        }
+        return Self.extractDirectoryFromPromptPrefix(prefix) != nil
+    }
+
     func recordSubmittedCommandLine(_ echoedRow: String) {
+        if foregroundMode == .interactiveCLI && !terminal.isAlternateScreen {
+            lastInteractiveSubmitAt = .now
+            lastExplicitIdleTitleAt = nil
+            return
+        }
+
         let cdTarget = Self.extractCDTarget(fromEchoedRow: echoedRow)
         if isDemo {
             if let cdTarget {
@@ -763,12 +1074,178 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
         guard let extracted = Self.extractCommandSummary(fromEchoedRow: echoedRow) else {
             if !terminal.isAlternateScreen {
-                activeCommand = ""
+                if !activeCommand.isEmpty { activeCommand = "" }
+                if foregroundMode != .shellPrompt { foregroundMode = .shellPrompt }
+                reconcileActivityTransition()
             }
             return
         }
         if activeCommand != extracted {
             activeCommand = extracted
+        }
+        if !terminal.isAlternateScreen {
+            let rawCmd = Self.extractCommandAfterPrompt(fromEchoedRow: echoedRow) ?? extracted
+            if Self.isInteractiveCLICommand(rawCmd) {
+                foregroundMode = .interactiveCLI
+                lastInteractiveSubmitAt = .now
+            } else {
+                foregroundMode = .batchCommand
+            }
+            reconcileActivityTransition()
+        }
+    }
+
+    static func isInteractiveCLICommand(_ rawCommandLine: String) -> Bool {
+        let segments = rawCommandLine
+            .replacingOccurrences(of: "&&", with: "\n")
+            .replacingOccurrences(of: ";", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let tailSegment = segments.last else { return false }
+        let words = parseShellWords(tailSegment)
+        guard !words.isEmpty else { return false }
+
+        var idx = 0
+        func isEnvAssignment(_ token: String) -> Bool {
+            guard !token.hasPrefix("-"), let eq = token.firstIndex(of: "="), eq > token.startIndex else {
+                return false
+            }
+            return token[..<eq].allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+        }
+
+        while idx < words.count {
+            let tok = words[idx]
+            if isEnvAssignment(tok) {
+                idx += 1
+                continue
+            }
+            let base = (tok as NSString).lastPathComponent.lowercased()
+            if base == "env" {
+                idx += 1
+                while idx < words.count {
+                    let arg = words[idx]
+                    if arg == "--" { idx += 1; break }
+                    if arg == "-u" || arg == "-C" || arg == "-S" { idx += 2; continue }
+                    if arg.hasPrefix("-") || isEnvAssignment(arg) { idx += 1; continue }
+                    break
+                }
+                continue
+            }
+            if base == "sudo" {
+                idx += 1
+                let flagsTakingValue: Set<String> = ["-u", "-g", "-C", "-D", "-h", "-p", "-R", "-T", "-U"]
+                while idx < words.count {
+                    let arg = words[idx]
+                    if arg == "--" { idx += 1; break }
+                    if flagsTakingValue.contains(arg) { idx += 2; continue }
+                    if arg.hasPrefix("-") { idx += 1; continue }
+                    break
+                }
+                continue
+            }
+            if base == "command" || base == "exec" || base == "time" {
+                idx += 1
+                while idx < words.count && words[idx].hasPrefix("-") {
+                    if words[idx] == "--" { idx += 1; break }
+                    idx += 1
+                }
+                continue
+            }
+            if base == "npx" || base == "bunx" || base == "uvx" || base == "pnpx" {
+                idx += 1
+                while idx < words.count {
+                    let arg = words[idx]
+                    if arg == "--" { idx += 1; break }
+                    if arg == "-p" || arg == "--package" || arg == "--from" { idx += 2; continue }
+                    if arg.hasPrefix("-") { idx += 1; continue }
+                    break
+                }
+                continue
+            }
+            break
+        }
+
+        guard idx < words.count else { return false }
+        let rawExec = (words[idx] as NSString).lastPathComponent.lowercased()
+        let execName = String(rawExec.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: true).first ?? Substring(rawExec))
+        let args = Array(words[(idx + 1)...])
+        let lowerArgs = args.map { $0.lowercased() }
+
+        if lowerArgs.contains("-v") || lowerArgs.contains("--version") || lowerArgs.contains("-h") || lowerArgs.contains("--help") {
+            return false
+        }
+
+        switch execName {
+        case "claude", "claude-code":
+            return !lowerArgs.contains("-p")
+                && !lowerArgs.contains("--print")
+                && !lowerArgs.contains(where: { $0.hasPrefix("--print=") })
+        case "gemini", "gemini-cli":
+            return !lowerArgs.contains("-p")
+                && !lowerArgs.contains("--prompt")
+                && !lowerArgs.contains(where: { $0.hasPrefix("--prompt=") })
+        case "codex":
+            return !lowerArgs.contains("exec")
+                && !lowerArgs.contains("-q")
+                && !lowerArgs.contains("--quiet")
+        case "opencode", "opencode-ai":
+            return lowerArgs.first != "run"
+        case "aider", "aider-chat":
+            return true
+        case "python", "python3", "ipython":
+            if lowerArgs.isEmpty { return true }
+            if lowerArgs.contains("-i") { return true }
+            return false
+        case "node":
+            if lowerArgs.isEmpty { return true }
+            if lowerArgs.contains("-i") || lowerArgs.contains("--interactive") { return true }
+            return false
+        case "deno":
+            return lowerArgs.isEmpty || lowerArgs.first == "repl"
+        case "psql":
+            return !lowerArgs.contains("-c")
+                && !lowerArgs.contains("--command")
+                && !lowerArgs.contains("-f")
+                && !lowerArgs.contains("--file")
+        case "mysql":
+            return !lowerArgs.contains("-e") && !lowerArgs.contains("--execute")
+        case "sqlite3":
+            if lowerArgs.contains("-batch") || lowerArgs.contains("-cmd") { return false }
+            let positional = args.filter { !$0.hasPrefix("-") }
+            return positional.count <= 1
+        case "redis-cli":
+            let flagsWithVal: Set<String> = ["-h", "-p", "-n", "-a", "-u", "--user", "--pass", "-s"]
+            var i = 0
+            var positionalCount = 0
+            while i < args.count {
+                if flagsWithVal.contains(lowerArgs[i]) { i += 2; continue }
+                if args[i].hasPrefix("-") { i += 1; continue }
+                positionalCount += 1
+                i += 1
+            }
+            return positionalCount == 0
+        case "mongosh":
+            return !lowerArgs.contains("--eval")
+                && !lowerArgs.contains("--file")
+                && !lowerArgs.contains(where: { $0.hasSuffix(".js") })
+        case "lldb", "gdb":
+            return !lowerArgs.contains("--batch") && !lowerArgs.contains("-batch")
+        case "ssh", "mosh":
+            let sshFlagsWithVal: Set<String> = [
+                "-b", "-c", "-d", "-e", "-f", "-i", "-j", "-l", "-m", "-o", "-p", "-q", "-r", "-s", "-w"
+            ]
+            var i = 0
+            var positionalCount = 0
+            while i < args.count {
+                if sshFlagsWithVal.contains(lowerArgs[i]) { i += 2; continue }
+                if args[i].hasPrefix("-") { i += 1; continue }
+                positionalCount += 1
+                i += 1
+            }
+            return positionalCount <= 1
+        default:
+            return false
         }
     }
 
@@ -1172,10 +1649,19 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt {
             inAlternateScreen = nowAlt
+            if nowAlt && foregroundMode != .alternateScreen {
+                foregroundMode = .alternateScreen
+            }
         }
         let cleaned = cleanLabel(SSHOutputSanitizer.clean(title))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return }
+        if cleaned.isEmpty {
+            let term = terminal.getTerminal()
+            if !nowAlt && term.keyboardEnhancementFlags.isEmpty && !terminal.isCursorHidden && term.mouseMode == .off {
+                resetToShellPrompt()
+            }
+            return
+        }
 
         // Strip leading `user@host:` or `user@host ` prefixes commonly set by bash/zsh precmd
         var body = cleaned
@@ -1187,12 +1673,18 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         let lower = body.lowercased()
         let idleShellNames: Set<String> = ["bash", "-bash", "zsh", "-zsh", "sh", "-sh", "fish", "-fish", "login"]
         if idleShellNames.contains(lower) {
-            if !nowAlt, !activeCommand.isEmpty { activeCommand = "" }
+            if !nowAlt {
+                resetToShellPrompt()
+            }
             return
         }
+
+        // Classify AI CLI OSC 0/2 idle vs busy title hints BEFORE stripping leading glyphs
+        let aiHint = Self.classifyAIOSCTitle(body)
+
         // Directory-only title (e.g. `~/app`, `/var/log`, `~/app — zsh`, `C:\Users\Admin`) means shell returned to prompt
         let isWindowsTitlePath = body.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil
-        if body.hasPrefix("~") || body.hasPrefix("/") || isWindowsTitlePath {
+        if aiHint == .none && (body.hasPrefix("~") || body.hasPrefix("/") || isWindowsTitlePath) {
             let pathPart = body.components(separatedBy: " — ").first?
                 .components(separatedBy: " - ").first?
                 .trimmingCharacters(in: .whitespaces) ?? body
@@ -1201,12 +1693,63 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 let short = String(pathPart.prefix(64))
                 if oscPromptDirectory != short { oscPromptDirectory = short }
                 if !nowAlt {
-                    if !activeCommand.isEmpty { activeCommand = "" }
+                    resetToShellPrompt()
                     publishVerifiedDirectory(pathPart)
                 }
                 return
             }
         }
+
+        if !nowAlt {
+            switch aiHint {
+            case .idle:
+                let hadBusySignal = (oscTitleHint == .busy) || oscProgressBusy || sawExplicitBusySignalDuringRun
+                busyTitleLeaseTask?.cancel()
+                busyTitleLeaseTask = nil
+                streamQuietTask?.cancel()
+                streamQuietTask = nil
+                if isStreamingOutput { isStreamingOutput = false }
+                if foregroundMode != .interactiveCLI { foregroundMode = .interactiveCLI }
+                if oscTitleHint != .idle { oscTitleHint = .idle }
+                lastExplicitIdleTitleAt = .now
+                let stripped = Self.stripLeadingCLISpinnerPrefix(body)
+                if !stripped.isEmpty {
+                    let compact = String(stripped.prefix(28))
+                    if activeCommand != compact { activeCommand = compact }
+                }
+                reconcileActivityTransition(explicitIdleAfterBusy: hadBusySignal)
+                return
+
+            case .busy:
+                if foregroundMode != .interactiveCLI { foregroundMode = .interactiveCLI }
+                if oscTitleHint != .busy { oscTitleHint = .busy }
+                sawExplicitBusySignalDuringRun = true
+                busyTitleLeaseTask?.cancel()
+                busyTitleLeaseTask = Task { @MainActor [weak self] in
+                    do {
+                        try await Task.sleep(for: .milliseconds(2_200))
+                    } catch {
+                        return
+                    }
+                    guard let self, !Task.isCancelled else { return }
+                    if self.oscTitleHint == .busy {
+                        self.oscTitleHint = .none
+                        self.reconcileActivityTransition()
+                    }
+                }
+                let stripped = Self.stripLeadingCLISpinnerPrefix(body)
+                if !stripped.isEmpty {
+                    let compact = String(stripped.prefix(28))
+                    if activeCommand != compact { activeCommand = compact }
+                }
+                reconcileActivityTransition()
+                return
+
+            case .none:
+                break
+            }
+        }
+
         // Strip leading Braille / star spinner glyphs commonly animated at 10-15Hz in AI CLI OSC titles
         body = Self.stripLeadingCLISpinnerPrefix(body)
         guard !body.isEmpty else { return }
@@ -1215,19 +1758,50 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if activeCommand != compact {
             activeCommand = compact
         }
+        if !nowAlt && foregroundMode == .shellPrompt && Self.isInteractiveCLICommand(body) {
+            foregroundMode = .interactiveCLI
+        }
+        reconcileActivityTransition()
+    }
+
+    static func classifyAIOSCTitle(_ rawBody: String) -> OSCTitleActivityHint {
+        let trimmed = rawBody.drop(while: \.isWhitespace)
+        guard let firstScalar = trimmed.unicodeScalars.first else { return .none }
+        let v = firstScalar.value
+        // Leading Idle / Waiting AI Glyph (`✳` Claude Code idle, `✱`, `◇` Gemini Ready, `✋` Gemini Action Required)
+        if v == 0x2733 || v == 0x2731 || v == 0x25C7 || v == 0x270B {
+            return .idle
+        }
+        // Leading Busy AI Glyph (`◐`..`◕`, `◴`..`◷`, Braille `U+2800...U+28FF`, `✦`, `✧`, `✶`, `✻`, `✽`, `✢`, `⏳`, `⌛`, `🔄`, `⏲`)
+        if (0x25D0...0x25D5).contains(v)
+            || (0x25F4...0x25F7).contains(v)
+            || (0x2800...0x28FF).contains(v)
+            || v == 0x2726 || v == 0x2727 || v == 0x2736 || v == 0x273B || v == 0x273D || v == 0x2722
+            || v == 0x23F3 || v == 0x231B || v == 0x1F504 || v == 0x23F2 {
+            return .busy
+        }
+        if rawBody.contains(" - Ready") || rawBody.contains("Action Required") {
+            return .idle
+        }
+        return .none
     }
 
     static func stripLeadingCLISpinnerPrefix(_ raw: String) -> String {
-        let spinnerGlyphs: Set<Character> = [
-            "✳", "✶", "✻", "✽", "✢", "·", "•", "◐", "◓", "◑", "◒", "◴", "◷", "◶", "◵", "⏳", "🔄"
+        let scalarPrefixes: Set<UInt32> = [
+            0x2733, 0x2731, 0x25C7, 0x270B, // ✳, ✱, ◇, ✋
+            0x2726, 0x2727, 0x2736, 0x273B, 0x273D, 0x2722, // ✦, ✧, ✶, ✻, ✽, ✢
+            0x23F3, 0x231B, 0x1F504, 0x23F2, // ⏳, ⌛, 🔄, ⏲
+            0x00B7, 0x2022, 0xFE0E, 0xFE0F // ·, •, VS15, VS16
         ]
         var sub = Substring(raw).drop(while: { ch in
             if ch.isWhitespace { return true }
-            if spinnerGlyphs.contains(ch) { return true }
-            if ch.unicodeScalars.allSatisfy({ (0x2800...0x28FF).contains($0.value) || $0.value == 0xFE0F }) {
-                return true
+            return ch.unicodeScalars.allSatisfy { scalar in
+                let v = scalar.value
+                return scalarPrefixes.contains(v)
+                    || (0x25D0...0x25D5).contains(v)
+                    || (0x25F4...0x25F7).contains(v)
+                    || (0x2800...0x28FF).contains(v)
             }
-            return false
         })
         if sub.hasPrefix("- ") || sub.hasPrefix("— ") {
             sub = sub.dropFirst(2).drop(while: \.isWhitespace)
@@ -1240,8 +1814,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if inAlternateScreen != nowAlt {
             inAlternateScreen = nowAlt
         }
-        if !nowAlt && !activeCommand.isEmpty {
-            activeCommand = ""
+        if !nowAlt {
+            resetToShellPrompt()
         }
         if let directory, !directory.isEmpty {
             let rawPath: String
@@ -1287,23 +1861,30 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard status == .connected else { return }
         streamQuietTask?.cancel(); streamQuietTask = nil
-        status = exitCode == 0 ? .ended : .failed
-        message = exitCode == 0 ? "" : "SSH 会话已中断，输出已保留。"
+        busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
+        progressTimeoutTask?.cancel(); progressTimeoutTask = nil
+        foregroundMode = .shellPrompt
+        oscTitleHint = .none
+        oscProgressBusy = false
         remoteDirectory = ""
         fullRemoteDirectory = ""
         oscPromptDirectory = ""
         activeCommand = ""
         isStreamingOutput = false
         inAlternateScreen = false
+        status = exitCode == 0 ? .ended : .failed
+        message = exitCode == 0 ? "" : "SSH 会话已中断，输出已保留。"
         terminal.acceptsShellInput = false
         connection?.cancel(); connection = nil
         terminal.feed(text: "\r\n\u{1b}[90m会话已结束。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
+        reconcileActivityTransition()
     }
 }
 
 
 struct SSHTerminalPane: View {
-    @ObservedObject var session: SSHTerminalSession
+    let session: SSHTerminalSession
+    @ObservedObject private var canvasState: SSHTerminalSession.CanvasViewState
     let hostState: HostState
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
@@ -1327,13 +1908,58 @@ struct SSHTerminalPane: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(
+        session: SSHTerminalSession,
+        hostState: HostState,
+        tabs: [SSHTerminalSession] = [],
+        availableServers: [ServerDefinition] = [],
+        monitorCollapsed: Bool = false,
+        sftpExpanded: Bool = false,
+        visibleColumns: [WorkspaceColumn] = [.monitor, .terminal],
+        columnOrder: [WorkspaceColumn] = WorkspaceColumn.defaultOrder,
+        toggleMonitorCollapsed: @escaping () -> Void = {},
+        toggleSFTP: @escaping () -> Void = {},
+        moveColumn: @escaping (Int) -> Void = { _ in },
+        setColumnPlacement: @escaping (WorkspaceColumnPlacement) -> Void = { _ in },
+        setColumnPreset: @escaping ([WorkspaceColumn]) -> Void = { _ in },
+        selectTab: @escaping (UUID) -> Void = { _ in },
+        closeTab: @escaping (UUID) -> Void = { _ in },
+        addSameServerTab: @escaping () -> Void = {},
+        openServerTab: @escaping (UUID) -> Void = { _ in },
+        connect: @escaping () -> Void,
+        collapse: @escaping () -> Void,
+        showsPin: Bool = false
+    ) {
+        self.session = session
+        self.canvasState = session.canvasState
+        self.hostState = hostState
+        self.tabs = tabs
+        self.availableServers = availableServers
+        self.monitorCollapsed = monitorCollapsed
+        self.sftpExpanded = sftpExpanded
+        self.visibleColumns = visibleColumns
+        self.columnOrder = columnOrder
+        self.toggleMonitorCollapsed = toggleMonitorCollapsed
+        self.toggleSFTP = toggleSFTP
+        self.moveColumn = moveColumn
+        self.setColumnPlacement = setColumnPlacement
+        self.setColumnPreset = setColumnPreset
+        self.selectTab = selectTab
+        self.closeTab = closeTab
+        self.addSameServerTab = addSameServerTab
+        self.openServerTab = openServerTab
+        self.connect = connect
+        self.collapse = collapse
+        self.showsPin = showsPin
+    }
+
     private var effectiveTabs: [SSHTerminalSession] {
         tabs.isEmpty ? [session] : tabs
     }
     private var appIsDark: Bool { colorScheme == .dark }
-    private var isDark: Bool { session.colorTheme.resolvesDark(appIsDark: appIsDark) }
+    private var isDark: Bool { canvasState.colorTheme.resolvesDark(appIsDark: appIsDark) }
     private var canvasColor: Color {
-        Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(theme: session.colorTheme, appIsDark: appIsDark))
+        Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(theme: canvasState.colorTheme, appIsDark: appIsDark))
     }
     private var primaryText: Color {
         isDark ? Color.white.opacity(0.93) : Color(red: 0.12, green: 0.15, blue: 0.18)
@@ -1350,85 +1976,213 @@ struct SSHTerminalPane: View {
     private var pillBackground: Color {
         isDark ? Color(red: 0.16, green: 0.19, blue: 0.22) : Color(red: 0.92, green: 0.94, blue: 0.96)
     }
-    private var isDisconnectedAfterStart: Bool {
-        !session.isDemo && session.hasStarted && (session.status == .ended || session.status == .failed)
-    }
 
     var body: some View {
         ZStack {
             TerminalGlass(isDark: isDark)
+                .equatable()
             canvasColor.opacity(reduceTransparency ? 1 : (isDark ? 0.93 : 0.96))
             VStack(spacing: 0) {
-                toolbar
-                    .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
-                if let pendingPaste = session.pendingMultilinePaste {
-                    multilinePasteBanner(pendingPaste)
-                        .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
-                }
+                TerminalTopToolbar(
+                    session: session,
+                    effectiveTabs: effectiveTabs,
+                    availableServers: availableServers,
+                    monitorCollapsed: monitorCollapsed,
+                    sftpExpanded: sftpExpanded,
+                    visibleColumns: visibleColumns,
+                    columnOrder: columnOrder,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    secondary: secondary,
+                    mint: mint,
+                    lineSeparator: lineSeparator,
+                    reduceMotion: reduceMotion,
+                    toggleMonitorCollapsed: toggleMonitorCollapsed,
+                    toggleSFTP: toggleSFTP,
+                    moveColumn: moveColumn,
+                    setColumnPlacement: setColumnPlacement,
+                    setColumnPreset: setColumnPreset,
+                    selectTab: selectTab,
+                    closeTab: closeTab,
+                    addSameServerTab: addSameServerTab,
+                    openServerTab: openServerTab,
+                    connect: connect,
+                    collapse: collapse
+                )
+                .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
+
+                TerminalMultilinePasteSlot(
+                    session: session,
+                    isDark: isDark,
+                    secondary: secondary,
+                    mint: mint,
+                    lineSeparator: lineSeparator
+                )
+
                 ZStack(alignment: .bottomTrailing) {
-                    if session.hasStarted {
-                        TerminalEmulator(view: session.terminal).id(session.id)
+                    if canvasState.hasStarted {
+                        TerminalEmulatorSurface(sessionID: session.id, view: session.terminal)
+                            .equatable()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.horizontal, 12).padding(.vertical, 4)
-                    } else { emptyState }
-
-                    HStack(spacing: 8) {
-                        if isDisconnectedAfterStart {
-                            Button(action: connect) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.clockwise")
-                                    Text(session.status == .failed ? "连接已中断 · 点击重连" : "会话已结束 · 点击重连")
-                                }
-                                .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .foregroundStyle(isDark ? Color.white : primaryText)
-                                .background(mint.opacity(isDark ? 0.22 : 0.14), in: Capsule())
-                                .overlay { Capsule().strokeBorder(mint.opacity(0.55), lineWidth: 0.75) }
-                            }
-                            .buttonStyle(.plain)
-                            .help("立即重新连接 SSH 终端（或直接按回车键）")
-                            .accessibilityLabel("重新连接终端")
-                            .transition(.opacity)
-                        }
-
-                        if session.historyOffset > 0 {
-                            Button(action: session.returnToLatest) {
-                                HStack(spacing: 7) {
-                                    Image(systemName: "arrow.down")
-                                    Text(session.hasNewOutput ? "有新输出 · 返回最新" : "返回最新")
-                                }.font(.system(size: 11, weight: .medium))
-                                    .padding(.horizontal, 12).padding(.vertical, 7)
-                                    .foregroundStyle(primaryText)
-                                    .background(pillBackground, in: Capsule())
-                                    .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
-                            }.buttonStyle(.plain).help("返回最新输出并恢复跟随")
-                                .accessibilityLabel(session.hasNewOutput ? "有新输出，返回最新" : "返回最新输出")
-                                .transition(.opacity)
-                        }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                    } else {
+                        emptyState
                     }
-                    .padding(.trailing, 16).padding(.bottom, 8)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                statusBar
+
+                    TerminalFloatingOverlayPills(
+                        session: session,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        mint: mint,
+                        pillBackground: pillBackground,
+                        lineSeparator: lineSeparator,
+                        reduceMotion: reduceMotion,
+                        connect: connect
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                TerminalBottomStatusBar(
+                    session: session,
+                    hostState: hostState,
+                    monitorCollapsed: monitorCollapsed,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    secondary: secondary,
+                    mint: mint,
+                    lineSeparator: lineSeparator,
+                    reduceMotion: reduceMotion
+                )
             }
-        }.foregroundStyle(primaryText).ignoresSafeArea()
-            .onChange(of: colorScheme) { _, next in
-                session.refreshAppearance(isDark: next == .dark)
-            }
-            .onChange(of: session.id) { _, _ in
-                session.refreshAppearance(isDark: colorScheme == .dark)
-                bindTabShortcuts()
-            }
-            .onChange(of: tabs.map(\.id)) { _, _ in
-                bindTabShortcuts()
-            }
-            .onAppear {
-                session.refreshAppearance(isDark: colorScheme == .dark)
-                bindTabShortcuts()
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.historyOffset > 0 || isDisconnectedAfterStart)
+        }
+        .foregroundStyle(primaryText)
+        .ignoresSafeArea()
+        .onChange(of: colorScheme) { _, next in
+            session.refreshAppearance(isDark: next == .dark)
+        }
+        .onChange(of: session.id) { _, _ in
+            session.refreshAppearance(isDark: colorScheme == .dark)
+            bindTabShortcuts()
+        }
+        .onChange(of: tabs.map(\.id)) { _, _ in
+            bindTabShortcuts()
+        }
+        .onAppear {
+            session.refreshAppearance(isDark: colorScheme == .dark)
+            bindTabShortcuts()
+        }
     }
 
-    private var toolbar: some View {
+    private func bindTabShortcuts() {
+        session.onTabShortcut = { action in
+            switch action {
+            case .newSameServerTab:
+                addSameServerTab()
+            case .closeCurrentTab:
+                closeTab(session.id)
+            case .stepTab(let delta):
+                let list = effectiveTabs
+                guard list.count > 1,
+                      let currentIdx = list.firstIndex(where: { $0.id == session.id }) else { return }
+                let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
+                let target = list[nextIdx]
+                target.markRead()
+                selectTab(target.id)
+            case .selectIndex(let oneBased):
+                let list = effectiveTabs
+                guard !list.isEmpty else { return }
+                let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
+                guard list.indices.contains(targetIdx) else { return }
+                let target = list[targetIdx]
+                target.markRead()
+                selectTab(target.id)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "terminal").font(.system(size: 24, weight: .light)).foregroundStyle(secondary)
+            Text("连接到 " + cleanLabel(session.server.displayName)).font(.system(size: 13, weight: .medium))
+            Text(session.isDemo ? "演示终端不会连接服务器" : (session.isPeerDirect ? "通过加密直连通道接入对端终端（无需配置 SSHD）" : "使用此服务器已保存的 SSH 配置"))
+                .font(.system(size: 11)).foregroundStyle(secondary)
+            Button(session.isDemo ? "预览终端" : (session.isPeerDirect ? "打开直连终端" : "连接 SSH"), action: connect)
+                .buttonStyle(.bordered).tint(mint).controlSize(.regular)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct TerminalTopToolbar: View {
+    @ObservedObject var session: SSHTerminalSession
+    let effectiveTabs: [SSHTerminalSession]
+    let availableServers: [ServerDefinition]
+    let monitorCollapsed: Bool
+    let sftpExpanded: Bool
+    let visibleColumns: [WorkspaceColumn]
+    let columnOrder: [WorkspaceColumn]
+    let isDark: Bool
+    let primaryText: Color
+    let secondary: Color
+    let mint: Color
+    let lineSeparator: Color
+    let reduceMotion: Bool
+    let toggleMonitorCollapsed: () -> Void
+    let toggleSFTP: () -> Void
+    let moveColumn: (Int) -> Void
+    let setColumnPlacement: (WorkspaceColumnPlacement) -> Void
+    let setColumnPreset: ([WorkspaceColumn]) -> Void
+    let selectTab: (UUID) -> Void
+    let closeTab: (UUID) -> Void
+    let addSameServerTab: () -> Void
+    let openServerTab: (UUID) -> Void
+    let connect: () -> Void
+    let collapse: () -> Void
+
+    private var chipWidth: CGFloat {
+        switch effectiveTabs.count {
+        case ...2: return 168
+        case 3: return 150
+        default: return 132
+        }
+    }
+
+    private var tabsContentWidth: CGFloat {
+        let count = effectiveTabs.count
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * chipWidth + CGFloat(max(0, count - 1)) * 5 + 2
+    }
+
+    private func shortcutLabel(forIndex index: Int, total: Int) -> String? {
+        guard total > 1 else { return nil }
+        if index < 8 {
+            return "⌘\(index + 1)"
+        }
+        if index == total - 1 {
+            return "⌘9"
+        }
+        return nil
+    }
+
+    var body: some View {
+        let serverTabCounts: [UUID: Int] = {
+            var counts: [UUID: Int] = [:]
+            for t in effectiveTabs {
+                counts[t.server.id, default: 0] += 1
+            }
+            return counts
+        }()
+        let sameServerOrdinals: [UUID: Int] = {
+            var seenPerServer: [UUID: Int] = [:]
+            var ordinals: [UUID: Int] = [:]
+            for t in effectiveTabs {
+                let next = (seenPerServer[t.server.id] ?? 0) + 1
+                seenPerServer[t.server.id] = next
+                ordinals[t.id] = next
+            }
+            return ordinals
+        }()
+
         HStack(spacing: 6) {
             Button(action: toggleMonitorCollapsed) {
                 Image(systemName: monitorCollapsed ? "arrow.right.to.line" : "arrow.left.to.line")
@@ -1441,87 +2195,102 @@ struct SSHTerminalPane: View {
 
             lineSeparator.frame(width: 1, height: 14)
 
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 2) {
-                        ForEach(Array(effectiveTabs.enumerated()), id: \.element.id) { index, tab in
-                            if index > 0 {
-                                let prevTab = effectiveTabs[index - 1]
-                                let hideDivider = (prevTab.id == session.id) || (tab.id == session.id)
-                                lineSeparator
-                                    .opacity(hideDivider ? 0 : 0.85)
-                                    .frame(width: 1, height: 13)
+            HStack(spacing: 3) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 2) {
+                            ForEach(Array(effectiveTabs.enumerated()), id: \.element.id) { index, tab in
+                                if index > 0 {
+                                    let prevTab = effectiveTabs[index - 1]
+                                    let hideDivider = (prevTab.id == session.id) || (tab.id == session.id)
+                                    lineSeparator
+                                        .opacity(hideDivider ? 0 : 0.85)
+                                        .frame(width: 1, height: 13)
+                                }
+                                TerminalTabChip(
+                                    tab: tab,
+                                    chipWidth: chipWidth,
+                                    sameServerTabCount: serverTabCounts[tab.server.id] ?? 1,
+                                    sameServerOrdinal: sameServerOrdinals[tab.id] ?? 1,
+                                    shortcutLabel: shortcutLabel(forIndex: index, total: effectiveTabs.count),
+                                    isSelected: tab.id == session.id,
+                                    isDark: isDark,
+                                    mint: mint,
+                                    primaryText: primaryText,
+                                    secondary: secondary,
+                                    reduceMotion: reduceMotion,
+                                    select: {
+                                        tab.markRead()
+                                        selectTab(tab.id)
+                                    },
+                                    close: { closeTab(tab.id) }
+                                )
+                                .id(tab.id)
                             }
-                            TerminalTabChip(
-                                tab: tab,
-                                isSelected: tab.id == session.id,
-                                isDark: isDark,
-                                mint: mint,
-                                primaryText: primaryText,
-                                secondary: secondary,
-                                reduceMotion: reduceMotion,
-                                select: {
-                                    tab.markRead()
-                                    selectTab(tab.id)
-                                },
-                                close: { closeTab(tab.id) }
-                            )
-                            .id(tab.id)
+                        }
+                        .padding(.vertical, 5)
+                    }
+                    .frame(maxWidth: tabsContentWidth, alignment: .leading)
+                    .onChange(of: session.id) { _, activeID in
+                        session.markRead()
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                            proxy.scrollTo(activeID, anchor: .center)
                         }
                     }
-                    .padding(.vertical, 5)
                 }
-                .onChange(of: session.id) { _, activeID in
-                    session.markRead()
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
-                        proxy.scrollTo(activeID, anchor: .center)
+
+                HStack(spacing: 1) {
+                    Button(action: addSameServerTab) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(secondary)
                     }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .help("在当前服务器（\(cleanLabel(session.server.displayName))）再开一个终端标签页（⌘T）")
+                    .accessibilityLabel("当前服务器新开终端")
 
-            HStack(spacing: 2) {
-                Button(action: addSameServerTab) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .help("在当前服务器（\(cleanLabel(session.server.displayName))）再开一个终端标签页")
-                .accessibilityLabel("当前服务器新开终端")
-
-                Menu {
-                    Section("选择服务器打开终端（同步切换左侧监控）") {
-                        ForEach(availableServers.isEmpty ? [session.server] : availableServers) { server in
-                            Button {
-                                openServerTab(server.id)
-                            } label: {
-                                HStack {
-                                    Text(cleanLabel(server.displayName))
-                                    if server.id == session.server.id {
-                                        Image(systemName: "checkmark")
+                    Menu {
+                        Section("选择服务器打开终端（同步切换左侧监控）") {
+                            ForEach(availableServers.isEmpty ? [session.server] : availableServers) { server in
+                                Button {
+                                    openServerTab(server.id)
+                                } label: {
+                                    HStack {
+                                        Text(cleanLabel(server.displayName))
+                                        if server.id == session.server.id {
+                                            Image(systemName: "checkmark")
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                } label: {
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 10.5, weight: .medium))
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "server.rack")
+                                .font(.system(size: 10, weight: .medium))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 7, weight: .bold))
+                        }
                         .foregroundStyle(secondary)
-                        .frame(width: 24, height: 24)
+                        .padding(.horizontal, 4)
+                        .frame(height: 24)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("选择其他服务器打开终端标签页")
+                    .accessibilityLabel("打开其他服务器终端")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .fixedSize()
-                .help("选择其他服务器打开终端标签页")
-                .accessibilityLabel("打开其他服务器终端")
+
+                Spacer(minLength: 4)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             lineSeparator.frame(width: 1, height: 14)
 
             HStack(spacing: 2) {
-                if !session.isDemo {
+                if !session.isDemo && session.status != .connected && session.status != .preview {
                     TerminalConnectionActionButton(
                         session: session,
                         mint: mint,
@@ -1627,6 +2396,14 @@ struct SSHTerminalPane: View {
                     }
                 }
             ))
+            if !session.isDemo && (session.status == .connected || session.status == .connecting) {
+                Divider()
+                Button(role: .destructive) {
+                    session.stop()
+                } label: {
+                    Label(session.isPeerDirect ? "断开当前直连连接" : "断开当前连接", systemImage: "bolt.slash")
+                }
+            }
         } label: {
             Image(systemName: "paintpalette")
                 .foregroundStyle(session.colorTheme == .adaptive ? secondary : mint)
@@ -1635,102 +2412,121 @@ struct SSHTerminalPane: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("终端配色、字体与按键选项（当前：\(session.colorTheme.shortTitle)）")
-        .accessibilityLabel("终端配色与按键设置")
+        .help("终端配色、字体与连接选项（当前：\(session.colorTheme.shortTitle)）")
+        .accessibilityLabel("终端配色与连接设置")
     }
+}
 
-    private func bindTabShortcuts() {
-        session.onTabShortcut = { action in
-            switch action {
-            case .newSameServerTab:
-                addSameServerTab()
-            case .closeCurrentTab:
-                closeTab(session.id)
-            case .stepTab(let delta):
-                let list = effectiveTabs
-                guard list.count > 1,
-                      let currentIdx = list.firstIndex(where: { $0.id == session.id }) else { return }
-                let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
-                let target = list[nextIdx]
-                target.markRead()
-                selectTab(target.id)
-            case .selectIndex(let oneBased):
-                let list = effectiveTabs
-                guard !list.isEmpty else { return }
-                let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
-                guard list.indices.contains(targetIdx) else { return }
-                let target = list[targetIdx]
-                target.markRead()
-                selectTab(target.id)
-            }
-        }
-    }
+private struct TerminalMultilinePasteSlot: View {
+    @ObservedObject var session: SSHTerminalSession
+    let isDark: Bool
+    let secondary: Color
+    let mint: Color
+    let lineSeparator: Color
 
-    private func multilinePasteBanner(_ pending: SSHTerminalSession.PendingMultilinePaste) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "doc.on.clipboard.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.orange)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("确认粘贴 \(pending.lineCount) 行内容到终端？")
-                    .font(.system(size: 10.5, weight: .semibold))
-                if !pending.preview.isEmpty {
-                    Text(pending.preview)
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+    var body: some View {
+        if let pending = session.pendingMultilinePaste {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.on.clipboard.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.orange)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("确认粘贴 \(pending.lineCount) 行内容到终端？")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    if !pending.preview.isEmpty {
+                        Text(pending.preview)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
-            }
-            Spacer(minLength: 4)
-            Button("粘贴") {
-                session.confirmPendingMultilinePaste()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(mint)
-            .controlSize(.mini)
+                Spacer(minLength: 4)
+                Button("粘贴") {
+                    session.confirmPendingMultilinePaste()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(mint)
+                .controlSize(.mini)
 
-            Button("粘贴且不再提示") {
-                session.confirmPendingMultilinePaste(disableFuturePrompts: true)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
+                Button("粘贴且不再提示") {
+                    session.confirmPendingMultilinePaste(disableFuturePrompts: true)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
 
-            Button("取消") {
-                session.cancelPendingMultilinePaste()
+                Button("取消") {
+                    session.cancelPendingMultilinePaste()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(secondary)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 10))
-            .foregroundStyle(secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.orange.opacity(isDark ? 0.12 : 0.09))
+            .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.orange.opacity(isDark ? 0.12 : 0.09))
+    }
+}
+
+private struct TerminalFloatingOverlayPills: View {
+    @ObservedObject var session: SSHTerminalSession
+    let isDark: Bool
+    let primaryText: Color
+    let mint: Color
+    let pillBackground: Color
+    let lineSeparator: Color
+    let reduceMotion: Bool
+    let connect: () -> Void
+
+    private var isDisconnectedAfterStart: Bool {
+        !session.isDemo && session.hasStarted && (session.status == .ended || session.status == .failed)
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "terminal").font(.system(size: 24, weight: .light)).foregroundStyle(secondary)
-            Text("连接到 " + cleanLabel(session.server.displayName)).font(.system(size: 13, weight: .medium))
-            Text(session.isDemo ? "演示终端不会连接服务器" : (session.isPeerDirect ? "通过加密直连通道接入对端终端（无需配置 SSHD）" : "使用此服务器已保存的 SSH 配置"))
-                .font(.system(size: 11)).foregroundStyle(secondary)
-            Button(session.isDemo ? "预览终端" : (session.isPeerDirect ? "打开直连终端" : "连接 SSH"), action: connect)
-                .buttonStyle(.bordered).tint(mint).controlSize(.regular)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
+    var body: some View {
+        HStack(spacing: 8) {
+            if isDisconnectedAfterStart {
+                Button(action: connect) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise")
+                        Text(session.status == .failed ? "连接已中断 · 点击重连" : "会话已结束 · 点击重连")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(isDark ? Color.white : primaryText)
+                    .background(mint.opacity(isDark ? 0.22 : 0.14), in: Capsule())
+                    .overlay { Capsule().strokeBorder(mint.opacity(0.55), lineWidth: 0.75) }
+                }
+                .buttonStyle(.plain)
+                .help("立即重新连接 SSH 终端（或直接按回车键）")
+                .accessibilityLabel("重新连接终端")
+                .transition(.opacity)
+            }
 
-    private var statusBar: some View {
-        TerminalBottomStatusBar(
-            session: session,
-            hostState: hostState,
-            monitorCollapsed: monitorCollapsed,
-            isDark: isDark,
-            primaryText: primaryText,
-            secondary: secondary,
-            mint: mint,
-            lineSeparator: lineSeparator,
-            reduceMotion: reduceMotion
-        )
+            if session.historyOffset > 0 {
+                Button(action: session.returnToLatest) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.down")
+                        Text(session.hasNewOutput ? "有新输出 · 返回最新" : "返回最新")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(primaryText)
+                    .background(pillBackground, in: Capsule())
+                    .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
+                }
+                .buttonStyle(.plain)
+                .help("返回最新输出并恢复跟随")
+                .accessibilityLabel(session.hasNewOutput ? "有新输出，返回最新" : "返回最新输出")
+                .transition(.opacity)
+            }
+        }
+        .padding(.trailing, 16)
+        .padding(.bottom, 8)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.historyOffset > 0 || isDisconnectedAfterStart)
     }
 }
 
@@ -1744,6 +2540,13 @@ private struct TerminalBottomStatusBar: View {
     let mint: Color
     let lineSeparator: Color
     let reduceMotion: Bool
+
+    private var warmAmber: Color {
+        Color(red: 0.98, green: 0.62, blue: 0.22)
+    }
+    private var skyBlue: Color {
+        Color(red: 0.33, green: 0.68, blue: 0.98)
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -1775,18 +2578,20 @@ private struct TerminalBottomStatusBar: View {
                 Spacer(minLength: 6)
 
                 HStack(spacing: 8) {
+                    foregroundActivityStatusPill
+
                     if session.historyOffset > 0 {
                         Text("历史 · 距最新 \(session.historyOffset) 行")
                             .foregroundStyle(mint)
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    Text("UTF-8")
                     if session.hasStarted {
                         Text("\(session.columns) × \(session.rows)")
                             .monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
-                .fixedSize(horizontal: true, vertical: false)
             }
             .font(.system(size: 10))
             .foregroundStyle(secondary)
@@ -1794,6 +2599,55 @@ private struct TerminalBottomStatusBar: View {
             .frame(height: 24)
             .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: monitorCollapsed)
+        }
+    }
+
+    @ViewBuilder
+    private var foregroundActivityStatusPill: some View {
+        switch session.tabActivityState {
+        case .runningCommand:
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(warmAmber)
+                    .frame(width: 5.5, height: 5.5)
+                Text("运行中\(session.activeCommand.isEmpty ? "" : " · " + session.activeCommand)")
+                    .foregroundStyle(warmAmber)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: 190, alignment: .trailing)
+
+        case .interactiveIdle:
+            HStack(spacing: 3.5) {
+                Text("✦")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(skyBlue)
+                Text("待输入\(session.activeCommand.isEmpty ? "" : " · " + session.activeCommand)")
+                    .foregroundStyle(skyBlue)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: 190, alignment: .trailing)
+
+        case .interactiveTUI:
+            HStack(spacing: 4) {
+                Image(systemName: "apple.terminal")
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundStyle(MonitorColor.blue)
+                Text("全屏交互\(session.activeCommand.isEmpty ? "" : " · " + session.activeCommand)")
+                    .foregroundStyle(MonitorColor.blue)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: 190, alignment: .trailing)
+
+        case .idlePrompt:
+            Text("空闲")
+                .foregroundStyle(secondary)
+                .fixedSize(horizontal: true, vertical: false)
+
+        case .unstarted, .connecting, .abnormal:
+            EmptyView()
         }
     }
 
@@ -1872,6 +2726,10 @@ private struct TerminalBottomStatusBar: View {
 
 private struct TerminalTabChip: View {
     @ObservedObject var tab: SSHTerminalSession
+    let chipWidth: CGFloat
+    let sameServerTabCount: Int
+    let sameServerOrdinal: Int
+    let shortcutLabel: String?
     let isSelected: Bool
     let isDark: Bool
     let mint: Color
@@ -1896,7 +2754,17 @@ private struct TerminalTabChip: View {
         Color(red: 0.33, green: 0.68, blue: 0.98)
     }
     private var warmAmber: Color {
-        Color(red: 0.98, green: 0.66, blue: 0.22)
+        Color(red: 0.98, green: 0.62, blue: 0.22)
+    }
+    private var showsUnreadCompletionHighlight: Bool {
+        !isSelected
+            && tab.hasCompletedUnreadTask
+            && (activityState == .interactiveIdle || activityState == .idlePrompt)
+    }
+    private var displayTitle: String {
+        guard sameServerTabCount > 1 else { return tab.tabServerTitle }
+        let badgeIndex = tab.instanceNumber > 1 ? tab.instanceNumber : sameServerOrdinal
+        return badgeIndex > 1 ? "\(tab.tabServerTitle) #\(badgeIndex)" : tab.tabServerTitle
     }
     private var contextTint: Color {
         if !tab.activeCommand.isEmpty {
@@ -1908,12 +2776,18 @@ private struct TerminalTabChip: View {
         if isSelected {
             return isDark ? Color.white.opacity(0.095) : Color.black.opacity(0.065)
         }
+        if showsUnreadCompletionHighlight {
+            return hovered ? mint.opacity(0.12) : mint.opacity(0.08)
+        }
         if hovered {
             return isDark ? Color.white.opacity(0.048) : Color.black.opacity(0.038)
         }
         return .clear
     }
     private var borderStroke: Color {
+        if showsUnreadCompletionHighlight {
+            return mint.opacity(0.24)
+        }
         guard isSelected else { return .clear }
         if isAbnormal {
             return coralRed.opacity(0.32)
@@ -1921,21 +2795,29 @@ private struct TerminalTabChip: View {
         return isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.075)
     }
     private var activeUnderlineTint: Color {
-        if isAbnormal { return coralRed }
-        if activityState == .connecting { return warmAmber }
-        if activityState == .interactiveTUI { return MonitorColor.blue }
-        return mint
+        switch activityState {
+        case .abnormal:
+            return coralRed
+        case .connecting, .runningCommand:
+            return warmAmber
+        case .interactiveIdle:
+            return skyBlue
+        case .interactiveTUI:
+            return MonitorColor.blue
+        case .idlePrompt, .unstarted:
+            return mint
+        }
     }
 
     var body: some View {
         HStack(spacing: 4) {
             Button(action: select) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     statusIndicator
-                        .frame(width: 13, height: 13, alignment: .center)
+                        .frame(width: 14, height: 14, alignment: .center)
 
                     HStack(spacing: 4) {
-                        Text(tab.tabServerTitle)
+                        Text(displayTitle)
                             .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
                             .foregroundStyle(isSelected ? primaryText : secondary.opacity(0.92))
                             .lineLimit(1)
@@ -1953,35 +2835,44 @@ private struct TerminalTabChip: View {
                                 .truncationMode(tab.activeCommand.isEmpty ? .middle : .tail)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, 8)
-                .padding(.trailing, 2)
-                .frame(height: 27, alignment: .leading)
+                .padding(.leading, 7)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(tooltipText)
 
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .semibold))
-                    .foregroundStyle(closeHovered ? primaryText : secondary.opacity(0.78))
-                    .frame(width: 15, height: 15)
-                    .background(
-                        Circle()
-                            .fill(closeHovered ? (isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.09)) : .clear)
-                    )
-                    .contentShape(Circle())
+            ZStack {
+                if hovered {
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 7.5, weight: .semibold))
+                            .foregroundStyle(closeHovered ? primaryText : secondary.opacity(0.78))
+                            .frame(width: 15, height: 15)
+                            .background(
+                                Circle()
+                                    .fill(closeHovered ? (isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.09)) : .clear)
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { closeHovered = $0 }
+                    .help("关闭此终端标签页（保持后台 SSH 连接不断开）")
+                    .accessibilityLabel("关闭 \(tab.tabServerTitle) 标签页")
+                } else if let shortcutLabel {
+                    Text(shortcutLabel)
+                        .font(.system(size: 9, weight: .regular, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(secondary.opacity(isSelected ? 0.50 : 0.34))
+                        .lineLimit(1)
+                }
             }
-            .buttonStyle(.plain)
-            .opacity((isSelected || hovered) ? 1 : 0)
-            .allowsHitTesting(isSelected || hovered)
-            .onHover { closeHovered = $0 }
-            .help("关闭此终端标签页（保持后台 SSH 连接不断开）")
-            .accessibilityLabel("关闭 \(tab.tabServerTitle) 标签页")
+            .frame(width: 18, height: 18, alignment: .center)
             .padding(.trailing, 5)
         }
-        .frame(minWidth: 104, maxWidth: 210, minHeight: 27, maxHeight: 27)
+        .frame(width: chipWidth, height: 27)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(surfaceFill)
@@ -2014,14 +2905,35 @@ private struct TerminalTabChip: View {
             switch activityState {
             case .connecting:
                 ITermMicroSpinner(tint: warmAmber, paused: reduceMotion)
+
             case .runningCommand:
-                ITermMicroSpinner(tint: isSelected ? mint : skyBlue, paused: reduceMotion)
+                ITermMicroSpinner(tint: warmAmber, paused: reduceMotion)
+
+            case .interactiveIdle:
+                if !isSelected && tab.hasCompletedUnreadTask {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(mint)
+                        .help("后台任务已完成，等待输入")
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(skyBlue)
+                        .help("交互式 CLI 空闲等待输入")
+                }
+
             case .interactiveTUI:
                 Image(systemName: "apple.terminal")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(MonitorColor.blue)
+
             case .idlePrompt:
-                if !isSelected && tab.hasUnreadOutput {
+                if !isSelected && tab.hasCompletedUnreadTask {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(mint)
+                        .help("后台命令已执行完成")
+                } else if !isSelected && tab.hasUnreadOutput {
                     Circle()
                         .fill(skyBlue)
                         .frame(width: 6, height: 6)
@@ -2029,13 +2941,15 @@ private struct TerminalTabChip: View {
                         .help("后台终端有新输出")
                 } else {
                     Circle()
-                        .fill(mint.opacity(isSelected ? 0.95 : 0.58))
-                        .frame(width: 6, height: 6)
+                        .fill(isSelected ? mint.opacity(0.9) : secondary.opacity(0.40))
+                        .frame(width: 5.5, height: 5.5)
                 }
+
             case .abnormal:
-                Circle()
-                    .fill(coralRed)
-                    .frame(width: 6, height: 6)
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(coralRed)
+
             case .unstarted:
                 Circle()
                     .strokeBorder(secondary.opacity(0.45), lineWidth: 1.2)
@@ -2045,7 +2959,7 @@ private struct TerminalTabChip: View {
     }
 
     private var tooltipText: String {
-        var parts = [tab.tabServerTitle, tab.tabActivitySubtitle]
+        var parts = [displayTitle, tab.tabActivitySubtitle]
         if !tab.remoteDirectory.isEmpty && !tab.tabActivitySubtitle.contains(tab.remoteDirectory) {
             parts.append(tab.remoteDirectory)
         }
@@ -2316,6 +3230,20 @@ private struct SSHLightningStatusIndicator: View {
     }
 }
 
+private struct TerminalEmulatorSurface: View, Equatable {
+    let sessionID: UUID
+    let view: SSHShellView
+
+    nonisolated static func == (lhs: TerminalEmulatorSurface, rhs: TerminalEmulatorSurface) -> Bool {
+        lhs.sessionID == rhs.sessionID && lhs.view === rhs.view
+    }
+
+    var body: some View {
+        TerminalEmulator(view: view)
+            .id(sessionID)
+    }
+}
+
 private struct TerminalEmulator: NSViewRepresentable {
     let view: SSHShellView
     func makeNSView(context: Context) -> TerminalContainer { TerminalContainer(terminal: view) }
@@ -2350,8 +3278,12 @@ private final class TerminalContainer: NSView {
     }
 }
 
-private struct TerminalGlass: NSViewRepresentable {
+private struct TerminalGlass: NSViewRepresentable, Equatable {
     let isDark: Bool
+
+    nonisolated static func == (lhs: TerminalGlass, rhs: TerminalGlass) -> Bool {
+        lhs.isDark == rhs.isDark
+    }
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = isDark ? .hudWindow : .underWindowBackground
@@ -2360,6 +3292,9 @@ private struct TerminalGlass: NSViewRepresentable {
         return view
     }
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = isDark ? .hudWindow : .underWindowBackground
+        let targetMaterial: NSVisualEffectView.Material = isDark ? .hudWindow : .underWindowBackground
+        if nsView.material != targetMaterial {
+            nsView.material = targetMaterial
+        }
     }
 }

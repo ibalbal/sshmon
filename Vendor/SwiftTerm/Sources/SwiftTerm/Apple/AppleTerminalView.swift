@@ -30,6 +30,7 @@ public typealias TTImage = UIImage
 
 #if os(macOS)
 import AppKit
+import QuartzCore
 typealias TTColor = NSColor
 typealias TTFont = NSFont
 typealias TTRect = CGRect
@@ -145,7 +146,7 @@ extension TerminalView {
         self.cellDimension = computeFontDimensions ()
         #if os(macOS)
         // Font/spacing changes are a resize, not a soft reset of the remote TUI.
-        _ = processSizeChange(newSize: frame.size)
+        _ = processSizeChange(newSize: bounds.size)
         updateCursorPosition()
         #else
         let newCols = Int(frame.width / cellDimension.width)
@@ -165,6 +166,9 @@ extension TerminalView {
     {
         guard let caretView else { return }
         caretView.frame.size = CGSize(width: cellDimension.width, height: cellDimension.height)
+        #if os(macOS)
+        caretView.invalidateCachedText()
+        #endif
         caretView.updateCursorStyle()
     }
     
@@ -200,12 +204,17 @@ extension TerminalView {
             addSubview(v)
             caretView = v
         } else {
+            if caretView.superview !== self {
+                addSubview(caretView)
+            }
             updateCaretView ()
         }
         
         search = SearchService (terminal: terminal)
         
         #if os(macOS)
+        captureCommittedViewport()
+        updateCursorPosition()
         needsDisplay = true
         #else
         setNeedsDisplay(frame)
@@ -228,6 +237,10 @@ extension TerminalView {
         if newCols != terminal.cols || newRows != terminal.rows {
             selection.active = false
             terminal.resize (cols: newCols, rows: newRows)
+            #if os(macOS)
+            pendingFrameHasErase = false
+            captureCommittedViewport()
+            #endif
             
             // These used to be outside
             accessibility.invalidate ()
@@ -363,6 +376,9 @@ extension TerminalView {
     {
         urlAttributes = [:]
         attributes = [:]
+        #if os(macOS)
+        rowRenderCache.removeAll(keepingCapacity: true)
+        #endif
         
         terminal.updateFullScreen ()
         queuePendingDisplay()
@@ -397,6 +413,7 @@ extension TerminalView {
         colorsChanged ()
     }
 
+    #if !os(macOS)
     public func synchronizedOutputChanged (source: Terminal, active: Bool)
     {
         guard !active else {
@@ -405,6 +422,7 @@ extension TerminalView {
         updateScroller()
         updateDisplay(notifyAccessibility: true)
     }
+    #endif
 
     public func setBackgroundColor(source: Terminal, color: Color) {
         // Can not implement this until I change the color to not be this struct
@@ -1231,8 +1249,28 @@ extension TerminalView {
 
     
     #if os(macOS)
+    func captureCommittedViewport() {
+        guard let terminal else { return }
+        let displayBuffer = terminal.displayBuffer
+        let startRow = max(0, displayBuffer.yDisp)
+        let endRow = max(startRow, min(displayBuffer.lines.count, startRow + displayBuffer.rows))
+        var snapshotLines: [BufferLine] = []
+        snapshotLines.reserveCapacity(endRow - startRow)
+        for idx in startRow..<endRow {
+            snapshotLines.append(BufferLine(from: displayBuffer.lines[idx]))
+        }
+        committedViewport = CommittedViewportSnapshot(
+            lines: snapshotLines,
+            yDisp: startRow,
+            yBase: displayBuffer.yBase,
+            cols: displayBuffer.cols,
+            rows: displayBuffer.rows,
+            totalLines: displayBuffer.lines.count
+        )
+    }
+
     private func cachedOrBuildRowRenderEntry(row: Int, line: BufferLine, cols: Int) -> CachedRowRenderEntry {
-        let lineID = ObjectIdentifier(line)
+        let lineID = line.cacheIdentity
         let selectionCols = selectedColumnsRange(row: row, cols: cols)
         let cmdRelevant = (linkHighlightMode == .alwaysWithModifier) ? commandActive : false
         let hoveredLinkCols: Range<Int>?
@@ -1314,8 +1352,29 @@ extension TerminalView {
         let yOffset = ceil(lineDescent+lineLeading)
         let displayBuffer = terminal.displayBuffer
 
+        #if os(macOS)
+        let activeCommitted: CommittedViewportSnapshot?
+        if !terminal.isSynchronizedOutputActive,
+           pendingFrameHasErase,
+           displayWorkItem != nil,
+           let snap = committedViewport,
+           snap.cols == displayBuffer.cols,
+           snap.rows == displayBuffer.rows {
+            activeCommitted = snap
+        } else {
+            activeCommitted = nil
+        }
+        let effectiveBufferOffset = activeCommitted?.yDisp ?? bufferOffset
+        let effectiveCols = activeCommitted?.cols ?? displayBuffer.cols
+        let effectiveTotalLines = activeCommitted?.totalLines ?? displayBuffer.lines.count
+        #else
+        let effectiveBufferOffset = bufferOffset
+        let effectiveCols = displayBuffer.cols
+        let effectiveTotalLines = displayBuffer.lines.count
+        #endif
+
         func calcLineOffset (forRow: Int) -> CGFloat {
-            cellDimension.height * CGFloat (forRow-bufferOffset+1)
+            cellDimension.height * CGFloat (forRow - effectiveBufferOffset + 1)
         }
         // draw lines
         #if os(iOS) || os(visionOS)
@@ -1332,12 +1391,12 @@ extension TerminalView {
         // On Mac, include ±1 neighboring row so cross-row CJK/NerdFont ascenders & descenders
         // are cleanly redrawn within the clipped dirtyRect.
         let cellHeight = cellDimension.height
-        let boundsMaxY = bounds.maxY
-        let firstRow = max(0, displayBuffer.yDisp + Int(floor((boundsMaxY - dirtyRect.maxY) / cellHeight)) - 1)
-        let lastRow = displayBuffer.yDisp + Int(ceil((boundsMaxY - dirtyRect.minY) / cellHeight)) + 1
+        let boundsHeight = bounds.height
+        let firstRow = max(0, effectiveBufferOffset + Int(floor((boundsHeight - dirtyRect.maxY) / cellHeight)) - 1)
+        let lastRow = effectiveBufferOffset + Int(ceil((boundsHeight - dirtyRect.minY) / cellHeight)) + 1
         #endif
 
-        let isAltBuffer = terminal.isCurrentBufferAlternate
+        let isAltBuffer = terminal.isDisplayBufferAlternate
         var virtualPlacementsByImageId: [UInt32: [KittyPlacementRecord]] = [:]
         if !terminal.kittyGraphicsState.placementsByKey.isEmpty {
             for record in terminal.kittyGraphicsState.placementsByKey.values where record.isVirtual && record.isAlternateBuffer == isAltBuffer {
@@ -1346,16 +1405,35 @@ extension TerminalView {
         }
         var placeholderImageCache: [UInt32: TTImage] = [:]
 
+        if firstRow <= lastRow {
         for row in firstRow...lastRow {
-            if row < 0 {
+            if row < 0 || row >= effectiveTotalLines {
                 continue
             }
-            if row >= displayBuffer.lines.count {
-                continue
+            #if os(macOS)
+            let line: BufferLine
+            if let snap = activeCommitted {
+                let localIdx = row - snap.yDisp
+                guard localIdx >= 0 && localIdx < snap.lines.count else {
+                    continue
+                }
+                line = snap.lines[localIdx]
+            } else {
+                guard row < displayBuffer.lines.count else {
+                    continue
+                }
+                line = displayBuffer.lines[row]
             }
-            let renderMode = displayBuffer.lines [row].renderMode
+            #else
+            let line = displayBuffer.lines[row]
+            #endif
+            let renderMode = line.renderMode
             let lineOffset = calcLineOffset(forRow: row)
+            #if os(macOS)
+            let lineOrigin = CGPoint(x: 0, y: boundsHeight - lineOffset)
+            #else
             let lineOrigin = CGPoint(x: 0, y: frame.height - lineOffset)
+            #endif
             
             switch renderMode {
             case .single:
@@ -1423,8 +1501,7 @@ extension TerminalView {
                 continue
             }
             #endif
-            let line = displayBuffer.lines [row]
-            let rowEntry = cachedOrBuildRowRenderEntry(row: row, line: line, cols: displayBuffer.cols)
+            let rowEntry = cachedOrBuildRowRenderEntry(row: row, line: line, cols: effectiveCols)
             let lineInfo = rowEntry.lineInfo
             let rowBase = lineOrigin.y + cellDimension.height
             var underTextImages: [AppleImage] = []
@@ -1484,43 +1561,73 @@ extension TerminalView {
                     let endColumn = isSingleCellSegment
                         ? startColumn + prepared.segment.columnWidth
                         : startColumn + (runGlyphsCount * prepared.segment.columnWidth)
-                    var backgroundColor: TTColor?
-                    if runAttributes.keys.contains(.selectionBackgroundColor) {
-                        backgroundColor = runAttributes[.selectionBackgroundColor] as? TTColor
-                    } else if runAttributes.keys.contains(.backgroundColor) {
-                        backgroundColor = runAttributes[.backgroundColor] as? TTColor
-                    }
+                    let columnSpan = max(0, endColumn - startColumn)
+                    if columnSpan > 0 {
+                        var rect = CGRect(
+                            x: lineOrigin.x + (CGFloat(startColumn) * cellDimension.width),
+                            y: lineOrigin.y,
+                            width: CGFloat(columnSpan) * cellDimension.width,
+                            height: cellDimension.height)
 
-                    if let backgroundColor = backgroundColor {
-                        let columnSpan = max(0, endColumn - startColumn)
-                        if columnSpan > 0 {
-                            context.setFillColor(backgroundColor.cgColor)
-
-                            var rect = CGRect(
-                                x: lineOrigin.x + (CGFloat(startColumn) * cellDimension.width),
-                                y: lineOrigin.y,
-                                width: CGFloat(columnSpan) * cellDimension.width,
-                                height: cellDimension.height)
-
-                            #if (lastLineExtends)
-                            if (row-displayBuffer.yDisp) >= displayBuffer.rows - 1 {
-                                let missing = frame.height - (cellDimension.height + CGFloat(row) + 1)
-                                rect.size.height += missing
-                                rect.origin.y -= missing
-                            }
-                            #endif
-
-                            if endColumn >= terminal.cols {
-                                rect.size.width = frame.width - rect.origin.x
-                            }
-
+                        #if (lastLineExtends)
+                        if (row - effectiveBufferOffset) >= displayBuffer.rows - 1 {
                             #if os(macOS)
-                            backgroundColor.setFill()
-                            rect.fill()
+                            let missing = boundsHeight - (cellDimension.height + CGFloat(row) + 1)
                             #else
-                            context.fill(rect)
+                            let missing = frame.height - (cellDimension.height + CGFloat(row) + 1)
+                            #endif
+                            rect.size.height += missing
+                            rect.origin.y -= missing
+                        }
+                        #endif
+
+                        if endColumn >= effectiveCols {
+                            #if os(macOS)
+                            rect.size.width = bounds.width - rect.origin.x
+                            #else
+                            rect.size.width = frame.width - rect.origin.x
                             #endif
                         }
+
+                        #if os(macOS)
+                        let cellBg = runAttributes[.backgroundColor] as? TTColor
+                        let selBg = runAttributes[.selectionBackgroundColor] as? TTColor
+                        if clearsDefaultBackground {
+                            if let cellBg, cellBg.cgColor.alpha > 0 {
+                                context.setFillColor(cellBg.cgColor)
+                                context.fill(rect)
+                            }
+                            if let selBg, selBg.cgColor.alpha > 0 {
+                                context.setFillColor(selBg.cgColor)
+                                context.fill(rect)
+                            }
+                        } else {
+                            if let cellBg {
+                                cellBg.setFill()
+                                rect.fill()
+                            }
+                            if let selBg {
+                                if selBg.cgColor.alpha < 1.0 {
+                                    context.setFillColor(selBg.cgColor)
+                                    context.fill(rect)
+                                } else {
+                                    selBg.setFill()
+                                    rect.fill()
+                                }
+                            }
+                        }
+                        #else
+                        var backgroundColor: TTColor?
+                        if runAttributes.keys.contains(.selectionBackgroundColor) {
+                            backgroundColor = runAttributes[.selectionBackgroundColor] as? TTColor
+                        } else if runAttributes.keys.contains(.backgroundColor) {
+                            backgroundColor = runAttributes[.backgroundColor] as? TTColor
+                        }
+                        if let backgroundColor {
+                            context.setFillColor(backgroundColor.cgColor)
+                            context.fill(rect)
+                        }
+                        #endif
                     }
                     drewSingleCellBackground = true
                     processedGlyphs += runGlyphsCount
@@ -1688,6 +1795,7 @@ extension TerminalView {
                 context.restoreGState()
             }
         }
+        }
         
 #if os(macOS)
         // Fills gaps at the end with the default terminal background
@@ -1763,12 +1871,23 @@ extension TerminalView {
     func updateDisplay (notifyAccessibility: Bool)
     {
         if terminal.isSynchronizedOutputActive {
+            #if os(macOS)
+            displayWorkItem?.cancel()
+            displayWorkItem = nil
+            coalesceWindowStartNs = 0
+            #endif
             pendingDisplay = false
             return
         }
         defer { pendingDisplay = false }
         #if os(macOS)
+        displayWorkItem?.cancel()
+        displayWorkItem = nil
+        coalesceWindowStartNs = 0
+        pendingFrameHasErase = false
+        completedSyncFrameInFeed = false
         lastDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
+        captureCommittedViewport()
         #endif
         updateCursorPosition()
         guard let (rowStart, rowEnd) = terminal.getUpdateRange () else {
@@ -1787,7 +1906,7 @@ extension TerminalView {
                 
         #if os(macOS)
         let region: CGRect
-        if disableFullRedrawOnAnyChanges {
+        if disableFullRedrawOnAnyChanges && !clearsDefaultBackground {
             let baseLine = bounds.height
             var dirty = CGRect (x: 0,
                                 y: baseLine - (cellDimension.height + CGFloat(rowEnd) * cellDimension.height),
@@ -1870,29 +1989,65 @@ extension TerminalView {
     func updateCursorPosition()
     {
         guard let caretView else { return }
-        //let lineOrigin = CGPoint(x: 0, y: frame.height - (cellDimension.height * (CGFloat(terminal.buffer.y - terminal.buffer.yDisp + 1))))
-        //caretView.frame.origin = CGPoint(x: lineOrigin.x + (cellDimension.width * CGFloat(terminal.buffer.x)), y: lineOrigin.y)
+        if caretView.superview !== self {
+            addSubview(caretView)
+        }
         let buffer = terminal.displayBuffer
         let vy = buffer.yBase + buffer.y
-        
-        if vy >= buffer.yDisp + buffer.rows {
-            caretView.removeFromSuperview()
-            return
-        } else if terminal.cursorHidden == false && caretView.superview != self {
-            addSubview(caretView)
-        } else if terminal.cursorHidden == true && caretView.superview == self {
-            caretView.removeFromSuperview()
-        }
-        let doublePosition = buffer.lines [vy].renderMode == .single ? 1.0 : 2.0
-        #if os(iOS) || os(visionOS)
-        let offset = (cellDimension.height * (CGFloat(buffer.y+(buffer.yBase))))
-        let lineOrigin = CGPoint(x: 0, y: offset)
+
+        #if os(macOS)
+        #if canImport(MetalKit)
+        let metalActive = isUsingMetalRenderer
         #else
-        let offset = (cellDimension.height * (CGFloat(buffer.y-(buffer.yDisp-buffer.yBase)+1)))
-        let lineOrigin = CGPoint(x: 0, y: frame.height - offset)
+        let metalActive = false
         #endif
-        caretView.frame.origin = CGPoint(x: lineOrigin.x + (cellDimension.width * doublePosition * CGFloat(buffer.x)), y: lineOrigin.y)
-        caretView.setText (ch: buffer.lines [vy][buffer.x])
+        let inViewport = vy >= buffer.yDisp && vy < buffer.yDisp + buffer.rows
+        let validLine = vy >= 0 && vy < buffer.lines.count
+        let shouldHide = metalActive || terminal.displayCursorHidden || !inViewport || !validLine
+        let lineRenderMode: BufferLine.RenderLineMode = validLine ? buffer.lines[vy].renderMode : .single
+        let doublePosition: CGFloat = lineRenderMode == .single ? 1.0 : 2.0
+        let clampedX = max(0, min(buffer.x, max(0, buffer.cols - 1)))
+        let offset = cellDimension.height * CGFloat(buffer.y - (buffer.yDisp - buffer.yBase) + 1)
+        let lineOrigin = CGPoint(x: 0, y: bounds.height - offset)
+        let newOrigin = CGPoint(x: lineOrigin.x + (cellDimension.width * doublePosition * CGFloat(clampedX)), y: lineOrigin.y)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if inViewport && caretView.frame.origin != newOrigin {
+            caretView.frame.origin = newOrigin
+        }
+        if caretView.isHidden != shouldHide {
+            caretView.isHidden = shouldHide
+            if shouldHide {
+                caretView.disableAnimations()
+            } else {
+                caretView.updateCursorStyle()
+            }
+        }
+        CATransaction.commit()
+
+        if !shouldHide && validLine {
+            let line = buffer.lines[vy]
+            let ch = clampedX < line.count ? line[clampedX] : CharData.Null
+            caretView.setText(ch: ch)
+        }
+        #else
+        let validLine = vy >= 0 && vy < buffer.lines.count
+        let shouldHide = terminal.displayCursorHidden || vy < buffer.yDisp || vy >= buffer.yDisp + buffer.rows || !validLine
+        if caretView.isHidden != shouldHide {
+            caretView.isHidden = shouldHide
+        }
+        guard !shouldHide else {
+            return
+        }
+        let doublePosition = buffer.lines[vy].renderMode == .single ? 1.0 : 2.0
+        let clampedX = max(0, min(buffer.x, max(0, buffer.cols - 1)))
+        let offset = (cellDimension.height * (CGFloat(buffer.y + (buffer.yBase))))
+        let lineOrigin = CGPoint(x: 0, y: offset)
+        caretView.frame.origin = CGPoint(x: lineOrigin.x + (cellDimension.width * doublePosition * CGFloat(clampedX)), y: lineOrigin.y)
+        let line = buffer.lines[vy]
+        caretView.setText(ch: clampedX < line.count ? line[clampedX] : CharData.Null)
+        #endif
     }
     
     // Does not use a default argument and merge, because it is called back
@@ -1912,34 +2067,98 @@ extension TerminalView {
     // It is also cheap, so should be called when new data has been posted or received.
     func queuePendingDisplay ()
     {
+        #if os(macOS)
+        if terminal.consumePendingDestructiveErase() {
+            pendingFrameHasErase = true
+        }
+        if terminal.isSynchronizedOutputActive {
+            displayWorkItem?.cancel()
+            displayWorkItem = nil
+            coalesceWindowStartNs = 0
+            pendingDisplay = false
+            return
+        }
+
+        let minIntervalNs: UInt64 = 8_000_000
+        let quietSettleNs: UInt64 = 10_000_000
+        let maxCoalesceNs: UInt64 = 26_000_000
+        let now = DispatchTime.now().uptimeNanoseconds
+        let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
+
+        if completedSyncFrameInFeed && !pendingFrameHasErase {
+            completedSyncFrameInFeed = false
+            coalesceWindowStartNs = 0
+            displayWorkItem?.cancel()
+            pendingDisplay = true
+            let item = DispatchWorkItem { [weak self] in
+                self?.updateDisplay()
+            }
+            displayWorkItem = item
+            if elapsed >= minIntervalNs {
+                DispatchQueue.main.async(execute: item)
+            } else {
+                let remaining = minIntervalNs - elapsed
+                DispatchQueue.main.asyncAfter(
+                    deadline: DispatchTime(uptimeNanoseconds: now + remaining),
+                    execute: item)
+            }
+            return
+        }
+
+        let isSingleRowUpdate: Bool
+        if let (rStart, rEnd) = terminal.getUpdateRange() {
+            isSingleRowUpdate = (rEnd - rStart) <= 1
+        } else {
+            isSingleRowUpdate = true
+        }
+
+        if !pendingFrameHasErase && !terminal.cursorHidden && isSingleRowUpdate && elapsed >= minIntervalNs {
+            coalesceWindowStartNs = 0
+            displayWorkItem?.cancel()
+            pendingDisplay = true
+            let item = DispatchWorkItem { [weak self] in
+                self?.updateDisplay()
+            }
+            displayWorkItem = item
+            DispatchQueue.main.async(execute: item)
+            return
+        }
+
+        if !pendingDisplay || coalesceWindowStartNs == 0 {
+            coalesceWindowStartNs = now
+        }
+        pendingDisplay = true
+        displayWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.updateDisplay()
+        }
+        displayWorkItem = item
+        let targetNs = min(now + quietSettleNs, coalesceWindowStartNs + maxCoalesceNs)
+        if targetNs <= now {
+            DispatchQueue.main.async(execute: item)
+        } else {
+            DispatchQueue.main.asyncAfter(
+                deadline: DispatchTime(uptimeNanoseconds: targetNs),
+                execute: item)
+        }
+        #else
         if terminal.isSynchronizedOutputActive {
             return
         }
         if !pendingDisplay {
             pendingDisplay = true
-            let minIntervalNs: UInt64 = 8_000_000 // 120Hz frame budget
+            let minIntervalNs: UInt64 = 8_000_000
             let now = DispatchTime.now().uptimeNanoseconds
             let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
-            let isMultiRowRewrite: Bool
-            if let (rStart, rEnd) = terminal.getUpdateRange(), (rEnd - rStart) >= 2 {
-                isMultiRowRewrite = true
-            } else {
-                isMultiRowRewrite = false
-            }
-            // Single-row keystroke echoes paint on leading edge (0ms); multi-row TUI rewrites
-            // (e.g. Ink/Claude/Gemini `\e[2K\e[1A` split across SSH packets) coalesce over one
-            // 8ms 120Hz frame so half-erased intermediate screens never bounce on display.
-            if !isMultiRowRewrite && elapsed >= minIntervalNs {
+            if elapsed >= minIntervalNs {
                 DispatchQueue.main.async(execute: updateDisplay)
             } else {
-                let remaining = isMultiRowRewrite
-                    ? minIntervalNs
-                    : (minIntervalNs - elapsed)
                 DispatchQueue.main.asyncAfter(
-                    deadline: DispatchTime(uptimeNanoseconds: now + remaining),
+                    deadline: DispatchTime(uptimeNanoseconds: now + (minIntervalNs - elapsed)),
                     execute: updateDisplay)
             }
         }
+        #endif
     }
 
 #if canImport(MetalKit)
@@ -2085,6 +2304,11 @@ extension TerminalView {
         let displayBuffer = terminal.displayBuffer
         if row != displayBuffer.yDisp {
             terminal.setViewYDisp (row)
+            terminal.updateFullScreen ()
+            #if os(macOS)
+            pendingFrameHasErase = false
+            captureCommittedViewport()
+            #endif
             updateCursorPosition()
             #if canImport(MetalKit)
             if metalView != nil {
@@ -2144,6 +2368,9 @@ extension TerminalView {
       
     func feedPrepare()
     {
+        #if os(macOS)
+        isFeeding = true
+        #endif
         search.invalidate()
         // Preserve manual selection while output is streaming when mouse reporting is disabled.
         if allowMouseReporting && terminal.mouseMode != .off {
@@ -2154,6 +2381,9 @@ extension TerminalView {
     
     func feedFinish ()
     {
+        #if os(macOS)
+        isFeeding = false
+        #endif
         suspendDisplayUpdates ()
         if !terminal.isSynchronizedOutputActive {
             queuePendingDisplay()
@@ -2184,6 +2414,10 @@ extension TerminalView {
         terminal.resize (cols: cols, rows: rows)
         sizeChanged (source: terminal)
         terminal.softReset()
+        #if os(macOS)
+        pendingFrameHasErase = false
+        captureCommittedViewport()
+        #endif
     }
 
     /**
@@ -2194,6 +2428,10 @@ extension TerminalView {
     public func changeScrollback (_ newScrollback: Int?)
     {
         terminal.changeScrollback(newScrollback)
+        #if os(macOS)
+        pendingFrameHasErase = false
+        captureCommittedViewport()
+        #endif
         updateScroller()
         terminalDelegate?.scrolled(source: self, position: scrollPosition)
         queuePendingDisplay()
