@@ -1877,3 +1877,160 @@ func TestMagicSockReadFromReusesDeadlineTimer(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDarwinIOBlockStorageDiskstats(t *testing.T) {
+	realisticAppleSiliconIOreg := `+-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000b96, registered, matched, active, busy 0 (0 ms), retain 6>
+    {
+    }
+
++-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000b97, registered, matched, active, busy 0 (0 ms), retain 6>
+    {
+      "Statistics" = {"Operations (Write)"=0,"Bytes (Read)"=0,"Total Time (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=0}
+    }
+
++-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7, registered, matched, active, busy 0 (33 ms), retain 8>
+  | {
+  |   "IOClass" = "IOBlockStorageDriver"
+  |   "Statistics" = {"Operations (Write)"=1849201,"Latency Time (Write)"=0,"Bytes (Read)"=48192839168,"Errors (Write)"=0,"Total Time (Read)"=19283746500,"Latency Time (Read)"=0,"Total Time (Write)"=28374651200,"Bytes (Write)"=73829104640,"Operations (Read)"=2918273}
+  | }
+  | 
+  +-o APPLE SSD AP1024Z Media  <class IOMedia, id 0x100000af8, registered, matched, active, busy 0 (33 ms), retain 17>
+    | {
+    |   "Whole" = Yes
+    |   "BSD Name" = "disk0"
+    | }
+    +-o IOGUIDPartitionScheme  <class IOGUIDPartitionScheme, id 0x100000afd>
+      +-o Container@2  <class IOMedia, id 0x100000b02>
+        | {
+        |   "BSD Name" = "disk0s2"
+        | }
+        +-o AppleAPFSMedia  <class AppleAPFSMedia, id 0x100000b0b>
+          | {
+          |   "BSD Name" = "disk3"
+          | }
+
++-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x1000687ff, registered, matched, active, busy 0 (26 ms), retain 8>
+  | {
+  |   "Statistics" = {
+  |     "Bytes (Read)" = 1048576
+  |     "Bytes (Write)" = 524288
+  |     "Operations (Read)" = 64
+  |     "Operations (Write)" = 32
+  |     "Total Time (Read)" = 15000000
+  |     "Total Time (Write)" = 9000000
+  |   }
+  | }
+`
+
+	got := parseDarwinIOBlockStorageDiskstats(realisticAppleSiliconIOreg)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 active diskstats lines (skipping empty & 0-byte drivers), got %d: %+v", len(got), got)
+	}
+	want0 := fmt.Sprintf("1 0 disk0 2918273 0 %d 19283 1849201 0 %d 28374 0 0 0", 48192839168/512, 73829104640/512)
+	if got[0] != want0 {
+		t.Fatalf("diskstats[0] = %q, want %q", got[0], want0)
+	}
+	want1 := "1 1 disk1 64 0 2048 15 32 0 1024 9 0 0 0"
+	if got[1] != want1 {
+		t.Fatalf("diskstats[1] = %q, want %q", got[1], want1)
+	}
+
+	// Verify a single 0-byte driver is retained when no active driver exists
+	allZero := `+-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x1>
+  {
+    "Statistics" = {"Bytes (Read)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Operations (Write)"=0,"Total Time (Read)"=0,"Total Time (Write)"=0}
+  }`
+	zeroLines := parseDarwinIOBlockStorageDiskstats(allZero)
+	if len(zeroLines) != 1 || zeroLines[0] != "1 0 disk0 0 0 0 0 0 0 0 0 0 0 0" {
+		t.Fatalf("unexpected all-zero diskstats fallback: %+v", zeroLines)
+	}
+}
+
+func TestParsePSDirectProcesses(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("    1 Ss     0.4   18432 /sbin/launchd\n")
+	b.WriteString("  412 R+   185.6  614400 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome Helper (Renderer)\n")
+	b.WriteString("  518 S     22.5  131072 /usr/sbin/sshd\n")
+	b.WriteString("  519 S     22.5  262144 /Applications/Warp.app/Contents/MacOS/stable\n")
+	b.WriteString("   88 I      1.2       0 [kworker/u16:2-events_unbound]\n")
+	for i := 0; i < 70; i++ {
+		fmt.Fprintf(&b, "%5d S      0.1    %4d /usr/bin/worker-%d\n", 1000+i, 1000+i, i)
+	}
+
+	procs := parsePSDirectProcesses(b.String())
+	if len(procs) != 64 {
+		t.Fatalf("expected top 64 processes cap, got %d", len(procs))
+	}
+	if procs[0].PID != 412 || procs[0].Name != "Google Chrome Helper (Renderer)" || procs[0].State != "R+" || procs[0].CPUPercent != 185.6 || procs[0].RSSKilobytes != 614400 {
+		t.Fatalf("unexpected top process[0]: %+v", procs[0])
+	}
+	// Tie-break equal %cpu (22.5) by higher RSS descending
+	if procs[1].PID != 519 || procs[1].Name != "stable" || procs[2].PID != 518 || procs[2].Name != "sshd" {
+		t.Fatalf("unexpected tie-break order: [1]=%+v [2]=%+v", procs[1], procs[2])
+	}
+	if procs[3].PID != 88 || procs[3].Name != "[kworker/u16:2-events_unbound]" {
+		t.Fatalf("expected Linux kernel worker name preserved intact, got %+v", procs[3])
+	}
+}
+
+func TestSubSecondMonotonicUptimeAndContainersFrames(t *testing.T) {
+	c := newMetricsCollector()
+	u1 := c.currentUptime()
+	time.Sleep(15 * time.Millisecond)
+	u2 := c.currentUptime()
+	time.Sleep(15 * time.Millisecond)
+	u3 := c.currentUptime()
+
+	if !(u2 > u1 && u3 > u2) {
+		t.Fatalf("expected strictly increasing sub-second monotonic uptime: u1=%f u2=%f u3=%f", u1, u2, u3)
+	}
+	if u3-u1 >= 2.0 {
+		t.Fatalf("unexpected uptime jump over 30ms: u1=%f u3=%f", u1, u3)
+	}
+
+	// 1. Not installed
+	notInst := collectContainersFrameWith("boot-1", 5, 42.5, "", func(time.Duration, string, ...string) (string, error) {
+		t.Fatal("runner must not be called when cli is empty")
+		return "", nil
+	})
+	if notInst.State != "notInstalled" || notInst.Message != "未安装 Docker / OrbStack" {
+		t.Fatalf("unexpected notInstalled frame: %+v", notInst)
+	}
+
+	// 2. Engine not running
+	stopped := collectContainersFrameWith("boot-1", 5, 42.5, "/opt/homebrew/bin/docker", func(time.Duration, string, ...string) (string, error) {
+		return "", fmt.Errorf("Cannot connect to the Docker daemon")
+	})
+	if stopped.State != "unavailable" || stopped.Message != "容器引擎未运行" {
+		t.Fatalf("unexpected unavailable frame: %+v", stopped)
+	}
+
+	// 3. Engine running with empty container list -> emits explicit "containerList":[]
+	emptyRunning := collectContainersFrameWith("boot-1", 5, 42.5, "/opt/homebrew/bin/docker", func(_ time.Duration, _ string, args ...string) (string, error) {
+		if len(args) > 0 && args[0] == "stats" {
+			t.Fatal("stats must not be invoked when container list is empty")
+		}
+		return "\n", nil
+	})
+	var emptyBuf bytes.Buffer
+	if err := writeSM2Frame(&emptyBuf, emptyRunning); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(emptyBuf.String(), `"state":"available"`) || !strings.Contains(emptyBuf.String(), `"containerList":[]`) {
+		t.Fatalf("expected available frame with explicit empty containerList, got %s", emptyBuf.String())
+	}
+
+	// 4. Engine running with active containers -> collects both ps and stats
+	active := collectContainersFrameWith("boot-1", 10, 47.5, "/opt/homebrew/bin/docker", func(_ time.Duration, _ string, args ...string) (string, error) {
+		if args[0] == "ps" {
+			return "{\"ID\":\"c1\",\"Names\":\"redis\",\"State\":\"running\",\"Status\":\"Up 1h\"}\n", nil
+		}
+		if args[0] == "stats" {
+			return "{\"ID\":\"c1\",\"Name\":\"redis\",\"CPUPerc\":\"2.5%\",\"MemUsage\":\"32MiB / 1GiB\",\"MemPerc\":\"3.1%\"}\n", nil
+		}
+		return "", fmt.Errorf("unexpected args: %v", args)
+	})
+	if active.State != "available" || len(active.ContainerList) != 1 || len(active.ContainerStats) != 1 {
+		t.Fatalf("unexpected active containers frame: %+v", active)
+	}
+}

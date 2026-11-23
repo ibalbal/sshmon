@@ -91,6 +91,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
                 for: terminalSession,
                 tabsProvider: { [weak self] in self?.openTabs ?? [] },
                 addSameServerTab: { [weak self] in self?.addSameServerTab() },
+                openTabInCurrentDirectory: { [weak self] tabID in self?.openTabInCurrentDirectory(from: tabID) },
                 closeTab: { [weak self] tabID in self?.closeTab(tabID) },
                 selectTab: { [weak self] tabID in self?.selectTab(tabID) }
             )
@@ -281,7 +282,11 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         target.activate(in: panel, focus: true)
     }
 
-    func addSameServerTab() {
+    func hasOpenTab(_ tabID: UUID) -> Bool {
+        openTabs.contains(where: { $0.id == tabID }) || terminalSession?.id == tabID
+    }
+
+    func addSameServerTab(initialDirectory: String? = nil) {
         let hostID = terminalSession?.server.id ?? model.server.id
         let created = createAdditionalTabProvider?(hostID)
             ?? SSHTerminalSession(
@@ -290,7 +295,34 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
                 isDemo: model.isDemo,
                 presenter: AuthenticationPresenter()
             )
+        if let initialDirectory, !initialDirectory.isEmpty {
+            created.queueInitialDirectory(initialDirectory)
+        }
         if let lastIdx = openTabs.lastIndex(where: { $0.server.id == hostID }) {
+            openTabs.insert(created, at: lastIdx + 1)
+        } else {
+            openTabs.append(created)
+        }
+        selectTab(created.id)
+    }
+
+    func openTabInCurrentDirectory(from sourceTabID: UUID) {
+        let sourceTab = openTabs.first(where: { $0.id == sourceTabID }) ?? terminalSession
+        let hostID = sourceTab?.server.id ?? model.server.id
+        let server = sourceTab?.server ?? model.server
+        let created = createAdditionalTabProvider?(hostID)
+            ?? SSHTerminalSession(
+                instanceNumber: openTabs.filter { $0.server.id == hostID }.count + 1,
+                server: server,
+                isDemo: model.isDemo,
+                presenter: AuthenticationPresenter()
+            )
+        if let dir = sourceTab?.currentWorkingDirectoryForNewTab {
+            created.queueInitialDirectory(dir)
+        }
+        if let sourceIdx = openTabs.firstIndex(where: { $0.id == sourceTabID }) {
+            openTabs.insert(created, at: sourceIdx + 1)
+        } else if let lastIdx = openTabs.lastIndex(where: { $0.server.id == hostID }) {
             openTabs.insert(created, at: lastIdx + 1)
         } else {
             openTabs.append(created)
@@ -313,6 +345,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         let removed = openTabs.remove(at: idx)
         removed.isPresented = false
         removed.inputFocused = false
+        removed.stop()
         removeUnusedTabProvider?(tabID)
         if openTabs.isEmpty {
             terminalSession = nil
@@ -363,6 +396,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             selectTerminalTab: { [weak self] tabID in self?.selectTab(tabID) },
             closeTerminalTab: { [weak self] tabID in self?.closeTab(tabID) },
             addSameServerTab: { [weak self] in self?.addSameServerTab() },
+            openTabInCurrentDirectory: { [weak self] tabID in self?.openTabInCurrentDirectory(from: tabID) },
             openServerTab: { [weak self] serverID in self?.openServerTab(serverID) },
             onColumnWidthsAdjusted: { [weak self] _, nextSFTP in
                 guard let self else { return }

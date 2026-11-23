@@ -20,6 +20,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var toggleOptionAsMetaRequested: (() -> Void)?
     var reconnectRequested: (() -> Void)?
     var newTabRequested: (() -> Void)?
+    var newTabInCurrentDirectoryRequested: (() -> Void)?
     var closeTabRequested: (() -> Void)?
     var switchTabByDeltaRequested: ((Int) -> Void)?
     var selectTabIndexRequested: ((Int) -> Void)?
@@ -403,13 +404,27 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         optionMetaItem.isEnabled = true
         menu.addItem(optionMetaItem)
 
-        if let connectionItem = connectionMenuAction?() {
+        let hasNewTabInCurrentDir = (newTabInCurrentDirectoryRequested != nil)
+        let connectionItem = connectionMenuAction?()
+        if hasNewTabInCurrentDir || connectionItem != nil {
             menu.addItem(.separator())
-            let sshItem = NSMenuItem(title: connectionItem.title, action: #selector(contextPerformConnectionAction(_:)), keyEquivalent: "")
-            sshItem.target = self
-            sshItem.representedObject = connectionItem.action
-            sshItem.isEnabled = true
-            menu.addItem(sshItem)
+            if hasNewTabInCurrentDir {
+                let newTabInDirItem = NSMenuItem(
+                    title: "在当前路径新开标签页",
+                    action: #selector(contextOpenNewTabInCurrentDirectory(_:)),
+                    keyEquivalent: ""
+                )
+                newTabInDirItem.target = self
+                newTabInDirItem.isEnabled = true
+                menu.addItem(newTabInDirItem)
+            }
+            if let connectionItem {
+                let sshItem = NSMenuItem(title: connectionItem.title, action: #selector(contextPerformConnectionAction(_:)), keyEquivalent: "")
+                sshItem.target = self
+                sshItem.representedObject = connectionItem.action
+                sshItem.isEnabled = true
+                menu.addItem(sshItem)
+            }
         }
 
         return menu
@@ -417,6 +432,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     @objc private func contextFindInOutput(_ sender: Any?) { findInOutput() }
     @objc private func contextClearScreen(_ sender: Any?) { clearRequested?() }
+    @objc private func contextOpenNewTabInCurrentDirectory(_ sender: Any?) { newTabInCurrentDirectoryRequested?() }
 
     @objc private func contextToggleOptionAsMeta(_ sender: Any?) {
         if let toggleOptionAsMetaRequested {
@@ -438,6 +454,8 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         switch item.action {
         case #selector(paste(_:)):
             return acceptsShellInput
+        case #selector(contextOpenNewTabInCurrentDirectory(_:)):
+            return newTabInCurrentDirectoryRequested != nil
         case #selector(contextFindInOutput(_:)),
              #selector(contextClearScreen(_:)),
              #selector(contextToggleOptionAsMeta(_:)),

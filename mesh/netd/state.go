@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	DaemonVersion  = "0.7.4"
+	DaemonVersion  = "0.7.5"
 	identityFile   = "identity.json"
 	sessionFile    = "session.json"
 	knownPeersFile = "known_peers.json"

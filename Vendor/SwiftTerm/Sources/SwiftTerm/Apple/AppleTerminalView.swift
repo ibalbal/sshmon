@@ -1400,9 +1400,11 @@ extension TerminalView {
     }
     #endif
 
-    // TODO: this should not render any lines outside the dirtyRect
     func drawTerminalContents (dirtyRect: TTRect, context: CGContext, bufferOffset: Int)
     {
+        guard cellDimension != nil, cellDimension.height > 0, !dirtyRect.isNull, !dirtyRect.isEmpty else {
+            return
+        }
         let lineDescent = CTFontGetDescent(fontSet.normal)
         let lineLeading = CTFontGetLeading(fontSet.normal)
         let yOffset = ceil(lineDescent+lineLeading)
@@ -1449,7 +1451,7 @@ extension TerminalView {
         let cellHeight = cellDimension.height
         let boundsHeight = bounds.height
         let firstRow = max(0, effectiveBufferOffset + Int(floor((boundsHeight - dirtyRect.maxY) / cellHeight)) - 1)
-        let lastRow = effectiveBufferOffset + Int(ceil((boundsHeight - dirtyRect.minY) / cellHeight)) + 1
+        let lastRow = min(max(0, effectiveTotalLines - 1), effectiveBufferOffset + Int(ceil((boundsHeight - dirtyRect.minY) / cellHeight)) + 1)
         #endif
 
         let isAltBuffer = terminal.isDisplayBufferAlternate
@@ -1461,7 +1463,7 @@ extension TerminalView {
         }
         var placeholderImageCache: [UInt32: TTImage] = [:]
 
-        if firstRow <= lastRow {
+        if effectiveTotalLines > 0 && firstRow <= lastRow {
         for row in firstRow...lastRow {
             if row < 0 || row >= effectiveTotalLines {
                 continue
@@ -1487,6 +1489,15 @@ extension TerminalView {
             let lineOffset = calcLineOffset(forRow: row)
             #if os(macOS)
             let lineOrigin = CGPoint(x: 0, y: boundsHeight - lineOffset)
+            let overhangBand = CGRect(
+                x: 0,
+                y: lineOrigin.y - cellHeight * 0.5,
+                width: bounds.width,
+                height: cellHeight * 2.0
+            )
+            if !overhangBand.intersects(dirtyRect) {
+                continue
+            }
             #else
             let lineOrigin = CGPoint(x: 0, y: frame.height - lineOffset)
             #endif
@@ -1497,7 +1508,12 @@ extension TerminalView {
             case .doubledDown:
                 context.saveGState()
                 let pivot = lineOrigin.y
-                let lineRect = CGRect (origin: CGPoint (x: 0, y: lineOrigin.y), size: CGSize (width: dirtyRect.width, height: cellDimension.height))
+                #if os(macOS)
+                let lineWidth = bounds.width
+                #else
+                let lineWidth = dirtyRect.width
+                #endif
+                let lineRect = CGRect (origin: CGPoint (x: 0, y: lineOrigin.y), size: CGSize (width: lineWidth, height: cellDimension.height))
                 context.clip(to: [lineRect])
                 // Debug aid
                 //  context.setFillColor(CGColor(red: 0, green: Double (row)/25.0, blue: 0, alpha: 1))
@@ -1510,7 +1526,12 @@ extension TerminalView {
             case .doubledTop:
                 context.saveGState()
                 let pivot = lineOrigin.y + cellDimension.height
-                let lineRect = CGRect (origin: CGPoint (x: 0, y: lineOrigin.y), size: CGSize (width: dirtyRect.width, height: cellDimension.height))
+                #if os(macOS)
+                let lineWidth = bounds.width
+                #else
+                let lineWidth = dirtyRect.width
+                #endif
+                let lineRect = CGRect (origin: CGPoint (x: 0, y: lineOrigin.y), size: CGSize (width: lineWidth, height: cellDimension.height))
 
                 context.clip(to: [lineRect])
                 
@@ -1526,37 +1547,6 @@ extension TerminalView {
                 context.saveGState()
                 context.scaleBy (x: 2, y: 1)
             }
-            #if false
-            // This optimization is useful, but only if we can get proper exposed regions
-            // and while it works most of the time with the BigSur change, there is still
-            // a case where we just get full exposes despite requesting only a line
-            // repro: fill 300 lines, then clear screen then repeatedly output commands
-            // that produce 3-5 lines of text: while we send AppKit the right boundary,
-            // AppKit still send everything.  
-            let lineRect = CGRect (origin: lineOrigin, size: CGSize (width: dirtyRect.width, height: cellDimension.height))
-            
-            if !lineRect.intersects(dirtyRect) {
-                //print ("Skipping row \(row) because it does nto intersect")
-                continue
-            } 
-            #endif
-            #if os(macOS)
-            let overhangBand = CGRect(
-                x: 0,
-                y: lineOrigin.y - cellDimension.height,
-                width: bounds.width,
-                height: cellDimension.height * 3
-            )
-            if !overhangBand.intersects(dirtyRect) {
-                switch renderMode {
-                case .single:
-                    break
-                case .doubledDown, .doubledTop, .doubleWidth:
-                    context.restoreGState()
-                }
-                continue
-            }
-            #endif
             let rowEntry = cachedOrBuildRowRenderEntry(row: row, line: line, cols: effectiveCols)
             let lineInfo = rowEntry.lineInfo
             let rowBase = lineOrigin.y + cellDimension.height
@@ -1964,18 +1954,35 @@ extension TerminalView {
                 
         #if os(macOS)
         let region: CGRect
-        if disableFullRedrawOnAnyChanges && !clearsDefaultBackground {
+        if cellDimension != nil,
+           cellDimension.height > 0,
+           rowStart >= 0,
+           rowEnd >= rowStart,
+           rowEnd < terminal.rows,
+           !(rowStart == 0 && rowEnd >= terminal.rows - 1) {
+            let cellHeight = cellDimension.height
             let baseLine = bounds.height
-            var dirty = CGRect (x: 0,
-                                y: baseLine - (cellDimension.height + CGFloat(rowEnd) * cellDimension.height),
-                                width: bounds.width,
-                                height: CGFloat(rowEnd-rowStart + 1) * cellDimension.height)
-            dirty = dirty.insetBy(dx: 0, dy: -cellDimension.height)
+            var dirty = CGRect(
+                x: 0,
+                y: baseLine - (cellHeight + CGFloat(rowEnd) * cellHeight),
+                width: bounds.width,
+                height: CGFloat(rowEnd - rowStart + 1) * cellHeight
+            ).insetBy(dx: 0, dy: -cellHeight)
             if rowEnd >= terminal.rows - 1 {
                 let topY = dirty.maxY
-                dirty = CGRect (x: 0, y: 0, width: bounds.width, height: max(0, topY))
+                dirty = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, topY))
             }
-            region = pixelAlignedRect(dirty, scale: backingScaleFactor()).intersection(bounds)
+            if hasMarkedText(), let caretView {
+                let markedBand = CGRect(
+                    x: 0,
+                    y: caretView.frame.minY,
+                    width: bounds.width,
+                    height: max(cellHeight, caretView.frame.height)
+                ).insetBy(dx: 0, dy: -cellHeight)
+                dirty = dirty.union(markedBand)
+            }
+            let aligned = pixelAlignedRect(dirty, scale: backingScaleFactor()).intersection(bounds)
+            region = (aligned.isNull || aligned.isEmpty) ? bounds : aligned
         } else {
             region = bounds
         }

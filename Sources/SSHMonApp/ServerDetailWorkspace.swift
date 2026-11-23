@@ -26,6 +26,7 @@ struct ServerDetailWorkspace: View {
     var selectTerminalTab: (UUID) -> Void = { _ in }
     var closeTerminalTab: (UUID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
+    var openTabInCurrentDirectory: (UUID) -> Void = { _ in }
     var openServerTab: (UUID) -> Void = { _ in }
     var onColumnWidthsAdjusted: ((CGFloat?, CGFloat?) -> Void)? = nil
 
@@ -46,6 +47,7 @@ struct ServerDetailWorkspace: View {
             selectTerminalTab: selectTerminalTab,
             closeTerminalTab: closeTerminalTab,
             addSameServerTab: addSameServerTab,
+            openTabInCurrentDirectory: openTabInCurrentDirectory,
             openServerTab: openServerTab,
             onColumnWidthsAdjusted: onColumnWidthsAdjusted
         )
@@ -64,6 +66,7 @@ private struct ServerDetailColumnsStage: View {
     var selectTerminalTab: (UUID) -> Void
     var closeTerminalTab: (UUID) -> Void
     var addSameServerTab: () -> Void
+    var openTabInCurrentDirectory: (UUID) -> Void
     var openServerTab: (UUID) -> Void
     var onColumnWidthsAdjusted: ((CGFloat?, CGFloat?) -> Void)?
 
@@ -199,6 +202,7 @@ private struct ServerDetailColumnsStage: View {
                                 selectTab: selectTerminalTab,
                                 closeTab: closeTerminalTab,
                                 addSameServerTab: addSameServerTab,
+                                openTabInCurrentDirectory: openTabInCurrentDirectory,
                                 openServerTab: openServerTab,
                                 connect: connectTerminal,
                                 collapse: collapseTerminal
@@ -420,6 +424,7 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
     let selectTab: (UUID) -> Void
     let closeTab: (UUID) -> Void
     let addSameServerTab: () -> Void
+    let openTabInCurrentDirectory: (UUID) -> Void
     let openServerTab: (UUID) -> Void
     let connect: () -> Void
     let collapse: () -> Void
@@ -460,6 +465,7 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
             selectTab: selectTab,
             closeTab: closeTab,
             addSameServerTab: addSameServerTab,
+            openTabInCurrentDirectory: openTabInCurrentDirectory,
             openServerTab: openServerTab,
             connect: connect,
             collapse: collapse,

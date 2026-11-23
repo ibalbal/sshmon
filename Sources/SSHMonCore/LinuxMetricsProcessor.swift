@@ -47,7 +47,10 @@ struct LinuxMetricsProcessor {
         "/System/Volumes/xarts", "/System/Volumes/iSCPreboot", "/System/Volumes/Hardware"
     ]
     private static let cpuThermalDrivers: Set<String> = ["coretemp", "k10temp", "zenpower", "cpu_thermal", "cpu-thermal"]
-    private static let virtualInterfacePrefixes = ["veth", "docker", "br-", "virbr", "tun", "tap", "lo0", "ap", "awdl", "llw", "utun", "bridge"]
+    private static let virtualInterfacePrefixes = [
+        "veth", "docker", "br-", "virbr", "tun", "tap", "lo0", "ap", "awdl", "llw", "utun", "bridge",
+        "anpi", "gif", "stf", "pktap", "ipsec", "feth", "vlan", "xhc"
+    ]
     private var bootID: String?
     private var basicUptime: Double?
     private var cpuCounters: [String: [UInt64]] = [:]
@@ -102,7 +105,7 @@ struct LinuxMetricsProcessor {
             status("cpu", hasCPU ? (snapshot?.cpu?.overallPercent == nil ? .warmingUp : .available) : .unavailable, frame, receivedAt)
             status("network", networks.isEmpty ? .unavailable : .available, frame, receivedAt)
             status("disks", disks.isEmpty ? .unavailable : .available, frame, receivedAt,
-                   message: host.operatingSystem.hasPrefix("macOS ") ? "macOS 暂不支持磁盘 I/O 采集" : nil)
+                   message: disks.isEmpty && host.operatingSystem.hasPrefix("macOS ") ? "未能读取磁盘 I/O 计数器" : nil)
             basicUptime = frame.uptime
             snapshot?.receivedAt = receivedAt; snapshot?.serverUptime = frame.uptime; snapshot?.sequence = frame.sequence
         } else {
@@ -239,10 +242,11 @@ struct LinuxMetricsProcessor {
             guard fields.count >= 16 else { continue }
             next[name] = fields
             let previous = networkCounters[name]
+            let lowerName = name.lowercased()
             result.append(.init(name: clean(name), receivedBytes: fields[0], transmittedBytes: fields[8],
                 receiveBytesPerSecond: rate(fields[0], previous?[0], elapsed), transmitBytesPerSecond: rate(fields[8], previous?[8], elapsed),
                 receiveErrors: fields[2], transmitErrors: fields[10], receiveDrops: fields[3], transmitDrops: fields[11],
-                addresses: addresses[name] ?? [], isVirtual: name == "lo" || Self.virtualInterfacePrefixes.contains(where: name.hasPrefix)))
+                addresses: addresses[name] ?? [], isVirtual: lowerName == "lo" || Self.virtualInterfacePrefixes.contains(where: lowerName.hasPrefix)))
         }
         networkCounters = next; return result.sorted { $0.name < $1.name }
     }
@@ -268,6 +272,30 @@ struct LinuxMetricsProcessor {
     }
 
     private mutating func updateProcesses(_ frame: LinuxRawFrame, _ date: Date) {
+        if let direct = frame.directProcesses {
+            let divisor = Double(max(1, coreCount))
+            let result = direct.map { p in
+                let cpu = p.cpuPercent.isFinite ? min(100, max(0, p.cpuPercent / divisor)) : 0
+                let rssBytes = p.rssKilobytes <= UInt64.max / 1_024 ? p.rssKilobytes * 1_024 : UInt64.max
+                return LinuxProcessUsage(
+                    pid: p.pid,
+                    startTimeTicks: 0,
+                    name: clean(p.name),
+                    cpuPercent: cpu,
+                    residentBytes: rssBytes,
+                    state: clean(p.state)
+                )
+            }.sorted { lhs, rhs in
+                let lCPU = lhs.cpuPercent ?? -1
+                let rCPU = rhs.cpuPercent ?? -1
+                if lCPU != rCPU { return lCPU > rCPU }
+                if lhs.residentBytes != rhs.residentBytes { return lhs.residentBytes > rhs.residentBytes }
+                return lhs.pid < rhs.pid
+            }
+            snapshot?.processes = result
+            status("processes", .available, frame, date)
+            return
+        }
         guard clockTicks > 0, pageSize > 0 else {
             status("processes", .unavailable, frame, date, message: "无法确定 CLK_TCK 或 PAGESIZE"); return
         }
@@ -322,12 +350,12 @@ struct LinuxMetricsProcessor {
         let decoder = JSONDecoder()
         var stats: [String: [String: String]] = [:]
         for line in frame.containerStats ?? [] {
-            if let object = try? decoder.decode([String: String].self, from: Data(line.utf8)), let id = object["ID"] {
+            if let object = Self.decodeContainerLine(line, decoder: decoder), let id = object["ID"] {
                 stats[id] = object
             }
         }
         return (frame.containerList ?? []).compactMap { line in
-            guard let value = try? decoder.decode([String: String].self, from: Data(line.utf8)), let id = value["ID"] else { return nil }
+            guard let value = Self.decodeContainerLine(line, decoder: decoder), let id = value["ID"] else { return nil }
             let current = stats[id] ?? stats.first(where: { id.hasPrefix($0.key) || $0.key.hasPrefix(id) })?.value
             let memory = current?["MemUsage"]?.components(separatedBy: "/")
             let cpu = current?["CPUPerc"].flatMap(LinuxUnitParser.percent).map { min(100, $0 / Double(coreCount)) }
@@ -336,6 +364,27 @@ struct LinuxMetricsProcessor {
                 memoryBytes: memory?.first.flatMap(LinuxUnitParser.bytes), memoryLimitBytes: memory?.last.flatMap(LinuxUnitParser.bytes),
                 memoryPercent: current?["MemPerc"].flatMap(LinuxUnitParser.percent))
         }
+    }
+
+    private static func decodeContainerLine(_ line: String, decoder: JSONDecoder) -> [String: String]? {
+        let data = Data(line.utf8)
+        if let strings = try? decoder.decode([String: String].self, from: data) {
+            return strings
+        }
+        guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        var out: [String: String] = [:]
+        for (k, v) in raw {
+            if let s = v as? String {
+                out[k] = s
+            } else if let arr = v as? [String], let first = arr.first {
+                out[k] = first
+            } else if let num = v as? NSNumber {
+                out[k] = num.stringValue
+            }
+        }
+        if out["ID"] == nil, let id = out["Id"] ?? out["ContainerID"] { out["ID"] = id }
+        if out["CPUPerc"] == nil, let cpu = out["CPU"] { out["CPUPerc"] = cpu }
+        return out
     }
 
     private func rate(_ value: UInt64, _ previous: UInt64?, _ elapsed: Double?) -> Double? {

@@ -297,7 +297,7 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
                 name: String,
                 hostname: String = "",
                 osType: String = "darwin",
-                version: String = "0.7.4",
+                version: String = "0.7.5",
                 publicKey: String = "",
                 keyFingerprint: String = "",
                 keyVerified: Bool = false,
@@ -646,7 +646,7 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct MeshDaemonStatus: Codable, Equatable, Sendable {
-    public static let minimumRequiredDaemonVersion = "0.7.4"
+    public static let minimumRequiredDaemonVersion = "0.7.5"
 
     public var running: Bool
     public var version: String

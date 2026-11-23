@@ -476,19 +476,23 @@ final class AppModel: ObservableObject {
     func removeIdleDuplicateSessionIfUnused(_ tabID: UUID) {
         guard let idx = terminalSessions.firstIndex(where: { $0.id == tabID }) else { return }
         let target = terminalSessions[idx]
-        let siblings = sessions(for: target.server.id)
-        // Closing a tab in UI never disconnects an active/started session; only prune
-        // an untouched idle duplicate so empty extra tabs don't accumulate.
-        guard !target.hasStarted, target.status == .idle, siblings.count > 1 else {
-            if activeTerminalByHost[target.server.id] == tabID {
-                activeTerminalByHost[target.server.id] = siblings.first(where: { $0.id != tabID })?.id
-            }
-            return
-        }
+        target.stop()
         terminalSessions.remove(at: idx)
         if activeTerminalByHost[target.server.id] == tabID {
             activeTerminalByHost[target.server.id] = sessions(for: target.server.id).last?.id
         }
+    }
+    func openTabInCurrentDirectory(from sourceTabID: UUID) {
+        guard let source = session(byTabID: sourceTabID) else { return }
+        if let ownerPanel = panels.values.first(where: { $0.hasOpenTab(sourceTabID) }) {
+            ownerPanel.openTabInCurrentDirectory(from: sourceTabID)
+            return
+        }
+        if let strip {
+            strip.session.openTabInCurrentDirectory(from: sourceTabID)
+            return
+        }
+        panels[source.server.id]?.openTabInCurrentDirectory(from: sourceTabID)
     }
     private func makeTerminalSession(for id: UUID) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[id] else { return nil }
@@ -507,6 +511,10 @@ final class AppModel: ObservableObject {
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
             }
         )
+        session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.openTabInCurrentDirectory(from: session.id)
+        }
         session.didConnect = { [weak self] in
             guard let self else { return }
             self.start(id, automatic: true, reveal: false)

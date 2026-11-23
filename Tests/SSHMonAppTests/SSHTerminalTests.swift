@@ -956,18 +956,18 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertFalse(dock.presentation.monitorCollapsed)
         XCTAssertEqual(dock.presentation.monitorWidth, 240, accuracy: 0.5)
 
-        // 6. Closing a tab or closing the terminal pane via 'x' must NOT destroy started sessions
+        // 6. Closing a tab via its 'x' disconnects & removes that tab, while collapsing the pane preserves active sessions
         dock.session.closeTerminalTab(tabB1.id)
         try await settle(dock.presentation)
         XCTAssertEqual(dock.presentation.openTabs.count, 2)
-        XCTAssertTrue(buffer(tabB1.terminal).contains("TAB_B1_OUTPUT"),
-                      "Closing tab chip must hide the tab without terminating/wiping its session")
+        XCTAssertEqual(model.sessions(for: hostB).count, 0,
+                       "Closing a tab chip via its x button must disconnect and remove that session")
 
         dock.session.closeTerminalPane()
         try await settle(dock.presentation)
         XCTAssertFalse(dock.session.terminalExpanded)
         XCTAssertEqual(model.sessions(for: hostA).count, 2,
-                       "Closing SSH terminal view via x must preserve all started sessions in background")
+                       "Collapsing SSH terminal pane via top-right stow icon must preserve all started sessions in background")
         XCTAssertTrue(buffer(tabA1.terminal).contains("TAB_A1_OUTPUT"))
         XCTAssertTrue(buffer(tabA2.terminal).contains("TAB_A2_OUTPUT"))
 
@@ -1733,6 +1733,268 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertEqual(crossServerLabel.serverPrefix, "production")
         XCTAssertEqual(crossServerLabel.serverPrefix?.count, 10)
         XCTAssertEqual(crossServerLabel.primary, "npm run dev")
+    }
+
+    @MainActor
+    func testAICLITabTitleSurvivesZshPreexecOSC2AndOSC1AndNeverShowsBarePath() throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "mac", host: "demo.invalid", username: "deploy")
+        let session = SSHTerminalSession(
+            server: server,
+            isDemo: true,
+            presenter: AuthenticationPresenter()
+        )
+        session.showPreview()
+        let shell = session.terminal
+
+        // 1. User at ~/data/ios/sshmon submits `claude`; immediate (< 50ms) Oh-My-Zsh preexec OSC 2 + OSC 7
+        // must NOT wipe `activeCommand` or revert tab label to a bare path.
+        session.hostCurrentDirectoryUpdate(source: shell, directory: "file://mac/Users/deploy/data/ios/sshmon")
+        session.recordSubmittedCommandLine("deploy@mac:~/data/ios/sshmon % claude")
+        XCTAssertEqual(session.activeCommand, "claude")
+        XCTAssertEqual(session.foregroundMode, .interactiveCLI)
+        XCTAssertEqual(session.tabActivityState, .interactiveIdle)
+
+        shell.feed(text: "\u{1b}]2;deploy@mac:~/data/ios/sshmon\u{07}")
+        session.hostCurrentDirectoryUpdate(source: shell, directory: "file://mac/Users/deploy/data/ios/sshmon")
+        XCTAssertFalse(session.activeCommand.isEmpty, "Immediate Zsh preexec OSC 2 / OSC 7 must not clear activeCommand")
+        XCTAssertEqual(session.activeCommand, "claude")
+        let postPreexecLabel = session.tabDisplayLabel(
+            ordinal: 1,
+            sameServerCount: 1,
+            isWorkspaceServer: true,
+            hasMultipleServersInBar: false
+        )
+        XCTAssertEqual(postPreexecLabel.primary, "claude")
+        XCTAssertNotEqual(postPreexecLabel.primary, "~/ios/sshmon")
+        XCTAssertNotEqual(postPreexecLabel.primary, "~/data/ios/sshmon")
+
+        // 2. Combined Zsh title `<path> — <command>` extracts the foreground command.
+        session.setTerminalTitle(source: shell, title: "~/data/ios/sshmon — codex")
+        XCTAssertEqual(session.activeCommand, "codex")
+        XCTAssertEqual(
+            session.tabDisplayLabel(
+                ordinal: 1,
+                sameServerCount: 1,
+                isWorkspaceServer: true,
+                hasMultipleServersInBar: false
+            ).primary,
+            "codex"
+        )
+
+        // 3. OSC 1 icon/tab name (`\e]1;gemini\a`) survives subsequent directory-only OSC 2 while Kitty keyboard `\e[>1u` is active.
+        shell.feed(text: "\u{1b}[>1u")
+        shell.feed(text: "\u{1b}]1;gemini\u{07}")
+        XCTAssertEqual(session.activeCommand, "gemini")
+        shell.feed(text: "\u{1b}]2;~/data/ios/sshmon\u{07}")
+        XCTAssertEqual(session.activeCommand, "gemini")
+        XCTAssertEqual(
+            session.tabDisplayLabel(
+                ordinal: 1,
+                sameServerCount: 1,
+                isWorkspaceServer: true,
+                hasMultipleServersInBar: false
+            ).primary,
+            "gemini"
+        )
+
+        // 4. Fallback when Kitty keyboard protocol (`\e[>1u`) is active even with empty `activeCommand`:
+        // must start with "AI" rather than showing a bare path.
+        let fallbackSession = SSHTerminalSession(
+            server: server,
+            isDemo: true,
+            presenter: AuthenticationPresenter()
+        )
+        fallbackSession.showPreview()
+        fallbackSession.hostCurrentDirectoryUpdate(
+            source: fallbackSession.terminal,
+            directory: "file://mac/Users/deploy/data/ios/sshmon"
+        )
+        fallbackSession.terminal.feed(text: "\u{1b}[>1u")
+        XCTAssertTrue(fallbackSession.activeCommand.isEmpty)
+        XCTAssertFalse(fallbackSession.terminal.getTerminal().keyboardEnhancementFlags.isEmpty)
+        let fallbackLabel = fallbackSession.tabDisplayLabel(
+            ordinal: 1,
+            sameServerCount: 1,
+            isWorkspaceServer: true,
+            hasMultipleServersInBar: false
+        )
+        XCTAssertTrue(
+            fallbackLabel.primary.hasPrefix("AI"),
+            "Expected AI fallback label when Kitty keyboard protocol is active, got: \(fallbackLabel.primary)"
+        )
+        XCTAssertEqual(fallbackLabel.primary, "AI · sshmon")
+    }
+
+    @MainActor
+    func testOpenTabInCurrentDirectoryContextMenuPartialDirtyRectAndLiveLatency() async throws {
+        _ = NSApplication.shared
+
+        // 1. Safe initial-directory command builder
+        XCTAssertNil(SSHTerminalSession.buildInitialDirectoryCommand(""))
+        XCTAssertNil(SSHTerminalSession.buildInitialDirectoryCommand("~"))
+        XCTAssertEqual(
+            SSHTerminalSession.buildInitialDirectoryCommand("~/data/ios/sshmon"),
+            #"cd -- "$HOME"/'data/ios/sshmon'"#
+        )
+        XCTAssertEqual(
+            SSHTerminalSession.buildInitialDirectoryCommand("/var/log/my app's logs"),
+            #"cd -- '/var/log/my app'\''s logs'"#
+        )
+
+        // 2. Open new tab in current directory via MultiHostStripController
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        var dockNeedsShutdown = true
+        defer {
+            if dockNeedsShutdown { dock.shutdown() }
+        }
+        dock.panel.orderFrontRegardless()
+        let hostA = model.servers[0].id
+
+        dock.openTerminal(for: hostA)
+        try await settle(dock.presentation)
+        let tab1 = try XCTUnwrap(dock.presentation.terminal)
+        tab1.showPreview()
+        tab1.hostCurrentDirectoryUpdate(
+            source: tab1.terminal,
+            directory: "file://prod/home/deploy/projects/api"
+        )
+        XCTAssertNotNil(tab1.currentWorkingDirectoryForNewTab)
+
+        dock.session.openTabInCurrentDirectory(from: tab1.id)
+        try await settle(dock.presentation)
+        let tab2 = try XCTUnwrap(dock.presentation.terminal)
+        XCTAssertFalse(tab2 === tab1, "Opening tab in current directory must create and select a new tab")
+        XCTAssertEqual(tab2.server.id, hostA)
+        XCTAssertEqual(dock.presentation.openTabs.count, 2)
+        XCTAssertEqual(
+            tab2.tabDisplayLabel(
+                ordinal: 2,
+                sameServerCount: 2,
+                isWorkspaceServer: true,
+                hasMultipleServersInBar: false
+            ).primary,
+            "~/projects/api"
+        )
+
+        // 3. Context menu (`SSHShellView.menu(for:)`) items and callbacks
+        do {
+            var didRequestNewTabInDir = false
+            var didInvokeConnectionAction = false
+            tab1.terminal.newTabInCurrentDirectoryRequested = { didRequestNewTabInDir = true }
+            tab1.terminal.connectionMenuAction = { ("断开 SSH", { didInvokeConnectionAction = true }) }
+            defer {
+                tab1.terminal.newTabInCurrentDirectoryRequested = nil
+                tab1.terminal.connectionMenuAction = nil
+            }
+
+            let rightClick = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown,
+                location: NSPoint(x: 40, y: 40),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            ))
+            let menu = try XCTUnwrap(tab1.terminal.menu(for: rightClick))
+            let titles = menu.items.map(\.title)
+            XCTAssertTrue(titles.contains("在当前路径新开标签页"), "Expected 在当前路径新开标签页 in menu: \(titles)")
+            XCTAssertTrue(titles.contains("断开 SSH"), "Expected 断开 SSH in menu: \(titles)")
+
+            if let newTabItem = menu.items.first(where: { $0.title == "在当前路径新开标签页" }),
+               let action = newTabItem.action {
+                XCTAssertTrue(NSApp.sendAction(action, to: newTabItem.target, from: newTabItem))
+                XCTAssertTrue(didRequestNewTabInDir)
+            } else {
+                XCTFail("Missing actionable 在当前路径新开标签页 menu item")
+            }
+
+            if let disconnectItem = menu.items.first(where: { $0.title == "断开 SSH" }),
+               let action = disconnectItem.action {
+                XCTAssertTrue(NSApp.sendAction(action, to: disconnectItem.target, from: disconnectItem))
+                XCTAssertTrue(didInvokeConnectionAction)
+            } else {
+                XCTFail("Missing actionable 断开 SSH menu item")
+            }
+
+            tab1.terminal.connectionMenuAction = { ("重新连接", {}) }
+            let reconnectMenu = try XCTUnwrap(tab1.terminal.menu(for: rightClick))
+            XCTAssertTrue(reconnectMenu.items.map(\.title).contains("重新连接"))
+        }
+
+        // 4. Simulated live RTT latency publication (Demo preview seeds 18ms for SSH)
+        XCTAssertEqual(tab1.latencyMilliseconds, 18)
+        tab1.setSimulatedLatencyForTesting(14)
+        XCTAssertEqual(tab1.latencyMilliseconds, 14)
+        tab1.setSimulatedLatencyForTesting(nil)
+        XCTAssertNil(tab1.latencyMilliseconds)
+
+        // 5. Transparent terminal partial-dirty-rect rendering integrity
+        dock.shutdown()
+        dockNeedsShutdown = false
+
+        let renderWindow = NSWindow(
+            contentRect: NSRect(x: 80, y: 80, width: 720, height: 380),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        renderWindow.isReleasedWhenClosed = false
+        renderWindow.isOpaque = false
+        renderWindow.backgroundColor = .clear
+        tab1.terminal.removeFromSuperview()
+        tab1.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 380)
+        renderWindow.contentView = tab1.terminal
+        defer { renderWindow.close() }
+        tab1.refreshDimensions()
+        XCTAssertGreaterThan(tab1.rows, 12)
+
+        let initialRows = (0..<10).map { "Row-\($0)" }.joined(separator: "\r\n")
+        tab1.terminal.feed(text: "\u{1b}[3J\u{1b}[2J\u{1b}[H" + initialRows)
+        try await Task.sleep(for: .milliseconds(35))
+        tab1.terminal.layoutSubtreeIfNeeded()
+        renderWindow.displayIfNeeded()
+
+        // Single-character update on 0-based row 9 (1-based ANSI row 10, col 6 -> 'Row-9' becomes 'Row-9!')
+        tab1.terminal.feed(text: "\u{1b}[10;6H!")
+        try await Task.sleep(for: .milliseconds(35))
+        tab1.terminal.layoutSubtreeIfNeeded()
+        renderWindow.displayIfNeeded()
+
+        let term = tab1.terminal.getTerminal()
+        XCTAssertEqual(term.getLine(row: 0)?.translateToString(trimRight: true), "Row-0")
+        XCTAssertEqual(term.getLine(row: 9)?.translateToString(trimRight: true), "Row-9!")
+
+        let rep = try XCTUnwrap(tab1.terminal.bitmapImageRepForCachingDisplay(in: tab1.terminal.bounds))
+        tab1.terminal.cacheDisplay(in: tab1.terminal.bounds, to: rep)
+
+        let scaleX = CGFloat(rep.pixelsWide) / max(1, tab1.terminal.bounds.width)
+        let scaleY = CGFloat(rep.pixelsHigh) / max(1, tab1.terminal.bounds.height)
+        func rowHasGlyphInk(_ row: Int) -> Bool {
+            let minY = max(0, Int(floor(CGFloat(row) * tab1.terminal.rowHeight * scaleY)) + 1)
+            let maxY = min(rep.pixelsHigh, Int(ceil(CGFloat(row + 1) * tab1.terminal.rowHeight * scaleY)) - 1)
+            let maxX = min(rep.pixelsWide, Int(ceil(140 * scaleX)))
+            guard minY < maxY, maxX > 2 else { return false }
+            for y in minY..<maxY {
+                for x in 2..<maxX {
+                    if let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                       pixel.alphaComponent > 0.25 {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        XCTAssertTrue(rowHasGlyphInk(0), "Row 0 glyph ink must stay intact after partial dirty-rect update on row 9")
+        XCTAssertTrue(rowHasGlyphInk(9), "Row 9 glyph ink must render cleanly after single-character update")
+        XCTAssertFalse(rowHasGlyphInk(12), "Blank row 12 on transparent terminal must remain uncorrupted")
+
+        await model.shutdown()
     }
 
     @MainActor

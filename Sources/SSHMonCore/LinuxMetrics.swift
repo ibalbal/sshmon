@@ -127,6 +127,14 @@ struct LinuxRawTemperature: Codable, Sendable {
     var id: String; var device: String; var label: String; var value: String
 }
 
+struct LinuxDirectProcess: Codable, Equatable, Sendable {
+    var pid: Int
+    var name: String
+    var state: String
+    var cpuPercent: Double
+    var rssKilobytes: UInt64
+}
+
 /// One SM2 NDJSON frame; raw strings preserve Linux ABI field boundaries.
 struct LinuxRawFrame: Codable, Sendable {
     var kind: String
@@ -150,6 +158,7 @@ struct LinuxRawFrame: Codable, Sendable {
     var temperatures: [LinuxRawTemperature]?
     var volumeLines: [String]?
     var processes: [String]?
+    var directProcesses: [LinuxDirectProcess]?
     var containerList: [String]?
     var containerStats: [String]?
     var state: String?

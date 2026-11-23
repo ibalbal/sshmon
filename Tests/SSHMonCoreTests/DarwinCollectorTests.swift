@@ -12,12 +12,193 @@ final class DarwinCollectorTests: XCTestCase {
         XCTAssertGreaterThan(snapshot.host?.coreCount ?? 0, 0)
         XCTAssertEqual(snapshot.memory?.totalBytes, 17_179_869_184)
         XCTAssertEqual(snapshot.memory?.swapUsedBytes, 128 * 1_048_576)
-        XCTAssertEqual(snapshot.networks.first?.receivedBytes, 10_240)
-        XCTAssertEqual(snapshot.networks.first?.transmittedBytes, 20_480)
+        let en0 = try XCTUnwrap(snapshot.networks.first(where: { $0.name == "en0" }))
+        XCTAssertEqual(en0.receivedBytes, 10_240)
+        XCTAssertEqual(en0.transmittedBytes, 20_480)
+        XCTAssertFalse(en0.isVirtual)
         let cpu = try XCTUnwrap(snapshot.cpu?.overallPercent)
         XCTAssertTrue((0...100).contains(cpu))
         XCTAssertEqual(snapshot.cpu?.loadAverages.count, 3)
         XCTAssertLessThanOrEqual(snapshot.memory!.availableBytes, snapshot.memory!.totalBytes)
+        XCTAssertEqual(snapshot.disks.map(\.name), ["disk0"])
+        XCTAssertEqual(snapshot.modules["disks"]?.availability, .available)
+        XCTAssertNil(snapshot.modules["disks"]?.message)
+    }
+
+    func testAppleSiliconVirtualInterfacesNetstatOffsetsAndIOKitDiskstatsRates() throws {
+        let script = DarwinCollectorScript.basic.replacingOccurrences(of: "while :; do", with: "for sample in one; do")
+        let netstatOut = """
+        Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll
+        lo0        16384 <Link#1>                           100     0      16384      100     0      16384     0
+        gif0*      1280  <Link#2>                             0     0          0        0     0          0     0
+        anpi0      1500  <Link#4>    6a:65:63:f1:c4:be        0     0          0        0     0          0     0
+        XHC20      0     <Link#5>                             0     0          0        0     0          0     0
+        utun0      1500  <Link#18>                            5     1       1024        8     2       2048     0
+        en0        1500  <Link#14>   52:b9:10:2e:7d:74     1000     0     512000     2000     0    1024000     0
+        """
+        let ioregSample1 = #"""
+        +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000b96, registered, matched, active, busy 0 (0 ms), retain 6>
+            {
+              "Statistics" = {"Bytes (Read)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Operations (Write)"=0,"Total Time (Read)"=0,"Total Time (Write)"=0}
+            }
+
+        +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7, registered, matched, active, busy 0 (33 ms), retain 8>
+          | {
+          |   "Statistics" = {"Operations (Write)"=100,"Bytes (Read)"=1048576,"Total Time (Read)"=20000000,"Total Time (Write)"=40000000,"Bytes (Write)"=2097152,"Operations (Read)"=50}
+          | }
+          +-o APPLE SSD AP1024Z Media  <class IOMedia, id 0x100000af8, registered, matched, active, busy 0 (33 ms), retain 17>
+            | {
+            |   "Whole" = Yes
+            |   "BSD Name" = "disk0"
+            | }
+            +-o IOGUIDPartitionScheme  <class IOGUIDPartitionScheme, id 0x100000afd>
+              +-o Container@2  <class IOMedia, id 0x100000b02>
+                | {
+                |   "BSD Name" = "disk0s2"
+                | }
+                +-o AppleAPFSMedia  <class AppleAPFSMedia, id 0x100000b0b>
+                  | {
+                  |   "BSD Name" = "disk3"
+                  | }
+        """#
+        let ioregSample2 = #"""
+        +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7, registered, matched, active, busy 0 (33 ms), retain 8>
+          | {
+          |   "Statistics" = {"Operations (Write)"=120,"Bytes (Read)"=2097152,"Total Time (Read)"=40000000,"Total Time (Write)"=100000000,"Bytes (Write)"=4194304,"Operations (Read)"=60}
+          | }
+          +-o APPLE SSD AP1024Z Media  <class IOMedia, id 0x100000af8, registered, matched, active, busy 0 (33 ms), retain 17>
+            | {
+            |   "BSD Name" = "disk0"
+            | }
+        """#
+
+        var frame1 = try XCTUnwrap(collect(script, overrides: [
+            "netstat": "cat <<'EOF'\n\(netstatOut)\nEOF",
+            "ioreg": "cat <<'EOF'\n\(ioregSample1)\nEOF"
+        ]).first)
+        frame1.uptime = 100.0
+
+        var frame2 = try XCTUnwrap(collect(script, overrides: [
+            "netstat": "cat <<'EOF'\n\(netstatOut)\nEOF",
+            "ioreg": "cat <<'EOF'\n\(ioregSample2)\nEOF"
+        ]).first)
+        frame2.sequence = 1
+        frame2.uptime = 102.0
+
+        var processor = LinuxMetricsProcessor()
+        _ = try XCTUnwrap(processor.process(frame1))
+        let snap2 = try XCTUnwrap(processor.process(frame2))
+
+        let byName = Dictionary(uniqueKeysWithValues: snap2.networks.map { ($0.name, $0) })
+        XCTAssertEqual(byName["anpi0"]?.isVirtual, true)
+        XCTAssertEqual(byName["gif0"]?.isVirtual, true)
+        XCTAssertEqual(byName["XHC20"]?.isVirtual, true)
+        XCTAssertEqual(byName["utun0"]?.isVirtual, true)
+        XCTAssertEqual(byName["lo0"]?.isVirtual, true)
+        XCTAssertEqual(byName["en0"]?.isVirtual, false)
+
+        // Verify <Link#> rows without a MAC address (utun0) read right-aligned counters accurately
+        XCTAssertEqual(byName["utun0"]?.receivedBytes, 1_024)
+        XCTAssertEqual(byName["utun0"]?.transmittedBytes, 2_048)
+        XCTAssertEqual(byName["utun0"]?.receiveErrors, 1)
+        XCTAssertEqual(byName["utun0"]?.transmitErrors, 2)
+
+        // Verify disk0 skips 0-byte stub driver, keeps direct whole-disk BSD Name, and computes rates over 2.0s
+        XCTAssertEqual(snap2.disks.count, 1)
+        let disk = try XCTUnwrap(snap2.disks.first)
+        XCTAssertEqual(disk.name, "disk0")
+        XCTAssertEqual(snap2.modules["disks"]?.availability, .available)
+        XCTAssertNil(snap2.modules["disks"]?.message)
+        XCTAssertEqual(disk.readBytesPerSecond ?? -1, 524_288, accuracy: 0.1)
+        XCTAssertEqual(disk.writeBytesPerSecond ?? -1, 1_048_576, accuracy: 0.1)
+        XCTAssertEqual(disk.readIOPS ?? -1, 5.0, accuracy: 0.01)
+        XCTAssertEqual(disk.writeIOPS ?? -1, 10.0, accuracy: 0.01)
+        XCTAssertEqual(disk.averageReadLatencyMilliseconds ?? -1, 2.0, accuracy: 0.01)
+        XCTAssertEqual(disk.averageWriteLatencyMilliseconds ?? -1, 3.0, accuracy: 0.01)
+    }
+
+    func testDarwinSlowScriptDirectProcessesContainersAndTemperatures() throws {
+        let slowOnce = DarwinCollectorScript.slow
+            .replacingOccurrences(of: "while :; do", with: "for sample in one; do")
+            .replacingOccurrences(of: "sleep 5 || exit", with: ":")
+
+        let basicFrame = try XCTUnwrap(collect(
+            DarwinCollectorScript.basic.replacingOccurrences(of: "while :; do", with: "for sample in one; do")
+        ).first)
+
+        let psOutput = """
+          101 Ss     0.5   16384 /sbin/launchd
+          202 R    160.0  524288 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome Helper (Renderer)
+          303 S     40.0  262144 /usr/sbin/sshd
+          404 S     40.0  524288 /Applications/Xcode.app/Contents/MacOS/Xcode
+        """
+        let dockerScript = #"""
+        if [ "$1" = "ps" ]; then
+          printf '%s\n' '{"ID":"abcdef123456","Names":"orbstack-postgres","State":"running","Status":"Up 3 hours"}'
+        elif [ "$1" = "stats" ]; then
+          printf '%s\n' '{"ID":"abcdef123456","Name":"orbstack-postgres","CPUPerc":"80.0%","MemUsage":"256MiB / 2GiB","MemPerc":"12.5%"}'
+        fi
+        """#
+
+        let slowFrames = try collect(slowOnce, overrides: [
+            "ps": "cat <<'EOF'\n\(psOutput)\nEOF",
+            "docker": dockerScript
+        ])
+
+        var processor = LinuxMetricsProcessor()
+        _ = try XCTUnwrap(processor.process(basicFrame))
+        var latest: LinuxMetricsSnapshot?
+        for var f in slowFrames {
+            f.bootID = basicFrame.bootID
+            f.uptime = basicFrame.uptime + 1
+            latest = processor.process(f) ?? latest
+        }
+        let snap = try XCTUnwrap(latest)
+
+        // Temperatures: explicit unprivileged message
+        XCTAssertEqual(snap.modules["temperatures"]?.availability, .unavailable)
+        XCTAssertEqual(snap.modules["temperatures"]?.message, "macOS 未开放免权限温度传感器")
+
+        // Direct processes: available on first sample, sorted by %cpu desc then rss desc, normalized by 8 cores
+        XCTAssertEqual(snap.modules["processes"]?.availability, .available)
+        XCTAssertEqual(snap.processes.map(\.pid), [202, 404, 303, 101])
+        XCTAssertEqual(snap.processes[0].name, "Google Chrome Helper (Renderer)")
+        XCTAssertEqual(snap.processes[0].cpuPercent ?? -1, 20.0, accuracy: 0.01)
+        XCTAssertEqual(snap.processes[0].residentBytes, 524_288 * 1_024)
+        XCTAssertEqual(snap.processes[1].name, "Xcode")
+        XCTAssertEqual(snap.processes[1].cpuPercent ?? -1, 5.0, accuracy: 0.01)
+
+        // Containers: available with CPU normalized by 8 cores (80% / 8 = 10%)
+        XCTAssertEqual(snap.modules["containers"]?.availability, .available)
+        XCTAssertEqual(snap.containers.count, 1)
+        XCTAssertEqual(snap.containers.first?.name, "orbstack-postgres")
+        XCTAssertEqual(snap.containers.first?.cpuPercent ?? -1, 10.0, accuracy: 0.01)
+        XCTAssertEqual(snap.containers.first?.memoryBytes, 256 * 1_048_576)
+
+        // Container CLI not installed
+        let noDockerFrames = try collect(slowOnce, overrides: [
+            "ps": "cat <<'EOF'\n\(psOutput)\nEOF"
+        ], extraEnv: ["SSHMON_NO_FALLBACK_PATHS": "1"], excludeHostBinPaths: true)
+        for var f in noDockerFrames where f.kind == "containers" {
+            f.bootID = basicFrame.bootID
+            f.uptime = basicFrame.uptime + 2
+            latest = processor.process(f) ?? latest
+        }
+        XCTAssertEqual(latest?.modules["containers"]?.availability, .notInstalled)
+        XCTAssertEqual(latest?.modules["containers"]?.message, "未安装 Docker / OrbStack")
+
+        // Container engine stopped (exit 1)
+        let stoppedDockerFrames = try collect(slowOnce, overrides: [
+            "ps": "cat <<'EOF'\n\(psOutput)\nEOF",
+            "docker": "exit 1"
+        ])
+        for var f in stoppedDockerFrames where f.kind == "containers" {
+            f.bootID = basicFrame.bootID
+            f.uptime = basicFrame.uptime + 3
+            latest = processor.process(f) ?? latest
+        }
+        XCTAssertEqual(latest?.modules["containers"]?.availability, .unavailable)
+        XCTAssertEqual(latest?.modules["containers"]?.message, "容器引擎未运行")
     }
 
     func testDirectCPURejectsInvalidPercentages() throws {
@@ -28,26 +209,48 @@ final class DarwinCollectorTests: XCTestCase {
         }
     }
 
-    private func collect(_ script: String) throws -> [LinuxRawFrame] {
+    private func collect(
+        _ script: String,
+        overrides: [String: String] = [:],
+        extraEnv: [String: String] = [:],
+        excludeHostBinPaths: Bool = false
+    ) throws -> [LinuxRawFrame] {
         let process = Process(), output = Pipe(), input = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let commands = [
+        var commands: [String: String] = [
             "sysctl": #"case "$2" in kern.boottime) echo '{ sec = 100, usec = 0 }';; hw.ncpu) echo 8;; hw.memsize) echo 17179869184;; hw.pagesize) echo 16384;; vm.loadavg) echo '{ 0.84 0.72 0.65 }';; vm.swapusage) echo 'total = 1024.00M  used = 128.00M  free = 896.00M (encrypted)';; esac"#,
             "top": "echo 'CPU usage: 6.37% user, 10.52% sys, 83.11% idle'",
             "vm_stat": "echo 'Pages free: 100000.\nPages inactive: 200000.\nPages speculative: 1000.\nFile-backed pages: 230000.'",
             "netstat": "echo 'Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#1> abc 10 0 10240 20 0 20480 0'",
+            "ioreg": #"""
+            cat <<'EOF'
+            +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7>
+              | {
+              |   "Statistics" = {"Operations (Write)"=20,"Bytes (Read)"=524288,"Total Time (Read)"=10000000,"Total Time (Write)"=20000000,"Bytes (Write)"=1048576,"Operations (Read)"=10}
+              | }
+              +-o APPLE SSD Media  <class IOMedia, id 0x100000af8>
+                | {
+                |   "BSD Name" = "disk0"
+                | }
+            EOF
+            """#,
+            "df": "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk3s1s1 488245288 122061322 366183966 25%% /\\n'",
             "sw_vers": "echo '15.7.1'"
         ]
+        for (k, v) in overrides { commands[k] = v }
         for (name, body) in commands {
             let file = directory.appendingPathComponent(name)
             try Data(("#!/bin/sh\n" + body + "\n").utf8).write(to: file)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         }
         var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = directory.path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = excludeHostBinPaths
+            ? directory.path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+            : directory.path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        for (k, v) in extraEnv { environment[k] = v }
         process.environment = environment
         process.standardInput = input; process.standardOutput = output
         process.standardError = FileHandle.nullDevice

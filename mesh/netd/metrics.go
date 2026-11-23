@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,34 +21,47 @@ import (
 	"sshmon/mesh/proto"
 )
 
+// DirectProcess matches Sources/SSHMonCore/LinuxMetrics.swift (LinuxDirectProcess).
+type DirectProcess struct {
+	PID          int     `json:"pid"`
+	Name         string  `json:"name"`
+	State        string  `json:"state"`
+	CPUPercent   float64 `json:"cpuPercent"`
+	RSSKilobytes uint64  `json:"rssKilobytes"`
+}
+
 // SM2RawFrame matches Sources/SSHMonCore/LinuxMetrics.swift (LinuxRawFrame) 1-for-1.
 type SM2RawFrame struct {
-	Kind            string   `json:"kind"`
-	Sequence        int64    `json:"sequence"`
-	Uptime          float64  `json:"uptime"`
-	BootID          string   `json:"bootID"`
-	Hostname        string   `json:"hostname,omitempty"`
-	OperatingSystem string   `json:"operatingSystem,omitempty"`
-	Kernel          string   `json:"kernel,omitempty"`
-	CoreCount       int      `json:"coreCount,omitempty"`
-	ClockTicks      int      `json:"clockTicks,omitempty"`
-	PageSize        int      `json:"pageSize,omitempty"`
-	CPU             []string `json:"cpu,omitempty"`
-	CPUPercent      *float64 `json:"cpuPercent,omitempty"`
-	Load            string   `json:"load,omitempty"`
-	Memory          []string `json:"memory,omitempty"`
-	Network         []string `json:"network,omitempty"`
-	Diskstats       []string `json:"diskstats,omitempty"`
-	PartitionNames  []string `json:"partitionNames,omitempty"`
-	InterfaceLines  []string `json:"interfaceLines,omitempty"`
-	VolumeLines     []string `json:"volumeLines,omitempty"`
-	State           string   `json:"state,omitempty"`
-	Message         string   `json:"message,omitempty"`
+	Kind            string          `json:"kind"`
+	Sequence        int64           `json:"sequence"`
+	Uptime          float64         `json:"uptime"`
+	BootID          string          `json:"bootID"`
+	Hostname        string          `json:"hostname,omitempty"`
+	OperatingSystem string          `json:"operatingSystem,omitempty"`
+	Kernel          string          `json:"kernel,omitempty"`
+	CoreCount       int             `json:"coreCount,omitempty"`
+	ClockTicks      int             `json:"clockTicks,omitempty"`
+	PageSize        int             `json:"pageSize,omitempty"`
+	CPU             []string        `json:"cpu,omitempty"`
+	CPUPercent      *float64        `json:"cpuPercent,omitempty"`
+	Load            string          `json:"load,omitempty"`
+	Memory          []string        `json:"memory,omitempty"`
+	Network         []string        `json:"network,omitempty"`
+	Diskstats       []string        `json:"diskstats,omitempty"`
+	PartitionNames  []string        `json:"partitionNames,omitempty"`
+	InterfaceLines  []string        `json:"interfaceLines,omitempty"`
+	VolumeLines     []string        `json:"volumeLines,omitempty"`
+	DirectProcesses []DirectProcess `json:"directProcesses,omitempty"`
+	ContainerList   []string        `json:"containerList,omitempty"`
+	ContainerStats  []string        `json:"containerStats,omitempty"`
+	State           string          `json:"state,omitempty"`
+	Message         string          `json:"message,omitempty"`
 }
 
 type metricsCollector struct {
 	bootID          string
 	bootEpoch       int64
+	baseUptime      float64
 	startTime       time.Time
 	hostname        string
 	operatingSystem string
@@ -91,12 +105,24 @@ func newMetricsCollector() *metricsCollector {
 		} else {
 			c.operatingSystem = "macOS"
 		}
-		if bootSec := parseDarwinBootEpoch(runCmdQuick("sysctl", "-n", "kern.boottime")); bootSec > 0 {
+		if bootSec, bootUsec := parseDarwinBootTime(runCmdQuick("sysctl", "-n", "kern.boottime")); bootSec > 0 {
 			c.bootEpoch = bootSec
+			bootAt := time.Unix(bootSec, bootUsec*1000)
+			if d := now.Sub(bootAt).Seconds(); d > 0 {
+				c.baseUptime = d
+			}
 		}
 		c.bootID = strconv.FormatInt(c.bootEpoch, 10)
 	case "linux":
 		c.operatingSystem = readLinuxOSRelease()
+		if raw, err := os.ReadFile("/proc/uptime"); err == nil {
+			fields := strings.Fields(string(raw))
+			if len(fields) > 0 {
+				if v, err := strconv.ParseFloat(fields[0], 64); err == nil && v >= 0 {
+					c.baseUptime = v
+				}
+			}
+		}
 		if bid, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
 			s := sanitizeSingleLine(string(bid))
 			if s != "" {
@@ -106,6 +132,11 @@ func newMetricsCollector() *metricsCollector {
 		if c.bootID == "" {
 			if btime := readLinuxBtime(); btime != "" {
 				c.bootID = btime
+				if sec, err := strconv.ParseInt(btime, 10, 64); err == nil && sec > 0 && c.baseUptime <= 0 {
+					if d := now.Sub(time.Unix(sec, 0)).Seconds(); d > 0 {
+						c.baseUptime = d
+					}
+				}
 			} else {
 				c.bootID = strconv.FormatInt(c.bootEpoch, 10)
 			}
@@ -142,20 +173,28 @@ func StreamMetrics(ctx context.Context, w io.Writer, interval time.Duration) err
 			if err := writeSM2Frame(w, vol); err != nil {
 				return err
 			}
-			if runtime.GOOS == "darwin" && seq == 0 {
-				for _, mod := range []string{"temperatures", "processes", "containers"} {
-					unavail := SM2RawFrame{
-						Kind:     mod,
-						Sequence: seq,
-						Uptime:   basic.Uptime,
-						BootID:   collector.bootID,
-						State:    "unavailable",
-						Message:  "macOS 暂不支持此项采集",
-					}
-					if err := writeSM2Frame(w, unavail); err != nil {
-						return err
-					}
+			if runtime.GOOS == "darwin" {
+				tempFrame := SM2RawFrame{
+					Kind:     "temperatures",
+					Sequence: seq,
+					Uptime:   basic.Uptime,
+					BootID:   collector.bootID,
+					State:    "unavailable",
+					Message:  "macOS 未开放免权限温度传感器",
 				}
+				if err := writeSM2Frame(w, tempFrame); err != nil {
+					return err
+				}
+			}
+		}
+		if seq%5 == 0 && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+			procFrame := collector.collectProcessesFrame(seq, basic.Uptime)
+			if err := writeSM2Frame(w, procFrame); err != nil {
+				return err
+			}
+			contFrame := collector.collectContainersFrame(seq, basic.Uptime)
+			if err := writeSM2Frame(w, contFrame); err != nil {
+				return err
 			}
 		}
 		seq++
@@ -185,6 +224,13 @@ func writeSM2Frame(w io.Writer, frame SM2RawFrame) error {
 	if err != nil {
 		return err
 	}
+	if frame.Kind == "containers" && frame.State == "available" && frame.ContainerList != nil && len(frame.ContainerList) == 0 && len(raw) > 1 {
+		var patched bytes.Buffer
+		patched.Grow(len(raw) + 20)
+		patched.Write(raw[:len(raw)-1])
+		patched.WriteString(`,"containerList":[]}`)
+		raw = patched.Bytes()
+	}
 	var buf bytes.Buffer
 	buf.Grow(4 + len(raw) + 1)
 	buf.WriteString("SM2\t")
@@ -195,22 +241,19 @@ func writeSM2Frame(w io.Writer, frame SM2RawFrame) error {
 }
 
 func (c *metricsCollector) currentUptime() float64 {
-	if runtime.GOOS == "linux" {
-		if raw, err := os.ReadFile("/proc/uptime"); err == nil {
-			fields := strings.Fields(string(raw))
-			if len(fields) > 0 {
-				if v, err := strconv.ParseFloat(fields[0], 64); err == nil && v >= 0 {
-					return v
-				}
-			}
+	if c.startTime.IsZero() {
+		if c.baseUptime > 0 {
+			return c.baseUptime
 		}
+		return 0
 	}
-	up := float64(time.Now().Unix() - c.bootEpoch)
-	if up < 0 {
-		up = time.Since(c.startTime).Seconds()
+	elapsed := time.Since(c.startTime).Seconds()
+	if elapsed < 0 {
+		elapsed = 0
 	}
+	up := c.baseUptime + elapsed
 	if up < 0 {
-		up = 0
+		return 0
 	}
 	return up
 }
@@ -371,6 +414,9 @@ func (c *metricsCollector) populateDarwinBasic(frame *SM2RawFrame) {
 
 	// Network counters via `netstat -ibn`
 	frame.Network = collectDarwinNetworkLines()
+
+	// Disk I/O counters via unprivileged `ioreg -c IOBlockStorageDriver -r -l -w0`
+	frame.Diskstats = collectDarwinDiskstatsLines()
 }
 
 func (c *metricsCollector) populateFallbackBasic(frame *SM2RawFrame) {
@@ -655,16 +701,416 @@ func fallbackMemoryLines() []string {
 }
 
 func parseDarwinBootEpoch(raw string) int64 {
+	sec, _ := parseDarwinBootTime(raw)
+	return sec
+}
+
+func parseDarwinBootTime(raw string) (sec int64, usec int64) {
 	// Example: "{ sec = 1731900123, usec = 456789 } Mon Nov 18 ..."
 	tokens := strings.Fields(strings.ReplaceAll(raw, ",", " "))
 	for i := 0; i+2 < len(tokens); i++ {
-		if tokens[i] == "sec" && tokens[i+1] == "=" {
-			if v, err := strconv.ParseInt(tokens[i+2], 10, 64); err == nil && v > 0 {
-				return v
+		if tokens[i+1] == "=" {
+			switch tokens[i] {
+			case "sec":
+				if v, err := strconv.ParseInt(tokens[i+2], 10, 64); err == nil && v > 0 {
+					sec = v
+				}
+			case "usec":
+				if v, err := strconv.ParseInt(tokens[i+2], 10, 64); err == nil && v >= 0 {
+					usec = v
+				}
 			}
 		}
 	}
-	return 0
+	return sec, usec
+}
+
+func collectDarwinDiskstatsLines() []string {
+	out := runCmdQuick("ioreg", "-c", "IOBlockStorageDriver", "-r", "-l", "-w0")
+	if out == "" {
+		return nil
+	}
+	return parseDarwinIOBlockStorageDiskstats(out)
+}
+
+type darwinDriverStats struct {
+	bsdName     string
+	hasStats    bool
+	bytesRead   uint64
+	bytesWrite  uint64
+	opsRead     uint64
+	opsWrite    uint64
+	timeReadNs  uint64
+	timeWriteNs uint64
+}
+
+func parseDarwinIOBlockStorageDiskstats(raw string) []string {
+	var drivers []darwinDriverStats
+	var cur *darwinDriverStats
+	inStats := false
+
+	flush := func() {
+		if cur != nil && cur.hasStats {
+			drivers = append(drivers, *cur)
+		}
+		cur = nil
+		inStats = false
+	}
+
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.Contains(line, "<class IOBlockStorageDriver") || strings.HasPrefix(line, "+-o ") {
+			flush()
+			cur = &darwinDriverStats{}
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		if strings.Contains(line, `"Statistics"`) {
+			cur.hasStats = true
+			if strings.Contains(line, "{") && !strings.Contains(line, "}") {
+				inStats = true
+			}
+			parseDarwinIOKitStatsLine(line, cur)
+			continue
+		}
+		if inStats {
+			parseDarwinIOKitStatsLine(line, cur)
+			if strings.Contains(line, "}") {
+				inStats = false
+			}
+			continue
+		}
+		if cur.bsdName == "" && strings.Contains(line, `"BSD Name"`) {
+			if name := extractIOKitString(line, "BSD Name"); name != "" && !strings.ContainsAny(name, " \t/\"") {
+				cur.bsdName = name
+			}
+		}
+	}
+	flush()
+
+	if len(drivers) == 0 {
+		return nil
+	}
+
+	hasActive := false
+	for _, d := range drivers {
+		if d.bytesRead > 0 || d.bytesWrite > 0 {
+			hasActive = true
+			break
+		}
+	}
+
+	usedNames := make(map[string]bool)
+	for _, d := range drivers {
+		if hasActive && d.bytesRead == 0 && d.bytesWrite == 0 {
+			continue
+		}
+		if d.bsdName != "" {
+			usedNames[d.bsdName] = true
+		}
+	}
+
+	nextFallback := 0
+	idx := 0
+	var out []string
+	for _, d := range drivers {
+		if hasActive && d.bytesRead == 0 && d.bytesWrite == 0 {
+			continue
+		}
+		name := d.bsdName
+		if name == "" {
+			for {
+				cand := fmt.Sprintf("disk%d", nextFallback)
+				nextFallback++
+				if !usedNames[cand] {
+					name = cand
+					usedNames[cand] = true
+					break
+				}
+			}
+		}
+		sectorsRead := d.bytesRead / 512
+		sectorsWrite := d.bytesWrite / 512
+		readMs := d.timeReadNs / 1_000_000
+		writeMs := d.timeWriteNs / 1_000_000
+		out = append(out, fmt.Sprintf("1 %d %s %d 0 %d %d %d 0 %d %d 0 0 0",
+			idx, name, d.opsRead, sectorsRead, readMs, d.opsWrite, sectorsWrite, writeMs))
+		idx++
+	}
+	return out
+}
+
+func parseDarwinIOKitStatsLine(line string, dst *darwinDriverStats) {
+	if v, ok := extractIOKitUint(line, "Bytes (Read)"); ok {
+		dst.bytesRead = v
+	}
+	if v, ok := extractIOKitUint(line, "Bytes (Write)"); ok {
+		dst.bytesWrite = v
+	}
+	if v, ok := extractIOKitUint(line, "Operations (Read)"); ok {
+		dst.opsRead = v
+	}
+	if v, ok := extractIOKitUint(line, "Operations (Write)"); ok {
+		dst.opsWrite = v
+	}
+	if v, ok := extractIOKitUint(line, "Total Time (Read)"); ok {
+		dst.timeReadNs = v
+	}
+	if v, ok := extractIOKitUint(line, "Total Time (Write)"); ok {
+		dst.timeWriteNs = v
+	}
+}
+
+func extractIOKitUint(line, key string) (uint64, bool) {
+	target := `"` + key + `"`
+	idx := strings.Index(line, target)
+	if idx < 0 {
+		return 0, false
+	}
+	rest := strings.TrimSpace(line[idx+len(target):])
+	if !strings.HasPrefix(rest, "=") {
+		return 0, false
+	}
+	rest = strings.TrimSpace(rest[1:])
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(rest[:end], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+func extractIOKitString(line, key string) string {
+	target := `"` + key + `"`
+	idx := strings.Index(line, target)
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimSpace(line[idx+len(target):])
+	if !strings.HasPrefix(rest, "=") {
+		return ""
+	}
+	rest = strings.TrimSpace(rest[1:])
+	if !strings.HasPrefix(rest, `"`) {
+		return ""
+	}
+	rest = rest[1:]
+	end := strings.IndexByte(rest, '"')
+	if end <= 0 {
+		return ""
+	}
+	return sanitizeSingleLine(rest[:end])
+}
+
+func (c *metricsCollector) collectProcessesFrame(seq int64, uptime float64) SM2RawFrame {
+	out, err := runCmdTimeout(2*time.Second, "ps", "-axo", "pid=,stat=,%cpu=,rss=,comm=")
+	if err != nil {
+		return SM2RawFrame{
+			Kind:     "processes",
+			Sequence: seq,
+			Uptime:   uptime,
+			BootID:   c.bootID,
+			State:    "unavailable",
+			Message:  "无法读取进程列表",
+		}
+	}
+	procs := parsePSDirectProcesses(out)
+	return SM2RawFrame{
+		Kind:            "processes",
+		Sequence:        seq,
+		Uptime:          uptime,
+		BootID:          c.bootID,
+		State:           "available",
+		DirectProcesses: procs,
+	}
+}
+
+func parsePSDirectProcesses(raw string) []DirectProcess {
+	var procs []DirectProcess
+	seenPID := make(map[int]bool)
+	for _, line := range strings.Split(raw, "\n") {
+		fields, comm, ok := splitFirstNFields(line, 4)
+		if !ok {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 || seenPID[pid] {
+			continue
+		}
+		cpu, err := strconv.ParseFloat(fields[2], 64)
+		if err != nil || math.IsNaN(cpu) || math.IsInf(cpu, 0) || cpu < 0 {
+			cpu = 0
+		}
+		rss, err := strconv.ParseUint(fields[3], 10, 64)
+		if err != nil {
+			continue
+		}
+		name := cleanCommandBasename(comm)
+		if name == "" {
+			continue
+		}
+		seenPID[pid] = true
+		procs = append(procs, DirectProcess{
+			PID:          pid,
+			Name:         sanitizeSingleLine(name),
+			State:        sanitizeSingleLine(fields[1]),
+			CPUPercent:   cpu,
+			RSSKilobytes: rss,
+		})
+	}
+	sort.Slice(procs, func(i, j int) bool {
+		if procs[i].CPUPercent != procs[j].CPUPercent {
+			return procs[i].CPUPercent > procs[j].CPUPercent
+		}
+		if procs[i].RSSKilobytes != procs[j].RSSKilobytes {
+			return procs[i].RSSKilobytes > procs[j].RSSKilobytes
+		}
+		return procs[i].PID < procs[j].PID
+	})
+	if len(procs) > 64 {
+		procs = procs[:64]
+	}
+	return procs
+}
+
+func splitFirstNFields(s string, n int) ([]string, string, bool) {
+	fields := make([]string, 0, n)
+	i := 0
+	for len(fields) < n {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			return nil, "", false
+		}
+		start := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+			i++
+		}
+		fields = append(fields, s[start:i])
+	}
+	rest := strings.TrimSpace(s[i:])
+	if rest == "" {
+		return nil, "", false
+	}
+	return fields, rest, true
+}
+
+func cleanCommandBasename(comm string) string {
+	comm = strings.TrimSpace(comm)
+	if comm == "" {
+		return ""
+	}
+	if strings.HasPrefix(comm, "[") || strings.HasPrefix(comm, "kworker/") {
+		return comm
+	}
+	trimmed := strings.TrimRight(comm, "/")
+	if trimmed == "" {
+		return comm
+	}
+	if slash := strings.LastIndexByte(trimmed, '/'); slash >= 0 {
+		trimmed = trimmed[slash+1:]
+	}
+	return filepath.Base(trimmed)
+}
+
+func findContainerCLI() string {
+	if p, err := exec.LookPath("docker"); err == nil && p != "" {
+		return p
+	}
+	if p, err := exec.LookPath("podman"); err == nil && p != "" {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	candidates := []string{
+		"/usr/local/bin/docker",
+		"/opt/homebrew/bin/docker",
+	}
+	if home != "" {
+		candidates = append(candidates, filepath.Join(home, ".orbstack/bin/docker"))
+	}
+	candidates = append(candidates,
+		"/Applications/Docker.app/Contents/Resources/bin/docker",
+		"/usr/local/bin/podman",
+		"/opt/homebrew/bin/podman",
+	)
+	for _, cand := range candidates {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() && st.Mode()&0111 != 0 {
+			return cand
+		}
+	}
+	return ""
+}
+
+func (c *metricsCollector) collectContainersFrame(seq int64, uptime float64) SM2RawFrame {
+	return collectContainersFrameWith(c.bootID, seq, uptime, findContainerCLI(), runCmdTimeout)
+}
+
+func collectContainersFrameWith(
+	bootID string,
+	seq int64,
+	uptime float64,
+	cli string,
+	runner func(timeout time.Duration, name string, args ...string) (string, error),
+) SM2RawFrame {
+	if cli == "" {
+		return SM2RawFrame{
+			Kind:     "containers",
+			Sequence: seq,
+			Uptime:   uptime,
+			BootID:   bootID,
+			State:    "notInstalled",
+			Message:  "未安装 Docker / OrbStack",
+		}
+	}
+	psOut, err := runner(2*time.Second, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}")
+	if err != nil {
+		return SM2RawFrame{
+			Kind:     "containers",
+			Sequence: seq,
+			Uptime:   uptime,
+			BootID:   bootID,
+			State:    "unavailable",
+			Message:  "容器引擎未运行",
+		}
+	}
+	listLines := splitNonEmptyLines(psOut)
+	var statsLines []string
+	if len(listLines) > 0 {
+		if statsOut, serr := runner(2500*time.Millisecond, cli, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"); serr == nil {
+			statsLines = splitNonEmptyLines(statsOut)
+		}
+	}
+	if listLines == nil {
+		listLines = []string{}
+	}
+	return SM2RawFrame{
+		Kind:           "containers",
+		Sequence:       seq,
+		Uptime:         uptime,
+		BootID:         bootID,
+		State:          "available",
+		ContainerList:  listLines,
+		ContainerStats: statsLines,
+	}
+}
+
+func splitNonEmptyLines(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func readLinuxOSRelease() string {
@@ -724,15 +1170,35 @@ func sanitizeSingleLine(s string) string {
 }
 
 func runCmdQuick(name string, args ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
+	out, err := runCmdTimeout(1500*time.Millisecond, name, args...)
 	if err != nil {
 		return ""
 	}
-	return string(out)
+	return out
+}
+
+func runCmdTimeout(timeout time.Duration, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	env := os.Environ()
+	pathVal := os.Getenv("PATH")
+	extra := "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	if dir := filepath.Dir(name); dir != "." && dir != "" && !strings.Contains(pathVal, dir) {
+		extra = dir + ":" + extra
+	}
+	if pathVal != "" {
+		env = append(env, "PATH="+pathVal+":"+extra)
+	} else {
+		env = append(env, "PATH="+extra)
+	}
+	env = append(env, "LC_ALL=C")
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 // ============================================================================
@@ -862,7 +1328,10 @@ func sumNonLoopbackNetworkBytes(lines []string) (rxTotal uint64, txTotal uint64,
 		}
 		iface := strings.TrimSpace(line[:colon])
 		lower := strings.ToLower(iface)
-		if lower == "lo" || strings.HasPrefix(lower, "lo0") || strings.HasPrefix(lower, "utun") || strings.HasPrefix(lower, "awdl") || strings.HasPrefix(lower, "llw") {
+		if lower == "lo" || strings.HasPrefix(lower, "lo0") || strings.HasPrefix(lower, "utun") ||
+			strings.HasPrefix(lower, "awdl") || strings.HasPrefix(lower, "llw") || strings.HasPrefix(lower, "anpi") ||
+			strings.HasPrefix(lower, "gif") || strings.HasPrefix(lower, "stf") || strings.HasPrefix(lower, "pktap") ||
+			strings.HasPrefix(lower, "ipsec") || strings.HasPrefix(lower, "feth") || strings.HasPrefix(lower, "xhc") {
 			continue
 		}
 		fields := strings.Fields(line[colon+1:])

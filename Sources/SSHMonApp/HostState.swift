@@ -89,6 +89,7 @@ final class HostState: ObservableObject {
     private var lastCPUAt: Date?
     private var lastNetworkAt: Date?
     private var lastDiskAt: Date?
+    private var userSelectedNetwork = false
 
     init(server: ServerDefinition, isDemo: Bool = false) {
         self.server = server
@@ -144,9 +145,13 @@ final class HostState: ObservableObject {
         if !isMonitoring { isMonitoring = true }
         let liveLabel = (server.isPeerSelfHost && server.peerNodeID != nil) ? "组网直连 · 实时" : "SSH · 实时"
         if connectionMessage != liveLabel { connectionMessage = liveLabel }
-        if value.networks.first(where: { $0.name == networkName }) == nil {
-            selectNetwork(value.networks.first(where: { !$0.isVirtual && $0.name != "lo" })?.name
-                ?? value.networks.first(where: { $0.name != "lo" })?.name)
+        let currentNetwork = value.networks.first(where: { $0.name == networkName })
+        let hasActiveNonVirtual = value.networks.contains {
+            !$0.isVirtual && $0.name != "lo" && ($0.receivedBytes > 0 || $0.transmittedBytes > 0)
+        }
+        if currentNetwork == nil || (!userSelectedNetwork && currentNetwork?.receivedBytes == 0 && currentNetwork?.transmittedBytes == 0 && hasActiveNonVirtual) {
+            if currentNetwork == nil { userSelectedNetwork = false }
+            selectNetwork(Self.preferredNetworkName(in: value.networks), userInitiated: false)
         }
         if value.disks.first(where: { $0.id == diskID }) == nil {
             selectDisk(value.disks.first(where: { !$0.isPartition })?.id ?? value.disks.first?.id)
@@ -177,10 +182,41 @@ final class HostState: ObservableObject {
         if historyVisible, lastHistoryRefresh.map({ value.receivedAt.timeIntervalSince($0) >= 30 }) ?? true { refreshStoredHistory() }
     }
 
-    func selectNetwork(_ name: String?) {
+    func selectNetwork(_ name: String?, userInitiated: Bool = true) {
+        if userInitiated {
+            userSelectedNetwork = (name != nil)
+        }
         guard name != networkName else { return }
         networkName = name
         uploadHistory = []; downloadHistory = []; lastNetworkAt = nil
+    }
+
+    static func preferredNetworkName(in networks: [LinuxNetworkInterface]) -> String? {
+        let totalTraffic: (LinuxNetworkInterface) -> UInt64 = { net in
+            net.receivedBytes > UInt64.max - net.transmittedBytes ? UInt64.max : net.receivedBytes + net.transmittedBytes
+        }
+        let nonVirtual = networks.filter { !$0.isVirtual && $0.name != "lo" }
+        let activeNonVirtual = nonVirtual.filter { totalTraffic($0) > 0 }
+        if !activeNonVirtual.isEmpty {
+            let best = activeNonVirtual.max { lhs, rhs in
+                let lhsHasAddr = !lhs.addresses.isEmpty
+                let rhsHasAddr = !rhs.addresses.isEmpty
+                if lhsHasAddr != rhsHasAddr { return !lhsHasAddr && rhsHasAddr }
+                let lhsBytes = totalTraffic(lhs)
+                let rhsBytes = totalTraffic(rhs)
+                if lhsBytes != rhsBytes { return lhsBytes < rhsBytes }
+                let lhsIsEn0 = lhs.name == "en0"
+                let rhsIsEn0 = rhs.name == "en0"
+                if lhsIsEn0 != rhsIsEn0 { return !lhsIsEn0 && rhsIsEn0 }
+                return lhs.name > rhs.name
+            }
+            return best?.name
+        }
+        if let firstNonVirtual = nonVirtual.first(where: { $0.name == "en0" }) ?? nonVirtual.first {
+            return firstNonVirtual.name
+        }
+        return networks.first(where: { $0.name != "lo" && $0.name != "lo0" })?.name
+            ?? networks.first(where: { $0.name != "lo" })?.name
     }
 
     func selectDisk(_ id: String?) {
@@ -228,7 +264,7 @@ final class HostState: ObservableObject {
         snapshot = nil; lastChecked = nil
         if hostKeyChanged { hostKeyChanged = false }
         storedHistory = []; lastHistoryRefresh = nil; alertMessage = ""
-        networkName = nil; diskID = nil; volumeID = nil; temperatureID = nil
+        networkName = nil; userSelectedNetwork = false; diskID = nil; volumeID = nil; temperatureID = nil
         connectionMessage = "尚未连接"; diagnostic = ""
         resetHistory()
     }

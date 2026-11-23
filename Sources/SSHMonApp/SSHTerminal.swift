@@ -107,13 +107,16 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published private(set) var foregroundMode: ForegroundContextMode = .shellPrompt
     @Published private(set) var oscTitleHint: OSCTitleActivityHint = .none
     @Published private(set) var oscProgressBusy = false
+    @Published private(set) var latencyMilliseconds: Int?
     private var oscPromptDirectory = ""
+    private var latencyProbeTask: Task<Void, Never>?
     private var streamQuietTask: Task<Void, Never>?
     private var busyTitleLeaseTask: Task<Void, Never>?
     private var progressTimeoutTask: Task<Void, Never>?
     private var lastOutputActivityAt: ContinuousClock.Instant = .now
     private var burstWindowStartAt: ContinuousClock.Instant = .now
     private var burstAccumulatedBytes: Int = 0
+    private var lastCommandSubmittedAt: ContinuousClock.Instant?
     private var lastInteractiveSubmitAt: ContinuousClock.Instant?
     private var lastExplicitIdleTitleAt: ContinuousClock.Instant?
     private var lastAlternateScreenExitAt: ContinuousClock.Instant?
@@ -127,6 +130,9 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             if isPresented {
                 if hasUnreadOutput { hasUnreadOutput = false }
                 if hasCompletedUnreadTask { hasCompletedUnreadTask = false }
+                if !isDemo && status == .connected && latencyMilliseconds == nil {
+                    startLatencyMonitoring()
+                }
             }
         }
     }
@@ -135,15 +141,26 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     var onHeuristicDirectoryChanged: ((String) -> Void)?
     var shouldLiveSyncDirectory: (() -> Bool)?
     var onTabShortcut: ((TabShortcutAction) -> Void)?
+    var onOpenTabInCurrentDirectory: (() -> Void)? {
+        didSet {
+            terminal.newTabInCurrentDirectoryRequested = onOpenTabInCurrentDirectory
+        }
+    }
 
     static func installTabShortcutHandler(
         for session: SSHTerminalSession,
         tabsProvider: @escaping () -> [SSHTerminalSession],
         addSameServerTab: @escaping () -> Void,
+        openTabInCurrentDirectory: ((UUID) -> Void)? = nil,
         closeTab: @escaping (UUID) -> Void,
         selectTab: @escaping (UUID) -> Void
     ) {
         let sessionID = session.id
+        if let openTabInCurrentDirectory {
+            session.onOpenTabInCurrentDirectory = {
+                openTabInCurrentDirectory(sessionID)
+            }
+        }
         session.onTabShortcut = { action in
             switch action {
             case .newSameServerTab:
@@ -273,6 +290,18 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         }
         terminal.alternateScreenChanged = { [weak self] isAlt in
             self?.handleAlternateScreenChanged(isAlt)
+        }
+        terminal.getTerminal().registerOscHandler(code: 1) { [weak self] data in
+            let rawTitle = String(decoding: data, as: UTF8.self)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.handleIconTitleOSC1(rawTitle)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.handleIconTitleOSC1(rawTitle)
+                }
+            }
         }
         terminal.getTerminal().registerOscHandler(code: 133) { [weak self] data in
             let payload = String(decoding: data, as: UTF8.self)
@@ -448,6 +477,20 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 return (badge, activeCommand, serverPrefix, !isNaturalLanguageInteractiveTitle)
             }
             let dir = compactDirectoryLabel
+            if status == .connected || status == .preview {
+                if inAlternateScreen || foregroundMode == .alternateScreen {
+                    let lastComp = (dir as NSString).lastPathComponent
+                    let tuiLabel = (dir.isEmpty || dir == "~" || lastComp.isEmpty) ? "全屏交互" : "交互 · \(lastComp)"
+                    return (badge, tuiLabel, serverPrefix, false)
+                }
+                let isConfirmedInteractiveCLI = !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
+                    || oscTitleHint != .none
+                if isConfirmedInteractiveCLI {
+                    let lastComp = (dir as NSString).lastPathComponent
+                    let aiLabel = (dir.isEmpty || dir == "~" || lastComp.isEmpty) ? "AI 终端" : "AI · \(lastComp)"
+                    return (badge, aiLabel, serverPrefix, false)
+                }
+            }
             if !dir.isEmpty && dir != "~" {
                 return (badge, dir, serverPrefix, false)
             }
@@ -459,6 +502,64 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 return (badge, "终端", serverPrefix, false)
             }
             return (badge, "终端", serverPrefix, false)
+        }
+    }
+
+    func setSimulatedLatencyForTesting(_ ms: Int?) {
+        latencyMilliseconds = ms
+    }
+
+    var currentWorkingDirectoryForNewTab: String? {
+        !fullRemoteDirectory.isEmpty ? fullRemoteDirectory : (!oscPromptDirectory.isEmpty ? oscPromptDirectory : nil)
+    }
+
+    static func buildInitialDirectoryCommand(_ directory: String) -> String? {
+        let cleaned = String(
+            directory.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned != "~" else { return nil }
+        if cleaned.hasPrefix("~/") {
+            let sub = String(cleaned.dropFirst(2))
+            guard !sub.isEmpty else { return nil }
+            let escapedSub = sub.replacingOccurrences(of: "'", with: "'\\''")
+            return "cd -- \"$HOME\"/'\(escapedSub)'"
+        }
+        if cleaned.hasPrefix("/") {
+            return "cd -- \(SSHShellView.shellEscapePath(cleaned))"
+        }
+        return "cd -- \(SSHShellView.shellEscapePath(cleaned))"
+    }
+
+    func queueInitialDirectory(_ directory: String) {
+        let cleaned = String(
+            SSHOutputSanitizer.clean(directory)
+                .unicodeScalars
+                .filter { !CharacterSet.controlCharacters.contains($0) }
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let cmd = Self.buildInitialDirectoryCommand(cleaned)
+        if isDemo {
+            let short = String(cleanLabel(cleaned).prefix(64))
+            oscPromptDirectory = short
+            publishVerifiedDirectory(cleaned)
+            if previewShown {
+                let promptDir = compactDirectoryLabel.isEmpty ? short : compactDirectoryLabel
+                terminal.feed(text: "\r\ndeploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:\u{1b}[38;2;139;172;196m\(promptDir)\u{1b}[0m$ ")
+            }
+            return
+        }
+        guard let cmd else {
+            oscPromptDirectory = "~"
+            return
+        }
+        oscPromptDirectory = String(cleanLabel(cleaned).prefix(64))
+        if status == .connected && terminal.acceptsShellInput {
+            let payload = "\(cmd)\r"
+            terminal.send(source: terminal, data: Array(payload.utf8)[...])
+            schedulePostCommandDirectorySync(cdTarget: cleaned, delayMilliseconds: 170)
+            terminal.window?.makeFirstResponder(terminal)
+        } else {
+            queuedCommandAfterConnect = (cmd, true)
         }
     }
 
@@ -543,11 +644,12 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     func start(focusOnConnect: Bool = false) {
         guard !isDemo, status != .connecting, status != .connected else { return }
         let wasEndedOrFailed = (status == .ended || status == .failed)
+        let preservedInitialPromptDir = (queuedCommandAfterConnect != nil) ? oscPromptDirectory : ""
         stop()
         hasStarted = true
         remoteDirectory = ""
         fullRemoteDirectory = ""
-        oscPromptDirectory = ""
+        oscPromptDirectory = preservedInitialPromptDir
         activeCommand = ""
         isStreamingOutput = false
         inAlternateScreen = false
@@ -556,6 +658,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         foregroundMode = .shellPrompt
         oscTitleHint = .none
         oscProgressBusy = false
+        latencyMilliseconds = nil
+        lastCommandSubmittedAt = nil
         lastInteractiveSubmitAt = nil
         lastExplicitIdleTitleAt = nil
         lastAlternateScreenExitAt = nil
@@ -593,6 +697,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                     guard self.terminal.process.running else { throw SSHError.connectionFailed }
                     self.status = .connected
                     self.terminal.acceptsShellInput = true
+                    self.startLatencyMonitoring()
                     self.didConnect?()
                     self.flushQueuedCommandIfNeeded()
                     self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
@@ -633,6 +738,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 guard terminal.process.running else { throw SSHError.connectionFailed }
                 status = .connected
                 terminal.acceptsShellInput = true
+                startLatencyMonitoring()
                 didConnect?()
                 flushQueuedCommandIfNeeded()
                 schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
@@ -640,6 +746,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 if isPresented && focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
             } catch {
                 guard !Task.isCancelled, generation == current else { return }
+                latencyProbeTask?.cancel(); latencyProbeTask = nil
+                latencyMilliseconds = nil
                 connection?.cancel(); connection = nil
                 terminal.acceptsShellInput = false
                 status = .failed
@@ -651,6 +759,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
     func stop() {
         generation = UUID(); task?.cancel(); task = nil
+        latencyProbeTask?.cancel(); latencyProbeTask = nil
         bellTask?.cancel(); bellTask = nil
         streamQuietTask?.cancel(); streamQuietTask = nil
         busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
@@ -668,6 +777,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         foregroundMode = .shellPrompt
         oscTitleHint = .none
         oscProgressBusy = false
+        if !isDemo { latencyMilliseconds = nil }
+        lastCommandSubmittedAt = nil
         lastInteractiveSubmitAt = nil
         lastExplicitIdleTitleAt = nil
         lastAlternateScreenExitAt = nil
@@ -680,6 +791,43 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         connection?.cancel(); connection = nil
         if !isDemo { status = hasStarted ? .ended : .idle }
         reconcileActivityTransition()
+    }
+
+    private func startLatencyMonitoring() {
+        latencyProbeTask?.cancel()
+        guard !isDemo, status == .connected else { return }
+        let expectedGen = generation
+        latencyProbeTask = Task { @MainActor [weak self] in
+            var firstSample = true
+            while let self, !Task.isCancelled, self.generation == expectedGen, self.status == .connected {
+                let waitDuration: Duration = firstSample ? .milliseconds(350) : .seconds(4)
+                firstSample = false
+                do {
+                    try await Task.sleep(for: waitDuration)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, self.generation == expectedGen, self.status == .connected else { return }
+                guard self.isPresented else { continue }
+
+                var measured: Int?
+                if let peerNodeID = self.server.peerNodeID,
+                   let sock = self.meshControlSocketProvider(),
+                   !sock.isEmpty {
+                    if let runtime = try? await MeshIPCClient(socketPath: sock).pingPeer(nodeID: peerNodeID, timeout: 3),
+                       runtime.rttMillis > 0 {
+                        measured = Int(runtime.rttMillis)
+                    }
+                }
+                if measured == nil, let activeConn = self.connection {
+                    measured = await activeConn.measureRoundTripLatencyMilliseconds()
+                }
+                guard !Task.isCancelled, self.generation == expectedGen, self.status == .connected else { return }
+                if let measured, self.latencyMilliseconds != measured {
+                    self.latencyMilliseconds = measured
+                }
+            }
+        }
     }
 
     func toggleOptionAsMeta() {
@@ -780,6 +928,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         guard !isDemo, status == .connected else { return }
         if isPeerDirect {
             guard !terminal.process.running else { return }
+            latencyProbeTask?.cancel(); latencyProbeTask = nil
+            latencyMilliseconds = nil
             status = .failed
             message = "网络变化或休眠导致直连终端中断，按回车重连。"
             remoteDirectory = ""
@@ -794,6 +944,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             guard let self, self.generation == expectedGeneration, self.status == .connected else { return }
             let alive = muxAlive && self.terminal.process.running
             guard !alive else { return }
+            self.latencyProbeTask?.cancel(); self.latencyProbeTask = nil
+            self.latencyMilliseconds = nil
             self.status = .failed
             self.message = "网络变化或休眠导致会话中断，按回车重连。"
             self.remoteDirectory = ""
@@ -855,6 +1007,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         progressTimeoutTask = nil
         streamQuietTask?.cancel()
         streamQuietTask = nil
+        lastCommandSubmittedAt = nil
         if oscTitleHint != .none { oscTitleHint = .none }
         if oscProgressBusy { oscProgressBusy = false }
         if foregroundMode != .shellPrompt { foregroundMode = .shellPrompt }
@@ -907,6 +1060,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             reconcileActivityTransition()
         } else {
             lastAlternateScreenExitAt = .now
+            lastCommandSubmittedAt = nil
             busyTitleLeaseTask?.cancel()
             busyTitleLeaseTask = nil
             if oscTitleHint != .none { oscTitleHint = .none }
@@ -1105,6 +1259,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     func recordSubmittedCommandLine(_ echoedRow: String) {
         if foregroundMode == .interactiveCLI && !terminal.isAlternateScreen {
             lastInteractiveSubmitAt = .now
+            lastCommandSubmittedAt = .now
             lastExplicitIdleTitleAt = nil
             return
         }
@@ -1126,6 +1281,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             }
             return
         }
+        lastCommandSubmittedAt = .now
         if activeCommand != extracted {
             activeCommand = extracted
         }
@@ -1341,7 +1497,12 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             }
             guard let self, !Task.isCancelled, self.generation == expectedGen, self.status == .connected else { return }
 
-            // 1. SSH connections: probe real foreground shell CWD via multiplexed ControlMaster
+            // 1. If OSC 7 / OSC 2 already updated directory after Enter was pressed, skip spawning a remote mux probe
+            if self.directoryChangeSeq != baselineSeq {
+                return
+            }
+
+            // 2. SSH connections: probe real foreground shell CWD via multiplexed ControlMaster
             if let activeConnection = self.connection {
                 guard cdTarget != nil || self.shouldLiveSyncDirectory?() == true else { return }
                 if let probed = await activeConnection.probeInteractiveDirectory(),
@@ -1353,7 +1514,6 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 }
             }
 
-            // 2. If OSC 7 / OSC 0 already updated directory after Enter was pressed, nothing else needed
             if self.directoryChangeSeq != baselineSeq {
                 return
             }
@@ -1580,7 +1740,11 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         guard isDemo, !previewShown else { return }
         previewShown = true
         hasStarted = true; status = .preview
-        oscPromptDirectory = "~"
+        latencyMilliseconds = isPeerDirect ? 5 : 18
+        if oscPromptDirectory.isEmpty {
+            oscPromptDirectory = "~"
+        }
+        let promptDir = compactDirectoryLabel.isEmpty ? "~" : compactDirectoryLabel
         terminal.feed(text: """
         \u{1b}[90mDEMO · 终端外观预览，未连接服务器\u{1b}[0m\r
         \r
@@ -1593,7 +1757,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         42c8d6ab09e1   postgres:16   Up 12 days   postgres\r
         7a13b924de08   redis:7       Up 3 days    redis\r
         \r
-        deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:\u{1b}[38;2;139;172;196m~\u{1b}[0m$ 
+        deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:\u{1b}[38;2;139;172;196m\(promptDir)\u{1b}[0m$ 
         """)
     }
 
@@ -1691,6 +1855,51 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
     func refreshDimensions() { columns = terminal.getTerminal().cols; rows = terminal.getTerminal().rows }
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { columns = newCols; rows = newRows }
+    private func handleIconTitleOSC1(_ rawTitle: String) {
+        let nowAlt = terminal.isAlternateScreen
+        if inAlternateScreen != nowAlt {
+            inAlternateScreen = nowAlt
+            if nowAlt && foregroundMode != .alternateScreen {
+                foregroundMode = .alternateScreen
+            }
+        }
+        let cleaned = cleanLabel(SSHOutputSanitizer.clean(rawTitle))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        var body = cleaned
+        if let range = body.range(of: #"^[^@\s]+@[^:\s]+[:\s]+"#, options: .regularExpression) {
+            body = String(body[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+        }
+        guard !body.isEmpty else { return }
+        let lower = body.lowercased()
+        let idleShellNames: Set<String> = ["bash", "-bash", "zsh", "-zsh", "sh", "-sh", "fish", "-fish", "login"]
+        if idleShellNames.contains(lower) {
+            return
+        }
+        let isWindowsTitlePath = body.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil
+        if body.hasPrefix("~") || body.hasPrefix("/") || body.hasPrefix("..") || body.hasPrefix("…") || isWindowsTitlePath {
+            return
+        }
+        let aiHint = Self.classifyAIOSCTitle(body)
+        if !nowAlt && aiHint != .none {
+            setTerminalTitle(source: terminal, title: body)
+            return
+        }
+        let stripped = Self.stripLeadingCLISpinnerPrefix(body)
+        guard !stripped.isEmpty else { return }
+        let compact = String(stripped.prefix(Self.maxActiveCommandLength))
+        if activeCommand != compact {
+            activeCommand = compact
+        }
+        lastCommandSubmittedAt = .now
+        if Self.isInteractiveCLICommand(stripped) && !inAlternateScreen {
+            if foregroundMode != .interactiveCLI {
+                foregroundMode = .interactiveCLI
+            }
+        }
+        reconcileActivityTransition()
+    }
+
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt {
@@ -1719,30 +1928,78 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         let lower = body.lowercased()
         let idleShellNames: Set<String> = ["bash", "-bash", "zsh", "-zsh", "sh", "-sh", "fish", "-fish", "login"]
         if idleShellNames.contains(lower) {
-            if !nowAlt {
+            if !nowAlt && terminal.getTerminal().keyboardEnhancementFlags.isEmpty {
                 resetToShellPrompt()
             }
             return
         }
 
         // Classify AI CLI OSC 0/2 idle vs busy title hints BEFORE stripping leading glyphs
-        let aiHint = Self.classifyAIOSCTitle(body)
+        var aiHint = Self.classifyAIOSCTitle(body)
 
-        // Directory-only title (e.g. `~/app`, `/var/log`, `~/app — zsh`, `C:\Users\Admin`) means shell returned to prompt
+        // Directory-only title or composite `path — cmd` / `path - cmd` / `path: cmd` title
         let isWindowsTitlePath = body.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil
         if aiHint == .none && (body.hasPrefix("~") || body.hasPrefix("/") || isWindowsTitlePath) {
-            let pathPart = body.components(separatedBy: " — ").first?
-                .components(separatedBy: " - ").first?
-                .trimmingCharacters(in: .whitespaces) ?? body
-            let looksLikeCommandFlag = pathPart.contains(" -")
-            if !looksLikeCommandFlag {
-                let short = String(pathPart.prefix(64))
-                if oscPromptDirectory != short { oscPromptDirectory = short }
-                if !nowAlt {
-                    resetToShellPrompt()
-                    publishVerifiedDirectory(pathPart)
+            var extractedPathPart: String?
+            var extractedCmdPart: String?
+            for sep in [" — ", " - ", ": "] {
+                if let sepRange = body.range(of: sep) {
+                    let candidatePath = String(body[..<sepRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+                    let candidateCmd = String(body[sepRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if !candidatePath.isEmpty && !candidatePath.contains(" -") {
+                        extractedPathPart = candidatePath
+                        extractedCmdPart = candidateCmd
+                        break
+                    }
                 }
-                return
+            }
+
+            if let pathPart = extractedPathPart, let cmdPart = extractedCmdPart, !cmdPart.isEmpty {
+                let cmdLower = cmdPart.lowercased()
+                let cmdIsPath = cmdPart.hasPrefix("~") || cmdPart.hasPrefix("/") || cmdPart.hasPrefix("..") || cmdPart.hasPrefix("…")
+                if !idleShellNames.contains(cmdLower) && !cmdIsPath {
+                    let short = String(pathPart.prefix(64))
+                    if oscPromptDirectory != short { oscPromptDirectory = short }
+                    if !nowAlt {
+                        publishVerifiedDirectory(pathPart)
+                    }
+                    body = cmdPart
+                    aiHint = Self.classifyAIOSCTitle(body)
+                } else {
+                    let short = String(pathPart.prefix(64))
+                    if oscPromptDirectory != short { oscPromptDirectory = short }
+                    if !nowAlt {
+                        publishVerifiedDirectory(pathPart)
+                        let term = terminal.getTerminal()
+                        let justSubmitted = lastCommandSubmittedAt.map { ContinuousClock.now - $0 < .milliseconds(450) } ?? false
+                        let preserveActive = justSubmitted
+                            || !term.keyboardEnhancementFlags.isEmpty
+                            || (foregroundMode == .interactiveCLI && (terminal.isCursorHidden || oscTitleHint != .none))
+                        if !preserveActive {
+                            resetToShellPrompt()
+                        }
+                    }
+                    return
+                }
+            } else {
+                let pathPart = body.trimmingCharacters(in: .whitespaces)
+                let looksLikeCommandFlag = pathPart.contains(" -")
+                if !looksLikeCommandFlag {
+                    let short = String(pathPart.prefix(64))
+                    if oscPromptDirectory != short { oscPromptDirectory = short }
+                    if !nowAlt {
+                        publishVerifiedDirectory(pathPart)
+                        let term = terminal.getTerminal()
+                        let justSubmitted = lastCommandSubmittedAt.map { ContinuousClock.now - $0 < .milliseconds(450) } ?? false
+                        let preserveActive = justSubmitted
+                            || !term.keyboardEnhancementFlags.isEmpty
+                            || (foregroundMode == .interactiveCLI && (terminal.isCursorHidden || oscTitleHint != .none))
+                        if !preserveActive {
+                            resetToShellPrompt()
+                        }
+                    }
+                    return
+                }
             }
         }
 
@@ -1804,7 +2061,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if activeCommand != compact {
             activeCommand = compact
         }
-        if !nowAlt && foregroundMode == .shellPrompt && Self.isInteractiveCLICommand(body) {
+        if !nowAlt && (foregroundMode == .shellPrompt || foregroundMode == .batchCommand) && Self.isInteractiveCLICommand(body) {
             foregroundMode = .interactiveCLI
         }
         reconcileActivityTransition()
@@ -1855,13 +2112,24 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         return String(sub)
     }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
-        // Receiving OSC 7 from shell precmd confirms the foreground command finished and returned to prompt.
+        // Receiving OSC 7 from shell precmd confirms the foreground command finished and returned to prompt,
+        // unless an interactive AI CLI is actively running or was just launched in preexec.
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt {
             inAlternateScreen = nowAlt
         }
         if !nowAlt {
-            resetToShellPrompt()
+            let term = terminal.getTerminal()
+            let justSubmittedInteractive = foregroundMode == .interactiveCLI
+                && (lastCommandSubmittedAt.map { ContinuousClock.now - $0 < .milliseconds(450) } ?? false)
+            let preserveInteractiveCLI = foregroundMode == .interactiveCLI
+                && (justSubmittedInteractive
+                    || !term.keyboardEnhancementFlags.isEmpty
+                    || terminal.isCursorHidden
+                    || oscTitleHint != .none)
+            if !preserveInteractiveCLI {
+                resetToShellPrompt()
+            }
         }
         if let directory, !directory.isEmpty {
             let rawPath: String
@@ -1906,6 +2174,9 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard status == .connected else { return }
+        latencyProbeTask?.cancel(); latencyProbeTask = nil
+        latencyMilliseconds = nil
+        lastCommandSubmittedAt = nil
         streamQuietTask?.cancel(); streamQuietTask = nil
         busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
         progressTimeoutTask?.cancel(); progressTimeoutTask = nil
@@ -1946,6 +2217,7 @@ struct SSHTerminalPane: View {
     var selectTab: (UUID) -> Void = { _ in }
     var closeTab: (UUID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
+    var openTabInCurrentDirectory: ((UUID) -> Void)?
     var openServerTab: (UUID) -> Void = { _ in }
     let connect: () -> Void
     let collapse: () -> Void
@@ -1971,6 +2243,7 @@ struct SSHTerminalPane: View {
         selectTab: @escaping (UUID) -> Void = { _ in },
         closeTab: @escaping (UUID) -> Void = { _ in },
         addSameServerTab: @escaping () -> Void = {},
+        openTabInCurrentDirectory: ((UUID) -> Void)? = nil,
         openServerTab: @escaping (UUID) -> Void = { _ in },
         connect: @escaping () -> Void,
         collapse: @escaping () -> Void,
@@ -1993,6 +2266,7 @@ struct SSHTerminalPane: View {
         self.selectTab = selectTab
         self.closeTab = closeTab
         self.addSameServerTab = addSameServerTab
+        self.openTabInCurrentDirectory = openTabInCurrentDirectory
         self.openServerTab = openServerTab
         self.connect = connect
         self.collapse = collapse
@@ -2052,6 +2326,7 @@ struct SSHTerminalPane: View {
                     selectTab: selectTab,
                     closeTab: closeTab,
                     addSameServerTab: addSameServerTab,
+                    openTabInCurrentDirectory: openTabInCurrentDirectory ?? { _ in },
                     openServerTab: openServerTab,
                     connect: connect,
                     collapse: collapse
@@ -2122,6 +2397,12 @@ struct SSHTerminalPane: View {
     }
 
     private func bindTabShortcuts() {
+        let sessionID = session.id
+        if let openTabInCurrentDirectory {
+            session.onOpenTabInCurrentDirectory = {
+                openTabInCurrentDirectory(sessionID)
+            }
+        }
         session.onTabShortcut = { action in
             switch action {
             case .newSameServerTab:
@@ -2183,6 +2464,7 @@ private struct TerminalTopToolbar: View {
     let selectTab: (UUID) -> Void
     let closeTab: (UUID) -> Void
     let addSameServerTab: () -> Void
+    let openTabInCurrentDirectory: (UUID) -> Void
     let openServerTab: (UUID) -> Void
     let connect: () -> Void
     let collapse: () -> Void
@@ -2262,6 +2544,7 @@ private struct TerminalTopToolbar: View {
                                 TerminalTabChip(
                                     tab: tab,
                                     chipWidth: chipWidth,
+                                    totalTabCount: effectiveTabs.count,
                                     sameServerTabCount: serverTabCounts[tab.server.id] ?? 1,
                                     sameServerOrdinal: sameServerOrdinals[tab.id] ?? 1,
                                     isWorkspaceServer: tab.server.id == workspaceHostID,
@@ -2276,6 +2559,29 @@ private struct TerminalTopToolbar: View {
                                     select: {
                                         tab.markRead()
                                         selectTab(tab.id)
+                                    },
+                                    openTabInCurrentDirectory: { openTabInCurrentDirectory(tab.id) },
+                                    addSameServerTab: {
+                                        if tab.id != session.id {
+                                            tab.markRead()
+                                            selectTab(tab.id)
+                                        }
+                                        addSameServerTab()
+                                    },
+                                    reconnectTab: {
+                                        tab.markRead()
+                                        selectTab(tab.id)
+                                        tab.start(focusOnConnect: true)
+                                    },
+                                    closeOtherTabs: {
+                                        let otherIDs = effectiveTabs.filter { $0.id != tab.id }.map(\.id)
+                                        if tab.id != session.id {
+                                            tab.markRead()
+                                            selectTab(tab.id)
+                                        }
+                                        for otherID in otherIDs {
+                                            closeTab(otherID)
+                                        }
                                     },
                                     close: { closeTab(tab.id) }
                                 )
@@ -2385,13 +2691,13 @@ private struct TerminalTopToolbar: View {
                 }
 
                 Button(action: collapse) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "chevron.right.2")
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(secondary)
                 }
                 .buttonStyle(MonitorControlStyle(icon: true))
-                .help("关闭终端页面（不中断后台 SSH 连接）")
-                .accessibilityLabel("关闭终端页面")
+                .help("收起终端面板（后台保持连接）")
+                .accessibilityLabel("收起终端面板")
             }
         }
         .font(.system(size: 11))
@@ -2401,6 +2707,35 @@ private struct TerminalTopToolbar: View {
 
     private var appearanceMenu: some View {
         Menu {
+            if session.status == .connected || session.status == .connecting {
+                let statusPrefix = session.status == .connecting ? "正在连接" : "已连接"
+                let linkKind = session.isPeerDirect ? "加密直连" : "SSH"
+                let rttSuffix = session.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
+                Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")
+                Button {
+                    openTabInCurrentDirectory(session.id)
+                } label: {
+                    Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
+                }
+                Button(role: .destructive) {
+                    session.stop()
+                } label: {
+                    Label(session.isPeerDirect ? "断开当前直连连接" : "断开当前 SSH 连接", systemImage: "bolt.slash")
+                }
+                Divider()
+            } else if !session.isDemo {
+                Button(action: connect) {
+                    Label("重新连接终端", systemImage: "bolt.fill")
+                }
+                Divider()
+            } else if session.status == .preview {
+                Button {
+                    openTabInCurrentDirectory(session.id)
+                } label: {
+                    Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
+                }
+                Divider()
+            }
             Section("终端配色方案") {
                 ForEach(TerminalColorTheme.allCases) { item in
                     Button {
@@ -2450,24 +2785,25 @@ private struct TerminalTopToolbar: View {
                     }
                 }
             ))
-            if !session.isDemo && (session.status == .connected || session.status == .connecting) {
-                Divider()
-                Button(role: .destructive) {
-                    session.stop()
-                } label: {
-                    Label(session.isPeerDirect ? "断开当前直连连接" : "断开当前连接", systemImage: "bolt.slash")
-                }
-            }
         } label: {
-            Image(systemName: "paintpalette")
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(session.colorTheme == .adaptive ? secondary : mint)
                 .frame(width: 24, height: 24)
+                .overlay(alignment: .bottomTrailing) {
+                    if session.status == .connected {
+                        Circle()
+                            .fill(mint)
+                            .frame(width: 5, height: 5)
+                            .padding(2.5)
+                    }
+                }
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("终端配色、字体与连接选项（当前：\(session.colorTheme.shortTitle)）")
-        .accessibilityLabel("终端配色与连接设置")
+        .help("终端会话控制、配色与字体选项")
+        .accessibilityLabel("终端会话与外观设置")
     }
 }
 
@@ -2586,7 +2922,7 @@ private struct TerminalFloatingOverlayPills: View {
 
 private struct TerminalBottomStatusBar: View {
     @ObservedObject var session: SSHTerminalSession
-    @ObservedObject var hostState: HostState
+    let hostState: HostState
     let monitorCollapsed: Bool
     let isDark: Bool
     let primaryText: Color
@@ -2603,57 +2939,54 @@ private struct TerminalBottomStatusBar: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let now = context.date
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    ServerOnlineStatusIndicator(
-                        hostState: hostState,
-                        now: now,
-                        mint: mint,
-                        secondary: secondary,
-                        reduceMotion: reduceMotion
-                    )
-                    Text("·").foregroundStyle(secondary.opacity(0.6))
-                    SSHLightningStatusIndicator(
-                        session: session,
-                        mint: mint,
-                        secondary: secondary,
-                        reduceMotion: reduceMotion
-                    )
-                }
+        HStack(spacing: 8) {
+            SSHLightningStatusIndicator(
+                session: session,
+                mint: mint,
+                secondary: secondary,
+                reduceMotion: reduceMotion
+            )
 
-                if monitorCollapsed {
-                    Spacer(minLength: 6)
-                    collapsedTelemetryStrip(at: now)
-                        .transition(.opacity)
-                }
-
+            if monitorCollapsed {
                 Spacer(minLength: 6)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    CollapsedMonitorTelemetryStrip(
+                        hostState: hostState,
+                        now: context.date,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+                }
+                .transition(.opacity)
+            }
 
-                HStack(spacing: 8) {
-                    foregroundActivityStatusPill
+            Spacer(minLength: 6)
 
-                    if session.historyOffset > 0 {
-                        Text("历史 · 距最新 \(session.historyOffset) 行")
-                            .foregroundStyle(mint)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if session.hasStarted {
-                        Text("\(session.columns) × \(session.rows)")
-                            .monospacedDigit()
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
+            HStack(spacing: 8) {
+                foregroundActivityStatusPill
+
+                if session.historyOffset > 0 {
+                    Text("历史 · 距最新 \(session.historyOffset) 行")
+                        .foregroundStyle(mint)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                if session.hasStarted {
+                    Text("\(session.columns) × \(session.rows)")
+                        .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            .font(.system(size: 10))
-            .foregroundStyle(secondary)
-            .padding(.horizontal, 14)
-            .frame(height: 24)
-            .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: monitorCollapsed)
         }
+        .font(.system(size: 10))
+        .foregroundStyle(secondary)
+        .padding(.horizontal, 14)
+        .frame(height: 24)
+        .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: monitorCollapsed)
     }
 
     @ViewBuilder
@@ -2704,12 +3037,21 @@ private struct TerminalBottomStatusBar: View {
             EmptyView()
         }
     }
+}
 
-    @ViewBuilder
-    private func collapsedTelemetryStrip(at date: Date) -> some View {
+private struct CollapsedMonitorTelemetryStrip: View {
+    @ObservedObject var hostState: HostState
+    let now: Date
+    let isDark: Bool
+    let primaryText: Color
+    let secondary: Color
+    let mint: Color
+    let lineSeparator: Color
+
+    var body: some View {
         let hasLiveOrCached = hostState.isDemo || hostState.isMonitoring || hostState.snapshot != nil
         if hasLiveOrCached {
-            let fresh = hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: date))
+            let fresh = hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: now))
             let cpuVal = hostState.isDemo
                 ? (hostState.demoMaximum ? 100.0 : 24.6)
                 : hostState.snapshot?.cpu?.overallPercent
@@ -2781,6 +3123,7 @@ private struct TerminalBottomStatusBar: View {
 private struct TerminalTabChip: View {
     @ObservedObject var tab: SSHTerminalSession
     let chipWidth: CGFloat
+    let totalTabCount: Int
     let sameServerTabCount: Int
     let sameServerOrdinal: Int
     let isWorkspaceServer: Bool
@@ -2793,6 +3136,10 @@ private struct TerminalTabChip: View {
     let secondary: Color
     let reduceMotion: Bool
     let select: () -> Void
+    let openTabInCurrentDirectory: () -> Void
+    let addSameServerTab: () -> Void
+    let reconnectTab: () -> Void
+    let closeOtherTabs: () -> Void
     let close: () -> Void
     @State private var hovered = false
     @State private var closeHovered = false
@@ -2929,8 +3276,8 @@ private struct TerminalTabChip: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { closeHovered = $0 }
-                    .help("关闭此终端标签页（保持后台 SSH 连接不断开）")
-                    .accessibilityLabel("关闭 \(tab.tabServerTitle) 标签页")
+                    .help("关闭标签页并断开此连接（⌘W）")
+                    .accessibilityLabel("关闭并断开 \(tab.tabServerTitle) 标签页")
                 } else if let shortcutLabel {
                     Text(shortcutLabel)
                         .font(.system(size: 9, weight: .regular, design: .rounded))
@@ -2962,6 +3309,53 @@ private struct TerminalTabChip: View {
         .onHover { isHovering in
             hovered = isHovering
             if !isHovering { closeHovered = false }
+        }
+        .contextMenu {
+            Button {
+                openTabInCurrentDirectory()
+            } label: {
+                Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
+            }
+            Button {
+                addSameServerTab()
+            } label: {
+                Label("新建空白标签页", systemImage: "plus.square.on.square")
+            }
+            Divider()
+            if let currentPath = tab.currentWorkingDirectoryForNewTab, !currentPath.isEmpty {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(currentPath, forType: .string)
+                } label: {
+                    Label("复制当前远程路径", systemImage: "doc.on.doc")
+                }
+            }
+            Button {
+                tab.clearScreen()
+            } label: {
+                Label("清屏并清空回滚", systemImage: "eraser")
+            }
+            .disabled(!tab.hasStarted)
+            if !tab.isDemo && (tab.status == .ended || tab.status == .failed || tab.status == .idle) {
+                Button {
+                    reconnectTab()
+                } label: {
+                    Label("重新连接", systemImage: "arrow.clockwise")
+                }
+            }
+            Divider()
+            if totalTabCount > 1 {
+                Button(role: .destructive) {
+                    closeOtherTabs()
+                } label: {
+                    Label("关闭其他标签页", systemImage: "xmark.square")
+                }
+            }
+            Button(role: .destructive) {
+                close()
+            } label: {
+                Label("关闭标签页", systemImage: "xmark.circle")
+            }
         }
     }
 
@@ -3135,84 +3529,6 @@ private struct TerminalConnectionActionButton: View {
     }
 }
 
-private struct ServerOnlineStatusIndicator: View {
-    @ObservedObject var hostState: HostState
-    let now: Date
-    let mint: Color
-    let secondary: Color
-    let reduceMotion: Bool
-    @State private var blinking = false
-
-    private var isOnline: Bool {
-        hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: now) && hostState.alertMessage.isEmpty && !hostState.hostKeyChanged)
-    }
-    private var isConnecting: Bool {
-        !hostState.isDemo && hostState.connecting
-    }
-    private var isAbnormal: Bool {
-        guard !hostState.isDemo else { return false }
-        return hostState.hostKeyChanged
-            || !hostState.diagnostic.isEmpty
-            || !hostState.alertMessage.isEmpty
-            || (hostState.isMonitoring && hostState.isStale(at: now))
-    }
-    private var shouldBlinkAlert: Bool {
-        !reduceMotion && isAbnormal
-    }
-    private var tint: Color {
-        if isAbnormal { return .red }
-        if isOnline { return mint }
-        if isConnecting { return .orange }
-        return secondary.opacity(0.6)
-    }
-    private var statusLabel: String {
-        if hostState.isDemo { return "联网正常" }
-        if isAbnormal { return "监控异常" }
-        if isOnline { return "联网正常" }
-        if isConnecting { return "连接中" }
-        return "未监控"
-    }
-
-    var body: some View {
-        Button {
-            guard !hostState.isDemo else { return }
-            if hostState.isMonitoring || hostState.connecting {
-                hostState.disconnect()
-            } else {
-                hostState.connectSelected?()
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(tint)
-                    .frame(width: 6, height: 6)
-                    .opacity(shouldBlinkAlert ? (blinking ? 0.22 : 1.0) : 1.0)
-                    .shadow(color: isAbnormal ? Color.red.opacity(shouldBlinkAlert && blinking ? 0.1 : 0.55) : .clear, radius: 2.5)
-                Text(statusLabel)
-                    .foregroundStyle(isAbnormal ? Color.red.opacity(0.92) : secondary)
-                    .lineLimit(1)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        .buttonStyle(.plain)
-        .help("\(cleanLabel(hostState.title)) · \(hostState.isDemo ? "演示模式" : hostState.connectionMessage)\(hostState.isDemo ? "" : "（点击切换监控连接）")")
-        .accessibilityLabel("服务器联网状态：\(statusLabel)")
-        .onAppear { syncBlink() }
-        .onChange(of: shouldBlinkAlert) { _, _ in syncBlink() }
-    }
-
-    private func syncBlink() {
-        guard shouldBlinkAlert else {
-            withAnimation(nil) { blinking = false }
-            return
-        }
-        blinking = false
-        withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
-            blinking = true
-        }
-    }
-}
-
 private struct SSHLightningStatusIndicator: View {
     @ObservedObject var session: SSHTerminalSession
     let mint: Color
@@ -3249,6 +3565,26 @@ private struct SSHLightningStatusIndicator: View {
         }
     }
 
+    private func latencyTint(for ms: Int) -> Color {
+        if ms < 50 {
+            return mint
+        }
+        if ms <= 150 {
+            return Color(red: 0.98, green: 0.62, blue: 0.22)
+        }
+        return Color(red: 0.95, green: 0.37, blue: 0.37)
+    }
+
+    private var connectedEndpointLabel: String {
+        if session.isPeerDirect {
+            return cleanLabel(session.server.displayName)
+        }
+        let hostPart = (session.isDemo && session.server.host == "demo.invalid")
+            ? cleanLabel(session.server.displayName)
+            : cleanLabel(session.server.host)
+        return "\(session.userLabel)@\(hostPart)"
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: iconName)
@@ -3258,12 +3594,23 @@ private struct SSHLightningStatusIndicator: View {
                 .opacity(shouldBlinkAlert ? (blinking ? 0.22 : 1.0) : 1.0)
                 .shadow(color: isAbnormal ? Color.red.opacity(shouldBlinkAlert && blinking ? 0.1 : 0.55) : .clear, radius: 2.5)
 
-            if session.status == .connected {
-                Text(session.isPeerDirect ? cleanLabel(session.server.displayName) : "\(session.userLabel)@\(cleanLabel(session.server.host))")
+            if session.status == .connected || session.status == .preview {
+                Text(connectedEndpointLabel)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let ms = session.latencyMilliseconds {
+                    Text("·")
+                        .foregroundStyle(secondary.opacity(0.55))
+                    Text("\(ms) ms")
+                        .monospacedDigit()
+                        .fontWeight(.medium)
+                        .foregroundStyle(latencyTint(for: ms))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("终端实时往返延迟：\(ms) ms")
+                }
                 if !session.remoteDirectory.isEmpty {
                     Text("·")
+                        .foregroundStyle(secondary.opacity(0.55))
                     Text(session.remoteDirectory)
                         .lineLimit(1)
                         .truncationMode(.head)

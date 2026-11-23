@@ -4,6 +4,8 @@ import QuartzCore
 import SwiftUI
 import SSHMonCore
 
+typealias MultiHostStripSession = MonitorDockSession
+
 @MainActor
 final class MonitorDockSession: ObservableObject {
     unowned let model: AppModel
@@ -138,20 +140,54 @@ final class MonitorDockSession: ObservableObject {
         monitorCollapsed.toggle()
     }
 
-    func addSameServerTerminalTab() {
+    func addSameServerTerminalTab(initialDirectory: String? = nil) {
         guard let id = previewID, ids.contains(id),
               let created = model.createAdditionalTerminalSession(for: id) else { return }
+        if let initialDirectory, !initialDirectory.isEmpty {
+            created.queueInitialDirectory(initialDirectory)
+        }
         if let lastSameHostIdx = visibleTerminalTabIDs.lastIndex(where: { model.session(byTabID: $0)?.server.id == id }) {
             visibleTerminalTabIDs.insert(created.id, at: lastSameHostIdx + 1)
         } else {
             visibleTerminalTabIDs.append(created.id)
         }
         activeTerminalTabID = created.id
+        model.setActiveTerminalTab(created.id)
         terminalOpenHostIDs.insert(id)
         interaction.choose(id, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)
         publish()
         changedWorkspace?()
+        activateTerminal?()
+    }
+
+    func openTabInCurrentDirectory(from sourceTabID: UUID) {
+        guard let sourceTab = model.session(byTabID: sourceTabID),
+              ids.contains(sourceTab.server.id),
+              let created = model.createAdditionalTerminalSession(for: sourceTab.server.id) else { return }
+        if let dir = sourceTab.currentWorkingDirectoryForNewTab {
+            created.queueInitialDirectory(dir)
+        }
+        let hostID = sourceTab.server.id
+        if let sourceIdx = visibleTerminalTabIDs.firstIndex(of: sourceTabID) {
+            visibleTerminalTabIDs.insert(created.id, at: sourceIdx + 1)
+        } else if let lastSameHostIdx = visibleTerminalTabIDs.lastIndex(where: { model.session(byTabID: $0)?.server.id == hostID }) {
+            visibleTerminalTabIDs.insert(created.id, at: lastSameHostIdx + 1)
+        } else {
+            visibleTerminalTabIDs.append(created.id)
+        }
+        let previousHost = previewID
+        activeTerminalTabID = created.id
+        model.setActiveTerminalTab(created.id)
+        terminalOpenHostIDs.insert(hostID)
+        interaction.choose(hostID, hold: true, now: now)
+        interaction.setTerminalExpanded(true, now: now)
+        interaction.setSFTPExpanded(sftpOpenHostIDs.contains(hostID), now: now)
+        publish()
+        model.updateDockPreferences { $0.selectedHostID = hostID }
+        if previousHost == hostID {
+            changedWorkspace?()
+        }
         activateTerminal?()
     }
 
@@ -884,6 +920,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                 for: terminal,
                 tabsProvider: { [weak self] in self?.session.resolvedVisibleTabs() ?? [] },
                 addSameServerTab: { [weak self] in self?.session.addSameServerTerminalTab() },
+                openTabInCurrentDirectory: { [weak self] tabID in self?.session.openTabInCurrentDirectory(from: tabID) },
                 closeTab: { [weak self] tabID in self?.session.closeTerminalTab(tabID) },
                 selectTab: { [weak self] tabID in self?.session.selectTerminalTab(tabID) }
             )
@@ -942,6 +979,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
                 selectTerminalTab: { [weak self] tabID in self?.session.selectTerminalTab(tabID) },
                 closeTerminalTab: { [weak self] tabID in self?.session.closeTerminalTab(tabID) },
                 addSameServerTab: { [weak self] in self?.session.addSameServerTerminalTab() },
+                openTabInCurrentDirectory: { [weak self] tabID in self?.session.openTabInCurrentDirectory(from: tabID) },
                 openServerTab: { [weak self] serverID in self?.session.openServerTerminalTab(serverID) },
                 onColumnWidthsAdjusted: { [weak self] _, nextSFTP in
                     guard let self else { return }
