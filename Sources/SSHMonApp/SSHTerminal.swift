@@ -108,6 +108,9 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     @Published private(set) var oscTitleHint: OSCTitleActivityHint = .none
     @Published private(set) var oscProgressBusy = false
     @Published private(set) var latencyMilliseconds: Int?
+    @Published private(set) var meshLinkType: MeshLinkType = .disconnected
+    private var hasExplicitConversationTitle = false
+    private var enteredInteractiveCLISession = false
     private var oscPromptDirectory = ""
     private var latencyProbeTask: Task<Void, Never>?
     private var streamQuietTask: Task<Void, Never>?
@@ -198,6 +201,18 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     private var previewShown = false
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
+    var connectionModeLabel: String {
+        if server.peerNodeID != nil {
+            return meshLinkType == .relay ? "加密中继" : "加密直连"
+        }
+        if server.jumpChannelID != nil || jumpHost != nil {
+            return "跳板 SSH"
+        }
+        return "SSH 直连"
+    }
+    var isRelayFallback: Bool {
+        server.peerNodeID != nil && meshLinkType == .relay
+    }
     var activeInteractiveConnection: SSHInteractiveConnection? {
         status == .connected ? connection : nil
     }
@@ -234,6 +249,10 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme)
         fontFamily = initialFontFamily
         status = .idle
+        if isDemo, server.peerNodeID != nil {
+            meshLinkType = .direct
+            latencyMilliseconds = server.isPeerSelfHost ? 5 : 12
+        }
         terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))
         terminal.processDelegate = self
         terminal.acceptsShellInput = false
@@ -472,6 +491,9 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             return (badge, hasStarted ? "已断开" : "已结束", serverPrefix, false)
         case .idle, .preview, .connected:
             if !activeCommand.isEmpty {
+                if foregroundMode == .interactiveCLI && !Self.isGenericInteractiveCLITitle(activeCommand) {
+                    return (badge, activeCommand, serverPrefix, false)
+                }
                 let isNaturalLanguageInteractiveTitle = foregroundMode == .interactiveCLI
                     && (activeCommand.contains(" ") || activeCommand.unicodeScalars.contains { $0.value > 0x7F })
                 return (badge, activeCommand, serverPrefix, !isNaturalLanguageInteractiveTitle)
@@ -483,7 +505,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                     let tuiLabel = (dir.isEmpty || dir == "~" || lastComp.isEmpty) ? "全屏交互" : "交互 · \(lastComp)"
                     return (badge, tuiLabel, serverPrefix, false)
                 }
-                let isConfirmedInteractiveCLI = !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
+                let isConfirmedInteractiveCLI = enteredInteractiveCLISession
+                    || !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
                     || oscTitleHint != .none
                 if isConfirmedInteractiveCLI {
                     let lastComp = (dir as NSString).lastPathComponent
@@ -507,6 +530,10 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
     func setSimulatedLatencyForTesting(_ ms: Int?) {
         latencyMilliseconds = ms
+    }
+
+    func setSimulatedMeshLinkTypeForTesting(_ linkType: MeshLinkType) {
+        meshLinkType = linkType
     }
 
     var currentWorkingDirectoryForNewTab: String? {
@@ -605,7 +632,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         let sftpDivider: CGFloat = sftpWidth > 0.5 ? 1 : 0
         let paneWidth = windowSize.width - monitorWidth - sftpWidth - monitorDivider - sftpDivider
         let targetWidth = max(200, floor(paneWidth - 24))
-        let targetHeight = max(80, floor(windowSize.height - 70))
+        let targetHeight = max(80, floor(windowSize.height - 72))
         let targetFrame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
         if terminal.frame.size != targetFrame.size {
             terminal.frame = targetFrame
@@ -651,6 +678,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         fullRemoteDirectory = ""
         oscPromptDirectory = preservedInitialPromptDir
         activeCommand = ""
+        hasExplicitConversationTitle = false
+        enteredInteractiveCLISession = false
         isStreamingOutput = false
         inAlternateScreen = false
         hasUnreadOutput = false
@@ -659,6 +688,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         oscTitleHint = .none
         oscProgressBusy = false
         latencyMilliseconds = nil
+        meshLinkType = .disconnected
         lastCommandSubmittedAt = nil
         lastInteractiveSubmitAt = nil
         lastExplicitIdleTitleAt = nil
@@ -748,6 +778,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 guard !Task.isCancelled, generation == current else { return }
                 latencyProbeTask?.cancel(); latencyProbeTask = nil
                 latencyMilliseconds = nil
+                meshLinkType = .disconnected
                 connection?.cancel(); connection = nil
                 terminal.acceptsShellInput = false
                 status = .failed
@@ -770,6 +801,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         fullRemoteDirectory = ""
         oscPromptDirectory = ""
         activeCommand = ""
+        hasExplicitConversationTitle = false
+        enteredInteractiveCLISession = false
         isStreamingOutput = false
         inAlternateScreen = false
         hasUnreadOutput = false
@@ -777,6 +810,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         foregroundMode = .shellPrompt
         oscTitleHint = .none
         oscProgressBusy = false
+        meshLinkType = .disconnected
         if !isDemo { latencyMilliseconds = nil }
         lastCommandSubmittedAt = nil
         lastInteractiveSubmitAt = nil
@@ -811,18 +845,24 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 guard self.isPresented else { continue }
 
                 var measured: Int?
+                var measuredLinkType: MeshLinkType?
                 if let peerNodeID = self.server.peerNodeID,
                    let sock = self.meshControlSocketProvider(),
                    !sock.isEmpty {
-                    if let runtime = try? await MeshIPCClient(socketPath: sock).pingPeer(nodeID: peerNodeID, timeout: 3),
-                       runtime.rttMillis > 0 {
-                        measured = Int(runtime.rttMillis)
+                    if let runtime = try? await MeshIPCClient(socketPath: sock).pingPeer(nodeID: peerNodeID, timeout: 3) {
+                        measuredLinkType = runtime.linkType
+                        if runtime.rttMillis > 0 {
+                            measured = Int(runtime.rttMillis)
+                        }
                     }
                 }
                 if measured == nil, let activeConn = self.connection {
                     measured = await activeConn.measureRoundTripLatencyMilliseconds()
                 }
                 guard !Task.isCancelled, self.generation == expectedGen, self.status == .connected else { return }
+                if let measuredLinkType, self.meshLinkType != measuredLinkType {
+                    self.meshLinkType = measuredLinkType
+                }
                 if let measured, self.latencyMilliseconds != measured {
                     self.latencyMilliseconds = measured
                 }
@@ -930,6 +970,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             guard !terminal.process.running else { return }
             latencyProbeTask?.cancel(); latencyProbeTask = nil
             latencyMilliseconds = nil
+            meshLinkType = .disconnected
             status = .failed
             message = "网络变化或休眠导致直连终端中断，按回车重连。"
             remoteDirectory = ""
@@ -946,6 +987,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             guard !alive else { return }
             self.latencyProbeTask?.cancel(); self.latencyProbeTask = nil
             self.latencyMilliseconds = nil
+            self.meshLinkType = .disconnected
             self.status = .failed
             self.message = "网络变化或休眠导致会话中断，按回车重连。"
             self.remoteDirectory = ""
@@ -1008,6 +1050,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         streamQuietTask?.cancel()
         streamQuietTask = nil
         lastCommandSubmittedAt = nil
+        hasExplicitConversationTitle = false
+        enteredInteractiveCLISession = false
         if oscTitleHint != .none { oscTitleHint = .none }
         if oscProgressBusy { oscProgressBusy = false }
         if foregroundMode != .shellPrompt { foregroundMode = .shellPrompt }
@@ -1065,8 +1109,11 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             busyTitleLeaseTask = nil
             if oscTitleHint != .none { oscTitleHint = .none }
             if !activeCommand.isEmpty { activeCommand = "" }
+            hasExplicitConversationTitle = false
+            let hasKittyFlags = !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
+            enteredInteractiveCLISession = hasKittyFlags
             if isStreamingOutput { isStreamingOutput = false }
-            foregroundMode = terminal.getTerminal().keyboardEnhancementFlags.isEmpty ? .shellPrompt : .interactiveCLI
+            foregroundMode = hasKittyFlags ? .interactiveCLI : .shellPrompt
             schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 180)
             reconcileActivityTransition()
         }
@@ -1106,9 +1153,12 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         }
         let nowInstant = ContinuousClock.now
         let term = terminal.getTerminal()
-        if !alternateScreen && !term.keyboardEnhancementFlags.isEmpty && foregroundMode != .interactiveCLI {
-            foregroundMode = .interactiveCLI
-            reconcileActivityTransition()
+        if !alternateScreen && !term.keyboardEnhancementFlags.isEmpty {
+            enteredInteractiveCLISession = true
+            if foregroundMode != .interactiveCLI {
+                foregroundMode = .interactiveCLI
+                reconcileActivityTransition()
+            }
         }
 
         // Ignore small interactive keystroke echoes (< 2048 bytes within 180ms of typing)
@@ -1193,6 +1243,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                     if !self.activeCommand.isEmpty {
                         self.activeCommand = ""
                     }
+                    self.hasExplicitConversationTitle = false
+                    self.enteredInteractiveCLISession = false
                     if self.shouldLiveSyncDirectory?() == true {
                         self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 40)
                     }
@@ -1261,6 +1313,22 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             lastInteractiveSubmitAt = .now
             lastCommandSubmittedAt = .now
             lastExplicitIdleTitleAt = nil
+                let parsed = Self.extractInteractiveCLIPromptTopic(fromEchoedRow: echoedRow)
+            if parsed.isSessionReset {
+                enteredInteractiveCLISession = true
+                hasExplicitConversationTitle = false
+                if !activeCommand.isEmpty {
+                    activeCommand = ""
+                }
+            } else if !hasExplicitConversationTitle, let topic = parsed.topic {
+                let shouldAdoptTopic = activeCommand.isEmpty
+                    || Self.isGenericInteractiveCLITitle(activeCommand)
+                    || (activeCommand.count <= 4 && topic.count > activeCommand.count)
+                if shouldAdoptTopic && activeCommand != topic {
+                    activeCommand = topic
+                }
+            }
+            reconcileActivityTransition()
             return
         }
 
@@ -1275,6 +1343,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
         guard let extracted = Self.extractCommandSummary(fromEchoedRow: echoedRow) else {
             if !terminal.isAlternateScreen {
+                hasExplicitConversationTitle = false
+                enteredInteractiveCLISession = false
                 if !activeCommand.isEmpty { activeCommand = "" }
                 if foregroundMode != .shellPrompt { foregroundMode = .shellPrompt }
                 reconcileActivityTransition()
@@ -1282,19 +1352,115 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             return
         }
         lastCommandSubmittedAt = .now
+        hasExplicitConversationTitle = false
         if activeCommand != extracted {
             activeCommand = extracted
         }
         if !terminal.isAlternateScreen {
             let rawCmd = Self.extractCommandAfterPrompt(fromEchoedRow: echoedRow) ?? extracted
             if Self.isInteractiveCLICommand(rawCmd) {
+                enteredInteractiveCLISession = true
                 foregroundMode = .interactiveCLI
                 lastInteractiveSubmitAt = .now
             } else {
+                enteredInteractiveCLISession = false
                 foregroundMode = .batchCommand
             }
             reconcileActivityTransition()
         }
+    }
+
+    static func isGenericInteractiveCLITitle(_ raw: String) -> Bool {
+        let normalized = stripLeadingCLISpinnerPrefix(raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return true }
+        let lower = normalized.lowercased()
+        let genericTitles: Set<String> = [
+            "claude", "claude code", "anthropic claude",
+            "codex", "openai codex", "codex cli",
+            "gemini", "gemini cli", "google gemini",
+            "aider", "opencode", "qwen", "qwen code",
+            "cursor", "cursor-agent", "goose", "amp", "cline", "droid",
+            "ai", "ai 终端", "ai 新会话",
+            "ready", "thinking", "thinking...", "thinking…", "action required"
+        ]
+        if genericTitles.contains(lower) {
+            return true
+        }
+        if lower.hasPrefix("ready (") || lower.hasPrefix("thinking (") || lower.hasPrefix("action required (") {
+            return true
+        }
+        return isInteractiveCLICommand(normalized)
+    }
+
+    static func extractInteractiveCLIPromptTopic(fromEchoedRow rawRow: String) -> (topic: String?, isSessionReset: Bool) {
+        let boxAndSpaceChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━").union(.whitespacesAndNewlines)
+        let boxStripped = cleanLabel(SSHOutputSanitizer.clean(rawRow))
+            .trimmingCharacters(in: boxAndSpaceChars)
+        guard !boxStripped.isEmpty else { return (nil, false) }
+
+        let lowerFull = boxStripped.lowercased()
+        let sensitiveMarkers = [
+            "password", "passphrase", "api key", "api_key", "apikey",
+            "sk-", "token", "verification code", "one-time", "otp",
+            "secret", "pin:", "密码", "口令", "验证码"
+        ]
+        if sensitiveMarkers.contains(where: { lowerFull.contains($0) }) {
+            return (nil, false)
+        }
+
+        let unconditionalPromptGlyphs: Set<Character> = ["❯", "›", "➜", ">", "λ"]
+        let spacePromptGlyphs: Set<Character> = ["?", "*"]
+        var candidate: String
+        if let first = boxStripped.first, unconditionalPromptGlyphs.contains(first) {
+            candidate = String(boxStripped.drop(while: { unconditionalPromptGlyphs.contains($0) || $0.isWhitespace }))
+        } else if let first = boxStripped.first, spacePromptGlyphs.contains(first),
+                  boxStripped.count == 1 || boxStripped.dropFirst().first?.isWhitespace == true {
+            candidate = String(boxStripped.dropFirst().drop(while: \.isWhitespace))
+        } else if let afterPrompt = extractCommandAfterPrompt(fromEchoedRow: boxStripped) {
+            candidate = afterPrompt
+        } else {
+            candidate = boxStripped
+        }
+        candidate = candidate.trimmingCharacters(in: boxAndSpaceChars)
+        guard !candidate.isEmpty else { return (nil, false) }
+
+        let trailingBarePromptDelimiters: Set<Character> = ["❯", "›", "➜", ">", "λ", "$", "#", "%"]
+        if let last = candidate.last, trailingBarePromptDelimiters.contains(last), !candidate.contains(" ") {
+            return (nil, false)
+        }
+
+        if candidate.hasPrefix("/") {
+            let cmdWord = String(candidate.split(whereSeparator: \.isWhitespace).first ?? Substring(candidate)).lowercased()
+            if cmdWord == "/clear" || cmdWord == "/new" || cmdWord == "/reset" {
+                return (nil, true)
+            }
+            return (nil, false)
+        }
+
+        if candidate.hasPrefix("!") {
+            return (nil, false)
+        }
+
+        let normalized = candidate.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !normalized.isEmpty else { return (nil, false) }
+
+        let lower = normalized.lowercased()
+        let rejectedWords: Set<String> = [
+            "exit", "quit", ":q", ":qa", ":wq", "logout",
+            "y", "yes", "n", "no"
+        ]
+        if rejectedWords.contains(lower) {
+            return (nil, false)
+        }
+        if normalized.allSatisfy(\.isNumber) {
+            return (nil, false)
+        }
+        if normalized.count == 1, normalized.unicodeScalars.allSatisfy({ $0.value < 0x80 }) {
+            return (nil, false)
+        }
+
+        return (String(normalized.prefix(maxActiveCommandLength)), false)
     }
 
     static func isInteractiveCLICommand(_ rawCommandLine: String) -> Bool {
@@ -1740,7 +1906,10 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         guard isDemo, !previewShown else { return }
         previewShown = true
         hasStarted = true; status = .preview
-        latencyMilliseconds = isPeerDirect ? 5 : 18
+        if server.peerNodeID != nil && meshLinkType == .disconnected {
+            meshLinkType = .direct
+        }
+        latencyMilliseconds = isPeerDirect ? 5 : (server.peerNodeID != nil ? 12 : 18)
         if oscPromptDirectory.isEmpty {
             oscPromptDirectory = "~"
         }
@@ -1887,17 +2056,36 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         }
         let stripped = Self.stripLeadingCLISpinnerPrefix(body)
         guard !stripped.isEmpty else { return }
-        let compact = String(stripped.prefix(Self.maxActiveCommandLength))
-        if activeCommand != compact {
-            activeCommand = compact
-        }
         lastCommandSubmittedAt = .now
-        if Self.isInteractiveCLICommand(stripped) && !inAlternateScreen {
+        if !inAlternateScreen && (foregroundMode == .interactiveCLI || Self.isInteractiveCLICommand(stripped)) {
             if foregroundMode != .interactiveCLI {
                 foregroundMode = .interactiveCLI
             }
+            applyInteractiveCLITitleCandidate(stripped)
+        } else {
+            let compact = String(stripped.prefix(Self.maxActiveCommandLength))
+            if activeCommand != compact {
+                activeCommand = compact
+            }
         }
         reconcileActivityTransition()
+    }
+
+    private func applyInteractiveCLITitleCandidate(_ stripped: String) {
+        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        enteredInteractiveCLISession = true
+        let compact = String(trimmed.prefix(Self.maxActiveCommandLength))
+        if !Self.isGenericInteractiveCLITitle(trimmed) {
+            hasExplicitConversationTitle = true
+            if activeCommand != compact {
+                activeCommand = compact
+            }
+        } else if !hasExplicitConversationTitle && (activeCommand.isEmpty || Self.isGenericInteractiveCLITitle(activeCommand)) {
+            if activeCommand != compact {
+                activeCommand = compact
+            }
+        }
     }
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
@@ -2016,10 +2204,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 if oscTitleHint != .idle { oscTitleHint = .idle }
                 lastExplicitIdleTitleAt = .now
                 let stripped = Self.stripLeadingCLISpinnerPrefix(body)
-                if !stripped.isEmpty {
-                    let compact = String(stripped.prefix(Self.maxActiveCommandLength))
-                    if activeCommand != compact { activeCommand = compact }
-                }
+                applyInteractiveCLITitleCandidate(stripped)
                 reconcileActivityTransition(explicitIdleAfterBusy: hadBusySignal)
                 return
 
@@ -2041,10 +2226,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                     }
                 }
                 let stripped = Self.stripLeadingCLISpinnerPrefix(body)
-                if !stripped.isEmpty {
-                    let compact = String(stripped.prefix(Self.maxActiveCommandLength))
-                    if activeCommand != compact { activeCommand = compact }
-                }
+                applyInteractiveCLITitleCandidate(stripped)
                 reconcileActivityTransition()
                 return
 
@@ -2057,12 +2239,16 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         body = Self.stripLeadingCLISpinnerPrefix(body)
         guard !body.isEmpty else { return }
 
-        let compact = String(body.prefix(Self.maxActiveCommandLength))
-        if activeCommand != compact {
-            activeCommand = compact
-        }
-        if !nowAlt && (foregroundMode == .shellPrompt || foregroundMode == .batchCommand) && Self.isInteractiveCLICommand(body) {
-            foregroundMode = .interactiveCLI
+        if !nowAlt && (foregroundMode == .interactiveCLI || Self.isInteractiveCLICommand(body)) {
+            if foregroundMode == .shellPrompt || foregroundMode == .batchCommand {
+                foregroundMode = .interactiveCLI
+            }
+            applyInteractiveCLITitleCandidate(body)
+        } else {
+            let compact = String(body.prefix(Self.maxActiveCommandLength))
+            if activeCommand != compact {
+                activeCommand = compact
+            }
         }
         reconcileActivityTransition()
     }
@@ -2176,6 +2362,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         guard status == .connected else { return }
         latencyProbeTask?.cancel(); latencyProbeTask = nil
         latencyMilliseconds = nil
+        meshLinkType = .disconnected
         lastCommandSubmittedAt = nil
         streamQuietTask?.cancel(); streamQuietTask = nil
         busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
@@ -2187,6 +2374,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         fullRemoteDirectory = ""
         oscPromptDirectory = ""
         activeCommand = ""
+        hasExplicitConversationTitle = false
+        enteredInteractiveCLISession = false
         isStreamingOutput = false
         inAlternateScreen = false
         status = exitCode == 0 ? .ended : .failed
@@ -2709,7 +2898,7 @@ private struct TerminalTopToolbar: View {
         Menu {
             if session.status == .connected || session.status == .connecting {
                 let statusPrefix = session.status == .connecting ? "正在连接" : "已连接"
-                let linkKind = session.isPeerDirect ? "加密直连" : "SSH"
+                let linkKind = session.connectionModeLabel
                 let rttSuffix = session.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
                 Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")
                 Button {
@@ -2942,6 +3131,7 @@ private struct TerminalBottomStatusBar: View {
         HStack(spacing: 8) {
             SSHLightningStatusIndicator(
                 session: session,
+                primaryText: primaryText,
                 mint: mint,
                 secondary: secondary,
                 reduceMotion: reduceMotion
@@ -2984,7 +3174,7 @@ private struct TerminalBottomStatusBar: View {
         .font(.system(size: 10))
         .foregroundStyle(secondary)
         .padding(.horizontal, 14)
-        .frame(height: 24)
+        .frame(height: 26)
         .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: monitorCollapsed)
     }
@@ -3052,13 +3242,33 @@ private struct CollapsedMonitorTelemetryStrip: View {
         let hasLiveOrCached = hostState.isDemo || hostState.isMonitoring || hostState.snapshot != nil
         if hasLiveOrCached {
             let fresh = hostState.isDemo || (hostState.isMonitoring && !hostState.isStale(at: now))
-            let cpuVal = hostState.isDemo
+            let cpuVal: Double? = hostState.isDemo
                 ? (hostState.demoMaximum ? 100.0 : 24.6)
                 : hostState.snapshot?.cpu?.overallPercent
             let memUsage = hostState.snapshot?.memory.flatMap { $0.totalBytes > 0 ? $0 : nil }
-            let memVal = hostState.isDemo
+            let memVal: Double? = hostState.isDemo
                 ? (hostState.demoMaximum ? 100.0 : 38.2)
                 : memUsage?.usedPercent
+            let cpuPoints: [MetricPoint] = hostState.isDemo
+                ? HostState.demoSparklinePoints(
+                    hostState.demoMaximum
+                        ? [98.0, 99.0, 100.0, 99.0, 100.0, 100.0]
+                        : [18.0, 17.0, 22.0, 20.0, 25.0, 19.0, 23.0, 26.0, 22.0, 24.6],
+                    endingAt: now
+                )
+                : hostState.cpuHistory
+            let memPoints: [MetricPoint] = hostState.isDemo
+                ? HostState.demoSparklinePoints(
+                    hostState.demoMaximum
+                        ? [99.0, 100.0, 100.0, 100.0, 100.0, 100.0]
+                        : [36.5, 36.8, 37.1, 37.4, 37.9, 38.0, 38.1, 38.2],
+                    endingAt: now
+                )
+                : hostState.memoryHistory
+            let cpuChartColor: Color = !fresh ? secondary : ((cpuVal ?? 0) >= 85 ? MonitorColor.copper : mint)
+            let cpuValueColor: Color = !fresh ? secondary : ((cpuVal ?? 0) >= 85 ? MonitorColor.copper : mint)
+            let memChartColor: Color = !fresh ? secondary : ((memVal ?? 0) >= 90 ? MonitorColor.copper : MonitorColor.blue)
+            let memValueColor: Color = !fresh ? secondary : ((memVal ?? 0) >= 90 ? MonitorColor.copper : primaryText)
             let upText = hostState.isDemo
                 ? (hostState.demoMaximum ? "999 MB/s" : "1.2 MB/s")
                 : MetricFormat.rate(hostState.selectedNetwork?.transmitBytesPerSecond)
@@ -3067,30 +3277,54 @@ private struct CollapsedMonitorTelemetryStrip: View {
                 : MetricFormat.rate(hostState.selectedNetwork?.receiveBytesPerSecond)
 
             HStack(spacing: 8) {
-                HStack(spacing: 3) {
-                    Text("CPU").foregroundStyle(secondary)
+                HStack(spacing: 4) {
+                    Text("CPU")
+                        .foregroundStyle(secondary)
+                        .fixedSize()
+                    Sparkline(points: cpuPoints, color: cpuChartColor, ceiling: 100, lineWidth: 1.25, showBaseline: true)
+                        .frame(width: 54, height: 13)
                     Text(MetricFormat.percent(cpuVal))
                         .fontWeight(.medium)
-                        .foregroundStyle(!fresh ? secondary : ((cpuVal ?? 0) >= 85 ? MonitorColor.copper : mint))
+                        .monospacedDigit()
+                        .foregroundStyle(cpuValueColor)
+                        .frame(width: 44, alignment: .trailing)
                 }
-                lineSeparator.frame(width: 1, height: 10)
-                HStack(spacing: 3) {
-                    Text("内存").foregroundStyle(secondary)
+                .help(cpuVal.map { "CPU 使用率 \(MetricFormat.percent($0))" } ?? "CPU 使用率")
+
+                lineSeparator.frame(width: 1, height: 11)
+
+                HStack(spacing: 4) {
+                    Text("内存")
+                        .foregroundStyle(secondary)
+                        .fixedSize()
+                    Sparkline(points: memPoints, color: memChartColor, ceiling: 100, lineWidth: 1.25, showBaseline: true)
+                        .frame(width: 54, height: 13)
                     Text(MetricFormat.percent(memVal))
                         .fontWeight(.medium)
-                        .foregroundStyle(!fresh ? secondary : ((memVal ?? 0) >= 90 ? MonitorColor.copper : primaryText))
+                        .monospacedDigit()
+                        .foregroundStyle(memValueColor)
+                        .frame(width: 44, alignment: .trailing)
                 }
                 .help(memUsage.map { "已用 \(MetricFormat.bytes($0.usedBytes)) / 总量 \(MetricFormat.bytes($0.totalBytes))" } ?? "内存使用率")
-                lineSeparator.frame(width: 1, height: 10)
+
+                lineSeparator.frame(width: 1, height: 11)
+
                 HStack(spacing: 6) {
                     HStack(spacing: 2) {
-                        Image(systemName: "arrow.up").font(.system(size: 8, weight: .semibold))
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 8, weight: .semibold))
                         Text(upText)
+                            .monospacedDigit()
+                            .frame(width: 58, alignment: .trailing)
                     }
                     .foregroundStyle(fresh ? mint : secondary)
+
                     HStack(spacing: 2) {
-                        Image(systemName: "arrow.down").font(.system(size: 8, weight: .semibold))
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 8, weight: .semibold))
                         Text(downText)
+                            .monospacedDigit()
+                            .frame(width: 58, alignment: .trailing)
                     }
                     .foregroundStyle(fresh ? MonitorColor.blue : secondary)
                 }
@@ -3098,7 +3332,7 @@ private struct CollapsedMonitorTelemetryStrip: View {
             .monospacedDigit()
             .lineLimit(1)
             .padding(.horizontal, 8)
-            .padding(.vertical, 2)
+            .padding(.vertical, 2.5)
             .background((isDark ? Color.white : Color.black).opacity(0.045), in: Capsule())
         } else {
             Button {
@@ -3531,6 +3765,7 @@ private struct TerminalConnectionActionButton: View {
 
 private struct SSHLightningStatusIndicator: View {
     @ObservedObject var session: SSHTerminalSession
+    let primaryText: Color
     let mint: Color
     let secondary: Color
     let reduceMotion: Bool
@@ -3595,19 +3830,29 @@ private struct SSHLightningStatusIndicator: View {
                 .shadow(color: isAbnormal ? Color.red.opacity(shouldBlinkAlert && blinking ? 0.1 : 0.55) : .clear, radius: 2.5)
 
             if session.status == .connected || session.status == .preview {
-                Text(connectedEndpointLabel)
+                let ms = session.latencyMilliseconds
+                Text(ms.map { "\(min($0, 9999)) ms" } ?? "-- ms")
+                    .monospacedDigit()
+                    .fontWeight(.medium)
+                    .foregroundStyle(ms.map { latencyTint(for: $0) } ?? secondary.opacity(0.75))
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                if let ms = session.latencyMilliseconds {
-                    Text("·")
-                        .foregroundStyle(secondary.opacity(0.55))
-                    Text("\(ms) ms")
-                        .monospacedDigit()
-                        .fontWeight(.medium)
-                        .foregroundStyle(latencyTint(for: ms))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .help("终端实时往返延迟：\(ms) ms")
-                }
+                    .frame(width: 44, alignment: .trailing)
+                    .help(ms.map { "终端实时往返延迟：\($0) ms" } ?? "正在测量终端往返延迟…")
+
+                Text("·")
+                    .foregroundStyle(secondary.opacity(0.55))
+
+                Text(session.connectionModeLabel)
+                    .fontWeight(.medium)
+                    .foregroundStyle(
+                        session.isRelayFallback
+                            ? Color(red: 0.98, green: 0.62, blue: 0.22)
+                            : primaryText.opacity(0.88)
+                    )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help(connectedEndpointLabel)
+
                 if !session.remoteDirectory.isEmpty {
                     Text("·")
                         .foregroundStyle(secondary.opacity(0.55))

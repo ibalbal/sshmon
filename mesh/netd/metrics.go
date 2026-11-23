@@ -70,6 +70,7 @@ type metricsCollector struct {
 	clockTicks      int
 	pageSize        int
 	prevLinuxCPU    []uint64
+	prevDarwinCPU   []uint64
 }
 
 func newMetricsCollector() *metricsCollector {
@@ -393,9 +394,29 @@ func (c *metricsCollector) computeLinuxCPUPercent(fields []string) float64 {
 }
 
 func (c *metricsCollector) populateDarwinBasic(frame *SM2RawFrame) {
-	// CPU percentage via fast unprivileged `ps -A -o %cpu` normalized by logical core count
-	pct := sampleDarwinCPUPercent(c.coreCount)
-	frame.CPUPercent = &pct
+	if cpuLines, totals, ok := readDarwinMachCPUTicks(); ok {
+		frame.CPU = cpuLines
+		if len(c.prevDarwinCPU) == 4 {
+			if pct, valid := computeDarwinCPUPercentDelta(c.prevDarwinCPU, totals); valid {
+				frame.CPUPercent = &pct
+				c.prevDarwinCPU = totals
+			} else {
+				if !darwinCountersUnchanged(c.prevDarwinCPU, totals) {
+					c.prevDarwinCPU = totals
+				}
+				pct := sampleDarwinCPUPercent(c.coreCount)
+				frame.CPUPercent = &pct
+			}
+		} else {
+			c.prevDarwinCPU = totals
+			pct := sampleDarwinCPUPercent(c.coreCount)
+			frame.CPUPercent = &pct
+		}
+	} else {
+		// Fallback when CGO_ENABLED=0: fast unprivileged `ps -A -o %cpu` normalized by logical core count
+		pct := sampleDarwinCPUPercent(c.coreCount)
+		frame.CPUPercent = &pct
+	}
 
 	// Load averages via `sysctl -n vm.loadavg` (e.g. "{ 1.52 1.40 1.28 }")
 	loadRaw := strings.NewReplacer("{", "", "}", "").Replace(runCmdQuick("sysctl", "-n", "vm.loadavg"))
@@ -511,6 +532,40 @@ func sampleDarwinCPUPercent(cores int) float64 {
 		cores = 1
 	}
 	return clampPercent(sum / float64(cores))
+}
+
+func computeDarwinCPUPercentDelta(prev, cur []uint64) (float64, bool) {
+	if len(prev) != 4 || len(cur) != 4 {
+		return 0, false
+	}
+	var dTotal, dIdle uint64
+	for i := 0; i < 4; i++ {
+		if cur[i] < prev[i] {
+			return 0, false
+		}
+		d := cur[i] - prev[i]
+		dTotal += d
+		if i == 3 {
+			dIdle = d
+		}
+	}
+	if dTotal == 0 {
+		return 0, false
+	}
+	pct := float64(dTotal-dIdle) / float64(dTotal) * 100.0
+	return clampPercent(pct), true
+}
+
+func darwinCountersUnchanged(prev, cur []uint64) bool {
+	if len(prev) != len(cur) {
+		return false
+	}
+	for i := range prev {
+		if prev[i] != cur[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func collectDarwinMemoryLines(defaultPage uint64) []string {
@@ -734,14 +789,53 @@ func collectDarwinDiskstatsLines() []string {
 }
 
 type darwinDriverStats struct {
-	bsdName     string
-	hasStats    bool
-	bytesRead   uint64
-	bytesWrite  uint64
-	opsRead     uint64
-	opsWrite    uint64
-	timeReadNs  uint64
-	timeWriteNs uint64
+	wholeBSDName    string
+	fallbackBSDName string
+	hasStats        bool
+	bytesRead       uint64
+	bytesWrite      uint64
+	opsRead         uint64
+	opsWrite        uint64
+	timeReadNs      uint64
+	timeWriteNs     uint64
+}
+
+func (d darwinDriverStats) resolvedBSDName() string {
+	if d.wholeBSDName != "" {
+		return d.wholeBSDName
+	}
+	return d.fallbackBSDName
+}
+
+func isDarwinBlockStorageDriverBoundary(line string) bool {
+	if strings.HasPrefix(line, "+-o ") {
+		return true
+	}
+	if idx := strings.Index(line, "<class "); idx >= 0 {
+		rest := line[idx+len("<class "):]
+		if end := strings.IndexAny(rest, ",>"); end >= 0 {
+			rest = rest[:end]
+		}
+		className := strings.TrimSpace(rest)
+		if className == "IOBlockStorageDriver" ||
+			strings.HasSuffix(className, "BlockStorageDriver") ||
+			strings.HasSuffix(className, "DiskImageDriver") {
+			return true
+		}
+	}
+	return false
+}
+
+func isWholeDiskBSDName(name string) bool {
+	if !strings.HasPrefix(name, "disk") || len(name) <= 4 {
+		return false
+	}
+	for i := 4; i < len(name); i++ {
+		if name[i] < '0' || name[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func parseDarwinIOBlockStorageDiskstats(raw string) []string {
@@ -758,7 +852,7 @@ func parseDarwinIOBlockStorageDiskstats(raw string) []string {
 	}
 
 	for _, line := range strings.Split(raw, "\n") {
-		if strings.Contains(line, "<class IOBlockStorageDriver") || strings.HasPrefix(line, "+-o ") {
+		if isDarwinBlockStorageDriverBoundary(line) {
 			flush()
 			cur = &darwinDriverStats{}
 			continue
@@ -781,9 +875,13 @@ func parseDarwinIOBlockStorageDiskstats(raw string) []string {
 			}
 			continue
 		}
-		if cur.bsdName == "" && strings.Contains(line, `"BSD Name"`) {
+		if cur.wholeBSDName == "" && strings.Contains(line, `"BSD Name"`) {
 			if name := extractIOKitString(line, "BSD Name"); name != "" && !strings.ContainsAny(name, " \t/\"") {
-				cur.bsdName = name
+				if isWholeDiskBSDName(name) {
+					cur.wholeBSDName = name
+				} else if cur.fallbackBSDName == "" {
+					cur.fallbackBSDName = name
+				}
 			}
 		}
 	}
@@ -806,8 +904,8 @@ func parseDarwinIOBlockStorageDiskstats(raw string) []string {
 		if hasActive && d.bytesRead == 0 && d.bytesWrite == 0 {
 			continue
 		}
-		if d.bsdName != "" {
-			usedNames[d.bsdName] = true
+		if name := d.resolvedBSDName(); name != "" {
+			usedNames[name] = true
 		}
 	}
 
@@ -818,7 +916,7 @@ func parseDarwinIOBlockStorageDiskstats(raw string) []string {
 		if hasActive && d.bytesRead == 0 && d.bytesWrite == 0 {
 			continue
 		}
-		name := d.bsdName
+		name := d.resolvedBSDName()
 		if name == "" {
 			for {
 				cand := fmt.Sprintf("disk%d", nextFallback)
@@ -1034,7 +1132,11 @@ func findContainerCLI() string {
 		"/opt/homebrew/bin/docker",
 	}
 	if home != "" {
-		candidates = append(candidates, filepath.Join(home, ".orbstack/bin/docker"))
+		candidates = append(candidates,
+			filepath.Join(home, ".orbstack/bin/docker"),
+			filepath.Join(home, ".docker/bin/docker"),
+			filepath.Join(home, ".rd/bin/docker"),
+		)
 	}
 	candidates = append(candidates,
 		"/Applications/Docker.app/Contents/Resources/bin/docker",
@@ -1049,8 +1151,36 @@ func findContainerCLI() string {
 	return ""
 }
 
+func candidateDockerSockets(home string) []string {
+	var socks []string
+	if home != "" {
+		socks = append(socks,
+			filepath.Join(home, ".docker/run/docker.sock"),
+			filepath.Join(home, ".orbstack/run/docker.sock"),
+			filepath.Join(home, ".colima/default/docker.sock"),
+			filepath.Join(home, ".config/colima/default/docker.sock"),
+			filepath.Join(home, ".rd/docker.sock"),
+		)
+	}
+	socks = append(socks, "/var/run/docker.sock")
+	return socks
+}
+
 func (c *metricsCollector) collectContainersFrame(seq int64, uptime float64) SM2RawFrame {
-	return collectContainersFrameWith(c.bootID, seq, uptime, findContainerCLI(), runCmdTimeout)
+	home, _ := os.UserHomeDir()
+	return collectContainersFrameWithEnv(
+		c.bootID,
+		seq,
+		uptime,
+		findContainerCLI(),
+		os.Getenv("DOCKER_HOST"),
+		candidateDockerSockets(home),
+		func(sockPath string) bool {
+			st, err := os.Stat(sockPath)
+			return err == nil && !st.IsDir()
+		},
+		runCmdTimeoutEnv,
+	)
 }
 
 func collectContainersFrameWith(
@@ -1059,6 +1189,30 @@ func collectContainersFrameWith(
 	uptime float64,
 	cli string,
 	runner func(timeout time.Duration, name string, args ...string) (string, error),
+) SM2RawFrame {
+	return collectContainersFrameWithEnv(
+		bootID,
+		seq,
+		uptime,
+		cli,
+		"",
+		nil,
+		nil,
+		func(timeout time.Duration, _ []string, name string, args ...string) (string, error) {
+			return runner(timeout, name, args...)
+		},
+	)
+}
+
+func collectContainersFrameWithEnv(
+	bootID string,
+	seq int64,
+	uptime float64,
+	cli string,
+	existingDockerHost string,
+	candidateSockets []string,
+	statSocket func(string) bool,
+	runner func(timeout time.Duration, extraEnv []string, name string, args ...string) (string, error),
 ) SM2RawFrame {
 	if cli == "" {
 		return SM2RawFrame{
@@ -1070,7 +1224,22 @@ func collectContainersFrameWith(
 			Message:  "未安装 Docker / OrbStack",
 		}
 	}
-	psOut, err := runner(2*time.Second, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}")
+	var activeEnv []string
+	psOut, err := runner(2*time.Second, nil, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}")
+	if err != nil && existingDockerHost == "" && !strings.Contains(strings.ToLower(filepath.Base(cli)), "podman") {
+		for _, sockPath := range candidateSockets {
+			if sockPath == "" || (statSocket != nil && !statSocket(sockPath)) {
+				continue
+			}
+			tryEnv := []string{"DOCKER_HOST=unix://" + sockPath}
+			if retryOut, retryErr := runner(2*time.Second, tryEnv, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}"); retryErr == nil {
+				psOut = retryOut
+				err = nil
+				activeEnv = tryEnv
+				break
+			}
+		}
+	}
 	if err != nil {
 		return SM2RawFrame{
 			Kind:     "containers",
@@ -1084,7 +1253,7 @@ func collectContainersFrameWith(
 	listLines := splitNonEmptyLines(psOut)
 	var statsLines []string
 	if len(listLines) > 0 {
-		if statsOut, serr := runner(2500*time.Millisecond, cli, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"); serr == nil {
+		if statsOut, serr := runner(2500*time.Millisecond, activeEnv, cli, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"); serr == nil {
 			statsLines = splitNonEmptyLines(statsOut)
 		}
 	}
@@ -1178,27 +1347,101 @@ func runCmdQuick(name string, args ...string) string {
 }
 
 func runCmdTimeout(timeout time.Duration, name string, args ...string) (string, error) {
+	return runCmdTimeoutEnv(timeout, nil, name, args...)
+}
+
+func runCmdTimeoutEnv(timeout time.Duration, extraEnv []string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	env := os.Environ()
-	pathVal := os.Getenv("PATH")
-	extra := "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-	if dir := filepath.Dir(name); dir != "." && dir != "" && !strings.Contains(pathVal, dir) {
-		extra = dir + ":" + extra
-	}
-	if pathVal != "" {
-		env = append(env, "PATH="+pathVal+":"+extra)
-	} else {
-		env = append(env, "PATH="+extra)
-	}
-	env = append(env, "LC_ALL=C")
-	cmd.Env = env
+	cmd.Env = buildCommandEnv(name, extraEnv...)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
 	}
 	return string(out), nil
+}
+
+func buildCommandEnv(name string, extraVars ...string) []string {
+	home, _ := os.UserHomeDir()
+	return buildCommandEnvFrom(os.Environ(), home, name, extraVars...)
+}
+
+func buildCommandEnvFrom(baseEnv []string, fallbackHome string, name string, extraVars ...string) []string {
+	overridden := make(map[string]bool, len(extraVars)+2)
+	var cleanExtra []string
+	for _, kv := range extraVars {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			continue
+		}
+		overridden[k] = true
+		cleanExtra = append(cleanExtra, kv)
+	}
+
+	var existingPath string
+	hasHome := overridden["HOME"]
+	filtered := make([]string, 0, len(baseEnv)+len(cleanExtra)+3)
+
+	for _, kv := range baseEnv {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			continue
+		}
+		if k == "PATH" {
+			if existingPath == "" {
+				existingPath = v
+			}
+			continue
+		}
+		if k == "LC_ALL" || overridden[k] {
+			continue
+		}
+		if k == "HOME" {
+			if v == "" {
+				continue
+			}
+			hasHome = true
+		}
+		filtered = append(filtered, kv)
+	}
+
+	if !hasHome && fallbackHome != "" {
+		filtered = append(filtered, "HOME="+fallbackHome)
+	}
+
+	if !overridden["PATH"] {
+		var segs []string
+		seenSeg := make(map[string]bool, 12)
+		addSeg := func(p string) {
+			p = strings.TrimSpace(p)
+			if p == "" || p == "." || seenSeg[p] {
+				return
+			}
+			seenSeg[p] = true
+			segs = append(segs, p)
+		}
+		if filepath.IsAbs(name) {
+			addSeg(filepath.Dir(name))
+		}
+		addSeg("/opt/homebrew/bin")
+		addSeg("/usr/local/bin")
+		for _, p := range strings.Split(existingPath, ":") {
+			addSeg(p)
+		}
+		addSeg("/usr/bin")
+		addSeg("/bin")
+		addSeg("/usr/sbin")
+		addSeg("/sbin")
+		filtered = append(filtered, "PATH="+strings.Join(segs, ":"))
+	}
+
+	if !overridden["LC_ALL"] {
+		filtered = append(filtered, "LC_ALL=C")
+	}
+
+	filtered = append(filtered, cleanExtra...)
+	return filtered
 }
 
 // ============================================================================

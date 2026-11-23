@@ -1,0 +1,286 @@
+package netd
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDaemonVersionIs076(t *testing.T) {
+	if DaemonVersion != "0.7.6" {
+		t.Fatalf("expected DaemonVersion 0.7.6, got %q", DaemonVersion)
+	}
+}
+
+func TestBuildCommandEnvSinglePathAndOverrides(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin:/bin",
+		"LC_ALL=en_US.UTF-8",
+		"USER=tester",
+		"DOCKER_HOST=unix:///old.sock",
+	}
+	env := buildCommandEnvFrom(
+		base,
+		"/Users/tester",
+		"/Applications/Docker.app/Contents/Resources/bin/docker",
+		"DOCKER_HOST=unix:///Users/tester/.orbstack/run/docker.sock",
+		"CUSTOM_FLAG=1",
+	)
+
+	var pathVals, lcAllVals, homeVals, dockerHostVals []string
+	for _, kv := range env {
+		switch {
+		case strings.HasPrefix(kv, "PATH="):
+			pathVals = append(pathVals, strings.TrimPrefix(kv, "PATH="))
+		case strings.HasPrefix(kv, "LC_ALL="):
+			lcAllVals = append(lcAllVals, strings.TrimPrefix(kv, "LC_ALL="))
+		case strings.HasPrefix(kv, "HOME="):
+			homeVals = append(homeVals, strings.TrimPrefix(kv, "HOME="))
+		case strings.HasPrefix(kv, "DOCKER_HOST="):
+			dockerHostVals = append(dockerHostVals, strings.TrimPrefix(kv, "DOCKER_HOST="))
+		}
+	}
+
+	if len(pathVals) != 1 {
+		t.Fatalf("expected exactly 1 PATH= entry, got %d: %v", len(pathVals), pathVals)
+	}
+	wantPrefix := "/Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:"
+	if !strings.HasPrefix(pathVals[0], wantPrefix) {
+		t.Fatalf("expected PATH to start with %q, got %q", wantPrefix, pathVals[0])
+	}
+	for _, req := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"} {
+		if !strings.Contains(":"+pathVals[0]+":", ":"+req+":") {
+			t.Fatalf("expected PATH %q to contain %q", pathVals[0], req)
+		}
+	}
+
+	if len(lcAllVals) != 1 || lcAllVals[0] != "C" {
+		t.Fatalf("expected single LC_ALL=C, got %v", lcAllVals)
+	}
+	if len(homeVals) != 1 || homeVals[0] != "/Users/tester" {
+		t.Fatalf("expected fallback HOME=/Users/tester, got %v", homeVals)
+	}
+	if len(dockerHostVals) != 1 || dockerHostVals[0] != "unix:///Users/tester/.orbstack/run/docker.sock" {
+		t.Fatalf("expected overridden single DOCKER_HOST, got %v", dockerHostVals)
+	}
+
+	// Verify child process getenv("PATH") and extraEnv actually take effect via runCmdTimeoutEnv
+	out, err := runCmdTimeoutEnv(
+		2*time.Second,
+		[]string{"SSHMON_TEST_EXTRA=ok-123"},
+		"/bin/sh",
+		"-c",
+		`printf '%s|%s' "$PATH" "$SSHMON_TEST_EXTRA"`,
+	)
+	if err != nil {
+		t.Fatalf("runCmdTimeoutEnv failed: %v", err)
+	}
+	parts := strings.SplitN(out, "|", 2)
+	if len(parts) != 2 || parts[1] != "ok-123" || !strings.Contains(parts[0], "/opt/homebrew/bin") {
+		t.Fatalf("unexpected child env output: %q", out)
+	}
+}
+
+func TestContainerSocketFallbackAndReuseForStats(t *testing.T) {
+	tmpHome := t.TempDir()
+	dockerDesktopSock := filepath.Join(tmpHome, ".docker/run/docker.sock") // does NOT exist
+	orbSock := filepath.Join(tmpHome, ".orbstack/run/docker.sock")         // exists, daemon stopped
+	colimaSock := filepath.Join(tmpHome, ".colima/default/docker.sock")    // exists, daemon active!
+
+	if err := os.MkdirAll(filepath.Dir(orbSock), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orbSock, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(colimaSock), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(colimaSock, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates := candidateDockerSockets(tmpHome)
+	statFn := func(p string) bool {
+		st, err := os.Stat(p)
+		return err == nil && !st.IsDir()
+	}
+
+	var seenCalls []string
+	var statsEnv []string
+	frame := collectContainersFrameWithEnv(
+		"boot-mac",
+		10,
+		120.5,
+		"/opt/homebrew/bin/docker",
+		"",
+		candidates,
+		statFn,
+		func(_ time.Duration, extraEnv []string, _ string, args ...string) (string, error) {
+			envTag := strings.Join(extraEnv, ",")
+			seenCalls = append(seenCalls, args[0]+"@"+envTag)
+			if envTag == "DOCKER_HOST=unix://"+dockerDesktopSock {
+				t.Fatalf("must not probe non-existent socket %s", dockerDesktopSock)
+			}
+			if args[0] == "ps" {
+				if envTag == "DOCKER_HOST=unix://"+colimaSock {
+					return `{"ID":"c42","Names":"api-gw","State":"running","Status":"Up 10m"}` + "\n", nil
+				}
+				return "", fmt.Errorf("cannot connect to docker daemon (%s)", envTag)
+			}
+			if args[0] == "stats" {
+				statsEnv = append([]string(nil), extraEnv...)
+				return `{"ID":"c42","Name":"api-gw","CPUPerc":"12.5%","MemUsage":"64MiB / 2GiB","MemPerc":"3.1%"}` + "\n", nil
+			}
+			return "", fmt.Errorf("unexpected command %v", args)
+		},
+	)
+
+	if frame.State != "available" || len(frame.ContainerList) != 1 || len(frame.ContainerStats) != 1 {
+		t.Fatalf("expected available containers frame via Colima socket, got %+v", frame)
+	}
+	wantEnv := "DOCKER_HOST=unix://" + colimaSock
+	if len(statsEnv) != 1 || statsEnv[0] != wantEnv {
+		t.Fatalf("expected stats to reuse %q, got %v (calls=%v)", wantEnv, statsEnv, seenCalls)
+	}
+
+	// When DOCKER_HOST is already explicitly set in environment, do NOT override it with fallback sockets
+	var explicitProbes int
+	unavail := collectContainersFrameWithEnv(
+		"boot-mac",
+		15,
+		125.5,
+		"/opt/homebrew/bin/docker",
+		"unix:///custom/explicit.sock",
+		candidates,
+		statFn,
+		func(_ time.Duration, extraEnv []string, _ string, _ ...string) (string, error) {
+			explicitProbes++
+			if len(extraEnv) != 0 {
+				t.Fatalf("must not override pre-set DOCKER_HOST, got extraEnv=%v", extraEnv)
+			}
+			return "", fmt.Errorf("explicit socket down")
+		},
+	)
+	if explicitProbes != 1 || unavail.State != "unavailable" {
+		t.Fatalf("expected single probe without fallback when DOCKER_HOST is set, probes=%d state=%s", explicitProbes, unavail.State)
+	}
+}
+
+func TestParseDarwinANS3NestedTreeAndWholeDiskPreference(t *testing.T) {
+	ans3Tree := `+-o Root  <class IORegistryEntry, id 0x100000100>
+  +-o AppleANS3NVMeController  <class AppleANS3NVMeController, id 0x100000250, registered, matched, active>
+    +-o NS_01@1  <class IOBlockStorageDevice, id 0x100000ae0, registered, matched, active>
+      +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7, registered, matched, active, busy 0 (33 ms), retain 8>
+        | {
+        |   "IOClass" = "IOBlockStorageDriver"
+        |   "Statistics" = {"Operations (Write)"=1000,"Bytes (Read)"=10485760,"Total Time (Read)"=25000000,"Total Time (Write)"=50000000,"Bytes (Write)"=20971520,"Operations (Read)"=500}
+        | }
+        +-o EarlySlice  <class IOMedia, id 0x100000af6>
+          | {
+          |   "BSD Name" = "disk0s1"
+          | }
+        +-o APPLE SSD AP1024Z Media  <class IOMedia, id 0x100000af8, registered, matched, active>
+          | {
+          |   "Whole" = Yes
+          |   "BSD Name" = "disk0"
+          | }
+          +-o IOGUIDPartitionScheme  <class IOGUIDPartitionScheme, id 0x100000afd>
+            +-o Container@2  <class IOMedia, id 0x100000b02>
+              | {
+              |   "BSD Name" = "disk0s2"
+              | }
+              +-o AppleAPFSContainerScheme  <class AppleAPFSContainerScheme, id 0x100000b09>
+                +-o AppleAPFSMedia  <class AppleAPFSMedia, id 0x100000b0b>
+                  | {
+                  |   "Whole" = Yes
+                  |   "BSD Name" = "disk3"
+                  | }
+  +-o AppleDiskImageDriver  <class AppleDiskImageDriver, id 0x100000d10, registered, matched, active>
+    | {
+    |   "Statistics" = {"Bytes (Read)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Operations (Write)"=0,"Total Time (Read)"=0,"Total Time (Write)"=0}
+    | }
+    +-o Apple sparseimage Media  <class IOMedia, id 0x100000d18>
+      | {
+      |   "BSD Name" = "disk4"
+      | }
+`
+
+	got := parseDarwinIOBlockStorageDiskstats(ans3Tree)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 active disk (skipping 0-byte AppleDiskImageDriver), got %d: %v", len(got), got)
+	}
+	want := fmt.Sprintf("1 0 disk0 500 0 %d 25 1000 0 %d 50 0 0 0", 10485760/512, 20971520/512)
+	if got[0] != want {
+		t.Fatalf("got %q, want %q", got[0], want)
+	}
+
+	// Slice-only subtree falls back cleanly to slice BSD Name when no whole-disk node exists
+	sliceOnly := `+-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000ff0>
+  | {
+  |   "Statistics" = {"Bytes (Read)"=51200,"Bytes (Write)"=102400,"Operations (Read)"=10,"Operations (Write)"=20,"Total Time (Read)"=2000000,"Total Time (Write)"=4000000}
+  | }
+  +-o PartitionMedia  <class IOMedia, id 0x100000ff1>
+    | {
+    |   "BSD Name" = "disk2s1"
+    | }
+`
+	gotSlice := parseDarwinIOBlockStorageDiskstats(sliceOnly)
+	if len(gotSlice) != 1 || !strings.HasPrefix(gotSlice[0], "1 0 disk2s1 ") {
+		t.Fatalf("expected slice-only fallback to disk2s1, got %v", gotSlice)
+	}
+}
+
+func TestMachCPUTickDeltaAndLiveDarwinSampling(t *testing.T) {
+	// 1. Deterministic delta calculation (runs under both CGO_ENABLED=1 and CGO_ENABLED=0)
+	prev := []uint64{1000, 0, 500, 8500} // total = 10000
+	cur := []uint64{1150, 10, 590, 9050} // dUser=150, dNice=10, dSys=90, dIdle=550 -> dTotal=800, busy=250 -> 31.25%
+	pct, ok := computeDarwinCPUPercentDelta(prev, cur)
+	if !ok || math.Abs(pct-31.25) > 1e-6 {
+		t.Fatalf("expected 31.25%% CPU delta, got pct=%v ok=%v", pct, ok)
+	}
+
+	// Zero-delta and counter wraparound return ok=false
+	if _, ok := computeDarwinCPUPercentDelta(prev, prev); ok {
+		t.Fatal("expected ok=false when dTotal == 0")
+	}
+	if _, ok := computeDarwinCPUPercentDelta(cur, prev); ok {
+		t.Fatal("expected ok=false on counter regression")
+	}
+
+	// 2. Live Mach host_processor_info check when on Darwin
+	if runtime.GOOS == "darwin" {
+		lines, totals, machOK := readDarwinMachCPUTicks()
+		if machOK {
+			wantCores := runtime.NumCPU()
+			if len(lines) != wantCores+1 {
+				t.Fatalf("expected %d /proc/stat CPU lines (1 aggregate + %d cores), got %d", wantCores+1, wantCores, len(lines))
+			}
+			if !strings.HasPrefix(lines[0], "cpu  ") {
+				t.Fatalf("expected aggregate line starting with 'cpu  ', got %q", lines[0])
+			}
+			if !strings.HasPrefix(lines[1], "cpu0 ") {
+				t.Fatalf("expected first core line starting with 'cpu0 ', got %q", lines[1])
+			}
+			if len(totals) != 4 || (totals[0]+totals[1]+totals[2]+totals[3]) == 0 {
+				t.Fatalf("expected non-zero 4-element totals slice, got %v", totals)
+			}
+
+			c := newMetricsCollector()
+			f0 := c.collectBasicFrame(0)
+			if f0.CPUPercent == nil || *f0.CPUPercent < 0 || *f0.CPUPercent > 100 || len(f0.CPU) != wantCores+1 {
+				t.Fatalf("unexpected first basic frame on darwin+cgo: cpuPct=%v cpuLines=%d", f0.CPUPercent, len(f0.CPU))
+			}
+			time.Sleep(40 * time.Millisecond)
+			f1 := c.collectBasicFrame(1)
+			if f1.CPUPercent == nil || *f1.CPUPercent < 0 || *f1.CPUPercent > 100 || len(f1.CPU) != wantCores+1 {
+				t.Fatalf("unexpected second basic frame on darwin+cgo: cpuPct=%v cpuLines=%d", f1.CPUPercent, len(f1.CPU))
+			}
+		}
+	}
+}

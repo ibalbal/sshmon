@@ -65,7 +65,11 @@ if [[ -n "$netd_pkg" ]] && command -v go >/dev/null 2>&1; then
       export GOPATH="$OLDPWD/.build/gopath"
       export GOMODCACHE="$OLDPWD/.build/gopath/pkg/mod"
     fi
-    CGO_ENABLED=0 go build -trimpath -o "$app_dir/Contents/Helpers/sshmon-netd" "$netd_pkg"
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      CGO_ENABLED=1 go build -trimpath -o "$app_dir/Contents/Helpers/sshmon-netd" "$netd_pkg"
+    else
+      CGO_ENABLED=0 go build -trimpath -o "$app_dir/Contents/Helpers/sshmon-netd" "$netd_pkg"
+    fi
   )
   cp "$app_dir/Contents/Helpers/sshmon-netd" "$PWD/.build/mesh/sshmon-netd"
 elif [[ -x "$PWD/.build/mesh/sshmon-netd" ]]; then

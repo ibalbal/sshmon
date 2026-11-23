@@ -49,7 +49,7 @@ enum DarwinCollectorScript {
     seq=0
     while :; do
       # The second sample reports the interval, rather than lifetime CPU usage.
-      cpu=$(top -l 2 -n 0 -s 1 | awk '/^CPU usage:/ {gsub(/%/,"",$7);v=100-$7} END {print v}')
+      cpu=$(top -l 2 -n 0 -s 1 | awk '/^CPU usage:/ {for(i=1;i<=NF;i++) if($i ~ /^idle/) {g=$(i-1); gsub(/%/,"",g); v=100-g; if(v<0) v=0; if(v>100) v=100}} END {if(v!="") printf "%.2f\n", v; else print 0}')
       case "$cpu" in ''|*[!0-9.]*) printf '%s\n' 'Unable to read macOS CPU sample' >&2; exit 65;; esac
       load=$(sysctl -n vm.loadavg | tr -d '{}')
       memory=$(vm_stat | awk -v total="$total" -v page="$page" '
@@ -108,7 +108,7 @@ enum DarwinCollectorScript {
           if(s=="" || length(s)<=6) return "0";
           return substr(s, 1, length(s)-6);
         }
-        index($0, "<class IOBlockStorageDriver") > 0 || substr($0, 1, 4) == "+-o " {
+        (substr($0, 1, 4) == "+-o ") || ($0 ~ /<class [^>]*(BlockStorageDriver|DiskImageDriver)/) {
           drv++; inStats=0;
         }
         drv > 0 {
@@ -125,14 +125,17 @@ enum DarwinCollectorScript {
             v=statval($0, "Total Time (Write)"); if(v!="") tw[drv]=v;
             if(inStats && index($0, "}") > 0) inStats=0;
           }
-          if(bsd[drv]=="" && index($0, "\"BSD Name\"") > 0) {
+          if(whole_bsd[drv]=="" && index($0, "\"BSD Name\"") > 0) {
             pos=index($0, "\"BSD Name\"");
             rest=substr($0, pos + 10);
             if(match(rest, /^[[:space:]]*=[[:space:]]*"[^"]+"/)) {
               rest=substr(rest, RSTART, RLENGTH);
               sub(/^[[:space:]]*=[[:space:]]*"/, "", rest);
               sub(/"$/, "", rest);
-              if(rest != "" && rest !~ /[[:space:]\/]/) bsd[drv]=rest;
+              if(rest != "" && rest !~ /[[:space:]\/]/) {
+                if(rest ~ /^disk[0-9]+$/) whole_bsd[drv]=rest;
+                else if(fb_bsd[drv]=="") fb_bsd[drv]=rest;
+              }
             }
           }
         }
@@ -140,6 +143,8 @@ enum DarwinCollectorScript {
           active=0;
           for(i=1;i<=drv;i++) {
             if(!hasStats[i]) continue;
+            if(whole_bsd[i]!="") bsd[i]=whole_bsd[i];
+            else bsd[i]=fb_bsd[i];
             if((br[i]+0)>0 || (bw[i]+0)>0) active=1;
           }
           for(i=1;i<=drv;i++) {
@@ -247,22 +252,45 @@ enum DarwinCollectorScript {
       if command -v docker >/dev/null 2>&1; then cli=$(command -v docker)
       elif command -v podman >/dev/null 2>&1; then cli=$(command -v podman)
       elif [ -z "${SSHMON_NO_FALLBACK_PATHS:-}" ]; then
-        for cand in /usr/local/bin/docker /opt/homebrew/bin/docker "$HOME/.orbstack/bin/docker" /Applications/Docker.app/Contents/Resources/bin/docker /usr/local/bin/podman /opt/homebrew/bin/podman; do
+        for cand in /usr/local/bin/docker /opt/homebrew/bin/docker "$HOME/.orbstack/bin/docker" "$HOME/.docker/bin/docker" "$HOME/.rd/bin/docker" /Applications/Docker.app/Contents/Resources/bin/docker /usr/local/bin/podman /opt/homebrew/bin/podman; do
           if [ -x "$cand" ]; then cli="$cand"; break; fi
         done
       fi
       if [ -z "$cli" ]; then
         emit_status containers notInstalled '未安装 Docker / OrbStack'
       else
+        dhost="${DOCKER_HOST:-}"
         clist=$(run_bounded 2 "$cli" ps -a --no-trunc --format '{{json .}}')
-        if [ "$?" -ne 0 ]; then
+        rc=$?
+        if [ "$rc" -ne 0 ] && [ -z "$dhost" ]; then
+          case "$cli" in
+            *podman*) ;;
+            *)
+              for sock in "$HOME/.docker/run/docker.sock" "$HOME/.orbstack/run/docker.sock" "$HOME/.colima/default/docker.sock" "$HOME/.config/colima/default/docker.sock" "$HOME/.rd/docker.sock" /var/run/docker.sock; do
+                if [ -S "$sock" ] || [ -e "$sock" ]; then
+                  clist=$(run_bounded 2 env "DOCKER_HOST=unix://$sock" "$cli" ps -a --no-trunc --format '{{json .}}')
+                  if [ "$?" -eq 0 ]; then
+                    dhost="unix://$sock"
+                    rc=0
+                    break
+                  fi
+                fi
+              done
+              ;;
+          esac
+        fi
+        if [ "$rc" -ne 0 ]; then
           emit_status containers unavailable '容器引擎未运行'
         elif [ -z "$(printf '%s' "$clist" | tr -d ' \t\r\n')" ]; then
           awk -v seq="$seq" -v up="$(($(date +%s) - boot))" -v boot="$boot" '
     """# + LinuxCollectorScript.awkFunctions + #"""
             BEGIN {printf "SM2\t{\"kind\":\"containers\",\"sequence\":%d,\"uptime\":%d,\"bootID\":%s,\"state\":\"available\",\"containerList\":[]}\n",seq,up,q(boot)}'
         else
-          cstats=$(run_bounded 2.5 "$cli" stats --no-stream --no-trunc --format '{{json .}}')
+          if [ -n "$dhost" ]; then
+            cstats=$(run_bounded 2.5 env "DOCKER_HOST=$dhost" "$cli" stats --no-stream --no-trunc --format '{{json .}}')
+          else
+            cstats=$(run_bounded 2.5 "$cli" stats --no-stream --no-trunc --format '{{json .}}')
+          fi
           [ "$?" -eq 0 ] || cstats=""
           printf '@LIST\n%s\n@STATS\n%s\n' "$clist" "$cstats" |
           awk -v seq="$seq" -v up="$(($(date +%s) - boot))" -v boot="$boot" '

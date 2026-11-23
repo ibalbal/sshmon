@@ -209,6 +209,88 @@ final class DarwinCollectorTests: XCTestCase {
         }
     }
 
+    func testTopColumnShiftSocketFallbackAndNestedANS3IOKitTree() throws {
+        let basicOnce = DarwinCollectorScript.basic.replacingOccurrences(of: "while :; do", with: "for sample in one; do")
+        let nestedIOreg = #"""
+        +-o AppleANS3NVMeController  <class AppleANS3NVMeController, id 0x100000250>
+          +-o NS_01@1  <class IOBlockStorageDevice, id 0x100000ae0>
+            +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7, registered, matched, active>
+              | {
+              |   "Statistics" = {"Operations (Write)"=40,"Bytes (Read)"=1048576,"Total Time (Read)"=10000000,"Total Time (Write)"=20000000,"Bytes (Write)"=2097152,"Operations (Read)"=20}
+              | }
+              +-o SliceBeforeWhole  <class IOMedia, id 0x100000af6>
+                | {
+                |   "BSD Name" = "disk0s1"
+                | }
+              +-o APPLE SSD AP1024Z Media  <class IOMedia, id 0x100000af8>
+                | {
+                |   "Whole" = Yes
+                |   "BSD Name" = "disk0"
+                | }
+                +-o AppleAPFSContainerScheme  <class AppleAPFSContainerScheme, id 0x100000b09>
+                  +-o AppleAPFSMedia  <class AppleAPFSMedia, id 0x100000b0b>
+                    | {
+                    |   "BSD Name" = "disk3"
+                    | }
+          +-o AppleDiskImageDriver  <class AppleDiskImageDriver, id 0x100000d10>
+            | {
+            |   "Statistics" = {"Bytes (Read)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Operations (Write)"=0,"Total Time (Read)"=0,"Total Time (Write)"=0}
+            | }
+            +-o Apple sparseimage Media  <class IOMedia, id 0x100000d18>
+              | {
+              |   "BSD Name" = "disk4"
+              | }
+        """#
+
+        // Shifted `top` line (5 fields instead of 7) + nested AppleANS3NVMeController ioreg tree
+        let basicFrame = try XCTUnwrap(collect(basicOnce, overrides: [
+            "top": "echo 'CPU usage: 25.00% active, 75.00% idle'",
+            "ioreg": "cat <<'EOF'\n\(nestedIOreg)\nEOF"
+        ]).first)
+
+        var processor = LinuxMetricsProcessor()
+        let basicSnap = try XCTUnwrap(processor.process(basicFrame))
+        XCTAssertEqual(basicSnap.cpu?.overallPercent ?? -1, 25.0, accuracy: 0.05)
+        XCTAssertEqual(basicSnap.disks.map(\.name), ["disk0"])
+
+        // DOCKER_HOST socket fallback (~/.orbstack/run/docker.sock) reused across ps & stats
+        let fakeHome = FileManager.default.temporaryDirectory.appendingPathComponent("sshmon-home-\(UUID().uuidString)")
+        let orbSockDir = fakeHome.appendingPathComponent(".orbstack/run", isDirectory: true)
+        try FileManager.default.createDirectory(at: orbSockDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+        let orbSock = orbSockDir.appendingPathComponent("docker.sock")
+        try Data().write(to: orbSock)
+
+        let slowOnce = DarwinCollectorScript.slow
+            .replacingOccurrences(of: "while :; do", with: "for sample in one; do")
+            .replacingOccurrences(of: "sleep 5 || exit", with: ":")
+        let socketAwareDocker = """
+        if [ "$DOCKER_HOST" != "unix://\(orbSock.path)" ]; then
+          exit 1
+        fi
+        if [ "$1" = "ps" ]; then
+          printf '%s\\n' '{"ID":"orb1","Names":"orb-redis","State":"running","Status":"Up 5m"}'
+        elif [ "$1" = "stats" ]; then
+          printf '%s\\n' '{"ID":"orb1","Name":"orb-redis","CPUPerc":"16.0%","MemUsage":"64MiB / 1GiB","MemPerc":"6.25%"}'
+        fi
+        """
+        let slowFrames = try collect(slowOnce, overrides: [
+            "ps": "echo '  101 Ss 0.5 16384 /sbin/launchd'",
+            "docker": socketAwareDocker
+        ], extraEnv: ["HOME": fakeHome.path, "DOCKER_HOST": ""])
+
+        var finalSnap: LinuxMetricsSnapshot?
+        for var f in slowFrames {
+            f.bootID = basicFrame.bootID
+            f.uptime = basicFrame.uptime + 1
+            finalSnap = processor.process(f) ?? finalSnap
+        }
+        let snap = try XCTUnwrap(finalSnap)
+        XCTAssertEqual(snap.modules["containers"]?.availability, .available)
+        XCTAssertEqual(snap.containers.first?.name, "orb-redis")
+        XCTAssertEqual(snap.containers.first?.cpuPercent ?? -1, 2.0, accuracy: 0.01)
+    }
+
     private func collect(
         _ script: String,
         overrides: [String: String] = [:],

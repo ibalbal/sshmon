@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import SSHMonCore
 
-struct MetricPoint: Identifiable {
+struct MetricPoint: Identifiable, Sendable {
     let id = UUID()
     let date: Date
     let value: Double?
@@ -63,6 +63,7 @@ final class HostState: ObservableObject {
     private var historyQueryGeneration = UUID()
     private var lastHistoryRefresh: Date?
     @Published private(set) var cpuHistory: [MetricPoint] = []
+    @Published private(set) var memoryHistory: [MetricPoint] = []
     @Published private(set) var uploadHistory: [MetricPoint] = []
     @Published private(set) var downloadHistory: [MetricPoint] = []
     @Published private(set) var diskReadHistory: [MetricPoint] = []
@@ -87,6 +88,7 @@ final class HostState: ObservableObject {
     var forgetCredentials: ((ServerDefinition) -> Void)?
     var preferencesDidChange: ((PanelPreferences) -> Void)?
     private var lastCPUAt: Date?
+    private var lastMemoryAt: Date?
     private var lastNetworkAt: Date?
     private var lastDiskAt: Date?
     private var userSelectedNetwork = false
@@ -167,6 +169,11 @@ final class HostState: ObservableObject {
         if let date = value.modules["cpu"]?.sampledAt, date != lastCPUAt {
             cpuHistory = updatedHistory(cpuHistory, adding: value.cpu?.overallPercent, at: date)
             lastCPUAt = date
+        }
+        if let date = value.modules["memory"]?.sampledAt, date != lastMemoryAt {
+            let memPct = value.memory.flatMap { $0.totalBytes > 0 ? $0.usedPercent : nil }
+            memoryHistory = updatedHistory(memoryHistory, adding: memPct, at: date)
+            lastMemoryAt = date
         }
         if let date = value.modules["network"]?.sampledAt, date != lastNetworkAt {
             uploadHistory = updatedHistory(uploadHistory, adding: selectedNetwork?.transmitBytesPerSecond, at: date)
@@ -270,8 +277,21 @@ final class HostState: ObservableObject {
     }
 
     private func resetHistory() {
-        cpuHistory = []; uploadHistory = []; downloadHistory = []; diskReadHistory = []; diskWriteHistory = []
-        lastCPUAt = nil; lastNetworkAt = nil; lastDiskAt = nil
+        cpuHistory = []; memoryHistory = []; uploadHistory = []; downloadHistory = []; diskReadHistory = []; diskWriteHistory = []
+        lastCPUAt = nil; lastMemoryAt = nil; lastNetworkAt = nil; lastDiskAt = nil
+    }
+
+    nonisolated static func demoSparklinePoints(
+        _ values: [Double],
+        endingAt end: Date = Date(),
+        stepSeconds: TimeInterval = 4
+    ) -> [MetricPoint] {
+        guard !values.isEmpty else { return [] }
+        let total = values.count
+        return values.enumerated().map { idx, val in
+            let offset = TimeInterval(total - 1 - idx) * stepSeconds
+            return MetricPoint(date: end.addingTimeInterval(-offset), value: val)
+        }
     }
 
     func refreshStoredHistory() {
