@@ -729,7 +729,7 @@ final class SSHTerminalTests: XCTestCase {
             presenter: AuthenticationPresenter()
         )
         XCTAssertFalse(session.terminal.disableFullRedrawOnAnyChanges,
-                       "Transparent terminal layer must redraw full bounds cleanly to avoid CJK/icon overhang ghosting")
+                       "Transparent terminal backing must composite full bounds via cached shaped glyph runs to avoid RGBA8Uint partial-tile artifacts")
 
         // Verify no proportional 2-cell Nerd Font families leak into options or cascade list
         let proportionalBlacklist: Set<String> = [
@@ -969,6 +969,62 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertTrue(buffer(tabA2.terminal).contains("TAB_A2_OUTPUT"))
 
         await model.shutdown()
+    }
+
+    @MainActor
+    func testAICLISynchronizedOutputScrollbackClearAndTitleSpinnerStayStable() async throws {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "ai-cli-host", host: "demo.invalid"),
+            isDemo: true,
+            presenter: AuthenticationPresenter()
+        )
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
+        session.refreshDimensions()
+
+        // 1. Seed initial multi-line AI CLI screen
+        session.terminal.feed(text: "\u{1b}[2J\u{1b}[HHeader Line\r\nResponse Line 1\r\nResponse Line 2\r\n> ")
+        let term = session.terminal.getTerminal()
+
+        // Split DEC 2026 synchronized rewrite across two chunks:
+        // Chunk 1 begins sync (`?2026h`) and erases the entire screen — must NOT leak blank display state!
+        session.terminal.feed(text: "\u{1b}[?2026h\u{1b}[H\u{1b}[2J")
+        XCTAssertTrue(term.isSynchronizedOutputActive, "DEC 2026 synchronized mode must stay active across split chunks")
+
+        // Chunk 2 writes the new frame and closes `?2026l`
+        session.terminal.feed(text: "Header Line\r\nUpdated Token Stream\r\n> \r\n──────────\r\n? for shortcuts\u{1b}[3;3H\u{1b}[?2026l")
+        XCTAssertFalse(term.isSynchronizedOutputActive)
+        let row1 = term.getLine(row: 1)?.translateToString(trimRight: true) ?? ""
+        XCTAssertEqual(row1, "Updated Token Stream")
+
+        // 2. AI CLI `> ` prompt with footer rows below must NOT be mistaken for an idle shell prompt
+        XCTAssertFalse(session.looksLikeIdlePromptBeforeCursor(),
+                       "AI CLI input box `> ` with footer/status lines below cursor must not trigger idle-prompt reset")
+
+        // 3. AI CLI Braille / star OSC title spinners must normalize without mutating activeCommand every tick
+        session.setTerminalTitle(source: session.terminal, title: "⠋ Claude Code")
+        XCTAssertEqual(session.activeCommand, "Claude Code")
+        session.setTerminalTitle(source: session.terminal, title: "⠙ Claude Code")
+        XCTAssertEqual(session.activeCommand, "Claude Code")
+        session.setTerminalTitle(source: session.terminal, title: "✳ Working on task")
+        XCTAssertEqual(session.activeCommand, "Working on task")
+
+        // 4. `\e[3J` (Erase Scrollback, sent frequently by Claude Code / Gemini CLI) after scrolling up
+        // must reset `userScrolling` so subsequent streaming lines follow the bottom instead of sticking at row 0.
+        for idx in 0..<80 {
+            session.terminal.feed(text: "scroll-line-\(idx)\r\n")
+        }
+        session.terminal.scrollUp(lines: 5)
+        XCTAssertGreaterThan(session.terminal.scrollbackDistance, 0)
+
+        session.terminal.feed(text: "\u{1b}[2J\u{1b}[3J\u{1b}[H")
+        XCTAssertEqual(session.terminal.scrollbackDistance, 0, "CSI 3J must clear scrollback offset cleanly")
+
+        for idx in 0..<60 {
+            session.terminal.feed(text: "post-clear-\(idx)\r\n")
+        }
+        XCTAssertEqual(session.terminal.scrollbackDistance, 0,
+                       "After CSI 3J clears scrollback, new AI CLI output must auto-follow latest lines instead of freezing viewport at top")
     }
 
     @MainActor private func settle(_ presentation: ServerDetailPresentation) async throws {

@@ -399,8 +399,11 @@ extension TerminalView {
 
     public func synchronizedOutputChanged (source: Terminal, active: Bool)
     {
+        guard !active else {
+            return
+        }
         updateScroller()
-        queuePendingDisplay()
+        updateDisplay(notifyAccessibility: true)
     }
 
     public func setBackgroundColor(source: Terminal, color: Color) {
@@ -1403,6 +1406,23 @@ extension TerminalView {
                 continue
             } 
             #endif
+            #if os(macOS)
+            let overhangBand = CGRect(
+                x: 0,
+                y: lineOrigin.y - cellDimension.height,
+                width: bounds.width,
+                height: cellDimension.height * 3
+            )
+            if !overhangBand.intersects(dirtyRect) {
+                switch renderMode {
+                case .single:
+                    break
+                case .doubledDown, .doubledTop, .doubleWidth:
+                    context.restoreGState()
+                }
+                continue
+            }
+            #endif
             let line = displayBuffer.lines [row]
             let rowEntry = cachedOrBuildRowRenderEntry(row: row, line: line, cols: displayBuffer.cols)
             let lineInfo = rowEntry.lineInfo
@@ -1742,6 +1762,10 @@ extension TerminalView {
     /// Update visible area
     func updateDisplay (notifyAccessibility: Bool)
     {
+        if terminal.isSynchronizedOutputActive {
+            pendingDisplay = false
+            return
+        }
         defer { pendingDisplay = false }
         #if os(macOS)
         lastDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
@@ -1762,18 +1786,21 @@ extension TerminalView {
         terminal.clearUpdateRange ()
                 
         #if os(macOS)
-        let baseLine = frame.height
-        var region = CGRect (x: 0,
-                             y: baseLine - (cellDimension.height + CGFloat(rowEnd) * cellDimension.height),
-                             width: frame.width,
-                             height: CGFloat(rowEnd-rowStart + 1) * cellDimension.height)
-        
-        // If we are the last line, we should also queue a refresh for the "remaining" bits at the
-        // end which can be redrawn by large unicode
-        if rowEnd == terminal.rows - 1 {
-            let oh = region.height
-            let oy = region.origin.y
-            region = CGRect (x: 0, y: 0, width: frame.width, height: oh + oy)
+        let region: CGRect
+        if disableFullRedrawOnAnyChanges {
+            let baseLine = bounds.height
+            var dirty = CGRect (x: 0,
+                                y: baseLine - (cellDimension.height + CGFloat(rowEnd) * cellDimension.height),
+                                width: bounds.width,
+                                height: CGFloat(rowEnd-rowStart + 1) * cellDimension.height)
+            dirty = dirty.insetBy(dx: 0, dy: -cellDimension.height)
+            if rowEnd >= terminal.rows - 1 {
+                let topY = dirty.maxY
+                dirty = CGRect (x: 0, y: 0, width: bounds.width, height: max(0, topY))
+            }
+            region = pixelAlignedRect(dirty, scale: backingScaleFactor()).intersection(bounds)
+        } else {
+            region = bounds
         }
 #if canImport(MetalKit)
         if metalView != nil {
@@ -1885,15 +1912,29 @@ extension TerminalView {
     // It is also cheap, so should be called when new data has been posted or received.
     func queuePendingDisplay ()
     {
+        if terminal.isSynchronizedOutputActive {
+            return
+        }
         if !pendingDisplay {
             pendingDisplay = true
-            let minIntervalNs: UInt64 = 8_000_000 // 120Hz frame budget (0ms leading-edge delay when idle!)
+            let minIntervalNs: UInt64 = 8_000_000 // 120Hz frame budget
             let now = DispatchTime.now().uptimeNanoseconds
             let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
-            if elapsed >= minIntervalNs {
+            let isMultiRowRewrite: Bool
+            if let (rStart, rEnd) = terminal.getUpdateRange(), (rEnd - rStart) >= 2 {
+                isMultiRowRewrite = true
+            } else {
+                isMultiRowRewrite = false
+            }
+            // Single-row keystroke echoes paint on leading edge (0ms); multi-row TUI rewrites
+            // (e.g. Ink/Claude/Gemini `\e[2K\e[1A` split across SSH packets) coalesce over one
+            // 8ms 120Hz frame so half-erased intermediate screens never bounce on display.
+            if !isMultiRowRewrite && elapsed >= minIntervalNs {
                 DispatchQueue.main.async(execute: updateDisplay)
             } else {
-                let remaining = minIntervalNs - elapsed
+                let remaining = isMultiRowRewrite
+                    ? minIntervalNs
+                    : (minIntervalNs - elapsed)
                 DispatchQueue.main.asyncAfter(
                     deadline: DispatchTime(uptimeNanoseconds: now + remaining),
                     execute: updateDisplay)
@@ -2044,16 +2085,25 @@ extension TerminalView {
         let displayBuffer = terminal.displayBuffer
         if row != displayBuffer.yDisp {
             terminal.setViewYDisp (row)
-            
-            // tell the terminal we want to refresh all the rows
-            terminal.refresh (startRow: 0, endRow: terminal.rows)
-            
-            // do the display update
-            updateDisplay (notifyAccessibility: notifyAccessibility)
-            //selectionView.notifyScrolled(source: terminal)
+            updateCursorPosition()
+            #if canImport(MetalKit)
+            if metalView != nil {
+                let maxRow = max(0, displayBuffer.lines.count - 1)
+                let start = max(0, min(displayBuffer.yDisp, maxRow))
+                let end = max(start, min(displayBuffer.yDisp + displayBuffer.rows - 1, maxRow))
+                metalDirtyRange = displayBuffer.lines.isEmpty ? nil : (start...end)
+                requestMetalDisplay()
+            } else {
+                setNeedsDisplay(bounds)
+            }
+            #else
+            setNeedsDisplay(bounds)
+            #endif
             terminalDelegate?.scrolled (source: self, position: scrollPosition)
             updateScroller()
-            setNeedsDisplay(frame)
+            if notifyAccessibility {
+                accessibility.invalidate()
+            }
         }
     }
     
@@ -2105,7 +2155,9 @@ extension TerminalView {
     func feedFinish ()
     {
         suspendDisplayUpdates ()
-        queuePendingDisplay()
+        if !terminal.isSynchronizedOutputActive {
+            queuePendingDisplay()
+        }
     }
     
     /// Sends data to the terminal emulator for interpretation, this can be invoked from a background thread

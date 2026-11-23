@@ -160,9 +160,17 @@ class CircularList<T> {
 
     func trimStart (count: Int)
     {
+        guard count > 0, self.count > 0, !array.isEmpty else { return }
         let c = count > self.count ? self.count : count
-        startIndex = startIndex + c
-        self.count -= count
+        for i in 0..<c {
+            array[getCyclicIndex(i)] = nil
+        }
+        self.count -= c
+        if self.count == 0 {
+            startIndex = 0
+        } else {
+            startIndex = (startIndex + c) % array.count
+        }
     }
 
     func shiftElements (start: Int, count: Int, offset: Int) -> Bool
@@ -382,9 +390,17 @@ internal class CircularBufferLineList {
 
     func trimStart (count: Int)
     {
+        guard count > 0, self.count > 0, !array.isEmpty else { return }
         let c = count > self.count ? self.count : count
-        startIndex = startIndex + c
-        self.count -= count
+        for i in 0..<c {
+            array[getCyclicIndex(i)] = nil
+        }
+        self.count -= c
+        if self.count == 0 {
+            startIndex = 0
+        } else {
+            startIndex = (startIndex + c) % array.count
+        }
     }
 
     func shiftElements (start: Int, count: Int, offset: Int) -> Bool

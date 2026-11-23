@@ -949,14 +949,16 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo) (*peerC
 	// Step 1.5: Fast P2P Direct Head-Start!
 	// Existing QUIC streams (such as SSH ControlMaster TCP streams or long-lived PEER_PTY shells)
 	// cannot migrate across quic.Connection instances once opened on RelayAddr. Whenever the peer
-	// advertises direct UDP candidate endpoints (LAN / IPv6 / STUN), give SMDC Disco hole-punching
-	// a brief 220ms head-start BEFORE dialing the WebSocket relay so LAN/Cone-NAT sessions land on
-	// native LinkDirect from stream #1! (Peers with 0 endpoints skip immediately with 0ms delay.)
+	// advertises direct UDP candidate endpoints (LAN / IPv6 / STUN) or a learned direct address,
+	// give SMDC Disco hole-punching a 450ms head-start BEFORE dialing the WebSocket relay so both
+	// LAN (<3ms) and WAN Cone-NAT (cloud punch_request -> punch_start -> reverse PING/PONG ~120-350ms)
+	// sessions land on native LinkDirect from stream #1! (0-endpoint peers skip with 0ms delay.)
 	var headStartElapsed time.Duration
-	if len(peer.Endpoints) > 0 && d.magicsock.HasRelay() {
-		headStart := 220 * time.Millisecond
+	hasDirectCandidates := len(peer.Endpoints) > 0 || d.magicsock.learnedCandidateAddr(peer.ID) != nil
+	if hasDirectCandidates && d.magicsock.HasRelay() {
+		headStart := 450 * time.Millisecond
 		if !d.signalConnected.Load() {
-			headStart = 150 * time.Millisecond
+			headStart = 180 * time.Millisecond
 		}
 		tHead := time.Now()
 		hsCtx, cancelHS := context.WithTimeout(ctx, headStart)

@@ -65,6 +65,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
     private var oscPromptDirectory = ""
     private var streamQuietTask: Task<Void, Never>?
     private var lastOutputActivityAt: ContinuousClock.Instant = .now
+    private var burstWindowStartAt: ContinuousClock.Instant = .now
+    private var burstAccumulatedBytes: Int = 0
     private var directoryProbeTask: Task<Void, Never>?
     private var directoryChangeSeq: UInt64 = 0
     var isPresented = false {
@@ -199,8 +201,8 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             self.start(focusOnConnect: true)
         }
         terminal.bellTriggered = { [weak self] in self?.triggerBell() }
-        terminal.outputActivityReceived = { [weak self] altScreen in
-            self?.handleOutputActivity(alternateScreen: altScreen)
+        terminal.outputActivityReceived = { [weak self] byteCount, altScreen in
+            self?.handleOutputActivity(byteCount: byteCount, alternateScreen: altScreen)
         }
         terminal.commandLineSubmitted = { [weak self] echoedRow in
             self?.recordSubmittedCommandLine(echoedRow)
@@ -657,7 +659,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if hasUnreadOutput { hasUnreadOutput = false }
     }
 
-    private func handleOutputActivity(alternateScreen: Bool) {
+    private func handleOutputActivity(byteCount: Int, alternateScreen: Bool) {
         if inAlternateScreen != alternateScreen {
             inAlternateScreen = alternateScreen
             if !alternateScreen {
@@ -669,10 +671,22 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         if !isPresented && hasStarted && !hasUnreadOutput {
             hasUnreadOutput = true
         }
-        if !isStreamingOutput {
+        let nowInstant = ContinuousClock.now
+        if nowInstant - burstWindowStartAt > .milliseconds(220) {
+            burstWindowStartAt = nowInstant
+            burstAccumulatedBytes = byteCount
+        } else {
+            burstAccumulatedBytes += byteCount
+        }
+        lastOutputActivityAt = nowInstant
+
+        // Avoid flipping @Published `isStreamingOutput` (and mounting a 12Hz SwiftUI TimelineView spinner)
+        // on small interactive keystroke echoes at an idle shell prompt!
+        let shouldMarkStreaming = !alternateScreen && (!activeCommand.isEmpty || burstAccumulatedBytes >= 512)
+        if shouldMarkStreaming && !isStreamingOutput {
             isStreamingOutput = true
         }
-        lastOutputActivityAt = ContinuousClock.now
+        guard isStreamingOutput || !activeCommand.isEmpty else { return }
         guard streamQuietTask == nil else { return }
         streamQuietTask = Task { @MainActor [weak self] in
             defer { self?.streamQuietTask = nil }
@@ -689,7 +703,9 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 }
             }
             guard let self, !Task.isCancelled else { return }
-            self.isStreamingOutput = false
+            if self.isStreamingOutput {
+                self.isStreamingOutput = false
+            }
             let nowAlt = self.terminal.isAlternateScreen
             if self.inAlternateScreen != nowAlt {
                 self.inAlternateScreen = nowAlt
@@ -711,14 +727,28 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         }
     }
 
-    private func looksLikeIdlePromptBeforeCursor() -> Bool {
+    func looksLikeIdlePromptBeforeCursor() -> Bool {
         let term = terminal.getTerminal()
         let col = max(0, term.buffer.x)
         guard col > 0 else { return false }
         let fullRow = term.getLine(row: term.buffer.y)?.translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
         let prefix = String(fullRow.prefix(min(fullRow.count, col + 1))).trimmingCharacters(in: .whitespaces)
-        guard let last = prefix.last else { return false }
-        return last == "$" || last == "#" || last == "%" || last == "❯" || last == "➜" || last == ">"
+        guard let last = prefix.last,
+              (last == "$" || last == "#" || last == "%" || last == "❯" || last == "➜" || last == ">") else {
+            return false
+        }
+        // Real idle shell prompts have blank screen rows below the cursor row, whereas AI CLIs
+        // (Claude Code / Gemini CLI / Codex / Ink) render bottom box borders & status bars below `> `.
+        if term.buffer.y + 1 < term.rows {
+            for row in (term.buffer.y + 1)..<term.rows {
+                if let below = term.getLine(row: row)?
+                    .translateToString(trimRight: true, skipNullCellsFollowingWide: true),
+                   !below.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     func recordSubmittedCommandLine(_ echoedRow: String) {
@@ -1177,10 +1207,32 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 return
             }
         }
+        // Strip leading Braille / star spinner glyphs commonly animated at 10-15Hz in AI CLI OSC titles
+        body = Self.stripLeadingCLISpinnerPrefix(body)
+        guard !body.isEmpty else { return }
+
         let compact = String(body.prefix(28))
         if activeCommand != compact {
             activeCommand = compact
         }
+    }
+
+    static func stripLeadingCLISpinnerPrefix(_ raw: String) -> String {
+        let spinnerGlyphs: Set<Character> = [
+            "✳", "✶", "✻", "✽", "✢", "·", "•", "◐", "◓", "◑", "◒", "◴", "◷", "◶", "◵", "⏳", "🔄"
+        ]
+        var sub = Substring(raw).drop(while: { ch in
+            if ch.isWhitespace { return true }
+            if spinnerGlyphs.contains(ch) { return true }
+            if ch.unicodeScalars.allSatisfy({ (0x2800...0x28FF).contains($0.value) || $0.value == 0xFE0F }) {
+                return true
+            }
+            return false
+        })
+        if sub.hasPrefix("- ") || sub.hasPrefix("— ") {
+            sub = sub.dropFirst(2).drop(while: \.isWhitespace)
+        }
+        return String(sub)
     }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
         // Receiving OSC 7 from shell precmd confirms the foreground command finished and returned to prompt.
@@ -1252,7 +1304,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
 
 struct SSHTerminalPane: View {
     @ObservedObject var session: SSHTerminalSession
-    @ObservedObject var hostState: HostState
+    let hostState: HostState
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
     var monitorCollapsed = false
@@ -1668,6 +1720,32 @@ struct SSHTerminalPane: View {
     }
 
     private var statusBar: some View {
+        TerminalBottomStatusBar(
+            session: session,
+            hostState: hostState,
+            monitorCollapsed: monitorCollapsed,
+            isDark: isDark,
+            primaryText: primaryText,
+            secondary: secondary,
+            mint: mint,
+            lineSeparator: lineSeparator,
+            reduceMotion: reduceMotion
+        )
+    }
+}
+
+private struct TerminalBottomStatusBar: View {
+    @ObservedObject var session: SSHTerminalSession
+    @ObservedObject var hostState: HostState
+    let monitorCollapsed: Bool
+    let isDark: Bool
+    let primaryText: Color
+    let secondary: Color
+    let mint: Color
+    let lineSeparator: Color
+    let reduceMotion: Bool
+
+    var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let now = context.date
             HStack(spacing: 8) {

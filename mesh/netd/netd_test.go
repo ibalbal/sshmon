@@ -1582,3 +1582,66 @@ func TestDirectHeadStartAvoidsPinningFirstStreamToRelay(t *testing.T) {
 		t.Fatalf("expected 0 relayed packets when direct LAN endpoint is reachable, got %d", relayedPackets.Load())
 	}
 }
+
+func TestNATTranslatedInboundPingTriggersReversePingAndDirectDial(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+
+	owner := proto.UserInfo{ID: "user-nat-xlate", Username: "frank", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+
+	var relayedPackets atomic.Int64
+	relaySrv := startMockRelayServer(t, &relayedPackets)
+	peerA.MagicSock().ConfigureRelay(relaySrv.URL, "tok-a", peerA.SelfNodeID())
+	peerB.MagicSock().ConfigureRelay(relaySrv.URL, "tok-b", peerB.SelfNodeID())
+	time.Sleep(80 * time.Millisecond)
+
+	// Give peerA a stale/unreachable dummy port for peerB (simulating NAT port translation on peerB!),
+	// while peerB knows peerA's real port and punches out after 120ms (simulating cloud WSS punch_start RTT).
+	peerB.UpsertPeer(proto.NodeInfo{
+		ID:          peerA.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "nat-peer-a",
+		PublicKey:   peerA.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints:   []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerA.UDPPort()), Kind: "stun4"}},
+	})
+	peerA.UpsertPeer(proto.NodeInfo{
+		ID:          peerB.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "nat-peer-b",
+		PublicKey:   peerB.SelfPublicKeyBase64(),
+		NATType:     proto.NATHardSymmetric,
+		Online:      true,
+		Endpoints:   []proto.CandidateEndpoint{{Addr: "127.0.0.1:9", Kind: "stun4"}}, // unreachable stale STUN port!
+	})
+	peerA.MagicSock().InvalidatePeerDirect(peerB.SelfNodeID())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Simulate cloud signaling delivering punch_start to peerB 120ms after peerA initiates connect
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		peerB.processSignalEnvelope(proto.SignalEnvelope{
+			Type:       "punch_start",
+			FromNodeID: peerA.SelfNodeID(),
+			NATType:    proto.NATEasyCone,
+			Endpoints:  []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerA.UDPPort()), Kind: "stun4"}},
+		})
+	}()
+
+	stream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind:       proto.StreamPingDiag,
+		ClientTime: time.Now().UnixNano(),
+	})
+	if err != nil {
+		t.Fatalf("OpenPeerStream failed: %v", err)
+	}
+	_ = stream.Close()
+
+	if resp.LinkType != proto.LinkDirect {
+		t.Fatalf("expected reverse-PING on NAT-translated source to land stream #1 on LinkDirect, got %s", resp.LinkType)
+	}
+}

@@ -325,11 +325,15 @@ open class Terminal {
      */
     public private(set) var buffer: Buffer
 
-    private let synchronizedOutputTimeoutSeconds: TimeInterval = 1.0
+    private let synchronizedOutputTimeoutSeconds: TimeInterval = 0.2
     private var synchronizedOutputActive: Bool = false
     private var synchronizedOutputBuffer: Buffer?
     private var synchronizedOutputBufferIsAlternate: Bool = false
     private var synchronizedOutputTimeoutItem: DispatchWorkItem?
+
+    public var isSynchronizedOutputActive: Bool {
+        synchronizedOutputActive
+    }
 
     var displayBuffer: Buffer {
         synchronizedOutputBuffer ?? buffer
@@ -2369,6 +2373,13 @@ open class Terminal {
                 buffer.linesTop = 0
                 buffer.yBase = max (buffer.yBase - scrollBackSize, 0)
                 buffer.yDisp = max (buffer.yDisp - scrollBackSize, 0)
+                if buffer.yDisp >= buffer.yBase {
+                    userScrolling = false
+                }
+                updateFullScreen()
+                if !synchronizedOutputActive {
+                    tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+                }
             }
             break;
         default:
@@ -2440,9 +2451,9 @@ open class Terminal {
                 // test: echo -e '\e[44m\e[1L\e[0m'
                 // blankLine(true) - xterm/linux behavior
                 buffer.lines.splice (start: scrollBottomAbsolute - 1, deleteCount: 1, items: [],
-                                     change: { line in updateRange (line) })
+                                     change: { _ in })
                 let newLine = buffer.getBlankLine (attribute: ea)
-                buffer.lines.splice (start: row, deleteCount: 0, items: [newLine], change: { line in updateRange (line) })
+                buffer.lines.splice (start: row, deleteCount: 0, items: [newLine], change: { _ in })
             }
         }
         // this.maxRange();
@@ -4766,10 +4777,10 @@ open class Terminal {
                 for _ in 0..<p {
                     // test: echo -e '\e[44m\e[1M\e[0m'
                     // blankLine(true) - xterm/linux behavior
-                    buffer.lines.splice (start: row, deleteCount: 1, items: [], change: { line in updateRange (line)})
+                    buffer.lines.splice (start: row, deleteCount: 1, items: [], change: { _ in })
                     buffer.lines.splice (start: j, deleteCount: 0,
                                          items: [buffer.getBlankLine (attribute: ea)],
-                                         change: { line in updateRange (line)})
+                                         change: { _ in })
                 }
             }
         }
@@ -5311,7 +5322,9 @@ open class Terminal {
          *
          * @event scroll
          */
-        tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        if !synchronizedOutputActive {
+            tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        }
     }
         
     public func emitLineFeed ()
@@ -5483,6 +5496,7 @@ open class Terminal {
         synchronizedOutputTimeoutItem?.cancel()
         synchronizedOutputTimeoutItem = nil
         refresh (startRow: 0, endRow: rows - 1)
+        tdel?.scrolled(source: self, yDisp: buffer.yDisp)
         tdel?.synchronizedOutputChanged(source: self, active: false)
     }
 
@@ -5502,6 +5516,7 @@ open class Terminal {
     private func snapshotBuffer (_ source: Buffer) -> Buffer
     {
         let copy = Buffer(cols: source.cols, rows: source.rows, tabStopWidth: tabStopWidth, scrollback: source.scrollback)
+        copy.lines.count = source.lines.count
         copy.xDisp = source.xDisp
         copy.yDisp = source.yDisp
         copy.xBase = source.xBase
@@ -5524,8 +5539,22 @@ open class Terminal {
         copy.savedCharset = source.savedCharset
         copy.scrollback = source.scrollback
 
-        for idx in 0..<source.lines.count {
-            copy.lines.push(BufferLine(from: source.lines[idx]))
+        let total = source.lines.count
+        if total > 0 {
+            let dispStart = max(0, source.yDisp - 32)
+            let dispEnd = min(total, source.yDisp + source.rows + 32)
+            if dispStart < dispEnd {
+                for idx in dispStart..<dispEnd {
+                    copy.lines[idx] = BufferLine(from: source.lines[idx])
+                }
+            }
+            let baseStart = max(0, source.yBase)
+            let baseEnd = min(total, source.yBase + source.rows)
+            if baseStart < baseEnd {
+                for idx in baseStart..<baseEnd where idx < dispStart || idx >= dispEnd {
+                    copy.lines[idx] = BufferLine(from: source.lines[idx])
+                }
+            }
         }
         return copy
     }

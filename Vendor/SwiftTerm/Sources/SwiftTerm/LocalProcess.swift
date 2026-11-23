@@ -91,12 +91,13 @@ public class LocalProcess {
     private let writeQueue: DispatchQueue
     
     var io: DispatchIO?
+    private var readSource: DispatchSourceRead?
 
     private let usesMainQueue: Bool
-    private let pendingChunkFlushThreshold = 32
+    private let maxCoalescedDeliveryBytes = 65_536
     private let pendingTimeSliceNs: UInt64 = 4_000_000
-    private var pendingChunks: [[UInt8]] = []
-    private var pendingChunkIndex: Int = 0
+    private var pendingBytes: [UInt8] = []
+    private var pendingReadOffset: Int = 0
     private var pendingScheduled = false
     private let pendingLock = NSLock()
     
@@ -125,8 +126,16 @@ public class LocalProcess {
     }
 
     private func enqueueReceivedData(_ bytes: [UInt8]) {
+        guard !bytes.isEmpty else { return }
         pendingLock.lock()
-        pendingChunks.append(bytes)
+        if pendingReadOffset > 0 && pendingReadOffset >= pendingBytes.count {
+            pendingBytes.removeAll(keepingCapacity: true)
+            pendingReadOffset = 0
+        } else if pendingReadOffset >= 65_536 && pendingReadOffset * 2 >= pendingBytes.count {
+            pendingBytes.removeFirst(pendingReadOffset)
+            pendingReadOffset = 0
+        }
+        pendingBytes.append(contentsOf: bytes)
         let shouldSchedule = !pendingScheduled
         if shouldSchedule {
             pendingScheduled = true
@@ -142,27 +151,27 @@ public class LocalProcess {
     private func drainReceivedData() {
         let start = DispatchTime.now().uptimeNanoseconds
         while true {
-            var chunk: [UInt8]?
+            let batch: [UInt8]
             pendingLock.lock()
-            if pendingChunkIndex < pendingChunks.count {
-                chunk = pendingChunks[pendingChunkIndex]
-                pendingChunkIndex += 1
-                if pendingChunkIndex >= pendingChunkFlushThreshold {
-                    pendingChunks.removeFirst(pendingChunkIndex)
-                    pendingChunkIndex = 0
+            let available = pendingBytes.count - pendingReadOffset
+            if available > 0 {
+                let take = min(available, maxCoalescedDeliveryBytes)
+                batch = Array(pendingBytes[pendingReadOffset..<(pendingReadOffset + take)])
+                pendingReadOffset += take
+                if pendingReadOffset >= pendingBytes.count {
+                    pendingBytes.removeAll(keepingCapacity: true)
+                    pendingReadOffset = 0
                 }
             } else {
-                pendingChunks.removeAll(keepingCapacity: true)
-                pendingChunkIndex = 0
+                pendingBytes.removeAll(keepingCapacity: true)
+                pendingReadOffset = 0
                 pendingScheduled = false
                 pendingLock.unlock()
                 return
             }
             pendingLock.unlock()
 
-            if let chunk {
-                delegate?.dataReceived(slice: chunk[...])
-            }
+            delegate?.dataReceived(slice: batch[...])
 
             if DispatchTime.now().uptimeNanoseconds - start >= pendingTimeSliceNs {
                 dispatchQueue.async { [weak self] in
@@ -271,52 +280,111 @@ public class LocalProcess {
 
     /* Total number of bytes read */
     var totalRead = 0
+
+    private func handleReadablePTY(fd: Int32) {
+        var scratch = [UInt8](repeating: 0, count: 65_536)
+        var aggregated: [UInt8] = []
+
+        while running && childfd == fd {
+            let n = scratch.withUnsafeMutableBytes { rawBuf -> Int in
+                guard let base = rawBuf.baseAddress else { return -1 }
+                #if canImport(Darwin)
+                return Darwin.read(fd, base, rawBuf.count)
+                #else
+                return Glibc.read(fd, base, rawBuf.count)
+                #endif
+            }
+            if n > 0 {
+                aggregated.append(contentsOf: scratch[0..<n])
+                if aggregated.count >= readSize {
+                    break
+                }
+                continue
+            }
+            if n == 0 {
+                if !aggregated.isEmpty {
+                    deliverReadBytes(aggregated)
+                    aggregated.removeAll(keepingCapacity: true)
+                }
+                handlePTYReadEOF()
+                return
+            }
+            let err = errno
+            if err == EINTR {
+                continue
+            }
+            if err == EAGAIN || err == EWOULDBLOCK {
+                break
+            }
+            // EIO or EBADF when slave side closes PTY
+            if !aggregated.isEmpty {
+                deliverReadBytes(aggregated)
+                aggregated.removeAll(keepingCapacity: true)
+            }
+            handlePTYReadEOF()
+            return
+        }
+
+        if !aggregated.isEmpty {
+            deliverReadBytes(aggregated)
+        }
+    }
+
+    private func deliverReadBytes(_ bytes: [UInt8]) {
+        if debugIO {
+            totalRead += bytes.count
+            print ("[READ] count=\(bytes.count) received from host total=\(totalRead)")
+        }
+        if let dir = loggingDir {
+            let path = dir + "/log-\(logFileCounter)"
+            do {
+                try Data(bytes).write(to: URL(fileURLWithPath: path))
+                logFileCounter += 1
+            } catch {
+                print ("Got error while logging data dump to \(path): \(error)")
+            }
+        }
+        if usesMainQueue {
+            enqueueReceivedData(bytes)
+        } else {
+            dispatchQueue.sync {
+                self.delegate?.dataReceived(slice: bytes[...])
+            }
+        }
+    }
+
+    private func handlePTYReadEOF() {
+        childfd = -1
+        if running {
+            childStopped(cancelProcessMonitor: false)
+        }
+        readSource?.cancel()
+        readSource = nil
+    }
+
     func childProcessRead (done: Bool, data: DispatchData?, errno: Int32) {
         guard let data else {
-            // Re-schedule the read on transient errors to keep the chain alive
-            if !done, running {
+            if done, running {
                 io?.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
             }
             return
         }
-        if debugIO {
-            totalRead += data.count
-            print ("[READ] count=\(data.count) received from host total=\(totalRead)")
-        }
-        
         if data.count == 0 {
-            childfd = -1
-            if running {
-                // Keep process monitor alive so the exit event can still deliver
-                // processTerminated to clients when PTY EOF arrives first.
-                childStopped(cancelProcessMonitor: false)
-                // delegate.processTerminated (self, exitCode: nil)
+            if errno != 0 {
+                handlePTYReadEOF()
+            } else if done, running {
+                io?.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
             }
             return
         }
-        var b: [UInt8] = Array.init(repeating: 0, count: data.count)
-        b.withUnsafeMutableBufferPointer({ ptr in
-            let _ = data.copyBytes(to: ptr)
-            if let dir = loggingDir {
-                let path = dir + "/log-\(logFileCounter)"
-                do {
-                    let dataCopy = Data (ptr)
-                    try dataCopy.write(to: URL.init(fileURLWithPath: path))
-                    logFileCounter += 1
-                } catch {
-                    // Ignore write error
-                    print ("Got error while logging data dump to \(path): \(error)")
-                }
-            }
-        })
-        if usesMainQueue {
-            enqueueReceivedData(b)
-        } else {
-            dispatchQueue.sync {
-                self.delegate?.dataReceived(slice: b[...])
-            }
+        var b: [UInt8] = Array(repeating: 0, count: data.count)
+        b.withUnsafeMutableBufferPointer { ptr in
+            _ = data.copyBytes(to: ptr)
         }
-        io?.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+        deliverReadBytes(b)
+        if done, running {
+            io?.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+        }
     }
 
 #if os(macOS)
@@ -324,6 +392,8 @@ public class LocalProcess {
 #endif
 
     deinit {
+        readSource?.cancel()
+        readSource = nil
 #if os(macOS)
         childMonitor?.cancel()
         childMonitor = nil
@@ -491,19 +561,21 @@ public class LocalProcess {
             running = true
             self.childfd = childfd
             self.shellPid = shellPid
-            // Capture FD value for cleanup handler to close it safely after DispatchIO is done
-            let fdToClose = childfd
-            io = DispatchIO(type: .stream, fileDescriptor: childfd, queue: dispatchQueue, cleanupHandler: { _ in
-                // Close file descriptor after DispatchIO has finished with it
-                // This prevents EV_VANISHED crash by ensuring proper cleanup order
-                close(fdToClose)
-            })
-            guard let io else {
-                return
+            let currentFlags = fcntl(childfd, F_GETFL)
+            if currentFlags != -1 {
+                _ = fcntl(childfd, F_SETFL, currentFlags | O_NONBLOCK)
             }
-            io.setLimit(lowWater: 1)
-            io.setLimit(highWater: readSize)
-            io.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+            // Capture FD value for cancel handler to close it safely after kqueue registration ends
+            let fdToClose = childfd
+            let source = DispatchSource.makeReadSource(fileDescriptor: childfd, queue: readQueue)
+            source.setEventHandler { [weak self] in
+                self?.handleReadablePTY(fd: fdToClose)
+            }
+            source.setCancelHandler {
+                close(fdToClose)
+            }
+            self.readSource = source
+            source.resume()
         }
     }
 
@@ -520,10 +592,8 @@ public class LocalProcess {
         slaveFd = -1
         #endif
 
-        // Close DispatchIO - this will trigger the cleanup handler which closes file descriptors
-        // The cleanup handler ensures FDs are closed AFTER DispatchIO is done with them,
-        // preventing "BUG IN CLIENT OF LIBDISPATCH: Unexpected EV_VANISHED" crash
-        // This applies to both Subprocess and forkpty paths
+        readSource?.cancel()
+        readSource = nil
         io?.close()
         io = nil
         childfd = -1

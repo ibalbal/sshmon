@@ -39,8 +39,8 @@ const (
 	discoFixedPrefix = 4 + 1 + 1 + 12 + 8 + ed25519.PublicKeySize // 58 bytes
 
 	relayHeaderSize         = 36
-	defaultKeepalivePeriod  = 20 * time.Second
-	directPathFreshDuration = 35 * time.Second
+	defaultKeepalivePeriod  = 12 * time.Second
+	directPathFreshDuration = 65 * time.Second
 	birthdayAuxSocketCount  = 24
 	relayPingPeriod         = 25 * time.Second
 	relayReadTimeout        = 75 * time.Second
@@ -164,7 +164,7 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		incomingCh:      make(chan rxPacket, 2048),
 		pendingSTUN:     make(map[[12]byte]chan netip.AddrPort),
 		peers:           make(map[string]*peerDirectState),
-		relayDialer:     &websocket.Dialer{HandshakeTimeout: 8 * time.Second},
+		relayDialer:     &websocket.Dialer{HandshakeTimeout: 8 * time.Second, ReadBufferSize: 32 * 1024, WriteBufferSize: 32 * 1024},
 		relayWakeCh:     make(chan struct{}, 1),
 		deadlineWake:    make(chan struct{}, 1),
 		keepalivePeriod: defaultKeepalivePeriod,
@@ -907,14 +907,21 @@ func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *
 	case discoTypePing:
 		pong := m.buildDiscoPacket(discoTypePong, nonce, now.UnixNano())
 		_, _ = rxConn.WriteToUDP(pong, normalizeUDPAddrForSocket(rxConn, normSrc))
-		// Also learn peer's active UDP source if we haven't seen a fresher direct PONG
-		m.recordLearnedAddr(senderID, normSrc, aux, false, nonce, now)
+		// Learn peer's live NAT-translated UDP source and, if we do not yet have a fresh
+		// verified PONG on our side, immediately fire a reverse PING back to normSrc so
+		// our own WaitDirectAddr resolves in 1x peer RTT even when peer's NAT translated its port!
+		needReversePing := m.recordLearnedAddr(senderID, normSrc, aux, false, nonce, now)
+		if needReversePing {
+			revNonce := m.registerSentNonce(senderID)
+			revPing := m.buildDiscoPacket(discoTypePing, revNonce, now.UnixNano())
+			_, _ = rxConn.WriteToUDP(revPing, normalizeUDPAddrForSocket(rxConn, normSrc))
+		}
 	case discoTypePong:
-		m.recordLearnedAddr(senderID, normSrc, aux, true, nonce, now)
+		_ = m.recordLearnedAddr(senderID, normSrc, aux, true, nonce, now)
 	}
 }
 
-func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *auxSocket, isPong bool, nonce [12]byte, now time.Time) {
+func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *auxSocket, isPong bool, nonce [12]byte, now time.Time) (needReversePing bool) {
 	var notifyWaiters []chan *net.UDPAddr
 	var rtt time.Duration
 
@@ -940,8 +947,15 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 		ps.lastPong = now
 		notifyWaiters = ps.waiters
 		ps.waiters = nil
-	} else if ps.bestAddr == nil {
-		ps.bestAddr = addr
+	} else {
+		if ps.bestAddr == nil || ps.lastPong.IsZero() || time.Since(ps.lastPong) > 10*time.Second {
+			if aux == nil || ps.pinnedAux == nil {
+				ps.bestAddr = addr
+			}
+		}
+		if ps.lastPong.IsZero() || time.Since(ps.lastPong) > 3*time.Second || len(ps.waiters) > 0 {
+			needReversePing = true
+		}
 	}
 	m.peerMu.Unlock()
 
@@ -957,6 +971,16 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 			go m.onDirect(peerID, addr, rtt)
 		}
 	}
+	return needReversePing
+}
+
+func (m *MagicSock) learnedCandidateAddr(peerID string) *net.UDPAddr {
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	if ps, ok := m.peers[peerID]; ok && ps.bestAddr != nil {
+		return canonicalizeUDPAddr(ps.bestAddr)
+	}
+	return nil
 }
 
 func (m *MagicSock) ensurePeerStateLocked(peerID string) *peerDirectState {
@@ -1051,6 +1075,18 @@ func (m *MagicSock) StartPunch(ctx context.Context, selfNAT proto.NATType, peer 
 		return
 	}
 	targets, stunTargets := expandPunchTargets(peer.Endpoints, peer.NATType)
+	if learned := m.learnedCandidateAddr(peer.ID); learned != nil {
+		already := false
+		for _, t := range targets {
+			if udpAddrEqual(t, learned) {
+				already = true
+				break
+			}
+		}
+		if !already {
+			targets = append([]*net.UDPAddr{learned}, targets...)
+		}
+	}
 	if len(targets) == 0 {
 		return
 	}
@@ -1082,6 +1118,20 @@ func (m *MagicSock) StartPunch(ctx context.Context, selfNAT proto.NATType, peer 
 				nonce := m.registerSentNonce(peer.ID)
 				ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
 				_, _ = m.writePrimaryUDP(ping, dst)
+			}
+			if learned := m.learnedCandidateAddr(peer.ID); learned != nil {
+				inStatic := false
+				for _, dst := range targets {
+					if udpAddrEqual(dst, learned) {
+						inStatic = true
+						break
+					}
+				}
+				if !inStatic {
+					nonce := m.registerSentNonce(peer.ID)
+					ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
+					_, _ = m.writePrimaryUDP(ping, learned)
+				}
 			}
 			timer := time.NewTimer(90 * time.Millisecond)
 			select {

@@ -209,7 +209,12 @@ enum SSHTerminalAppearance {
         let title: String
     }
 
+    @MainActor private static var cachedFontOptions: [FontOption]?
+
     @MainActor static func availableFontOptions() -> [FontOption] {
+        if let cachedFontOptions {
+            return cachedFontOptions
+        }
         var options: [FontOption] = [
             FontOption(id: autoFontID, title: "自动适配（优先 p10k / Nerd Font）"),
             FontOption(id: systemMonoID, title: "SF Mono（系统等宽）")
@@ -222,6 +227,7 @@ enum SSHTerminalAppearance {
         for builtin in ["Menlo", "Monaco"] where availableFamilies.contains(builtin) && seen.insert(builtin).inserted {
             options.append(FontOption(id: builtin, title: builtin))
         }
+        cachedFontOptions = options
         return options
     }
 

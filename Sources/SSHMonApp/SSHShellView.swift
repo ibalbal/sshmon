@@ -20,7 +20,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var multilinePasteRequested: ((String) -> Void)?
     var confirmMultilinePasteEnabled = true
     var bellTriggered: (() -> Void)?
-    var outputActivityReceived: ((Bool) -> Void)?
+    var outputActivityReceived: ((Int, Bool) -> Void)?
     var commandLineSubmitted: ((String) -> Void)?
     var interruptSent: (() -> Void)?
     var connectionMenuAction: (() -> (title: String, action: () -> Void)?)?
@@ -41,6 +41,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     private var fadeTask: Task<Void, Never>?
     private var viewportPending = false
     private var pendingNewOutput = false
+    private var lastNotifiedScrollback = 0
     private var geometryHolds = 0
     var geometrySuspended: Bool { geometryHolds > 0 }
     func beginGeometryTransition() { geometryHolds += 1 }
@@ -115,6 +116,19 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); fadeScrollIndicator() }
 
     override func scrollWheel(with event: NSEvent) {
+        let term = getTerminal()
+        // When an interactive TUI / AI CLI enables mouse reporting (e.g. Codex, OpenCode, tmux),
+        // forward wheel steps as VT/SGR mouse wheel events unless Option is held to bypass.
+        if allowMouseReporting && term.mouseMode != .off && !event.modifierFlags.contains(.option) {
+            let lines = scrollAccumulator.consume(
+                delta: event.scrollingDeltaY,
+                precise: event.hasPreciseScrollingDeltas,
+                rowHeight: Double(rowHeight),
+                began: event.phase == .began
+            )
+            _ = sendMouseWheel(lines: lines, with: event)
+            return
+        }
         // Keep alternate-screen behavior with the emulator, never scroll normal
         // history over a full-screen program.
         if isAlternateScreen { super.scrollWheel(with: event); return }
@@ -128,16 +142,22 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     override func scrolled(source: TerminalView, position: Double) {
         super.scrolled(source: source, position: position)
-        notifyViewport()
+        if !getTerminal().isSynchronizedOutputActive {
+            notifyViewport()
+        }
     }
 
     override func dataReceived(slice: ArraySlice<UInt8>) {
         let readingHistory = scrollbackDistance > 0
         super.dataReceived(slice: slice)
         if !slice.isEmpty {
-            outputActivityReceived?(isAlternateScreen)
+            outputActivityReceived?(slice.count, isAlternateScreen)
         }
-        notifyViewport(newOutput: readingHistory)
+        guard !getTerminal().isSynchronizedOutputActive else { return }
+        let afterScrollback = scrollbackDistance
+        if readingHistory || afterScrollback != lastNotifiedScrollback {
+            notifyViewport(newOutput: readingHistory)
+        }
     }
 
     override func selectionChanged(source: Terminal) {
@@ -416,7 +436,9 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             guard let self else { return }
             self.viewportPending = false
             let pending = self.pendingNewOutput; self.pendingNewOutput = false
-            self.viewportChanged?(self.scrollbackDistance, pending)
+            let currentDist = self.scrollbackDistance
+            self.lastNotifiedScrollback = currentDist
+            self.viewportChanged?(currentDist, pending)
         }
     }
 

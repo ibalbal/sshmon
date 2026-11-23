@@ -470,8 +470,6 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         didSet {
             if clearsDefaultBackground {
                 layer?.backgroundColor = NSColor.clear.cgColor
-                // Transparent terminal layers must redraw full bounds cleanly so cross-row
-                // CJK / Nerd Font glyph overhangs never leave stale ghost pixels in CABackingStore.
                 disableFullRedrawOnAnyChanges = false
             } else {
                 layer?.backgroundColor = nativeBackgroundColor.cgColor
@@ -2321,11 +2319,47 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
     }
     
+    public func sendMouseWheel(lines: Int, with event: NSEvent) -> Bool {
+        guard lines != 0,
+              allowMouseReporting,
+              terminal.mouseMode != .off,
+              !event.modifierFlags.contains(.option) else {
+            return false
+        }
+        let hit = calculateMouseHit(with: event)
+        let displayBuffer = terminal.displayBuffer
+        let screenRow = max(0, min(displayBuffer.rows - 1, hit.grid.row - displayBuffer.yDisp))
+        let flags = event.modifierFlags
+        let button = lines > 0 ? 4 : 5
+        let encoded = terminal.encodeButton(
+            button: button,
+            release: false,
+            shift: flags.contains(.shift),
+            meta: flags.contains(.option),
+            control: flags.contains(.control)
+        )
+        let steps = min(abs(lines), 8)
+        for _ in 0..<steps {
+            terminal.sendEvent(
+                buttonFlags: encoded,
+                x: hit.grid.col,
+                y: screenRow,
+                pixelX: hit.pixels.col,
+                pixelY: hit.pixels.row
+            )
+        }
+        return true
+    }
+
     open override func scrollWheel(with event: NSEvent) {
         if event.deltaY == 0 {
             return
         }
         let velocity = calcScrollingVelocity(delta: Int (abs (event.deltaY)))
+        let signedLines = event.deltaY > 0 ? velocity : -velocity
+        if sendMouseWheel(lines: signedLines, with: event) {
+            return
+        }
         if event.deltaY > 0 {
             scrollUp (lines: velocity)
         } else {
