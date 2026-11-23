@@ -208,7 +208,16 @@ struct KittyKeyboardEncoder {
                                            includeEventType: wantsEvents,
                                            includeAlternates: wantsAlternates,
                                            includeLocks: true)
-            case .unicode, .none:
+            case .unicode:
+                return encodeCsiU(event: event,
+                                  includeText: includeAssociatedText,
+                                  includeAlternates: wantsAlternates,
+                                  includeEventType: wantsEvents,
+                                  includeLocks: true)
+            case .none:
+                if !includeAssociatedText, let text = event.text, !text.isEmpty {
+                    return event.eventType != .release ? [UInt8](text.utf8) : nil
+                }
                 return encodeCsiU(event: event,
                                   includeText: includeAssociatedText,
                                   includeAlternates: wantsAlternates,

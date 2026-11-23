@@ -851,6 +851,11 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             return true
         }
     }
+
+    @objc(_wantsKeyDownForEvent:)
+    public func _wantsKeyDownForEvent(_ event: NSEvent) -> Bool {
+        true
+    }
     
     // Tracking object, maintained by `startTracking` and `deregisterTrackingInterest`
     var tracking: NSTrackingArea? = nil
@@ -1078,9 +1083,12 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             let repeatEventType: KittyKeyboardEventType = (event.isARepeat && wantsEvents) ? .repeatPress : .press
             let textEventType: KittyKeyboardEventType = (event.isARepeat && wantsEvents && wantsAllKeys) ? .repeatPress : .press
             if let functionKey = kittyFunctionalKey(from: event) {
+                let modifiers = kittyModifiers(from: event, includeOption: optionAsMetaKey)
+                let isLegacyTextKey = (functionKey == .enter || functionKey == .tab || functionKey == .backspace)
+                let funcEventType = (isLegacyTextKey && modifiers.isEmpty) ? textEventType : repeatEventType
                 let kittyEvent = KittyKeyEvent(key: .functional(functionKey),
-                                               modifiers: kittyModifiers(from: event, includeOption: optionAsMetaKey),
-                                               eventType: repeatEventType,
+                                               modifiers: modifiers,
+                                               eventType: funcEventType,
                                                text: kittyTextForFunctionalKey(functionKey, event: event),
                                                shiftedKey: nil,
                                                baseLayoutKey: nil,
@@ -1102,13 +1110,95 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             return
         }
         
+        let hasShift = eventFlags.contains(.shift)
+        let hasCtrl = eventFlags.contains(.control)
+        let hasMeta = optionAsMetaKey && eventFlags.contains(.option)
+        let hasCmd = eventFlags.contains(.command)
+
+        if !hasCmd {
+            let modParam = 1 + (hasShift ? 1 : 0) + (hasMeta ? 2 : 0) + (hasCtrl ? 4 : 0)
+            let functionKeyScalar = Self.specialFunctionKeyScalar(from: event)
+
+            if hasShift && !hasCtrl && !hasMeta {
+                if functionKeyScalar == NSPageUpFunctionKey {
+                    if canScroll || (!terminal.isDisplayBufferAlternate && terminal.displayBuffer.hasScrollback) {
+                        scrollUp(lines: max(1, terminal.rows - 1))
+                    } else {
+                        send(txt: "\u{1b}[5;2~")
+                    }
+                    return
+                }
+                if functionKeyScalar == NSPageDownFunctionKey {
+                    if canScroll || (!terminal.isDisplayBufferAlternate && terminal.displayBuffer.hasScrollback) {
+                        scrollDown(lines: max(1, terminal.rows - 1))
+                    } else {
+                        send(txt: "\u{1b}[6;2~")
+                    }
+                    return
+                }
+            }
+
+            if modParam > 1, let functionKeyScalar,
+               let modifiedSeq = Self.xtermModifiedFunctionSequence(scalar: functionKeyScalar, modParam: modParam) {
+                send(txt: modifiedSeq)
+                return
+            }
+
+            if event.keyCode == 48 && modParam > 1 {
+                if terminal.modifyOtherKeys >= 2 || (terminal.modifyOtherKeys == 1 && (hasCtrl || hasMeta)) {
+                    if hasShift && !hasCtrl && !hasMeta && terminal.modifyOtherKeys == 1 {
+                        send(EscapeSequences.cmdBackTab)
+                    } else {
+                        send(txt: "\u{1b}[27;\(modParam);9~")
+                    }
+                    return
+                }
+                if hasShift {
+                    if hasMeta {
+                        send(EscapeSequences.cmdEsc + EscapeSequences.cmdBackTab)
+                    } else {
+                        send(EscapeSequences.cmdBackTab)
+                    }
+                    return
+                }
+                if hasMeta {
+                    send(EscapeSequences.cmdEsc + EscapeSequences.cmdTab)
+                    return
+                }
+                if hasCtrl {
+                    send(EscapeSequences.cmdTab)
+                    return
+                }
+            }
+
+            if terminal.modifyOtherKeys > 0 && modParam > 1 {
+                if event.keyCode == 36 || event.keyCode == 76 {
+                    send(txt: "\u{1b}[27;\(modParam);13~")
+                    return
+                }
+                if event.keyCode == 53 && (terminal.modifyOtherKeys >= 2 || hasShift || hasCtrl) {
+                    send(txt: "\u{1b}[27;\(modParam);27~")
+                    return
+                }
+                if event.keyCode == 51 && (terminal.modifyOtherKeys >= 2 || (hasShift && (hasCtrl || hasMeta))) {
+                    send(txt: "\u{1b}[27;\(modParam);127~")
+                    return
+                }
+                if terminal.modifyOtherKeys >= 2 && (hasCtrl || hasMeta) && hasShift,
+                   let codepoint = modifyOtherKeysPrintableCodepoint(from: event, hasShift: hasShift) {
+                    send(txt: "\u{1b}[27;\(modParam);\(codepoint)~")
+                    return
+                }
+            }
+        }
+
         // Handle Option-letter to send the ESC sequence plus the letter as expected by terminals
         if eventFlags.contains ([.option, .command]) {
             if event.charactersIgnoringModifiers == "o" {
                 optionAsMetaKey.toggle()
             }
-        } else if optionAsMetaKey && eventFlags.contains (.option) {
-            if let rawCharacter = event.charactersIgnoringModifiers {
+        } else if !hasCmd && optionAsMetaKey && eventFlags.contains (.option) {
+            if let rawCharacter = event.charactersIgnoringModifiers, !rawCharacter.isEmpty {
                 if let fs = rawCharacter.unicodeScalars.first {
                     switch Int (fs.value) {
                     case NSLeftArrowFunctionKey:
@@ -1119,13 +1209,31 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                         return
                     default: break
                     }
+                    if rawCharacter.unicodeScalars.contains(where: { (0xF700...0xF8FF).contains($0.value) }) {
+                        return
+                    }
+                }
+                let metaText: String
+                if hasShift, rawCharacter.count == 1,
+                   let ascii = rawCharacter.utf8.first, ascii >= 0x61 && ascii <= 0x7A {
+                    metaText = rawCharacter.uppercased()
+                } else {
+                    metaText = rawCharacter
+                }
+                if hasCtrl, let ctrlByte = applyControlToEventCharacters(metaText).first {
+                    send (EscapeSequences.cmdEsc + [ctrlByte])
+                    return
                 }
                 send (EscapeSequences.cmdEsc)
-                send (txt: rawCharacter)
+                send (txt: metaText)
             }
             return
-        } else if eventFlags.contains (.control) {
+        } else if !hasCmd && eventFlags.contains (.control) {
             // Sends the control sequence
+            if event.keyCode == 51 {
+                send ([backspaceSendsControlH ? 0x7f : 0x08])
+                return
+            }
             if let ch = event.charactersIgnoringModifiers {
                 if let fs = ch.unicodeScalars.first {
                     switch Int (fs.value) {
@@ -1138,11 +1246,17 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                     default:
                         break
                     }
+                    if ch.unicodeScalars.contains(where: { (0xF700...0xF8FF).contains($0.value) }) {
+                        return
+                    }
                 }
-                send (applyControlToEventCharacters (ch))
+                let ctrlBytes = applyControlToEventCharacters (ch)
+                if !ctrlBytes.isEmpty {
+                    send (ctrlBytes)
+                }
                 return
             }
-        } else if eventFlags.contains (.function) {
+        } else if !hasCmd && eventFlags.contains (.function) {
             if let str = event.charactersIgnoringModifiers {
                 if let fs = str.unicodeScalars.first {
                     let c = Int (fs.value)
@@ -1171,16 +1285,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                         send (EscapeSequences.cmdF [10])
                     case NSF12FunctionKey:
                         send (EscapeSequences.cmdF [11])
+                    case NSInsertFunctionKey, NSHelpFunctionKey:
+                        send (EscapeSequences.cmdInsert)
                     case NSDeleteFunctionKey:
                         send (EscapeSequences.cmdDelKey)
-                        //                    case NSUpArrowFunctionKey:
-                        //                        send (EscapeSequences.MoveUpNormal)
-                        //                    case NSDownArrowFunctionKey:
-                        //                        send (EscapeSequences.MoveDownNormal)
-                        //                    case NSLeftArrowFunctionKey:
-                        //                        send (EscapeSequences.MoveLeftNormal)
-                        //                    case NSRightArrowFunctionKey:
-                    //                        send (EscapeSequences.MoveRightNormal)
                     case NSPageUpFunctionKey:
                         pageUp ()
                     case NSPageDownFunctionKey:
@@ -1216,38 +1324,68 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     public override func doCommand(by selector: Selector) {
         if !terminal.keyboardEnhancementFlags.isEmpty {
+            let pending = pendingKittyKeyEvent
+            pendingKittyKeyEvent = nil
+            let fallbackEvent: NSEvent? = (NSApp?.currentEvent?.type == NSEvent.EventType.keyDown) ? NSApp?.currentEvent : nil
+            let sourceEvent = pending?.event ?? fallbackEvent
+            let resolvedModifiers = sourceEvent.map { kittyModifiers(from: $0, includeOption: optionAsMetaKey) } ?? []
+            let resolvedEventType: KittyKeyboardEventType
+            if let pending {
+                resolvedEventType = pending.eventType
+            } else if let sourceEvent, sourceEvent.isARepeat, terminal.keyboardEnhancementFlags.contains(.reportEvents) {
+                resolvedEventType = .repeatPress
+            } else {
+                resolvedEventType = .press
+            }
             switch selector {
-            case #selector(insertNewline(_:)):
-                if sendKittyFunctionalKey(.enter) { return }
+            case #selector(insertNewline(_:)),
+                 #selector(insertNewlineIgnoringFieldEditor(_:)),
+                 #selector(insertLineBreak(_:)):
+                if sendKittyFunctionalKey(.enter, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
             case #selector(cancelOperation(_:)):
-                if sendKittyFunctionalKey(.escape) { return }
-            case #selector(deleteBackward(_:)):
-                if sendKittyFunctionalKey(.backspace) { return }
+                if sendKittyFunctionalKey(.escape, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(deleteBackward(_:)),
+                 #selector(deleteBackwardByDecomposingPreviousCharacter(_:)):
+                if sendKittyFunctionalKey(.backspace, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(deleteForward(_:)):
+                if sendKittyFunctionalKey(.delete, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
             case #selector(moveUp(_:)):
-                if sendKittyFunctionalKey(.up) { return }
+                if sendKittyFunctionalKey(.up, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(moveUpAndModifySelection(_:)):
+                if sendKittyFunctionalKey(.up, modifiers: resolvedModifiers.union([.shift]), eventType: resolvedEventType) { return }
             case #selector(moveDown(_:)):
-                if sendKittyFunctionalKey(.down) { return }
+                if sendKittyFunctionalKey(.down, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(moveDownAndModifySelection(_:)):
+                if sendKittyFunctionalKey(.down, modifiers: resolvedModifiers.union([.shift]), eventType: resolvedEventType) { return }
             case #selector(moveLeft(_:)):
-                if sendKittyFunctionalKey(.left) { return }
+                if sendKittyFunctionalKey(.left, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(moveLeftAndModifySelection(_:)):
+                if sendKittyFunctionalKey(.left, modifiers: resolvedModifiers.union([.shift]), eventType: resolvedEventType) { return }
             case #selector(moveRight(_:)):
-                if sendKittyFunctionalKey(.right) { return }
+                if sendKittyFunctionalKey(.right, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(moveRightAndModifySelection(_:)):
+                if sendKittyFunctionalKey(.right, modifiers: resolvedModifiers.union([.shift]), eventType: resolvedEventType) { return }
             case #selector(insertTab(_:)):
-                if sendKittyFunctionalKey(.tab) { return }
+                if sendKittyFunctionalKey(.tab, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
             case #selector(insertBacktab(_:)):
-                if sendKittyFunctionalKey(.tab, modifiers: [.shift]) { return }
-            case #selector(moveToBeginningOfLine(_:)):
-                if sendKittyFunctionalKey(.home) { return }
-            case #selector(scrollToBeginningOfDocument(_:)):
-                if sendKittyFunctionalKey(.home) { return }
-            case #selector(moveToEndOfLine(_:)):
-                if sendKittyFunctionalKey(.end) { return }
-            case #selector(scrollToEndOfDocument(_:)):
-                if sendKittyFunctionalKey(.end) { return }
+                if sendKittyFunctionalKey(.tab, modifiers: resolvedModifiers.union([.shift]), eventType: resolvedEventType) { return }
+            case #selector(moveToBeginningOfLine(_:)),
+                 #selector(scrollToBeginningOfDocument(_:)):
+                if sendKittyFunctionalKey(.home, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(moveToBeginningOfLineAndModifySelection(_:)),
+                 #selector(moveToBeginningOfDocumentAndModifySelection(_:)):
+                if sendKittyFunctionalKey(.home, modifiers: resolvedModifiers.union([.shift]), eventType: resolvedEventType) { return }
+            case #selector(moveToEndOfLine(_:)),
+                 #selector(scrollToEndOfDocument(_:)):
+                if sendKittyFunctionalKey(.end, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
+            case #selector(moveToEndOfLineAndModifySelection(_:)),
+                 #selector(moveToEndOfDocumentAndModifySelection(_:)):
+                if sendKittyFunctionalKey(.end, modifiers: resolvedModifiers.union([.shift]), eventType: resolvedEventType) { return }
             case #selector(scrollPageUp(_:)):
                 fallthrough
             case #selector(pageUp(_:)):
                 if terminal.applicationCursor {
-                    if sendKittyFunctionalKey(.pageUp) { return }
+                    if sendKittyFunctionalKey(.pageUp, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
                 } else {
                     pageUp()
                     return
@@ -1256,7 +1394,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                 fallthrough
             case #selector(pageDown(_:)):
                 if terminal.applicationCursor {
-                    if sendKittyFunctionalKey(.pageDown) { return }
+                    if sendKittyFunctionalKey(.pageDown, modifiers: resolvedModifiers, eventType: resolvedEventType) { return }
                 } else {
                     pageDown()
                     return
@@ -1266,12 +1404,17 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             }
         }
         switch selector {
-        case #selector(insertNewline(_:)):
+        case #selector(insertNewline(_:)),
+             #selector(insertNewlineIgnoringFieldEditor(_:)),
+             #selector(insertLineBreak(_:)):
             send (EscapeSequences.cmdRet)
         case #selector(cancelOperation(_:)):
             send (EscapeSequences.cmdEsc)
-        case #selector(deleteBackward(_:)):
+        case #selector(deleteBackward(_:)),
+             #selector(deleteBackwardByDecomposingPreviousCharacter(_:)):
             send ([backspaceSendsControlH ? 8 : 0x7f])
+        case #selector(deleteForward(_:)):
+            send (EscapeSequences.cmdDelKey)
         case #selector(moveUp(_:)):
             sendKeyUp()
         case #selector(moveDown(_:)):
@@ -1280,6 +1423,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             sendKeyLeft()
         case #selector(moveRight(_:)):
             sendKeyRight()
+        case #selector(moveUpAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;2A")
+        case #selector(moveDownAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;2B")
+        case #selector(moveRightAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;2C")
+        case #selector(moveLeftAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;2D")
         case #selector(insertTab(_:)):
             send (EscapeSequences.cmdTab)
         case #selector(insertBacktab(_:)):
@@ -1288,10 +1439,16 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             send (terminal.applicationCursor ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal)
         case #selector(scrollToBeginningOfDocument(_:)):
             send (terminal.applicationCursor ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal)
+        case #selector(moveToBeginningOfLineAndModifySelection(_:)),
+             #selector(moveToBeginningOfDocumentAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;2H")
         case #selector(moveToEndOfLine(_:)):
             send (terminal.applicationCursor ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal)
         case #selector(scrollToEndOfDocument(_:)):
             send (terminal.applicationCursor ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal)
+        case #selector(moveToEndOfLineAndModifySelection(_:)),
+             #selector(moveToEndOfDocumentAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;2F")
         case #selector(scrollPageUp(_:)):
             fallthrough
         case #selector(pageUp(_:)):
@@ -1308,17 +1465,33 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             } else {
                 pageDown()
             }
-        case #selector(pageDownAndModifySelection(_:)):
-            if terminal.applicationCursor {
-                // TODO: view should scroll one page up.
+        case #selector(pageUpAndModifySelection(_:)):
+            if terminal.isDisplayBufferAlternate {
+                send(txt: "\u{1b}[5;2~")
             } else {
-                send (EscapeSequences.cmdPageDown)
+                scrollUp(lines: max(1, terminal.rows - 1))
             }
-        case #selector(moveToLeftEndOfLine(_:)):
+        case #selector(pageDownAndModifySelection(_:)):
+            if terminal.isDisplayBufferAlternate {
+                send(txt: "\u{1b}[6;2~")
+            } else {
+                scrollDown(lines: max(1, terminal.rows - 1))
+            }
+        case #selector(moveToLeftEndOfLine(_:)),
+             #selector(moveWordLeft(_:)),
+             #selector(moveWordBackward(_:)):
             // Apple sends the Emacs back-word commands
             send (EscapeSequences.emacsBack)
-        case #selector(moveToRightEndOfLine(_:)):
+        case #selector(moveToRightEndOfLine(_:)),
+             #selector(moveWordRight(_:)),
+             #selector(moveWordForward(_:)):
             send (EscapeSequences.emacsForward)
+        case #selector(moveWordLeftAndModifySelection(_:)),
+             #selector(moveWordBackwardAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;4D")
+        case #selector(moveWordRightAndModifySelection(_:)),
+             #selector(moveWordForwardAndModifySelection(_:)):
+            send(txt: "\u{1b}[1;4C")
         default:
             print ("Unhandle selector \(selector)")
         }
@@ -1362,8 +1535,11 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                 let pendingEvent = pendingKittyKeyEvent
                 pendingKittyKeyEvent = nil
                 let kittyEvent: KittyKeyEvent
-                if text.unicodeScalars.count == 1,
+                if !isPaste,
+                   let scalar = text.unicodeScalars.first,
+                   text.unicodeScalars.count == 1,
                    let pendingEvent,
+                   scalar.value <= 0x7F || pendingEvent.event.characters == text,
                    let event = kittyTextEvent(from: pendingEvent.event, eventType: pendingEvent.eventType, text: text) {
                     kittyEvent = event
                 } else {
@@ -1425,7 +1601,155 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         return modifiers
     }
 
+    private static func specialFunctionKeyScalar(from event: NSEvent) -> Int? {
+        if let chars = event.charactersIgnoringModifiers,
+           let scalar = chars.unicodeScalars.first {
+            let v = Int(scalar.value)
+            switch v {
+            case NSUpArrowFunctionKey,
+                 NSDownArrowFunctionKey,
+                 NSRightArrowFunctionKey,
+                 NSLeftArrowFunctionKey,
+                 NSHomeFunctionKey,
+                 NSEndFunctionKey,
+                 NSInsertFunctionKey,
+                 NSHelpFunctionKey,
+                 NSDeleteFunctionKey,
+                 NSPageUpFunctionKey,
+                 NSPageDownFunctionKey,
+                 NSF1FunctionKey...NSF12FunctionKey:
+                return v
+            default:
+                break
+            }
+        }
+        if (event.charactersIgnoringModifiers ?? "").isEmpty {
+            switch Int(event.keyCode) {
+            case kVK_UpArrow: return NSUpArrowFunctionKey
+            case kVK_DownArrow: return NSDownArrowFunctionKey
+            case kVK_RightArrow: return NSRightArrowFunctionKey
+            case kVK_LeftArrow: return NSLeftArrowFunctionKey
+            case kVK_Home: return NSHomeFunctionKey
+            case kVK_End: return NSEndFunctionKey
+            case kVK_Help: return NSInsertFunctionKey
+            case kVK_ForwardDelete: return NSDeleteFunctionKey
+            case kVK_PageUp: return NSPageUpFunctionKey
+            case kVK_PageDown: return NSPageDownFunctionKey
+            case kVK_F1: return NSF1FunctionKey
+            case kVK_F2: return NSF2FunctionKey
+            case kVK_F3: return NSF3FunctionKey
+            case kVK_F4: return NSF4FunctionKey
+            case kVK_F5: return NSF5FunctionKey
+            case kVK_F6: return NSF6FunctionKey
+            case kVK_F7: return NSF7FunctionKey
+            case kVK_F8: return NSF8FunctionKey
+            case kVK_F9: return NSF9FunctionKey
+            case kVK_F10: return NSF10FunctionKey
+            case kVK_F11: return NSF11FunctionKey
+            case kVK_F12: return NSF12FunctionKey
+            default: break
+            }
+        }
+        return nil
+    }
+
+    private static func xtermModifiedFunctionSequence(scalar: Int, modParam: Int) -> String? {
+        switch scalar {
+        case NSUpArrowFunctionKey:
+            return "\u{1b}[1;\(modParam)A"
+        case NSDownArrowFunctionKey:
+            return "\u{1b}[1;\(modParam)B"
+        case NSRightArrowFunctionKey:
+            return "\u{1b}[1;\(modParam)C"
+        case NSLeftArrowFunctionKey:
+            return "\u{1b}[1;\(modParam)D"
+        case NSHomeFunctionKey:
+            return "\u{1b}[1;\(modParam)H"
+        case NSEndFunctionKey:
+            return "\u{1b}[1;\(modParam)F"
+        case NSInsertFunctionKey, NSHelpFunctionKey:
+            return "\u{1b}[2;\(modParam)~"
+        case NSDeleteFunctionKey:
+            return "\u{1b}[3;\(modParam)~"
+        case NSPageUpFunctionKey:
+            return "\u{1b}[5;\(modParam)~"
+        case NSPageDownFunctionKey:
+            return "\u{1b}[6;\(modParam)~"
+        case NSF1FunctionKey:
+            return "\u{1b}[1;\(modParam)P"
+        case NSF2FunctionKey:
+            return "\u{1b}[1;\(modParam)Q"
+        case NSF3FunctionKey:
+            return "\u{1b}[1;\(modParam)R"
+        case NSF4FunctionKey:
+            return "\u{1b}[1;\(modParam)S"
+        case NSF5FunctionKey:
+            return "\u{1b}[15;\(modParam)~"
+        case NSF6FunctionKey:
+            return "\u{1b}[17;\(modParam)~"
+        case NSF7FunctionKey:
+            return "\u{1b}[18;\(modParam)~"
+        case NSF8FunctionKey:
+            return "\u{1b}[19;\(modParam)~"
+        case NSF9FunctionKey:
+            return "\u{1b}[20;\(modParam)~"
+        case NSF10FunctionKey:
+            return "\u{1b}[21;\(modParam)~"
+        case NSF11FunctionKey:
+            return "\u{1b}[23;\(modParam)~"
+        case NSF12FunctionKey:
+            return "\u{1b}[24;\(modParam)~"
+        default:
+            return nil
+        }
+    }
+
+    private func modifyOtherKeysPrintableCodepoint(from event: NSEvent, hasShift: Bool) -> UInt32? {
+        switch event.keyCode {
+        case 36, 48, 51, 53, 76:
+            return nil
+        default:
+            break
+        }
+        if Self.specialFunctionKeyScalar(from: event) != nil {
+            return nil
+        }
+        if let raw = event.charactersIgnoringModifiers?.unicodeScalars.first,
+           raw.value >= 0x20 && raw.value <= 0x7E {
+            if hasShift, raw.value >= 0x61 && raw.value <= 0x7A {
+                return raw.value - 0x20
+            }
+            return raw.value
+        }
+        if let shifted = event.characters(byApplyingModifiers: hasShift ? [.shift] : [])?.unicodeScalars.first,
+           shifted.value >= 0x20 && shifted.value <= 0x7E {
+            return shifted.value
+        }
+        if let base = kittyBaseLayoutKey(from: event),
+           base.value >= 0x20 && base.value <= 0x7E {
+            if hasShift, base.value >= 0x61 && base.value <= 0x7A {
+                return base.value - 0x20
+            }
+            return base.value
+        }
+        return nil
+    }
+
     private func kittyFunctionalKey(from event: NSEvent) -> KittyFunctionalKey? {
+        if !kittyIsComposing {
+            switch Int(event.keyCode) {
+            case kVK_Return:
+                return .enter
+            case kVK_Tab:
+                return .tab
+            case kVK_Delete:
+                return .backspace
+            case kVK_Escape:
+                return .escape
+            default:
+                break
+            }
+        }
         switch Int(event.keyCode) {
         case kVK_ANSI_Keypad0:
             return .keypad0
@@ -1466,13 +1790,18 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         default:
             break
         }
-        guard let chars = event.charactersIgnoringModifiers,
-              let scalar = chars.unicodeScalars.first else {
+        let scalarValue: Int
+        if let chars = event.charactersIgnoringModifiers,
+           let scalar = chars.unicodeScalars.first {
+            scalarValue = Int(scalar.value)
+        } else if let fallbackScalar = Self.specialFunctionKeyScalar(from: event) {
+            scalarValue = fallbackScalar
+        } else {
             return nil
         }
         if event.modifierFlags.contains(.numericPad),
            !Self.regularArrowKeyCodes.contains(event.keyCode) {
-            switch Int(scalar.value) {
+            switch scalarValue {
             case NSUpArrowFunctionKey:
                 return .keypadUp
             case NSDownArrowFunctionKey:
@@ -1497,7 +1826,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                 break
             }
         }
-        switch Int(scalar.value) {
+        switch scalarValue {
         case NSUpArrowFunctionKey:
             return .up
         case NSDownArrowFunctionKey:
@@ -1716,13 +2045,51 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         Self.kittyBaseLayoutKeyMap[event.keyCode]
     }
 
+    private func kittyUnshiftedScalar(from event: NSEvent) -> UnicodeScalar? {
+        let ignoringScalar = event.charactersIgnoringModifiers?.unicodeScalars.first
+        guard event.modifierFlags.contains(.shift) else {
+            return ignoringScalar
+        }
+        let shiftedScalar = event.characters?.unicodeScalars.first
+        let baseLayout = kittyBaseLayoutKey(from: event)
+        if let unshifted = event.characters(byApplyingModifiers: [])?.unicodeScalars.first,
+           !(unshifted == shiftedScalar && baseLayout != nil && baseLayout != unshifted) {
+            return unshifted
+        }
+        if let baseLayout {
+            return baseLayout
+        }
+        return ignoringScalar
+    }
+
+    private func kittyShiftedScalar(from event: NSEvent, baseScalar: UnicodeScalar) -> UnicodeScalar? {
+        guard event.modifierFlags.contains(.shift) else {
+            return nil
+        }
+        let candidates: [UnicodeScalar?] = [
+            event.characters?.unicodeScalars.first,
+            event.characters(byApplyingModifiers: [.shift])?.unicodeScalars.first,
+            event.charactersIgnoringModifiers?.unicodeScalars.first
+        ]
+        for candidate in candidates {
+            if let scalar = candidate,
+               scalar.value >= 0x20,
+               !(0x7f...0x9f).contains(scalar.value),
+               !(0xF700...0xF8FF).contains(scalar.value),
+               scalar != baseScalar {
+                return scalar
+            }
+        }
+        return nil
+    }
+
     private func kittyTextEvent(from event: NSEvent, eventType: KittyKeyboardEventType, text: String? = nil) -> KittyKeyEvent? {
-        guard let chars = event.charactersIgnoringModifiers,
-              let scalar = chars.unicodeScalars.first else {
+        guard let scalar = kittyUnshiftedScalar(from: event),
+              !(0xF700...0xF8FF).contains(scalar.value) else {
             return nil
         }
         let baseScalar = String(scalar).lowercased().unicodeScalars.first ?? scalar
-        let shiftedScalar = event.modifierFlags.contains(.shift) ? event.characters?.unicodeScalars.first : nil
+        let shiftedScalar = kittyShiftedScalar(from: event, baseScalar: baseScalar)
         let baseLayout = kittyBaseLayoutKey(from: event)
         let baseLayoutKey = baseLayout == baseScalar ? nil : baseLayout
         let modifiers = kittyModifiers(from: event, includeOption: optionAsMetaKey)

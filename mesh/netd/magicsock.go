@@ -123,6 +123,8 @@ type MagicSock struct {
 	deadlineMu   sync.Mutex
 	readDeadline time.Time
 	deadlineWake chan struct{}
+	readMu       sync.Mutex
+	readTimer    *time.Timer
 
 	keepalivePeriod time.Duration
 	closedCh        chan struct{}
@@ -152,6 +154,8 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 			return nil, fmt.Errorf("listen udp port %d: %w", udpPort, err)
 		}
 	}
+	applyInteractiveUDPSocketOptions(udpConn)
+	applyInteractiveUDPSocketOptions(udp6Conn)
 
 	m := &MagicSock{
 		udpConn:         udpConn,
@@ -275,6 +279,9 @@ func (m *MagicSock) Close() error {
 }
 
 func (m *MagicSock) ReadFrom(p []byte) (int, net.Addr, error) {
+	m.readMu.Lock()
+	defer m.readMu.Unlock()
+
 	for {
 		select {
 		case <-m.closedCh:
@@ -286,35 +293,58 @@ func (m *MagicSock) ReadFrom(p []byte) (int, net.Addr, error) {
 		dl := m.readDeadline
 		m.deadlineMu.Unlock()
 
-		var timer *time.Timer
 		var timeoutCh <-chan time.Time
 		if !dl.IsZero() {
 			wait := time.Until(dl)
 			if wait <= 0 {
 				return 0, nil, os.ErrDeadlineExceeded
 			}
-			timer = time.NewTimer(wait)
-			timeoutCh = timer.C
+			// Fast non-blocking drain before arming/resetting the deadline timer.
+			select {
+			case <-m.closedCh:
+				return 0, nil, net.ErrClosed
+			case pkt := <-m.incomingCh:
+				n := copy(p, pkt.data)
+				return n, pkt.addr, nil
+			default:
+			}
+			if m.readTimer == nil {
+				m.readTimer = time.NewTimer(wait)
+			} else {
+				if !m.readTimer.Stop() {
+					select {
+					case <-m.readTimer.C:
+					default:
+					}
+				}
+				m.readTimer.Reset(wait)
+			}
+			timeoutCh = m.readTimer.C
+		}
+
+		stopActiveTimer := func() {
+			if timeoutCh != nil && m.readTimer != nil {
+				if !m.readTimer.Stop() {
+					select {
+					case <-m.readTimer.C:
+					default:
+					}
+				}
+			}
 		}
 
 		select {
 		case <-m.closedCh:
-			if timer != nil {
-				timer.Stop()
-			}
+			stopActiveTimer()
 			return 0, nil, net.ErrClosed
 		case pkt := <-m.incomingCh:
-			if timer != nil {
-				timer.Stop()
-			}
+			stopActiveTimer()
 			n := copy(p, pkt.data)
 			return n, pkt.addr, nil
 		case <-timeoutCh:
 			return 0, nil, os.ErrDeadlineExceeded
 		case <-m.deadlineWake:
-			if timer != nil {
-				timer.Stop()
-			}
+			stopActiveTimer()
 		}
 	}
 }
@@ -1234,6 +1264,7 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 		if err != nil {
 			continue
 		}
+		applyInteractiveUDPSocketOptions(c)
 		aux := &auxSocket{conn: c, closed: make(chan struct{})}
 		auxList = append(auxList, aux)
 		go m.readUDPLoop(c, aux)

@@ -1254,11 +1254,67 @@ extension TerminalView {
         let displayBuffer = terminal.displayBuffer
         let startRow = max(0, displayBuffer.yDisp)
         let endRow = max(startRow, min(displayBuffer.lines.count, startRow + displayBuffer.rows))
+        let count = endRow - startRow
         var snapshotLines: [BufferLine] = []
-        snapshotLines.reserveCapacity(endRow - startRow)
-        for idx in startRow..<endRow {
-            snapshotLines.append(BufferLine(from: displayBuffer.lines[idx]))
+        snapshotLines.reserveCapacity(count)
+
+        if let prev = committedViewport, prev.cols == displayBuffer.cols, !prev.lines.isEmpty {
+            let prevLines = prev.lines
+            let prevCount = prevLines.count
+            let prevYDisp = prev.yDisp
+            var prevByIdentity: [ObjectIdentifier: BufferLine]? = nil
+
+            for idx in startRow..<endRow {
+                let srcLine = displayBuffer.lines[idx]
+                let srcId = srcLine.cacheIdentity
+                let srcVer = srcLine.renderVersion
+
+                let shiftedIdx = idx - prevYDisp
+                if shiftedIdx >= 0 && shiftedIdx < prevCount {
+                    let candidate = prevLines[shiftedIdx]
+                    if candidate.cacheIdentity == srcId {
+                        if candidate.renderVersion == srcVer {
+                            snapshotLines.append(candidate)
+                        } else {
+                            snapshotLines.append(BufferLine(from: srcLine))
+                        }
+                        continue
+                    }
+                }
+
+                let localIdx = idx - startRow
+                if localIdx != shiftedIdx && localIdx >= 0 && localIdx < prevCount {
+                    let candidate = prevLines[localIdx]
+                    if candidate.cacheIdentity == srcId {
+                        if candidate.renderVersion == srcVer {
+                            snapshotLines.append(candidate)
+                        } else {
+                            snapshotLines.append(BufferLine(from: srcLine))
+                        }
+                        continue
+                    }
+                }
+
+                if prevByIdentity == nil {
+                    var map = [ObjectIdentifier: BufferLine](minimumCapacity: prevCount)
+                    for prevLine in prevLines {
+                        map[prevLine.cacheIdentity] = prevLine
+                    }
+                    prevByIdentity = map
+                }
+
+                if let matched = prevByIdentity?[srcId], matched.renderVersion == srcVer {
+                    snapshotLines.append(matched)
+                } else {
+                    snapshotLines.append(BufferLine(from: srcLine))
+                }
+            }
+        } else {
+            for idx in startRow..<endRow {
+                snapshotLines.append(BufferLine(from: displayBuffer.lines[idx]))
+            }
         }
+
         committedViewport = CommittedViewportSnapshot(
             lines: snapshotLines,
             yDisp: startRow,
@@ -1886,8 +1942,6 @@ extension TerminalView {
         coalesceWindowStartNs = 0
         pendingFrameHasErase = false
         completedSyncFrameInFeed = false
-        lastDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
-        captureCommittedViewport()
         #endif
         updateCursorPosition()
         guard let (rowStart, rowEnd) = terminal.getUpdateRange () else {
@@ -1898,6 +1952,10 @@ extension TerminalView {
             }
             return
         }
+        #if os(macOS)
+        lastDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
+        captureCommittedViewport()
+        #endif
         if notifyUpdateChanges {
             terminalDelegate?.rangeChanged (source: self, startY: rowStart, endY: rowEnd)
         }
@@ -2068,6 +2126,9 @@ extension TerminalView {
     func queuePendingDisplay ()
     {
         #if os(macOS)
+        if isFeeding {
+            return
+        }
         if terminal.consumePendingDestructiveErase() {
             pendingFrameHasErase = true
         }
@@ -2085,23 +2146,42 @@ extension TerminalView {
         let now = DispatchTime.now().uptimeNanoseconds
         let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
 
-        if completedSyncFrameInFeed && !pendingFrameHasErase {
-            completedSyncFrameInFeed = false
-            coalesceWindowStartNs = 0
+        let lastInput = terminal.lastUserInputNanoseconds
+        let isRecentUserInput = lastInput > 0 && now >= lastInput && (now - lastInput) <= 85_000_000
+
+        func flushDisplayNowOrAtMinInterval(bypassMinInterval: Bool = false) {
             displayWorkItem?.cancel()
-            pendingDisplay = true
-            let item = DispatchWorkItem { [weak self] in
-                self?.updateDisplay()
-            }
-            displayWorkItem = item
-            if elapsed >= minIntervalNs {
-                DispatchQueue.main.async(execute: item)
+            displayWorkItem = nil
+            coalesceWindowStartNs = 0
+            pendingFrameHasErase = false
+            completedSyncFrameInFeed = false
+            if bypassMinInterval || elapsed >= minIntervalNs {
+                if Thread.isMainThread && !isFeeding {
+                    updateDisplay()
+                } else {
+                    pendingDisplay = true
+                    let item = DispatchWorkItem { [weak self] in
+                        self?.updateDisplay()
+                    }
+                    displayWorkItem = item
+                    DispatchQueue.main.async(execute: item)
+                }
             } else {
+                pendingDisplay = true
                 let remaining = minIntervalNs - elapsed
+                let item = DispatchWorkItem { [weak self] in
+                    self?.updateDisplay()
+                }
+                displayWorkItem = item
                 DispatchQueue.main.asyncAfter(
                     deadline: DispatchTime(uptimeNanoseconds: now + remaining),
                     execute: item)
             }
+        }
+
+        // Case A: Completed DEC 2026 synchronized frame is atomic by definition.
+        if completedSyncFrameInFeed {
+            flushDisplayNowOrAtMinInterval(bypassMinInterval: isRecentUserInput)
             return
         }
 
@@ -2112,31 +2192,64 @@ extension TerminalView {
             isSingleRowUpdate = true
         }
 
-        if !pendingFrameHasErase && !terminal.cursorHidden && isSingleRowUpdate && elapsed >= minIntervalNs {
-            coalesceWindowStartNs = 0
-            displayWorkItem?.cancel()
+        // Case B: Recent local interactive user input (<= 85ms RTT window).
+        if isRecentUserInput {
+            if !pendingFrameHasErase {
+                flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
+                return
+            }
+            let displayBuffer = terminal.displayBuffer
+            let cursorRow = displayBuffer.yBase + displayBuffer.y
+            let activeRowHasContent = cursorRow >= 0 &&
+                cursorRow < displayBuffer.lines.count &&
+                displayBuffer.lines[cursorRow].getTrimmedLength() > 0
+            if isSingleRowUpdate && activeRowHasContent {
+                flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
+                return
+            }
+
+            let interactiveSettleNs: UInt64 = 2_000_000
+            let interactiveMaxCoalesceNs: UInt64 = 6_000_000
+            if !pendingDisplay || coalesceWindowStartNs == 0 {
+                coalesceWindowStartNs = now
+            }
+            let targetNs = min(now + interactiveSettleNs, coalesceWindowStartNs + interactiveMaxCoalesceNs)
+            if targetNs <= now {
+                flushDisplayNowOrAtMinInterval()
+            } else {
+                pendingDisplay = true
+                displayWorkItem?.cancel()
+                let item = DispatchWorkItem { [weak self] in
+                    self?.updateDisplay()
+                }
+                displayWorkItem = item
+                DispatchQueue.main.asyncAfter(
+                    deadline: DispatchTime(uptimeNanoseconds: targetNs),
+                    execute: item)
+            }
+            return
+        }
+
+        // Case C: Normal visible-cursor single-row output.
+        if !pendingFrameHasErase && !terminal.cursorHidden && isSingleRowUpdate {
+            flushDisplayNowOrAtMinInterval()
+            return
+        }
+
+        // Case D: Background streaming / multi-packet TUI redraws.
+        if !pendingDisplay || coalesceWindowStartNs == 0 {
+            coalesceWindowStartNs = now
+        }
+        let targetNs = min(now + quietSettleNs, coalesceWindowStartNs + maxCoalesceNs)
+        if targetNs <= now {
+            flushDisplayNowOrAtMinInterval()
+        } else {
             pendingDisplay = true
+            displayWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
                 self?.updateDisplay()
             }
             displayWorkItem = item
-            DispatchQueue.main.async(execute: item)
-            return
-        }
-
-        if !pendingDisplay || coalesceWindowStartNs == 0 {
-            coalesceWindowStartNs = now
-        }
-        pendingDisplay = true
-        displayWorkItem?.cancel()
-        let item = DispatchWorkItem { [weak self] in
-            self?.updateDisplay()
-        }
-        displayWorkItem = item
-        let targetNs = min(now + quietSettleNs, coalesceWindowStartNs + maxCoalesceNs)
-        if targetNs <= now {
-            DispatchQueue.main.async(execute: item)
-        } else {
             DispatchQueue.main.asyncAfter(
                 deadline: DispatchTime(uptimeNanoseconds: targetNs),
                 execute: item)
@@ -2221,8 +2334,10 @@ extension TerminalView {
                 value = 0x1b
             case "^", "6":
                 value = 0x1e
-            case " ":
+            case " ", "@":
                 value = 0
+            case "?":
+                value = 0x7f
             default:
                 return []
             }
@@ -2451,6 +2566,7 @@ extension TerminalView {
             TerminalView.textInputLogCounter += 1
         }
         #endif
+        terminal.recordUserInput()
         terminalDelegate?.send (source: self, data: data)
     }
     

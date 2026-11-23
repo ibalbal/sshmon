@@ -416,6 +416,52 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         }
     }
 
+    static let maxActiveCommandLength = 42
+
+    func tabDisplayLabel(
+        ordinal: Int = 1,
+        sameServerCount: Int = 1,
+        isWorkspaceServer: Bool = true,
+        hasMultipleServersInBar: Bool = false
+    ) -> (badge: String?, primary: String, serverPrefix: String?, isMonospaced: Bool) {
+        let isSameServer = isWorkspaceServer || !hasMultipleServersInBar
+        let serverPrefix: String? = {
+            guard !isSameServer else { return nil }
+            let title = tabServerTitle
+            return title.isEmpty ? nil : String(title.prefix(10))
+        }()
+        let badge: String? = sameServerCount > 1
+            ? "#\(instanceNumber > 1 ? instanceNumber : max(1, ordinal))"
+            : nil
+
+        switch status {
+        case .connecting:
+            return (badge, "正在连接…", serverPrefix, false)
+        case .failed:
+            return (badge, "连接失败", serverPrefix, false)
+        case .ended:
+            return (badge, hasStarted ? "已断开" : "已结束", serverPrefix, false)
+        case .idle, .preview, .connected:
+            if !activeCommand.isEmpty {
+                let isNaturalLanguageInteractiveTitle = foregroundMode == .interactiveCLI
+                    && (activeCommand.contains(" ") || activeCommand.unicodeScalars.contains { $0.value > 0x7F })
+                return (badge, activeCommand, serverPrefix, !isNaturalLanguageInteractiveTitle)
+            }
+            let dir = compactDirectoryLabel
+            if !dir.isEmpty && dir != "~" {
+                return (badge, dir, serverPrefix, false)
+            }
+            if status == .connected || status == .preview {
+                if dir == "~" {
+                    let homeLabel = (sameServerCount > 1 || serverPrefix != nil) ? "~" : "终端 · ~"
+                    return (badge, homeLabel, serverPrefix, false)
+                }
+                return (badge, "终端", serverPrefix, false)
+            }
+            return (badge, "终端", serverPrefix, false)
+        }
+    }
+
     static func shortenDirectory(_ raw: String, username: String = "") -> String {
         var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return "" }
@@ -1527,7 +1573,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
             return token
         }
         let summary = normalizedTokens.joined(separator: " ")
-        return String(summary.prefix(28))
+        return String(summary.prefix(Self.maxActiveCommandLength))
     }
 
     func showPreview() {
@@ -1714,7 +1760,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 lastExplicitIdleTitleAt = .now
                 let stripped = Self.stripLeadingCLISpinnerPrefix(body)
                 if !stripped.isEmpty {
-                    let compact = String(stripped.prefix(28))
+                    let compact = String(stripped.prefix(Self.maxActiveCommandLength))
                     if activeCommand != compact { activeCommand = compact }
                 }
                 reconcileActivityTransition(explicitIdleAfterBusy: hadBusySignal)
@@ -1739,7 +1785,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
                 }
                 let stripped = Self.stripLeadingCLISpinnerPrefix(body)
                 if !stripped.isEmpty {
-                    let compact = String(stripped.prefix(28))
+                    let compact = String(stripped.prefix(Self.maxActiveCommandLength))
                     if activeCommand != compact { activeCommand = compact }
                 }
                 reconcileActivityTransition()
@@ -1754,7 +1800,7 @@ final class SSHTerminalSession: ObservableObject, Identifiable, @preconcurrency 
         body = Self.stripLeadingCLISpinnerPrefix(body)
         guard !body.isEmpty else { return }
 
-        let compact = String(body.prefix(28))
+        let compact = String(body.prefix(Self.maxActiveCommandLength))
         if activeCommand != compact {
             activeCommand = compact
         }
@@ -1985,6 +2031,7 @@ struct SSHTerminalPane: View {
             VStack(spacing: 0) {
                 TerminalTopToolbar(
                     session: session,
+                    workspaceHostID: hostState.server.id,
                     effectiveTabs: effectiveTabs,
                     availableServers: availableServers,
                     monitorCollapsed: monitorCollapsed,
@@ -2115,6 +2162,7 @@ struct SSHTerminalPane: View {
 
 private struct TerminalTopToolbar: View {
     @ObservedObject var session: SSHTerminalSession
+    let workspaceHostID: UUID
     let effectiveTabs: [SSHTerminalSession]
     let availableServers: [ServerDefinition]
     let monitorCollapsed: Bool
@@ -2182,6 +2230,10 @@ private struct TerminalTopToolbar: View {
             }
             return ordinals
         }()
+        let hasMultipleServersInBar: Bool = {
+            guard let firstID = effectiveTabs.first?.server.id else { return false }
+            return effectiveTabs.contains { $0.server.id != firstID }
+        }()
 
         HStack(spacing: 6) {
             Button(action: toggleMonitorCollapsed) {
@@ -2212,6 +2264,8 @@ private struct TerminalTopToolbar: View {
                                     chipWidth: chipWidth,
                                     sameServerTabCount: serverTabCounts[tab.server.id] ?? 1,
                                     sameServerOrdinal: sameServerOrdinals[tab.id] ?? 1,
+                                    isWorkspaceServer: tab.server.id == workspaceHostID,
+                                    hasMultipleServersInBar: hasMultipleServersInBar,
                                     shortcutLabel: shortcutLabel(forIndex: index, total: effectiveTabs.count),
                                     isSelected: tab.id == session.id,
                                     isDark: isDark,
@@ -2729,6 +2783,8 @@ private struct TerminalTabChip: View {
     let chipWidth: CGFloat
     let sameServerTabCount: Int
     let sameServerOrdinal: Int
+    let isWorkspaceServer: Bool
+    let hasMultipleServersInBar: Bool
     let shortcutLabel: String?
     let isSelected: Bool
     let isDark: Bool
@@ -2761,16 +2817,14 @@ private struct TerminalTabChip: View {
             && tab.hasCompletedUnreadTask
             && (activityState == .interactiveIdle || activityState == .idlePrompt)
     }
-    private var displayTitle: String {
+    private var tooltipServerTitle: String {
         guard sameServerTabCount > 1 else { return tab.tabServerTitle }
         let badgeIndex = tab.instanceNumber > 1 ? tab.instanceNumber : sameServerOrdinal
-        return badgeIndex > 1 ? "\(tab.tabServerTitle) #\(badgeIndex)" : tab.tabServerTitle
+        return "\(tab.tabServerTitle) #\(badgeIndex)"
     }
-    private var contextTint: Color {
-        if !tab.activeCommand.isEmpty {
-            return isSelected ? secondary.opacity(0.92) : secondary.opacity(0.72)
-        }
-        return isSelected ? secondary.opacity(0.76) : secondary.opacity(0.58)
+    private func isPathLabel(_ primary: String) -> Bool {
+        guard tab.activeCommand.isEmpty else { return false }
+        return primary.hasPrefix("~/") || primary.hasPrefix("/") || primary.contains("\\")
     }
     private var surfaceFill: Color {
         if isSelected {
@@ -2810,30 +2864,46 @@ private struct TerminalTabChip: View {
     }
 
     var body: some View {
+        let label = tab.tabDisplayLabel(
+            ordinal: sameServerOrdinal,
+            sameServerCount: sameServerTabCount,
+            isWorkspaceServer: isWorkspaceServer,
+            hasMultipleServersInBar: hasMultipleServersInBar
+        )
+
         HStack(spacing: 4) {
             Button(action: select) {
                 HStack(spacing: 5) {
                     statusIndicator
                         .frame(width: 14, height: 14, alignment: .center)
 
-                    HStack(spacing: 4) {
-                        Text(displayTitle)
-                            .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
-                            .foregroundStyle(isSelected ? primaryText : secondary.opacity(0.92))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .layoutPriority(1)
+                    HStack(spacing: 3.5) {
+                        if let badge = label.badge {
+                            Text(badge)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(secondary.opacity(0.75))
+                                .fixedSize()
+                        }
 
-                        if let inlineContext = tab.tabInlineContext {
-                            Text("—")
+                        if let serverPrefix = label.serverPrefix {
+                            Text(serverPrefix)
+                                .font(.system(size: 10.5, weight: .regular))
+                                .foregroundStyle(secondary.opacity(0.72))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text("·")
                                 .font(.system(size: 10))
                                 .foregroundStyle(secondary.opacity(0.45))
-                            Text(inlineContext)
-                                .font(.system(size: 10.5, weight: .regular, design: tab.activeCommand.isEmpty ? .default : .monospaced))
-                                .foregroundStyle(contextTint)
-                                .lineLimit(1)
-                                .truncationMode(tab.activeCommand.isEmpty ? .middle : .tail)
+                                .fixedSize()
                         }
+
+                        Text(label.primary)
+                            .font(.system(size: 11.5, weight: isSelected ? .medium : .regular, design: label.isMonospaced ? .monospaced : .default))
+                            .foregroundStyle(isSelected ? primaryText : secondary.opacity(0.92))
+                            .lineLimit(1)
+                            .truncationMode(isPathLabel(label.primary) ? .middle : .tail)
+                            .layoutPriority(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -2959,7 +3029,7 @@ private struct TerminalTabChip: View {
     }
 
     private var tooltipText: String {
-        var parts = [displayTitle, tab.tabActivitySubtitle]
+        var parts = [tooltipServerTitle, tab.tabActivitySubtitle]
         if !tab.remoteDirectory.isEmpty && !tab.tabActivitySubtitle.contains(tab.remoteDirectory) {
             parts.append(tab.remoteDirectory)
         }

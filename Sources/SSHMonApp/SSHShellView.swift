@@ -260,6 +260,14 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
                     return true
                 }
             }
+            if chars == "+" || chars == "=" {
+                fontAdjustment?(1)
+                return true
+            }
+            if chars == "-" || chars == "_" {
+                fontAdjustment?(-1)
+                return true
+            }
             if chars.lowercased() == "g" {
                 findMatch(next: false)
                 return true
@@ -311,15 +319,20 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             return
         }
         let mods = event.modifierFlags.intersection([.command, .control, .option])
+        let hasShift = event.modifierFlags.contains(.shift)
+        let term = getTerminal()
         let isReturnKey = event.keyCode == 36 || event.keyCode == 76
+        let isShiftedNewlineEdit = isReturnKey && hasShift && (!term.keyboardEnhancementFlags.isEmpty || term.modifyOtherKeys > 0)
         let isControlC = (mods == .control && event.charactersIgnoringModifiers?.lowercased() == "c")
-        if isReturnKey || isControlC {
+        if isShiftedNewlineEdit {
+            lastUserTypingAt = .now
+        } else if isReturnKey || isControlC {
             lastUserTypingAt = nil
         } else if !mods.contains(.command) {
             lastUserTypingAt = .now
         }
         if !isAlternateScreen && !hasMarkedText() {
-            if mods.isEmpty && isReturnKey {
+            if mods.isEmpty && !hasShift && isReturnKey {
                 let rawRow = currentEchoedCursorRow()
                 commandLineSubmitted?(rawRow)
             } else if isControlC {

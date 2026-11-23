@@ -34,6 +34,14 @@ class FloatingMonitorPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         defer { onInputFocusChanged?(isKeyWindow && firstResponder is any FloatingDragExcluding) }
         switch event.type {
+        case .keyDown:
+            if event.keyCode == 48,
+               event.modifierFlags.intersection([.command, .control]).isEmpty,
+               let shell = firstResponder as? SSHShellView {
+                shell.keyDown(with: event)
+                return
+            }
+            super.sendEvent(event)
         case .leftMouseDown:
             if level == .normal && !NSApp.isActive {
                 NSApp.activate(ignoringOtherApps: true)

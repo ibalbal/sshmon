@@ -661,6 +661,9 @@ func (d *Daemon) serveInboundSubnetTCP(
 		return
 	}
 	defer tcpConn.Close()
+	if tc, ok := tcpConn.(*net.TCPConn); ok {
+		applyInteractiveTCPSocketOptions(tc)
+	}
 
 	if err := WriteJSONLine(bs, proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
 		_ = bs.Close()

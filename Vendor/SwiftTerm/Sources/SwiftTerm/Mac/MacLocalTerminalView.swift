@@ -130,6 +130,7 @@ open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate, LocalPr
      */
     open func send(source: TerminalView, data: ArraySlice<UInt8>)
     {
+        source.terminal?.recordUserInput()
         process.send (data: data)
     }
     

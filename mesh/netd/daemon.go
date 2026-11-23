@@ -155,7 +155,7 @@ type Daemon struct {
 	connMu         sync.Mutex
 	activeConns    map[string]*peerConnEntry
 	dialLocks      map[string]*sync.Mutex
-	upgradingPeers map[string]bool
+	upgradingPeers map[string]chan struct{}
 
 	aclMu         sync.Mutex
 	nextStreamSeq uint64
@@ -228,7 +228,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		receivedGrants:      []proto.ShareGrantInfo{},
 		activeConns:         make(map[string]*peerConnEntry),
 		dialLocks:           make(map[string]*sync.Mutex),
-		upgradingPeers:      make(map[string]bool),
+		upgradingPeers:      make(map[string]chan struct{}),
 		revokedGrants:       make(map[string]bool),
 		revokedShares:       make(map[string]bool),
 		grantStreams:        make(map[uint64]*activeGrantStream),
@@ -527,11 +527,34 @@ func (d *Daemon) applyTOFUAndStorePeerLocked(peer proto.NodeInfo) (pinnedChanged
 			}
 		}
 	}
+	prevPeer, hadPrev := d.peers[peer.ID]
 	d.peers[peer.ID] = peer
-	if _, ok := d.peerMeta[peer.ID]; !ok {
+	meta, ok := d.peerMeta[peer.ID]
+	if !ok {
 		d.peerMeta[peer.ID] = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+	} else if hasNewCandidateEndpoints(prevPeer.Endpoints, peer.Endpoints, hadPrev) {
+		meta.lastPunch = time.Time{}
 	}
 	return pinnedChanged
+}
+
+func hasNewCandidateEndpoints(oldList, newList []proto.CandidateEndpoint, hadPrev bool) bool {
+	if len(newList) == 0 {
+		return false
+	}
+	if !hadPrev || len(oldList) == 0 {
+		return true
+	}
+	known := make(map[string]bool, len(oldList))
+	for _, ep := range oldList {
+		known[ep.Addr] = true
+	}
+	for _, ep := range newList {
+		if ep.Addr != "" && !known[ep.Addr] {
+			return true
+		}
+	}
+	return false
 }
 
 func encodeEd25519Base64(pub ed25519.PublicKey) string {
@@ -785,6 +808,21 @@ func (d *Daemon) serveInboundConn(conn quic.Connection) {
 	}
 }
 
+const (
+	syncDirectUpgradeTimeout = 2500 * time.Millisecond
+	bgDirectUpgradeTimeout   = 4 * time.Second
+	relayUpgradePunchWait    = 320 * time.Millisecond
+)
+
+func streamPrefersDirect(kind proto.StreamKind) bool {
+	switch kind {
+	case proto.StreamPeerPTY, proto.StreamSubnetTCP, proto.StreamPeerSFTP:
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
 	d.stateMu.RLock()
 	peer, ok := d.peers[peerID]
@@ -803,12 +841,13 @@ func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.St
 		req.GrantTicket = peer.GrantTicket
 	}
 
+	preferDirect := streamPrefersDirect(req.Kind)
 	var entry *peerConnEntry
 	var rawStream quic.Stream
 	var err error
 
 	for attempt := 0; attempt < 2; attempt++ {
-		entry, err = d.getOrDialPeer(ctx, peer)
+		entry, err = d.getOrDialPeer(ctx, peer, preferDirect)
 		if err != nil {
 			d.updatePeerLinkMeta(peerID, proto.LinkDisconnected, "", -1, err.Error())
 			return nil, proto.StreamOpenResponse{}, err
@@ -849,9 +888,9 @@ func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.St
 	}
 	_ = ts.SetReadDeadline(time.Time{})
 
-	if resp.LinkType == "" {
-		resp.LinkType = entry.linkType
-	}
+	// Always report the exact linkType of the QUIC connection carrying this stream,
+	// even if activeConns concurrently upgrades from LinkRelay to LinkDirect.
+	resp.LinkType = entry.linkType
 	if !resp.OK {
 		errMsg := resp.Error
 		if errMsg == "" {
@@ -865,7 +904,11 @@ func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.St
 		return nil, resp, errors.New(errMsg)
 	}
 
-	d.updatePeerLinkMeta(peerID, entry.linkType, entry.remoteAddr, -1, "")
+	if activeLT, activeRA := d.ActivePeerLink(peerID); activeLT == proto.LinkDirect {
+		d.updatePeerLinkMeta(peerID, activeLT, activeRA, -1, "")
+	} else {
+		d.updatePeerLinkMeta(peerID, entry.linkType, entry.remoteAddr, -1, "")
+	}
 	return ts, resp, nil
 }
 
@@ -891,23 +934,77 @@ func (d *Daemon) evictConnEntry(peerID string, target *peerConnEntry) {
 	}
 }
 
-func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo) (*peerConnEntry, error) {
-	// Fast path: reuse warm QUIC connection
+func (d *Daemon) reacquireAfterSyncUpgrade(peerID string, fallback *peerConnEntry) *peerConnEntry {
+	d.connMu.Lock()
+	defer d.connMu.Unlock()
+	if cur := d.activeConns[peerID]; cur != nil && cur.linkType == proto.LinkDirect && cur.acquire() {
+		return cur
+	}
+	if fallback != nil && fallback.acquire() {
+		return fallback
+	}
+	if cur := d.activeConns[peerID]; cur != nil && cur != fallback && cur.acquire() {
+		return cur
+	}
+	return nil
+}
+
+func (d *Daemon) resolveAcquiredConn(ctx context.Context, peer proto.NodeInfo, cur *peerConnEntry, preferDirect bool) *peerConnEntry {
+	if cur.linkType != proto.LinkRelay {
+		return cur
+	}
+	if !preferDirect {
+		if directAddr, _, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
+			go d.tryUpgradeToDirect(d.ctx, peer.ID, directAddr)
+		} else {
+			d.triggerHolePunch(peer)
+		}
+		return cur
+	}
+
+	// Long-lived interactive streams (PEER_PTY, SUBNET_TCP, PEER_SFTP) cannot migrate off a Relay
+	// quic.Connection once opened. If a verified direct UDP path already exists—or arrives within a
+	// short hole-punch window—upgrade synchronously before opening the stream!
+	if directAddr, _, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
+		cur.release()
+		upCtx, cancel := context.WithTimeout(ctx, syncDirectUpgradeTimeout)
+		d.tryUpgradeToDirect(upCtx, peer.ID, directAddr)
+		cancel()
+		return d.reacquireAfterSyncUpgrade(peer.ID, cur)
+	}
+
+	if len(peer.Endpoints) > 0 || d.magicsock.learnedCandidateAddr(peer.ID) != nil {
+		cur.release()
+		d.triggerHolePunchForUpgrade(peer)
+		waitCtx, cancelWait := context.WithTimeout(ctx, relayUpgradePunchWait)
+		fastAddr, werr := d.magicsock.WaitDirectAddr(waitCtx, peer.ID)
+		cancelWait()
+		if werr == nil && fastAddr != nil {
+			upCtx, cancelUp := context.WithTimeout(ctx, syncDirectUpgradeTimeout)
+			d.tryUpgradeToDirect(upCtx, peer.ID, fastAddr)
+			cancelUp()
+		}
+		return d.reacquireAfterSyncUpgrade(peer.ID, cur)
+	}
+
+	d.triggerHolePunch(peer)
+	return cur
+}
+
+func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferDirect bool) (*peerConnEntry, error) {
+	// Fast path: reuse warm QUIC connection (synchronously upgrading LinkRelay -> LinkDirect when preferDirect)
 	d.connMu.Lock()
 	cur := d.activeConns[peer.ID]
-	if cur != nil && cur.acquire() {
-		isRelay := cur.linkType == proto.LinkRelay
-		d.connMu.Unlock()
-		if isRelay {
-			if directAddr, _, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
-				go d.tryUpgradeToDirect(peer.ID, directAddr)
-			} else {
-				d.triggerHolePunch(peer)
-			}
-		}
-		return cur, nil
-	}
+	acquired := cur != nil && cur.acquire()
 	d.connMu.Unlock()
+	if acquired {
+		if resolved := d.resolveAcquiredConn(ctx, peer, cur, preferDirect); resolved != nil {
+			return resolved, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 
 	// Serialize concurrent connection dials to the same peer
 	pm := d.peerDialMutex(peer.ID)
@@ -916,11 +1013,16 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo) (*peerC
 
 	d.connMu.Lock()
 	cur = d.activeConns[peer.ID]
-	if cur != nil && cur.acquire() {
-		d.connMu.Unlock()
-		return cur, nil
-	}
+	acquired = cur != nil && cur.acquire()
 	d.connMu.Unlock()
+	if acquired {
+		if resolved := d.resolveAcquiredConn(ctx, peer, cur, preferDirect); resolved != nil {
+			return resolved, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 
 	expectedPub, err := DecodeEd25519PublicKey(peer.PublicKey)
 	if err != nil {
@@ -1017,7 +1119,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo) (*peerC
 					waitCtx, cancelWait := context.WithTimeout(d.ctx, 10*time.Second)
 					defer cancelWait()
 					if addr, err := d.magicsock.WaitDirectAddr(waitCtx, pid); err == nil && addr != nil {
-						d.tryUpgradeToDirect(pid, addr)
+						d.tryUpgradeToDirect(d.ctx, pid, addr)
 					}
 				}(peer.ID)
 
@@ -1194,37 +1296,53 @@ func (d *Daemon) onDirectReady(peerID string, addr *net.UDPAddr, rtt time.Durati
 	d.connMu.Unlock()
 
 	if needUpgrade {
-		d.tryUpgradeToDirect(peerID, addr)
+		d.tryUpgradeToDirect(d.ctx, peerID, addr)
 	}
 }
 
-func (d *Daemon) tryUpgradeToDirect(peerID string, addr *net.UDPAddr) {
+func (d *Daemon) tryUpgradeToDirect(ctx context.Context, peerID string, addr *net.UDPAddr) {
 	if addr == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = d.ctx
+	}
 	d.connMu.Lock()
-	if d.upgradingPeers[peerID] {
-		d.connMu.Unlock()
-		return
-	}
 	cur := d.activeConns[peerID]
-	if cur == nil || cur.linkType == proto.LinkDirect && cur.conn.Context().Err() == nil {
+	if cur == nil || (cur.linkType == proto.LinkDirect && cur.conn.Context().Err() == nil && !cur.draining.Load()) {
 		d.connMu.Unlock()
 		return
 	}
-	d.upgradingPeers[peerID] = true
+	doneCh, inFlight := d.upgradingPeers[peerID]
+	if !inFlight {
+		doneCh = make(chan struct{})
+		d.upgradingPeers[peerID] = doneCh
+		go d.runDirectUpgrade(peerID, addr, doneCh)
+	}
 	d.connMu.Unlock()
 
+	select {
+	case <-doneCh:
+	case <-ctx.Done():
+	case <-d.ctx.Done():
+	}
+}
+
+func (d *Daemon) runDirectUpgrade(peerID string, addr *net.UDPAddr, doneCh chan struct{}) {
 	defer func() {
 		d.connMu.Lock()
-		delete(d.upgradingPeers, peerID)
+		if d.upgradingPeers[peerID] == doneCh {
+			delete(d.upgradingPeers, peerID)
+		}
+		close(doneCh)
 		d.connMu.Unlock()
 	}()
 
 	d.stateMu.RLock()
 	peer, ok := d.peers[peerID]
+	conflict := d.peerKeyConflict[peerID]
 	d.stateMu.RUnlock()
-	if !ok {
+	if !ok || conflict || peer.PendingApproval {
 		return
 	}
 	expectedPub, err := DecodeEd25519PublicKey(peer.PublicKey)
@@ -1232,14 +1350,51 @@ func (d *Daemon) tryUpgradeToDirect(peerID string, addr *net.UDPAddr) {
 		return
 	}
 
-	upCtx, cancel := context.WithTimeout(d.ctx, 4*time.Second)
+	upCtx, cancel := context.WithTimeout(d.ctx, bgDirectUpgradeTimeout)
 	directConn, err := d.dialQUIC(upCtx, peerID, addr, expectedPub)
 	cancel()
 	if err != nil {
+		if d.ctx.Err() == nil {
+			if curAddr, _, ok := d.magicsock.VerifiedUDPAddr(peerID, directPathFreshDuration); ok && udpAddrEqual(curAddr, addr) {
+				d.magicsock.InvalidatePeerDirect(peerID)
+			}
+		}
+		return
+	}
+	if d.ctx.Err() != nil {
+		_ = directConn.CloseWithError(0, "daemon closed")
 		return
 	}
 	_, rtt, _ := d.magicsock.VerifiedUDPAddr(peerID, directPathFreshDuration)
 	d.installActiveConn(peerID, directConn, proto.LinkDirect, addr.String(), rtt)
+}
+
+func (d *Daemon) triggerHolePunchForUpgrade(peer proto.NodeInfo) {
+	d.stateMu.Lock()
+	meta, ok := d.peerMeta[peer.ID]
+	if !ok {
+		meta = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+		d.peerMeta[peer.ID] = meta
+	}
+	throttled := time.Since(meta.lastPunch) < 1500*time.Millisecond
+	if !throttled {
+		meta.lastPunch = time.Now()
+	}
+	selfNAT := d.selfNAT
+	selfID := d.identity.NodeID
+	d.stateMu.Unlock()
+
+	if !throttled {
+		_ = d.sendSignalEnvelope(proto.SignalEnvelope{
+			Type:       "punch_request",
+			FromNodeID: selfID,
+			ToNodeID:   peer.ID,
+			Timestamp:  time.Now().Unix(),
+		})
+	}
+	// Always ensure local UDP SMDC probes fire toward current candidates when an interactive
+	// stream is actively waiting to upgrade off LinkRelay.
+	d.magicsock.StartPunch(d.ctx, selfNAT, peer)
 }
 
 func (d *Daemon) triggerHolePunch(peer proto.NodeInfo) {

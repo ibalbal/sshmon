@@ -333,6 +333,12 @@ open class Terminal {
     private var synchronizedOutputTimeoutItem: DispatchWorkItem?
     private var pendingDestructiveErase: Bool = false
 
+    public internal(set) var lastUserInputNanoseconds: UInt64 = 0
+
+    public func recordUserInput() {
+        lastUserInputNanoseconds = DispatchTime.now().uptimeNanoseconds
+    }
+
     public var isSynchronizedOutputActive: Bool {
         synchronizedOutputActive
     }
@@ -368,6 +374,7 @@ open class Terminal {
     private struct KeyboardModeState {
         var flags: KittyKeyboardFlags = []
         var stack: [KittyKeyboardFlags] = []
+        var modifyOtherKeys: Int = 0
     }
 
     private static let keyboardModeStackLimit = 16
@@ -377,6 +384,18 @@ open class Terminal {
     public var keyboardEnhancementFlags: KittyKeyboardFlags {
         let mode = isCurrentBufferAlternate ? keyboardModeAlt : keyboardModeNormal
         return mode.flags
+    }
+
+    public internal(set) var modifyOtherKeys: Int {
+        get {
+            let mode = isCurrentBufferAlternate ? keyboardModeAlt : keyboardModeNormal
+            return mode.modifyOtherKeys
+        }
+        set {
+            updateKeyboardModeState { modeState in
+                modeState.modifyOtherKeys = newValue
+            }
+        }
     }
     
     // You can ignore most of the defaults set here, the function
@@ -3465,6 +3484,8 @@ open class Terminal {
         conformance = .vt500
         hyperLinkTracking = nil
         lineFeedMode = options.convertEol
+        keyboardModeNormal.modifyOtherKeys = 0
+        keyboardModeAlt.modifyOtherKeys = 0
         resetAllColors()
         tdel?.showCursor(source: self)
         // MIGUEL TODO:
@@ -3647,9 +3668,20 @@ open class Terminal {
         case 0:
             cmdCharAttributes(pars)
         case 1:
-            // Configure Modifier Key Reporting Formats
-            // TODO: XTMODKEYS
+            // Configure / Query Modifier Key Reporting Formats (XTMODKEYS)
             if collect[0] == UInt8(ascii: ">") {
+                if pars.isEmpty ||
+                   (pars.count == 1 && (pars[0] == 0 || pars[0] == 4)) ||
+                   (pars.count >= 2 && pars[0] == 4 && pars[1] == 0) {
+                    modifyOtherKeys = 0
+                } else if pars.count >= 2 && pars[0] == 4 && (pars[1] == 1 || pars[1] == 2) {
+                    modifyOtherKeys = pars[1]
+                }
+                break
+            } else if collect[0] == UInt8(ascii: "?") {
+                if pars == [4] {
+                    sendResponse(cc.CSI, ">4;\(modifyOtherKeys)m")
+                }
                 break
             }
         default:
@@ -5527,6 +5559,7 @@ open class Terminal {
         synchronizedOutputActive = false
         synchronizedOutputBuffer = nil
         synchronizedOutputBufferIsAlternate = false
+        pendingDestructiveErase = false
         synchronizedOutputTimeoutItem?.cancel()
         synchronizedOutputTimeoutItem = nil
         refresh (startRow: 0, endRow: rows - 1)

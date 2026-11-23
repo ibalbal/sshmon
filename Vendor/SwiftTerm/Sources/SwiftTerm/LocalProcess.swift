@@ -282,26 +282,40 @@ public class LocalProcess {
     var totalRead = 0
 
     private func handleReadablePTY(fd: Int32) {
-        var scratch = [UInt8](repeating: 0, count: 65_536)
-        var aggregated: [UInt8] = []
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 65_536) { scratch in
+            guard let base = scratch.baseAddress else { return }
+            let capacity = scratch.count
+            var aggregated: [UInt8] = []
 
-        while running && childfd == fd {
-            let n = scratch.withUnsafeMutableBytes { rawBuf -> Int in
-                guard let base = rawBuf.baseAddress else { return -1 }
+            while running && childfd == fd {
                 #if canImport(Darwin)
-                return Darwin.read(fd, base, rawBuf.count)
+                let n = Darwin.read(fd, base, capacity)
                 #else
-                return Glibc.read(fd, base, rawBuf.count)
+                let n = Glibc.read(fd, base, capacity)
                 #endif
-            }
-            if n > 0 {
-                aggregated.append(contentsOf: scratch[0..<n])
-                if aggregated.count >= readSize {
+                if n > 0 {
+                    aggregated.append(contentsOf: UnsafeBufferPointer(start: base, count: n))
+                    if aggregated.count >= readSize {
+                        break
+                    }
+                    continue
+                }
+                if n == 0 {
+                    if !aggregated.isEmpty {
+                        deliverReadBytes(aggregated)
+                        aggregated.removeAll(keepingCapacity: true)
+                    }
+                    handlePTYReadEOF()
+                    return
+                }
+                let err = errno
+                if err == EINTR {
+                    continue
+                }
+                if err == EAGAIN || err == EWOULDBLOCK {
                     break
                 }
-                continue
-            }
-            if n == 0 {
+                // EIO or EBADF when slave side closes PTY
                 if !aggregated.isEmpty {
                     deliverReadBytes(aggregated)
                     aggregated.removeAll(keepingCapacity: true)
@@ -309,24 +323,10 @@ public class LocalProcess {
                 handlePTYReadEOF()
                 return
             }
-            let err = errno
-            if err == EINTR {
-                continue
-            }
-            if err == EAGAIN || err == EWOULDBLOCK {
-                break
-            }
-            // EIO or EBADF when slave side closes PTY
+
             if !aggregated.isEmpty {
                 deliverReadBytes(aggregated)
-                aggregated.removeAll(keepingCapacity: true)
             }
-            handlePTYReadEOF()
-            return
-        }
-
-        if !aggregated.isEmpty {
-            deliverReadBytes(aggregated)
         }
     }
 

@@ -1645,3 +1645,235 @@ func TestNATTranslatedInboundPingTriggersReversePingAndDirectDial(t *testing.T) 
 		t.Fatalf("expected reverse-PING on NAT-translated source to land stream #1 on LinkDirect, got %s", resp.LinkType)
 	}
 }
+
+func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+
+	owner := proto.UserInfo{ID: "user-sync-upgrade", Username: "grace", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+
+	if err := peerB.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostPTY:     true,
+		ActAsConnector:   false,
+		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+	}); err != nil {
+		t.Fatalf("SetSelfPolicyLocal: %v", err)
+	}
+
+	var relayedPackets atomic.Int64
+	relaySrv := startMockRelayServer(t, &relayedPackets)
+	peerA.MagicSock().ConfigureRelay(relaySrv.URL, "tok-a", peerA.SelfNodeID())
+	peerB.MagicSock().ConfigureRelay(relaySrv.URL, "tok-b", peerB.SelfNodeID())
+	time.Sleep(80 * time.Millisecond)
+
+	nodeA := proto.NodeInfo{
+		ID:          peerA.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "upgrade-peer-a",
+		PublicKey:   peerA.SelfPublicKeyBase64(),
+		NATType:     proto.NATHardSymmetric,
+		Online:      true,
+	}
+	nodeBNoEndpoints := proto.NodeInfo{
+		ID:          peerB.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "upgrade-peer-b",
+		PublicKey:   peerB.SelfPublicKeyBase64(),
+		NATType:     proto.NATHardSymmetric,
+		Online:      true,
+	}
+	peerB.UpsertPeer(nodeA)
+	peerA.UpsertPeer(nodeBNoEndpoints)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// 1. Open a long-lived background StreamPeerMetrics stream first: without direct endpoints,
+	// Peer A connects to Peer B via LinkRelay and holds that LinkRelay connection open.
+	metricsStream, metricsResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerMetrics,
+	})
+	if err != nil {
+		t.Fatalf("OpenPeerStream(PEER_METRICS) over relay failed: %v", err)
+	}
+	defer metricsStream.Close()
+	if metricsResp.LinkType != proto.LinkRelay {
+		t.Fatalf("expected initial PEER_METRICS stream on LinkRelay, got %s", metricsResp.LinkType)
+	}
+
+	// 2. Make a verified direct UDP path available while Peer A's activeConn to Peer B is STILL LinkRelay
+	// (simulating VerifiedUDPAddr becoming warm while activeConns has not yet migrated).
+	directUDP := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
+	msA := peerA.MagicSock()
+	msA.peerMu.Lock()
+	ps := msA.ensurePeerStateLocked(peerB.SelfNodeID())
+	ps.bestAddr = directUDP
+	ps.lastPong = time.Now()
+	ps.rttNano = int64(time.Millisecond)
+	msA.peerMu.Unlock()
+
+	if lt, _ := peerA.ActivePeerLink(peerB.SelfNodeID()); lt != proto.LinkRelay {
+		t.Fatalf("precondition failed: expected ActivePeerLink to still be LinkRelay before PTY open, got %s", lt)
+	}
+
+	// 3. Open StreamPeerPTY: must synchronously upgrade activeConns from LinkRelay -> LinkDirect
+	// BEFORE opening the PTY stream so the PTY stream itself runs natively over LinkDirect!
+	ptyStream, ptyResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY,
+		Cols: 80,
+		Rows: 24,
+		Term: "xterm-256color",
+	})
+	if err != nil {
+		t.Fatalf("OpenPeerStream(PEER_PTY) failed: %v", err)
+	}
+	defer ptyStream.Close()
+
+	if ptyResp.LinkType != proto.LinkDirect {
+		t.Fatalf("expected StreamPeerPTY to synchronously upgrade and open on LinkDirect, got %s", ptyResp.LinkType)
+	}
+	if lt, _ := peerA.ActivePeerLink(peerB.SelfNodeID()); lt != proto.LinkDirect {
+		t.Fatalf("expected ActivePeerLink to be LinkDirect after synchronous PTY upgrade, got %s", lt)
+	}
+
+	// Verify interactive PTY frames flow cleanly over the upgraded LinkDirect stream.
+	fw := NewPTYFrameWriter(ptyStream)
+	if err := fw.WriteData([]byte("echo direct-pty-upgraded && exit 0\n")); err != nil {
+		t.Fatalf("WriteData on upgraded PTY stream: %v", err)
+	}
+	var out bytes.Buffer
+	for {
+		ft, payload, rerr := ReadPTYFrame(ptyStream)
+		if rerr != nil {
+			t.Fatalf("ReadPTYFrame on upgraded PTY stream: %v (output=%q)", rerr, out.String())
+		}
+		if ft == proto.PTYFrameData {
+			out.Write(payload)
+		} else if ft == proto.PTYFrameExit {
+			break
+		}
+	}
+	if !strings.Contains(out.String(), "direct-pty-upgraded") {
+		t.Fatalf("expected upgraded direct PTY output, got %q", out.String())
+	}
+
+	// 4. Also verify the 320ms WaitDirectAddr hole-punch path when activeConns is LinkRelay
+	// and VerifiedUDPAddr is cold, racing concurrently with onDirectReady!
+	peerA2, peerB2, _, _ := newTestPeerPair(t, time.Second)
+	peerA2.SetOwnerUserForTest(owner)
+	peerB2.SetOwnerUserForTest(owner)
+	if err := peerB2.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostPTY:     true,
+		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+	}); err != nil {
+		t.Fatalf("SetSelfPolicyLocal B2: %v", err)
+	}
+	peerA2.MagicSock().ConfigureRelay(relaySrv.URL, "tok-a2", peerA2.SelfNodeID())
+	peerB2.MagicSock().ConfigureRelay(relaySrv.URL, "tok-b2", peerB2.SelfNodeID())
+	time.Sleep(80 * time.Millisecond)
+
+	peerB2.UpsertPeer(proto.NodeInfo{
+		ID:          peerA2.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "upgrade-peer-a2",
+		PublicKey:   peerA2.SelfPublicKeyBase64(),
+		NATType:     proto.NATHardSymmetric,
+		Online:      true,
+	})
+	peerA2.UpsertPeer(proto.NodeInfo{
+		ID:          peerB2.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "upgrade-peer-b2",
+		PublicKey:   peerB2.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+	})
+
+	mStream2, mResp2, err := peerA2.OpenPeerStream(ctx, peerB2.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerMetrics,
+	})
+	if err != nil || mResp2.LinkType != proto.LinkRelay {
+		t.Fatalf("expected initial LinkRelay on peerA2, got resp=%+v err=%v", mResp2, err)
+	}
+	defer mStream2.Close()
+
+	// Advertise peerB2's LAN endpoint and invalidate any prewarmed state so PTY open exercises
+	// the 320ms WaitDirectAddr + concurrent onDirectReady singleflight upgrade path!
+	peerA2.UpsertPeer(proto.NodeInfo{
+		ID:          peerB2.SelfNodeID(),
+		OwnerUserID: owner.ID,
+		Name:        "upgrade-peer-b2",
+		PublicKey:   peerB2.SelfPublicKeyBase64(),
+		NATType:     proto.NATEasyCone,
+		Online:      true,
+		Endpoints:   []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerB2.UDPPort()), Kind: "lan"}},
+	})
+	peerA2.MagicSock().InvalidatePeerDirect(peerB2.SelfNodeID())
+
+	ptyStream2, ptyResp2, err := peerA2.OpenPeerStream(ctx, peerB2.SelfNodeID(), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY,
+		Cols: 80,
+		Rows: 24,
+		Term: "xterm-256color",
+	})
+	if err != nil {
+		t.Fatalf("OpenPeerStream(PEER_PTY) punch-upgrade failed: %v", err)
+	}
+	_ = ptyStream2.Close()
+	if ptyResp2.LinkType != proto.LinkDirect {
+		t.Fatalf("expected punch-assisted StreamPeerPTY upgrade to land on LinkDirect, got %s", ptyResp2.LinkType)
+	}
+}
+
+func TestMagicSockReadFromReusesDeadlineTimer(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := NewMagicSock(0, "node-timer-test", pub, priv, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ms.Close()
+
+	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+
+	dst := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: ms.UDPPort()}
+	buf := make([]byte, 128)
+
+	// 1. Expired deadline returns os.ErrDeadlineExceeded cleanly via reused timer
+	_ = ms.SetReadDeadline(time.Now().Add(25 * time.Millisecond))
+	if _, _, err := ms.ReadFrom(buf); !os.IsTimeout(err) {
+		t.Fatalf("expected timeout error on expired read deadline, got %v", err)
+	}
+	firstTimer := ms.readTimer
+	if firstTimer == nil {
+		t.Fatal("expected readTimer to be initialized after blocking deadline wait")
+	}
+
+	// 2. Subsequent deadline-bounded reads reuse the exact same *time.Timer instance
+	for i := 0; i < 5; i++ {
+		_ = ms.SetReadDeadline(time.Now().Add(2 * time.Second))
+		go func(idx int) {
+			time.Sleep(5 * time.Millisecond)
+			_, _ = sender.WriteToUDP([]byte(fmt.Sprintf("quic-pkt-%d", idx)), dst)
+		}(i)
+		n, _, rerr := ms.ReadFrom(buf)
+		if rerr != nil {
+			t.Fatalf("ReadFrom iteration %d failed: %v", i, rerr)
+		}
+		if string(buf[:n]) != fmt.Sprintf("quic-pkt-%d", i) {
+			t.Fatalf("unexpected payload %q", string(buf[:n]))
+		}
+		if ms.readTimer != firstTimer {
+			t.Fatal("expected MagicSock.ReadFrom to reuse existing *time.Timer without reallocating")
+		}
+	}
+}
