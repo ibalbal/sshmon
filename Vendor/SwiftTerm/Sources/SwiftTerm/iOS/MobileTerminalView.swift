@@ -17,6 +17,7 @@ public protocol MobileTerminalViewDelegate: AnyObject {
     func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int)
     func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int)
     func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool)
+    func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat)
 }
 
 public extension MobileTerminalViewDelegate {
@@ -24,6 +25,7 @@ public extension MobileTerminalViewDelegate {
     func mobileTerminalBell(source: MobileTerminalView) {}
     func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int) {}
     func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool) {}
+    func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {}
 }
 
 /// Crisp UIKit terminal emulator view backed by SwiftTerm's VT100/ANSI/xterm-256color engine.
@@ -109,6 +111,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     }
     private var panResidualY: CGFloat = 0
     private var pinchBaseFontSize: CGFloat = 13.0
+    private weak var scrollPanGesture: UIPanGestureRecognizer?
 
     // Touch text selection (buffer-invariant row + column)
     public struct GridPoint: Equatable {
@@ -190,7 +193,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         let opts = TerminalOptions(cols: cols, rows: rows, termName: "xterm-256color", scrollback: 2_500)
         terminal = Terminal(delegate: self, options: opts)
 
-        let toolbar = MobileTerminalAccessoryToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 44))
+        let toolbar = MobileTerminalAccessoryToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 46))
         toolbar.attach(to: self)
         accessoryToolbar = toolbar
 
@@ -204,6 +207,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
         addGestureRecognizer(pan)
+        scrollPanGesture = pan
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         addGestureRecognizer(pinch)
@@ -211,6 +215,14 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.38
         addGestureRecognizer(longPress)
+    }
+
+    override open func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === scrollPanGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let velocity = pan.velocity(in: self)
+            return abs(velocity.y) >= abs(velocity.x)
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
     override open var canBecomeFirstResponder: Bool { true }
@@ -225,6 +237,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         fontSize = clamped
         recomputeFontMetrics()
         updateGridGeometry(forceNotify: true)
+        mobileDelegate?.mobileTerminalFontSizeChanged(source: self, fontSize: clamped)
         setNeedsDisplay()
     }
 
@@ -615,7 +628,12 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         case .began:
             pinchBaseFontSize = fontSize
         case .changed:
-            setFontSize(pinchBaseFontSize * gesture.scale)
+            let target = min(maxFontSize, max(minFontSize, pinchBaseFontSize * gesture.scale))
+            let rawDelta = target - fontSize
+            let stepped = (rawDelta * 2).rounded() / 2
+            if abs(stepped) >= 0.5 {
+                stepFontSize(delta: stepped)
+            }
         default:
             break
         }
@@ -992,17 +1010,23 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
         r1Stack.addArrangedSubview(makeKeyButton("↓") { [weak self] in self?.terminalView?.sendSpecialKey(.down) })
         r1Stack.addArrangedSubview(makeKeyButton("←") { [weak self] in self?.terminalView?.sendSpecialKey(.left) })
         r1Stack.addArrangedSubview(makeKeyButton("→") { [weak self] in self?.terminalView?.sendSpecialKey(.right) })
-        for sym in ["|", "/", "-", "~"] {
+        for sym in ["|", "~", "/", "-"] {
             r1Stack.addArrangedSubview(makeKeyButton(sym) { [weak self] in
                 self?.terminalView?.sendSpecialKey(.literal(sym))
             })
         }
+        r1Stack.addArrangedSubview(makeKeyButton("粘贴") { [weak self] in
+            self?.terminalView?.requestPasteFromClipboard()
+        })
 
         // Trailing pinned tools: Quick Snippets Menu (`>_`) + Dismiss Keyboard
         trailingBar.addArrangedSubview(makeToolsMenuButton())
         trailingBar.addArrangedSubview(makeSymbolKeyButton("keyboard.chevron.compact.down") { [weak self] in
             self?.terminalView?.resignFirstResponder()
         })
+
+        let bottomConstraint = rowScroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -5)
+        bottomConstraint.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             topBorder.topAnchor.constraint(equalTo: topAnchor),
@@ -1013,17 +1037,17 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
             rowScroll.topAnchor.constraint(equalTo: topAnchor, constant: 5),
             rowScroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 8),
             rowScroll.trailingAnchor.constraint(equalTo: trailingBar.leadingAnchor, constant: -6),
-            rowScroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -5),
-            rowScroll.heightAnchor.constraint(equalToConstant: 33),
+            bottomConstraint,
+            rowScroll.heightAnchor.constraint(equalToConstant: 36),
 
             trailingBar.centerYAnchor.constraint(equalTo: rowScroll.centerYAnchor),
             trailingBar.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            trailingBar.heightAnchor.constraint(equalToConstant: 33),
+            trailingBar.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 
     override public var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: 44)
+        CGSize(width: UIView.noIntrinsicMetric, height: 46)
     }
 
     private func makeRowScroll() -> UIScrollView {
@@ -1070,6 +1094,10 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
             action()
         })
         btn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
         return btn
     }
 
@@ -1085,6 +1113,10 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
             action()
         })
         btn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
         return btn
     }
 
@@ -1098,6 +1130,10 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
 
         let btn = UIButton(configuration: cfg)
         btn.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
         btn.showsMenuAsPrimaryAction = true
 
         let clipMenu = UIMenu(title: "", options: .displayInline, children: [

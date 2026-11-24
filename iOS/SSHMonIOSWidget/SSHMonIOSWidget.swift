@@ -108,10 +108,10 @@ struct IOSHostWidgetView: View {
         let cpu = (entry.host?.cpuPercent ?? 0) / 100.0
         return Gauge(value: min(1, max(0, cpu))) {
             Text("CPU")
-                .font(.system(size: 9, weight: .bold))
+                .font(MobileType.badge)
         } currentValueLabel: {
             Text(MobileFormat.percent(entry.host?.cpuPercent))
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(MobileType.captionBold)
                 .monospacedDigit()
         }
         .gaugeStyle(.accessoryCircular)
@@ -124,27 +124,27 @@ struct IOSHostWidgetView: View {
             if let host = entry.host {
                 HStack(spacing: 4) {
                     Image(systemName: "server.rack")
-                        .font(.system(size: 10))
+                        .font(MobileType.micro)
                     Text(host.name)
-                        .font(.system(size: 12, weight: .bold))
+                        .font(MobileType.captionBold)
                         .lineLimit(1)
                 }
                 HStack(spacing: 8) {
                     Text("CPU \(MobileFormat.percent(host.cpuPercent))")
                     Text("内存 \(MobileFormat.percent(host.memoryPercent))")
                 }
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(MobileType.captionStrong)
                 .monospacedDigit()
                 Text("磁盘 \(MobileFormat.percent(host.diskPercent)) · ↓\(MobileFormat.rate(host.receiveBytesPerSecond, compact: true))")
-                    .font(.system(size: 10))
+                    .font(MobileType.micro)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
             } else {
                 Text("SSH Mon 监控")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(MobileType.captionBold)
                 Text("打开 iPhone App 同步服务器")
-                    .font(.system(size: 10.5))
+                    .font(MobileType.micro)
                     .foregroundStyle(.secondary)
             }
         }
@@ -163,18 +163,20 @@ struct IOSHostWidgetView: View {
                         MobileSlashMark(color: stale ? MobilePalette.secondary : MobilePalette.pulse)
                             .frame(width: 10, height: 8)
                         Text(host.name)
-                            .font(.system(size: 12, weight: .bold))
+                            .font(MobileType.captionBold)
                             .foregroundStyle(MobilePalette.text)
                             .lineLimit(1)
                     }
 
                     VStack(alignment: .leading, spacing: 0) {
                         Text("CPU")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(MobileType.micro)
                             .foregroundStyle(MobilePalette.secondary)
                         Text(MobileFormat.percent(host.cpuPercent))
-                            .font(.system(size: 27, weight: .bold, design: .rounded))
+                            .font(MobileType.spotlightMetric)
                             .monospacedDigit()
+                            .minimumScaleFactor(0.75)
+                            .lineLimit(1)
                             .foregroundStyle(cpuAccent)
                     }
 
@@ -188,7 +190,8 @@ struct IOSHostWidgetView: View {
                         Spacer()
                         Text("D \(MobileFormat.percent(host.diskPercent))")
                     }
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(MobileType.monoMicro)
+                    .monospacedDigit()
                     .foregroundStyle(MobilePalette.secondary)
                 }
                 .widgetURL(entry.isPreview ? nil : WidgetSnapshotContract.hostURL(host.hostID))
@@ -209,12 +212,13 @@ struct IOSHostWidgetView: View {
                         MobileSlashMark(color: stale ? MobilePalette.secondary : MobilePalette.pulse)
                             .frame(width: 12, height: 9)
                         Text(host.name)
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(MobileType.footnoteBold)
                             .foregroundStyle(MobilePalette.text)
                             .lineLimit(1)
                         Spacer()
                         Text(MobileFormat.shortTime(host.sampledAt))
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(MobileType.monoMicro)
+                            .monospacedDigit()
                             .foregroundStyle(MobilePalette.muted)
                     }
 
@@ -231,7 +235,8 @@ struct IOSHostWidgetView: View {
                                 Text("↑ \(MobileFormat.rate(host.sendBytesPerSecond, compact: true))")
                                     .foregroundStyle(MobilePalette.secondary)
                             }
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .font(MobileType.monoMicro)
+                            .monospacedDigit()
                         }
 
                         MobileDualSparkline(
@@ -254,11 +259,13 @@ struct IOSHostWidgetView: View {
     private func compactReading(_ label: String, _ value: Double?, tint: Color, stale: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(MobileType.micro)
                 .foregroundStyle(MobilePalette.secondary)
             Text(MobileFormat.percent(value))
-                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .font(MobileType.cardMetric)
                 .monospacedDigit()
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
                 .foregroundStyle(MobilePalette.metricColor(value, primaryTint: tint, stale: stale))
         }
     }
@@ -269,11 +276,11 @@ struct IOSHostWidgetView: View {
                 MobileSlashMark(color: MobilePalette.pulse)
                     .frame(width: 13, height: 10)
                 Text("SSH Mon")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(MobileType.footnoteBold)
                     .foregroundStyle(MobilePalette.text)
             }
             Text("打开 App 登录组网账号或添加主机即可启用实时仪表。")
-                .font(.system(size: 11))
+                .font(MobileType.caption)
                 .foregroundStyle(MobilePalette.secondary)
             Spacer(minLength: 0)
         }

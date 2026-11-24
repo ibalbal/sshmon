@@ -2,6 +2,23 @@ import CryptoKit
 import Foundation
 import SSHMonMobileCore
 import SwiftTerm
+import UIKit
+
+public enum MobileTerminalFontStore {
+    public static let defaultsKey = "ios.terminal.fontSize.v1"
+    public static let defaultSize: CGFloat = 13.0
+
+    public static var currentSize: CGFloat {
+        let saved = UserDefaults.standard.double(forKey: defaultsKey)
+        guard saved >= 9.0, saved <= 24.0 else { return defaultSize }
+        return CGFloat(saved)
+    }
+
+    public static func save(_ size: CGFloat) {
+        let clamped = min(24.0, max(9.0, size))
+        UserDefaults.standard.set(Double(clamped), forKey: defaultsKey)
+    }
+}
 
 @MainActor
 public final class MobileTerminalSessionController: ObservableObject, Identifiable {
@@ -21,6 +38,10 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
     public let peerNodeID: String?
     public let sshConfig: MobileBridgeSSHConfig
 
+    /// Persistent `MobileTerminalView` owned by the session so switching tabs never recreates the emulator view (U3).
+    public let terminalView: MobileTerminalView
+    public var attachedTerminalView: MobileTerminalView? { terminalView }
+
     @Published public private(set) var phase: ConnectionPhase = .connecting
     @Published public var dynamicTitle: String = ""
     @Published public var isScrollLocked: Bool = false
@@ -28,9 +49,52 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
     @Published public var isCtrlActive: Bool = false
     @Published public var currentCols: Int = 80
     @Published public var currentRows: Int = 24
+    @Published public var fontSize: CGFloat = MobileTerminalFontStore.currentSize
     @Published public var pendingMultilinePaste: (text: String, lineCount: Int)?
 
-    public weak var attachedTerminalView: MobileTerminalView?
+    public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
+
+    private final class ViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @unchecked Sendable {
+        weak var owner: MobileTerminalSessionController?
+
+        func mobileTerminalSend(source: MobileTerminalView, data: Data) {
+            Task { @MainActor [weak owner] in owner?.sendData(data) }
+        }
+
+        func mobileTerminalSizeChanged(source: MobileTerminalView, cols: Int, rows: Int) {
+            Task { @MainActor [weak owner] in owner?.resize(cols: cols, rows: rows) }
+        }
+
+        func mobileTerminalSetTitle(source: MobileTerminalView, title: String) {
+            Task { @MainActor [weak owner] in owner?.dynamicTitle = title }
+        }
+
+        func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int) {
+            Task { @MainActor [weak owner] in
+                owner?.pendingMultilinePaste = (text, lineCount)
+            }
+        }
+
+        func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int) {
+            Task { @MainActor [weak owner] in
+                owner?.isScrollLocked = isScrollLocked
+                owner?.scrolledLinesFromBottom = scrolledLinesFromBottom
+            }
+        }
+
+        func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool) {
+            Task { @MainActor [weak owner] in owner?.isCtrlActive = isActive }
+        }
+
+        func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {
+            Task { @MainActor [weak owner] in
+                guard let owner else { return }
+                owner.fontSize = fontSize
+                MobileTerminalFontStore.save(fontSize)
+                owner.onFontSizePersisted?(fontSize)
+            }
+        }
+    }
 
     private final class OutputCoalescer: @unchecked Sendable {
         private let lock = NSLock()
@@ -71,9 +135,9 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
         }
     }
 
+    private let delegateBridge = ViewDelegateBridge()
     private var handle: Int64 = 0
     private var readerTask: Task<Void, Never>?
-    private var bufferedOutput: [Data] = []
     private let outputCoalescer = OutputCoalescer()
 
     public init(
@@ -90,6 +154,21 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
         self.serverID = serverID
         self.peerNodeID = peerNodeID
         self.sshConfig = sshConfig
+
+        let initialSize = MobileTerminalFontStore.currentSize
+        self.fontSize = initialSize
+        let view = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        view.setFontSize(initialSize)
+        self.terminalView = view
+        self.delegateBridge.owner = self
+        view.mobileDelegate = self.delegateBridge
+    }
+
+    public func applySharedFontSize(_ size: CGFloat) {
+        fontSize = size
+        if abs(terminalView.fontSize - size) >= 0.25 {
+            terminalView.setFontSize(size)
+        }
     }
 
     public func start() {
@@ -133,11 +212,9 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
                         chunk = Data(bytes: rawBytes, count: Int(rawLen))
                         SMMobile_FreeBytes(UnsafeMutableRawPointer(rawBytes))
                     }
-                    if !chunk.isEmpty {
-                        if coalescer.enqueue(chunk) {
-                            Task { @MainActor [weak self] in
-                                self?.flushCoalescedOutput()
-                            }
+                    if !chunk.isEmpty, coalescer.enqueue(chunk) {
+                        Task { @MainActor [weak self] in
+                            self?.flushCoalescedOutput()
                         }
                     }
                 } else if kind == 2 {
@@ -162,29 +239,7 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
     private func flushCoalescedOutput() {
         let batches = outputCoalescer.drain()
         for item in batches where !item.isEmpty {
-            deliverOutput(item)
-        }
-    }
-
-    private func deliverOutput(_ data: Data) {
-        if let tv = attachedTerminalView {
-            if !bufferedOutput.isEmpty {
-                for item in bufferedOutput { tv.feed(item) }
-                bufferedOutput.removeAll()
-            }
-            tv.feed(data)
-        } else {
-            if bufferedOutput.count < 256 {
-                bufferedOutput.append(data)
-            }
-        }
-    }
-
-    public func bindView(_ view: MobileTerminalView) {
-        attachedTerminalView = view
-        if !bufferedOutput.isEmpty {
-            for item in bufferedOutput { view.feed(item) }
-            bufferedOutput.removeAll()
+            terminalView.feed(item)
         }
     }
 
@@ -205,12 +260,12 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
             } else {
                 phase = .exited(code)
             }
-            deliverOutput(Data("\r\n\u{001B}[90m[会话已结束，退出码 \(code)]\u{001B}[0m\r\n".utf8))
+            terminalView.feed(Data("\r\n\u{001B}[90m[会话已结束，退出码 \(code)]\u{001B}[0m\r\n".utf8))
             return true
         case "error":
             let msg = meta.error ?? "终端连接失败"
             phase = .failed(msg)
-            deliverOutput(Data("\r\n\u{001B}[31m[连接错误] \(msg)\u{001B}[0m\r\n".utf8))
+            terminalView.feed(Data("\r\n\u{001B}[31m[连接错误] \(msg)\u{001B}[0m\r\n".utf8))
             return true
         default:
             return false
@@ -242,7 +297,7 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
     }
 
     public func reconnect() {
-        attachedTerminalView?.feedText("\r\n\u{001B}[36m[正在重新建立连接...]\u{001B}[0m\r\n")
+        terminalView.feedText("\r\n\u{001B}[36m[正在重新建立连接...]\u{001B}[0m\r\n")
         start()
     }
 
@@ -260,7 +315,6 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
 
 /// Deterministic UUIDv5 (SHA-1 OID namespace) matching server-alerts for non-UUID node IDs.
 enum DeterministicNodeUUID {
-    // RFC 4122 NameSpace_OID: 6ba7b812-9dad-11d1-80b4-00c04fd430c8
     private static let oidNamespaceBytes: [UInt8] = [
         0x6b, 0xa7, 0xb8, 0x12, 0x9d, 0xad, 0x11, 0xd1,
         0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
@@ -274,8 +328,8 @@ enum DeterministicNodeUUID {
         input.append(contentsOf: ("sshmon-node:" + nodeID).utf8)
         let digest = Array(Insecure.SHA1.hash(data: Data(input)))
         var bytes = Array(digest.prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50 // version 5
-        bytes[8] = (bytes[8] & 0x3F) | 0x80 // RFC 4122 variant
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
         return UUID(uuid: (
             bytes[0], bytes[1], bytes[2], bytes[3],
             bytes[4], bytes[5], bytes[6], bytes[7],

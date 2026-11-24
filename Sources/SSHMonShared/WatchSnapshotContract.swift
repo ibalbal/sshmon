@@ -222,6 +222,7 @@ public enum WatchSyncContract {
     public static let widgetL1FreshnessInterval: TimeInterval = 12 * 60
     public static let requestTimeoutSeconds: TimeInterval = 6.0
     public static let wcSessionMaximumCatalogBytes: Int = 52_000
+    public static let wcReplyMaximumBytes: Int = 48 * 1024
     public static let backgroundContextMinInterval: TimeInterval = 15.0
 
     public static var requestSyncMessage: [String: String] {
@@ -253,6 +254,36 @@ public enum WatchSyncContract {
             dict[authStateKey] = authState.rawValue
         }
         return dict
+    }
+
+    /// Builds a lightweight reply or must-deliver event dictionary without `catalogData`,
+    /// guaranteed under 48 KB so `WCSession.sendMessage` reply handlers never hit `WCErrorCodePayloadTooLarge`.
+    public static func makeReplyDictionary(
+        serverURL: String,
+        watchToken: String,
+        explicitClear: Bool = false,
+        authState: WatchPhoneAuthState? = nil,
+        syncedAt: Date = Date()
+    ) -> [String: Any] {
+        var dict: [String: Any] = [
+            serverURLKey: serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            watchTokenKey: watchToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            syncedAtKey: syncedAt.timeIntervalSince1970 * 1000.0,
+            explicitClearKey: explicitClear,
+        ]
+        if let authState {
+            dict[authStateKey] = authState.rawValue
+        }
+        let encodedBytes = serializedSizeBytes(dict)
+        assert(encodedBytes < wcReplyMaximumBytes, "WatchSyncContract reply payload (\(encodedBytes) B) must be < 48 KB")
+        return dict
+    }
+
+    public static func serializedSizeBytes(_ dictionary: [String: Any]) -> Int {
+        if let data = try? PropertyListSerialization.data(fromPropertyList: dictionary, format: .binary, options: 0) {
+            return data.count
+        }
+        return 0
     }
 
     public static func parse(_ dictionary: [String: Any]) -> WatchSyncPayload {
@@ -345,6 +376,256 @@ public enum WatchSyncContract {
             return nil
         }
         return uuid
+    }
+
+    /// Monotonic deduplication & disconnect recovery gate shared by `WatchLink.ingest(_:)`.
+    public static func evaluateIngest(
+        _ payload: WatchSyncPayload,
+        disconnectedAt: Date?,
+        lastSyncedAt: Date?,
+        lastSyncedHadCatalog: Bool,
+        isConfigured: Bool
+    ) -> WatchSyncIngestDecision {
+        guard payload.hasMeaningfulContent else {
+            return .ignoreEmpty
+        }
+
+        if let disconnectedAt {
+            guard let incomingAt = payload.syncedAt, incomingAt > disconnectedAt else {
+                return .ignoreBeforeDisconnect
+            }
+        }
+
+        if let incomingAt = payload.syncedAt, let lastAt = lastSyncedAt {
+            let delta = incomingAt.timeIntervalSince(lastAt)
+            if delta < -0.001 {
+                return .ignoreStaleTimestamp
+            }
+            if abs(delta) <= 0.001 {
+                if payload.isExplicitClear {
+                    return isConfigured ? .applyClear : .ignoreDuplicate
+                }
+                if isConfigured {
+                    let upgradesMissingCatalog = (payload.catalog != nil) && !lastSyncedHadCatalog
+                    if !upgradesMissingCatalog {
+                        return .ignoreDuplicate
+                    }
+                }
+            }
+        }
+
+        if payload.isExplicitClear {
+            return .applyClear
+        }
+        if payload.authState == .unauthenticated {
+            return .notifyUnauthenticated
+        }
+        return .applyState
+    }
+}
+
+public enum WatchSyncIngestDecision: Equatable, Sendable {
+    case ignoreEmpty
+    case ignoreBeforeDisconnect
+    case ignoreStaleTimestamp
+    case ignoreDuplicate
+    case notifyUnauthenticated
+    case applyClear
+    case applyState
+}
+
+/// Unified WatchConnectivity state machine shared by iOS and watchOS `WatchLink` singletons.
+public enum WatchLinkState: String, Codable, Equatable, Sendable {
+    case inactive
+    case notPaired
+    case appNotInstalled
+    case backgroundOnly
+    case reachable
+
+    public var iosSummary: String {
+        switch self {
+        case .inactive: return "等待连接"
+        case .notPaired: return "未配对手表"
+        case .appNotInstalled: return "未安装手表应用"
+        case .backgroundOnly: return "后台上下文同步"
+        case .reachable: return "蓝牙直连可达"
+        }
+    }
+
+    public var watchSummary: String {
+        switch self {
+        case .inactive: return "等待连接"
+        case .notPaired: return "未配对 iPhone"
+        case .appNotInstalled: return "等待安装手机端 SSH Mon"
+        case .backgroundOnly: return "待机"
+        case .reachable: return "iPhone 蓝牙可达"
+        }
+    }
+}
+
+/// Cross-platform WatchConnectivity diagnostics snapshot shared by iOS and watchOS settings pages.
+public struct WatchLinkDiagnostics: Equatable, Sendable {
+    public enum Platform: String, Codable, Equatable, Sendable {
+        case ios
+        case watch
+    }
+
+    public enum ActivationState: String, Codable, Equatable, Sendable {
+        case notSupported
+        case notActivated
+        case inactive
+        case activated
+
+        public var label: String {
+            switch self {
+            case .notSupported: return "不支持 (notSupported)"
+            case .notActivated: return "未激活 (notActivated)"
+            case .inactive: return "非活跃 (inactive)"
+            case .activated: return "已激活 (activated)"
+            }
+        }
+
+        public var shortLabel: String {
+            switch self {
+            case .notSupported: return "不支持"
+            case .notActivated: return "未激活"
+            case .inactive: return "非活跃"
+            case .activated: return "已激活"
+            }
+        }
+    }
+
+    public struct RecordedError: Equatable, Sendable {
+        public var domain: String
+        public var code: Int
+        public var message: String
+        public var recordedAt: Date
+
+        public init(domain: String, code: Int, message: String, recordedAt: Date = Date()) {
+            self.domain = domain
+            self.code = code
+            self.message = message
+            self.recordedAt = recordedAt
+        }
+
+        public init(error: any Error, recordedAt: Date = Date()) {
+            let nsError = error as NSError
+            self.domain = nsError.domain
+            self.code = nsError.code
+            self.message = nsError.localizedDescription
+            self.recordedAt = recordedAt
+        }
+
+        public var summary: String {
+            "\(domain) (\(code)): \(message)"
+        }
+    }
+
+    public var platform: Platform
+    public var activationState: ActivationState
+    public var isPaired: Bool?
+    public var isWatchAppInstalled: Bool?
+    public var isCompanionAppInstalled: Bool?
+    public var isReachable: Bool
+    public var isComplicationEnabled: Bool?
+    public var bundleID: String
+    public var companionBundleID: String?
+    public var outstandingUserInfoTransfers: Int
+    public var lastContextSentAt: Date?
+    public var lastContextReceivedAt: Date?
+    public var lastUserInfoSentAt: Date?
+    public var lastUserInfoReceivedAt: Date?
+    public var lastComplicationSentAt: Date?
+    public var lastMessageSentAt: Date?
+    public var lastMessageReceivedAt: Date?
+    public var lastError: RecordedError?
+
+    public init(
+        platform: Platform,
+        activationState: ActivationState = .notActivated,
+        isPaired: Bool? = nil,
+        isWatchAppInstalled: Bool? = nil,
+        isCompanionAppInstalled: Bool? = nil,
+        isReachable: Bool = false,
+        isComplicationEnabled: Bool? = nil,
+        bundleID: String = "",
+        companionBundleID: String? = nil,
+        outstandingUserInfoTransfers: Int = 0,
+        lastContextSentAt: Date? = nil,
+        lastContextReceivedAt: Date? = nil,
+        lastUserInfoSentAt: Date? = nil,
+        lastUserInfoReceivedAt: Date? = nil,
+        lastComplicationSentAt: Date? = nil,
+        lastMessageSentAt: Date? = nil,
+        lastMessageReceivedAt: Date? = nil,
+        lastError: RecordedError? = nil
+    ) {
+        self.platform = platform
+        self.activationState = activationState
+        self.isPaired = isPaired
+        self.isWatchAppInstalled = isWatchAppInstalled
+        self.isCompanionAppInstalled = isCompanionAppInstalled
+        self.isReachable = isReachable
+        self.isComplicationEnabled = isComplicationEnabled
+        self.bundleID = bundleID
+        self.companionBundleID = companionBundleID
+        self.outstandingUserInfoTransfers = outstandingUserInfoTransfers
+        self.lastContextSentAt = lastContextSentAt
+        self.lastContextReceivedAt = lastContextReceivedAt
+        self.lastUserInfoSentAt = lastUserInfoSentAt
+        self.lastUserInfoReceivedAt = lastUserInfoReceivedAt
+        self.lastComplicationSentAt = lastComplicationSentAt
+        self.lastMessageSentAt = lastMessageSentAt
+        self.lastMessageReceivedAt = lastMessageReceivedAt
+        self.lastError = lastError
+    }
+
+    private static func formatTimestamp(_ date: Date?) -> String {
+        guard let date else { return "—" }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
+    private static func formatBool(_ value: Bool?) -> String {
+        guard let value else { return "—" }
+        return value ? "是 (true)" : "否 (false)"
+    }
+
+    public func formattedReport() -> String {
+        var lines: [String] = [
+            "SSH Mon WatchLink Diagnostics (\(platform.rawValue))",
+            "activationState: \(activationState.label)",
+        ]
+        if platform == .ios {
+            lines.append("isPaired: \(Self.formatBool(isPaired))")
+            lines.append("isWatchAppInstalled: \(Self.formatBool(isWatchAppInstalled))")
+            lines.append("isComplicationEnabled: \(Self.formatBool(isComplicationEnabled))")
+        } else {
+            lines.append("isCompanionAppInstalled: \(Self.formatBool(isCompanionAppInstalled))")
+        }
+        lines.append("isReachable: \(Self.formatBool(isReachable))")
+        lines.append("bundleID: \(bundleID.isEmpty ? "—" : bundleID)")
+        if platform == .watch {
+            let companion = (companionBundleID?.isEmpty == false) ? companionBundleID! : "—"
+            lines.append("companionBundleID: \(companion)")
+        }
+        lines.append("outstandingUserInfoTransfers: \(outstandingUserInfoTransfers)")
+        lines.append("lastContextSentAt: \(Self.formatTimestamp(lastContextSentAt))")
+        lines.append("lastContextReceivedAt: \(Self.formatTimestamp(lastContextReceivedAt))")
+        lines.append("lastUserInfoSentAt: \(Self.formatTimestamp(lastUserInfoSentAt))")
+        lines.append("lastUserInfoReceivedAt: \(Self.formatTimestamp(lastUserInfoReceivedAt))")
+        if platform == .ios {
+            lines.append("lastComplicationSentAt: \(Self.formatTimestamp(lastComplicationSentAt))")
+        }
+        lines.append("lastMessageSentAt: \(Self.formatTimestamp(lastMessageSentAt))")
+        lines.append("lastMessageReceivedAt: \(Self.formatTimestamp(lastMessageReceivedAt))")
+        if let lastError {
+            lines.append("lastWCError: \(lastError.summary) @ \(Self.formatTimestamp(lastError.recordedAt))")
+        } else {
+            lines.append("lastWCError: 无")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 

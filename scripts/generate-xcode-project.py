@@ -273,7 +273,7 @@ targets = []
 source_references = {}
 for name, source_path, product, file_type, product_type, libraries in specs:
     sources = []
-    paths = list((ROOT / source_path).glob('*.swift'))
+    paths = list((ROOT / source_path).rglob('*.swift')) if name == 'SSHMonIOS' else list((ROOT / source_path).glob('*.swift'))
     if name in ('SSHMonWatch', 'SSHMonWatchWidget'):
         paths += list((ROOT / 'Watch' / 'Shared').glob('*.swift'))
     if name in ('SSHMonIOS', 'SSHMonIOSWidget'):

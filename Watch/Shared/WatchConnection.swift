@@ -175,6 +175,7 @@ enum WatchConnection {
     private static let disconnectedAtKey = "watch.phone.disconnectedAt.v2"
     private static let lastPhonePushAtKey = "watch.phone.lastPushAt.v2"
     private static let lastPhonePayloadSyncedAtKey = "watch.phone.lastPayloadSyncedAt.v2"
+    private static let lastPhonePayloadHadCatalogKey = "watch.phone.lastPayloadHadCatalog.v2"
     private static let lastCacheUpdatedAtKey = "watch.cache.updatedAt.v2"
     private static let savedChannelKey = "watch.cache.channel.v2"
     private static let selectedHostKey = "watch.selected-host.v2"
@@ -270,12 +271,18 @@ enum WatchConnection {
         return seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil
     }
 
-    static func setLastPhonePayloadSyncedAt(_ date: Date?) {
+    static func setLastPhonePayloadSyncedAt(_ date: Date?, hadCatalog: Bool = true) {
         if let date, date.timeIntervalSince1970.isFinite, date.timeIntervalSince1970 > 0 {
             defaults.set(date.timeIntervalSince1970, forKey: lastPhonePayloadSyncedAtKey)
+            defaults.set(hadCatalog, forKey: lastPhonePayloadHadCatalogKey)
         } else {
             defaults.removeObject(forKey: lastPhonePayloadSyncedAtKey)
+            defaults.removeObject(forKey: lastPhonePayloadHadCatalogKey)
         }
+    }
+
+    static var lastPhonePayloadHadCatalog: Bool {
+        defaults.bool(forKey: lastPhonePayloadHadCatalogKey)
     }
 
     static var lastCacheUpdatedAt: Date? {
@@ -435,6 +442,7 @@ enum WatchConnection {
         let store = defaults
         let keysToRemove = [
             serverURLKey, pairedKey, lastPhonePushAtKey, lastPhonePayloadSyncedAtKey,
+            lastPhonePayloadHadCatalogKey,
             lastCacheUpdatedAtKey, savedChannelKey, selectedHostKey,
             "watch.source.v1", "watch.mac.address.v1", "watch.server.address.v1",
             "watch.mac.selected-host.v1", "watch.server.selected-host.v1"

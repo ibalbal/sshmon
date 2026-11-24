@@ -213,13 +213,31 @@ final class PersistenceTests: XCTestCase, @unchecked Sendable {
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970
         let original = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(snapshot)) as? [String: Any])
         let file = dir.appendingPathComponent(id.uuidString.lowercased() + ".json")
-        for (key, badValue) in [("cpuPercent", 900 as Any), ("receiveBytesPerSecond", -1 as Any),
-                                 ("temperatureCelsius", 900 as Any), ("name", "bad\nname" as Any),
-                                 ("cpuHistory", [["sampledAt": Date().timeIntervalSince1970 * 1_000, "value": 900]] as Any)] {
+
+        // Structural/version/identity tampering must be rejected outright.
+        for (key, badValue) in [("schemaVersion", 99 as Any), ("hostID", UUID().uuidString as Any)] {
             var object = original; object[key] = badValue
             try JSONSerialization.data(withJSONObject: object).write(to: file)
             do { _ = try await store.read(hostID: id); XCTFail("Expected rejection for \(key)") }
             catch { XCTAssertEqual(error as? SnapshotStoreError, .invalidSnapshot) }
         }
+
+        // Out-of-range metrics and control characters are sanitized on decode and never bypass validation.
+        var dirty = original
+        dirty["cpuPercent"] = 900
+        dirty["receiveBytesPerSecond"] = -1
+        dirty["temperatureCelsius"] = 900
+        dirty["name"] = "bad\nname"
+        dirty["cpuHistory"] = [["sampledAt": Date().timeIntervalSince1970 * 1_000, "value": 900]]
+        try JSONSerialization.data(withJSONObject: dirty).write(to: file)
+        let rawLoaded = try await store.read(hostID: id)
+        let sanitized = try XCTUnwrap(rawLoaded)
+        XCTAssertTrue(sanitized.isValid)
+        XCTAssertNil(sanitized.cpuPercent)
+        XCTAssertNil(sanitized.receiveBytesPerSecond)
+        XCTAssertNil(sanitized.temperatureCelsius)
+        XCTAssertEqual(sanitized.name, "badname")
+        XCTAssertEqual(sanitized.cpuHistory.count, 1)
+        XCTAssertNil(sanitized.cpuHistory.first?.value)
     }
 }

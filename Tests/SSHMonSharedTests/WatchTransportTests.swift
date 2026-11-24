@@ -390,4 +390,148 @@ final class WatchTransportTests: XCTestCase {
         XCTAssertEqual(effective, staleSyncedAt)
         XCTAssertFalse(WatchSyncContract.isFreshWidgetCache(hasCatalog: true, updatedAt: effective, now: now))
     }
+
+    func testWatchLinkDiagnosticsFormattingAndErrorRecording() {
+        let ts = Date(timeIntervalSince1970: 1_731_945_600)
+        let wcErr = NSError(domain: "WCErrorDomain", code: 7018, userInfo: [NSLocalizedDescriptionKey: "Companion app not installed"])
+        let iosDiag = WatchLinkDiagnostics(
+            platform: .ios,
+            activationState: .activated,
+            isPaired: true,
+            isWatchAppInstalled: true,
+            isReachable: false,
+            isComplicationEnabled: true,
+            bundleID: "com.sshmon.ios",
+            outstandingUserInfoTransfers: 2,
+            lastContextSentAt: ts,
+            lastComplicationSentAt: ts,
+            lastError: WatchLinkDiagnostics.RecordedError(error: wcErr, recordedAt: ts)
+        )
+        let iosReport = iosDiag.formattedReport()
+        XCTAssertTrue(iosReport.contains("activationState: 已激活 (activated)"))
+        XCTAssertTrue(iosReport.contains("isPaired: 是 (true)"))
+        XCTAssertTrue(iosReport.contains("isWatchAppInstalled: 是 (true)"))
+        XCTAssertTrue(iosReport.contains("isComplicationEnabled: 是 (true)"))
+        XCTAssertTrue(iosReport.contains("isReachable: 否 (false)"))
+        XCTAssertTrue(iosReport.contains("bundleID: com.sshmon.ios"))
+        XCTAssertTrue(iosReport.contains("outstandingUserInfoTransfers: 2"))
+        XCTAssertTrue(iosReport.contains("WCErrorDomain (7018): Companion app not installed"))
+
+        let watchDiag = WatchLinkDiagnostics(
+            platform: .watch,
+            activationState: .activated,
+            isCompanionAppInstalled: true,
+            isReachable: true,
+            bundleID: "com.sshmon.ios.watchkitapp",
+            companionBundleID: "com.sshmon.ios",
+            outstandingUserInfoTransfers: 0,
+            lastContextReceivedAt: ts,
+            lastMessageSentAt: ts,
+            lastMessageReceivedAt: ts
+        )
+        let watchReport = watchDiag.formattedReport()
+        XCTAssertTrue(watchReport.contains("isCompanionAppInstalled: 是 (true)"))
+        XCTAssertTrue(watchReport.contains("companionBundleID: com.sshmon.ios"))
+        XCTAssertTrue(watchReport.contains("lastWCError: 无"))
+    }
+
+    func testLightReplyStaysUnder48KBAndMonotonicIngestGateHandlesDisconnectAndCatalogUpgrade() {
+        let t0 = Date(timeIntervalSince1970: 1_731_950_000)
+        let scopedToken = "smw_" + String(repeating: "f0e1d2", count: 8)
+        let reply = WatchSyncContract.makeReplyDictionary(
+            serverURL: "https://mesh.example.com",
+            watchToken: scopedToken,
+            explicitClear: false,
+            authState: .authenticated,
+            syncedAt: t0
+        )
+        XCTAssertNil(reply[WatchSyncContract.catalogDataKey])
+        let byteSize = WatchSyncContract.serializedSizeBytes(reply)
+        XCTAssertGreaterThan(byteSize, 0)
+        XCTAssertLessThan(byteSize, WatchSyncContract.wcReplyMaximumBytes)
+
+        let parsedReply = WatchSyncContract.parse(reply)
+        XCTAssertEqual(parsedReply.serverURL, "https://mesh.example.com")
+        XCTAssertEqual(parsedReply.watchToken, scopedToken)
+        XCTAssertNil(parsedReply.catalog)
+        XCTAssertEqual(parsedReply.syncedAt, t0)
+
+        // 1. Light reply arrives first at t0 (no catalog) -> accepted
+        XCTAssertEqual(
+            WatchSyncContract.evaluateIngest(
+                parsedReply,
+                disconnectedAt: nil,
+                lastSyncedAt: nil,
+                lastSyncedHadCatalog: false,
+                isConfigured: false
+            ),
+            .applyState
+        )
+
+        // 2. Full applicationContext with the SAME syncedAt (t0) arrives shortly after WITH catalog -> accepted (C5 upgrade!)
+        let host = HostSnapshot(hostID: UUID(), name: "edge-01", status: .connected, sampledAt: t0, cpuPercent: 19)
+        var fullPayload = parsedReply
+        fullPayload.catalog = WatchCatalog(hosts: [host], generatedAt: t0)
+        XCTAssertEqual(
+            WatchSyncContract.evaluateIngest(
+                fullPayload,
+                disconnectedAt: nil,
+                lastSyncedAt: t0,
+                lastSyncedHadCatalog: false,
+                isConfigured: true
+            ),
+            .applyState
+        )
+
+        // 3. Re-delivering the exact same full context when catalog is already stored -> ignored as duplicate
+        XCTAssertEqual(
+            WatchSyncContract.evaluateIngest(
+                fullPayload,
+                disconnectedAt: nil,
+                lastSyncedAt: t0,
+                lastSyncedHadCatalog: true,
+                isConfigured: true
+            ),
+            .ignoreDuplicate
+        )
+
+        // 4. Out-of-order older payload (t0 - 5s) -> ignored
+        var olderPayload = fullPayload
+        olderPayload.syncedAt = t0.addingTimeInterval(-5)
+        XCTAssertEqual(
+            WatchSyncContract.evaluateIngest(
+                olderPayload,
+                disconnectedAt: nil,
+                lastSyncedAt: t0,
+                lastSyncedHadCatalog: true,
+                isConfigured: true
+            ),
+            .ignoreStaleTimestamp
+        )
+
+        // 5. User disconnects on watch at t0 + 10s: old context (t0) is ignored, newer push (t0 + 20s) auto-recovers (C6)
+        let disconnectAt = t0.addingTimeInterval(10)
+        XCTAssertEqual(
+            WatchSyncContract.evaluateIngest(
+                fullPayload,
+                disconnectedAt: disconnectAt,
+                lastSyncedAt: nil,
+                lastSyncedHadCatalog: false,
+                isConfigured: false
+            ),
+            .ignoreBeforeDisconnect
+        )
+        var newerPayload = fullPayload
+        newerPayload.syncedAt = t0.addingTimeInterval(20)
+        XCTAssertEqual(
+            WatchSyncContract.evaluateIngest(
+                newerPayload,
+                disconnectedAt: disconnectAt,
+                lastSyncedAt: nil,
+                lastSyncedHadCatalog: false,
+                isConfigured: false
+            ),
+            .applyState
+        )
+    }
 }

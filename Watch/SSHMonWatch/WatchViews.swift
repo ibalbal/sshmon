@@ -16,15 +16,15 @@ private final class WatchFleetUIState: ObservableObject {
 
 struct WatchFleetView: View {
     @ObservedObject var model: WatchModel
-    @ObservedObject private var phoneSync = WatchPhoneSync.shared
+    @ObservedObject private var link = WatchLink.shared
     @StateObject private var ui = WatchFleetUIState()
 
     private var companionInstalled: Bool {
-        phoneSync.isCompanionAppInstalled
+        link.isCompanionAppInstalled
     }
 
     private var phoneReachable: Bool {
-        model.isPhoneReachable || phoneSync.isPhoneReachable
+        link.isReachable
     }
 
     var body: some View {
@@ -319,16 +319,16 @@ private final class WatchSetupSheetState: ObservableObject {
 
 struct WatchSetupView: View {
     @ObservedObject var model: WatchModel
-    @ObservedObject private var phoneSync = WatchPhoneSync.shared
+    @ObservedObject private var link = WatchLink.shared
     @Environment(\.dismiss) private var dismiss
     @StateObject private var sheet = WatchSetupSheetState()
 
     private var companionInstalled: Bool {
-        phoneSync.isCompanionAppInstalled
+        link.isCompanionAppInstalled
     }
 
     private var phoneReachable: Bool {
-        model.isPhoneReachable || phoneSync.isPhoneReachable
+        link.isReachable
     }
 
     var body: some View {
@@ -365,11 +365,7 @@ struct WatchSetupView: View {
                                 Text("iPhone 蓝牙")
                                     .font(.system(size: 12, weight: .semibold))
                                 Spacer(minLength: 2)
-                                Text(
-                                    !companionInstalled
-                                        ? "等待安装手机端 SSH Mon"
-                                        : (phoneReachable ? "iPhone 蓝牙可达" : "待机")
-                                )
+                                Text(link.state.watchSummary)
                                 .font(.system(size: 11))
                                 .foregroundStyle(
                                     !companionInstalled
@@ -494,8 +490,13 @@ struct WatchSetupView: View {
                         }
                     }
                 }
+
+                diagnosticsSection
             }
             .navigationTitle("跨端同步状态")
+            .onAppear {
+                link.refreshDiagnostics()
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { dismiss() }
@@ -511,6 +512,43 @@ struct WatchSetupView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        let diag = link.diagnostics
+        return Section("连接诊断") {
+            diagRow("链路状态", link.state.rawValue)
+            diagRow("激活状态", diag.activationState.shortLabel)
+            diagRow("手机应用已装", diag.isCompanionAppInstalled.map { $0 ? "是" : "否" } ?? "—")
+            diagRow("实时可达", diag.isReachable ? "是" : "否")
+            diagRow("待发队列", "\(diag.outstandingUserInfoTransfers)")
+            diagStack("本端包名", diag.bundleID.isEmpty ? "—" : diag.bundleID)
+            diagStack("配对包名", (diag.companionBundleID?.isEmpty == false) ? diag.companionBundleID! : "—")
+            diagRow("Context 收", WatchFormat.time(diag.lastContextReceivedAt))
+            diagRow("UserInfo 收", WatchFormat.time(diag.lastUserInfoReceivedAt))
+            diagRow("Msg 发/收", "\(WatchFormat.time(diag.lastMessageSentAt))/\(WatchFormat.time(diag.lastMessageReceivedAt))")
+            diagStack("最近错误", diag.lastError?.summary ?? "无", warning: diag.lastError != nil)
+        }
+    }
+
+    private func diagRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(WatchPalette.secondary)
+            Spacer(minLength: 4)
+            Text(value).monospacedDigit()
+        }
+        .font(.system(size: 11))
+    }
+
+    private func diagStack(_ label: String, _ value: String, warning: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(WatchPalette.secondary)
+            Text(value)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(warning ? WatchPalette.warning : WatchPalette.text)
         }
     }
 }

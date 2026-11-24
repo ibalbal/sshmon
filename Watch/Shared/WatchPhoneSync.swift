@@ -14,14 +14,17 @@ enum WatchPullResult: Sendable {
     case transportError(String)
 }
 
+enum WatchIngestOutcome: Equatable, Sendable {
+    case ignored
+    case unauthenticated
+    case cleared
+    case applied(WatchSyncPayload)
+}
+
 private final class SyncContinuationGate: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<WatchPullResult, Never>?
-
-    init(_ continuation: CheckedContinuation<WatchPullResult, Never>) {
-        self.continuation = continuation
-    }
-
+    init(_ continuation: CheckedContinuation<WatchPullResult, Never>) { self.continuation = continuation }
     @discardableResult
     func resume(with value: WatchPullResult) -> Bool {
         lock.lock()
@@ -34,138 +37,182 @@ private final class SyncContinuationGate: @unchecked Sendable {
     }
 }
 
+/// Single source of truth for watchOS WatchConnectivity state, monotonic payload deduplication, and disconnect recovery.
 @MainActor
-final class WatchPhoneSync: NSObject, ObservableObject {
-    static let shared = WatchPhoneSync()
+final class WatchLink: NSObject, ObservableObject {
+    static let shared = WatchLink()
 
-    @Published private(set) var isPhoneReachable = false
-    @Published private(set) var isCompanionAppInstalled = true
-    @Published private(set) var isActivated = false
+    @Published private(set) var state: WatchLinkState = .inactive
+    @Published private(set) var isPaired: Bool = WatchConnection.isPaired
+    @Published private(set) var diagnostics = WatchLinkDiagnostics(
+        platform: .watch,
+        bundleID: Bundle.main.bundleIdentifier ?? "",
+        companionBundleID: (Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") as? String) ?? ""
+    )
 
-    private var onPayloadReceived: (@MainActor (WatchSyncPayload) -> Void)?
-    private var onReachabilityChanged: (@MainActor (Bool) -> Void)?
-    private var onCompanionInstalledChanged: (@MainActor (Bool) -> Void)?
+    var isReachable: Bool { state == .reachable }
+    var isCompanionAppInstalled: Bool { state != .appNotInstalled }
 
-    private override init() {
-        super.init()
-    }
+    private var onIngested: (@MainActor (WatchSyncPayload) -> Void)?
+    private var onStateChanged: (@MainActor (WatchLinkState) -> Void)?
+
+    private override init() { super.init() }
 
     func bind(
-        onPayload: @escaping @MainActor (WatchSyncPayload) -> Void,
-        onReachability: @escaping @MainActor (Bool) -> Void,
-        onCompanionInstalled: (@MainActor (Bool) -> Void)? = nil
+        onIngested: @escaping @MainActor (WatchSyncPayload) -> Void,
+        onStateChanged: @escaping @MainActor (WatchLinkState) -> Void
     ) {
-        self.onPayloadReceived = onPayload
-        self.onReachabilityChanged = onReachability
-        self.onCompanionInstalledChanged = onCompanionInstalled
+        self.onIngested = onIngested
+        self.onStateChanged = onStateChanged
     }
 
     func activate() {
         #if canImport(WatchConnectivity)
-        guard WCSession.isSupported() else { return }
-        let session = WCSession.default
-        if session.delegate !== self {
-            session.delegate = self
+        guard WCSession.isSupported() else {
+            state = .inactive
+            diagnostics.activationState = .notSupported
+            return
         }
+        let session = WCSession.default
+        if session.delegate !== self { session.delegate = self }
+        refreshSessionState(session)
         if session.activationState == .activated {
-            isActivated = true
-            let companionInstalled = Self.readCompanionInstalled(session)
-            if isCompanionAppInstalled != companionInstalled {
-                isCompanionAppInstalled = companionInstalled
-                onCompanionInstalledChanged?(companionInstalled)
+            if !session.receivedApplicationContext.isEmpty {
+                diagnostics.lastContextReceivedAt = diagnostics.lastContextReceivedAt ?? Date()
+                _ = ingest(WatchSyncContract.parse(session.receivedApplicationContext))
             }
-            let reachable = session.isReachable
-            if isPhoneReachable != reachable {
-                isPhoneReachable = reachable
-            }
-            let contextPayload = WatchSyncContract.parse(session.receivedApplicationContext)
-            ingestInitialContextIfNeeded(contextPayload)
         } else {
             session.activate()
         }
+        #else
+        state = .inactive
+        diagnostics.activationState = .notSupported
         #endif
     }
 
-    func checkCachedApplicationContext() {
+    func refreshDiagnostics() {
         #if canImport(WatchConnectivity)
-        guard WCSession.isSupported() else { return }
-        let session = WCSession.default
-        guard session.activationState == .activated else { return }
-        let payload = WatchSyncContract.parse(session.receivedApplicationContext)
-        ingestInitialContextIfNeeded(payload)
+        guard WCSession.isSupported() else {
+            state = .inactive
+            diagnostics.activationState = .notSupported
+            return
+        }
+        refreshSessionState(WCSession.default)
+        #else
+        state = .inactive
+        diagnostics.activationState = .notSupported
         #endif
     }
 
-    func requestSyncFromPhone(
-        timeout: TimeInterval = WatchSyncContract.requestTimeoutSeconds,
-        userInitiated: Bool = false
-    ) async -> WatchPullResult {
+    func disconnect() throws {
+        try WatchCredential.delete()
+        WatchConnection.clearAll(markDisconnected: true)
+        isPaired = false
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    @discardableResult
+    func ingest(_ payload: WatchSyncPayload, reloadWidgets: Bool = true, notifySubscriber: Bool = true) -> WatchIngestOutcome {
+        let decision = WatchSyncContract.evaluateIngest(
+            payload,
+            disconnectedAt: WatchConnection.disconnectedAt,
+            lastSyncedAt: WatchConnection.lastPhonePayloadSyncedAt,
+            lastSyncedHadCatalog: WatchConnection.lastPhonePayloadHadCatalog && WatchConnection.cached() != nil,
+            isConfigured: WatchConnection.isConfigured
+        )
+
+        switch decision {
+        case .ignoreEmpty, .ignoreBeforeDisconnect, .ignoreStaleTimestamp, .ignoreDuplicate:
+            return .ignored
+        case .notifyUnauthenticated:
+            if notifySubscriber { onIngested?(payload) }
+            return .unauthenticated
+        case .applyClear:
+            try? WatchCredential.delete()
+            WatchConnection.clearAll(markDisconnected: false)
+            if let syncedAt = payload.syncedAt {
+                WatchConnection.setLastPhonePayloadSyncedAt(syncedAt, hadCatalog: false)
+            }
+            isPaired = false
+            if reloadWidgets { WidgetCenter.shared.reloadAllTimelines() }
+            if notifySubscriber { onIngested?(payload) }
+            return .cleared
+        case .applyState:
+            if let serverURL = payload.serverURL {
+                WatchConnection.setServerURL(serverURL)
+                if serverURL.isEmpty { try? WatchCredential.delete() }
+            } else if payload.rejectedServerURL != nil {
+                WatchConnection.setServerURL("")
+                try? WatchCredential.delete()
+            }
+            if let watchToken = payload.watchToken {
+                if watchToken.isEmpty {
+                    try? WatchCredential.delete()
+                } else if payload.serverURL != "", payload.rejectedServerURL == nil, !WatchConnection.serverURL.isEmpty {
+                    try? WatchCredential.save(watchToken)
+                }
+            }
+            WatchConnection.setPaired(true)
+            isPaired = true
+            let savedCatalog = payload.catalog.map { WatchConnection.save($0, channel: .iphoneBluetooth, syncedAt: payload.syncedAt) } ?? false
+            if let syncedAt = payload.syncedAt {
+                WatchConnection.setLastPhonePayloadSyncedAt(syncedAt, hadCatalog: savedCatalog || payload.catalog != nil)
+            }
+            if reloadWidgets { WidgetCenter.shared.reloadAllTimelines() }
+            if notifySubscriber { onIngested?(payload) }
+            return .applied(payload)
+        }
+    }
+
+    func requestSyncFromPhone(timeout: TimeInterval = WatchSyncContract.requestTimeoutSeconds, userInitiated: Bool = false) async -> WatchPullResult {
         #if canImport(WatchConnectivity)
         guard WCSession.isSupported() else { return .notReachable }
         activate()
         let session = WCSession.default
         if session.activationState != .activated {
             for _ in 0..<15 {
-                if Task.isCancelled || session.activationState == .activated {
-                    break
-                }
+                if Task.isCancelled || session.activationState == .activated { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
+        refreshSessionState(session)
+        if state == .appNotInstalled { return .companionNotInstalled }
 
-        let activated = session.activationState == .activated
-        isActivated = activated
-        let companionInstalled = activated ? Self.readCompanionInstalled(session) : true
-        if isCompanionAppInstalled != companionInstalled {
-            isCompanionAppInstalled = companionInstalled
-            onCompanionInstalledChanged?(companionInstalled)
-        }
-        let reachable = activated && session.isReachable
-        isPhoneReachable = reachable
-
-        if activated && !companionInstalled {
-            return .companionNotInstalled
-        }
-
-        if !reachable {
-            if userInitiated, activated, let fallbackResult = consumeManualContextIfEligible(session) {
-                return fallbackResult
+        if state != .reachable {
+            if state != .inactive {
+                let ctxPayload = WatchSyncContract.parse(session.receivedApplicationContext)
+                switch ingest(ctxPayload, reloadWidgets: true, notifySubscriber: false) {
+                case .applied(let applied): return .synced(applied)
+                case .cleared: return .synced(ctxPayload)
+                case .unauthenticated: if !WatchConnection.isConfigured || userInitiated { return .unauthenticatedOnPhone }
+                case .ignored: break
+                }
             }
             return .notReachable
         }
 
-        let result = await Self.sendRequestSyncMessage(timeout: timeout)
+        diagnostics.lastMessageSentAt = Date()
+        let rawResult = await Self.sendRequestSyncMessage(timeout: timeout)
+        refreshSessionState(session)
 
-        let postActivated = session.activationState == .activated
-        isActivated = postActivated
-        let postInstalled = postActivated ? Self.readCompanionInstalled(session) : true
-        if isCompanionAppInstalled != postInstalled {
-            isCompanionAppInstalled = postInstalled
-            onCompanionInstalledChanged?(postInstalled)
-        }
-        isPhoneReachable = postActivated && session.isReachable
-
-        switch result {
-        case .synced(let payload):
-            if payload.authState == .unauthenticated && !payload.isExplicitClear {
-                return .unauthenticatedOnPhone
+        switch rawResult {
+        case .synced(var payload):
+            if payload.catalog == nil && !payload.isExplicitClear && payload.authState != .unauthenticated {
+                payload.catalog = await hydrateCatalogFromContext(session: session, targetSyncedAt: payload.syncedAt)
             }
-            persistIncoming(payload, reloadWidgets: false, notifySubscriber: false)
-            return .synced(payload)
+            _ = ingest(payload, reloadWidgets: false, notifySubscriber: false)
+            return (payload.authState == .unauthenticated && !payload.isExplicitClear) ? .unauthenticatedOnPhone : .synced(payload)
         case .companionNotInstalled:
-            if isCompanionAppInstalled {
-                isCompanionAppInstalled = false
-                onCompanionInstalledChanged?(false)
-            }
+            state = .appNotInstalled
+            diagnostics.isCompanionAppInstalled = false
             return .companionNotInstalled
         case .notReachable:
-            isPhoneReachable = false
-            if userInitiated, postActivated, let fallbackResult = consumeManualContextIfEligible(session) {
-                return fallbackResult
+            if state != .inactive, case .applied(let applied) = ingest(WatchSyncContract.parse(session.receivedApplicationContext), reloadWidgets: true, notifySubscriber: false) {
+                return .synced(applied)
             }
             return .notReachable
         case .timedOut, .unauthenticatedOnPhone, .transportError:
-            return result
+            return rawResult
         }
         #else
         return .notReachable
@@ -173,25 +220,27 @@ final class WatchPhoneSync: NSObject, ObservableObject {
     }
 
     #if canImport(WatchConnectivity)
-    private func consumeManualContextIfEligible(_ session: WCSession) -> WatchPullResult? {
-        let contextPayload = WatchSyncContract.parse(session.receivedApplicationContext)
-        guard contextPayload.hasMeaningfulContent, !contextPayload.isExplicitClear else {
-            return nil
+    private func hydrateCatalogFromContext(session: WCSession, targetSyncedAt: Date?) async -> WatchCatalog? {
+        for attempt in 0..<6 {
+            let raw = session.receivedApplicationContext
+            if !raw.isEmpty {
+                diagnostics.lastContextReceivedAt = diagnostics.lastContextReceivedAt ?? Date()
+                let ctx = WatchSyncContract.parse(raw)
+                if let catalog = ctx.catalog, !ctx.isExplicitClear {
+                    let allowed = WatchConnection.disconnectedAt.map { (ctx.syncedAt ?? .distantPast) > $0 } ?? true
+                    if allowed {
+                        if let target = targetSyncedAt, let ctxAt = ctx.syncedAt {
+                            if abs(ctxAt.timeIntervalSince(target)) <= 1.0 || attempt == 5 { return catalog }
+                        } else {
+                            return catalog
+                        }
+                    }
+                }
+            }
+            if Task.isCancelled || attempt == 5 { break }
+            try? await Task.sleep(for: .milliseconds(80))
         }
-        if contextPayload.authState == .unauthenticated {
-            return WatchConnection.isConfigured ? nil : .unauthenticatedOnPhone
-        }
-        let isUnconfiguredOrUncached = !WatchConnection.isConfigured || WatchConnection.cached() == nil
-        let isNewPayload: Bool = {
-            guard let syncedAt = contextPayload.syncedAt else { return false }
-            guard let lastSyncedAt = WatchConnection.lastPhonePayloadSyncedAt else { return true }
-            return abs(syncedAt.timeIntervalSince(lastSyncedAt)) >= 0.001
-        }()
-        guard isUnconfiguredOrUncached || isNewPayload else {
-            return nil
-        }
-        persistIncoming(contextPayload, reloadWidgets: true, notifySubscriber: false)
-        return .synced(contextPayload)
+        return nil
     }
 
     private nonisolated static func readCompanionInstalled(_ session: WCSession) -> Bool {
@@ -201,125 +250,39 @@ final class WatchPhoneSync: NSObject, ObservableObject {
         return true
         #endif
     }
-    #endif
 
-    private func ingestInitialContextIfNeeded(_ payload: WatchSyncPayload) {
-        guard payload.hasMeaningfulContent else { return }
-        if let disconnectedAt = WatchConnection.disconnectedAt {
-            guard let syncedAt = payload.syncedAt, syncedAt > disconnectedAt else { return }
+    fileprivate func refreshSessionState(_ session: WCSession) {
+        switch session.activationState {
+        case .notActivated: diagnostics.activationState = .notActivated
+        case .inactive: diagnostics.activationState = .inactive
+        case .activated: diagnostics.activationState = .activated
+        @unknown default: diagnostics.activationState = .notActivated
         }
-        if let syncedAt = payload.syncedAt,
-           let lastSyncedAt = WatchConnection.lastPhonePayloadSyncedAt,
-           abs(syncedAt.timeIntervalSince(lastSyncedAt)) < 0.001,
-           WatchConnection.isConfigured {
-            return
-        }
-        persistIncoming(payload, reloadWidgets: true, notifySubscriber: true)
-    }
+        let activated = session.activationState == .activated
+        let companionInstalled = activated ? Self.readCompanionInstalled(session) : true
+        let reachable = activated && session.isReachable
 
-    func persistIncoming(
-        _ payload: WatchSyncPayload,
-        reloadWidgets: Bool,
-        notifySubscriber: Bool = true
-    ) {
-        guard payload.hasMeaningfulContent else { return }
+        diagnostics.isCompanionAppInstalled = activated ? companionInstalled : nil
+        diagnostics.isReachable = reachable
+        diagnostics.bundleID = Bundle.main.bundleIdentifier ?? ""
+        diagnostics.companionBundleID = (Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") as? String) ?? ""
+        diagnostics.outstandingUserInfoTransfers = session.outstandingUserInfoTransfers.count
 
-        if payload.isExplicitClear {
-            try? WatchCredential.delete()
-            WatchConnection.clearAll(markDisconnected: false)
-            if reloadWidgets {
-                WidgetCenter.shared.reloadAllTimelines()
-            }
-            if notifySubscriber {
-                onPayloadReceived?(payload)
-            }
-            return
-        }
-
-        if payload.authState == .unauthenticated {
-            if notifySubscriber {
-                onPayloadReceived?(payload)
-            }
-            return
-        }
-
-        if let serverURL = payload.serverURL {
-            WatchConnection.setServerURL(serverURL)
-            if serverURL.isEmpty {
-                try? WatchCredential.delete()
-            }
-        } else if payload.rejectedServerURL != nil {
-            WatchConnection.setServerURL("")
-            try? WatchCredential.delete()
-        }
-
-        if let watchToken = payload.watchToken {
-            if watchToken.isEmpty {
-                try? WatchCredential.delete()
-            } else if payload.serverURL != "", payload.rejectedServerURL == nil, !WatchConnection.serverURL.isEmpty {
-                try? WatchCredential.save(watchToken)
-            }
-        }
-
-        WatchConnection.setPaired(true)
-        if let syncedAt = payload.syncedAt {
-            WatchConnection.setLastPhonePayloadSyncedAt(syncedAt)
-        }
-
-        if let catalog = payload.catalog {
-            WatchConnection.save(catalog, channel: .iphoneBluetooth, syncedAt: payload.syncedAt)
-        }
-
-        if reloadWidgets {
-            WidgetCenter.shared.reloadAllTimelines()
-        }
-        if notifySubscriber {
-            onPayloadReceived?(payload)
+        let newState: WatchLinkState = !activated ? .inactive : (!companionInstalled ? .appNotInstalled : (reachable ? .reachable : .backgroundOnly))
+        if state != newState {
+            state = newState
+            onStateChanged?(newState)
         }
     }
 
-    fileprivate func updateActivation(
-        activated: Bool,
-        companionInstalled: Bool,
-        reachable: Bool,
-        initialContext: WatchSyncPayload
-    ) {
-        isActivated = activated
-        if isCompanionAppInstalled != companionInstalled {
-            isCompanionAppInstalled = companionInstalled
-            onCompanionInstalledChanged?(companionInstalled)
-        }
-        let changed = isPhoneReachable != reachable
-        isPhoneReachable = reachable
-        if changed {
-            onReachabilityChanged?(reachable)
-        }
-        ingestInitialContextIfNeeded(initialContext)
-    }
-
-    fileprivate func updateReachability(_ reachable: Bool, companionInstalled: Bool) {
-        if isCompanionAppInstalled != companionInstalled {
-            isCompanionAppInstalled = companionInstalled
-            onCompanionInstalledChanged?(companionInstalled)
-        }
-        guard isPhoneReachable != reachable else { return }
-        isPhoneReachable = reachable
-        onReachabilityChanged?(reachable)
-    }
-
-    #if canImport(WatchConnectivity)
     private nonisolated static func mapWCError(_ error: any Error) -> WatchPullResult {
         let nsError = error as NSError
         if nsError.domain == WCErrorDomain {
             switch nsError.code {
-            case 7018:
-                return .companionNotInstalled
-            case 7007:
-                return .notReachable
-            case 7012:
-                return .timedOut
-            default:
-                break
+            case 7018: return .companionNotInstalled
+            case 7007: return .notReachable
+            case 7012: return .timedOut
+            default: break
             }
         }
         return .transportError(error.localizedDescription)
@@ -329,39 +292,25 @@ final class WatchPhoneSync: NSObject, ObservableObject {
         await withCheckedContinuation { continuation in
             let gate = SyncContinuationGate(continuation)
             let timeoutTask = Task.detached {
-                let nanoseconds = UInt64(max(0.2, timeout) * 1_000_000_000)
-                do {
-                    try await Task.sleep(nanoseconds: nanoseconds)
-                } catch {
-                    return
-                }
-                guard !Task.isCancelled else { return }
-                _ = gate.resume(with: .timedOut)
+                try? await Task.sleep(nanoseconds: UInt64(max(0.2, timeout) * 1_000_000_000))
+                if !Task.isCancelled { _ = gate.resume(with: .timedOut) }
             }
-            let message: [String: Any] = [
-                WatchSyncContract.actionKey: WatchSyncContract.requestSyncAction
-            ]
             WCSession.default.sendMessage(
-                message,
+                [WatchSyncContract.actionKey: WatchSyncContract.requestSyncAction],
                 replyHandler: { reply in
                     timeoutTask.cancel()
                     let parsed = WatchSyncContract.parse(reply)
-                    let result: WatchPullResult = parsed.hasMeaningfulContent
-                        ? .synced(parsed)
-                        : .transportError("收到空的同步响应，请稍后重试。")
+                    let result: WatchPullResult = parsed.hasMeaningfulContent ? .synced(parsed) : .transportError("收到空的同步响应，请稍后重试。")
                     let resumed = gate.resume(with: result)
-                    if !resumed, parsed.hasMeaningfulContent {
-                        Task { @MainActor in
-                            WatchPhoneSync.shared.persistIncoming(
-                                parsed,
-                                reloadWidgets: true,
-                                notifySubscriber: true
-                            )
-                        }
+                    Task { @MainActor in
+                        WatchLink.shared.diagnostics.lastMessageReceivedAt = Date()
+                        if !resumed, parsed.hasMeaningfulContent { _ = WatchLink.shared.ingest(parsed) }
                     }
                 },
                 errorHandler: { error in
                     timeoutTask.cancel()
+                    let recorded = WatchLinkDiagnostics.RecordedError(error: error)
+                    Task { @MainActor in WatchLink.shared.diagnostics.lastError = recorded }
                     _ = gate.resume(with: Self.mapWCError(error))
                 }
             )
@@ -371,80 +320,55 @@ final class WatchPhoneSync: NSObject, ObservableObject {
 }
 
 #if canImport(WatchConnectivity)
-extension WatchPhoneSync: WCSessionDelegate {
-    nonisolated func session(
-        _ session: WCSession,
-        activationDidCompleteWith activationState: WCSessionActivationState,
-        error: (any Error)?
-    ) {
-        let activated = activationState == .activated
-        let companionInstalled = activated ? Self.readCompanionInstalled(session) : true
-        let reachable = activated && session.isReachable
-        let contextPayload = activated ? WatchSyncContract.parse(session.receivedApplicationContext) : WatchSyncPayload()
+extension WatchLink: WCSessionDelegate {
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: (any Error)?) {
+        let rawContext = activationState == .activated ? session.receivedApplicationContext : [:]
+        let hasRaw = !rawContext.isEmpty
+        let parsed = hasRaw ? WatchSyncContract.parse(rawContext) : WatchSyncPayload()
+        let recorded = error.map { WatchLinkDiagnostics.RecordedError(error: $0) }
         Task { @MainActor in
-            WatchPhoneSync.shared.updateActivation(
-                activated: activated,
-                companionInstalled: companionInstalled,
-                reachable: reachable,
-                initialContext: contextPayload
-            )
+            let link = WatchLink.shared
+            link.refreshSessionState(WCSession.default)
+            if let recorded { link.diagnostics.lastError = recorded }
+            if hasRaw {
+                link.diagnostics.lastContextReceivedAt = link.diagnostics.lastContextReceivedAt ?? Date()
+                _ = link.ingest(parsed)
+            }
         }
     }
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
-        let activated = session.activationState == .activated
-        let companionInstalled = activated ? Self.readCompanionInstalled(session) : true
-        let reachable = activated && session.isReachable
-        Task { @MainActor in
-            WatchPhoneSync.shared.updateReachability(reachable, companionInstalled: companionInstalled)
-        }
+        Task { @MainActor in WatchLink.shared.refreshSessionState(WCSession.default) }
     }
 
     #if os(watchOS)
     nonisolated func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
-        let activated = session.activationState == .activated
-        let companionInstalled = activated ? session.isCompanionAppInstalled : true
-        let reachable = activated && session.isReachable
-        Task { @MainActor in
-            WatchPhoneSync.shared.updateReachability(reachable, companionInstalled: companionInstalled)
-        }
+        Task { @MainActor in WatchLink.shared.refreshSessionState(WCSession.default) }
     }
     #endif
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        let payload = WatchSyncContract.parse(applicationContext)
-        guard payload.hasMeaningfulContent else { return }
-        Task { @MainActor in
-            WatchPhoneSync.shared.persistIncoming(payload, reloadWidgets: true, notifySubscriber: true)
-        }
+        let receivedAt = Date(); let payload = WatchSyncContract.parse(applicationContext)
+        Task { @MainActor in WatchLink.shared.diagnostics.lastContextReceivedAt = receivedAt; _ = WatchLink.shared.ingest(payload) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
-        let payload = WatchSyncContract.parse(userInfo)
-        guard payload.hasMeaningfulContent else { return }
-        Task { @MainActor in
-            WatchPhoneSync.shared.persistIncoming(payload, reloadWidgets: true, notifySubscriber: true)
-        }
+        let receivedAt = Date(); let payload = WatchSyncContract.parse(userInfo)
+        Task { @MainActor in WatchLink.shared.diagnostics.lastUserInfoReceivedAt = receivedAt; _ = WatchLink.shared.ingest(payload) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
-        let payload = WatchSyncContract.parse(message)
-        guard payload.hasMeaningfulContent else { return }
-        Task { @MainActor in
-            WatchPhoneSync.shared.persistIncoming(payload, reloadWidgets: true, notifySubscriber: true)
-        }
+        let receivedAt = Date(); let payload = WatchSyncContract.parse(message)
+        Task { @MainActor in WatchLink.shared.diagnostics.lastMessageReceivedAt = receivedAt; _ = WatchLink.shared.ingest(payload) }
     }
 
-    nonisolated func session(
-        _ session: WCSession,
-        didReceiveMessage message: [String: Any],
-        replyHandler: @escaping ([String: Any]) -> Void
-    ) {
-        let payload = WatchSyncContract.parse(message)
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        let receivedAt = Date(); let payload = WatchSyncContract.parse(message)
         replyHandler(["ok": true])
-        guard payload.hasMeaningfulContent else { return }
         Task { @MainActor in
-            WatchPhoneSync.shared.persistIncoming(payload, reloadWidgets: true, notifySubscriber: true)
+            WatchLink.shared.diagnostics.lastMessageReceivedAt = receivedAt
+            WatchLink.shared.diagnostics.lastMessageSentAt = receivedAt
+            _ = WatchLink.shared.ingest(payload)
         }
     }
 }

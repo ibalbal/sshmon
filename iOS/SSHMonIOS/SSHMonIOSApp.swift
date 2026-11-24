@@ -54,6 +54,11 @@ struct SSHMonIOSApp: App {
             }
             .tint(MobilePalette.pulse)
             .preferredColorScheme(model.appearanceMode.colorScheme)
+            .fullScreenCover(isPresented: $model.isPresentingTerminal) {
+                MobileFullScreenTerminalView()
+                    .environmentObject(model)
+                    .preferredColorScheme(model.appearanceMode.colorScheme)
+            }
             .onChange(of: scenePhase) { _, newPhase in
                 model.setSceneActive(newPhase == .active)
             }

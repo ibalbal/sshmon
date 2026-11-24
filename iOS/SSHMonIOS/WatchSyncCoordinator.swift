@@ -7,6 +7,7 @@ import WatchConnectivity
 public enum WatchPushOutcome: Equatable, Sendable {
     case deliveredRealtime(hostCount: Int)
     case queuedBackground(hostCount: Int)
+    case pendingActivation(hostCount: Int)
     case notConfiguredOnPhone(String)
     case failed(String)
 }
@@ -17,12 +18,7 @@ public struct WatchPullResponseData: Sendable {
     public var catalog: WatchCatalog
     public var authState: WatchPhoneAuthState
 
-    public init(
-        serverURL: String,
-        watchToken: String,
-        catalog: WatchCatalog,
-        authState: WatchPhoneAuthState
-    ) {
+    public init(serverURL: String, watchToken: String, catalog: WatchCatalog, authState: WatchPhoneAuthState) {
         self.serverURL = serverURL
         self.watchToken = watchToken
         self.catalog = catalog
@@ -30,36 +26,10 @@ public struct WatchPullResponseData: Sendable {
     }
 }
 
-private enum RealtimeDeliveryResult: Sendable {
-    case delivered
-    case failed(String)
-}
-
-private final class RealtimeContinuationGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<RealtimeDeliveryResult, Never>?
-
-    init(_ continuation: CheckedContinuation<RealtimeDeliveryResult, Never>) {
-        self.continuation = continuation
-    }
-
-    func resume(_ result: RealtimeDeliveryResult) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(returning: result)
-    }
-}
-
 private final class ReplyBox: @unchecked Sendable {
     private let lock = NSLock()
     private var handler: (([String: Any]) -> Void)?
-
-    init(_ handler: @escaping ([String: Any]) -> Void) {
-        self.handler = handler
-    }
-
+    init(_ handler: @escaping ([String: Any]) -> Void) { self.handler = handler }
     func call(_ reply: [String: Any]) {
         lock.lock()
         let pending = handler
@@ -69,9 +39,12 @@ private final class ReplyBox: @unchecked Sendable {
     }
 }
 
+public typealias WatchSyncCoordinator = WatchLink
+
+/// Pure WatchConnectivity state machine and 3-channel transport (`applicationContext`, `userInfo`, `sendMessage`).
 @MainActor
-public final class WatchSyncCoordinator: NSObject, ObservableObject {
-    public static let shared = WatchSyncCoordinator()
+public final class WatchLink: NSObject, ObservableObject {
+    public static let shared = WatchLink()
 
     private struct HostStatusPair: Equatable, Sendable {
         let hostID: UUID
@@ -86,28 +59,39 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
         let hostStatuses: [HostStatusPair]
     }
 
-    @Published public private(set) var isSupported: Bool = false
-    @Published public private(set) var isPaired: Bool = false
-    @Published public private(set) var isWatchAppInstalled: Bool = false
-    @Published public private(set) var isReachable: Bool = false
-    @Published public private(set) var isComplicationEnabled: Bool = false
+    private struct PendingSnapshot: Sendable {
+        var serverURL: String
+        var watchToken: String
+        var catalog: WatchCatalog
+        var explicitClear: Bool
+        var authState: WatchPhoneAuthState
+        var userInitiated: Bool
+        var forceComplicationPush: Bool
+    }
+
+    @Published public private(set) var state: WatchLinkState = .inactive
     @Published public private(set) var lastSyncedAt: Date?
     @Published public private(set) var lastSyncError: String = ""
     @Published public private(set) var hasWatchToken: Bool = false
     @Published public private(set) var maskedWatchToken: String = ""
+    @Published public private(set) var diagnostics = WatchLinkDiagnostics(
+        platform: .ios,
+        bundleID: Bundle.main.bundleIdentifier ?? ""
+    )
 
-    private var hasBootstrappedState: Bool = false
-    private var latestServerURL: String = ""
-    private var latestWatchToken: String = ""
-    private var latestCatalog: WatchCatalog = WatchCatalog(hosts: [])
-    private var latestAuthState: WatchPhoneAuthState?
-    private var latestExplicitClear: Bool = false
+    public var isPaired: Bool { diagnostics.isPaired == true }
+    public var isWatchAppInstalled: Bool { diagnostics.isWatchAppInstalled == true }
+    public var isReachable: Bool { state == .reachable }
+    public var isComplicationEnabled: Bool { diagnostics.isComplicationEnabled == true }
+
+    private var pendingActivationSnapshot: PendingSnapshot?
+    private var latestSnapshot: PendingSnapshot?
+    private var lastDeliveredWatchToken: String?
     private var lastComplicationPushAt: Date?
     private var lastContextPushAt: Date?
     private var lastContextSignature: PushThrottleSignature?
 
     public var onWatchPullRequest: (@Sendable @MainActor () async -> WatchPullResponseData)?
-    public var onRefreshAccessToken: (@Sendable @MainActor () async -> String?)?
 
     override private init() {
         super.init()
@@ -117,20 +101,31 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
     public func activate() {
         #if canImport(WatchConnectivity)
         guard WCSession.isSupported() else {
-            isSupported = false
+            state = .inactive
+            diagnostics.activationState = .notSupported
             return
         }
-        isSupported = true
         let session = WCSession.default
-        if session.delegate !== self {
-            session.delegate = self
-        }
-        if session.activationState != .activated {
-            session.activate()
-        }
-        refreshSessionFlags(session)
+        if session.delegate !== self { session.delegate = self }
+        if session.activationState != .activated { session.activate() }
+        refreshSessionState(session)
         #else
-        isSupported = false
+        state = .inactive
+        diagnostics.activationState = .notSupported
+        #endif
+    }
+
+    public func refreshDiagnostics() {
+        #if canImport(WatchConnectivity)
+        guard WCSession.isSupported() else {
+            state = .inactive
+            diagnostics.activationState = .notSupported
+            return
+        }
+        refreshSessionState(WCSession.default)
+        #else
+        state = .inactive
+        diagnostics.activationState = .notSupported
         #endif
     }
 
@@ -144,144 +139,13 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
         }
     }
 
-    @discardableResult
-    public func ensureWatchTokenAndPush(
-        serverURL: String,
-        accessToken: String,
-        apiClient: MobileServerAPIClient,
-        catalog: WatchCatalog,
-        authState: WatchPhoneAuthState = .authenticated,
-        userInitiated: Bool = false,
-        forceComplicationPush: Bool = false
-    ) async -> WatchPushOutcome {
-        hasBootstrappedState = true
-        latestServerURL = serverURL
-        latestCatalog = catalog
-        latestAuthState = authState
-        latestExplicitClear = false
-
-        var watchToken = MobileKeychainStore.shared.readWatchToken()
-        if !watchToken.isEmpty && !WatchSyncContract.isValidWatchToken(watchToken) {
-            watchToken = ""
-        }
-
-        var tokenFetchError: String?
-        if !serverURL.isEmpty && !accessToken.isEmpty && watchToken.isEmpty {
-            do {
-                let resp = try await apiClient.createOrFetchWatchToken(serverURL: serverURL, accessToken: accessToken)
-                watchToken = resp.token
-                try? MobileKeychainStore.shared.saveWatchToken(watchToken)
-                refreshCachedTokenDisplay()
-            } catch MobileAPIError.unauthorized {
-                if let refreshedToken = await onRefreshAccessToken?(), !refreshedToken.isEmpty {
-                    do {
-                        let resp = try await apiClient.createOrFetchWatchToken(
-                            serverURL: serverURL,
-                            accessToken: refreshedToken
-                        )
-                        watchToken = resp.token
-                        try? MobileKeychainStore.shared.saveWatchToken(watchToken)
-                        refreshCachedTokenDisplay()
-                    } catch {
-                        let errMsg = "获取手表只读令牌失败：\(error.localizedDescription)"
-                        tokenFetchError = errMsg
-                        lastSyncError = errMsg
-                    }
-                } else {
-                    let errMsg = "登录凭证已过期，无法签发手表只读令牌，请重新登录。"
-                    tokenFetchError = errMsg
-                    lastSyncError = errMsg
-                }
-            } catch {
-                let errMsg = "获取手表只读令牌失败：\(error.localizedDescription)"
-                tokenFetchError = errMsg
-                lastSyncError = errMsg
-            }
-        }
-
-        let outcome = await pushToWatch(
-            serverURL: serverURL,
-            watchToken: watchToken,
-            catalog: catalog,
-            explicitClear: false,
-            authState: authState,
-            userInitiated: userInitiated,
-            forceComplicationPush: forceComplicationPush
-        )
-        if let tokenFetchError, lastSyncError.isEmpty {
-            lastSyncError = tokenFetchError
-        }
-        return outcome
+    public func recordSyncError(_ message: String) {
+        lastSyncError = message
     }
 
-    @discardableResult
-    public func rotateWatchToken(
-        serverURL: String,
-        accessToken: String,
-        apiClient: MobileServerAPIClient,
-        catalog: WatchCatalog,
-        authState: WatchPhoneAuthState = .authenticated,
-        userInitiated: Bool = true
-    ) async throws -> WatchPushOutcome {
-        var activeToken = accessToken
-        do {
-            try await apiClient.revokeWatchToken(serverURL: serverURL, accessToken: activeToken)
-        } catch MobileAPIError.unauthorized {
-            if let refreshed = await onRefreshAccessToken?(), !refreshed.isEmpty {
-                activeToken = refreshed
-                try? await apiClient.revokeWatchToken(serverURL: serverURL, accessToken: activeToken)
-            }
-        } catch {
-            // Proceed to issue a fresh watch token even if prior revoke encountered a benign error
-        }
-
-        let resp: MobileWatchTokenResponse
-        do {
-            resp = try await apiClient.createOrFetchWatchToken(serverURL: serverURL, accessToken: activeToken)
-        } catch MobileAPIError.unauthorized {
-            if let refreshed = await onRefreshAccessToken?(), !refreshed.isEmpty {
-                activeToken = refreshed
-                resp = try await apiClient.createOrFetchWatchToken(serverURL: serverURL, accessToken: activeToken)
-            } else {
-                throw MobileAPIError.unauthorized
-            }
-        }
-
-        try MobileKeychainStore.shared.saveWatchToken(resp.token)
-        refreshCachedTokenDisplay()
-        return await pushToWatch(
-            serverURL: serverURL,
-            watchToken: resp.token,
-            catalog: catalog,
-            explicitClear: false,
-            authState: authState,
-            userInitiated: userInitiated,
-            forceComplicationPush: true
-        )
-    }
-
-    @discardableResult
-    public func pushLoggedOutClear() async -> WatchPushOutcome {
-        MobileKeychainStore.shared.clearWatchToken()
-        refreshCachedTokenDisplay()
-        hasBootstrappedState = true
-        latestServerURL = ""
-        latestWatchToken = ""
-        latestCatalog = WatchCatalog(hosts: [])
-        latestAuthState = .unauthenticated
-        latestExplicitClear = true
+    public func resetPushThrottle() {
         lastContextPushAt = nil
         lastContextSignature = nil
-
-        return await pushToWatch(
-            serverURL: "",
-            watchToken: "",
-            catalog: latestCatalog,
-            explicitClear: true,
-            authState: .unauthenticated,
-            userInitiated: true,
-            forceComplicationPush: true
-        )
     }
 
     @discardableResult
@@ -294,38 +158,37 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
         userInitiated: Bool = false,
         forceComplicationPush: Bool = false
     ) async -> WatchPushOutcome {
-        let resolvedAuthState: WatchPhoneAuthState = authState ?? (
+        let resolvedAuth: WatchPhoneAuthState = authState ?? (
             explicitClear
                 ? .unauthenticated
                 : (!serverURL.isEmpty ? .authenticated : (catalog.hosts.isEmpty ? .unauthenticated : .localOnly))
         )
         let hostCount = min(catalog.hosts.count, 128)
-
-        hasBootstrappedState = true
-        latestServerURL = serverURL
-        latestWatchToken = watchToken
-        latestCatalog = catalog
-        latestAuthState = resolvedAuthState
-        latestExplicitClear = explicitClear
+        let snapshot = PendingSnapshot(
+            serverURL: serverURL, watchToken: watchToken, catalog: catalog,
+            explicitClear: explicitClear, authState: resolvedAuth,
+            userInitiated: userInitiated, forceComplicationPush: forceComplicationPush
+        )
+        latestSnapshot = snapshot
 
         #if canImport(WatchConnectivity)
         guard WCSession.isSupported() else {
-            isSupported = false
+            state = .inactive
+            diagnostics.activationState = .notSupported
             let msg = "当前设备不支持 WatchConnectivity。"
             lastSyncError = msg
             return .failed(msg)
         }
-        isSupported = true
         let session = WCSession.default
-        if session.delegate !== self {
-            session.delegate = self
-        }
-        refreshSessionFlags(session)
+        if session.delegate !== self { session.delegate = self }
+        refreshSessionState(session)
 
         guard session.activationState == .activated else {
+            pendingActivationSnapshot = snapshot
             session.activate()
-            return .queuedBackground(hostCount: hostCount)
+            return .pendingActivation(hostCount: hostCount)
         }
+        pendingActivationSnapshot = nil
 
         guard session.isPaired else {
             let msg = "当前 iPhone 尚未配对 Apple Watch。"
@@ -333,16 +196,10 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
             return .failed(msg)
         }
 
-        guard session.isWatchAppInstalled || session.isReachable else {
-            let msg = "Apple Watch 尚未安装 SSH Mon 手表应用。"
-            lastSyncError = msg
-            return .failed(msg)
-        }
-
-        let currentSignature = PushThrottleSignature(
-            serverURL: serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            watchToken: watchToken.trimmingCharacters(in: .whitespacesAndNewlines),
-            authState: resolvedAuthState,
+        let trimmedServer = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedToken = watchToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let signature = PushThrottleSignature(
+            serverURL: trimmedServer, watchToken: trimmedToken, authState: resolvedAuth,
             explicitClear: explicitClear,
             hostStatuses: catalog.hosts.prefix(128).map { HostStatusPair(hostID: $0.hostID, status: $0.status) }
         )
@@ -350,17 +207,13 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
         if !userInitiated && !explicitClear,
            let lastPush = lastContextPushAt,
            now.timeIntervalSince(lastPush) < WatchSyncContract.backgroundContextMinInterval,
-           lastContextSignature == currentSignature {
-            return .queuedBackground(hostCount: hostCount)
+           lastContextSignature == signature {
+            return state == .reachable ? .deliveredRealtime(hostCount: hostCount) : .queuedBackground(hostCount: hostCount)
         }
 
-        guard let payload = WatchSyncContract.makePayloadDictionary(
-            serverURL: serverURL,
-            watchToken: watchToken,
-            catalog: catalog,
-            explicitClear: explicitClear,
-            authState: resolvedAuthState,
-            syncedAt: now
+        guard let fullPayload = WatchSyncContract.makePayloadDictionary(
+            serverURL: serverURL, watchToken: watchToken, catalog: catalog,
+            explicitClear: explicitClear, authState: resolvedAuth, syncedAt: now
         ) else {
             let msg = "构建手表同步数据包失败（数据格式无效）。"
             lastSyncError = msg
@@ -370,79 +223,47 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
         var contextSucceeded = false
         var contextErrorText = ""
         do {
-            try session.updateApplicationContext(payload)
+            try session.updateApplicationContext(fullPayload)
             contextSucceeded = true
             lastContextPushAt = now
-            lastContextSignature = currentSignature
+            lastContextSignature = signature
             lastSyncedAt = now
             lastSyncError = ""
+            diagnostics.lastContextSentAt = now
         } catch {
             contextErrorText = error.localizedDescription
             lastSyncError = contextErrorText
+            diagnostics.lastError = WatchLinkDiagnostics.RecordedError(error: error, recordedAt: now)
+        }
+
+        let tokenChanged = !explicitClear && !trimmedToken.isEmpty && trimmedToken != lastDeliveredWatchToken
+        if explicitClear || tokenChanged {
+            lastDeliveredWatchToken = explicitClear ? nil : trimmedToken
+            if session.isWatchAppInstalled {
+                let eventDict = WatchSyncContract.makeReplyDictionary(
+                    serverURL: serverURL, watchToken: watchToken,
+                    explicitClear: explicitClear, authState: resolvedAuth, syncedAt: now
+                )
+                session.transferUserInfo(eventDict)
+                diagnostics.lastUserInfoSentAt = now
+                diagnostics.outstandingUserInfoTransfers = session.outstandingUserInfoTransfers.count
+            }
         }
 
         if session.isComplicationEnabled && session.isWatchAppInstalled {
-            let shouldTransferComplication = forceComplicationPush ||
-                lastComplicationPushAt.map({ now.timeIntervalSince($0) >= 300 }) ?? true
-            if shouldTransferComplication {
-                session.transferCurrentComplicationUserInfo(payload)
+            let due = forceComplicationPush || lastComplicationPushAt.map({ now.timeIntervalSince($0) >= 300 }) ?? true
+            if due {
+                session.transferCurrentComplicationUserInfo(fullPayload)
                 lastComplicationPushAt = now
+                diagnostics.lastComplicationSentAt = now
+                diagnostics.outstandingUserInfoTransfers = session.outstandingUserInfoTransfers.count
             }
         }
 
-        if session.isReachable {
-            if userInitiated {
-                let realtimeResult = await withCheckedContinuation { (continuation: CheckedContinuation<RealtimeDeliveryResult, Never>) in
-                    let gate = RealtimeContinuationGate(continuation)
-                    let timeoutTask = Task.detached {
-                        try? await Task.sleep(for: .seconds(3))
-                        gate.resume(.failed("蓝牙实时通道响应超时（3s）。"))
-                    }
-                    session.sendMessage(
-                        payload,
-                        replyHandler: { _ in
-                            timeoutTask.cancel()
-                            gate.resume(.delivered)
-                        },
-                        errorHandler: { error in
-                            timeoutTask.cancel()
-                            gate.resume(.failed(error.localizedDescription))
-                        }
-                    )
-                }
-
-                switch realtimeResult {
-                case .delivered:
-                    lastSyncedAt = Date()
-                    lastSyncError = ""
-                    return .deliveredRealtime(hostCount: hostCount)
-                case .failed(let realtimeErr):
-                    if contextSucceeded {
-                        return .queuedBackground(hostCount: hostCount)
-                    } else {
-                        let errMsg = contextErrorText.isEmpty ? realtimeErr : contextErrorText
-                        lastSyncError = errMsg
-                        return .failed(errMsg)
-                    }
-                }
-            } else {
-                session.sendMessage(
-                    payload,
-                    replyHandler: { _ in
-                        Task { @MainActor in
-                            WatchSyncCoordinator.shared.markRealtimeDelivered()
-                        }
-                    },
-                    errorHandler: { _ in }
-                )
-            }
-        }
-
-        if contextSucceeded {
-            return .queuedBackground(hostCount: hostCount)
-        } else {
+        guard contextSucceeded else {
             return .failed(contextErrorText.isEmpty ? "同步上下文写入失败。" : contextErrorText)
         }
+        return state == .reachable ? .deliveredRealtime(hostCount: hostCount) : .queuedBackground(hostCount: hostCount)
         #else
         let msg = "当前设备不支持 WatchConnectivity。"
         lastSyncError = msg
@@ -450,239 +271,156 @@ public final class WatchSyncCoordinator: NSObject, ObservableObject {
         #endif
     }
 
-    private func markRealtimeDelivered() {
-        lastSyncedAt = Date()
-    }
-
-    fileprivate func replayBootstrappedStateIfReady(bypassThrottle: Bool) async {
-        guard hasBootstrappedState else { return }
-        if bypassThrottle {
-            lastContextPushAt = nil
-        }
-        let resolvedAuth = latestAuthState ?? (
-            latestExplicitClear
-                ? .unauthenticated
-                : (!latestServerURL.isEmpty ? .authenticated : (latestCatalog.hosts.isEmpty ? .unauthenticated : .localOnly))
-        )
-        let token: String
-        if latestExplicitClear || resolvedAuth != .authenticated {
-            token = ""
-        } else if !latestWatchToken.isEmpty {
-            token = latestWatchToken
-        } else {
-            token = MobileKeychainStore.shared.readWatchToken()
-        }
+    fileprivate func replayIfNeeded(bypassThrottle: Bool) async {
+        guard let target = pendingActivationSnapshot ?? latestSnapshot else { return }
+        pendingActivationSnapshot = nil
+        if bypassThrottle { lastContextPushAt = nil }
+        let token = (target.explicitClear || target.authState != .authenticated)
+            ? ""
+            : (!target.watchToken.isEmpty ? target.watchToken : MobileKeychainStore.shared.readWatchToken())
         _ = await pushToWatch(
-            serverURL: latestServerURL,
-            watchToken: token,
-            catalog: latestCatalog,
-            explicitClear: latestExplicitClear,
-            authState: resolvedAuth,
-            userInitiated: false,
-            forceComplicationPush: false
+            serverURL: target.serverURL, watchToken: token, catalog: target.catalog,
+            explicitClear: target.explicitClear, authState: target.authState,
+            userInitiated: target.userInitiated, forceComplicationPush: target.forceComplicationPush
         )
     }
 
     fileprivate func resolvePullResponseData() async -> WatchPullResponseData {
         if let callback = onWatchPullRequest {
             let pulled = await callback()
-            hasBootstrappedState = true
-            latestServerURL = pulled.serverURL
-            latestWatchToken = pulled.watchToken
-            latestCatalog = pulled.catalog
-            latestAuthState = pulled.authState
-            latestExplicitClear = false
+            latestSnapshot = PendingSnapshot(
+                serverURL: pulled.serverURL, watchToken: pulled.watchToken, catalog: pulled.catalog,
+                explicitClear: false, authState: pulled.authState, userInitiated: false, forceComplicationPush: false
+            )
             return pulled
         }
-
-        if hasBootstrappedState {
-            let authState = latestAuthState ?? (
-                latestExplicitClear
-                    ? .unauthenticated
-                    : (!latestServerURL.isEmpty ? .authenticated : (latestCatalog.hosts.isEmpty ? .unauthenticated : .localOnly))
-            )
-            let token = authState == .authenticated
-                ? (!latestWatchToken.isEmpty ? latestWatchToken : MobileKeychainStore.shared.readWatchToken())
+        if let latest = latestSnapshot {
+            let token = latest.authState == .authenticated
+                ? (!latest.watchToken.isEmpty ? latest.watchToken : MobileKeychainStore.shared.readWatchToken())
                 : ""
-            return WatchPullResponseData(
-                serverURL: latestServerURL,
-                watchToken: token,
-                catalog: latestCatalog,
-                authState: authState
-            )
+            return WatchPullResponseData(serverURL: latest.serverURL, watchToken: token, catalog: latest.catalog, authState: latest.authState)
         }
-
-        // Headless cold-wakeup fallback when MobileAppModel has not yet registered callbacks:
-        if let authData = MobileKeychainStore.shared.readAuthBundleData(),
-           let savedBundle = try? MeshJSON.makeDecoder().decode(MobileAuthBundle.self, from: authData) {
-            var token = MobileKeychainStore.shared.readWatchToken()
-            if !token.isEmpty && !WatchSyncContract.isValidWatchToken(token) {
-                token = ""
-            }
-            if token.isEmpty && !savedBundle.serverUrl.isEmpty && !savedBundle.accessToken.isEmpty {
-                let api = MobileServerAPIClient()
-                if let resp = try? await api.createOrFetchWatchToken(
-                    serverURL: savedBundle.serverUrl,
-                    accessToken: savedBundle.accessToken
-                ) {
-                    token = resp.token
-                    try? MobileKeychainStore.shared.saveWatchToken(token)
-                    refreshCachedTokenDisplay()
-                }
-            }
-            let cachedCatalog = MobileAppGroupCache.loadCatalog() ?? WatchCatalog(hosts: [])
-            return WatchPullResponseData(
-                serverURL: savedBundle.serverUrl,
-                watchToken: token,
-                catalog: cachedCatalog,
-                authState: .authenticated
-            )
-        }
-
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            let srvURL = appSupport
-                .appendingPathComponent("SSHMonIOSConfigs", isDirectory: true)
-                .appendingPathComponent("servers.json")
-            if let data = try? Data(contentsOf: srvURL),
-               let localServers = try? JSONDecoder().decode([ServerDefinition].self, from: data),
-               !localServers.isEmpty {
-                let fallbackHosts = Array(localServers.prefix(128)).map {
-                    HostSnapshot(hostID: $0.id, name: $0.displayName, status: .disconnected, sampledAt: nil)
-                }
-                let catalog = MobileAppGroupCache.loadCatalog() ?? WatchCatalog(hosts: fallbackHosts)
-                return WatchPullResponseData(
-                    serverURL: "",
-                    watchToken: "",
-                    catalog: catalog,
-                    authState: .localOnly
-                )
-            }
-        }
-
-        return WatchPullResponseData(
-            serverURL: "",
-            watchToken: "",
-            catalog: WatchCatalog(hosts: []),
-            authState: .unauthenticated
-        )
+        return await WatchBridge.headlessPullFallbackAsync()
     }
 
     #if canImport(WatchConnectivity)
-    private func refreshSessionFlags(_ session: WCSession) {
-        isPaired = session.isPaired
-        isWatchAppInstalled = session.isWatchAppInstalled
-        isReachable = session.isReachable
-        isComplicationEnabled = session.isComplicationEnabled
+    fileprivate func refreshSessionState(_ session: WCSession) {
+        switch session.activationState {
+        case .notActivated: diagnostics.activationState = .notActivated
+        case .inactive: diagnostics.activationState = .inactive
+        case .activated: diagnostics.activationState = .activated
+        @unknown default: diagnostics.activationState = .notActivated
+        }
+        diagnostics.isPaired = session.isPaired
+        diagnostics.isWatchAppInstalled = session.isWatchAppInstalled
+        diagnostics.isReachable = session.isReachable
+        diagnostics.isComplicationEnabled = session.isComplicationEnabled
+        diagnostics.bundleID = Bundle.main.bundleIdentifier ?? ""
+        diagnostics.outstandingUserInfoTransfers = session.outstandingUserInfoTransfers.count
+
+        if session.activationState != .activated { state = .inactive }
+        else if !session.isPaired { state = .notPaired }
+        else if session.isReachable { state = .reachable }
+        else if !session.isWatchAppInstalled { state = .appNotInstalled }
+        else { state = .backgroundOnly }
     }
     #endif
 }
 
 #if canImport(WatchConnectivity)
-extension WatchSyncCoordinator: WCSessionDelegate {
-    nonisolated public func session(
-        _ session: WCSession,
-        activationDidCompleteWith activationState: WCSessionActivationState,
-        error: (any Error)?
-    ) {
+extension WatchLink: WCSessionDelegate {
+    nonisolated public func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: (any Error)?) {
         let errText = error?.localizedDescription ?? ""
+        let recorded = error.map { WatchLinkDiagnostics.RecordedError(error: $0) }
         Task { @MainActor in
-            self.refreshSessionFlags(WCSession.default)
-            if !errText.isEmpty {
-                self.lastSyncError = errText
-            } else if activationState == .activated && self.hasBootstrappedState {
-                await self.replayBootstrappedStateIfReady(bypassThrottle: false)
-            }
+            self.refreshSessionState(WCSession.default)
+            if let recorded { self.diagnostics.lastError = recorded }
+            if !errText.isEmpty { self.lastSyncError = errText }
+            else if activationState == .activated { await self.replayIfNeeded(bypassThrottle: false) }
         }
     }
 
     nonisolated public func sessionDidBecomeInactive(_ session: WCSession) {
-        Task { @MainActor in self.refreshSessionFlags(WCSession.default) }
+        Task { @MainActor in self.refreshSessionState(WCSession.default) }
     }
 
     nonisolated public func sessionDidDeactivate(_ session: WCSession) {
         session.activate()
-        Task { @MainActor in self.refreshSessionFlags(WCSession.default) }
+        Task { @MainActor in self.refreshSessionState(WCSession.default) }
     }
 
     nonisolated public func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in
             let wasInstalled = self.isWatchAppInstalled
-            self.refreshSessionFlags(WCSession.default)
-            if !wasInstalled && self.isWatchAppInstalled && self.hasBootstrappedState {
-                await self.replayBootstrappedStateIfReady(bypassThrottle: true)
-            }
+            self.refreshSessionState(WCSession.default)
+            if !wasInstalled && self.isWatchAppInstalled { await self.replayIfNeeded(bypassThrottle: true) }
         }
     }
 
     nonisolated public func sessionReachabilityDidChange(_ session: WCSession) {
-        Task { @MainActor in self.refreshSessionFlags(WCSession.default) }
+        Task { @MainActor in self.refreshSessionState(WCSession.default) }
     }
 
-    nonisolated public func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
-        guard (message[WatchSyncContract.actionKey] as? String) == WatchSyncContract.requestSyncAction else { return }
+    nonisolated public func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        Task { @MainActor in self.diagnostics.lastContextReceivedAt = Date() }
+    }
+
+    nonisolated public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        Task { @MainActor in self.diagnostics.lastUserInfoReceivedAt = Date() }
+    }
+
+    nonisolated public func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: (any Error)?) {
+        let recorded = error.map { WatchLinkDiagnostics.RecordedError(error: $0) }
         Task { @MainActor in
-            let response = await self.resolvePullResponseData()
-            _ = await self.pushToWatch(
-                serverURL: response.serverURL,
-                watchToken: response.watchToken,
-                catalog: response.catalog,
-                explicitClear: false,
-                authState: response.authState,
-                userInitiated: true,
-                forceComplicationPush: false
-            )
+            self.refreshSessionState(WCSession.default)
+            if let recorded { self.diagnostics.lastError = recorded }
         }
     }
 
-    nonisolated public func session(
-        _ session: WCSession,
-        didReceiveMessage message: [String: Any],
-        replyHandler: @escaping ([String: Any]) -> Void
-    ) {
+    nonisolated public func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        let receivedAt = Date()
+        let isPull = (message[WatchSyncContract.actionKey] as? String) == WatchSyncContract.requestSyncAction
+        Task { @MainActor in
+            self.diagnostics.lastMessageReceivedAt = receivedAt
+            guard isPull else { return }
+            let r = await self.resolvePullResponseData()
+            _ = await self.pushToWatch(serverURL: r.serverURL, watchToken: r.watchToken, catalog: r.catalog, authState: r.authState, userInitiated: true)
+        }
+    }
+
+    nonisolated public func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        let receivedAt = Date()
         guard (message[WatchSyncContract.actionKey] as? String) == WatchSyncContract.requestSyncAction else {
+            Task { @MainActor in self.diagnostics.lastMessageReceivedAt = receivedAt }
             replyHandler(["ok": false])
             return
         }
         let box = ReplyBox(replyHandler)
         Task { @MainActor in
-            let response = await self.resolvePullResponseData()
+            self.diagnostics.lastMessageReceivedAt = receivedAt
+            let r = await self.resolvePullResponseData()
             let now = Date()
-            if let payload = WatchSyncContract.makePayloadDictionary(
-                serverURL: response.serverURL,
-                watchToken: response.watchToken,
-                catalog: response.catalog,
-                explicitClear: false,
-                authState: response.authState,
-                syncedAt: now
-            ) {
-                box.call(payload)
-                if (try? WCSession.default.updateApplicationContext(payload)) != nil {
+            if WCSession.default.activationState == .activated && WCSession.default.isPaired,
+               let fullPayload = WatchSyncContract.makePayloadDictionary(
+                   serverURL: r.serverURL, watchToken: r.watchToken, catalog: r.catalog,
+                   explicitClear: false, authState: r.authState, syncedAt: now
+               ) {
+                do {
+                    try WCSession.default.updateApplicationContext(fullPayload)
                     self.lastContextPushAt = now
-                    self.lastContextSignature = PushThrottleSignature(
-                        serverURL: response.serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                        watchToken: response.watchToken.trimmingCharacters(in: .whitespacesAndNewlines),
-                        authState: response.authState,
-                        explicitClear: false,
-                        hostStatuses: response.catalog.hosts.prefix(128).map {
-                            HostStatusPair(hostID: $0.hostID, status: $0.status)
-                        }
-                    )
+                    self.diagnostics.lastContextSentAt = now
                     self.lastSyncError = ""
+                } catch {
+                    self.diagnostics.lastError = WatchLinkDiagnostics.RecordedError(error: error, recordedAt: now)
                 }
-                self.lastSyncedAt = now
-            } else {
-                let fallbackPayload: [String: Any] = [
-                    WatchSyncContract.serverURLKey: response.serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                    WatchSyncContract.watchTokenKey: response.watchToken.trimmingCharacters(in: .whitespacesAndNewlines),
-                    WatchSyncContract.catalogDataKey: Data(),
-                    WatchSyncContract.syncedAtKey: now.timeIntervalSince1970 * 1000.0,
-                    WatchSyncContract.explicitClearKey: false,
-                    WatchSyncContract.authStateKey: response.authState.rawValue,
-                ]
-                box.call(fallbackPayload)
-                try? WCSession.default.updateApplicationContext(fallbackPayload)
-                self.lastSyncedAt = now
             }
+            let lightReply = WatchSyncContract.makeReplyDictionary(
+                serverURL: r.serverURL, watchToken: r.watchToken,
+                explicitClear: false, authState: r.authState, syncedAt: now
+            )
+            box.call(lightReply)
+            self.diagnostics.lastMessageSentAt = now
+            self.lastSyncedAt = now
         }
     }
 }

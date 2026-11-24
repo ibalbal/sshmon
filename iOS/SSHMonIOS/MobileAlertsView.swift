@@ -32,7 +32,7 @@ struct MobileAlertsView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 12) {
-                        topHeader
+                        statusSummaryRow
                         policyStatusSummaryStrip
 
                         if !model.alertEvents.isEmpty {
@@ -59,14 +59,26 @@ struct MobileAlertsView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                    .padding(.top, 4)
                     .padding(.bottom, 24)
                 }
+                .scrollContentBackground(.hidden)
                 .refreshable {
                     await model.refreshAlertsData()
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("告警")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingPolicySheet = true
+                    } label: {
+                        Label("策略与推送", systemImage: "slider.horizontal.3")
+                            .font(MobileType.subheadlineStrong)
+                    }
+                }
+            }
             .task {
                 await push.refreshAuthorizationStatus()
                 await model.refreshAlertsData()
@@ -78,46 +90,16 @@ struct MobileAlertsView: View {
         }
     }
 
-    private var topHeader: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    MobileSlashMark(color: model.triggeredAlertCount > 0 ? MobilePalette.amber : MobilePalette.pulse)
-                        .frame(width: 16, height: 13)
-                    Text("告警")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(MobilePalette.text)
-                }
-
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(model.triggeredAlertCount > 0 ? MobilePalette.amber : MobilePalette.mint)
-                        .frame(width: 6, height: 6)
-                    Text(model.triggeredAlertCount > 0 ? "\(model.triggeredAlertCount) 条活跃异常待处理" : "全部监控主机运行平稳")
-                        .font(.system(size: 12))
-                        .foregroundStyle(model.triggeredAlertCount > 0 ? MobilePalette.amber : MobilePalette.secondary)
-                }
-            }
-
-            Spacer()
-
-            Button {
-                showingPolicySheet = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("策略与推送")
-                        .font(.system(size: 12.5, weight: .semibold))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(MobilePalette.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(MobilePalette.line, lineWidth: 1))
-                .foregroundStyle(MobilePalette.text)
-            }
-            .buttonStyle(.plain)
+    private var statusSummaryRow: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(model.triggeredAlertCount > 0 ? MobilePalette.amber : MobilePalette.mint)
+                .frame(width: 6, height: 6)
+            Text(model.triggeredAlertCount > 0 ? "\(model.triggeredAlertCount) 条活跃异常待处理" : "全部监控主机运行平稳")
+                .font(MobileType.footnote)
+                .foregroundStyle(model.triggeredAlertCount > 0 ? MobilePalette.amber : MobilePalette.secondary)
         }
+        .padding(.horizontal, 2)
     }
 
     private var policyStatusSummaryStrip: some View {
@@ -127,7 +109,7 @@ struct MobileAlertsView: View {
             MobileGlassCard(cornerRadius: 16, padding: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: model.alertRules.enabled ? "bell.badge.fill" : "bell.slash")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(MobileType.subheadlineStrong)
                         .foregroundStyle(model.alertRules.enabled ? MobilePalette.pulse : MobilePalette.muted)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -137,12 +119,13 @@ struct MobileAlertsView: View {
                                       model.alertRules.memoryThreshold,
                                       model.alertRules.diskThreshold)
                              : "云端告警引擎已暂停")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .font(MobileType.monoCaptionStrong)
+                            .monospacedDigit()
                             .foregroundStyle(MobilePalette.text)
                             .lineLimit(1)
 
                         Text(apnsSummarySubtitle)
-                            .font(.system(size: 11))
+                            .font(MobileType.caption)
                             .foregroundStyle(MobilePalette.secondary)
                             .lineLimit(1)
                     }
@@ -150,9 +133,11 @@ struct MobileAlertsView: View {
                     Spacer(minLength: 4)
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(MobileType.micro)
                         .foregroundStyle(MobilePalette.muted)
                 }
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
@@ -179,11 +164,11 @@ struct MobileAlertsView: View {
                     }
                 } label: {
                     Text(item.rawValue)
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .font(selected ? MobileType.captionStrong : MobileType.captionMedium)
                         .foregroundStyle(selected ? MobilePalette.text : MobilePalette.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6.5)
+                        .frame(maxWidth: .infinity, minHeight: 38)
                         .background(selected ? MobilePalette.elevated : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -197,13 +182,13 @@ struct MobileAlertsView: View {
         MobileGlassCard(cornerRadius: 20, padding: 26) {
             VStack(spacing: 10) {
                 Image(systemName: "checkmark.circle")
-                    .font(.system(size: 28, weight: .semibold))
+                    .font(MobileType.tileMetric)
                     .foregroundStyle(MobilePalette.mint)
                 Text(eventFilter == .triggered ? "当前无触发中的异常" : "暂无告警事件记录")
-                    .font(.system(size: 15.5, weight: .bold))
+                    .font(MobileType.headline)
                     .foregroundStyle(MobilePalette.text)
                 Text("当服务器资源越限或节点离线时，事件时间线将实时置顶展示。")
-                    .font(.system(size: 12.5))
+                    .font(MobileType.footnote)
                     .foregroundStyle(MobilePalette.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -228,11 +213,11 @@ private struct AlertEventCard: View {
                         .fill(accent)
                         .frame(width: 7, height: 7)
                     Text(event.hostName)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(MobileType.cardTitle)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
                     Text(active ? "\(event.metricTitle) 告警" : "\(event.metricTitle) 已恢复")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(MobileType.badge)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(accent.opacity(0.16), in: Capsule())
@@ -240,13 +225,14 @@ private struct AlertEventCard: View {
                         .fixedSize()
                     Spacer(minLength: 4)
                     Text(MobileFormat.shortTime(event.eventDate))
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(MobileType.monoCaption)
+                        .monospacedDigit()
                         .foregroundStyle(MobilePalette.muted)
                 }
 
                 if !event.message.isEmpty {
                     Text(event.message)
-                        .font(.system(size: 12))
+                        .font(MobileType.footnote)
                         .foregroundStyle(MobilePalette.secondary)
                 }
 
@@ -257,14 +243,15 @@ private struct AlertEventCard: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "chart.xyaxis.line")
-                                    .font(.system(size: 10.5))
+                                    .font(MobileType.micro)
                                 Text("查看仪表")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(MobileType.captionStrong)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5.5)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 40)
                             .background(MobilePalette.elevated, in: Capsule())
                             .foregroundStyle(MobilePalette.text)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
 
@@ -275,14 +262,15 @@ private struct AlertEventCard: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "terminal.fill")
-                                    .font(.system(size: 10))
-                                Text("一键排障")
-                                    .font(.system(size: 11.5, weight: .bold))
+                                    .font(MobileType.micro)
+                                Text("打开终端")
+                                    .font(MobileType.captionBold)
                             }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 40)
                             .background(active ? MobilePalette.warningFill : MobilePalette.elevated, in: Capsule())
                             .foregroundStyle(active ? MobilePalette.warningForeground : MobilePalette.text)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -338,18 +326,18 @@ struct AlertPolicySheet: View {
                 if !push.deviceTokenHex.isEmpty {
                     HStack {
                         Text("设备令牌")
-                            .font(.system(size: 12))
+                            .font(MobileType.footnote)
                             .foregroundStyle(MobilePalette.secondary)
                         Spacer()
                         Text("\(push.deviceTokenHex.prefix(10))…\(push.deviceTokenHex.suffix(6))")
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(MobileType.monoCaption)
                             .foregroundStyle(push.tokenUploadedToServer ? MobilePalette.mint : MobilePalette.amber)
                     }
                 }
 
                 if !push.lastPushError.isEmpty {
                     Text(push.lastPushError)
-                        .font(.system(size: 11.5))
+                        .font(MobileType.caption)
                         .foregroundStyle(MobilePalette.amber)
                 }
 
@@ -358,9 +346,9 @@ struct AlertPolicySheet: View {
                         Task { await push.requestPermissionAndRegister() }
                     } label: {
                         Text(push.authorizationStatus == .authorized ? "重新同步推送令牌" : "开启时效性通知")
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(MobileType.footnoteBold)
                             .padding(.horizontal, 13)
-                            .padding(.vertical, 8.5)
+                            .frame(minHeight: 44)
                             .background(MobilePalette.ctaFill, in: Capsule())
                             .foregroundStyle(MobilePalette.ctaForeground)
                     }
@@ -379,9 +367,9 @@ struct AlertPolicySheet: View {
                             )
                         } label: {
                             Text("测试直达排障")
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(MobileType.footnoteStrong)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8.5)
+                                .frame(minHeight: 44)
                                 .background(MobilePalette.elevated, in: Capsule())
                                 .foregroundStyle(MobilePalette.text)
                         }
@@ -404,7 +392,7 @@ struct AlertPolicySheet: View {
             }
         }()
         return Text(title)
-            .font(.system(size: 10, weight: .bold))
+            .font(MobileType.badge)
             .padding(.horizontal, 7)
             .padding(.vertical, 2.5)
             .background(color.opacity(0.16), in: Capsule())
@@ -428,7 +416,7 @@ struct AlertPolicySheet: View {
                 Divider().overlay(MobilePalette.line)
 
                 Toggle("节点离线告警", isOn: $model.alertRules.offlineEnabled)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(MobileType.rowTitle)
                     .foregroundStyle(MobilePalette.text)
 
                 HStack(spacing: 10) {
@@ -438,7 +426,7 @@ struct AlertPolicySheet: View {
 
                 if !model.alertFeedbackMessage.isEmpty {
                     Text(model.alertFeedbackMessage)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(MobileType.captionMedium)
                         .foregroundStyle(MobilePalette.mint)
                 }
 
@@ -450,10 +438,9 @@ struct AlertPolicySheet: View {
                             ProgressView().scaleEffect(0.8)
                         }
                         Text("保存策略至云端")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(MobileType.subheadlineStrong)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundStyle(MobilePalette.ctaForeground)
                 }
@@ -467,11 +454,11 @@ struct AlertPolicySheet: View {
         VStack(spacing: 4) {
             HStack {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(MobileType.footnoteMedium)
                     .foregroundStyle(MobilePalette.secondary)
                 Spacer()
                 Text(String(format: "%.0f%%", value.wrappedValue))
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    .font(MobileType.footnoteBold)
                     .monospacedDigit()
                     .foregroundStyle(MobilePalette.text)
             }
@@ -483,11 +470,12 @@ struct AlertPolicySheet: View {
     private func stepperBox(title: String, value: Binding<Int>, range: ClosedRange<Int>, step: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 11))
+                .font(MobileType.caption)
                 .foregroundStyle(MobilePalette.secondary)
             Stepper(value: value, in: range, step: step) {
                 Text("\(value.wrappedValue)s")
-                    .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                    .font(MobileType.monoFootnoteStrong)
+                    .monospacedDigit()
                     .foregroundStyle(MobilePalette.text)
             }
         }

@@ -13,14 +13,12 @@ final class WatchModel: ObservableObject {
     @Published private(set) var activeChannel: WatchDataChannel = .cached
     @Published private(set) var serverURL = ""
     @Published private(set) var hasCloudCredential = false
-    @Published private(set) var isPaired = false
-    @Published private(set) var isPhoneReachable = false
-    @Published private(set) var isCompanionAppInstalled = true
     @Published private(set) var lastReceived: Date?
     @Published private(set) var lastPhonePushAt: Date?
     @Published private(set) var selectedHostID: UUID?
     @Published private(set) var lastRefreshFailed = false
 
+    private let link = WatchLink.shared
     private var generation = UUID()
     private var lastWidgetReload = Date.distantPast
 
@@ -28,20 +26,15 @@ final class WatchModel: ObservableObject {
         WatchConnection.migrateLegacyIfNeeded()
         reloadPersistedState()
 
-        WatchPhoneSync.shared.bind(
-            onPayload: { [weak self] payload in
-                self?.handleIncomingPhoneSync(payload)
+        link.bind(
+            onIngested: { [weak self] payload in
+                self?.handleIngestedPayload(payload)
             },
-            onReachability: { [weak self] reachable in
-                self?.handleReachabilityChange(reachable)
-            },
-            onCompanionInstalled: { [weak self] installed in
-                self?.isCompanionAppInstalled = installed
+            onStateChanged: { [weak self] state in
+                self?.handleLinkStateChanged(state)
             }
         )
-        WatchPhoneSync.shared.activate()
-        isPhoneReachable = WatchPhoneSync.shared.isPhoneReachable
-        isCompanionAppInstalled = WatchPhoneSync.shared.isCompanionAppInstalled
+        link.activate()
 
         if ProcessInfo.processInfo.arguments.contains("--demo") {
             showDemo()
@@ -49,7 +42,7 @@ final class WatchModel: ObservableObject {
     }
 
     var configured: Bool {
-        isPaired || (!serverURL.isEmpty && hasCloudCredential) || (!isDemo && !hosts.isEmpty)
+        link.isPaired || (!serverURL.isEmpty && hasCloudCredential) || (!isDemo && !hosts.isEmpty)
     }
 
     var cloudEndpointHost: String {
@@ -84,12 +77,10 @@ final class WatchModel: ObservableObject {
     }
 
     func disconnect() throws {
-        try WatchCredential.delete()
-        WatchConnection.clearAll(markDisconnected: true)
+        try link.disconnect()
         generation = UUID()
         serverURL = ""
         hasCloudCredential = false
-        isPaired = false
         hosts = []
         activeChannel = .cached
         lastReceived = nil
@@ -100,7 +91,6 @@ final class WatchModel: ObservableObject {
         isDemo = false
         isLoading = false
         isSyncingManually = false
-        WidgetCenter.shared.reloadAllTimelines()
     }
 
     func showDemo() {
@@ -160,14 +150,10 @@ final class WatchModel: ObservableObject {
             guard !isLoading else { return }
         }
 
-        WatchPhoneSync.shared.activate()
-        isPhoneReachable = WatchPhoneSync.shared.isPhoneReachable
-        isCompanionAppInstalled = WatchPhoneSync.shared.isCompanionAppInstalled
+        link.activate()
 
         let hasCloud = !WatchConnection.serverURL.isEmpty && WatchCredential.hasToken
-        let shouldAttemptPhoneSync = userInitiated
-            || WatchPhoneSync.shared.isPhoneReachable
-            || !WatchPhoneSync.shared.isActivated
+        let shouldAttemptPhoneSync = userInitiated || link.state == .reachable || link.state == .inactive
         guard configured || shouldAttemptPhoneSync || hasCloud else { return }
 
         isLoading = true
@@ -184,18 +170,16 @@ final class WatchModel: ObservableObject {
             }
         }
 
-        // L1: Request fresh sync over Bluetooth WCSession (6.0s timeout + late-reply rescue).
+        // L1: Request sync over Bluetooth WCSession (light reply + applicationContext catalog).
         let pullResult: WatchPullResult
         if shouldAttemptPhoneSync {
-            pullResult = await WatchPhoneSync.shared.requestSyncFromPhone(
+            pullResult = await link.requestSyncFromPhone(
                 timeout: WatchSyncContract.requestTimeoutSeconds,
                 userInitiated: userInitiated
             )
             guard generation == revision, !Task.isCancelled else { return }
-            isPhoneReachable = WatchPhoneSync.shared.isPhoneReachable
-            isCompanionAppInstalled = WatchPhoneSync.shared.isCompanionAppInstalled
         } else {
-            pullResult = WatchPhoneSync.shared.isCompanionAppInstalled ? .notReachable : .companionNotInstalled
+            pullResult = link.isCompanionAppInstalled ? .notReachable : .companionNotInstalled
         }
 
         switch pullResult {
@@ -206,17 +190,25 @@ final class WatchModel: ObservableObject {
                 return
             }
             syncMetadataFromStore()
-            hosts = payload.catalog?.hosts ?? hosts
-            activeChannel = .iphoneBluetooth
-            lastReceived = Date()
-            lastRefreshFailed = false
-            if payload.rejectedServerURL != nil {
-                message = "蓝牙已同步，但云端地址需使用 HTTPS 才能在离线时自动回退。"
-            } else {
-                message = ""
+            if let catalog = payload.catalog {
+                hosts = catalog.hosts
+                activeChannel = .iphoneBluetooth
+                lastReceived = Date()
+                lastRefreshFailed = false
+                message = payload.rejectedServerURL != nil
+                    ? "蓝牙已同步，但云端地址需使用 HTTPS 才能在离线时自动回退。"
+                    : ""
+                reloadWidgetsIfNeeded(force: userInitiated)
+                return
+            } else if !hosts.isEmpty {
+                activeChannel = .iphoneBluetooth
+                lastReceived = Date()
+                lastRefreshFailed = false
+                message = payload.rejectedServerURL != nil
+                    ? "蓝牙已同步，但云端地址需使用 HTTPS 才能在离线时自动回退。"
+                    : ""
+                return
             }
-            reloadWidgetsIfNeeded(force: userInitiated)
-            return
 
         case .unauthenticatedOnPhone:
             if !configured || userInitiated {
@@ -309,7 +301,6 @@ final class WatchModel: ObservableObject {
     private func syncMetadataFromStore() {
         serverURL = WatchConnection.serverURL
         hasCloudCredential = WatchCredential.hasToken
-        isPaired = WatchConnection.isPaired
         lastPhonePushAt = WatchConnection.lastPhonePushAt
         selectedHostID = WatchConnection.selectedWidgetHostID
     }
@@ -317,7 +308,6 @@ final class WatchModel: ObservableObject {
     private func applyClearedState() {
         serverURL = ""
         hasCloudCredential = false
-        isPaired = false
         lastPhonePushAt = nil
         selectedHostID = nil
         lastRefreshFailed = false
@@ -329,10 +319,7 @@ final class WatchModel: ObservableObject {
         }
     }
 
-    private func handleIncomingPhoneSync(_ payload: WatchSyncPayload) {
-        isPhoneReachable = WatchPhoneSync.shared.isPhoneReachable
-        isCompanionAppInstalled = WatchPhoneSync.shared.isCompanionAppInstalled
-
+    private func handleIngestedPayload(_ payload: WatchSyncPayload) {
         if payload.authState == .unauthenticated && !payload.isExplicitClear {
             if !configured && !isDemo {
                 message = "手机端尚未登录账号且无本地服务器，请先在 iPhone 登录或添加主机。"
@@ -357,11 +344,9 @@ final class WatchModel: ObservableObject {
             activeChannel = .iphoneBluetooth
             lastReceived = Date()
             lastRefreshFailed = false
-            if payload.rejectedServerURL != nil {
-                message = "蓝牙已同步，但云端地址需使用 HTTPS 才能在离线时自动回退。"
-            } else {
-                message = ""
-            }
+            message = payload.rejectedServerURL != nil
+                ? "蓝牙已同步，但云端地址需使用 HTTPS 才能在离线时自动回退。"
+                : ""
             lastWidgetReload = Date()
         } else if configured {
             if payload.rejectedServerURL != nil {
@@ -372,10 +357,8 @@ final class WatchModel: ObservableObject {
         }
     }
 
-    private func handleReachabilityChange(_ reachable: Bool) {
-        isPhoneReachable = reachable
-        isCompanionAppInstalled = WatchPhoneSync.shared.isCompanionAppInstalled
-        if reachable, !isDemo, (!configured || activeChannel != .iphoneBluetooth) {
+    private func handleLinkStateChanged(_ state: WatchLinkState) {
+        if state == .reachable, !isDemo, (!configured || activeChannel != .iphoneBluetooth) {
             Task { await refresh() }
         }
     }
