@@ -564,6 +564,8 @@ fi
     for configuration in ['Debug', 'Release']:
         values = dict(base)
         values.update({'SWIFT_OPTIMIZATION_LEVEL': '-Onone' if configuration == 'Debug' else '-O', 'DEBUG_INFORMATION_FORMAT': 'dwarf' if configuration == 'Debug' else 'dwarf-with-dsym', 'ONLY_ACTIVE_ARCH': 'YES' if configuration == 'Debug' else 'NO'})
+        if configuration == 'Debug':
+            values['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = 'DEBUG'
         configurations.append(obj(f'config:{name}:{configuration}', 'XCBuildConfiguration', f'baseConfigurationReference = {config_ref}; buildSettings = {settings(values)}; name = {configuration};'))
     configuration_list = obj('configs:' + name, 'XCConfigurationList', f'buildConfigurations = {refs(configurations)}; defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
     targets.append(obj('target:' + name, 'PBXNativeTarget', f'buildConfigurationList = {configuration_list}; buildPhases = {refs(phases)}; buildRules = (); dependencies = {refs(native_dependencies)}; name = {name}; packageProductDependencies = {refs(dependencies)}; productName = {q(product)}; productReference = {product_ref}; productType = {q(product_type)};'))

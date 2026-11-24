@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -359,18 +360,120 @@ func (l *AuthRateLimiter) RecordRedeemFailure(userID, ip string, now time.Time) 
 	l.mu.Unlock()
 }
 
-func extractClientIP(r *http.Request) string {
+func parseTrustedProxies(entries []string) []netip.Prefix {
+	if len(entries) == 0 {
+		return nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(entries))
+	for _, raw := range entries {
+		for _, part := range strings.Split(raw, ",") {
+			s := strings.TrimSpace(part)
+			if s == "" {
+				continue
+			}
+			if prefix, err := netip.ParsePrefix(s); err == nil {
+				addr := prefix.Addr().Unmap()
+				bits := prefix.Bits()
+				if prefix.Addr().Is4In6() && bits >= 96 {
+					bits -= 96
+				}
+				if normalized, perr := addr.Prefix(bits); perr == nil {
+					prefixes = append(prefixes, normalized)
+				} else {
+					prefixes = append(prefixes, prefix.Masked())
+				}
+				continue
+			}
+			if addr, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil {
+				unmapped := addr.Unmap()
+				prefixes = append(prefixes, netip.PrefixFrom(unmapped, unmapped.BitLen()))
+			}
+		}
+	}
+	return prefixes
+}
+
+func isTrustedProxyAddr(ip netip.Addr, trusted []netip.Prefix) bool {
+	if !ip.IsValid() || len(trusted) == 0 {
+		return false
+	}
+	unmapped := ip.Unmap()
+	for _, prefix := range trusted {
+		if prefix.Contains(unmapped) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseIPCandidate(raw string) (netip.Addr, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return netip.Addr{}, false
+	}
+	if addr, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil {
+		return addr.Unmap(), true
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil && host != "" {
+		if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+			return addr.Unmap(), true
+		}
+	}
+	return netip.Addr{}, false
+}
+
+func extractClientIP(r *http.Request, trustedProxies []netip.Prefix) string {
 	if r == nil {
 		return "unknown"
 	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
+	remoteRaw := strings.TrimSpace(r.RemoteAddr)
+	if remoteRaw == "" {
+		return "unknown"
 	}
-	if strings.TrimSpace(r.RemoteAddr) != "" {
-		return strings.TrimSpace(r.RemoteAddr)
+	remoteHost := remoteRaw
+	if host, _, err := net.SplitHostPort(remoteRaw); err == nil && host != "" {
+		remoteHost = host
 	}
-	return "unknown"
+	remoteIP, remoteValid := parseIPCandidate(remoteHost)
+	fallback := remoteHost
+	if remoteValid {
+		fallback = remoteIP.String()
+	}
+
+	// Only honor forwarded headers when RemoteAddr belongs to an explicitly trusted proxy CIDR.
+	if !remoteValid || !isTrustedProxyAddr(remoteIP, trustedProxies) {
+		return fallback
+	}
+
+	xffValues := r.Header.Values("X-Forwarded-For")
+	if len(xffValues) > 0 {
+		hops := make([]string, 0, len(xffValues)*2)
+		for _, hdr := range xffValues {
+			for _, part := range strings.Split(hdr, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					hops = append(hops, trimmed)
+				}
+			}
+		}
+		for i := len(hops) - 1; i >= 0; i-- {
+			ip, ok := parseIPCandidate(hops[i])
+			if !ok {
+				break
+			}
+			if isTrustedProxyAddr(ip, trustedProxies) {
+				continue
+			}
+			return ip.String()
+		}
+	}
+
+	if realIPRaw := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIPRaw != "" {
+		if realIP, ok := parseIPCandidate(realIPRaw); ok {
+			return realIP.String()
+		}
+	}
+
+	return fallback
 }
 
 // ============================================================================

@@ -2,93 +2,71 @@ import SwiftUI
 import UIKit
 
 struct JumpChannelsSubpage: View {
-    @EnvironmentObject private var model: MobileAppModel
+    @Environment(FleetStore.self) private var fleetStore
     @State private var showingAddJump = false
     @State private var editingJump: SSHJumpChannel?
     @State private var pendingDeleteJump: SSHJumpChannel?
 
     var body: some View {
-        ZStack {
-            MobileAmbientCanvas(ambientTint: MobilePalette.pulse)
-
-            if model.jumpChannels.isEmpty {
-                ScrollView(showsIndicators: false) {
-                    MobileGlassCard(cornerRadius: 20, padding: 24) {
-                        VStack(spacing: 10) {
-                            Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                                .font(MobileType.tileMetric)
-                                .foregroundStyle(MobilePalette.secondary)
-                            Text("暂无 SSH 跳板通道")
-                                .font(MobileType.headline)
-                                .foregroundStyle(MobilePalette.text)
-                            Text("添加堡垒机或公网跳板后，内网目标主机可直接复用跳板隧道。")
-                                .font(MobileType.footnote)
-                                .foregroundStyle(MobilePalette.secondary)
-                                .multilineTextAlignment(.center)
-                            Button {
-                                showingAddJump = true
-                            } label: {
-                                Text("添加跳板通道")
-                                    .font(MobileType.footnoteBold)
-                                    .padding(.horizontal, 16)
-                                    .frame(minHeight: 44)
-                                    .background(MobilePalette.ctaFill, in: Capsule())
-                                    .foregroundStyle(MobilePalette.ctaForeground)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.top, 4)
-                        }
-                        .frame(maxWidth: .infinity)
+        Group {
+            if fleetStore.jumpChannels.isEmpty {
+                ContentUnavailableView {
+                    Label("暂无 SSH 跳板通道", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                } description: {
+                    Text("添加堡垒机或公网跳板后，内网目标主机可直接复用跳板隧道。")
+                } actions: {
+                    Button("添加跳板通道") {
+                        showingAddJump = true
                     }
-                    .padding(16)
+                    .buttonStyle(.borderedProminent)
+                    .tint(MobilePalette.pulse)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(MobilePalette.groupedBackground.ignoresSafeArea())
             } else {
                 List {
-                    ForEach(model.jumpChannels) { jump in
-                        MobileGlassCard(cornerRadius: 17, padding: 13) {
+                    Section {
+                        ForEach(fleetStore.jumpChannels) { jump in
                             Button {
                                 editingJump = jump
                             } label: {
                                 HStack(spacing: 10) {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(jump.displayName)
-                                            .font(MobileType.cardTitle)
+                                            .font(MobileType.bodyStrong)
                                             .foregroundStyle(MobilePalette.text)
                                         Text("\(jump.username)@\(jump.host):\(jump.port)")
                                             .font(MobileType.monoCaption)
                                             .foregroundStyle(MobilePalette.secondary)
                                     }
-                                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                                    .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize, alignment: .leading)
 
                                     Image(systemName: "chevron.right")
-                                        .font(MobileType.micro)
+                                        .font(MobileType.captionStrong)
                                         .foregroundStyle(MobilePalette.muted)
                                 }
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                pendingDeleteJump = jump
-                            } label: {
-                                Label("删除", systemImage: "trash")
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    pendingDeleteJump = jump
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                                Button {
+                                    editingJump = jump
+                                } label: {
+                                    Label("编辑", systemImage: "pencil")
+                                }
+                                .tint(MobilePalette.badgePurple)
                             }
-                            Button {
-                                editingJump = jump
-                            } label: {
-                                Label("编辑", systemImage: "pencil")
-                            }
-                            .tint(.indigo)
                         }
                     }
                 }
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
+                .background(MobilePalette.groupedBackground.ignoresSafeArea())
             }
         }
         .navigationTitle("SSH 跳板通道")
@@ -96,15 +74,16 @@ struct JumpChannelsSubpage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showingAddJump = true } label: {
-                    Image(systemName: "plus").fontWeight(.semibold)
+                    Image(systemName: "plus")
                 }
+                .accessibilityLabel("添加跳板通道")
             }
         }
         .sheet(isPresented: $showingAddJump) {
-            JumpChannelEditorSheet(existing: nil).environmentObject(model)
+            JumpChannelEditorSheet(existing: nil)
         }
         .sheet(item: $editingJump) { jump in
-            JumpChannelEditorSheet(existing: jump).environmentObject(model)
+            JumpChannelEditorSheet(existing: jump)
         }
         .confirmationDialog(
             "确认删除此跳板通道？",
@@ -116,7 +95,7 @@ struct JumpChannelsSubpage: View {
             presenting: pendingDeleteJump
         ) { jump in
             Button("删除「\(jump.displayName)」", role: .destructive) {
-                model.deleteJumpChannel(id: jump.id)
+                fleetStore.deleteJumpChannel(id: jump.id)
                 pendingDeleteJump = nil
             }
             Button("取消", role: .cancel) { pendingDeleteJump = nil }
@@ -125,7 +104,7 @@ struct JumpChannelsSubpage: View {
 }
 
 struct JumpChannelEditorSheet: View {
-    @EnvironmentObject private var model: MobileAppModel
+    @Environment(FleetStore.self) private var fleetStore
     @Environment(\.dismiss) private var dismiss
 
     let existing: SSHJumpChannel?
@@ -221,7 +200,7 @@ struct JumpChannelEditorSheet: View {
             identityFile: auth == .privateKey ? "keychain://inline" : ""
         )
         do {
-            try model.upsertJumpChannel(ch, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
+            try fleetStore.upsertJumpChannel(ch, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
             dismiss()
         } catch {
             errorText = error.localizedDescription

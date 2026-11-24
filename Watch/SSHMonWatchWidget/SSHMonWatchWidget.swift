@@ -103,7 +103,13 @@ struct MonitorWatchEntry: TimelineEntry {
             return "快照"
         }
     }
-    var tint: Color { stale ? .secondary : ((value ?? 0) >= 90 ? .orange : WatchPalette.accent) }
+    var tint: Color {
+        if let host, host.status == .disconnected || host.status == .error {
+            return WatchPalette.critical
+        }
+        if stale { return WatchPalette.secondary }
+        return (value ?? 0) >= 90 ? WatchPalette.warning : WatchPalette.accent
+    }
     static var sample: Self {
         let now = Date()
         let hosts = (0..<3).map { index in
@@ -291,11 +297,13 @@ struct MonitorComplicationView: View {
             case .accessoryCorner:
                 Text(core.map { $0.1.map { String(format: "%.0f", $0) } ?? "—" }.joined(separator: "·"))
                     .font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .contentTransition(.numericText())
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .widgetCurvesContent()
                     .widgetLabel { Text(entry.stale ? entry.status : "C / M / D %") }
             case .accessoryInline:
                 Text("\(entry.stale ? "! " : "")C\(WatchFormat.percent(entry.host?.cpuPercent)) M\(WatchFormat.percent(entry.host?.memoryPercent)) D\(WatchFormat.percent(entry.host?.diskPercent))")
+                    .contentTransition(.numericText())
             default:
                 InstrumentWidget(
                     style: entry.style,
@@ -307,6 +315,7 @@ struct MonitorComplicationView: View {
                 )
             }
         }
+        .invalidatableContent()
         .containerBackground(for: .widget) { renderingMode == .fullColor ? WatchPalette.surface : Color.clear }
         .widgetURL(deepLink)
         .accessibilityElement(children: .ignore)

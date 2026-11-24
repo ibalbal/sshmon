@@ -534,4 +534,202 @@ final class WatchTransportTests: XCTestCase {
             .applyState
         )
     }
+
+    func testMobileAPIErrorMappingForATS_Timeout_Offline_And404() {
+        let atsURLError = URLError(.appTransportSecurityRequiresSecureConnection)
+        let atsNSError = NSError(domain: NSURLErrorDomain, code: -1022, userInfo: nil)
+        XCTAssertEqual(MobileAPIError.fromTransportError(atsURLError), .insecureTransport)
+        XCTAssertEqual(MobileAPIError.fromTransportError(atsNSError), .insecureTransport)
+        XCTAssertEqual(
+            MobileAPIError.insecureTransport.errorDescription,
+            "服务器地址必须使用 HTTPS（局域网地址除外）。请改用 https:// 域名重新登录。"
+        )
+
+        XCTAssertEqual(MobileAPIError.fromTransportError(URLError(.timedOut)), .timeout)
+        XCTAssertEqual(
+            MobileAPIError.timeout.errorDescription,
+            "连接服务器超时，请检查网络或服务器状态。"
+        )
+
+        XCTAssertEqual(MobileAPIError.fromTransportError(URLError(.notConnectedToInternet)), .offline)
+        XCTAssertEqual(MobileAPIError.fromTransportError(URLError(.networkConnectionLost)), .offline)
+        XCTAssertEqual(MobileAPIError.offline.errorDescription, "当前无网络连接。")
+
+        XCTAssertEqual(MobileAPIError.fromHTTPResponse(statusCode: 404), .endpointMissing)
+        XCTAssertEqual(MobileAPIError.fromHTTPResponse(statusCode: 404, serverErrorMessage: "api endpoint not found"), .endpointMissing)
+        XCTAssertTrue(MobileAPIError.endpointMissing.errorDescription?.contains("服务端版本过旧，请升级 sshmon-server") == true)
+        XCTAssertEqual(MobileAPIError.fromHTTPResponse(statusCode: 401), .unauthorized)
+        XCTAssertEqual(MobileAPIError.fromHTTPResponse(statusCode: 500, serverErrorMessage: "db error"), .serverMessage("db error"))
+        XCTAssertEqual(MobileAPIError.fromHTTPResponse(statusCode: 502), .httpStatus(502))
+        XCTAssertNil(MobileAPIError.fromHTTPResponse(statusCode: 200))
+    }
+
+    func testServerAddressValidationRejectsPublicHTTPAllowsLANAndAutoPrependsHTTPS() {
+        // Bare domain automatically prepends https://
+        XCTAssertEqual(
+            WatchEndpoint.validateServerAddress("api.sshmon.com"),
+            .valid(normalizedURL: "https://api.sshmon.com", autoPrependedHTTPS: true)
+        )
+        XCTAssertEqual(
+            WatchEndpoint.validateServerAddress("api.sshmon.com/sshmon/"),
+            .valid(normalizedURL: "https://api.sshmon.com/sshmon", autoPrependedHTTPS: true)
+        )
+
+        // Explicit HTTPS accepted without prepending
+        XCTAssertEqual(
+            WatchEndpoint.validateServerAddress("https://api.sshmon.com/"),
+            .valid(normalizedURL: "https://api.sshmon.com", autoPrependedHTTPS: false)
+        )
+
+        // Private LAN / mDNS / Tailscale HTTP allowed
+        XCTAssertEqual(
+            WatchEndpoint.validateServerAddress("http://192.168.1.20:8090"),
+            .valid(normalizedURL: "http://192.168.1.20:8090", autoPrependedHTTPS: false)
+        )
+        XCTAssertEqual(
+            WatchEndpoint.validateServerAddress("http://mac.local:8090"),
+            .valid(normalizedURL: "http://mac.local:8090", autoPrependedHTTPS: false)
+        )
+        XCTAssertEqual(
+            WatchEndpoint.validateServerAddress("http://100.64.0.1:8090"),
+            .valid(normalizedURL: "http://100.64.0.1:8090", autoPrependedHTTPS: false)
+        )
+
+        // Public HTTP rejected with Chinese reason
+        let publicIPResult = WatchEndpoint.validateServerAddress("http://139.224.194.32:8090")
+        XCTAssertFalse(publicIPResult.isValid)
+        XCTAssertTrue(publicIPResult.errorReason?.contains("HTTPS") == true)
+
+        let publicDomainResult = WatchEndpoint.validateServerAddress("http://api.sshmon.com")
+        XCTAssertFalse(publicDomainResult.isValid)
+        XCTAssertTrue(publicDomainResult.errorReason?.contains("HTTPS") == true)
+
+        XCTAssertEqual(WatchEndpoint.validateServerAddress("   "), .empty)
+
+        // Insecure saved address detector
+        XCTAssertTrue(WatchEndpoint.isInsecurePublicHTTP("http://139.224.194.32:8090"))
+        XCTAssertTrue(WatchEndpoint.isInsecurePublicHTTP("http://api.sshmon.com"))
+        XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("https://api.sshmon.com"))
+        XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("http://192.168.1.20:8090"))
+        XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("http://mac.local:8090"))
+        XCTAssertTrue(WatchEndpoint.isEncrypted("https://api.sshmon.com"))
+        XCTAssertFalse(WatchEndpoint.isEncrypted("http://139.224.194.32:8090"))
+    }
+
+    func testFleetPollingPolicyVisibilityToIntervalMapping() {
+        XCTAssertEqual(FleetPollingPolicy.pollingInterval(for: .fleetOrDetailVisible), 3.0)
+        XCTAssertEqual(FleetPollingPolicy.pollingInterval(for: .otherTabVisible), 15.0)
+        XCTAssertNil(FleetPollingPolicy.pollingInterval(for: .background))
+
+        XCTAssertEqual(
+            FleetPollingPolicy.resolveVisibility(isSceneActive: true, isFleetTabSelected: true, isHostDetailVisible: false),
+            .fleetOrDetailVisible
+        )
+        XCTAssertEqual(
+            FleetPollingPolicy.resolveVisibility(isSceneActive: true, isFleetTabSelected: false, isHostDetailVisible: true),
+            .fleetOrDetailVisible
+        )
+        XCTAssertEqual(
+            FleetPollingPolicy.resolveVisibility(isSceneActive: true, isFleetTabSelected: false, isHostDetailVisible: false),
+            .otherTabVisible
+        )
+        XCTAssertEqual(
+            FleetPollingPolicy.resolveVisibility(isSceneActive: true, isFleetTabSelected: true, isHostDetailVisible: false, isTerminalFullScreen: true),
+            .otherTabVisible
+        )
+        XCTAssertEqual(
+            FleetPollingPolicy.resolveVisibility(isSceneActive: false, isFleetTabSelected: true, isHostDetailVisible: true),
+            .background
+        )
+    }
+
+    func testReplyContextSyncedAtEncodingParsingAndLegacyCompatibility() {
+        let t0 = Date(timeIntervalSince1970: 1_731_960_123.456)
+        let scopedToken = "smw_" + String(repeating: "c3d4e5", count: 8)
+
+        // New iOS reply with contextSyncedAt
+        let replyWithCtx = WatchSyncContract.makeReplyDictionary(
+            serverURL: "https://api.sshmon.com",
+            watchToken: scopedToken,
+            explicitClear: false,
+            authState: .authenticated,
+            syncedAt: t0,
+            contextSyncedAt: t0
+        )
+        XCTAssertEqual(WatchSyncContract.contextSyncedAtKey, "contextSyncedAt")
+        XCTAssertNotNil(replyWithCtx[WatchSyncContract.contextSyncedAtKey])
+        let parsedWithCtx = WatchSyncContract.parse(replyWithCtx)
+        XCTAssertTrue(WatchSyncContract.timestampsMatch(parsedWithCtx.contextSyncedAt, t0))
+        XCTAssertTrue(WatchSyncContract.timestampsMatch(parsedWithCtx.syncedAt, t0))
+        XCTAssertEqual(parsedWithCtx.serverURL, "https://api.sshmon.com")
+        XCTAssertEqual(parsedWithCtx.watchToken, scopedToken)
+
+        // Backward compatibility: legacy iOS reply omitting contextSyncedAt still parses cleanly
+        let legacyReply = WatchSyncContract.makeReplyDictionary(
+            serverURL: "https://api.sshmon.com",
+            watchToken: scopedToken,
+            explicitClear: false,
+            authState: .authenticated,
+            syncedAt: t0
+        )
+        XCTAssertNil(legacyReply[WatchSyncContract.contextSyncedAtKey])
+        let parsedLegacy = WatchSyncContract.parse(legacyReply)
+        XCTAssertNil(parsedLegacy.contextSyncedAt)
+        XCTAssertTrue(WatchSyncContract.timestampsMatch(parsedLegacy.syncedAt, t0))
+        XCTAssertEqual(parsedLegacy.serverURL, "https://api.sshmon.com")
+
+        // Watch foreground refresh gating (O3): 60s check, only pull when age >= widgetL1FreshnessInterval / 2 (6 min)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(WatchSyncContract.watchForegroundCheckInterval, 60.0)
+        XCTAssertEqual(WatchSyncContract.watchForegroundRefreshThreshold, 360.0)
+        XCTAssertTrue(WatchSyncContract.shouldRefreshInForeground(lastUpdatedAt: nil, now: now))
+        XCTAssertFalse(WatchSyncContract.shouldRefreshInForeground(lastUpdatedAt: now.addingTimeInterval(-300), now: now))
+        XCTAssertFalse(WatchSyncContract.shouldRefreshInForeground(lastUpdatedAt: now.addingTimeInterval(-359), now: now))
+        XCTAssertTrue(WatchSyncContract.shouldRefreshInForeground(lastUpdatedAt: now.addingTimeInterval(-360), now: now))
+        XCTAssertTrue(WatchSyncContract.shouldRefreshInForeground(lastUpdatedAt: now.addingTimeInterval(-600), now: now))
+    }
+
+    func testMotionPolicyReturnsFadeWhenReduceMotionEnabled() {
+        XCTAssertEqual(MotionPolicy.resolve(.select, reduceMotion: false), .standard(.select))
+        XCTAssertEqual(MotionPolicy.resolve(.content, reduceMotion: false), .standard(.content))
+        XCTAssertEqual(MotionPolicy.resolve(.drawIn, reduceMotion: false), .standard(.drawIn))
+
+        // When Reduce Motion is enabled, motionAware degrades to a 0.2s fade (or disabled when requested)
+        XCTAssertEqual(MotionPolicy.resolve(.select, reduceMotion: true), .reducedFade(duration: 0.2))
+        XCTAssertEqual(MotionPolicy.resolve(.content, reduceMotion: true), .reducedFade(duration: 0.2))
+        XCTAssertEqual(MotionPolicy.resolve(.press, reduceMotion: true), .reducedFade(duration: 0.2))
+        XCTAssertEqual(MotionPolicy.resolve(.drawIn, reduceMotion: true, fallbackToFade: false), .disabled)
+    }
+
+    func testAlertTimeFormatTodayYesterdayWeekdayAndOlder() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+
+        // Thursday, 2026-11-26 12:03:00 +0800
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 12, minute: 3)))
+
+        let sameDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 9, minute: 5)))
+        XCTAssertTrue(AlertTimeFormat.isToday(sameDay, now: now, calendar: calendar))
+        XCTAssertEqual(AlertTimeFormat.label(for: sameDay, now: now, calendar: calendar), "09:05")
+
+        let yesterday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 21, minute: 40)))
+        XCTAssertFalse(AlertTimeFormat.isToday(yesterday, now: now, calendar: calendar))
+        XCTAssertEqual(AlertTimeFormat.label(for: yesterday, now: now, calendar: calendar), "昨天")
+
+        // 3 days earlier -> Monday (2026-11-23)
+        let monday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 23, hour: 14, minute: 0)))
+        XCTAssertEqual(AlertTimeFormat.label(for: monday, now: now, calendar: calendar), "周一")
+
+        // 6 days earlier -> Friday (2026-11-20)
+        let friday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 18, minute: 30)))
+        XCTAssertEqual(AlertTimeFormat.label(for: friday, now: now, calendar: calendar), "周五")
+
+        // 7 days earlier -> M月d日 (2026-11-19)
+        let lastWeek = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 19, hour: 10, minute: 0)))
+        XCTAssertEqual(AlertTimeFormat.label(for: lastWeek, now: now, calendar: calendar), "11月19日")
+
+        // Earlier month -> M月d日
+        let earlier = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 8, minute: 0)))
+        XCTAssertEqual(AlertTimeFormat.label(for: earlier, now: now, calendar: calendar), "3月4日")
+    }
 }

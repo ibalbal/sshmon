@@ -400,6 +400,7 @@ extension WatchLink: WCSessionDelegate {
             self.diagnostics.lastMessageReceivedAt = receivedAt
             let r = await self.resolvePullResponseData()
             let now = Date()
+            var updatedContextAt: Date?
             if WCSession.default.activationState == .activated && WCSession.default.isPaired,
                let fullPayload = WatchSyncContract.makePayloadDictionary(
                    serverURL: r.serverURL, watchToken: r.watchToken, catalog: r.catalog,
@@ -407,6 +408,7 @@ extension WatchLink: WCSessionDelegate {
                ) {
                 do {
                     try WCSession.default.updateApplicationContext(fullPayload)
+                    updatedContextAt = now
                     self.lastContextPushAt = now
                     self.diagnostics.lastContextSentAt = now
                     self.lastSyncError = ""
@@ -416,7 +418,8 @@ extension WatchLink: WCSessionDelegate {
             }
             let lightReply = WatchSyncContract.makeReplyDictionary(
                 serverURL: r.serverURL, watchToken: r.watchToken,
-                explicitClear: false, authState: r.authState, syncedAt: now
+                explicitClear: false, authState: r.authState, syncedAt: now,
+                contextSyncedAt: updatedContextAt
             )
             box.call(lightReply)
             self.diagnostics.lastMessageSentAt = now

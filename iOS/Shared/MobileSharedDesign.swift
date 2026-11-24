@@ -12,16 +12,16 @@ public enum MobileAppearanceMode: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .system: return "跟随系统"
-        case .dark: return "精密深色"
-        case .light: return "石英浅色"
+        case .dark: return "深色"
+        case .light: return "浅色"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .system: return "随 iOS 深浅色外观自动切换"
-        case .dark: return "黑曜石底盘与电光青柠脉冲"
-        case .light: return "石英白卡片与高对比森林绿读数"
+        case .system: return "随系统深浅色自动切换"
+        case .dark: return "深色界面"
+        case .light: return "浅色界面"
         }
     }
 
@@ -34,133 +34,145 @@ public enum MobileAppearanceMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum HostHealth: String, Equatable, Sendable {
+    case normal
+    case attention
+    case offline
+    case noData
+
+    public static let attentionThreshold: Double = 90.0
+
+    public static func isMetricAttention(_ percent: Double?) -> Bool {
+        guard let percent, percent.isFinite else { return false }
+        return percent >= attentionThreshold
+    }
+
+    public static func evaluate(
+        _ host: HostSnapshot,
+        isOffline: Bool,
+        isHighLoad: Bool
+    ) -> HostHealth {
+        let hasAnyReading = host.cpuPercent != nil || host.memoryPercent != nil || host.diskPercent != nil
+        if host.sampledAt == nil && !hasAnyReading && host.status != .error {
+            return .noData
+        }
+        if isOffline {
+            return .offline
+        }
+        if !hasAnyReading {
+            return .noData
+        }
+        if isHighLoad {
+            return .attention
+        }
+        return .normal
+    }
+
+    public var color: Color {
+        switch self {
+        case .normal: return MobilePalette.pulse
+        case .attention: return MobilePalette.amber
+        case .offline: return MobilePalette.coral
+        case .noData: return MobilePalette.muted
+        }
+    }
+}
+
+public enum MobileMetrics {
+    public static let horizontalPadding: CGFloat = 16
+    public static let groupCornerRadius: CGFloat = 14
+    public static let tileCornerRadius: CGFloat = 14
+    public static let tilePadding: CGFloat = 12
+    public static let hostRowVerticalPadding: CGFloat = 12
+    public static let hostRowLineSpacing: CGFloat = 6
+    public static let hostRowMetricSpacing: CGFloat = 14
+    public static let statusDotSize: CGFloat = 8
+    public static let sparklineWidth: CGFloat = 56
+    public static let sparklineHeight: CGFloat = 18
+    public static let sparklineLineWidth: CGFloat = 1.6
+    public static let sparklineMaxPoints: Int = 30
+    public static let barCellCount: Int = 4
+    public static let barCellWidth: CGFloat = 5
+    public static let barCellHeight: CGFloat = 9
+    public static let barCellSpacing: CGFloat = 2
+    public static let barCellCornerRadius: CGFloat = 1
+    public static let minTapSize: CGFloat = 44
+    public static let ctaButtonHeight: CGFloat = 52
+    public static let ctaButtonCornerRadius: CGFloat = 14
+    public static let ctaBottomInset: CGFloat = 12
+    public static let toolbarKeyHeight: CGFloat = 38
+    public static let toolbarKeyCornerRadius: CGFloat = 7
+    public static let toolbarKeySpacing: CGFloat = 4
+}
+
 public enum MobilePalette {
-    private static func dynamic(dark: UIColor, light: UIColor) -> Color {
+    private static func dynamic(light: UIColor, dark: UIColor) -> Color {
         Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark ? dark : light
         })
     }
 
-    // MARK: - Adaptive Surfaces (Obsidian Dark & Quartz Light)
-    public static let background = dynamic(
-        dark: UIColor(red: 0.043, green: 0.051, blue: 0.061, alpha: 1.0),   // #0B0D10
-        light: UIColor(red: 0.949, green: 0.957, blue: 0.971, alpha: 1.0)   // #F2F4F8
-    )
+    private static func hex(_ rgb: UInt32, alpha: CGFloat = 1.0) -> UIColor {
+        UIColor(
+            red: CGFloat((rgb >> 16) & 0xFF) / 255.0,
+            green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(rgb & 0xFF) / 255.0,
+            alpha: alpha
+        )
+    }
 
-    public static let surface = dynamic(
-        dark: UIColor(red: 0.094, green: 0.108, blue: 0.128, alpha: 1.0),   // #181C21
-        light: UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0)   // #FFFFFF
-    )
+    // MARK: - Design Tokens (IOS-WATCH-EXECUTION.md §1.1)
+    public static let background = dynamic(light: hex(0xF2F2F7), dark: hex(0x0B0D0F))
+    public static let groupedBackground = dynamic(light: hex(0xF2F2F7), dark: hex(0x000000))
+    public static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x15181C))
+    public static let elevated = dynamic(light: hex(0xFFFFFF), dark: hex(0x1C2025))
+    public static let line = dynamic(light: hex(0xE3E5E8), dark: hex(0x2A2F35))
+    public static let strongLine = dynamic(light: hex(0xCFD4DB), dark: hex(0x3A414A))
 
-    public static let cardTop = dynamic(
-        dark: UIColor(red: 0.114, green: 0.129, blue: 0.153, alpha: 1.0),
-        light: UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0)
-    )
+    public static let cardTop = surface
+    public static let cardBottom = surface
 
-    public static let cardBottom = dynamic(
-        dark: UIColor(red: 0.082, green: 0.094, blue: 0.112, alpha: 1.0),
-        light: UIColor(red: 0.982, green: 0.986, blue: 0.994, alpha: 1.0)
-    )
+    // MARK: - Adaptive Typography Ink (T11 WCAG 2.1 AA >= 4.5:1 verified on #FFFFFF & #F2F2F7)
+    public static let text = dynamic(light: hex(0x111418), dark: hex(0xF2F4F5))
+    public static let secondary = dynamic(light: hex(0x5F6670), dark: hex(0x9AA3AB))
+    public static let muted = dynamic(light: hex(0x5E6572), dark: hex(0x8A939B))
 
-    public static let elevated = dynamic(
-        dark: UIColor(red: 0.153, green: 0.173, blue: 0.204, alpha: 1.0),   // #272C34
-        light: UIColor(red: 0.922, green: 0.933, blue: 0.953, alpha: 1.0)   // #EBEEF3
-    )
+    // MARK: - Semantic Status & Accent Tokens
+    public static let pulse = dynamic(light: hex(0x0A7D50), dark: hex(0x3DDC97))
+    public static let mint = pulse
+    public static let amber = dynamic(light: hex(0x945700), dark: hex(0xF5A524))
+    public static let coral = dynamic(light: hex(0xD93A2F), dark: hex(0xFF6B5E))
+    public static let memory = dynamic(light: hex(0x2F6FDB), dark: hex(0x6FA8FF))
+    public static let cyan = dynamic(light: hex(0x0774AD), dark: hex(0x4FC3F7))
 
-    public static let line = dynamic(
-        dark: UIColor(white: 1.0, alpha: 0.08),
-        light: UIColor(red: 0.08, green: 0.12, blue: 0.18, alpha: 0.08)
-    )
+    public static let ctaFill = dynamic(light: hex(0x0A7D50), dark: hex(0x3DDC97))
+    public static let ctaForeground = dynamic(light: hex(0xFFFFFF), dark: hex(0x06281A))
 
-    public static let strongLine = dynamic(
-        dark: UIColor(white: 1.0, alpha: 0.15),
-        light: UIColor(red: 0.08, green: 0.12, blue: 0.18, alpha: 0.15)
-    )
+    public static let attentionFill = dynamic(light: hex(0x945700, alpha: 0.10), dark: hex(0xF5A524, alpha: 0.08))
+    public static let warningFill = amber
+    public static let warningForeground = dynamic(light: hex(0xFFFFFF), dark: hex(0x0B0D0F))
 
-    // MARK: - Adaptive Typography Ink
-    public static let text = dynamic(
-        dark: UIColor(red: 0.949, green: 0.969, blue: 0.961, alpha: 1.0),
-        light: UIColor(red: 0.063, green: 0.082, blue: 0.106, alpha: 1.0)
-    )
-
-    public static let secondary = dynamic(
-        dark: UIColor(red: 0.596, green: 0.651, blue: 0.702, alpha: 1.0),
-        light: UIColor(red: 0.345, green: 0.396, blue: 0.455, alpha: 1.0)
-    )
-
-    public static let muted = dynamic(
-        dark: UIColor(red: 0.392, green: 0.439, blue: 0.490, alpha: 1.0),
-        light: UIColor(red: 0.533, green: 0.584, blue: 0.643, alpha: 1.0)
-    )
-
-    // MARK: - Signature Watch Instrument A Accents (Contrast-Calibrated for Light & Dark)
-    /// Signature Instrument Pulse: Electric Lime (#C7F06B) in Dark, Deep Botanical Emerald (#1E7A38) in Light
-    public static let pulse = dynamic(
-        dark: UIColor(red: 0.780, green: 0.941, blue: 0.420, alpha: 1.0),
-        light: UIColor(red: 0.118, green: 0.478, blue: 0.220, alpha: 1.0)
-    )
-
-    public static let mint = dynamic(
-        dark: UIColor(red: 0.451, green: 0.878, blue: 0.659, alpha: 1.0),
-        light: UIColor(red: 0.086, green: 0.533, blue: 0.322, alpha: 1.0)
-    )
-
-    public static let cyan = dynamic(
-        dark: UIColor(red: 0.502, green: 0.812, blue: 0.859, alpha: 1.0),
-        light: UIColor(red: 0.055, green: 0.459, blue: 0.569, alpha: 1.0)
-    )
-
-    public static let amber = dynamic(
-        dark: UIColor(red: 1.000, green: 0.722, blue: 0.259, alpha: 1.0),
-        light: UIColor(red: 0.796, green: 0.420, blue: 0.020, alpha: 1.0)
-    )
-
-    public static let coral = dynamic(
-        dark: UIColor(red: 0.980, green: 0.412, blue: 0.412, alpha: 1.0),
-        light: UIColor(red: 0.847, green: 0.192, blue: 0.216, alpha: 1.0)
-    )
-
-    public static let ctaFill = dynamic(
-        dark: UIColor(red: 0.780, green: 0.941, blue: 0.420, alpha: 1.0),
-        light: UIColor(red: 0.082, green: 0.106, blue: 0.137, alpha: 1.0)
-    )
-
-    public static let ctaForeground = dynamic(
-        dark: UIColor(red: 0.043, green: 0.055, blue: 0.051, alpha: 1.0),
-        light: UIColor(red: 0.980, green: 0.988, blue: 0.984, alpha: 1.0)
-    )
-
-    public static let warningFill = dynamic(
-        dark: UIColor(red: 1.000, green: 0.722, blue: 0.259, alpha: 1.0),
-        light: UIColor(red: 0.855, green: 0.467, blue: 0.024, alpha: 1.0)
-    )
-
-    public static let warningForeground = dynamic(
-        dark: UIColor(red: 0.055, green: 0.047, blue: 0.031, alpha: 1.0),
-        light: UIColor.white
-    )
+    // MARK: - Supporting UI Surface Tokens (Terminal, Settings Badges, Avatar)
+    public static let terminalBackground = dynamic(light: hex(0xF7F8FA), dark: hex(0x07090A))
+    public static let avatarBackground = dynamic(light: hex(0xE1F5EC), dark: hex(0x2A3A33))
+    public static let badgeBlue = dynamic(light: hex(0x2F6FDB), dark: hex(0x2F6FDB))
+    public static let badgePurple = dynamic(light: hex(0x7A5AF8), dark: hex(0x7A5AF8))
+    public static let badgeGray = dynamic(light: hex(0x5A6168), dark: hex(0x5A6168))
+    public static let badgeGreen = dynamic(light: hex(0x1F9D6B), dark: hex(0x1F9D6B))
+    public static let badgeRed = dynamic(light: hex(0xE5484D), dark: hex(0xE5484D))
+    public static let badgeNeutral = dynamic(light: hex(0x636A73), dark: hex(0x3A3F45))
 
     public static func metricColor(_ percent: Double?, primaryTint: Color = pulse, stale: Bool = false) -> Color {
-        if stale { return secondary }
-        guard let percent else { return secondary }
-        if percent >= 90 { return coral }
-        if percent >= 82 { return amber }
+        if stale { return muted }
+        guard let percent, percent.isFinite else { return muted }
+        if HostHealth.isMetricAttention(percent) { return amber }
         return primaryTint
     }
 
     public static func statusColor(_ host: HostSnapshot, now: Date = Date()) -> Color {
-        switch host.status {
-        case .connected:
-            if host.isStale(at: now, maximumAge: 45) { return amber }
-            let high = [host.cpuPercent, host.memoryPercent, host.diskPercent].contains { ($0 ?? 0) >= 85 }
-            return high ? amber : mint
-        case .connecting:
-            return cyan
-        case .disconnected:
-            return muted
-        case .error:
-            return coral
-        }
+        let offline = host.status != .connected || host.isStale(at: now, maximumAge: 45)
+        let high = !offline && [host.cpuPercent, host.memoryPercent, host.diskPercent].contains { HostHealth.isMetricAttention($0) }
+        return HostHealth.evaluate(host, isOffline: offline, isHighLoad: high).color
     }
 }
 
@@ -188,7 +200,7 @@ public enum MobileType {
     // Titles & Headings
     public static let pageTitle = Font.system(.title2, design: .default, weight: .bold)
     public static let title3 = Font.system(.title3, design: .default, weight: .bold)
-    public static let headline = Font.system(.headline, design: .default, weight: .bold)
+    public static let headline = Font.system(.headline, design: .default, weight: .semibold)
     public static let cardTitle = Font.system(.callout, design: .default, weight: .semibold)
     public static let rowTitle = Font.system(.subheadline, design: .default, weight: .medium)
 

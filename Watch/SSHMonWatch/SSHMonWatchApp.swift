@@ -1,4 +1,5 @@
 import SwiftUI
+import SSHMonShared
 
 @main
 struct SSHMonWatchApp: App {
@@ -14,12 +15,20 @@ struct SSHMonWatchApp: App {
         WindowGroup {
             WatchFleetView(model: model)
                 .tint(WatchColor.mint)
-                .task(id: "\(scenePhase)-\(model.serverURL)-\(link.isPaired)-\(model.isDemo)") {
+                .task(id: "\(scenePhase)-\(model.isDemo)") {
                     guard scenePhase == .active, !model.isDemo else { return }
                     WatchLink.shared.activate()
+                    // O3: Pull once on open / foreground activation, then check cache age every 60s.
+                    await model.refresh()
                     while !Task.isCancelled {
-                        await model.refresh()
-                        do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                        do {
+                            try await Task.sleep(for: .seconds(WatchSyncContract.watchForegroundCheckInterval))
+                        } catch {
+                            return
+                        }
+                        if WatchSyncContract.shouldRefreshInForeground(lastUpdatedAt: model.effectiveCacheUpdatedAt) {
+                            await model.refresh()
+                        }
                     }
                 }
         }

@@ -1,36 +1,107 @@
 import Foundation
+import Observation
 import SSHMonPersistence
 import SSHMonShared
 
+@Observable
 @MainActor
-public final class FleetStore: ObservableObject {
-    @Published public private(set) var cloudHosts: [HostSnapshot] = []
-    @Published public private(set) var localLiveSnapshots: [UUID: HostSnapshot] = [:]
-    @Published public private(set) var localServers: [ServerDefinition] = []
-    @Published public private(set) var jumpChannels: [SSHJumpChannel] = []
-    @Published public var isDemoMode: Bool = false {
+public final class FleetStore {
+    public private(set) var cloudHosts: [HostSnapshot] = []
+    public private(set) var localLiveSnapshots: [UUID: HostSnapshot] = [:]
+    public private(set) var localServers: [ServerDefinition] = []
+    public private(set) var jumpChannels: [SSHJumpChannel] = []
+    public var isDemoMode: Bool = false {
         didSet {
             UserDefaults.standard.set(isDemoMode, forKey: "ios.demo.mode.v1")
             onCatalogChanged?()
         }
     }
 
-    @Published public var searchQuery: String = ""
-    @Published public var filterMode: FleetFilterMode = .all
-    @Published public private(set) var lastPollAt: Date?
-    @Published public private(set) var pollError: String = ""
+    public var searchQuery: String = ""
+    public var filterMode: FleetFilterMode = .all
+    public private(set) var lastPollAt: Date?
+    public private(set) var pollError: String = ""
+    public private(set) var visibility: FleetVisibility = .fleetOrDetailVisible
+    public private(set) var hasCompletedInitialPoll: Bool = false
 
-    public var onCatalogChanged: (@MainActor () -> Void)?
+    @ObservationIgnored public var onCatalogChanged: (@MainActor () -> Void)?
+    @ObservationIgnored public var onPollTick: (@MainActor () async -> Void)?
 
-    private var historyStore: HistoryStore?
-    private var lastAppendedTimestamps: [UUID: Date] = [:]
+    @ObservationIgnored private var historyStore: HistoryStore?
+    @ObservationIgnored private var lastAppendedTimestamps: [UUID: Date] = [:]
+    @ObservationIgnored private var pollingTask: Task<Void, Never>?
+
+    public var currentPollingInterval: TimeInterval? {
+        FleetPollingPolicy.pollingInterval(for: visibility)
+    }
+
+    public func setVisibility(_ newVisibility: FleetVisibility) {
+        let previous = visibility
+        visibility = newVisibility
+        if previous != newVisibility || (pollingTask == nil && currentPollingInterval != nil) {
+            restartPollingLoop(immediatePoll: previous == .background && newVisibility != .background)
+        }
+    }
+
+    public func startPolling(immediatePoll: Bool = true) {
+        restartPollingLoop(immediatePoll: immediatePoll)
+    }
+
+    public func stopPolling() {
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
+    private func restartPollingLoop(immediatePoll: Bool) {
+        pollingTask?.cancel()
+        pollingTask = nil
+        guard let interval = currentPollingInterval else { return }
+        pollingTask = Task { [weak self] in
+            guard let self else { return }
+            if immediatePoll {
+                await self.onPollTick?()
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(interval))
+                if Task.isCancelled { break }
+                guard self.currentPollingInterval != nil else { break }
+                await self.onPollTick?()
+            }
+        }
+    }
 
     public static let demoIDs = [
         UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
         UUID(uuidString: "10000000-0000-0000-0000-000000000002")!,
         UUID(uuidString: "10000000-0000-0000-0000-000000000003")!,
         UUID(uuidString: "10000000-0000-0000-0000-000000000004")!,
+        UUID(uuidString: "10000000-0000-0000-0000-000000000005")!,
+        UUID(uuidString: "10000000-0000-0000-0000-000000000006")!,
     ]
+
+    #if DEBUG
+    public func configureForPreview(
+        cloudHosts: [HostSnapshot] = [],
+        localServers: [ServerDefinition]? = nil,
+        isDemoMode: Bool = false,
+        hasCompletedInitialPoll: Bool = true,
+        pollError: String = "",
+        lastPollAt: Date? = Date(),
+        searchQuery: String = "",
+        filterMode: FleetFilterMode = .all
+    ) {
+        self.cloudHosts = cloudHosts
+        if let localServers {
+            self.localServers = localServers
+        }
+        self.isDemoMode = isDemoMode
+        self.hasCompletedInitialPoll = hasCompletedInitialPoll
+        self.pollError = pollError
+        self.lastPollAt = lastPollAt
+        self.searchQuery = searchQuery
+        self.filterMode = filterMode
+    }
+    #endif
 
     public init() {
         if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
@@ -53,6 +124,7 @@ public final class FleetStore: ObservableObject {
     public func setPollError(_ message: String) { pollError = message }
 
     public func refreshSnapshotsOnce(authStore: AuthStore, apiClient: MobileServerAPIClient) async {
+        defer { hasCompletedInitialPoll = true }
         guard let bundle = authStore.authBundle else {
             onCatalogChanged?()
             return
@@ -78,7 +150,7 @@ public final class FleetStore: ObservableObject {
             pollError = "登录令牌已过期，请在设置页重新登录。"
             if authStore.authBundle != nil { onCatalogChanged?() }
         } catch {
-            pollError = error.localizedDescription
+            pollError = MobileAPIError.friendlyMessage(for: error, fallback: error.localizedDescription)
             if authStore.authBundle != nil { onCatalogChanged?() }
         }
     }
@@ -153,22 +225,28 @@ public final class FleetStore: ObservableObject {
 
     public func isHostHighLoad(_ host: HostSnapshot, now: Date = Date()) -> Bool {
         guard !isHostOffline(host, now: now) else { return false }
-        return [host.cpuPercent, host.memoryPercent, host.diskPercent].contains { ($0 ?? 0) >= 85 }
+        return [host.cpuPercent, host.memoryPercent, host.diskPercent].contains { HostHealth.isMetricAttention($0) }
     }
 
     public func isHostAnomaly(_ host: HostSnapshot, now: Date = Date()) -> Bool {
         isHostOffline(host, now: now) || isHostHighLoad(host, now: now)
     }
 
+    public func hostHealth(_ host: HostSnapshot, now: Date = Date()) -> HostHealth {
+        HostHealth.evaluate(
+            host,
+            isOffline: isHostOffline(host, now: now),
+            isHighLoad: isHostHighLoad(host, now: now)
+        )
+    }
+
     public func filterCount(for mode: FleetFilterMode) -> Int {
         let base = mergedHosts
         let now = Date()
-        let localIDs = Set(localServers.map(\.id))
         switch mode {
         case .all: return base.count
-        case .attention: return base.filter { isHostAnomaly($0, now: now) }.count
-        case .online: return base.filter { !isHostOffline($0, now: now) }.count
-        case .localDirect: return base.filter { localIDs.contains($0.hostID) }.count
+        case .attention: return base.filter { isHostHighLoad($0, now: now) }.count
+        case .offline: return base.filter { isHostOffline($0, now: now) }.count
         }
     }
 
@@ -176,7 +254,6 @@ public final class FleetStore: ObservableObject {
         let base = mergedHosts
         let now = Date()
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let localIDs = Set(localServers.map(\.id))
 
         return base.filter { host in
             if !q.isEmpty {
@@ -189,9 +266,8 @@ public final class FleetStore: ObservableObject {
             }
             switch filterMode {
             case .all: return true
-            case .attention: return isHostAnomaly(host, now: now)
-            case .online: return !isHostOffline(host, now: now)
-            case .localDirect: return localIDs.contains(host.hostID)
+            case .attention: return isHostHighLoad(host, now: now)
+            case .offline: return isHostOffline(host, now: now)
             }
         }
     }
@@ -200,9 +276,9 @@ public final class FleetStore: ObservableObject {
         var online = 0, attention = 0, offline = 0
         let now = Date()
         for h in mergedHosts {
-            if h.status != .connected || h.isStale(at: now, maximumAge: 45) {
+            if isHostOffline(h, now: now) {
                 offline += 1
-            } else if [h.cpuPercent, h.memoryPercent, h.diskPercent].contains(where: { ($0 ?? 0) >= 85 }) {
+            } else if isHostHighLoad(h, now: now) {
                 attention += 1; online += 1
             } else {
                 online += 1

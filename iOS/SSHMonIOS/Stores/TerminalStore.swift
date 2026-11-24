@@ -1,12 +1,28 @@
 import Foundation
+import Observation
 
+@Observable
 @MainActor
-public final class TerminalStore: ObservableObject {
-    @Published public var sessions: [MobileTerminalSessionController] = []
-    @Published public var selectedSessionID: UUID?
-    @Published public var isPresentingWorkspace: Bool = false
+public final class TerminalStore {
+    public var sessions: [MobileTerminalSessionController] = []
+    public var selectedSessionID: UUID?
+    public var isPresentingWorkspace: Bool = false
+    public private(set) var recentHostIDs: [UUID] = []
 
-    public init() {}
+    public init() {
+        if let raw = UserDefaults.standard.array(forKey: "ios.terminal.recentHosts.v1") as? [String] {
+            recentHostIDs = raw.compactMap(UUID.init(uuidString:))
+        }
+    }
+
+    private func recordRecentHost(_ hostID: UUID) {
+        recentHostIDs.removeAll { $0 == hostID }
+        recentHostIDs.insert(hostID, at: 0)
+        if recentHostIDs.count > 5 {
+            recentHostIDs = Array(recentHostIDs.prefix(5))
+        }
+        UserDefaults.standard.set(recentHostIDs.map(\.uuidString), forKey: "ios.terminal.recentHosts.v1")
+    }
 
     public func openSessionForHost(
         _ hostID: UUID,
@@ -20,6 +36,7 @@ public final class TerminalStore: ObservableObject {
         presentImmediately: Bool = true
     ) -> Bool {
         if let existing = sessions.first(where: { $0.serverID == hostID }) {
+            recordRecentHost(hostID)
             selectedSessionID = existing.id
             if presentImmediately {
                 isPresentingWorkspace = true
@@ -29,6 +46,7 @@ public final class TerminalStore: ObservableObject {
         guard let target = resolvedTarget else {
             return false
         }
+        recordRecentHost(hostID)
         let session = MobileTerminalSessionController(
             title: target.title,
             subtitle: target.subtitle,

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -350,4 +351,140 @@ func TestSecurityHardening_SignedNodePolicyAntiEscalationAndQuarantine(t *testin
 	if evilResp.Header.Get("X-Frame-Options") != "DENY" || evilResp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("missing security headers: %+v", evilResp.Header)
 	}
+}
+
+func TestExtractClientIP_TrustedProxiesAndXFF(t *testing.T) {
+	defaultTrusted := parseTrustedProxies([]string{"127.0.0.1/32", "::1/128"})
+	multiHopTrusted := parseTrustedProxies([]string{"127.0.0.1/32", "10.0.0.0/8", "::1/128"})
+
+	t.Run("default empty trusted proxies ignores XFF even from loopback", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.RemoteAddr = "127.0.0.1:41234"
+		req.Header.Set("X-Forwarded-For", "203.0.113.10")
+		req.Header.Set("X-Real-IP", "203.0.113.11")
+		if got := extractClientIP(req, nil); got != "127.0.0.1" {
+			t.Fatalf("expected 127.0.0.1 when trustedProxies empty, got %q", got)
+		}
+	})
+
+	t.Run("trusted proxy with single XFF", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.RemoteAddr = "127.0.0.1:41234"
+		req.Header.Set("X-Forwarded-For", "203.0.113.10")
+		if got := extractClientIP(req, defaultTrusted); got != "203.0.113.10" {
+			t.Fatalf("expected 203.0.113.10, got %q", got)
+		}
+	})
+
+	t.Run("untrusted source spoofing XFF and X-Real-IP is ignored", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.RemoteAddr = "198.51.100.77:55555"
+		req.Header.Set("X-Forwarded-For", "1.2.3.4")
+		req.Header.Set("X-Real-IP", "5.6.7.8")
+		if got := extractClientIP(req, defaultTrusted); got != "198.51.100.77" {
+			t.Fatalf("expected direct RemoteAddr 198.51.100.77, got %q", got)
+		}
+	})
+
+	t.Run("multi-hop XFF picks rightmost non-trusted address and defeats spoofing", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.RemoteAddr = "127.0.0.1:41234"
+		req.Header.Set("X-Forwarded-For", "8.8.8.8, 203.0.113.42, 10.20.30.40")
+		if got := extractClientIP(req, multiHopTrusted); got != "203.0.113.42" {
+			t.Fatalf("expected rightmost non-trusted 203.0.113.42, got %q", got)
+		}
+	})
+
+	t.Run("trusted proxy falls back to X-Real-IP when XFF absent or all trusted", func(t *testing.T) {
+		reqNoXFF, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		reqNoXFF.RemoteAddr = "127.0.0.1:41234"
+		reqNoXFF.Header.Set("X-Real-IP", "203.0.113.99")
+		if got := extractClientIP(reqNoXFF, defaultTrusted); got != "203.0.113.99" {
+			t.Fatalf("expected X-Real-IP 203.0.113.99, got %q", got)
+		}
+
+		reqAllTrusted, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		reqAllTrusted.RemoteAddr = "127.0.0.1:41234"
+		reqAllTrusted.Header.Set("X-Forwarded-For", "10.0.0.2, 127.0.0.1")
+		reqAllTrusted.Header.Set("X-Real-IP", "203.0.113.100")
+		if got := extractClientIP(reqAllTrusted, multiHopTrusted); got != "203.0.113.100" {
+			t.Fatalf("expected X-Real-IP 203.0.113.100 when XFF only has trusted proxies, got %q", got)
+		}
+	})
+
+	t.Run("IPv6 trusted proxy and IPv6 client IP", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		req.RemoteAddr = "[::1]:54321"
+		req.Header.Set("X-Forwarded-For", "2001:db8::42")
+		if got := extractClientIP(req, defaultTrusted); got != "2001:db8::42" {
+			t.Fatalf("expected IPv6 client 2001:db8::42, got %q", got)
+		}
+
+		reqMapped, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		reqMapped.RemoteAddr = "[::ffff:127.0.0.1]:54321"
+		reqMapped.Header.Set("X-Forwarded-For", "2001:db8::99, ::1")
+		if got := extractClientIP(reqMapped, defaultTrusted); got != "2001:db8::99" {
+			t.Fatalf("expected IPv6 client 2001:db8::99 via IPv4-mapped loopback, got %q", got)
+		}
+	})
+
+	t.Run("DefaultConfig reads SSHMON_TRUSTED_PROXIES env", func(t *testing.T) {
+		t.Setenv("SSHMON_TRUSTED_PROXIES", "127.0.0.1/32, ::1/128")
+		cfg := DefaultConfig()
+		if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0] != "127.0.0.1/32" || cfg.TrustedProxies[1] != "::1/128" {
+			t.Fatalf("unexpected TrustedProxies parsed from env: %+v", cfg.TrustedProxies)
+		}
+	})
+
+	t.Run("AuthRateLimiter isolates clients behind trusted reverse proxy", func(t *testing.T) {
+		env := newTestEnv(t)
+		env.srv.trustedProxies = defaultTrusted
+
+		if code := env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{
+			Username: "proxyuser",
+			Password: "ProxyUser#2026",
+		}, nil); code != http.StatusOK {
+			t.Fatalf("register proxyuser failed: %d", code)
+		}
+
+		doProxiedLogin := func(remoteAddr, xff, password string) int {
+			body := fmt.Sprintf(`{"username":"proxyuser","password":%q}`, password)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+			req.RemoteAddr = remoteAddr
+			req.Header.Set("Content-Type", "application/json")
+			if xff != "" {
+				req.Header.Set("X-Forwarded-For", xff)
+			}
+			rec := httptest.NewRecorder()
+			env.srv.Handler().ServeHTTP(rec, req)
+			return rec.Code
+		}
+
+		// Exhaust per-user+IP limit from attacker IP 203.0.113.50 via loopback reverse proxy
+		for i := 0; i < maxLoginFailuresUserIP; i++ {
+			if code := doProxiedLogin("127.0.0.1:41234", "203.0.113.50", fmt.Sprintf("Wrong#%d", i)); code != http.StatusUnauthorized {
+				t.Fatalf("attacker attempt %d expected 401, got %d", i, code)
+			}
+		}
+
+		// Attacker IP is now rate-limited with 429
+		if code := doProxiedLogin("127.0.0.1:41234", "203.0.113.50", "ProxyUser#2026"); code != http.StatusTooManyRequests {
+			t.Fatalf("expected attacker IP to be locked with 429, got %d", code)
+		}
+
+		// Legitimate client from a different XFF IP behind the same reverse proxy can still log in!
+		if code := doProxiedLogin("127.0.0.1:41234", "198.51.100.25", "ProxyUser#2026"); code != http.StatusOK {
+			t.Fatalf("expected distinct client IP behind proxy to login with 200, got %d", code)
+		}
+
+		// Untrusted direct client spoofing XFF cannot bypass its own IP rate-limit
+		for i := 0; i < maxLoginFailuresUserIP; i++ {
+			if code := doProxiedLogin("198.51.100.88:51000", fmt.Sprintf("192.0.2.%d", i+1), fmt.Sprintf("SpoofWrong#%d", i)); code != http.StatusUnauthorized {
+				t.Fatalf("spoofed attempt %d expected 401, got %d", i, code)
+			}
+		}
+		if code := doProxiedLogin("198.51.100.88:51000", "192.0.2.99", "ProxyUser#2026"); code != http.StatusTooManyRequests {
+			t.Fatalf("expected untrusted direct client spoofing XFF to be locked with 429, got %d", code)
+		}
+	})
 }

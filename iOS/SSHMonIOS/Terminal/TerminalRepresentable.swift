@@ -22,7 +22,7 @@ final class TerminalHostContainerView: UIView {
 
 struct MobileTerminalRepresentable: UIViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject var session: MobileTerminalSessionController
+    var session: MobileTerminalSessionController
     var isFocusedSession: Bool = true
 
     func makeUIView(context: Context) -> TerminalHostContainerView {

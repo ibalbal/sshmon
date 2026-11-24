@@ -20,126 +20,110 @@ struct HostWorkloadsBentoCard: View {
     let onConfigureSSH: () -> Void
 
     var body: some View {
-        MobileGlassCard(cornerRadius: 18, padding: 14) {
-            VStack(alignment: .leading, spacing: 11) {
-                HStack(spacing: 8) {
-                    HStack(spacing: 2) {
-                        ForEach(WorkloadTab.allCases) { tab in
-                            let selected = workloadTab == tab
-                            let countLabel: String = {
-                                guard let snap = liveMetrics else { return tab.rawValue }
-                                return tab == .containers ? "容器 \(snap.containers.count)" : "进程 \(min(8, snap.processes.count))"
-                            }()
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.16)) { workloadTab = tab }
-                            } label: {
-                                Text(countLabel)
-                                    .font(selected ? MobileType.captionStrong : MobileType.captionMedium)
-                                    .monospacedDigit()
-                                    .padding(.horizontal, 10)
-                                    .frame(minHeight: 36)
-                                    .background(selected ? MobilePalette.elevated : Color.clear, in: Capsule())
-                                    .foregroundStyle(selected ? MobilePalette.text : MobilePalette.secondary)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Picker("工作负载", selection: $workloadTab) {
+                    ForEach(WorkloadTab.allCases) { tab in
+                        let countLabel: String = {
+                            guard let snap = liveMetrics else { return tab.rawValue }
+                            return tab == .containers ? "容器 \(snap.containers.count)" : "进程 \(min(8, snap.processes.count))"
+                        }()
+                        Text(countLabel).tag(tab)
                     }
-                    .padding(2.5)
-                    .background(MobilePalette.background.opacity(0.65), in: Capsule())
-
-                    Spacer(minLength: 4)
-                    workloadActionPill
                 }
+                .pickerStyle(.segmented)
 
-                if let snap = liveMetrics {
-                    if workloadTab == .containers {
-                        if snap.containers.isEmpty {
-                            Text("当前无运行中容器或未启用 Docker")
-                                .font(MobileType.footnote)
-                                .foregroundStyle(MobilePalette.muted)
-                                .padding(.vertical, 6)
-                        } else {
-                            VStack(spacing: 8) {
-                                ForEach(snap.containers.prefix(8)) { c in
-                                    workloadMetricRow(
-                                        dotColor: c.state == "running" ? MobilePalette.mint : MobilePalette.amber,
-                                        name: c.name,
-                                        meta: c.status.isEmpty ? c.state : c.status,
-                                        cpu: c.cpuPercent,
-                                        memoryText: MobileFormat.bytes(c.memoryBytes, compact: true)
-                                    )
-                                }
-                            }
-                        }
-                    } else if snap.processes.isEmpty {
-                        Text("正在计算进程 CPU 时间片增量…")
+                workloadActionPill
+            }
+
+            if let snap = liveMetrics {
+                if workloadTab == .containers {
+                    if snap.containers.isEmpty {
+                        Text("当前无运行中容器或未启用 Docker")
                             .font(MobileType.footnote)
                             .foregroundStyle(MobilePalette.muted)
                             .padding(.vertical, 6)
                     } else {
                         VStack(spacing: 8) {
-                            ForEach(snap.processes.prefix(8)) { p in
+                            ForEach(snap.containers.prefix(8)) { c in
                                 workloadMetricRow(
-                                    dotColor: MobilePalette.metricColor(p.cpuPercent, primaryTint: MobilePalette.mint),
-                                    name: p.name,
-                                    meta: "#\(p.pid)",
-                                    cpu: p.cpuPercent,
-                                    memoryText: MobileFormat.bytes(p.residentBytes, compact: true)
+                                    dotColor: c.state == "running" ? MobilePalette.pulse : MobilePalette.amber,
+                                    name: c.name,
+                                    meta: c.status.isEmpty ? c.state : c.status,
+                                    cpu: c.cpuPercent,
+                                    memoryText: MobileFormat.bytes(c.memoryBytes, compact: true)
                                 )
                             }
                         }
                     }
+                } else if snap.processes.isEmpty {
+                    Text("正在计算进程 CPU 时间片增量…")
+                        .font(MobileType.footnote)
+                        .foregroundStyle(MobilePalette.muted)
+                        .padding(.vertical, 6)
                 } else {
-                    HStack(spacing: 8) {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(MobileType.footnoteStrong)
-                            .foregroundStyle(MobilePalette.muted)
-                        Text(liveStreamStatus)
-                            .font(MobileType.footnote)
-                            .foregroundStyle(MobilePalette.secondary)
-                            .lineLimit(2)
+                    VStack(spacing: 8) {
+                        ForEach(snap.processes.prefix(8)) { p in
+                            workloadMetricRow(
+                                dotColor: HostHealth.isMetricAttention(p.cpuPercent) ? MobilePalette.amber : MobilePalette.pulse,
+                                name: p.name,
+                                meta: "#\(p.pid)",
+                                cpu: p.cpuPercent,
+                                memoryText: MobileFormat.bytes(p.residentBytes, compact: true)
+                            )
+                        }
                     }
-                    .padding(.vertical, 6)
                 }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(MobileType.footnoteStrong)
+                        .foregroundStyle(MobilePalette.muted)
+                    Text(liveStreamStatus)
+                        .font(MobileType.footnote)
+                        .foregroundStyle(MobilePalette.secondary)
+                        .lineLimit(2)
+                }
+                .padding(.vertical, 6)
             }
         }
+        .padding(.top, 8)
     }
 
     @ViewBuilder
     private var workloadActionPill: some View {
         if isLiveStreaming {
-            Button("停止采集", action: onStopStream)
+            Button("停止", action: onStopStream)
                 .font(MobileType.captionStrong)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 38)
-                .background(MobilePalette.coral.opacity(0.15), in: Capsule())
+                .frame(minHeight: 34)
+                .background(MobilePalette.coral.opacity(0.16), in: Capsule())
                 .foregroundStyle(MobilePalette.coral)
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
         } else if hasConnectionTarget {
             Button("实时采集", action: onStartStream)
                 .font(MobileType.captionStrong)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 38)
+                .frame(minHeight: 34)
                 .background(MobilePalette.pulse.opacity(0.16), in: Capsule())
                 .foregroundStyle(MobilePalette.pulse)
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
         } else if isDemoMode {
-            Button("演示视图", action: onLoadDemo)
+            Button("演示", action: onLoadDemo)
                 .font(MobileType.captionStrong)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 38)
-                .background(MobilePalette.elevated, in: Capsule())
+                .frame(minHeight: 34)
+                .background(MobilePalette.line, in: Capsule())
                 .foregroundStyle(MobilePalette.text)
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
         } else {
-            Button("绑定凭据", action: onConfigureSSH)
+            Button("配置 SSH", action: onConfigureSSH)
                 .font(MobileType.captionStrong)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 38)
-                .background(MobilePalette.elevated, in: Capsule())
+                .frame(minHeight: 34)
+                .background(MobilePalette.line, in: Capsule())
                 .foregroundStyle(MobilePalette.text)
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
         }
     }
 
@@ -151,48 +135,85 @@ struct HostWorkloadsBentoCard: View {
         memoryText: String
     ) -> some View {
         let barFrac = CGFloat(min(1.0, max(0.04, (cpu ?? 0) / 100.0)))
-        let barColor = MobilePalette.metricColor(cpu, primaryTint: MobilePalette.pulse)
+        let barColor = HostHealth.isMetricAttention(cpu) ? MobilePalette.amber : MobilePalette.pulse
         return HStack(spacing: 7) {
-            Circle().fill(dotColor).frame(width: 5.5, height: 5.5)
-            Text(name).font(MobileType.monoCaptionStrong).foregroundStyle(MobilePalette.text).lineLimit(1)
-            Text(meta).font(MobileType.monoMicro).foregroundStyle(MobilePalette.muted).lineLimit(1)
+            Circle().fill(dotColor).frame(width: 6, height: 6)
+            Text(name)
+                .font(MobileType.footnoteStrong)
+                .foregroundStyle(MobilePalette.text)
+                .lineLimit(1)
+            Text(meta)
+                .font(MobileType.caption)
+                .foregroundStyle(MobilePalette.muted)
+                .lineLimit(1)
             Spacer(minLength: 4)
-            Capsule().fill(MobilePalette.line).frame(width: 32, height: 4)
-                .overlay(alignment: .leading) { Capsule().fill(barColor).frame(width: 32 * barFrac, height: 4) }
+            Capsule()
+                .fill(MobilePalette.line)
+                .frame(width: 32, height: 4)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(barColor).frame(width: 32 * barFrac, height: 4)
+                }
             Text(MobileFormat.percent(cpu, decimals: 1))
-                .font(MobileType.monoCaptionStrong).monospacedDigit().foregroundStyle(MobilePalette.text)
+                .font(MobileType.captionStrong)
+                .monospacedDigit()
+                .foregroundStyle(MobilePalette.text)
                 .frame(minWidth: 44, alignment: .trailing)
             Text(memoryText)
-                .font(MobileType.monoMicro).monospacedDigit().foregroundStyle(MobilePalette.secondary)
-                .frame(minWidth: 40, alignment: .trailing)
+                .font(MobileType.caption)
+                .monospacedDigit()
+                .foregroundStyle(MobilePalette.secondary)
+                .frame(minWidth: 44, alignment: .trailing)
         }
+    }
+
+    static func summaryText(for metrics: LinuxMetricsSnapshot?) -> String {
+        guard let metrics else { return "展开查看" }
+        var parts: [String] = []
+        if let top = metrics.processes.max(by: { ($0.cpuPercent ?? 0) < ($1.cpuPercent ?? 0) }) {
+            parts.append("\(top.name) \(MobileFormat.percent(top.cpuPercent))")
+        }
+        if !metrics.containers.isEmpty {
+            parts.append("\(metrics.containers.count) 容器")
+        }
+        return parts.isEmpty ? "展开查看" : parts.joined(separator: " · ")
     }
 
     static func makeDemoSnapshot(host: HostSnapshot) -> LinuxMetricsSnapshot {
         LinuxMetricsSnapshot(
-            receivedAt: Date(), serverUptime: 3_680_400, sequence: 18,
-            host: LinuxHostInfo(hostname: host.name, operatingSystem: "Ubuntu 24.04", kernel: "6.8.0-45-generic", coreCount: 8),
-            cpu: LinuxCPUUsage(overallPercent: host.cpuPercent, perCore: [:], loadAverages: [1.42, 1.18, 0.96]),
+            receivedAt: Date(), serverUptime: 12 * 86_400, sequence: 18,
+            host: LinuxHostInfo(hostname: host.name, operatingSystem: "Ubuntu 22.04", kernel: "5.15.0-generic", coreCount: 8),
+            cpu: LinuxCPUUsage(overallPercent: host.cpuPercent, perCore: [:], loadAverages: [7.6, 6.9, 5.4]),
             memory: LinuxMemoryUsage(
-                totalBytes: 16 * 1_073_741_824, availableBytes: 6 * 1_073_741_824, usedBytes: 10 * 1_073_741_824,
+                totalBytes: 16 * 1_073_741_824, availableBytes: 9_300_000_000, usedBytes: 7_194_070_220,
                 swapTotalBytes: 0, swapUsedBytes: 0, cachedBytes: 2 * 1_073_741_824
             ),
             networks: [], disks: [],
             volumes: [
-                LinuxVolumeUsage(filesystem: "/dev/vda1", mountPoint: "/", totalBytes: 200 * 1_073_741_824,
-                                 usedBytes: 96 * 1_073_741_824, availableBytes: 104 * 1_073_741_824, capacityPercent: host.diskPercent ?? 48)
+                LinuxVolumeUsage(
+                    filesystem: "/dev/vda1", mountPoint: "/",
+                    totalBytes: 200 * 1_073_741_824, usedBytes: 126 * 1_073_741_824,
+                    availableBytes: 74 * 1_073_741_824, capacityPercent: host.diskPercent ?? 63
+                )
             ],
             temperatures: [],
             processes: [
-                LinuxProcessUsage(pid: 4120, startTimeTicks: 1, name: "nginx", cpuPercent: 18.4, residentBytes: 412_000_000, state: "R"),
-                LinuxProcessUsage(pid: 1892, startTimeTicks: 2, name: "postgres", cpuPercent: 12.1, residentBytes: 2_480_000_000, state: "S"),
-                LinuxProcessUsage(pid: 992, startTimeTicks: 3, name: "sshmon-netd", cpuPercent: 0.8, residentBytes: 28_000_000, state: "S"),
+                LinuxProcessUsage(pid: 2817, startTimeTicks: 1, name: "java", cpuPercent: 71.2, residentBytes: 2_950_000_000, state: "R"),
+                LinuxProcessUsage(pid: 4410, startTimeTicks: 2, name: "node", cpuPercent: 9.8, residentBytes: 512_000_000, state: "S"),
+                LinuxProcessUsage(pid: 921, startTimeTicks: 3, name: "dockerd", cpuPercent: 4.4, residentBytes: 192_000_000, state: "S"),
+                LinuxProcessUsage(pid: 3302, startTimeTicks: 4, name: "postgres", cpuPercent: 2.1, residentBytes: 1_080_000_000, state: "S"),
             ],
-            containers: [
-                LinuxContainerUsage(id: "c1", name: "api-gateway", state: "running", status: "Up 9d", cpuPercent: 14.2, memoryBytes: 680_000_000, memoryLimitBytes: 2_147_483_648, memoryPercent: 31.6),
-                LinuxContainerUsage(id: "c2", name: "postgres-16", state: "running", status: "Up 21d", cpuPercent: 6.8, memoryBytes: 2_576_980_377, memoryLimitBytes: 8_589_934_592, memoryPercent: 30.0),
-                LinuxContainerUsage(id: "c3", name: "redis-cache", state: "running", status: "Up 21d", cpuPercent: 1.1, memoryBytes: 201_326_592, memoryLimitBytes: 1_073_741_824, memoryPercent: 18.7),
-            ],
+            containers: (1...12).map { idx in
+                LinuxContainerUsage(
+                    id: "c\(idx)",
+                    name: idx == 1 ? "api-service" : (idx == 2 ? "postgres-16" : "worker-\(idx)"),
+                    state: "running",
+                    status: "Up 12d",
+                    cpuPercent: idx == 1 ? 18.2 : (idx == 2 ? 4.8 : 0.9),
+                    memoryBytes: idx == 1 ? 1_280_000_000 : 320_000_000,
+                    memoryLimitBytes: 2_147_483_648,
+                    memoryPercent: idx == 1 ? 59.6 : 14.9
+                )
+            },
             modules: ["containers": LinuxModuleStatus(.available), "processes": LinuxModuleStatus(.available)]
         )
     }

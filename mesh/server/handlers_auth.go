@@ -46,7 +46,7 @@ func (s *Server) issueAuthTokens(user *UserModel) (proto.AuthResponse, error) {
 
 func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
-	clientIP := extractClientIP(r)
+	clientIP := s.clientIP(r)
 	if s.authLimiter != nil && !s.authLimiter.AllowRegister(clientIP, now) {
 		writeError(w, http.StatusTooManyRequests, "注册请求过于频繁，请稍后再试")
 		return
@@ -179,7 +179,7 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	clientIP := extractClientIP(r)
+	clientIP := s.clientIP(r)
 	if s.authLimiter != nil && !s.authLimiter.CheckLoginAllowed(clientIP, username, now) {
 		writeError(w, http.StatusTooManyRequests, "登录尝试过于频繁，已触发防爆破保护，请 5 分钟后再试")
 		return

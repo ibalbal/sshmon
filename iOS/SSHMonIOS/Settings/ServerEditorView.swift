@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 struct ServerEditorSheet: View {
-    @EnvironmentObject private var model: MobileAppModel
+    @Environment(AuthStore.self) private var authStore
+    @Environment(FleetStore.self) private var fleetStore
     @Environment(\.dismiss) private var dismiss
 
     let existing: ServerDefinition?
@@ -39,7 +40,7 @@ struct ServerEditorSheet: View {
                     Section("跳板机") {
                         Picker("跳板通道", selection: $jumpID) {
                             Text("请选择…").tag(UUID?.none)
-                            ForEach(model.jumpChannels) { j in
+                            ForEach(fleetStore.jumpChannels) { j in
                                 Text(j.displayName).tag(UUID?.some(j.id))
                             }
                         }
@@ -48,10 +49,10 @@ struct ServerEditorSheet: View {
 
                 if channelKind == "mesh_subnet" || channelKind == "mesh_peer" {
                     Section("组网节点") {
-                        if !model.daemonStatus.peers.isEmpty {
+                        if !authStore.daemonStatus.peers.isEmpty {
                             Picker("已知节点", selection: $peerNodeID) {
                                 Text("请选择…").tag("")
-                                ForEach(model.daemonStatus.peers, id: \.node.id) { p in
+                                ForEach(authStore.daemonStatus.peers, id: \.node.id) { p in
                                     Text(p.node.name.isEmpty ? p.node.hostname : p.node.name).tag(p.node.id)
                                 }
                             }
@@ -176,7 +177,7 @@ struct ServerEditorSheet: View {
         )
 
         do {
-            try model.upsertServer(def, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
+            try fleetStore.upsertServer(def, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
             dismiss()
         } catch {
             errorText = error.localizedDescription

@@ -1,7 +1,9 @@
 import Foundation
+import Observation
 import SSHMonShared
 
 /// Assembles `WatchCatalog`, manages scoped Watch read-only tokens, and invokes `WatchLink`.
+@Observable
 @MainActor
 public final class WatchBridge {
     private final class OnceGate<T: Sendable>: @unchecked Sendable {
@@ -167,13 +169,13 @@ public final class WatchBridge {
                         try? MobileKeychainStore.shared.saveWatchToken(watchToken)
                         link.refreshCachedTokenDisplay()
                     } catch {
-                        tokenFetchError = "获取手表只读令牌失败：\(error.localizedDescription)"
+                        tokenFetchError = Self.friendlyTokenError(error)
                     }
                 } else {
                     tokenFetchError = "登录凭证已过期，无法签发手表只读令牌，请重新登录。"
                 }
             } catch {
-                tokenFetchError = "获取手表只读令牌失败：\(error.localizedDescription)"
+                tokenFetchError = Self.friendlyTokenError(error)
             }
             if let tokenFetchError {
                 link.recordSyncError(tokenFetchError)
@@ -342,6 +344,16 @@ public final class WatchBridge {
         let finalToken = watchToken.isEmpty ? readValidWatchToken() : watchToken
         let finalCatalog = WatchCatalog(hosts: Array(fleetStore.realMergedHosts.prefix(128)))
         return WatchPullResponseData(serverURL: finalURL, watchToken: finalToken, catalog: finalCatalog, authState: .authenticated)
+    }
+
+    private static func friendlyTokenError(_ error: any Error) -> String {
+        if let apiError = error as? MobileAPIError, let desc = apiError.errorDescription, !desc.isEmpty {
+            return desc
+        }
+        if let mapped = MobileAPIError.fromTransportError(error), let desc = mapped.errorDescription, !desc.isEmpty {
+            return desc
+        }
+        return "获取手表只读令牌失败，请稍后重试。"
     }
 
     private func readValidWatchToken() -> String {

@@ -177,6 +177,7 @@ public struct WatchSyncPayload: Equatable, Sendable {
     public var watchToken: String?
     public var catalog: WatchCatalog?
     public var syncedAt: Date?
+    public var contextSyncedAt: Date?
     public var explicitClear: Bool
     public var authState: WatchPhoneAuthState?
 
@@ -186,6 +187,7 @@ public struct WatchSyncPayload: Equatable, Sendable {
         watchToken: String? = nil,
         catalog: WatchCatalog? = nil,
         syncedAt: Date? = nil,
+        contextSyncedAt: Date? = nil,
         explicitClear: Bool = false,
         authState: WatchPhoneAuthState? = nil
     ) {
@@ -194,6 +196,7 @@ public struct WatchSyncPayload: Equatable, Sendable {
         self.watchToken = watchToken
         self.catalog = catalog
         self.syncedAt = syncedAt
+        self.contextSyncedAt = contextSyncedAt
         self.explicitClear = explicitClear
         self.authState = authState
     }
@@ -215,11 +218,14 @@ public enum WatchSyncContract {
     public static let watchTokenKey = "watchToken"
     public static let catalogDataKey = "catalogData"
     public static let syncedAtKey = "syncedAt"
+    public static let contextSyncedAtKey = "contextSyncedAt"
     public static let explicitClearKey = "explicitClear"
     public static let authStateKey = "authState"
     public static let actionKey = "action"
     public static let requestSyncAction = "requestSync"
     public static let widgetL1FreshnessInterval: TimeInterval = 12 * 60
+    public static let watchForegroundCheckInterval: TimeInterval = 60.0
+    public static var watchForegroundRefreshThreshold: TimeInterval { widgetL1FreshnessInterval / 2.0 }
     public static let requestTimeoutSeconds: TimeInterval = 6.0
     public static let wcSessionMaximumCatalogBytes: Int = 52_000
     public static let wcReplyMaximumBytes: Int = 48 * 1024
@@ -258,12 +264,15 @@ public enum WatchSyncContract {
 
     /// Builds a lightweight reply or must-deliver event dictionary without `catalogData`,
     /// guaranteed under 48 KB so `WCSession.sendMessage` reply handlers never hit `WCErrorCodePayloadTooLarge`.
+    /// When iOS simultaneously updates `applicationContext`, `contextSyncedAt` carries the exact millisecond
+    /// timestamp written to that context so watchOS can match it without polling.
     public static func makeReplyDictionary(
         serverURL: String,
         watchToken: String,
         explicitClear: Bool = false,
         authState: WatchPhoneAuthState? = nil,
-        syncedAt: Date = Date()
+        syncedAt: Date = Date(),
+        contextSyncedAt: Date? = nil
     ) -> [String: Any] {
         var dict: [String: Any] = [
             serverURLKey: serverURL.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -271,6 +280,9 @@ public enum WatchSyncContract {
             syncedAtKey: syncedAt.timeIntervalSince1970 * 1000.0,
             explicitClearKey: explicitClear,
         ]
+        if let contextSyncedAt, contextSyncedAt.timeIntervalSince1970.isFinite, contextSyncedAt.timeIntervalSince1970 > 0 {
+            dict[contextSyncedAtKey] = contextSyncedAt.timeIntervalSince1970 * 1000.0
+        }
         if let authState {
             dict[authStateKey] = authState.rawValue
         }
@@ -332,6 +344,10 @@ public enum WatchSyncContract {
             payload.syncedAt = Date(timeIntervalSince1970: ms / 1000.0)
         }
 
+        if let ctxMs = millisecondsValue(dictionary[contextSyncedAtKey]), ctxMs.isFinite, ctxMs > 0 {
+            payload.contextSyncedAt = Date(timeIntervalSince1970: ctxMs / 1000.0)
+        }
+
         return payload
     }
 
@@ -361,6 +377,23 @@ public enum WatchSyncContract {
         guard hasCatalog, let updatedAt, updatedAt.timeIntervalSince1970.isFinite else { return false }
         let age = now.timeIntervalSince(updatedAt)
         return age >= -60 && age <= maximumAge
+    }
+
+    /// Watch foreground periodic check (S2 / O3): only pull when cache is missing or older than half of `widgetL1FreshnessInterval`.
+    public static func shouldRefreshInForeground(
+        lastUpdatedAt: Date?,
+        now: Date = Date(),
+        threshold: TimeInterval = watchForegroundRefreshThreshold
+    ) -> Bool {
+        guard let lastUpdatedAt, lastUpdatedAt.timeIntervalSince1970.isFinite else { return true }
+        let age = now.timeIntervalSince(lastUpdatedAt)
+        return age < -60 || age >= threshold
+    }
+
+    /// Compares two millisecond-precision sync timestamps for `contextSyncedAt` matching.
+    public static func timestampsMatch(_ lhs: Date?, _ rhs: Date?) -> Bool {
+        guard let lhs, let rhs else { return false }
+        return abs(lhs.timeIntervalSince(rhs)) <= 0.001
     }
 
     /// Parses plain "<uuid>" complication IDs as well as legacy "mac:<uuid>" and "server:<uuid>" IDs.

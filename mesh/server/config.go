@@ -19,7 +19,8 @@ type Config struct {
 	AdminUser         string
 	AdminPass         string
 	PublicServerURL   string
-	MinPasswordLength int // Default 8 characters
+	TrustedProxies    []string // CIDR or IP list from SSHMON_TRUSTED_PROXIES; empty = trust none
+	MinPasswordLength int      // Default 8 characters
 }
 
 // DefaultConfig returns production-ready defaults controllable by environment variables.
@@ -36,6 +37,7 @@ func DefaultConfig() Config {
 		AdminUser:         envOrDefault("SSHMON_ADMIN_USER", ""),
 		AdminPass:         envOrDefault("SSHMON_ADMIN_PASS", ""),
 		PublicServerURL:   envOrDefault("SSHMON_PUBLIC_URL", ""),
+		TrustedProxies:    envCSV("SSHMON_TRUSTED_PROXIES"),
 		MinPasswordLength: envIntOrDefault("SSHMON_MIN_PASSWORD_LEN", defaultMinPasswordLength),
 	}
 }
@@ -45,6 +47,24 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envCSV(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func envIntOrDefault(key string, fallback int) int {

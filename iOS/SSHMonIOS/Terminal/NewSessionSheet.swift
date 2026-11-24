@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 struct NewTerminalSessionSheet: View {
-    @EnvironmentObject private var model: MobileAppModel
+    @Environment(MobileAppModel.self) private var model
+    @Environment(AuthStore.self) private var authStore
+    @Environment(FleetStore.self) private var fleetStore
     @Environment(\.dismiss) private var dismiss
 
     var hostedInsideCover: Bool = false
@@ -35,14 +37,14 @@ struct NewTerminalSessionSheet: View {
 
                 if transport == .meshPeer || transport == .meshSubnet {
                     Section("组网节点") {
-                        if model.daemonStatus.peers.isEmpty {
+                        if authStore.daemonStatus.peers.isEmpty {
                             Text("暂无在线组网节点，请先在「设置」登录组网账号。")
                                 .font(MobileType.caption)
                                 .foregroundStyle(MobilePalette.amber)
                         } else {
                             Picker("选择节点", selection: $selectedPeerID) {
                                 Text("请选择…").tag("")
-                                ForEach(model.daemonStatus.peers, id: \.node.id) { p in
+                                ForEach(authStore.daemonStatus.peers, id: \.node.id) { p in
                                     let title = p.node.name.isEmpty ? p.node.hostname : p.node.name
                                     Text("\(title) (\(p.node.online ? "在线" : "离线"))").tag(p.node.id)
                                 }
@@ -56,14 +58,14 @@ struct NewTerminalSessionSheet: View {
 
                 if transport == .jump {
                     Section("SSH 跳板通道") {
-                        if model.jumpChannels.isEmpty {
+                        if fleetStore.jumpChannels.isEmpty {
                             Text("请先在「设置 → SSH 跳板通道」中添加跳板机。")
                                 .font(MobileType.caption)
                                 .foregroundStyle(MobilePalette.amber)
                         } else {
                             Picker("跳板机", selection: $selectedJumpID) {
                                 Text("请选择…").tag(UUID?.none)
-                                ForEach(model.jumpChannels) { j in
+                                ForEach(fleetStore.jumpChannels) { j in
                                     Text("\(j.displayName) (\(j.username)@\(j.host))").tag(UUID?.some(j.id))
                                 }
                             }
@@ -171,7 +173,7 @@ struct NewTerminalSessionSheet: View {
 
         var jumpEndpoint: MobileBridgeJumpEndpoint?
         if transport == .jump {
-            guard let jid = selectedJumpID, let jump = model.jumpChannels.first(where: { $0.id == jid }) else {
+            guard let jid = selectedJumpID, let jump = fleetStore.jumpChannels.first(where: { $0.id == jid }) else {
                 validationError = "请选择一个已配置的跳板机通道。"
                 return
             }
@@ -204,7 +206,7 @@ struct NewTerminalSessionSheet: View {
                 peerNodeID: transport == .meshSubnet ? selectedPeerID : nil,
                 isPeerSelfHost: false
             )
-            try? model.upsertServer(
+            try? fleetStore.upsertServer(
                 srv,
                 secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase)
             )

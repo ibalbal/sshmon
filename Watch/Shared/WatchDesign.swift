@@ -3,17 +3,63 @@ import SSHMonShared
 
 enum WatchPalette {
     static let surface = Color(red: 0.09, green: 0.105, blue: 0.115)
+    static let chip = Color(red: 0.11, green: 0.122, blue: 0.129)
     static let text = Color(red: 0.94, green: 0.96, blue: 0.94)
     static let secondary = Color(red: 0.69, green: 0.74, blue: 0.75)
     static let accent = Color(red: 0.79, green: 0.93, blue: 0.42)
+    static let accentInk = Color(red: 0.055, green: 0.078, blue: 0.0)
     static let flow = Color(red: 0.53, green: 0.80, blue: 0.82)
     static let memory = Color(red: 0.76, green: 0.83, blue: 0.88)
     static let warning = Color(red: 1, green: 0.75, blue: 0.31)
+    static let critical = Color(red: 1.0, green: 0.42, blue: 0.369)
+    static let track = Color.white.opacity(0.12)
     static let line = Color.white.opacity(0.16)
+
     static func resource(_ value: Double?, primary: Bool = false, stale: Bool = false) -> Color {
         if stale { return secondary }
         if (value ?? 0) >= 90 { return warning }
         return primary ? accent : text
+    }
+
+    static func ringColor(_ value: Double?, stale: Bool = false) -> Color {
+        if stale { return secondary }
+        guard let value, value.isFinite else { return secondary }
+        return value >= 90 ? warning : accent
+    }
+}
+
+enum WatchHostHealth: Equatable, Sendable {
+    case normal
+    case attention
+    case offline
+
+    static let attentionThreshold: Double = 90.0
+
+    static func evaluate(_ host: HostSnapshot, at now: Date = Date(), failed: Bool = false) -> WatchHostHealth {
+        if host.status == .disconnected || host.status == .error {
+            return .offline
+        }
+        if failed || host.isStale(at: now) {
+            return .offline
+        }
+        let values = [host.cpuPercent, host.memoryPercent, host.diskPercent]
+        if values.contains(where: { ($0 ?? -1) >= attentionThreshold }) {
+            return .attention
+        }
+        return .normal
+    }
+
+    static func hotMetricSummary(_ host: HostSnapshot) -> (label: String, value: Double)? {
+        let candidates: [(String, Double?)] = [
+            ("CPU", host.cpuPercent),
+            ("内存", host.memoryPercent),
+            ("磁盘", host.diskPercent),
+        ]
+        let valid = candidates.compactMap { label, val -> (String, Double)? in
+            guard let val, val.isFinite else { return nil }
+            return (label, val)
+        }
+        return valid.max(by: { $0.1 < $1.1 })
     }
 }
 
@@ -309,6 +355,7 @@ struct InstrumentWidget: View {
                     Text(WatchFormat.percent(focusValue))
                         .font(.system(size: roomy ? 32 : 21, weight: .semibold, design: .rounded))
                         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
+                        .contentTransition(.numericText())
                         .foregroundStyle(WatchPalette.resource(focusValue, primary: true, stale: stale))
                     if roomy {
                         if focus == 2 { InstrumentRail(value: focusValue, color: WatchPalette.resource(focusValue, primary: true, stale: stale)).frame(height: 8) }

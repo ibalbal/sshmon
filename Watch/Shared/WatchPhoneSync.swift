@@ -44,6 +44,7 @@ final class WatchLink: NSObject, ObservableObject {
 
     @Published private(set) var state: WatchLinkState = .inactive
     @Published private(set) var isPaired: Bool = WatchConnection.isPaired
+    @Published private(set) var awaitingContext: Date?
     @Published private(set) var diagnostics = WatchLinkDiagnostics(
         platform: .watch,
         bundleID: Bundle.main.bundleIdentifier ?? "",
@@ -52,9 +53,11 @@ final class WatchLink: NSObject, ObservableObject {
 
     var isReachable: Bool { state == .reachable }
     var isCompanionAppInstalled: Bool { state != .appNotInstalled }
+    var isAwaitingContext: Bool { awaitingContext != nil }
 
     private var onIngested: (@MainActor (WatchSyncPayload) -> Void)?
     private var onStateChanged: (@MainActor (WatchLinkState) -> Void)?
+    private var awaitingContextTimeoutTask: Task<Void, Never>?
 
     private override init() { super.init() }
 
@@ -105,10 +108,30 @@ final class WatchLink: NSObject, ObservableObject {
     }
 
     func disconnect() throws {
+        clearAwaitingContext()
         try WatchCredential.delete()
         WatchConnection.clearAll(markDisconnected: true)
         isPaired = false
         WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func beginAwaitingContext(_ targetSyncedAt: Date) {
+        awaitingContextTimeoutTask?.cancel()
+        awaitingContext = targetSyncedAt
+        awaitingContextTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(WatchSyncContract.requestTimeoutSeconds))
+            guard !Task.isCancelled, let self else { return }
+            if WatchSyncContract.timestampsMatch(self.awaitingContext, targetSyncedAt) {
+                self.awaitingContext = nil
+                self.awaitingContextTimeoutTask = nil
+            }
+        }
+    }
+
+    private func clearAwaitingContext() {
+        awaitingContextTimeoutTask?.cancel()
+        awaitingContextTimeoutTask = nil
+        awaitingContext = nil
     }
 
     @discardableResult
@@ -128,6 +151,7 @@ final class WatchLink: NSObject, ObservableObject {
             if notifySubscriber { onIngested?(payload) }
             return .unauthenticated
         case .applyClear:
+            clearAwaitingContext()
             try? WatchCredential.delete()
             WatchConnection.clearAll(markDisconnected: false)
             if let syncedAt = payload.syncedAt {
@@ -155,6 +179,14 @@ final class WatchLink: NSObject, ObservableObject {
             WatchConnection.setPaired(true)
             isPaired = true
             let savedCatalog = payload.catalog.map { WatchConnection.save($0, channel: .iphoneBluetooth, syncedAt: payload.syncedAt) } ?? false
+            if payload.catalog != nil {
+                if let expected = awaitingContext, let incoming = payload.syncedAt,
+                   incoming.timeIntervalSince(expected) >= -0.001 {
+                    clearAwaitingContext()
+                } else if awaitingContext != nil, payload.syncedAt == nil {
+                    clearAwaitingContext()
+                }
+            }
             if let syncedAt = payload.syncedAt {
                 WatchConnection.setLastPhonePayloadSyncedAt(syncedAt, hadCatalog: savedCatalog || payload.catalog != nil)
             }
@@ -198,7 +230,15 @@ final class WatchLink: NSObject, ObservableObject {
         switch rawResult {
         case .synced(var payload):
             if payload.catalog == nil && !payload.isExplicitClear && payload.authState != .unauthenticated {
-                payload.catalog = await hydrateCatalogFromContext(session: session, targetSyncedAt: payload.syncedAt)
+                if let matchedCatalog = matchingContextCatalog(session: session, expectedSyncedAt: payload.contextSyncedAt ?? payload.syncedAt) {
+                    payload.catalog = matchedCatalog
+                    clearAwaitingContext()
+                } else if let targetContextAt = payload.contextSyncedAt {
+                    // Event-driven wait: do not poll; wait for didReceiveApplicationContext (up to 6s).
+                    beginAwaitingContext(targetContextAt)
+                }
+            } else if payload.catalog != nil {
+                clearAwaitingContext()
             }
             _ = ingest(payload, reloadWidgets: false, notifySubscriber: false)
             return (payload.authState == .unauthenticated && !payload.isExplicitClear) ? .unauthenticatedOnPhone : .synced(payload)
@@ -220,27 +260,19 @@ final class WatchLink: NSObject, ObservableObject {
     }
 
     #if canImport(WatchConnectivity)
-    private func hydrateCatalogFromContext(session: WCSession, targetSyncedAt: Date?) async -> WatchCatalog? {
-        for attempt in 0..<6 {
-            let raw = session.receivedApplicationContext
-            if !raw.isEmpty {
-                diagnostics.lastContextReceivedAt = diagnostics.lastContextReceivedAt ?? Date()
-                let ctx = WatchSyncContract.parse(raw)
-                if let catalog = ctx.catalog, !ctx.isExplicitClear {
-                    let allowed = WatchConnection.disconnectedAt.map { (ctx.syncedAt ?? .distantPast) > $0 } ?? true
-                    if allowed {
-                        if let target = targetSyncedAt, let ctxAt = ctx.syncedAt {
-                            if abs(ctxAt.timeIntervalSince(target)) <= 1.0 || attempt == 5 { return catalog }
-                        } else {
-                            return catalog
-                        }
-                    }
-                }
-            }
-            if Task.isCancelled || attempt == 5 { break }
-            try? await Task.sleep(for: .milliseconds(80))
+    /// Single synchronous check against `receivedApplicationContext` (zero polling).
+    private func matchingContextCatalog(session: WCSession, expectedSyncedAt: Date?) -> WatchCatalog? {
+        let raw = session.receivedApplicationContext
+        guard !raw.isEmpty else { return nil }
+        diagnostics.lastContextReceivedAt = diagnostics.lastContextReceivedAt ?? Date()
+        let ctx = WatchSyncContract.parse(raw)
+        guard let catalog = ctx.catalog, !ctx.isExplicitClear else { return nil }
+        let allowed = WatchConnection.disconnectedAt.map { (ctx.syncedAt ?? .distantPast) > $0 } ?? true
+        guard allowed else { return nil }
+        if let expectedSyncedAt {
+            return WatchSyncContract.timestampsMatch(ctx.syncedAt, expectedSyncedAt) ? catalog : nil
         }
-        return nil
+        return catalog
     }
 
     private nonisolated static func readCompanionInstalled(_ session: WCSession) -> Bool {

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Observation
 import SSHMonMobileCore
 import SwiftTerm
 import UIKit
@@ -20,8 +21,9 @@ public enum MobileTerminalFontStore {
     }
 }
 
+@Observable
 @MainActor
-public final class MobileTerminalSessionController: ObservableObject, Identifiable {
+public final class MobileTerminalSessionController: Identifiable {
     public enum ConnectionPhase: Equatable {
         case connecting
         case awaitingHostTrust(MobilePromptEvent)
@@ -31,7 +33,7 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
     }
 
     public let id: UUID = UUID()
-    public let title: String
+    public var title: String
     public let subtitle: String
     public let transport: MobileChannelTransport
     public let serverID: UUID?
@@ -39,20 +41,21 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
     public let sshConfig: MobileBridgeSSHConfig
 
     /// Persistent `MobileTerminalView` owned by the session so switching tabs never recreates the emulator view (U3).
-    public let terminalView: MobileTerminalView
+    @ObservationIgnored public let terminalView: MobileTerminalView
     public var attachedTerminalView: MobileTerminalView? { terminalView }
 
-    @Published public private(set) var phase: ConnectionPhase = .connecting
-    @Published public var dynamicTitle: String = ""
-    @Published public var isScrollLocked: Bool = false
-    @Published public var scrolledLinesFromBottom: Int = 0
-    @Published public var isCtrlActive: Bool = false
-    @Published public var currentCols: Int = 80
-    @Published public var currentRows: Int = 24
-    @Published public var fontSize: CGFloat = MobileTerminalFontStore.currentSize
-    @Published public var pendingMultilinePaste: (text: String, lineCount: Int)?
+    public private(set) var phase: ConnectionPhase = .connecting
+    public var dynamicTitle: String = ""
+    public var isScrollLocked: Bool = false
+    public var scrolledLinesFromBottom: Int = 0
+    public var isCtrlActive: Bool = false
+    public var currentCols: Int = 80
+    public var currentRows: Int = 24
+    public var fontSize: CGFloat = MobileTerminalFontStore.currentSize
+    public var pendingMultilinePaste: (text: String, lineCount: Int)?
+    public var isAutoReconnectingAfterBackground: Bool = false
 
-    public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
+    @ObservationIgnored public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
 
     private final class ViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @unchecked Sendable {
         weak var owner: MobileTerminalSessionController?
@@ -135,10 +138,10 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
         }
     }
 
-    private let delegateBridge = ViewDelegateBridge()
-    private var handle: Int64 = 0
-    private var readerTask: Task<Void, Never>?
-    private let outputCoalescer = OutputCoalescer()
+    @ObservationIgnored private let delegateBridge = ViewDelegateBridge()
+    @ObservationIgnored private var handle: Int64 = 0
+    @ObservationIgnored private var readerTask: Task<Void, Never>?
+    @ObservationIgnored private let outputCoalescer = OutputCoalescer()
 
     public init(
         title: String,
@@ -247,6 +250,7 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
         switch meta.state {
         case "connected":
             phase = .connected
+            isAutoReconnectingAfterBackground = false
             return false
         case "prompt":
             if let prompt = meta.prompt {
@@ -311,6 +315,43 @@ public final class MobileTerminalSessionController: ObservableObject, Identifiab
             SMMobile_CloseTerminal(h)
         }
     }
+
+    #if DEBUG
+    public static func makePreviewSession(
+        title: String,
+        subtitle: String = "deploy@prod-01:22",
+        phase: ConnectionPhase = .connected,
+        cols: Int = 120,
+        rows: Int = 40,
+        sampleOutput: String? = nil
+    ) -> MobileTerminalSessionController {
+        let cfg = MobileBridgeSSHConfig(
+            identifier: UUID().uuidString,
+            host: title,
+            port: 22,
+            timeoutSeconds: 20,
+            transport: .direct,
+            auth: MobileBridgeSSHAuth(method: "password", username: "deploy"),
+            jump: nil,
+            peerNodeId: nil
+        )
+        let ctrl = MobileTerminalSessionController(
+            title: title,
+            subtitle: subtitle,
+            transport: .direct,
+            serverID: nil,
+            peerNodeID: nil,
+            sshConfig: cfg
+        )
+        ctrl.phase = phase
+        ctrl.currentCols = cols
+        ctrl.currentRows = rows
+        if let sampleOutput, !sampleOutput.isEmpty {
+            ctrl.terminalView.feedText(sampleOutput)
+        }
+        return ctrl
+    }
+    #endif
 }
 
 /// Deterministic UUIDv5 (SHA-1 OID namespace) matching server-alerts for non-UUID node IDs.

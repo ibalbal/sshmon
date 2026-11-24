@@ -22,27 +22,70 @@ final class WatchModel: ObservableObject {
     private var generation = UUID()
     private var lastWidgetReload = Date.distantPast
 
-    init() {
-        WatchConnection.migrateLegacyIfNeeded()
-        reloadPersistedState()
+    init(autoActivate: Bool = true) {
+        if autoActivate {
+            WatchConnection.migrateLegacyIfNeeded()
+            reloadPersistedState()
 
-        link.bind(
-            onIngested: { [weak self] payload in
-                self?.handleIngestedPayload(payload)
-            },
-            onStateChanged: { [weak self] state in
-                self?.handleLinkStateChanged(state)
+            link.bind(
+                onIngested: { [weak self] payload in
+                    self?.handleIngestedPayload(payload)
+                },
+                onStateChanged: { [weak self] state in
+                    self?.handleLinkStateChanged(state)
+                }
+            )
+            link.activate()
+
+            if ProcessInfo.processInfo.arguments.contains("--demo") {
+                showDemo()
             }
-        )
-        link.activate()
-
-        if ProcessInfo.processInfo.arguments.contains("--demo") {
-            showDemo()
         }
     }
 
+    #if DEBUG
+    static func makePreview(
+        hosts: [HostSnapshot],
+        configured: Bool = true,
+        isDemo: Bool = false,
+        activeChannel: WatchDataChannel = .iphoneBluetooth,
+        lastReceived: Date? = Date(),
+        refreshFailed: Bool = false,
+        isSyncingManually: Bool = false,
+        message: String = "",
+        selectedHostID: UUID? = nil,
+        serverURL: String = "https://api.sshmon.com",
+        hasCloudCredential: Bool = true
+    ) -> WatchModel {
+        let model = WatchModel(autoActivate: false)
+        model.hosts = hosts
+        model.isDemo = isDemo
+        model.activeChannel = activeChannel
+        model.lastReceived = lastReceived
+        model.lastRefreshFailed = refreshFailed
+        model.isSyncingManually = isSyncingManually
+        model.message = message
+        model.selectedHostID = selectedHostID
+        model.serverURL = configured ? serverURL : ""
+        model.hasCloudCredential = configured && hasCloudCredential
+        return model
+    }
+    #endif
+
     var configured: Bool {
         link.isPaired || (!serverURL.isEmpty && hasCloudCredential) || (!isDemo && !hosts.isEmpty)
+    }
+
+    var isAwaitingContext: Bool {
+        link.isAwaitingContext
+    }
+
+    var isSyncingIndicatorVisible: Bool {
+        isSyncingManually || isAwaitingContext
+    }
+
+    var effectiveCacheUpdatedAt: Date? {
+        lastReceived ?? WatchConnection.lastCacheUpdatedAt
     }
 
     var cloudEndpointHost: String {
@@ -102,27 +145,33 @@ final class WatchModel: ObservableObject {
         message = ""
         lastReceived = nil
         let now = Date()
-        hosts = ["production-01", "mysql-01", "worker-01", "staging"].enumerated().map { index, name in
-            let cpu = [23.4, 12.8, 94.1, 0][index], memory = [62.1, 78.6, 42.3, 0][index]
-            let sampledAt = index == 3 ? now.addingTimeInterval(-300) : now
+        let demoSpecs: [(String, Double, Double, Double, Bool)] = [
+            ("prod-01", 94, 42, 63, false),
+            ("mysql-01", 12, 78, 40, false),
+            ("worker-01", 37, 51, 22, false),
+            ("staging", 0, 0, 0, true),
+        ]
+        hosts = demoSpecs.enumerated().map { index, spec in
+            let (name, cpu, memory, disk, isOffline) = spec
+            let sampledAt = isOffline ? now.addingTimeInterval(-300) : now
             let curve = (0..<30).map { point in
                 SnapshotPoint(
                     sampledAt: sampledAt.addingTimeInterval(Double(point - 29) * 2),
-                    value: min(100, max(0, cpu + sin(Double(point) * 0.6) * 7))
+                    value: min(100, max(0, (index == 0 ? 40 + Double(point) * 1.85 : cpu + sin(Double(point) * 0.6) * 7)))
                 )
             }
             return HostSnapshot(
                 hostID: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index + 1))!,
                 name: name,
-                status: index == 3 ? .disconnected : .connected,
+                status: isOffline ? .disconnected : .connected,
                 sampledAt: sampledAt,
-                cpuPercent: index == 3 ? nil : cpu,
-                memoryPercent: index == 3 ? nil : memory,
+                cpuPercent: isOffline ? nil : cpu,
+                memoryPercent: isOffline ? nil : memory,
                 temperatureCelsius: index == 0 ? 52 : nil,
-                receiveBytesPerSecond: index == 3 ? nil : 2_400_000,
-                sendBytesPerSecond: index == 3 ? nil : 186_000,
-                diskPercent: index == 3 ? nil : 48.2,
-                cpuHistory: index == 3 ? [] : curve
+                receiveBytesPerSecond: isOffline ? nil : 2_400_000,
+                sendBytesPerSecond: isOffline ? nil : 186_000,
+                diskPercent: isOffline ? nil : disk,
+                cpuHistory: isOffline ? [] : curve
             )
         }
     }
@@ -200,9 +249,11 @@ final class WatchModel: ObservableObject {
                     : ""
                 reloadWidgetsIfNeeded(force: userInitiated)
                 return
-            } else if !hosts.isEmpty {
+            } else if link.isAwaitingContext || !hosts.isEmpty {
                 activeChannel = .iphoneBluetooth
-                lastReceived = Date()
+                if !link.isAwaitingContext {
+                    lastReceived = Date()
+                }
                 lastRefreshFailed = false
                 message = payload.rejectedServerURL != nil
                     ? "蓝牙已同步，但云端地址需使用 HTTPS 才能在离线时自动回退。"
@@ -349,11 +400,11 @@ final class WatchModel: ObservableObject {
                 : ""
             lastWidgetReload = Date()
         } else if configured {
+            // O3: Do not trigger an extra pull when an iPhone push arrives; wait for applicationContext if needed.
             if payload.rejectedServerURL != nil {
                 lastRefreshFailed = false
                 message = "蓝牙已同步，但云端地址需使用 HTTPS 才能在离线时自动回退。"
             }
-            Task { await refresh() }
         }
     }
 

@@ -893,11 +893,12 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     }
 }
 
-/// Single-row precision touch toolbar attached to `MobileTerminalView.inputAccessoryView`:
-/// Reclaims 34pt of terminal viewport height and moves diagnostic commands into a safe `>_` popup menu.
+/// Single-row 9-key equal-width touch toolbar attached to `MobileTerminalView.inputAccessoryView` (T8).
 public final class MobileTerminalAccessoryToolbar: UIInputView {
     private weak var terminalView: MobileTerminalView?
     private var ctrlButton: UIButton?
+    private let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    private let selectionFeedback = UISelectionFeedbackGenerator()
 
     public static let diagnosticSnippets: [(title: String, command: String)] = [
         ("磁盘空间 (df -h)", "df -h\r"),
@@ -908,44 +909,38 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
 
     private static let barBg = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.082, green: 0.094, blue: 0.112, alpha: 0.98)
-            : UIColor(red: 0.925, green: 0.933, blue: 0.949, alpha: 0.98)
+            ? UIColor(red: 0x1C / 255.0, green: 0x20 / 255.0, blue: 0x25 / 255.0, alpha: 1.0)
+            : UIColor.white
     }
 
     private static let topHairline = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1.0, alpha: 0.10)
-            : UIColor(white: 0.0, alpha: 0.10)
+            ? UIColor(red: 0x2A / 255.0, green: 0x2F / 255.0, blue: 0x35 / 255.0, alpha: 1.0)
+            : UIColor(red: 0xE3 / 255.0, green: 0xE5 / 255.0, blue: 0xE8 / 255.0, alpha: 1.0)
     }
 
     private static let keyCapBg = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.165, green: 0.188, blue: 0.220, alpha: 1.0)
-            : UIColor.white
+            ? UIColor(red: 0x35 / 255.0, green: 0x3A / 255.0, blue: 0x40 / 255.0, alpha: 1.0)
+            : UIColor(red: 0xE5 / 255.0, green: 0xE7 / 255.0, blue: 0xEB / 255.0, alpha: 1.0)
     }
 
     private static let keyCapFg = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.95, green: 0.97, blue: 0.96, alpha: 1.0)
-            : UIColor(red: 0.08, green: 0.10, blue: 0.13, alpha: 1.0)
+            ? UIColor(red: 0xF2 / 255.0, green: 0xF4 / 255.0, blue: 0xF5 / 255.0, alpha: 1.0)
+            : UIColor(red: 0x11 / 255.0, green: 0x14 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
     }
 
     private static let ctrlActiveBg = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.78, green: 0.94, blue: 0.42, alpha: 1.0)
-            : UIColor(red: 0.12, green: 0.48, blue: 0.22, alpha: 1.0)
+            ? UIColor(red: 0x3D / 255.0, green: 0xDC / 255.0, blue: 0x97 / 255.0, alpha: 1.0)
+            : UIColor(red: 0x0A / 255.0, green: 0x7D / 255.0, blue: 0x50 / 255.0, alpha: 1.0)
     }
 
     private static let ctrlActiveFg = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.05, green: 0.07, blue: 0.06, alpha: 1.0)
+            ? UIColor(red: 0x06 / 255.0, green: 0x28 / 255.0, blue: 0x1A / 255.0, alpha: 1.0)
             : UIColor.white
-    }
-
-    private static let warnFg = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 1.00, green: 0.72, blue: 0.26, alpha: 1.0)
-            : UIColor(red: 0.78, green: 0.40, blue: 0.02, alpha: 1.0)
     }
 
     public init(frame: CGRect) {
@@ -970,62 +965,63 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
         cfg?.baseBackgroundColor = active ? Self.ctrlActiveBg : Self.keyCapBg
         cfg?.baseForegroundColor = active ? Self.ctrlActiveFg : Self.keyCapFg
         ctrlButton.configuration = cfg
+        ctrlButton.accessibilityValue = active ? "已开启" : "未开启"
     }
 
     private func setupViews() {
         backgroundColor = Self.barBg
+        maximumContentSizeCategory = .extraLarge
 
         let topBorder = UIView()
         topBorder.translatesAutoresizingMaskIntoConstraints = false
         topBorder.backgroundColor = Self.topHairline
         addSubview(topBorder)
 
-        let rowScroll = makeRowScroll()
-        let trailingBar = makeHStack()
-        trailingBar.spacing = 5
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.alignment = .fill
+        stack.spacing = 4
+        addSubview(stack)
 
-        addSubview(rowScroll)
-        addSubview(trailingBar)
+        // Exact 9-key prototype layout: Esc, Tab, Ctrl, ↑, ↓, ←, →, |, 粘贴
+        stack.addArrangedSubview(makeKeyButton("Esc") { [weak self] in
+            self?.terminalView?.sendSpecialKey(.esc)
+        })
+        stack.addArrangedSubview(makeKeyButton("Tab") { [weak self] in
+            self?.terminalView?.sendSpecialKey(.tab)
+        })
 
-        let r1Stack = makeHStack()
-        rowScroll.addSubview(r1Stack)
-        pinScrollContent(r1Stack, in: rowScroll)
-
-        // Scrollable tactile keys
-        r1Stack.addArrangedSubview(makeKeyButton("Esc") { [weak self] in self?.terminalView?.sendSpecialKey(.esc) })
-        r1Stack.addArrangedSubview(makeKeyButton("Tab") { [weak self] in self?.terminalView?.sendSpecialKey(.tab) })
-
-        let ctrl = makeKeyButton("Ctrl") { [weak self] in
+        let ctrl = makeKeyButton("Ctrl", isStickyToggle: true) { [weak self] in
             guard let tv = self?.terminalView else { return }
             tv.isCtrlModifierActive.toggle()
         }
+        ctrl.accessibilityLabel = "Ctrl 修饰键"
+        ctrl.accessibilityValue = "未开启"
         self.ctrlButton = ctrl
-        r1Stack.addArrangedSubview(ctrl)
+        stack.addArrangedSubview(ctrl)
 
-        r1Stack.addArrangedSubview(makeKeyButton("^C", tint: Self.warnFg) { [weak self] in
-            self?.terminalView?.sendSpecialKey(.ctrlC)
+        stack.addArrangedSubview(makeKeyButton("↑") { [weak self] in
+            self?.terminalView?.sendSpecialKey(.up)
         })
-        r1Stack.addArrangedSubview(makeKeyButton("^D") { [weak self] in self?.terminalView?.sendSpecialKey(.ctrlD) })
-        r1Stack.addArrangedSubview(makeKeyButton("↑") { [weak self] in self?.terminalView?.sendSpecialKey(.up) })
-        r1Stack.addArrangedSubview(makeKeyButton("↓") { [weak self] in self?.terminalView?.sendSpecialKey(.down) })
-        r1Stack.addArrangedSubview(makeKeyButton("←") { [weak self] in self?.terminalView?.sendSpecialKey(.left) })
-        r1Stack.addArrangedSubview(makeKeyButton("→") { [weak self] in self?.terminalView?.sendSpecialKey(.right) })
-        for sym in ["|", "~", "/", "-"] {
-            r1Stack.addArrangedSubview(makeKeyButton(sym) { [weak self] in
-                self?.terminalView?.sendSpecialKey(.literal(sym))
-            })
-        }
-        r1Stack.addArrangedSubview(makeKeyButton("粘贴") { [weak self] in
+        stack.addArrangedSubview(makeKeyButton("↓") { [weak self] in
+            self?.terminalView?.sendSpecialKey(.down)
+        })
+        stack.addArrangedSubview(makeKeyButton("←") { [weak self] in
+            self?.terminalView?.sendSpecialKey(.left)
+        })
+        stack.addArrangedSubview(makeKeyButton("→") { [weak self] in
+            self?.terminalView?.sendSpecialKey(.right)
+        })
+        stack.addArrangedSubview(makeKeyButton("|") { [weak self] in
+            self?.terminalView?.sendSpecialKey(.literal("|"))
+        })
+        stack.addArrangedSubview(makeKeyButton("粘贴", compactText: true) { [weak self] in
             self?.terminalView?.requestPasteFromClipboard()
         })
 
-        // Trailing pinned tools: Quick Snippets Menu (`>_`) + Dismiss Keyboard
-        trailingBar.addArrangedSubview(makeToolsMenuButton())
-        trailingBar.addArrangedSubview(makeSymbolKeyButton("keyboard.chevron.compact.down") { [weak self] in
-            self?.terminalView?.resignFirstResponder()
-        })
-
-        let bottomConstraint = rowScroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -5)
+        let bottomConstraint = stack.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -6)
         bottomConstraint.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
@@ -1034,125 +1030,84 @@ public final class MobileTerminalAccessoryToolbar: UIInputView {
             topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
             topBorder.heightAnchor.constraint(equalToConstant: 0.5),
 
-            rowScroll.topAnchor.constraint(equalTo: topAnchor, constant: 5),
-            rowScroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            rowScroll.trailingAnchor.constraint(equalTo: trailingBar.leadingAnchor, constant: -6),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            stack.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
             bottomConstraint,
-            rowScroll.heightAnchor.constraint(equalToConstant: 36),
-
-            trailingBar.centerYAnchor.constraint(equalTo: rowScroll.centerYAnchor),
-            trailingBar.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            trailingBar.heightAnchor.constraint(equalToConstant: 36),
+            stack.heightAnchor.constraint(equalToConstant: 38),
         ])
     }
 
     override public var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: 46)
+        CGSize(width: UIView.noIntrinsicMetric, height: 50)
     }
 
-    private func makeRowScroll() -> UIScrollView {
-        let sv = UIScrollView()
-        sv.translatesAutoresizingMaskIntoConstraints = false
-        sv.showsHorizontalScrollIndicator = false
-        sv.alwaysBounceHorizontal = true
-        return sv
-    }
-
-    private func makeHStack() -> UIStackView {
-        let st = UIStackView()
-        st.translatesAutoresizingMaskIntoConstraints = false
-        st.axis = .horizontal
-        st.spacing = 5
-        st.alignment = .fill
-        return st
-    }
-
-    private func pinScrollContent(_ content: UIView, in scroll: UIScrollView) {
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            content.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            content.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-        ])
-    }
-
-    private func makeKeyButton(_ title: String, tint: UIColor? = nil, action: @escaping () -> Void) -> UIButton {
+    private func makeKeyButton(
+        _ title: String,
+        compactText: Bool = false,
+        isStickyToggle: Bool = false,
+        action: @escaping () -> Void
+    ) -> UIButton {
         var cfg = UIButton.Configuration.filled()
         cfg.title = title
-        cfg.cornerStyle = .small
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
-        cfg.baseBackgroundColor = Self.keyCapBg
-        cfg.baseForegroundColor = tint ?? Self.keyCapFg
-        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .semibold)
-            return out
-        }
-        let btn = UIButton(configuration: cfg, primaryAction: UIAction { _ in
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            action()
-        })
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
-        ])
-        return btn
-    }
-
-    private func makeSymbolKeyButton(_ symbol: String, action: @escaping () -> Void) -> UIButton {
-        var cfg = UIButton.Configuration.filled()
-        cfg.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-        cfg.cornerStyle = .small
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
+        cfg.cornerStyle = .fixed
+        cfg.background.cornerRadius = 7
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2)
         cfg.baseBackgroundColor = Self.keyCapBg
         cfg.baseForegroundColor = Self.keyCapFg
-        let btn = UIButton(configuration: cfg, primaryAction: UIAction { _ in
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        cfg.titleLineBreakMode = .byClipping
+
+        let baseSize: CGFloat = compactText ? 12.0 : 13.0
+        let maxSize: CGFloat = compactText ? 14.0 : 15.0
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            let base = UIFont.systemFont(ofSize: baseSize, weight: .semibold)
+            out.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: base, maximumPointSize: maxSize)
+            return out
+        }
+
+        let btn = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
+            if isStickyToggle {
+                self?.selectionFeedback.selectionChanged()
+            } else {
+                self?.lightImpact.impactOccurred()
+            }
             action()
         })
         btn.translatesAutoresizingMaskIntoConstraints = false
+        btn.maximumContentSizeCategory = .extraLarge
+        btn.titleLabel?.adjustsFontSizeToFitWidth = true
+        btn.titleLabel?.minimumScaleFactor = 0.8
+
+        btn.addAction(UIAction { [weak btn] _ in
+            guard let btn else { return }
+            Self.animateKeyPress(btn, pressed: true)
+        }, for: .touchDown)
+
+        for event: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit] {
+            btn.addAction(UIAction { [weak btn] _ in
+                guard let btn else { return }
+                Self.animateKeyPress(btn, pressed: false)
+            }, for: event)
+        }
+
         NSLayoutConstraint.activate([
-            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            btn.heightAnchor.constraint(equalToConstant: 38),
         ])
         return btn
     }
 
-    private func makeToolsMenuButton() -> UIButton {
-        var cfg = UIButton.Configuration.filled()
-        cfg.image = UIImage(systemName: "apple.terminal", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-        cfg.cornerStyle = .small
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
-        cfg.baseBackgroundColor = Self.keyCapBg
-        cfg.baseForegroundColor = Self.ctrlActiveBg
-
-        let btn = UIButton(configuration: cfg)
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            btn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
-        ])
-        btn.showsMenuAsPrimaryAction = true
-
-        let clipMenu = UIMenu(title: "", options: .displayInline, children: [
-            UIAction(title: "粘贴剪贴板", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
-                self?.terminalView?.requestPasteFromClipboard()
-            },
-            UIAction(title: "复制当前屏显", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
-                _ = self?.terminalView?.copySelectionOrScreen()
-            },
-        ])
-
-        let diagActions = Self.diagnosticSnippets.map { item in
-            UIAction(title: item.title, image: UIImage(systemName: "play.circle")) { [weak self] _ in
-                self?.terminalView?.sendSpecialKey(.literal(item.command))
+    private static func animateKeyPress(_ button: UIButton, pressed: Bool) {
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.12) {
+                button.alpha = pressed ? 0.80 : 1.0
             }
+            return
         }
-        let diagMenu = UIMenu(title: "诊断快捷指令", children: diagActions)
-        btn.menu = UIMenu(title: "终端工具", children: [clipMenu, diagMenu])
-        return btn
+        let animator = UIViewPropertyAnimator(duration: 0.12, dampingRatio: 0.82) {
+            button.transform = pressed ? CGAffineTransform(scaleX: 0.92, y: 0.92) : .identity
+        }
+        animator.startAnimation()
     }
 }
 #endif

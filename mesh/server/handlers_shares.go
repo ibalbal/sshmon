@@ -230,7 +230,7 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, user 
 
 func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user *UserModel) {
 	now := time.Now().UTC()
-	clientIP := extractClientIP(r)
+	clientIP := s.clientIP(r)
 	if s.authLimiter != nil && !s.authLimiter.CheckRedeemAllowed(user.ID, clientIP, now) {
 		writeError(w, http.StatusTooManyRequests, "共享码兑换尝试过于频繁，请 5 分钟后再试")
 		return

@@ -232,19 +232,22 @@ public actor MobileServerAPIClient {
             req.httpBody = body
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, resp) = try await session.data(for: req)
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            if let mapped = MobileAPIError.fromTransportError(error) {
+                throw mapped
+            }
+            throw error
+        }
         guard let http = resp as? HTTPURLResponse else {
             throw MobileAPIError.invalidResponse
         }
-        if http.statusCode == 401 {
-            throw MobileAPIError.unauthorized
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            if let errObj = try? JSONDecoder().decode([String: String].self, from: data),
-               let msg = errObj["error"], !msg.isEmpty {
-                throw MobileAPIError.serverMessage(msg)
-            }
-            throw MobileAPIError.httpStatus(http.statusCode)
+        let serverErrMsg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+        if let httpErr = MobileAPIError.fromHTTPResponse(statusCode: http.statusCode, serverErrorMessage: serverErrMsg) {
+            throw httpErr
         }
         return (data, http)
     }
@@ -293,23 +296,5 @@ public actor MobileServerAPIClient {
             return events
         }
         return (try? JSONDecoder().decode([MobileAlertEventItem].self, from: data)) ?? []
-    }
-}
-
-public enum MobileAPIError: Error, LocalizedError, Sendable {
-    case invalidServerURL
-    case invalidResponse
-    case unauthorized
-    case httpStatus(Int)
-    case serverMessage(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidServerURL: return "服务器地址格式无效。"
-        case .invalidResponse: return "服务器返回了无法识别的响应。"
-        case .unauthorized: return "登录凭证已过期，请重新登录。"
-        case .httpStatus(let code): return "服务器请求失败（HTTP \(code)）。"
-        case .serverMessage(let msg): return msg
-        }
     }
 }

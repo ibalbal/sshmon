@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,9 +34,10 @@ type Server struct {
 	relay       *RelayHub
 	stun        *STUNServer
 	snapshots   *SnapshotPool
-	alerts      *AlertEngine
-	apns        *APNsNotifier
-	authLimiter *AuthRateLimiter
+	alerts         *AlertEngine
+	apns           *APNsNotifier
+	authLimiter    *AuthRateLimiter
+	trustedProxies []netip.Prefix
 
 	httpHandler http.Handler
 	httpServer  *http.Server
@@ -88,9 +90,10 @@ func New(cfg Config) (*Server, error) {
 		serverPrivKey: priv,
 		serverPubB64:  base64.StdEncoding.EncodeToString(pub),
 		stun:          stunSrv,
-		snapshots:     NewSnapshotPool(),
-		alerts:        NewAlertEngine(db, true),
-		authLimiter:   newAuthRateLimiter(),
+		snapshots:      NewSnapshotPool(),
+		alerts:         NewAlertEngine(db, true),
+		authLimiter:    newAuthRateLimiter(),
+		trustedProxies: parseTrustedProxies(cfg.TrustedProxies),
 	}
 	s.apns = NewAPNsNotifier(s)
 	s.alerts.RegisterNotifier(s.apns)
@@ -113,6 +116,10 @@ func (s *Server) AlertEngine() *AlertEngine {
 // APNsNotifier returns the built-in official APNs HTTP/2 notifier.
 func (s *Server) APNsNotifier() *APNsNotifier {
 	return s.apns
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	return extractClientIP(r, s.trustedProxies)
 }
 
 // Handler returns the root http.Handler (useful for httptest.Server or custom listeners).

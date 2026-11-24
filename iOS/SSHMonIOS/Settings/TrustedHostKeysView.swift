@@ -1,73 +1,59 @@
 import SwiftUI
 
 struct TrustedHostKeysSubpage: View {
-    @EnvironmentObject private var model: MobileAppModel
+    @Environment(AuthStore.self) private var authStore
     @State private var pendingResetItem: MobileTrustedHostKey?
 
     var body: some View {
-        ZStack {
-            MobileAmbientCanvas(ambientTint: MobilePalette.pulse)
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
-                    if model.trustedHostKeys.isEmpty {
-                        MobileGlassCard(cornerRadius: 20, padding: 24) {
-                            VStack(spacing: 10) {
-                                Image(systemName: "key.viewfinder")
-                                    .font(MobileType.tileMetric)
-                                    .foregroundStyle(MobilePalette.secondary)
-                                Text("暂无已信任主机指纹")
-                                    .font(MobileType.headline)
+        Group {
+            if authStore.trustedHostKeys.isEmpty {
+                ContentUnavailableView {
+                    Label("暂无受信任主机指纹", systemImage: "key.viewfinder")
+                } description: {
+                    Text("首次建立 SSH 连接并确认指纹后将记录在此；重装远端系统后可在此重置。")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(MobilePalette.groupedBackground.ignoresSafeArea())
+            } else {
+                List {
+                    Section {
+                        ForEach(authStore.trustedHostKeys) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(item.target) · \(item.keyType)")
+                                    .font(MobileType.subheadlineStrong)
                                     .foregroundStyle(MobilePalette.text)
-                                Text("首次建立 SSH 连接并确认指纹后将记录在此；重装远端系统后可在此重置。")
-                                    .font(MobileType.footnote)
-                                    .foregroundStyle(MobilePalette.secondary)
-                                    .multilineTextAlignment(.center)
+                                Text(item.fingerprint)
+                                    .font(MobileType.monoCaption)
+                                    .foregroundStyle(MobilePalette.pulse)
+                                    .lineLimit(2)
+                                    .textSelection(.enabled)
                             }
-                            .frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        ForEach(model.trustedHostKeys) { item in
-                            MobileGlassCard(cornerRadius: 17, padding: 13) {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("\(item.target) · \(item.keyType)")
-                                            .font(MobileType.subheadlineStrong)
-                                            .foregroundStyle(MobilePalette.text)
-                                        Text(item.fingerprint)
-                                            .font(MobileType.monoCaption)
-                                            .foregroundStyle(MobilePalette.pulse)
-                                            .lineLimit(1)
-                                            .textSelection(.enabled)
-                                    }
-                                    Spacer()
-                                    Button("重置", role: .destructive) {
-                                        pendingResetItem = item
-                                    }
-                                    .font(MobileType.captionStrong)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 40)
-                                    .background(MobilePalette.coral.opacity(0.14), in: Capsule())
-                                    .foregroundStyle(MobilePalette.coral)
-                                    .buttonStyle(.plain)
+                            .padding(.vertical, 4)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button("重置", role: .destructive) {
+                                    pendingResetItem = item
                                 }
                             }
                         }
+                    } footer: {
+                        Text("左滑可重置单台主机的历史指纹。")
                     }
                 }
-                .padding(16)
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .background(MobilePalette.groupedBackground.ignoresSafeArea())
             }
-            .scrollContentBackground(.hidden)
         }
-        .navigationTitle("已信任主机指纹")
+        .navigationTitle("受信任主机指纹")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Task { await model.refreshTrustedHostKeys() }
+                    Task { await authStore.refreshTrustedHostKeys() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .accessibilityLabel("刷新指纹列表")
             }
         }
         .confirmationDialog(
@@ -80,7 +66,7 @@ struct TrustedHostKeysSubpage: View {
             presenting: pendingResetItem
         ) { item in
             Button("清除「\(item.target)」历史指纹", role: .destructive) {
-                Task { await model.resetTrustedHostKey(item.scopeKey) }
+                Task { await authStore.resetTrustedHostKey(item.scopeKey) }
                 pendingResetItem = nil
             }
             Button("取消", role: .cancel) { pendingResetItem = nil }

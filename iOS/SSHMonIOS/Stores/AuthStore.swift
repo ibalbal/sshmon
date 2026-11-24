@@ -1,15 +1,37 @@
 import Foundation
+import Observation
 import UIKit
 
+@Observable
 @MainActor
-public final class AuthStore: ObservableObject {
-    @Published public private(set) var authBundle: MobileAuthBundle?
-    @Published public private(set) var daemonStatus: MeshDaemonStatus = MeshDaemonStatus()
-    @Published public private(set) var isAuthenticating: Bool = false
-    @Published public var authErrorMessage: String = ""
-    @Published public private(set) var trustedHostKeys: [MobileTrustedHostKey] = []
+public final class AuthStore {
+    public private(set) var authBundle: MobileAuthBundle?
+    public private(set) var daemonStatus: MeshDaemonStatus = MeshDaemonStatus()
+    public private(set) var isAuthenticating: Bool = false
+    public var authErrorMessage: String = ""
+    public private(set) var trustedHostKeys: [MobileTrustedHostKey] = []
 
     public init() {}
+
+    #if DEBUG
+    public func configureForPreview(serverURL: String?, username: String = "y") {
+        if let serverURL {
+            authBundle = MobileAuthBundle(
+                serverUrl: serverURL,
+                accessToken: "preview-token",
+                refreshToken: "preview-refresh",
+                expiresAt: Int64(Date().addingTimeInterval(3600).timeIntervalSince1970),
+                serverPublicKey: "",
+                user: MeshUserInfo(id: "u1", username: username, role: "admin", maxNodes: 20, relayKbpsCap: 4096),
+                status: MeshDaemonStatus(running: true, signalConnected: true, peers: [])
+            )
+            daemonStatus = authBundle?.status ?? MeshDaemonStatus()
+        } else {
+            authBundle = nil
+            daemonStatus = MeshDaemonStatus()
+        }
+    }
+    #endif
 
     public func restoreCachedBundle() {
         guard authBundle == nil,

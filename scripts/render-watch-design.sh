@@ -9,5 +9,6 @@ xcrun swiftc -parse-as-library -emit-library -emit-module -module-name SSHMonSha
 xcrun swiftc -parse-as-library -module-cache-path "$PWD/.build/module-cache" \
   -I "$preview_dir" -L "$preview_dir" -lSSHMonShared \
   -Xlinker -rpath -Xlinker "$preview_dir" \
-  Watch/Shared/WatchDesign.swift scripts/render-watch-design.swift -o "$preview_dir/render"
+  Watch/Shared/WatchDesign.swift Watch/Shared/WatchMotion.swift Watch/Shared/WatchRings.swift \
+  scripts/render-watch-design.swift -o "$preview_dir/render"
 "$preview_dir/render" "${1:-$PWD/build/watch-design-preview}"
