@@ -128,4 +128,124 @@ final class TerminalRowCacheIdentityTests: XCTestCase {
         XCTAssertNotNil(session.streamQuietTask, "Cancelled streamQuietTask defer must NOT wipe out the replacement task")
         session.stop()
     }
+
+    func testReflowWiderPreservesWrappedScrollbackLines() {
+        _ = NSApplication.shared
+        let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 340, height: 220))
+        let term = view.getTerminal()
+        term.resize(cols: 40, rows: 10)
+
+        // Line 0 is intentionally short ("hi"), followed by many >40-char wrapped lines in scrollback.
+        view.feed(text: "hi\r\n")
+        for i in 0..<30 {
+            let payload = String(format: "ROW-%02d:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-END", i)
+            view.feed(text: payload + "\r\n")
+        }
+
+        // Widening triggers `Buffer.reflowWider` -> `getLinesToRemove`.
+        term.resize(cols: 80, rows: 10)
+        let buffer = term.buffer
+        var joinedLines: [String] = []
+        for idx in 0..<buffer.lines.count {
+            joinedLines.append(buffer.lines[idx].translateToString(trimRight: true))
+        }
+        let allText = joinedLines.joined(separator: "\n")
+        for i in 0..<25 {
+            let expected = String(format: "ROW-%02d:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-END", i)
+            XCTAssertTrue(
+                allText.contains(expected),
+                "Widening scrollback must preserve wrapped line \(i) intact without overwriting columns (expected \(expected))"
+            )
+        }
+    }
+
+    func testScrolledUpDEC2026PreservesCacheIdentityAndViewportBounds() throws {
+        _ = NSApplication.shared
+        // Choose height that leaves a visible remainder strip at the bottom (not an exact multiple of rowHeight)
+        let probeView = SSHShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 300))
+        let cellH = probeView.rowHeight
+        let exactRows = 12
+        let remainderGap = max(6, floor(cellH * 0.6))
+        let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 700, height: CGFloat(exactRows) * cellH + remainderGap))
+        SSHTerminalAppearance.apply(to: view, isDark: true)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView = view
+        defer { window.close() }
+
+        for i in 0..<300 {
+            view.feed(text: String(format: "\u{1b}[41mLINE-%04d-FILL-BACKGROUND\u{1b}[0m\r\n", i))
+        }
+        view.updateDisplay(notifyAccessibility: false)
+
+        let term = view.getTerminal()
+        let targetYDisp = 20
+        view.scrollTo(row: targetYDisp)
+        let historyIDBefore = term.buffer.lines[targetYDisp].cacheIdentity
+        let activeIDBefore = term.buffer.lines[term.buffer.yBase].cacheIdentity
+
+        // Cross-feed DEC 2026 frame while scrolled deep into history must preserve cache identities
+        view.feed(text: "\u{1b}[?2026h\u{1b}[H\u{1b}[2KActive-Mutated")
+        XCTAssertTrue(term.isSynchronizedOutputActive)
+        XCTAssertEqual(term.displayBuffer.lines[targetYDisp].cacheIdentity, historyIDBefore)
+        XCTAssertEqual(term.displayBuffer.lines[term.displayBuffer.yBase].cacheIdentity, activeIDBefore)
+        view.feed(text: "\u{1b}[?2026l")
+
+        // Verify bottom remainder gap below `exactRows` has NO out-of-viewport row (`yDisp + rows`) drawn into it
+        view.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        // NSBitmapImageRep uses top-down y: y = 0 is top of view, y = height - 1 is bottom remainder gap
+        let gapY = Int(view.bounds.height) - 2
+        if gapY >= Int(CGFloat(exactRows) * cellH) + 2 {
+            let pixel = try XCTUnwrap(rep.colorAt(x: 20, y: gapY)?.usingColorSpace(.sRGB))
+            XCTAssertLessThan(
+                pixel.alphaComponent,
+                0.05,
+                "Scrolled-up terminal must not draw out-of-viewport row (yDisp + rows) into the bottom remainder strip"
+            )
+        }
+
+        // Single-chunk DEC 2026 single-row edit at latest viewport must NOT force a full-screen 0..<rows update range
+        view.scrollTo(row: term.buffer.yBase)
+        term.feed(text: "\u{1b}[2;1H")
+        view.updateDisplay(notifyAccessibility: false)
+        term.clearUpdateRange()
+        term.feed(text: "\u{1b}[?2026h\r\u{1b}[2KTypedChar\u{1b}[?2026l")
+        let range = try XCTUnwrap(term.getUpdateRange())
+        XCTAssertEqual(range.startY, 1)
+        XCTAssertEqual(range.endY, 1, "Self-contained same-feed DEC 2026 edit should preserve narrow dirty row range")
+    }
+
+    func testHighRTTHiddenCursorInlineEraseFlushesImmediatelyAndScrollToCancelsPendingDisplay() {
+        _ = NSApplication.shared
+        let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 340))
+        for i in 0..<80 {
+            view.feed(text: "hist-\(i)\r\n")
+        }
+        view.feed(text: "\u{1b}[?25l\u{1b}[5;1H❯ ")
+        view.updateDisplay(notifyAccessibility: false)
+
+        // Simulate 200ms remote SSH RTT (> old 85ms cutoff) + hidden cursor + 3-row CSI 2K inline prompt redraw
+        let now = DispatchTime.now().uptimeNanoseconds
+        view.getTerminal().lastUserInputNanoseconds = now - 200_000_000
+        view.feed(text: "\u{1b}[5;1H\u{1b}[2K───\r\n\u{1b}[2K❯ hello\r\n\u{1b}[2K───")
+        XCTAssertFalse(
+            view.pendingDisplay,
+            "Interactive echo arriving 200ms after keypress with hidden cursor and 3-row inline erase must flush immediately"
+        )
+
+        // Simulate background destructive erase scheduling a pending displayWorkItem, then user scrolls up
+        view.getTerminal().lastUserInputNanoseconds = 0
+        view.feed(text: "\u{1b}[2J")
+        XCTAssertTrue(view.pendingDisplay)
+        XCTAssertNotNil(view.displayWorkItem)
+
+        view.scrollTo(row: 10)
+        XCTAssertFalse(view.pendingDisplay, "scrollTo must cancel pending displayWorkItem immediately")
+        XCTAssertNil(view.displayWorkItem)
+        XCTAssertEqual(view.getTerminal().displayBuffer.yDisp, 10)
+    }
 }

@@ -330,8 +330,10 @@ open class Terminal {
     private var synchronizedOutputCursorHidden: Bool = false
     private var synchronizedOutputBuffer: Buffer?
     private var synchronizedOutputBufferIsAlternate: Bool = false
+    private var synchronizedOutputDidScroll: Bool = false
     private var synchronizedOutputTimeoutItem: DispatchWorkItem?
     private var pendingDestructiveErase: Bool = false
+    private var activeParseSlice: ArraySlice<UInt8>?
 
     public internal(set) var lastUserInputNanoseconds: UInt64 = 0
 
@@ -768,6 +770,18 @@ open class Terminal {
             return nil
         }
         return buffer.lines [row + buffer.yDisp]
+    }
+
+    /// Returns a line from the active terminal screen (`yBase + row`), unaffected by user scrollback (`yDisp`).
+    public func getActiveLine (row: Int) -> BufferLine? {
+        if row < 0 || row >= rows {
+            return nil
+        }
+        let absRow = row + buffer.yBase
+        guard absRow >= 0, absRow < buffer.lines.count else {
+            return nil
+        }
+        return buffer.lines [absRow]
     }
 
     /// Returns the contents of a line as a BufferLine counting from the begging of the scroll buffer.
@@ -4763,11 +4777,18 @@ open class Terminal {
             }
         } else {
             for _ in 0..<p {
-                buffer.lines.splice (start: buffer.yBase + buffer.scrollTop, deleteCount: 1,
-                                     items: [], change: { line in updateRange (line)})
-                buffer.lines.splice (start: buffer.yBase + buffer.scrollBottom, deleteCount: 0,
+                let base = buffer.yBase
+                buffer.lines.splice (start: base + buffer.scrollTop, deleteCount: 1,
+                                     items: [], change: { line in
+                                         let screenRow = line - base
+                                         if screenRow >= 0 && screenRow < rows { updateRange (screenRow) }
+                                     })
+                buffer.lines.splice (start: base + buffer.scrollBottom, deleteCount: 0,
                                      items: [buffer.getBlankLine (attribute: da)],
-                                     change: { line in updateRange (line) })
+                                     change: { line in
+                                         let screenRow = line - base
+                                         if screenRow >= 0 && screenRow < rows { updateRange (screenRow) }
+                                     })
             }
         }
         // this.maxRange();
@@ -4981,6 +5002,16 @@ open class Terminal {
      */
     public func parse (buffer: ArraySlice<UInt8>)
     {
+        let previousSlice = activeParseSlice
+        activeParseSlice = buffer
+        defer {
+            activeParseSlice = previousSlice
+            if previousSlice == nil && synchronizedOutputActive && synchronizedOutputBuffer == nil {
+                synchronizedOutputBuffer = snapshotBuffer(self.buffer)
+                synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
+                scheduleSynchronizedOutputTimeout()
+            }
+        }
         parser.parse(data: buffer)
     }
      
@@ -5317,9 +5348,13 @@ open class Terminal {
                     lines.push (BufferLine (from: newLine))
                 }
             } else {
+                let base = buffer.yBase
                 lines.splice (start: bottomRow + 1, deleteCount: 0,
                                      items: [BufferLine (from: newLine)],
-                                     change: { line in updateRange (line)})
+                                     change: { line in
+                                         let screenRow = line - base
+                                         if screenRow >= 0 && screenRow < rows { updateRange (screenRow) }
+                                     })
             }
 
             // Only adjust ybase and ydisp when the buffer is not trimmed
@@ -5387,6 +5422,8 @@ open class Terminal {
          */
         if !synchronizedOutputActive {
             tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        } else {
+            synchronizedOutputDidScroll = true
         }
     }
         
@@ -5531,21 +5568,92 @@ open class Terminal {
         // This should call the viewport sync-scroll-area
     }
 
+    /// Checks whether the current synchronous `parse(buffer:)` chunk already closes DEC 2026
+    /// (`ESC [ ? 2 0 2 6 l`) cleanly outside OSC/DCS/APC strings, with no later unclosed `2026h`.
+    /// When true, no draw/scroll can observe intermediate state before `endSynchronizedOutput()`,
+    /// so we can skip allocating a frozen display snapshot on single-chunk keystroke/TUI frames.
+    private static func hasSelfContainedSyncEnd(in bytes: ArraySlice<UInt8>) -> Bool {
+        let count = bytes.count
+        guard count >= 16 else { return false }
+        let start = bytes.startIndex
+        let end = bytes.endIndex
+        var i = start
+        var inString = false
+        var lastBeginIdx = -1
+        var lastEndIdx = -1
+
+        while i < end {
+            let b = bytes[i]
+            if inString {
+                if b == 0x07 { // BEL terminates OSC
+                    inString = false
+                    i += 1
+                    continue
+                }
+                if b == 0x1b, i + 1 < end, bytes[i + 1] == 0x5c { // ST: ESC backslash
+                    inString = false
+                    i += 2
+                    continue
+                }
+                i += 1
+                continue
+            }
+            if b == 0x1b, i + 1 < end {
+                let next = bytes[i + 1]
+                // OSC (`]`), DCS (`P`), APC (`_`), PM (`^`), SOS (`X`)
+                if next == 0x5d || next == 0x50 || next == 0x5f || next == 0x5e || next == 0x58 {
+                    inString = true
+                    i += 2
+                    continue
+                }
+                // CSI `?2026h` / `?2026l` (8 bytes: 1B 5B 3F 32 30 32 36 68/6C)
+                if next == 0x5b, i + 7 < end,
+                   bytes[i + 2] == 0x3f,
+                   bytes[i + 3] == 0x32,
+                   bytes[i + 4] == 0x30,
+                   bytes[i + 5] == 0x32,
+                   bytes[i + 6] == 0x36 {
+                    let finalByte = bytes[i + 7]
+                    if finalByte == 0x68 {
+                        lastBeginIdx = i
+                        i += 8
+                        continue
+                    } else if finalByte == 0x6c {
+                        lastEndIdx = i
+                        i += 8
+                        continue
+                    }
+                }
+            }
+            i += 1
+        }
+        return !inString && lastEndIdx >= 0 && lastEndIdx > lastBeginIdx
+    }
+
     private func beginSynchronizedOutput ()
     {
         let wasActive = synchronizedOutputActive
         if !wasActive {
             synchronizedOutputCursorHidden = cursorHidden
+            synchronizedOutputDidScroll = false
         }
+        let skipSnapshotForSameFeed = !wasActive
+            && synchronizedOutputBuffer == nil
+            && activeParseSlice.map(Self.hasSelfContainedSyncEnd(in:)) == true
+
         if !synchronizedOutputActive {
             synchronizedOutputActive = true
-            synchronizedOutputBuffer = snapshotBuffer(buffer)
-            synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
-        } else if synchronizedOutputBuffer == nil {
+            if !skipSnapshotForSameFeed {
+                synchronizedOutputBuffer = snapshotBuffer(buffer)
+                synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
+            }
+        } else if synchronizedOutputBuffer == nil && !skipSnapshotForSameFeed {
             synchronizedOutputBuffer = snapshotBuffer(buffer)
             synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
         }
-        scheduleSynchronizedOutputTimeout()
+        if !skipSnapshotForSameFeed {
+            scheduleSynchronizedOutputTimeout()
+        }
         if !wasActive {
             tdel?.synchronizedOutputChanged(source: self, active: true)
         }
@@ -5556,14 +5664,22 @@ open class Terminal {
         guard synchronizedOutputActive else {
             return
         }
+        let hadSnapshot = synchronizedOutputBuffer != nil
+        let didScrollOrSwitch = synchronizedOutputDidScroll
+            || (hadSnapshot && synchronizedOutputBufferIsAlternate != isCurrentBufferAlternate)
         synchronizedOutputActive = false
         synchronizedOutputBuffer = nil
         synchronizedOutputBufferIsAlternate = false
+        synchronizedOutputDidScroll = false
         pendingDestructiveErase = false
         synchronizedOutputTimeoutItem?.cancel()
         synchronizedOutputTimeoutItem = nil
-        refresh (startRow: 0, endRow: rows - 1)
-        tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        if hadSnapshot || didScrollOrSwitch || getUpdateRange() == nil {
+            refresh (startRow: 0, endRow: rows - 1)
+        }
+        if hadSnapshot || didScrollOrSwitch {
+            tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        }
         tdel?.synchronizedOutputChanged(source: self, active: false)
     }
 
@@ -5582,49 +5698,7 @@ open class Terminal {
 
     private func snapshotBuffer (_ source: Buffer) -> Buffer
     {
-        let copy = Buffer(cols: source.cols, rows: source.rows, tabStopWidth: tabStopWidth, scrollback: source.scrollback)
-        copy.lines.count = source.lines.count
-        copy.xDisp = source.xDisp
-        copy.yDisp = source.yDisp
-        copy.xBase = source.xBase
-        copy.linesTop = source.linesTop
-        copy.yBase = source.yBase
-        copy.x = source.x
-        copy.y = source.y
-        copy.scrollTop = source.scrollTop
-        copy.scrollBottom = source.scrollBottom
-        copy.tabStops = source.tabStops
-        copy.savedX = source.savedX
-        copy.savedY = source.savedY
-        copy.savedOriginMode = source.savedOriginMode
-        copy.savedMarginMode = source.savedMarginMode
-        copy.savedWraparound = source.savedWraparound
-        copy.savedReverseWraparound = source.savedReverseWraparound
-        copy.marginLeft = source.marginLeft
-        copy.marginRight = source.marginRight
-        copy.savedAttr = source.savedAttr
-        copy.savedCharset = source.savedCharset
-        copy.scrollback = source.scrollback
-
-        let total = source.lines.count
-        if total > 0 {
-            let activeCloneStart = max(0, min(source.yBase, source.yDisp) - 4)
-            if activeCloneStart > 0 {
-                let shareEnd = min(activeCloneStart, total)
-                for idx in 0..<shareEnd {
-                    copy.lines[idx] = source.lines[idx]
-                }
-            }
-            if activeCloneStart < total {
-                for idx in activeCloneStart..<total {
-                    copy.lines[idx] = BufferLine(from: source.lines[idx])
-                }
-            }
-            if source.hasAnyImages {
-                copy.recalculateLinesWithImagesCount()
-            }
-        }
-        return copy
+        Buffer(snapshotOf: source, tabStopWidth: tabStopWidth)
     }
 
     func setViewYDisp (_ newValue: Int)

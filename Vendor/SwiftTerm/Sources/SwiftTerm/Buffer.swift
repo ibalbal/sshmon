@@ -287,6 +287,54 @@ public final class Buffer {
         setupLinesCallbacks()
         setupTabStops (tabStopWidth: tabStopWidth)
     }
+
+    /// Lightweight DEC 2026 display snapshot: shares immutable scrollback lines via CoW
+    /// (protected by `CircularBufferLineList.recycle`'s uniqueness check) and only snapshots
+    /// active-screen lines (`yBase..<total`) with `BufferLine(snapshotOf:)` so `rowRenderCache`
+    /// identities remain valid and scrolling deep into history never triggers O(N) deep cloning.
+    init (snapshotOf source: Buffer, tabStopWidth: Int) {
+        self.hasScrollback = source.hasScrollback
+        self._yDisp = source._yDisp
+        self.xDisp = source.xDisp
+        self._yBase = source._yBase
+        self.tabStops = source.tabStops
+        self.savedX = source.savedX
+        self.savedY = source.savedY
+        self.savedOriginMode = source.savedOriginMode
+        self.savedMarginMode = source.savedMarginMode
+        self.savedWraparound = source.savedWraparound
+        self.savedReverseWraparound = source.savedReverseWraparound
+        self._marginLeft = source._marginLeft
+        self._marginRight = source._marginRight
+        self.savedAttr = source.savedAttr
+        self.savedCharset = source.savedCharset
+        self.xBase = source.xBase
+        self._scrollTop = source._scrollTop
+        self._scrollBottom = source._scrollBottom
+        self.linesTop = source.linesTop
+        self._x = source._x
+        self._y = source._y
+        self._cols = source._cols
+        self._rows = source._rows
+        self.scrollback = source.scrollback
+        self._linesWithImagesCount = source._linesWithImagesCount
+        self.curAttr = source.curAttr
+        self.insertMode = source.insertMode
+        self.marginMode = source.marginMode
+        self.wraparound = source.wraparound
+
+        _lines = CircularBufferLineList(shallowCopyOf: source._lines)
+        _lines.makeEmpty = { [unowned self] _ in getBlankLine(attribute: CharData.defaultAttr, isWrapped: false) }
+        setupLinesCallbacks()
+
+        let total = source._lines.count
+        let activeStart = max(0, min(source._yBase, total))
+        if activeStart < total {
+            for idx in activeStart..<total {
+                _lines[idx] = BufferLine(snapshotOf: source._lines[idx])
+            }
+        }
+    }
         
     public func getCorrectBufferLength (_ rows: Int) -> Int
     {
@@ -690,7 +738,7 @@ public final class Buffer {
 
             // Copy buffer data to new locations
             var destLineIndex = 0
-            var destCol = getWrappedLineTrimmedLength (lines, destLineIndex, oldCols)
+            var destCol = getWrappedLineTrimmedLength (wrappedLines, destLineIndex, oldCols)
             var srcLineIndex = 1
             var srcCol = 0
             while srcLineIndex < wrappedLines.count {

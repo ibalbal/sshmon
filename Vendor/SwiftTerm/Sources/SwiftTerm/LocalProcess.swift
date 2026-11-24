@@ -89,6 +89,9 @@ public class LocalProcess {
     // chunky.
     var readQueue: DispatchQueue
     private let writeQueue: DispatchQueue
+    private let writeLock = NSLock()
+    private var pendingWriteChunks: [[UInt8]] = []
+    private var writeDrainScheduled = false
     
     var io: DispatchIO?
     private var readSource: DispatchSourceRead?
@@ -183,8 +186,9 @@ public class LocalProcess {
     }
     
     /**
-     * Sends the array slice to the local process on a dedicated serial userInteractive queue
-     * to guarantee FIFO keystroke ordering and avoid per-keystroke DispatchIO channel creation overhead.
+     * Sends the array slice to the local process. When no write backlog is queued, performs an
+     * immediate non-blocking `write` on the caller thread to avoid an async queue hop per keystroke,
+     * falling back to the serial `writeQueue` for partial/EAGAIN writes while preserving strict FIFO order.
      * - Parameter data: The range of bytes to send to the child process
      */
     public func send (data: ArraySlice<UInt8>)
@@ -194,14 +198,88 @@ public class LocalProcess {
         }
         let copy = sendCount
         sendCount += 1
-        let payload = Array(data)
         let fd = childfd
         guard fd >= 0 else { return }
-        if debugIO {
-            print ("[SEND-\(copy)] Queuing data to client: \(payload) ")
+
+        writeLock.lock()
+        let canWriteDirectly = pendingWriteChunks.isEmpty && !writeDrainScheduled
+        if canWriteDirectly {
+            // Fast path: PTY master fd is O_NONBLOCK, so single-keystroke writes complete
+            // synchronously in microseconds without a GCD thread hop.
+            var written = 0
+            let totalBytes = data.count
+            data.withUnsafeBytes { rawBuffer in
+                guard let base = rawBuffer.baseAddress else { return }
+                while written < totalBytes {
+                    #if canImport(Darwin)
+                    let n = Darwin.write(fd, base.advanced(by: written), totalBytes - written)
+                    #else
+                    let n = Glibc.write(fd, base.advanced(by: written), totalBytes - written)
+                    #endif
+                    if n > 0 {
+                        written += n
+                        continue
+                    }
+                    if n == -1 && errno == EINTR {
+                        continue
+                    }
+                    break
+                }
+            }
+            total += written
+            if written >= totalBytes {
+                writeLock.unlock()
+                if debugIO {
+                    print ("[SEND-\(copy)] direct write completed bytes=\(total)")
+                }
+                return
+            }
+            let remainingStart = data.index(data.startIndex, offsetBy: written)
+            pendingWriteChunks.append(Array(data[remainingStart...]))
+            writeDrainScheduled = true
+            writeLock.unlock()
+            scheduleWriteDrain(fd: fd)
+            return
         }
+
+        pendingWriteChunks.append(Array(data))
+        let shouldSchedule = !writeDrainScheduled
+        if shouldSchedule {
+            writeDrainScheduled = true
+        }
+        writeLock.unlock()
+        if debugIO {
+            print ("[SEND-\(copy)] Queuing \(data.count) bytes to client")
+        }
+        if shouldSchedule {
+            scheduleWriteDrain(fd: fd)
+        }
+    }
+
+    private func scheduleWriteDrain(fd: Int32) {
         writeQueue.async { [weak self] in
-            guard let self, self.running, self.childfd == fd else { return }
+            self?.drainPendingWrites(expectedFD: fd)
+        }
+    }
+
+    private func drainPendingWrites(expectedFD fd: Int32) {
+        while true {
+            writeLock.lock()
+            guard running, childfd == fd else {
+                pendingWriteChunks.removeAll(keepingCapacity: false)
+                writeDrainScheduled = false
+                writeLock.unlock()
+                return
+            }
+            guard !pendingWriteChunks.isEmpty else {
+                writeDrainScheduled = false
+                writeLock.unlock()
+                return
+            }
+            let payload = pendingWriteChunks.removeFirst()
+            writeLock.unlock()
+
+            var writeFailed = false
             payload.withUnsafeBytes { rawBuffer in
                 guard let base = rawBuffer.baseAddress else { return }
                 var written = 0
@@ -231,13 +309,20 @@ public class LocalProcess {
                         if self.debugIO {
                             print ("Error writing data to the child, errno=\(err)")
                         }
+                        writeFailed = true
                     }
                     break
                 }
+                self.writeLock.lock()
                 self.total += written
-                if self.debugIO {
-                    print ("[SEND-\(copy)] completed bytes=\(self.total)")
-                }
+                self.writeLock.unlock()
+            }
+            if writeFailed {
+                writeLock.lock()
+                pendingWriteChunks.removeAll(keepingCapacity: false)
+                writeDrainScheduled = false
+                writeLock.unlock()
+                return
             }
         }
     }

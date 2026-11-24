@@ -351,6 +351,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.commandLineSubmitted = { [weak self] echoedRow in
             self?.recordSubmittedCommandLine(echoedRow)
         }
+        terminal.isInteractiveCLISessionProvider = { [weak self] in
+            guard let self else { return false }
+            return self.foregroundMode == .interactiveCLI
+                || self.activityMachine.enteredInteractiveCLISession
+                || !self.terminal.getTerminal().keyboardEnhancementFlags.isEmpty
+                || self.oscTitleHint != .none
+        }
         terminal.interruptSent = { [weak self] in
             self?.handleInterruptSent()
         }
@@ -434,10 +441,34 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     private var compactDirectoryLabel: String {
-        let raw = !remoteDirectory.isEmpty ? remoteDirectory : directoryTracker.oscPromptDirectory
+        let oscDir = tabState.oscPromptDirectory.isEmpty ? directoryTracker.oscPromptDirectory : tabState.oscPromptDirectory
+        let raw = !remoteDirectory.isEmpty ? remoteDirectory : oscDir
         guard !raw.isEmpty else { return "" }
         let effectiveUser = (isDemo && server.username.isEmpty) ? "deploy" : server.username
         return Self.shortenDirectory(raw, username: effectiveUser)
+    }
+
+    private func setOSCPromptDirectory(_ next: String) {
+        if directoryTracker.oscPromptDirectory != next {
+            directoryTracker.oscPromptDirectory = next
+        }
+        if tabState.oscPromptDirectory != next {
+            tabState.oscPromptDirectory = next
+        }
+    }
+
+    private func isCurrentDirectoryBasename(_ candidate: String) -> Bool {
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("/") else { return false }
+        let lower = trimmed.lowercased()
+        let paths = [fullRemoteDirectory, remoteDirectory, directoryTracker.oscPromptDirectory]
+        for path in paths where !path.isEmpty && path != "~" && path != "/" {
+            let base = (path as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !base.isEmpty && base.lowercased() == lower {
+                return true
+            }
+        }
+        return false
     }
 
     var tabInlineContext: String? {
@@ -457,7 +488,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         isWorkspaceServer: Bool = true,
         hasMultipleServersInBar: Bool = false
     ) -> (badge: String?, primary: String, serverPrefix: String?, isMonospaced: Bool) {
-        let isConfirmedInteractiveCLI = activityMachine.enteredInteractiveCLISession
+        let isConfirmedInteractiveCLI = tabState.enteredInteractiveCLISession
+            || activityMachine.enteredInteractiveCLISession
             || !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
             || oscTitleHint != .none
         return TerminalTitleResolver.tabDisplayLabel(
@@ -571,7 +603,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         hasStarted = true
         remoteDirectory = ""
         fullRemoteDirectory = ""
-        directoryTracker.oscPromptDirectory = preservedPromptDir
+        setOSCPromptDirectory(preservedPromptDir)
         activeCommand = ""
         hasUnreadOutput = false
         hasCompletedUnreadTask = false
@@ -616,6 +648,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         cancelActivityTimers()
         bellToken = UUID(); bellTask?.cancel(); bellTask = nil
         directoryTracker.resetForStop()
+        if !tabState.oscPromptDirectory.isEmpty { tabState.oscPromptDirectory = "" }
         if bellActive { bellActive = false }
         remoteDirectory = ""
         fullRemoteDirectory = ""
@@ -765,6 +798,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         }
         if tabState.inAlternateScreen != activityMachine.inAlternateScreen {
             tabState.inAlternateScreen = activityMachine.inAlternateScreen
+        }
+        if tabState.enteredInteractiveCLISession != activityMachine.enteredInteractiveCLISession {
+            tabState.enteredInteractiveCLISession = activityMachine.enteredInteractiveCLISession
         }
     }
 
@@ -962,7 +998,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     func recordSubmittedCommandLine(_ echoedRow: String) {
-        if foregroundMode == .interactiveCLI && !terminal.isAlternateScreen {
+        let isInteractiveSession = (foregroundMode == .interactiveCLI && !terminal.isAlternateScreen)
+            || (terminal.isAlternateScreen && (activityMachine.enteredInteractiveCLISession || oscTitleHint != .none))
+        if isInteractiveSession {
             activityMachine.lastInteractiveSubmitAt = .now
             activityMachine.lastCommandSubmittedAt = .now
             activityMachine.lastExplicitIdleTitleAt = nil
@@ -1032,16 +1070,27 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         if body.hasPrefix("~") || body.hasPrefix("/") || body.hasPrefix("..") || body.hasPrefix("…") || isWindowsTitlePath {
             return
         }
+        // Ignore Oh-My-Zsh / zsh idle OSC 1 bare directory basenames (e.g. `sshmon`) and launcher runtime/version noise (`node`, `2.1.76`).
+        if isCurrentDirectoryBasename(body) || TerminalTitleResolver.isRuntimeOrVersionNoise(body) {
+            return
+        }
         let aiHint = Self.classifyAIOSCTitle(body)
-        if !nowAlt && aiHint != .none {
+        if aiHint != .none {
             setTerminalTitle(source: terminal, title: body)
             return
         }
         let stripped = Self.stripLeadingCLISpinnerPrefix(body)
         guard !stripped.isEmpty else { return }
+        if isCurrentDirectoryBasename(stripped) || TerminalTitleResolver.isRuntimeOrVersionNoise(stripped) {
+            return
+        }
         activityMachine.lastCommandSubmittedAt = .now
-        if !inAlternateScreen && (foregroundMode == .interactiveCLI || Self.isInteractiveCLICommand(stripped)) {
-            if foregroundMode != .interactiveCLI { foregroundMode = .interactiveCLI }
+        let isInteractiveCLIContext = foregroundMode == .interactiveCLI
+            || activityMachine.enteredInteractiveCLISession
+            || Self.isInteractiveCLICommand(stripped)
+            || TerminalTitleResolver.isKnownAICLITitle(body)
+        if isInteractiveCLIContext {
+            if !nowAlt && foregroundMode != .interactiveCLI { foregroundMode = .interactiveCLI }
             applyInteractiveCLITitleCandidate(stripped)
         } else {
             let compact = String(stripped.prefix(Self.maxActiveCommandLength))
@@ -1054,6 +1103,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         activityMachine.enteredInteractiveCLISession = true
+        if isCurrentDirectoryBasename(trimmed) || TerminalTitleResolver.isRuntimeOrVersionNoise(trimmed) {
+            return
+        }
         let compact = String(trimmed.prefix(Self.maxActiveCommandLength))
         if !Self.isGenericInteractiveCLITitle(trimmed) {
             activityMachine.hasExplicitConversationTitle = true
@@ -1095,7 +1147,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
                 let cmdLower = split.cmdPart.lowercased()
                 let cmdIsPath = split.cmdPart.hasPrefix("~") || split.cmdPart.hasPrefix("/") || split.cmdPart.hasPrefix("..") || split.cmdPart.hasPrefix("…")
                 let short = String(split.pathPart.prefix(64))
-                if directoryTracker.oscPromptDirectory != short { directoryTracker.oscPromptDirectory = short }
+                setOSCPromptDirectory(short)
                 if !TerminalTitleResolver.idleShellNames.contains(cmdLower) && !cmdIsPath {
                     if !nowAlt { publishVerifiedDirectory(split.pathPart) }
                     body = split.cmdPart
@@ -1111,7 +1163,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
                 let pathPart = body.trimmingCharacters(in: .whitespaces)
                 if !pathPart.contains(" -") {
                     let short = String(pathPart.prefix(64))
-                    if directoryTracker.oscPromptDirectory != short { directoryTracker.oscPromptDirectory = short }
+                    setOSCPromptDirectory(short)
                     if !nowAlt {
                         publishVerifiedDirectory(pathPart)
                         resetToShellIfNotPreserved()
@@ -1121,56 +1173,63 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             }
         }
 
-        if !nowAlt {
-            switch aiHint {
-            case .idle:
-                let hadBusySignal = (oscTitleHint == .busy) || oscProgressBusy || activityMachine.sawExplicitBusySignalDuringRun
-                busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
-                streamQuietToken = UUID(); streamQuietTask?.cancel(); streamQuietTask = nil
-                isStreamingOutput = false
-                foregroundMode = .interactiveCLI
-                oscTitleHint = .idle
-                activityMachine.lastExplicitIdleTitleAt = .now
-                applyInteractiveCLITitleCandidate(Self.stripLeadingCLISpinnerPrefix(body))
-                reconcileActivityTransition(explicitIdleAfterBusy: hadBusySignal)
-                return
+        switch aiHint {
+        case .idle:
+            let hadBusySignal = (oscTitleHint == .busy) || oscProgressBusy || activityMachine.sawExplicitBusySignalDuringRun
+            busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
+            streamQuietToken = UUID(); streamQuietTask?.cancel(); streamQuietTask = nil
+            isStreamingOutput = false
+            if !nowAlt { foregroundMode = .interactiveCLI }
+            oscTitleHint = .idle
+            activityMachine.lastExplicitIdleTitleAt = .now
+            applyInteractiveCLITitleCandidate(Self.stripLeadingCLISpinnerPrefix(body))
+            reconcileActivityTransition(explicitIdleAfterBusy: hadBusySignal)
+            return
 
-            case .busy:
-                foregroundMode = .interactiveCLI
-                oscTitleHint = .busy
-                activityMachine.sawExplicitBusySignalDuringRun = true
-                busyTitleLeaseTask?.cancel()
-                let token = UUID()
-                busyTitleLeaseToken = token
-                busyTitleLeaseTask = Task { @MainActor [weak self] in
-                    defer {
-                        if let self, self.busyTitleLeaseToken == token { self.busyTitleLeaseTask = nil }
-                    }
-                    do { try await Task.sleep(for: .milliseconds(2_200)) } catch { return }
-                    guard let self, !Task.isCancelled, self.busyTitleLeaseToken == token else { return }
-                    if self.oscTitleHint == .busy {
-                        self.oscTitleHint = .none
-                        self.reconcileActivityTransition()
-                    }
+        case .busy:
+            if !nowAlt { foregroundMode = .interactiveCLI }
+            oscTitleHint = .busy
+            activityMachine.sawExplicitBusySignalDuringRun = true
+            busyTitleLeaseTask?.cancel()
+            let token = UUID()
+            busyTitleLeaseToken = token
+            busyTitleLeaseTask = Task { @MainActor [weak self] in
+                defer {
+                    if let self, self.busyTitleLeaseToken == token { self.busyTitleLeaseTask = nil }
                 }
-                applyInteractiveCLITitleCandidate(Self.stripLeadingCLISpinnerPrefix(body))
-                reconcileActivityTransition()
-                return
-
-            case .none:
-                break
+                do { try await Task.sleep(for: .milliseconds(2_200)) } catch { return }
+                guard let self, !Task.isCancelled, self.busyTitleLeaseToken == token else { return }
+                if self.oscTitleHint == .busy {
+                    self.oscTitleHint = .none
+                    self.reconcileActivityTransition()
+                }
             }
+            applyInteractiveCLITitleCandidate(Self.stripLeadingCLISpinnerPrefix(body))
+            reconcileActivityTransition()
+            return
+
+        case .none:
+            break
         }
 
+        let rawBeforeStrip = body
         body = Self.stripLeadingCLISpinnerPrefix(body)
         guard !body.isEmpty else { return }
 
-        if !nowAlt && (foregroundMode == .interactiveCLI || Self.isInteractiveCLICommand(body)) {
-            if foregroundMode == .shellPrompt || foregroundMode == .batchCommand {
+        let isInteractiveCLIContext = foregroundMode == .interactiveCLI
+            || activityMachine.enteredInteractiveCLISession
+            || Self.isInteractiveCLICommand(body)
+            || TerminalTitleResolver.isKnownAICLITitle(rawBeforeStrip)
+
+        if isInteractiveCLIContext {
+            if !nowAlt && (foregroundMode == .shellPrompt || foregroundMode == .batchCommand) {
                 foregroundMode = .interactiveCLI
             }
             applyInteractiveCLITitleCandidate(body)
         } else {
+            if isCurrentDirectoryBasename(body) || TerminalTitleResolver.isRuntimeOrVersionNoise(body) {
+                return
+            }
             let compact = String(body.prefix(Self.maxActiveCommandLength))
             if activeCommand != compact { activeCommand = compact }
         }
@@ -1200,7 +1259,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let cmd = Self.buildInitialDirectoryCommand(cleaned)
         if isDemo {
             let short = String(cleanLabel(cleaned).prefix(64))
-            directoryTracker.oscPromptDirectory = short
+            setOSCPromptDirectory(short)
             publishVerifiedDirectory(cleaned)
             if previewShown {
                 let promptDir = compactDirectoryLabel.isEmpty ? short : compactDirectoryLabel
@@ -1209,10 +1268,10 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             return
         }
         guard let cmd else {
-            directoryTracker.oscPromptDirectory = "~"
+            setOSCPromptDirectory("~")
             return
         }
-        directoryTracker.oscPromptDirectory = String(cleanLabel(cleaned).prefix(64))
+        setOSCPromptDirectory(String(cleanLabel(cleaned).prefix(64)))
         if status == .connected && terminal.acceptsShellInput {
             let payload = "\(cmd)\r"
             terminal.send(source: terminal, data: Array(payload.utf8)[...])
@@ -1326,7 +1385,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         }
         latencyMilliseconds = isPeerDirect ? 5 : (server.peerNodeID != nil ? 12 : 18)
         if directoryTracker.oscPromptDirectory.isEmpty {
-            directoryTracker.oscPromptDirectory = "~"
+            setOSCPromptDirectory("~")
         }
         let promptDir = compactDirectoryLabel.isEmpty ? "~" : compactDirectoryLabel
         terminal.feed(text: """
@@ -1451,7 +1510,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         syncActivityMachineToTabState()
         remoteDirectory = ""
         fullRemoteDirectory = ""
-        directoryTracker.oscPromptDirectory = ""
+        setOSCPromptDirectory("")
         activeCommand = ""
         status = exitCode == 0 ? .ended : .failed
         message = exitCode == 0 ? "" : "SSH 会话已中断，输出已保留。"

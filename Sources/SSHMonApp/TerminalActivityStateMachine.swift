@@ -165,9 +165,12 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
         }
 
         if let typedAt = lastUserTypingAt,
-           now - typedAt <= .milliseconds(180),
-           byteCount < 2_048 {
-            return (true, modeChangedBeforeEchoCheck, false, false)
+           now - typedAt <= .milliseconds(420) {
+            let justSubmitted = lastInteractiveSubmitAt.map { now - $0 <= .milliseconds(600) } ?? false
+            let echoByteCap = (foregroundMode == .interactiveCLI && !justSubmitted) ? 6_144 : 2_048
+            if byteCount < echoByteCap {
+                return (true, modeChangedBeforeEchoCheck, false, false)
+            }
         }
 
         if now - burstWindowStartAt > .milliseconds(220) {

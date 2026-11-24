@@ -351,6 +351,16 @@ internal class CircularBufferLineList {
         self.startIndex = 0
     }
 
+    /// Creates a copy-on-write shallow clone sharing existing `BufferLine` references.
+    /// Callers may replace active viewport slots in the clone without mutating `other`.
+    init (shallowCopyOf other: CircularBufferLineList)
+    {
+        self.array = other.array
+        self.maxLength = other.maxLength
+        self._count = other._count
+        self.startIndex = other.startIndex
+    }
+
     /// The private version exists to allow the Swift optimizer to avoid calls to
     /// `swift_beginAccess`
     @inline(__always)

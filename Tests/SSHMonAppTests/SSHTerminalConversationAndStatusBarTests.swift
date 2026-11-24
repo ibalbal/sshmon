@@ -205,4 +205,87 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
         hosting.layoutSubtreeIfNeeded()
         XCTAssertEqual(hosting.bounds.width, 920)
     }
+
+    @MainActor
+    func testAICLIHiddenCursorFooterPromptScanNoiseRejectionAndAltScreenTitles() {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "dev-mac", host: "demo.invalid", username: "deploy")
+        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        session.showPreview()
+        session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
+
+        // Enter Claude Code
+        session.recordSubmittedCommandLine("deploy@dev-mac:~/data/ios/sshmon % claude")
+        XCTAssertEqual(session.foregroundMode, .interactiveCLI)
+        XCTAssertTrue(session.tabState.enteredInteractiveCLISession)
+
+        // 1. Simulate real Claude Code Ink TUI: hidden cursor parked on the bottom footer bar,
+        // NOT on the `❯ <prompt>` row above it!
+        session.terminal.feed(text: "\u{1b}[2J\u{1b}[H\u{1b}[?25l")
+        session.terminal.feed(text: "──────────────────────────────────────────────\r\n")
+        session.terminal.feed(text: "❯ 修复 SSH 终端上滑动花屏和输入延迟\r\n")
+        session.terminal.feed(text: "──────────────────────────────────────────────\r\n")
+        session.terminal.feed(text: "  ⏵⏵ bypass permissions on (shift+tab to cycle)   ? for shortcuts")
+
+        let extractedPrompt = session.terminal.currentInteractivePromptLine()
+        XCTAssertEqual(extractedPrompt, "❯ 修复 SSH 终端上滑动花屏和输入延迟")
+
+        // Footer/chrome strings passed directly to resolver must ALSO be rejected
+        XCTAssertNil(SSHTerminalSession.extractInteractiveCLIPromptTopic(
+            fromEchoedRow: "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+        ).topic)
+        XCTAssertNil(SSHTerminalSession.extractInteractiveCLIPromptTopic(
+            fromEchoedRow: "? for shortcuts"
+        ).topic)
+
+        session.recordSubmittedCommandLine(extractedPrompt ?? "")
+        XCTAssertEqual(session.activeCommand, "修复 SSH 终端上滑动花屏和输入延迟")
+
+        // 2. Dim ghost placeholder (`Try "..."`) after `❯ ` must NOT be adopted as a prompt topic
+        session.terminal.feed(text: "\u{1b}[2J\u{1b}[H\u{1b}[?25l")
+        session.terminal.feed(text: "❯ \u{1b}[2mTry \"refactor auth.ts\"\u{1b}[0m\r\n")
+        session.terminal.feed(text: "  ? for shortcuts")
+        XCTAssertNil(session.terminal.currentInteractivePromptLine())
+
+        // 3. Oh-My-Zsh OSC 1 bare directory basename (`sshmon`), Claude binary version (`2.1.76`),
+        // `node`, and Gemini `Working... (sshmon)` must NEVER overwrite or lock the conversation title
+        session.terminal.feed(text: "\u{1b}]1;sshmon\u{07}")
+        XCTAssertEqual(session.activeCommand, "修复 SSH 终端上滑动花屏和输入延迟")
+        session.terminal.feed(text: "\u{1b}]1;2.1.76\u{07}")
+        XCTAssertEqual(session.activeCommand, "修复 SSH 终端上滑动花屏和输入延迟")
+        session.setTerminalTitle(source: session.terminal, title: "2.1.76")
+        XCTAssertEqual(session.activeCommand, "修复 SSH 终端上滑动花屏和输入延迟")
+        session.setTerminalTitle(source: session.terminal, title: "node")
+        XCTAssertEqual(session.activeCommand, "修复 SSH 终端上滑动花屏和输入延迟")
+        session.setTerminalTitle(source: session.terminal, title: "✦ Working... (sshmon)")
+        XCTAssertEqual(session.activeCommand, "修复 SSH 终端上滑动花屏和输入延迟")
+        XCTAssertEqual(session.tabActivityState, .runningCommand)
+
+        // 4. Bare `❯ ` inside Claude Code must NOT be mistaken for returning to bash/zsh
+        session.terminal.feed(text: "\u{1b}[2J\u{1b}[H\u{1b}[?25h────────────────\r\n❯ ")
+        XCTAssertFalse(
+            TerminalDirectoryTracker.looksLikeShellPromptReturnBeforeCursor(in: session.terminal),
+            "Bare AI CLI `❯ ` framed by box rules must not trigger shell prompt reset"
+        )
+
+        // 5. Alternate-screen AI CLI (OpenCode / Codex / tmux): `OC | ` stripped, explicit title protected from generic overwrites
+        let altSession = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        altSession.showPreview()
+        altSession.hostCurrentDirectoryUpdate(source: altSession.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
+        altSession.recordSubmittedCommandLine("deploy@dev-mac:~/data/ios/sshmon % opencode")
+        altSession.terminal.feed(text: "\u{1b}[?1049h\u{1b}[2J\u{1b}[H")
+        XCTAssertTrue(altSession.inAlternateScreen)
+
+        altSession.setTerminalTitle(source: altSession.terminal, title: "OC | Refactor SFTP queue")
+        XCTAssertEqual(altSession.activeCommand, "Refactor SFTP queue")
+        let altLabel = altSession.tabDisplayLabel()
+        XCTAssertEqual(altLabel.primary, "Refactor SFTP queue")
+        XCTAssertFalse(altLabel.isMonospaced, "Alternate-screen AI CLI conversation title must use proportional UI typography")
+
+        // Generic `OpenCode` or `2.1.76` must NOT clobber the explicit conversation title inside alt screen
+        altSession.setTerminalTitle(source: altSession.terminal, title: "OpenCode")
+        XCTAssertEqual(altSession.activeCommand, "Refactor SFTP queue")
+        altSession.setTerminalTitle(source: altSession.terminal, title: "2.1.76")
+        XCTAssertEqual(altSession.activeCommand, "Refactor SFTP queue")
+    }
 }

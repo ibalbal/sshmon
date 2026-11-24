@@ -137,6 +137,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     var lastDisplayNanoseconds: UInt64 = 0
     var lastAccessibilityNotificationNs: UInt64 = 0
     var rowRenderCache: [UInt64: CachedRowRenderEntry] = [:]
+    var rowRenderCacheTick: UInt64 = 0
 #if canImport(MetalKit)
     var metalView: MTKView?
     var metalRenderer: MetalTerminalRenderer?

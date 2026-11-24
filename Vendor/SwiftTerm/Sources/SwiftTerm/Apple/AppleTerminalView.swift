@@ -99,6 +99,13 @@ struct CachedPreparedRun {
     let font: TTFont
     let glyphs: [CGGlyph]
     let coreTextPositions: [CGPoint]
+    let columnStart: Int
+    let columnSpan: Int
+    let glyphColumns: [Int]
+    let foregroundColor: CGColor
+    let backgroundColor: CGColor?
+    let selectionBackgroundColor: CGColor?
+    let hasDecorations: Bool
 }
 
 struct CachedPreparedSegment {
@@ -118,11 +125,29 @@ struct RowRenderCacheKey: Equatable {
     let customBlockGlyphs: Bool
 }
 
-struct CachedRowRenderEntry {
+final class CachedRowRenderEntry {
     let key: RowRenderCacheKey
     let builtAtRow: Int
     let lineInfo: ViewLineInfo
     let preparedSegments: [CachedPreparedSegment]
+    let hasBackgroundFills: Bool
+    var lastUsedTick: UInt64
+
+    init(
+        key: RowRenderCacheKey,
+        builtAtRow: Int,
+        lineInfo: ViewLineInfo,
+        preparedSegments: [CachedPreparedSegment],
+        hasBackgroundFills: Bool,
+        lastUsedTick: UInt64
+    ) {
+        self.key = key
+        self.builtAtRow = builtAtRow
+        self.lineInfo = lineInfo
+        self.preparedSegments = preparedSegments
+        self.hasBackgroundFills = hasBackgroundFills
+        self.lastUsedTick = lastUsedTick
+    }
 }
 
 extension TerminalView {
@@ -1249,12 +1274,45 @@ extension TerminalView {
 
     
     #if os(macOS)
-    func captureCommittedViewport() {
+    func captureCommittedViewport(dirtyRowStart: Int? = nil, dirtyRowEnd: Int? = nil) {
         guard let terminal else { return }
         let displayBuffer = terminal.displayBuffer
         let startRow = max(0, displayBuffer.yDisp)
         let endRow = max(startRow, min(displayBuffer.lines.count, startRow + displayBuffer.rows))
         let count = endRow - startRow
+
+        // Fast path: incremental dirty-row update when viewport scroll/geometry didn't move.
+        if let dirtyRowStart, let dirtyRowEnd,
+           displayBuffer.yDisp == displayBuffer.yBase,
+           let prev = committedViewport,
+           prev.yDisp == startRow,
+           prev.yBase == displayBuffer.yBase,
+           prev.cols == displayBuffer.cols,
+           prev.rows == displayBuffer.rows,
+           prev.totalLines == displayBuffer.lines.count,
+           prev.lines.count == count,
+           dirtyRowStart >= 0,
+           dirtyRowEnd >= dirtyRowStart,
+           dirtyRowEnd < count {
+            var snapshotLines = prev.lines
+            for localIdx in dirtyRowStart...dirtyRowEnd {
+                let srcLine = displayBuffer.lines[startRow + localIdx]
+                let prevLine = snapshotLines[localIdx]
+                if prevLine.cacheIdentity != srcLine.cacheIdentity || prevLine.renderVersion != srcLine.renderVersion {
+                    snapshotLines[localIdx] = BufferLine(snapshotOf: srcLine)
+                }
+            }
+            committedViewport = CommittedViewportSnapshot(
+                lines: snapshotLines,
+                yDisp: startRow,
+                yBase: displayBuffer.yBase,
+                cols: displayBuffer.cols,
+                rows: displayBuffer.rows,
+                totalLines: displayBuffer.lines.count
+            )
+            return
+        }
+
         var snapshotLines: [BufferLine] = []
         snapshotLines.reserveCapacity(count)
 
@@ -1325,7 +1383,20 @@ extension TerminalView {
         )
     }
 
+    private func pruneRowRenderCacheIfNeeded() {
+        let maxEntries = 1024
+        guard rowRenderCache.count >= maxEntries else { return }
+        let targetKeep = 512
+        let sorted = rowRenderCache.sorted { $0.value.lastUsedTick < $1.value.lastUsedTick }
+        let dropCount = max(0, sorted.count - targetKeep)
+        for i in 0..<dropCount {
+            rowRenderCache.removeValue(forKey: sorted[i].key)
+        }
+    }
+
     private func cachedOrBuildRowRenderEntry(row: Int, line: BufferLine, cols: Int) -> CachedRowRenderEntry {
+        rowRenderCacheTick &+= 1
+        let currentTick = rowRenderCacheTick
         let lineID = line.cacheIdentity
         let selectionCols = selectedColumnsRange(row: row, cols: cols)
         let cmdRelevant = (linkHighlightMode == .alwaysWithModifier) ? commandActive : false
@@ -1354,15 +1425,21 @@ extension TerminalView {
         if let existing = rowRenderCache[lineID],
            existing.key == key,
            (existing.lineInfo.kittyPlaceholders.isEmpty || existing.builtAtRow == row) {
+            existing.lastUsedTick = currentTick
             return existing
         }
 
         let builtInfo = buildAttributedString(row: row, line: line, cols: cols)
         let fallbackFont = fontSet.normal
+        let defaultFgColor = nativeForegroundColor.cgColor
+        var anyBackgroundFill = false
         let shapedSegments: [CachedPreparedSegment] = builtInfo.segments.compactMap { segment in
             guard segment.attributedString.length > 0 else { return nil }
             let ctLine = CTLineCreateWithAttributedString(segment.attributedString)
             guard let ctRuns = CTLineGetGlyphRuns(ctLine) as? [CTRun], !ctRuns.isEmpty else { return nil }
+            let isIsolated = segment.isIsolatedCell
+            let segCol = segment.column
+            let segColWidth = segment.columnWidth
             let cachedRuns: [CachedPreparedRun] = ctRuns.compactMap { run in
                 let count = CTRunGetGlyphCount(run)
                 guard count > 0 else { return nil }
@@ -1374,12 +1451,53 @@ extension TerminalView {
                 }
                 var ctPositions = [CGPoint](repeating: .zero, count: count)
                 CTRunGetPositions(run, CFRange(), &ctPositions)
+
+                // Derive exact cell column mapping from CoreText UTF-16 string indices/range.
+                // Every non-isolated character in `segment` is guaranteed single-UTF16-unit, so
+                // string indices remain exact even if a font splits/merges glyphs or reorders BiDi runs.
+                let colStart: Int
+                let colSpan: Int
+                let glyphCols: [Int]
+                if isIsolated {
+                    colStart = segCol
+                    colSpan = segColWidth
+                    glyphCols = []
+                } else {
+                    let strRange = CTRunGetStringRange(run)
+                    colStart = segCol + max(0, strRange.location) * segColWidth
+                    colSpan = max(0, strRange.length) * segColWidth
+                    var strIndices = [CFIndex](repeating: 0, count: count)
+                    CTRunGetStringIndices(run, CFRange(), &strIndices)
+                    glyphCols = strIndices.map { segCol + max(0, $0) * segColWidth }
+                }
+
+                let fgColor = (attrs[.foregroundColor] as? TTColor)?.cgColor ?? defaultFgColor
+                let rawBg = (attrs[.backgroundColor] as? TTColor)?.cgColor
+                let bgColor: CGColor? = if clearsDefaultBackground {
+                    (rawBg != nil && rawBg!.alpha > 0) ? rawBg : nil
+                } else {
+                    rawBg
+                }
+                let rawSelBg = (attrs[.selectionBackgroundColor] as? TTColor)?.cgColor
+                let selBgColor: CGColor? = (rawSelBg != nil && rawSelBg!.alpha > 0) ? rawSelBg : nil
+                if bgColor != nil || selBgColor != nil {
+                    anyBackgroundFill = true
+                }
+                let hasDecorations = attrs.keys.contains(.underlineStyle) || attrs.keys.contains(.strikethroughStyle)
+
                 return CachedPreparedRun(
                     glyphCount: count,
-                    attributes: attrs,
+                    attributes: hasDecorations ? attrs : [:],
                     font: runFont,
                     glyphs: glyphs,
-                    coreTextPositions: ctPositions
+                    coreTextPositions: ctPositions,
+                    columnStart: colStart,
+                    columnSpan: colSpan,
+                    glyphColumns: glyphCols,
+                    foregroundColor: fgColor,
+                    backgroundColor: bgColor,
+                    selectionBackgroundColor: selBgColor,
+                    hasDecorations: hasDecorations
                 )
             }
             guard !cachedRuns.isEmpty else { return nil }
@@ -1390,11 +1508,11 @@ extension TerminalView {
             key: key,
             builtAtRow: row,
             lineInfo: builtInfo,
-            preparedSegments: shapedSegments
+            preparedSegments: shapedSegments,
+            hasBackgroundFills: anyBackgroundFill,
+            lastUsedTick: currentTick
         )
-        if rowRenderCache.count >= 512 {
-            rowRenderCache.removeAll(keepingCapacity: true)
-        }
+        pruneRowRenderCacheIfNeeded()
         rowRenderCache[lineID] = entry
         return entry
     }
@@ -1405,6 +1523,10 @@ extension TerminalView {
         guard cellDimension != nil, cellDimension.height > 0, !dirtyRect.isNull, !dirtyRect.isEmpty else {
             return
         }
+        // `CGContext.saveGState()` does not preserve `textMatrix`; ensure prior CTLineDraw calls
+        // (such as IME marked-text overlays) can never shift CTFontDrawGlyphs positions.
+        context.textMatrix = .identity
+
         let lineDescent = CTFontGetDescent(fontSet.normal)
         let lineLeading = CTFontGetLeading(fontSet.normal)
         let yOffset = ceil(lineDescent+lineLeading)
@@ -1416,6 +1538,8 @@ extension TerminalView {
            pendingFrameHasErase,
            displayWorkItem != nil,
            let snap = committedViewport,
+           snap.yDisp == bufferOffset,
+           bufferOffset + displayBuffer.rows > displayBuffer.yBase,
            snap.cols == displayBuffer.cols,
            snap.rows == displayBuffer.rows {
             activeCommitted = snap
@@ -1424,10 +1548,12 @@ extension TerminalView {
         }
         let effectiveBufferOffset = activeCommitted?.yDisp ?? bufferOffset
         let effectiveCols = activeCommitted?.cols ?? displayBuffer.cols
+        let effectiveRows = activeCommitted?.rows ?? displayBuffer.rows
         let effectiveTotalLines = activeCommitted?.totalLines ?? displayBuffer.lines.count
         #else
         let effectiveBufferOffset = bufferOffset
         let effectiveCols = displayBuffer.cols
+        let effectiveRows = displayBuffer.rows
         let effectiveTotalLines = displayBuffer.lines.count
         #endif
 
@@ -1446,12 +1572,16 @@ extension TerminalView {
         let firstRow = Int(contentOffset.y / cellHeight)
         let lastRow = firstRow + Int(ceil(bounds.height / cellHeight))
         #else
-        // On Mac, include ±1 neighboring row so cross-row CJK/NerdFont ascenders & descenders
-        // are cleanly redrawn within the clipped dirtyRect.
+        // On Mac, include ±1 neighboring row inside the active viewport so cross-row CJK/NerdFont
+        // ascenders & descenders redraw cleanly within partial dirtyRects, while strictly clamping
+        // to the visible viewport `[effectiveBufferOffset, effectiveBufferOffset + effectiveRows)`
+        // so scrolled-up history never draws half-clipped out-of-viewport rows at the top/bottom edges.
         let cellHeight = cellDimension.height
         let boundsHeight = bounds.height
-        let firstRow = max(0, effectiveBufferOffset + Int(floor((boundsHeight - dirtyRect.maxY) / cellHeight)) - 1)
-        let lastRow = min(max(0, effectiveTotalLines - 1), effectiveBufferOffset + Int(ceil((boundsHeight - dirtyRect.minY) / cellHeight)) + 1)
+        let viewportStart = max(0, effectiveBufferOffset)
+        let viewportEnd = min(max(0, effectiveTotalLines - 1), effectiveBufferOffset + max(1, effectiveRows) - 1)
+        let firstRow = max(viewportStart, effectiveBufferOffset + Int(floor((boundsHeight - dirtyRect.maxY) / cellHeight)) - 1)
+        let lastRow = min(viewportEnd, effectiveBufferOffset + Int(ceil((boundsHeight - dirtyRect.minY) / cellHeight)) + 1)
         #endif
 
         let isAltBuffer = terminal.isDisplayBufferAlternate
@@ -1462,6 +1592,8 @@ extension TerminalView {
             }
         }
         var placeholderImageCache: [UInt32: TTImage] = [:]
+        var scratchPositions: [CGPoint] = []
+        scratchPositions.reserveCapacity(max(64, effectiveCols))
 
         if effectiveTotalLines > 0 && firstRow <= lastRow {
         for row in firstRow...lastRow {
@@ -1515,9 +1647,6 @@ extension TerminalView {
                 #endif
                 let lineRect = CGRect (origin: CGPoint (x: 0, y: lineOrigin.y), size: CGSize (width: lineWidth, height: cellDimension.height))
                 context.clip(to: [lineRect])
-                // Debug aid
-                //  context.setFillColor(CGColor(red: 0, green: Double (row)/25.0, blue: 0, alpha: 1))
-                // context.fill([lineRect])
 
                 context.translateBy(x: 0, y: pivot)
                 context.scaleBy (x: 2, y: 2)
@@ -1534,10 +1663,6 @@ extension TerminalView {
                 let lineRect = CGRect (origin: CGPoint (x: 0, y: lineOrigin.y), size: CGSize (width: lineWidth, height: cellDimension.height))
 
                 context.clip(to: [lineRect])
-                
-                // Debug Aid
-                //context.setFillColor(CGColor(red: Double (row)/25.0, green: 0, blue: 0, alpha: 1))
-                //context.fill([lineRect])
 
                 context.translateBy(x: 0, y: pivot)
                 context.scaleBy (x: 2, y: 2)
@@ -1581,106 +1706,65 @@ extension TerminalView {
             }
 
             let preparedSegments = rowEntry.preparedSegments
+            let cellWidth = cellDimension.width
 
-            // Background fill loop — uses cached shaped runs
-            context.saveGState()
-            context.setShouldAntialias(false)
-            context.setLineCap(.square)
-            context.setLineWidth(0)
+            // Background fill loop — skipped entirely for rows with transparent default backgrounds.
+            if rowEntry.hasBackgroundFills {
+                context.saveGState()
+                context.setShouldAntialias(false)
+                context.setLineCap(.square)
+                context.setLineWidth(0)
+                var lastBgFill: CGColor? = nil
 
-            for prepared in preparedSegments {
-                var processedGlyphs = 0
-                let isSingleCellSegment = prepared.segment.isIsolatedCell
-                var drewSingleCellBackground = false
-                for run in prepared.runs {
-                    let runGlyphsCount = run.glyphCount
-                    if runGlyphsCount == 0 {
-                        continue
-                    }
-                    if isSingleCellSegment && drewSingleCellBackground {
-                        continue
-                    }
-                    let runAttributes = run.attributes
-                    let startColumn = isSingleCellSegment
-                        ? prepared.segment.column
-                        : prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
-                    let endColumn = isSingleCellSegment
-                        ? startColumn + prepared.segment.columnWidth
-                        : startColumn + (runGlyphsCount * prepared.segment.columnWidth)
-                    let columnSpan = max(0, endColumn - startColumn)
-                    if columnSpan > 0 {
-                        var rect = CGRect(
-                            x: lineOrigin.x + (CGFloat(startColumn) * cellDimension.width),
-                            y: lineOrigin.y,
-                            width: CGFloat(columnSpan) * cellDimension.width,
-                            height: cellDimension.height)
-
-                        #if (lastLineExtends)
-                        if (row - effectiveBufferOffset) >= displayBuffer.rows - 1 {
-                            #if os(macOS)
-                            let missing = boundsHeight - (cellDimension.height + CGFloat(row) + 1)
-                            #else
-                            let missing = frame.height - (cellDimension.height + CGFloat(row) + 1)
-                            #endif
-                            rect.size.height += missing
-                            rect.origin.y -= missing
+                for prepared in preparedSegments {
+                    let isSingleCellSegment = prepared.segment.isIsolatedCell
+                    var drewSingleCellBackground = false
+                    for run in prepared.runs {
+                        if run.glyphCount == 0 {
+                            continue
                         }
-                        #endif
-
-                        if endColumn >= effectiveCols {
-                            #if os(macOS)
-                            rect.size.width = bounds.width - rect.origin.x
-                            #else
-                            rect.size.width = frame.width - rect.origin.x
-                            #endif
+                        if isSingleCellSegment && drewSingleCellBackground {
+                            continue
                         }
+                        let startColumn = run.columnStart
+                        let columnSpan = run.columnSpan
+                        if columnSpan > 0 && (run.backgroundColor != nil || run.selectionBackgroundColor != nil) {
+                            let endColumn = startColumn + columnSpan
+                            var rect = CGRect(
+                                x: lineOrigin.x + (CGFloat(startColumn) * cellWidth),
+                                y: lineOrigin.y,
+                                width: CGFloat(columnSpan) * cellWidth,
+                                height: cellHeight)
 
-                        #if os(macOS)
-                        let cellBg = runAttributes[.backgroundColor] as? TTColor
-                        let selBg = runAttributes[.selectionBackgroundColor] as? TTColor
-                        if clearsDefaultBackground {
-                            if let cellBg, cellBg.cgColor.alpha > 0 {
-                                context.setFillColor(cellBg.cgColor)
-                                context.fill(rect)
+                            if endColumn >= effectiveCols {
+                                #if os(macOS)
+                                rect.size.width = bounds.width - rect.origin.x
+                                #else
+                                rect.size.width = frame.width - rect.origin.x
+                                #endif
                             }
-                            if let selBg, selBg.cgColor.alpha > 0 {
-                                context.setFillColor(selBg.cgColor)
-                                context.fill(rect)
-                            }
-                        } else {
-                            if let cellBg {
-                                cellBg.setFill()
-                                rect.fill()
-                            }
-                            if let selBg {
-                                if selBg.cgColor.alpha < 1.0 {
-                                    context.setFillColor(selBg.cgColor)
-                                    context.fill(rect)
-                                } else {
-                                    selBg.setFill()
-                                    rect.fill()
+
+                            if let cellBg = run.backgroundColor {
+                                if lastBgFill !== cellBg {
+                                    context.setFillColor(cellBg)
+                                    lastBgFill = cellBg
                                 }
+                                context.fill(rect)
+                            }
+                            if let selBg = run.selectionBackgroundColor {
+                                if lastBgFill !== selBg {
+                                    context.setFillColor(selBg)
+                                    lastBgFill = selBg
+                                }
+                                context.fill(rect)
                             }
                         }
-                        #else
-                        var backgroundColor: TTColor?
-                        if runAttributes.keys.contains(.selectionBackgroundColor) {
-                            backgroundColor = runAttributes[.selectionBackgroundColor] as? TTColor
-                        } else if runAttributes.keys.contains(.backgroundColor) {
-                            backgroundColor = runAttributes[.backgroundColor] as? TTColor
-                        }
-                        if let backgroundColor {
-                            context.setFillColor(backgroundColor.cgColor)
-                            context.fill(rect)
-                        }
-                        #endif
+                        drewSingleCellBackground = true
                     }
-                    drewSingleCellBackground = true
-                    processedGlyphs += runGlyphsCount
                 }
-            }
 
-            context.restoreGState()
+                context.restoreGState()
+            }
 
             if !underTextImages.isEmpty {
                 let offsetScale = getImageScale()
@@ -1688,7 +1772,7 @@ extension TerminalView {
                     let col = image.col
                     let offsetX = CGFloat(image.kittyPixelOffsetX) / offsetScale
                     let offsetY = CGFloat(image.kittyPixelOffsetY) / offsetScale
-                    let rect = CGRect(x: CGFloat (col)*cellDimension.width + offsetX,
+                    let rect = CGRect(x: CGFloat (col)*cellWidth + offsetX,
                                       y: rowBase - CGFloat (image.pixelHeight) + offsetY,
                                       width: CGFloat (image.pixelWidth),
                                       height: CGFloat (image.pixelHeight))
@@ -1711,54 +1795,48 @@ extension TerminalView {
             context.setAllowsFontSmoothing(true)
             #endif
 
-            // Glyph drawing loop — reuses cached glyphs and relative CoreText positions
+            // Glyph drawing loop — uses precomputed CoreText string-index columns and a single reused position buffer.
+            var lastFgColor: CGColor? = nil
+            let baselineY = lineOrigin.y + yOffset
             for prepared in preparedSegments {
-                var processedGlyphs = 0
                 let isSingleCellSegment = prepared.segment.isIsolatedCell
+                let segOriginX = lineOrigin.x + CGFloat(prepared.segment.column) * cellWidth
                 for run in prepared.runs {
                     let runGlyphsCount = run.glyphCount
                     if runGlyphsCount == 0 {
                         continue
                     }
-                    let runAttributes = run.attributes
-                    let runFont = run.font
-                    let startColumn = isSingleCellSegment
-                        ? prepared.segment.column
-                        : prepared.segment.column + (processedGlyphs * prepared.segment.columnWidth)
 
+                    scratchPositions.removeAll(keepingCapacity: true)
                     let coreTextPositions = run.coreTextPositions
-                    var positions = [CGPoint](repeating: .zero, count: runGlyphsCount)
-                    for i in 0..<runGlyphsCount {
-                        let ctPosition = coreTextPositions[i]
-                        if isSingleCellSegment {
-                            positions[i] = CGPoint(
-                                x: lineOrigin.x + CGFloat(prepared.segment.column) * cellDimension.width + (i == 0 ? 0 : ctPosition.x),
-                                y: lineOrigin.y + yOffset + ctPosition.y)
-                        } else {
-                            let glyphColumn = startColumn + (i * prepared.segment.columnWidth)
-                            positions[i] = CGPoint(
-                                x: lineOrigin.x + CGFloat(glyphColumn) * cellDimension.width,
-                                y: lineOrigin.y + yOffset + ctPosition.y)
+                    if isSingleCellSegment {
+                        for i in 0..<runGlyphsCount {
+                            let ctPos = coreTextPositions[i]
+                            scratchPositions.append(CGPoint(
+                                x: segOriginX + (i == 0 ? 0 : ctPos.x),
+                                y: baselineY + ctPos.y))
+                        }
+                    } else {
+                        let glyphCols = run.glyphColumns
+                        for i in 0..<runGlyphsCount {
+                            scratchPositions.append(CGPoint(
+                                x: lineOrigin.x + CGFloat(glyphCols[i]) * cellWidth,
+                                y: baselineY + coreTextPositions[i].y))
                         }
                     }
 
-                    nativeForegroundColor.set()
-
-                    if runAttributes.keys.contains(.foregroundColor) {
-                        let color = runAttributes[.foregroundColor] as! TTColor
-                        let cgColor = color.cgColor
-                        if let colorSpace = cgColor.colorSpace {
-                            context.setFillColorSpace(colorSpace)
-                        }
-                        context.setFillColor(cgColor)
+                    let fgColor = run.foregroundColor
+                    if lastFgColor !== fgColor {
+                        context.setFillColor(fgColor)
+                        lastFgColor = fgColor
                     }
 
-                    CTFontDrawGlyphs(runFont, run.glyphs, &positions, positions.count, context)
+                    CTFontDrawGlyphs(run.font, run.glyphs, &scratchPositions, runGlyphsCount, context)
 
-                    // Draw other attributes
-                    drawRunAttributes(runAttributes, glyphPositions: positions, in: context)
-
-                    processedGlyphs += runGlyphsCount
+                    if run.hasDecorations {
+                        drawRunAttributes(run.attributes, glyphPositions: scratchPositions, in: context)
+                        lastFgColor = nil
+                    }
                 }
             }
 
@@ -1944,7 +2022,10 @@ extension TerminalView {
         }
         #if os(macOS)
         lastDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
-        captureCommittedViewport()
+        let captureBuffer = terminal.displayBuffer
+        if captureBuffer.yDisp + captureBuffer.rows > captureBuffer.yBase {
+            captureCommittedViewport(dirtyRowStart: rowStart, dirtyRowEnd: rowEnd)
+        }
         #endif
         if notifyUpdateChanges {
             terminalDelegate?.rangeChanged (source: self, startY: rowStart, endY: rowEnd)
@@ -2151,13 +2232,15 @@ extension TerminalView {
         }
 
         let minIntervalNs: UInt64 = 8_000_000
-        let quietSettleNs: UInt64 = 10_000_000
-        let maxCoalesceNs: UInt64 = 26_000_000
+        let quietSettleNs: UInt64 = 8_000_000
+        let maxCoalesceNs: UInt64 = 20_000_000
         let now = DispatchTime.now().uptimeNanoseconds
         let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
 
+        // Cover realistic WAN SSH RTT + AI CLI Ink/TUI render times (~450ms) so remote typing
+        // echoes never fall into the background streaming coalescer.
         let lastInput = terminal.lastUserInputNanoseconds
-        let isRecentUserInput = lastInput > 0 && now >= lastInput && (now - lastInput) <= 85_000_000
+        let isRecentUserInput = lastInput > 0 && now >= lastInput && (now - lastInput) <= 450_000_000
 
         func flushDisplayNowOrAtMinInterval(bypassMinInterval: Bool = false) {
             displayWorkItem?.cancel()
@@ -2191,41 +2274,62 @@ extension TerminalView {
 
         // Case A: Completed DEC 2026 synchronized frame is atomic by definition.
         if completedSyncFrameInFeed {
-            flushDisplayNowOrAtMinInterval(bypassMinInterval: isRecentUserInput)
+            flushDisplayNowOrAtMinInterval(bypassMinInterval: isRecentUserInput || elapsed >= 4_000_000)
             return
         }
 
-        let isSingleRowUpdate: Bool
-        if let (rStart, rEnd) = terminal.getUpdateRange() {
-            isSingleRowUpdate = (rEnd - rStart) <= 1
+        let updateRange = terminal.getUpdateRange()
+        let updatedRowSpan: Int
+        if let (rStart, rEnd) = updateRange {
+            updatedRowSpan = max(0, rEnd - rStart)
         } else {
-            isSingleRowUpdate = true
+            updatedRowSpan = 0
         }
+        let isSingleRowUpdate = updatedRowSpan <= 1
 
-        // Case B: Recent local interactive user input (<= 85ms RTT window).
+        // Case B: Recent interactive user input (<= 450ms RTT + TUI render window).
         if isRecentUserInput {
             if !pendingFrameHasErase {
                 flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
                 return
             }
+            // If the prompt/edit band (up to 4 rows for multi-line AI CLI boxes) already has
+            // non-empty content after an inline CSI 2K/0K redraw, flush immediately with zero delay.
             let displayBuffer = terminal.displayBuffer
-            let cursorRow = displayBuffer.yBase + displayBuffer.y
-            let activeRowHasContent = cursorRow >= 0 &&
-                cursorRow < displayBuffer.lines.count &&
-                displayBuffer.lines[cursorRow].getTrimmedLength() > 0
-            if isSingleRowUpdate && activeRowHasContent {
+            let hasPopulatedUpdatedRow: Bool = {
+                let cursorRow = displayBuffer.yBase + displayBuffer.y
+                if cursorRow >= 0 && cursorRow < displayBuffer.lines.count &&
+                    displayBuffer.lines[cursorRow].getTrimmedLength() > 0 {
+                    return true
+                }
+                if let (rStart, rEnd) = updateRange, updatedRowSpan <= 4 {
+                    let lo = max(0, min(rStart, rEnd))
+                    let hi = min(displayBuffer.rows - 1, max(rStart, rEnd))
+                    if lo <= hi {
+                        for relRow in lo...hi {
+                            let absRow = displayBuffer.yBase + relRow
+                            if absRow >= 0 && absRow < displayBuffer.lines.count &&
+                                displayBuffer.lines[absRow].getTrimmedLength() > 0 {
+                                return true
+                            }
+                        }
+                    }
+                }
+                return false
+            }()
+            if updatedRowSpan <= 4 && hasPopulatedUpdatedRow {
                 flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
                 return
             }
 
             let interactiveSettleNs: UInt64 = 2_000_000
-            let interactiveMaxCoalesceNs: UInt64 = 6_000_000
+            let interactiveMaxCoalesceNs: UInt64 = 5_000_000
             if !pendingDisplay || coalesceWindowStartNs == 0 {
                 coalesceWindowStartNs = now
             }
             let targetNs = min(now + interactiveSettleNs, coalesceWindowStartNs + interactiveMaxCoalesceNs)
             if targetNs <= now {
-                flushDisplayNowOrAtMinInterval()
+                flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
             } else {
                 pendingDisplay = true
                 displayWorkItem?.cancel()
@@ -2429,10 +2533,17 @@ extension TerminalView {
         let displayBuffer = terminal.displayBuffer
         if row != displayBuffer.yDisp {
             terminal.setViewYDisp (row)
-            terminal.updateFullScreen ()
+            terminal.clearUpdateRange ()
             #if os(macOS)
+            displayWorkItem?.cancel()
+            displayWorkItem = nil
+            pendingDisplay = false
+            coalesceWindowStartNs = 0
             pendingFrameHasErase = false
-            captureCommittedViewport()
+            completedSyncFrameInFeed = false
+            if row + displayBuffer.rows > displayBuffer.yBase {
+                captureCommittedViewport()
+            }
             #endif
             updateCursorPosition()
             #if canImport(MetalKit)

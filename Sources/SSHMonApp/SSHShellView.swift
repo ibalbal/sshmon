@@ -29,6 +29,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var bellTriggered: (() -> Void)?
     var outputActivityReceived: ((Int, Bool) -> Void)?
     var commandLineSubmitted: ((String) -> Void)?
+    var isInteractiveCLISessionProvider: (() -> Bool)?
     var interruptSent: (() -> Void)?
     var synchronizedOutputActiveChanged: ((Bool) -> Void)?
     var progressReportReceived: ((Terminal.ProgressReport) -> Void)?
@@ -37,6 +38,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var appearanceChanged: (() -> Void)?
     private(set) var lastUserTypingAt: ContinuousClock.Instant?
     private(set) var isCursorHidden = false
+    private var typedPromptBuffer = ""
 
     var ownsInputResponder: Bool {
         guard let responder = window?.firstResponder else { return false }
@@ -326,19 +328,44 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         let isReturnKey = event.keyCode == 36 || event.keyCode == 76
         let isShiftedNewlineEdit = isReturnKey && hasShift && (!term.keyboardEnhancementFlags.isEmpty || term.modifyOtherKeys > 0)
         let isControlC = (mods == .control && event.charactersIgnoringModifiers?.lowercased() == "c")
+        let isControlUOrD = (mods == .control && {
+            let ch = event.charactersIgnoringModifiers?.lowercased()
+            return ch == "u" || ch == "d"
+        }())
         if isShiftedNewlineEdit {
             lastUserTypingAt = .now
+            if !typedPromptBuffer.isEmpty && typedPromptBuffer.count < 240 {
+                typedPromptBuffer.append(" ")
+            }
         } else if isReturnKey || isControlC {
             lastUserTypingAt = nil
         } else if !mods.contains(.command) {
             lastUserTypingAt = .now
         }
-        if !isAlternateScreen && !hasMarkedText() {
+        if !hasMarkedText() {
+            if isControlUOrD || event.keyCode == 53 || event.keyCode == 126 || event.keyCode == 125 {
+                typedPromptBuffer = ""
+            } else if mods.isEmpty && event.keyCode == 51 && !typedPromptBuffer.isEmpty {
+                typedPromptBuffer.removeLast()
+            }
+            let inInteractiveCLI = isInteractiveCLISessionProvider?() == true
             if mods.isEmpty && !hasShift && isReturnKey {
-                let rawRow = currentEchoedCursorRow()
-                commandLineSubmitted?(rawRow)
+                if inInteractiveCLI {
+                    let candidate = currentInteractivePromptLine() ?? ""
+                    typedPromptBuffer = ""
+                    commandLineSubmitted?(candidate)
+                } else if !isAlternateScreen {
+                    let rawRow = currentEchoedCursorRow()
+                    typedPromptBuffer = ""
+                    commandLineSubmitted?(rawRow)
+                } else {
+                    typedPromptBuffer = ""
+                }
             } else if isControlC {
-                interruptSent?()
+                typedPromptBuffer = ""
+                if !isAlternateScreen {
+                    interruptSent?()
+                }
             }
         }
         super.keyDown(with: event)
@@ -349,13 +376,108 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         if acceptsShellInput, let committedText, !committedText.isEmpty,
            !committedText.contains("\r"), !committedText.contains("\n") {
             lastUserTypingAt = .now
+            let printable = String(committedText.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+            if !printable.isEmpty && typedPromptBuffer.count < 240 {
+                typedPromptBuffer.append(String(printable.prefix(240 - typedPromptBuffer.count)))
+            }
         }
         super.insertText(string, replacementRange: replacementRange)
     }
 
+    private func activeScreenLine(_ term: Terminal, screenRow: Int) -> BufferLine? {
+        term.getActiveLine(row: screenRow)
+    }
+
+    /// Translates an active screen row while omitting dim/faint ghost placeholder text
+    /// that appears after an AI CLI input prompt (e.g. Claude Code's `❯ Try "..."`).
+    private func renderLineExcludingDimPlaceholders(_ line: BufferLine, term: Terminal) -> String {
+        var sawPromptGlyph = false
+        let translated = line.translateToString(trimRight: true, skipNullCellsFollowingWide: true) { cell in
+            let ch = term.getCharacter(for: cell)
+            if !sawPromptGlyph {
+                if ch == "❯" || ch == "›" || ch == "➜" || ch == ">" || ch == "λ" {
+                    sawPromptGlyph = true
+                }
+                return ch
+            }
+            return cell.attribute.style.contains(.dim) ? " " : ch
+        }
+        return translated.trimmingCharacters(in: CharacterSet(charactersIn: " "))
+    }
+
+    /// Scans the active screen bottom-up to locate the actual AI CLI input prompt row
+    /// (`❯` / `›` / `➜` / `>`) even when Ink/TUI frameworks hide the hardware cursor
+    /// and park `buffer.y` on the bottom footer/status line.
+    func currentInteractivePromptLine() -> String? {
+        let term = getTerminal()
+        let rows = term.rows
+        guard rows > 0 else { return nil }
+
+        let boxAndSpaceChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━═╌╍┄┅┈┉").union(.whitespacesAndNewlines)
+        let promptGlyphs: Set<Character> = ["❯", "›", "➜", ">", "λ"]
+
+        // Find the bottom-most non-empty row on the active screen.
+        var lastContentRow = min(rows - 1, max(0, term.buffer.y))
+        for r in stride(from: rows - 1, through: 0, by: -1) {
+            if let line = activeScreenLine(term, screenRow: r), line.getTrimmedLength() > 0 {
+                lastContentRow = r
+                break
+            }
+        }
+
+        let scanFloor = max(0, lastContentRow - 16)
+        for r in stride(from: lastContentRow, through: scanFloor, by: -1) {
+            guard let line = activeScreenLine(term, screenRow: r) else { continue }
+            let raw = renderLineExcludingDimPlaceholders(line, term: term)
+            let trimmed = raw.trimmingCharacters(in: boxAndSpaceChars)
+            guard !trimmed.isEmpty else { continue }
+            if TerminalTitleResolver.looksLikeTUIStatusOrChrome(trimmed) {
+                continue
+            }
+            guard let first = trimmed.first, promptGlyphs.contains(first) else {
+                continue
+            }
+
+            // Found the bottom-most active prompt row. Collect up to 2 wrapped continuation lines
+            // inside the input box (before closing box rule `───` / `╰──` or footer chrome).
+            var combined = trimmed
+            if r + 1 <= lastContentRow {
+                for contRow in (r + 1)...min(lastContentRow, r + 2) {
+                    guard let nextLine = activeScreenLine(term, screenRow: contRow) else { break }
+                    let nextRaw = renderLineExcludingDimPlaceholders(nextLine, term: term)
+                    let nextTrimmed = nextRaw.trimmingCharacters(in: boxAndSpaceChars)
+                    if nextTrimmed.isEmpty { break }
+                    if TerminalTitleResolver.looksLikeTUIStatusOrChrome(nextTrimmed) { break }
+                    if let nextFirst = nextTrimmed.first, promptGlyphs.contains(nextFirst) { break }
+                    combined += " " + nextTrimmed
+                }
+            }
+
+            let parsed = TerminalTitleResolver.extractInteractiveCLIPromptTopic(
+                fromEchoedRow: combined,
+                requirePromptMarker: true
+            )
+            if parsed.isSessionReset || parsed.topic != nil {
+                return combined
+            }
+            // The active input prompt itself was empty (or rejected like `yes` / `1` / `/usage`).
+            // Stop scanning so we never pick up an older historical `❯` turn higher on the screen.
+            return nil
+        }
+
+        // Clean fallback for AI CLIs that do not render a recognized prompt glyph:
+        // use locally typed text (still filtered by `extractInteractiveCLIPromptTopic`), never footer chrome.
+        let typed = typedPromptBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.count >= 2 {
+            return "❯ \(typed)"
+        }
+        return nil
+    }
+
     func currentEchoedCursorRow() -> String {
         let term = getTerminal()
-        let raw = term.getLine(row: term.buffer.y)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
+        let raw = activeScreenLine(term, screenRow: term.buffer.y)?
+            .translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
         // Strip Zsh/p10k right-aligned RPROMPT separated by >= 4 spaces
         if let rpromptGap = raw.range(of: "    ") {
             return String(raw[..<rpromptGap.lowerBound])

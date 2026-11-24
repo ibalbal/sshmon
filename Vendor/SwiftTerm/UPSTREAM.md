@@ -71,3 +71,37 @@ SSHMon terminal rendering fixes (0.6.3):
   back to full-viewport invalidation (`bounds` / full visible Metal row range)
   whenever scrolled into history (`yDisp != yBase`) so active-screen `rowStart...rowEnd`
   indices never miss shifted viewport rows.
+
+SSHMon terminal scrollback, rendering & latency fixes (0.6.4):
+- Fix `Buffer.getLinesToRemove` (`Buffer.swift`) passing `lines` instead of
+  `wrappedLines` when reflowing wider, preventing scrollback wrapped-line corruption.
+- Optimize DEC 2026 synchronized output (`Terminal.swift`, `Buffer.swift`,
+  `CircularList.swift`):
+  - Share scrollback via copy-on-write (`CircularBufferLineList(shallowCopyOf:)`) and
+    snapshot only active viewport rows (`yBase..<total`) with `BufferLine(snapshotOf:)`
+    instead of deep-cloning `yDisp..<total` with fresh identities when scrolled up.
+  - Skip snapshot allocation and preserve exact dirty row ranges when `?2026h...?2026l`
+    completes cleanly within a single `parse(buffer:)` chunk without scrolling.
+  - Convert `splice` dirty callbacks in `scroll` and `cmdScrollUp` from buffer indices
+    to viewport-relative rows.
+  - Expose `Terminal.getActiveLine(row:)` to read active-screen rows (`yBase + row`)
+    independently of user scrollback (`yDisp`).
+- Harden CoreGraphics rendering and scrolling (`AppleTerminalView.swift`,
+  `MacTerminalView.swift`):
+  - Clamp `drawTerminalContents` row iteration strictly to the visible viewport
+    `[yDisp, yDisp + rows)` so scrolled-up frames never draw half-clipped out-of-viewport
+    rows at the top/bottom edges, and reset `context.textMatrix = .identity` before
+    drawing glyphs.
+  - Derive exact per-run column ranges and per-glyph columns from `CTRunGetStringRange`
+    and `CTRunGetStringIndices`, pre-resolve CGColors/decorations in `CachedRowRenderEntry`,
+    reuse a single `[CGPoint]` scratch buffer, skip empty background passes, and replace
+    whole-cache `removeAll()` wipes at 512 entries with LRU pruning at 1024 entries.
+  - Cancel pending `displayWorkItem` on `scrollTo(row:)`, clear stale dirty ranges, skip
+    `committedViewport` snapshots when scrolled purely into history, and guard
+    `activeCommitted` to matching `yDisp` overlapping the active screen.
+  - Widen interactive user-input echo window to 450 ms (with immediate flush for
+    populated <=4-row inline prompt redraws and completed DEC 2026 frames) and perform
+    incremental dirty-row updates in `captureCommittedViewport`.
+- Add a direct non-blocking PTY write fast path in `LocalProcess.send` (`LocalProcess.swift`)
+  when no write backlog is queued, eliminating per-keystroke GCD queue hops while
+  preserving strict FIFO ordering under backpressure.

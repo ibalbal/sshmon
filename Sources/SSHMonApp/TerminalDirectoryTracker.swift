@@ -164,11 +164,16 @@ final class TerminalDirectoryTracker {
         return lastTarget
     }
 
+    private static func activeScreenLine(_ term: Terminal, screenRow: Int) -> BufferLine? {
+        term.getActiveLine(row: screenRow)
+    }
+
     static func extractCurrentCursorPromptDirectory(from terminal: SSHShellView) -> String? {
         let term = terminal.getTerminal()
         let col = max(0, term.buffer.x)
         guard col > 0 else { return nil }
-        let fullRow = term.getLine(row: term.buffer.y)?.translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
+        let fullRow = activeScreenLine(term, screenRow: term.buffer.y)?
+            .translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
         let prefix = String(fullRow.prefix(min(fullRow.count, col + 1)))
         return extractDirectoryFromPromptPrefix(prefix)
     }
@@ -177,7 +182,8 @@ final class TerminalDirectoryTracker {
         let term = terminal.getTerminal()
         let col = max(0, term.buffer.x)
         guard col > 0 else { return false }
-        let fullRow = term.getLine(row: term.buffer.y)?.translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
+        let fullRow = activeScreenLine(term, screenRow: term.buffer.y)?
+            .translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
         let prefix = String(fullRow.prefix(min(fullRow.count, col + 1))).trimmingCharacters(in: .whitespaces)
         guard let last = prefix.last,
               (last == "$" || last == "#" || last == "%" || last == "❯" || last == "➜" || last == ">" || last == "λ" || last == "›") else {
@@ -185,7 +191,7 @@ final class TerminalDirectoryTracker {
         }
         if term.buffer.y + 1 < term.rows {
             for row in (term.buffer.y + 1)..<term.rows {
-                if let below = term.getLine(row: row)?
+                if let below = activeScreenLine(term, screenRow: row)?
                     .translateToString(trimRight: true, skipNullCellsFollowingWide: true),
                    !below.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return false
@@ -199,16 +205,42 @@ final class TerminalDirectoryTracker {
         let term = terminal.getTerminal()
         let col = max(0, term.buffer.x)
         guard col > 0 else { return false }
-        let fullRow = term.getLine(row: term.buffer.y)?.translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
+        let fullRow = activeScreenLine(term, screenRow: term.buffer.y)?
+            .translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
         let prefix = String(fullRow.prefix(min(fullRow.count, col + 1))).trimmingCharacters(in: .whitespaces)
         guard let last = prefix.last else { return false }
-        if last == "$" || last == "%" || last == "❯" || last == "➜" || last == "λ" {
+        if last == "$" || last == "%" {
             return true
         }
         if last == "#" && !prefix.hasSuffix("=#") && !prefix.hasSuffix("-#") {
             return true
         }
-        return extractDirectoryFromPromptPrefix(prefix) != nil
+        if extractDirectoryFromPromptPrefix(prefix) != nil {
+            return true
+        }
+        // AI CLIs (Claude Code / Codex / Gemini) also render bare `❯` prompts, often framed by box rules (`───`/`│`).
+        // Only treat `❯` / `➜` / `λ` as a shell prompt return when it carries shell prompt context
+        // (either non-box text before the glyph or a non-rule 2-line p10k/Starship header directly above).
+        if last == "❯" || last == "➜" || last == "λ" {
+            let boxChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━").union(.whitespaces)
+            let beforeGlyph = String(prefix.dropLast()).trimmingCharacters(in: boxChars)
+            if !beforeGlyph.isEmpty {
+                return true
+            }
+            if term.buffer.y > 0,
+               let aboveRaw = activeScreenLine(term, screenRow: term.buffer.y - 1)?
+                   .translateToString(trimRight: true, skipNullCellsFollowingWide: true) {
+                let above = aboveRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                let strippedRule = above.trimmingCharacters(in: boxChars)
+                if !strippedRule.isEmpty && !TerminalTitleResolver.looksLikeTUIStatusOrChrome(above) {
+                    if above.contains("~") || above.contains("/") || above.contains("@") || above.contains("git:") {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        return false
     }
 
     func schedulePostCommandDirectorySync(

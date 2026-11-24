@@ -49,6 +49,10 @@ enum TerminalTitleResolver {
         if rawBody.contains(" - Ready") || rawBody.contains("Action Required") {
             return .idle
         }
+        let lowerBody = rawBody.lowercased()
+        if lowerBody.contains("working...") || lowerBody.contains("working…") {
+            return .busy
+        }
         return .none
     }
 
@@ -57,6 +61,7 @@ enum TerminalTitleResolver {
             0x2733, 0x2731, 0x25C7, 0x270B, // ✳, ✱, ◇, ✋
             0x2726, 0x2727, 0x2736, 0x273B, 0x273D, 0x2722, // ✦, ✧, ✶, ✻, ✽, ✢
             0x23F3, 0x231B, 0x1F504, 0x23F2, // ⏳, ⌛, 🔄, ⏲
+            0x23F5, 0x23F8, // ⏵, ⏸
             0x00B7, 0x2022, 0xFE0E, 0xFE0F // ·, •, VS15, VS16
         ]
         var sub = Substring(raw).drop(while: { ch in
@@ -69,40 +74,154 @@ enum TerminalTitleResolver {
                     || (0x2800...0x28FF).contains(v)
             }
         })
-        if sub.hasPrefix("- ") || sub.hasPrefix("— ") {
+        if sub.hasPrefix("- ") || sub.hasPrefix("— ") || sub.hasPrefix("| ") {
             sub = sub.dropFirst(2).drop(while: \.isWhitespace)
         }
+        // OpenCode emits `OC | <session title>`
+        let lowered = sub.lowercased()
+        if lowered.hasPrefix("oc | ") {
+            sub = sub.dropFirst(5).drop(while: \.isWhitespace)
+        } else if lowered.hasPrefix("oc |") {
+            sub = sub.dropFirst(4).drop(while: \.isWhitespace)
+        }
         return String(sub)
+    }
+
+    /// Detects runtime/version noise titles emitted by CLI launchers or shells (e.g. Claude Code
+    /// native binary semver `2.1.76`, bare `node`/`bun`/`tmux`, or `zsh (sshmon)`).
+    static func isRuntimeOrVersionNoise(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let lower = trimmed.lowercased()
+        let runtimeNoise: Set<String> = [
+            "node", "bun", "deno", "npm", "npx", "pnpm", "pnpx", "yarn", "uv", "uvx", "tsx",
+            "python", "python3", "tmux", "screen", "ssh"
+        ]
+        if runtimeNoise.contains(lower) {
+            return true
+        }
+        // Bare semver like `2.1.76` or `v2.1.76-beta.1` (Claude Code process.title / tmux window title)
+        if lower.range(of: #"^v?\d+\.\d+(?:\.\d+)*(?:[-+][a-z0-9._-]+)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        // Shell with directory suffix like `zsh (sshmon)` or `bash - ~/repo`
+        for shell in idleShellNames {
+            if lower.hasPrefix("\(shell) (") || lower.hasPrefix("\(shell) - ") || lower.hasPrefix("\(shell) — ") {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func isKnownAICLITitle(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if classifyAIOSCTitle(trimmed) != .none {
+            return true
+        }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("oc |") || lower.hasPrefix("opencode")
+            || lower.hasPrefix("claude") || lower.hasPrefix("codex")
+            || lower.hasPrefix("gemini") || lower.hasPrefix("aider")
+            || lower.hasPrefix("qwen code") || lower.hasPrefix("cursor-agent") {
+            return true
+        }
+        return isInteractiveCLICommand(trimmed)
+    }
+
+    static func looksLikeTUIStatusOrChrome(_ raw: String) -> Bool {
+        let boxChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━═╌╍┄┅┈┉▀▄█░▒▓").union(.whitespacesAndNewlines)
+        let stripped = cleanLabel(SSHOutputSanitizer.clean(raw)).trimmingCharacters(in: boxChars)
+        guard !stripped.isEmpty else { return true }
+        let lower = stripped.lowercased()
+        if let first = stripped.unicodeScalars.first {
+            let v = first.value
+            // Playback/mode glyphs (`⏵`, `⏸`, `▶`, `▪`, `•`, `·`, `⠋`..`⣿`)
+            if v == 0x23F5 || v == 0x23F8 || v == 0x25B6 || v == 0x25AA || v == 0x2022 || v == 0x00B7
+                || (0x2800...0x28FF).contains(v) {
+                return true
+            }
+        }
+        let chromeMarkers = [
+            "bypass permissions",
+            "shift+tab",
+            "for shortcuts",
+            "esc to ",
+            "ctrl+",
+            "cmd+",
+            "opt+",
+            "context left",
+            "auto-compact",
+            "accept edits",
+            "plan mode",
+            "thinking off",
+            "thinking on",
+            "claude opus",
+            "claude sonnet",
+            "claude haiku",
+            "type your message",
+            "ask anything",
+            "press enter to",
+            "tab to cycle",
+            "to toggle"
+        ]
+        if chromeMarkers.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        if lower.hasPrefix("try \"") || lower.hasPrefix("try '") || lower.hasPrefix("tip:") || lower.hasPrefix("? for ") {
+            return true
+        }
+        return false
     }
 
     static func isGenericInteractiveCLITitle(_ raw: String) -> Bool {
         let normalized = stripLeadingCLISpinnerPrefix(raw)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return true }
+        if isRuntimeOrVersionNoise(normalized) || looksLikeTUIStatusOrChrome(normalized) {
+            return true
+        }
         let lower = normalized.lowercased()
         let genericTitles: Set<String> = [
             "claude", "claude code", "anthropic claude",
             "codex", "openai codex", "codex cli",
             "gemini", "gemini cli", "google gemini",
-            "aider", "opencode", "qwen", "qwen code",
+            "aider", "opencode", "oc", "qwen", "qwen code",
             "cursor", "cursor-agent", "goose", "amp", "cline", "droid",
             "ai", "ai 终端", "ai 新会话",
-            "ready", "thinking", "thinking...", "thinking…", "action required"
+            "new session", "untitled", "session",
+            "ready", "thinking", "thinking...", "thinking…",
+            "working", "working...", "working…",
+            "busy", "busy...", "busy…",
+            "action required"
         ]
         if genericTitles.contains(lower) {
             return true
         }
-        if lower.hasPrefix("ready (") || lower.hasPrefix("thinking (") || lower.hasPrefix("action required (") {
+        let genericPrefixes = [
+            "ready (", "thinking (", "working (", "working... (", "working… (", "busy (", "action required (",
+            "claude (", "claude code (", "claude code - ", "claude code — ",
+            "codex (", "codex - ", "codex — ",
+            "gemini (", "gemini - ", "gemini — ", "gemini cli (",
+            "opencode (", "opencode - ", "opencode — "
+        ]
+        if genericPrefixes.contains(where: { lower.hasPrefix($0) }) {
             return true
         }
         return isInteractiveCLICommand(normalized)
     }
 
-    static func extractInteractiveCLIPromptTopic(fromEchoedRow rawRow: String) -> (topic: String?, isSessionReset: Bool) {
+    static func extractInteractiveCLIPromptTopic(
+        fromEchoedRow rawRow: String,
+        requirePromptMarker: Bool = false
+    ) -> (topic: String?, isSessionReset: Bool) {
         let boxAndSpaceChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━").union(.whitespacesAndNewlines)
         let boxStripped = cleanLabel(SSHOutputSanitizer.clean(rawRow))
             .trimmingCharacters(in: boxAndSpaceChars)
         guard !boxStripped.isEmpty else { return (nil, false) }
+        if looksLikeTUIStatusOrChrome(boxStripped) {
+            return (nil, false)
+        }
 
         let lowerFull = boxStripped.lowercased()
         let sensitiveMarkers = [
@@ -124,11 +243,16 @@ enum TerminalTitleResolver {
             candidate = String(boxStripped.dropFirst().drop(while: \.isWhitespace))
         } else if let afterPrompt = extractCommandAfterPrompt(fromEchoedRow: boxStripped) {
             candidate = afterPrompt
+        } else if requirePromptMarker {
+            return (nil, false)
         } else {
             candidate = boxStripped
         }
         candidate = candidate.trimmingCharacters(in: boxAndSpaceChars)
         guard !candidate.isEmpty else { return (nil, false) }
+        if looksLikeTUIStatusOrChrome(candidate) {
+            return (nil, false)
+        }
 
         let trailingBarePromptDelimiters: Set<Character> = ["❯", "›", "➜", ">", "λ", "$", "#", "%"]
         if let last = candidate.last, trailingBarePromptDelimiters.contains(last), !candidate.contains(" ") {
@@ -162,6 +286,9 @@ enum TerminalTitleResolver {
             return (nil, false)
         }
         if normalized.count == 1, normalized.unicodeScalars.allSatisfy({ $0.value < 0x80 }) {
+            return (nil, false)
+        }
+        if isGenericInteractiveCLITitle(normalized) {
             return (nil, false)
         }
 
@@ -506,10 +633,11 @@ enum TerminalTitleResolver {
             return (badge, hasStarted ? "已断开" : "已结束", serverPrefix, false)
         case .idle, .preview, .connected:
             if !activeCommand.isEmpty {
-                if foregroundMode == .interactiveCLI && !isGenericInteractiveCLITitle(activeCommand) {
+                let isInteractiveTitleContext = (foregroundMode == .interactiveCLI || isConfirmedInteractiveCLI)
+                if isInteractiveTitleContext && !isGenericInteractiveCLITitle(activeCommand) {
                     return (badge, activeCommand, serverPrefix, false)
                 }
-                let isNaturalLanguageInteractiveTitle = foregroundMode == .interactiveCLI
+                let isNaturalLanguageInteractiveTitle = isInteractiveTitleContext
                     && (activeCommand.contains(" ") || activeCommand.unicodeScalars.contains { $0.value > 0x7F })
                 return (badge, activeCommand, serverPrefix, !isNaturalLanguageInteractiveTitle)
             }
