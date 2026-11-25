@@ -200,19 +200,21 @@ struct FleetServerRowView: View {
             .disabled(model.isUpdatingServers || model.isShuttingDown)
 
             SettingsInlineIconButton(
+                symbol: "folder",
+                tint: MonitorColor.mint,
+                help: "打开 SFTP 文件管理"
+            ) {
+                model.openSFTP(for: server.id)
+            }
+            .disabled(model.isUpdatingServers || model.isShuttingDown)
+
+            SettingsInlineIconButton(
                 symbol: "macwindow.on.rectangle",
                 tint: MonitorColor.mint,
                 active: detached,
                 help: detached ? "收纳独立浮窗" : "独立显示悬浮面板"
             ) {
                 if detached { model.hidePanel(for: server.id) } else { model.showPanel(for: server.id) }
-            }
-
-            SettingsInlineIconButton(
-                symbol: "slider.horizontal.3",
-                help: "编辑服务器配置…"
-            ) {
-                onEdit()
             }
         }
         .fixedSize()
@@ -230,6 +232,11 @@ struct FleetServerRowView: View {
 
         Button("打开交互式终端") {
             model.openTerminal(for: server.id)
+        }
+        .disabled(model.isUpdatingServers || model.isShuttingDown)
+
+        Button("打开 SFTP 文件管理") {
+            model.openSFTP(for: server.id)
         }
         .disabled(model.isUpdatingServers || model.isShuttingDown)
 
@@ -438,58 +445,66 @@ struct SSHJumpChannelsView: View {
         let isHovered = hoveredID == channel.id
         let count = model.channelUseCount(channel.id)
 
-        return HStack(spacing: 14) {
-            Button {
+        return Button {
+            draft = channel
+            validation = nil
+            testResult = ""
+            model.channelMessage = ""
+            editorPresented = true
+        } label: {
+            HStack(spacing: 14) {
+                Circle()
+                    .fill(count > 0 ? MonitorColor.mint.opacity(0.85) : SettingsPalette.tertiaryText.opacity(0.5))
+                    .frame(width: 7, height: 7)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(cleanLabel(channel.displayName))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MonitorColor.text)
+                        .lineLimit(1)
+
+                    Text("\(channel.username)@\(channel.host):\(String(channel.port))  ·  \(authLabel(channel.authentication))")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(count > 0 ? "关联 \(count) 台" : "未关联")
+                    .font(.system(size: 12))
+                    .foregroundStyle(count > 0 ? MonitorColor.secondary : SettingsPalette.tertiaryText)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(isHovered ? SettingsPalette.hover : .clear)
+        .onHover { hoveredID = $0 ? channel.id : (hoveredID == channel.id ? nil : hoveredID) }
+        .contextMenu {
+            Button("编辑通道…") {
                 draft = channel
                 validation = nil
                 testResult = ""
                 model.channelMessage = ""
                 editorPresented = true
-            } label: {
-                HStack(spacing: 14) {
-                    Circle()
-                        .fill(count > 0 ? MonitorColor.mint.opacity(0.85) : SettingsPalette.tertiaryText.opacity(0.5))
-                        .frame(width: 7, height: 7)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(cleanLabel(channel.displayName))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(MonitorColor.text)
-                            .lineLimit(1)
-
-                        Text("\(channel.username)@\(channel.host):\(String(channel.port))  ·  \(authLabel(channel.authentication))")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(SettingsPalette.tertiaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if !isHovered {
-                        Text(count > 0 ? "关联 \(count) 台" : "未关联")
-                            .font(.system(size: 12))
-                            .foregroundStyle(count > 0 ? MonitorColor.secondary : SettingsPalette.tertiaryText)
-                    }
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-
-            if isHovered {
-                Button("编辑…") {
-                    draft = channel
-                    validation = nil
-                    testResult = ""
-                    editorPresented = true
-                }
-                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                .fixedSize()
+            Divider()
+            Button("重置跳板主机指纹…") {
+                resettingHostTrust = channel
             }
+            .disabled(model.isDemo || busy)
+            Button("清除保存的凭据…", role: .destructive) {
+                forgettingCredentials = channel
+            }
+            .disabled(model.isDemo || busy)
+            Divider()
+            Button("删除此通道…", role: .destructive) {
+                deleting = channel
+            }
+            .disabled(busy || count > 0)
         }
-        .padding(.horizontal, 18)
-        .frame(height: 60)
-        .background(isHovered ? SettingsPalette.hover : .clear)
-        .onHover { hoveredID = $0 ? channel.id : (hoveredID == channel.id ? nil : hoveredID) }
     }
 
     private var channelEditorSheet: some View {

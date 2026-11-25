@@ -2,106 +2,14 @@ import AppKit
 import SwiftUI
 import SSHMonCore
 
-/// Shared quick layout menu placed in the header of Monitor, Terminal, and SFTP
-/// whenever 2 or more workspace columns are open.
-struct WorkspaceColumnLayoutMenu: View {
-    let column: WorkspaceColumn
-    let currentOrder: [WorkspaceColumn]
-    let visibleColumns: [WorkspaceColumn]
-    var tint: Color = MonitorColor.secondary
-    let onMove: (Int) -> Void
-    let onSelectPlacement: (WorkspaceColumnPlacement) -> Void
-    let onSelectPreset: ([WorkspaceColumn]) -> Void
-
-    private var normalizedOrder: [WorkspaceColumn] {
-        WorkspaceColumn.normalizedOrder(currentOrder)
-    }
-    private var visibleIndex: Int? {
-        visibleColumns.firstIndex(of: column)
-    }
-    private var fullIndex: Int {
-        normalizedOrder.firstIndex(of: column) ?? 0
-    }
-
-    var body: some View {
-        Menu {
-            Section("当前面板：\(column.title)") {
-                Button {
-                    onMove(-1)
-                } label: {
-                    Label("向左移动一栏", systemImage: "arrow.left")
-                }
-                .disabled((visibleIndex ?? 0) <= 0)
-
-                Button {
-                    onMove(1)
-                } label: {
-                    Label("向右移动一栏", systemImage: "arrow.right")
-                }
-                .disabled((visibleIndex ?? (visibleColumns.count - 1)) >= visibleColumns.count - 1)
-
-                Divider()
-
-                Button("移至最左侧") {
-                    onSelectPlacement(.leading)
-                }
-                .disabled(fullIndex == 0)
-
-                Button("移至中间") {
-                    onSelectPlacement(.center)
-                }
-                .disabled(fullIndex == 1)
-
-                Button("移至最右侧") {
-                    onSelectPlacement(.trailing)
-                }
-                .disabled(fullIndex == normalizedOrder.count - 1)
-            }
-
-            Divider()
-
-            Section("三栏预设排列顺序") {
-                ForEach(Array(WorkspaceColumn.presets.enumerated()), id: \.offset) { _, preset in
-                    let isDefault = preset == WorkspaceColumn.defaultOrder
-                    let title = WorkspaceColumn.presetTitle(preset) + (isDefault ? "（默认）" : "")
-                    Button {
-                        onSelectPreset(preset)
-                    } label: {
-                        HStack {
-                            Text(title)
-                            if normalizedOrder == preset {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: visibleColumns.count >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 20, height: 22)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("调整工作台左右布局顺序（当前：\(WorkspaceColumn.presetTitle(normalizedOrder))）")
-        .accessibilityLabel("调整 \(column.title) 左右显示布局")
-    }
-}
-
 struct SSHSFTPPane: View {
     @ObservedObject var session: SSHSFTPSession
     var hostState: HostState
     var visibleColumns: [WorkspaceColumn]
-    var columnOrder: [WorkspaceColumn]
     var terminalOpen: Bool
     var showsTrafficLightInset: Bool = false
     var openTerminal: () -> Void
     var sendPathToTerminal: (String) -> Void
-    var moveColumn: (Int) -> Void
-    var setColumnPlacement: (WorkspaceColumnPlacement) -> Void
-    var setColumnPreset: ([WorkspaceColumn]) -> Void
     let collapse: () -> Void
 
     @State var editingPath = false
@@ -132,27 +40,19 @@ struct SSHSFTPPane: View {
         session: SSHSFTPSession,
         hostState: HostState,
         visibleColumns: [WorkspaceColumn] = [.monitor, .sftp],
-        columnOrder: [WorkspaceColumn] = WorkspaceColumn.defaultOrder,
         terminalOpen: Bool = false,
         showsTrafficLightInset: Bool = false,
         openTerminal: @escaping () -> Void = {},
         sendPathToTerminal: @escaping (String) -> Void = { _ in },
-        moveColumn: @escaping (Int) -> Void = { _ in },
-        setColumnPlacement: @escaping (WorkspaceColumnPlacement) -> Void = { _ in },
-        setColumnPreset: @escaping ([WorkspaceColumn]) -> Void = { _ in },
         collapse: @escaping () -> Void
     ) {
         self.session = session
         self.hostState = hostState
         self.visibleColumns = visibleColumns
-        self.columnOrder = columnOrder
         self.terminalOpen = terminalOpen
         self.showsTrafficLightInset = showsTrafficLightInset
         self.openTerminal = openTerminal
         self.sendPathToTerminal = sendPathToTerminal
-        self.moveColumn = moveColumn
-        self.setColumnPlacement = setColumnPlacement
-        self.setColumnPreset = setColumnPreset
         self.collapse = collapse
     }
 
@@ -310,17 +210,19 @@ struct SSHSFTPPane: View {
                 .help("上传本地文件或文件夹（也支持从访达直接拖入）")
                 .accessibilityLabel("上传文件或文件夹")
 
-                Button {
-                    session.promptAndDownload(entries: selectedEntries, in: NSApp.keyWindow)
-                } label: {
-                    Image(systemName: "arrow.down.to.line")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(selectedEntries.isEmpty ? MonitorColor.secondary.opacity(0.45) : MonitorColor.mint)
+                if !selectedEntries.isEmpty {
+                    Button {
+                        session.promptAndDownload(entries: selectedEntries, in: NSApp.keyWindow)
+                    } label: {
+                        Image(systemName: "arrow.down.to.line")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(MonitorColor.mint)
+                    }
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .disabled(!canOperateFiles)
+                    .help("下载所选的 \(selectedEntries.count) 项（默认保存至「下载」文件夹，可修改路径）")
+                    .accessibilityLabel("下载所选文件")
                 }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .disabled(selectedEntries.isEmpty || !canOperateFiles)
-                .help(selectedEntries.isEmpty ? "请先选择要下载的文件或文件夹（也支持直接拖出到桌面下载）" : "下载所选的 \(selectedEntries.count) 项（默认保存至「下载」文件夹，可修改路径）")
-                .accessibilityLabel("下载所选文件")
 
                 Button {
                     beginCreateFolder()
@@ -347,17 +249,6 @@ struct SSHSFTPPane: View {
 
                 moreOptionsMenu
 
-                if visibleColumns.count >= 2 {
-                    WorkspaceColumnLayoutMenu(
-                        column: .sftp,
-                        currentOrder: columnOrder,
-                        visibleColumns: visibleColumns,
-                        onMove: moveColumn,
-                        onSelectPlacement: setColumnPlacement,
-                        onSelectPreset: setColumnPreset
-                    )
-                }
-
                 Button(action: collapse) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
@@ -374,13 +265,6 @@ struct SSHSFTPPane: View {
 
     private var moreOptionsMenu: some View {
         Menu {
-            Toggle(
-                "实时跟随终端目录",
-                isOn: Binding(
-                    get: { session.autoFollowTerminal },
-                    set: { session.setAutoFollowTerminal($0) }
-                )
-            )
             Button("立即同步一次终端当前路径") {
                 session.followTerminalPath()
             }
@@ -516,29 +400,24 @@ struct SSHSFTPPane: View {
                                 .buttonStyle(.plain)
                                 .id(crumb.path)
                             }
+                            Color.clear
+                                .frame(minWidth: 24)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    beginEditPath()
+                                }
                         }
                     }
                     .onChange(of: session.currentPath) { _, nextPath in
                         proxy.scrollTo(SFTPPath.normalize(nextPath), anchor: .trailing)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .help("当前路径：\(session.currentPath)（点击右侧编辑图标可手动输入路径）")
-
-                Button {
-                    pathDraft = session.currentPath
-                    editingPath = true
-                    focusedField = .path
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(MonitorColor.secondary)
-                        .frame(width: 18, height: 20)
+                .onTapGesture {
+                    beginEditPath()
                 }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .help("手动输入路径跳转")
-                .accessibilityLabel("手动输入远端路径")
+                .help("当前路径：\(session.currentPath)（点击路径空白处可手动输入跳转）")
             }
 
             Button {
@@ -560,5 +439,11 @@ struct SSHSFTPPane: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 29)
+    }
+
+    private func beginEditPath() {
+        pathDraft = session.currentPath
+        editingPath = true
+        focusedField = .path
     }
 }

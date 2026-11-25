@@ -66,8 +66,10 @@ private struct WorkspaceStudioView: View {
                 HStack(spacing: 8) {
                     Button("重置坐标") { model.resetAllPositions() }
                         .buttonStyle(SettingsNeutralButtonStyle())
-                    Button("收纳全部浮窗") { model.collectPanels() }
-                        .buttonStyle(SettingsNeutralButtonStyle())
+                    if !model.detachedHostIDs.isEmpty {
+                        Button("收纳全部浮窗 (\(model.detachedHostIDs.count))") { model.collectPanels() }
+                            .buttonStyle(SettingsNeutralButtonStyle())
+                    }
                 }
             }
 
@@ -352,12 +354,12 @@ private struct LiveFloatingPanelStageCard: View {
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Image(systemName: "terminal")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(MonitorColor.secondary)
                     Image(systemName: preferences.alwaysOnTop ? "pin.fill" : "pin")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(preferences.alwaysOnTop ? MonitorColor.mint : MonitorColor.secondary)
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(MonitorColor.secondary)
                 }
                 Text("Linux · 8 核 · 32 GB · 示意样本")
                     .font(.system(size: 9.5))
@@ -396,6 +398,25 @@ private struct LiveFloatingPanelStageCard: View {
                         modulePreview(module)
                     }
                 }
+            }
+            Rectangle().fill(MonitorColor.line).frame(height: 1)
+            HStack(spacing: 6) {
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 7.5))
+                    .foregroundStyle(MonitorColor.copper)
+                Image(systemName: "terminal")
+                    .font(.system(size: 9))
+                    .foregroundStyle(MonitorColor.secondary)
+                Image(systemName: "folder")
+                    .font(.system(size: 9))
+                    .foregroundStyle(MonitorColor.secondary)
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 9))
+                    .foregroundStyle(MonitorColor.secondary)
+                Spacer(minLength: 4)
+                Text("3s 前")
+                    .font(.system(size: 8.5, design: .monospaced))
+                    .foregroundStyle(MonitorColor.secondary)
             }
         }
         .padding(12)

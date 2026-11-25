@@ -160,7 +160,7 @@ struct MonitorDockView: View {
                     .accessibilityLabel("打开监控坞设置")
 
                     FloatingDragHandle().frame(width: 16, height: 24).help("按住拖动监控坞")
-                    Menu { dockMenu } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
+                    Menu { expandedOverflowMenu } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("监控坞更多操作")
                 }.padding(.horizontal, 12).frame(height: 40)
             }
@@ -190,6 +190,17 @@ struct MonitorDockView: View {
                 Button("显示全部") { session.query = ""; session.alertsOnly = false }.buttonStyle(.link).font(.system(size: 11))
             }
         }.foregroundStyle(MonitorColor.secondary).frame(maxWidth: .infinity).padding(.vertical, 28)
+    }
+    @ViewBuilder private var expandedOverflowMenu: some View {
+        Toggle("自动轮播", isOn: Binding(get: { model.dockPreferences.carouselEnabled }, set: { enabled in model.updateDockPreferences { $0.carouselEnabled = enabled } }))
+        if model.isDemo {
+            Divider()
+            Toggle("100% 满载示例", isOn: Binding(get: { model.demoMaximum }, set: { value in model.setDemoMaximum(value) }))
+        }
+        Divider()
+        Button("隐藏监控坞") { model.toggleStrip() }
+        Button("复位监控条位置") { session.resetDockPosition?() }
+        Button("复位所有窗口位置") { model.resetAllPositions() }
     }
     @ViewBuilder private var dockMenu: some View {
         Button(model.dockPreferences.expanded ? "收起监控坞" : "展开全部服务器", action: session.toggleExpanded)
@@ -412,11 +423,14 @@ private struct DockMiniCard: View {
                 .help("展开全部服务器")
                 .accessibilityLabel("展开全部服务器")
                 Menu {
-                    Button("展开全部服务器", action: session.toggleExpanded)
-                    if alerts > 0 { Button("\(alerts) 台异常，展开筛选", action: session.showAlerts) }
-                    Divider()
-                    ForEach(model.orderedDockServers) { server in Button(server.displayName) { session.select(server.id) } }
-                    Divider()
+                    if alerts > 0 {
+                        Button("\(alerts) 台异常，展开筛选", action: session.showAlerts)
+                        Divider()
+                    }
+                    if !model.orderedDockServers.isEmpty {
+                        ForEach(model.orderedDockServers) { server in Button(server.displayName) { session.select(server.id) } }
+                        Divider()
+                    }
                     Button("上一台服务器") { session.step(-1) }.disabled(session.ids.count < 2)
                     Button("下一台服务器") { session.step(1) }.disabled(session.ids.count < 2)
                     Toggle("自动轮播", isOn: Binding(get: { model.dockPreferences.carouselEnabled }, set: { enabled in
@@ -426,6 +440,7 @@ private struct DockMiniCard: View {
                         Divider()
                         Toggle("100% 满载示例", isOn: Binding(get: { model.demoMaximum }, set: { value in model.setDemoMaximum(value) }))
                     }
+                    Divider()
                     Button("监控坞设置…", action: session.showSettings)
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 9, weight: .medium)).frame(width: 14, height: 24)

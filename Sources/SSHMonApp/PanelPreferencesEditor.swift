@@ -81,8 +81,8 @@ struct PanelPreferencesEditor: View {
                 badge: WorkspaceColumn.presetTitle(preferences.workspaceColumnOrder)
             ) {
                 SettingsInspectorRow(
-                    "服务器信息 · SSH 终端 · SFTP 排列",
-                    subtitle: "开启终端或 SFTP 时按此顺序显示，也可在面板顶栏一键左移/右移"
+                    "默认栏位顺序",
+                    subtitle: "开启终端或 SFTP 时按此顺序显示，也可在监控面板「更多」菜单中随时切换"
                 ) {
                     Picker(
                         "三栏顺序",
