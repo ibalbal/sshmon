@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -77,8 +78,11 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/grants/revoke", d.handleControlRevokeGrant)
 	mux.HandleFunc("/v1/shares/redeem", d.handleControlRedeemShare)
 	mux.HandleFunc("/v1/peers/ping", d.handleControlPingPeer)
+	mux.HandleFunc("/v1/peers/upgrade", d.handleControlUpgradePeer)
 	mux.HandleFunc("/v1/peers/refresh", d.handleControlRefreshPeers)
 	mux.HandleFunc("/v1/peers/trust-key", d.handleControlTrustPeerKey)
+	mux.HandleFunc("/v1/net-prefs", d.handleControlNetPrefs)
+	mux.HandleFunc("/v1/network-changed", d.handleControlNetworkChanged)
 	mux.HandleFunc("/v1/nodes/approve", d.handleControlApproveNode)
 	mux.HandleFunc("/v1/snapshots/report", d.handleControlSnapshotsReport)
 	mux.HandleFunc("/v1/watch/token", d.handleControlWatchToken)
@@ -398,6 +402,58 @@ func (d *Daemon) handleControlPingPeer(w http.ResponseWriter, r *http.Request) {
 	writeControlJSON(w, http.StatusOK, st)
 }
 
+func (d *Daemon) handleControlUpgradePeer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	var req struct {
+		NodeID string `json:"nodeId"`
+	}
+	if err := decodeControlBody(r, &req); err != nil || strings.TrimSpace(req.NodeID) == "" {
+		writeControlError(w, http.StatusBadRequest, errors.New("nodeId is required"))
+		return
+	}
+	upCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	st, err := d.UpgradePeerToDirect(upCtx, strings.TrimSpace(req.NodeID))
+	cancel()
+	if err != nil {
+		writeControlError(w, http.StatusNotFound, err)
+		return
+	}
+	writeControlJSON(w, http.StatusOK, st)
+}
+
+func (d *Daemon) handleControlNetPrefs(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeControlJSON(w, http.StatusOK, d.GetNetPreferences())
+	case http.MethodPut, http.MethodPost:
+		var prefs proto.NetPreferences
+		if err := decodeControlBody(r, &prefs); err != nil {
+			writeControlError(w, http.StatusBadRequest, err)
+			return
+		}
+		st, err := d.UpdateNetPreferences(r.Context(), prefs)
+		if err != nil {
+			writeControlError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeControlJSON(w, http.StatusOK, st)
+	default:
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+	}
+}
+
+func (d *Daemon) handleControlNetworkChanged(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	go d.HandleNetworkChanged(d.ctx)
+	writeControlJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (d *Daemon) handleControlRefreshPeers(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
@@ -530,9 +586,10 @@ func bridgeHalfCloseBidirectional(uconn *hijackedUnixConn, qstream *trackedStrea
 
 	done := make(chan struct{}, 2)
 
-	// Local CLI Unix Socket -> Remote Peer QUIC Stream
+	// Local CLI Unix Socket -> Remote Peer QUIC Stream (64KB buffer for high throughput)
 	go func() {
-		_, err := io.Copy(qstream, uconn)
+		buf := make([]byte, 64*1024)
+		_, err := io.CopyBuffer(qstream, uconn, buf)
 		if err != nil {
 			qstream.CancelRead(0)
 			_ = qstream.Close()
@@ -543,9 +600,10 @@ func bridgeHalfCloseBidirectional(uconn *hijackedUnixConn, qstream *trackedStrea
 		done <- struct{}{}
 	}()
 
-	// Remote Peer QUIC Stream -> Local CLI Unix Socket
+	// Remote Peer QUIC Stream -> Local CLI Unix Socket (64KB buffer)
 	go func() {
-		_, err := io.Copy(uconn, qstream)
+		buf := make([]byte, 64*1024)
+		_, err := io.CopyBuffer(uconn, qstream, buf)
 		if err != nil {
 			// Propagate QUIC transport/stream failure immediately instead of hanging local stdin copy.
 			_ = uconn.Close()
@@ -615,27 +673,94 @@ func (d *Daemon) handleBridgeMetrics(w http.ResponseWriter, r *http.Request) {
 		_ = qstream.Close()
 		return
 	}
+
+	var streamMu sync.Mutex
+	curStream := qstream
 	defer func() {
 		_ = uconn.Close()
-		qstream.CancelRead(0)
-		_ = qstream.Close()
+		streamMu.Lock()
+		s := curStream
+		streamMu.Unlock()
+		if s != nil {
+			s.CancelRead(0)
+			_ = s.Close()
+		}
 	}()
 
-	// Watch for local CLI disconnect so QUIC stream is cancelled promptly
+	// Watch for local CLI disconnect so the active QUIC stream is cancelled promptly
 	closedLocal := make(chan struct{})
+	var localClosed atomic.Bool
 	go func() {
 		var buf [64]byte
 		for {
 			if _, err := uconn.Read(buf[:]); err != nil {
-				qstream.CancelRead(0)
-				_ = qstream.Close()
+				localClosed.Store(true)
+				streamMu.Lock()
+				s := curStream
+				streamMu.Unlock()
+				if s != nil {
+					s.CancelRead(0)
+					_ = s.Close()
+				}
 				close(closedLocal)
 				return
 			}
 		}
 	}()
 
-	_, _ = io.Copy(uconn, qstream)
+	// If started on LinkRelay, transparently hot-migrate to LinkDirect as soon as peer upgrades!
+	for {
+		streamMu.Lock()
+		s := curStream
+		streamMu.Unlock()
+		if s == nil {
+			break
+		}
+
+		var migrated atomic.Bool
+		var stopWatch chan struct{}
+		var unsub func()
+		if s.entry != nil && s.entry.linkType == proto.LinkRelay {
+			var upCh <-chan struct{}
+			upCh, unsub = d.subscribeDirectUpgrade(peerID)
+			stopWatch = make(chan struct{})
+			go func(active *trackedStream, done <-chan struct{}) {
+				select {
+				case <-upCh:
+					migrated.Store(true)
+					active.CancelRead(0)
+					_ = active.Close()
+				case <-done:
+				}
+			}(s, stopWatch)
+		}
+
+		_, _ = io.Copy(uconn, s)
+		if stopWatch != nil {
+			close(stopWatch)
+		}
+		if unsub != nil {
+			unsub()
+		}
+
+		if migrated.Load() && !localClosed.Load() {
+			nextCtx, cancelNext := context.WithTimeout(d.ctx, 5*time.Second)
+			nextStream, _, nextErr := d.OpenPeerStream(nextCtx, peerID, proto.StreamOpenRequest{
+				Kind: proto.StreamPeerMetrics,
+			})
+			cancelNext()
+			if nextErr == nil && nextStream != nil {
+				streamMu.Lock()
+				curStream = nextStream
+				streamMu.Unlock()
+				s.CancelRead(0)
+				_ = s.Close()
+				continue
+			}
+		}
+		break
+	}
+
 	if uc, ok := uconn.Conn.(*net.UnixConn); ok {
 		_ = uc.CloseWrite()
 	}
@@ -693,7 +818,84 @@ func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 		_ = qstream.Close()
 		return
 	}
+	if sessionID != "" && qstream.entry != nil && qstream.entry.linkType == proto.LinkRelay {
+		upCh, unsub := d.subscribeDirectUpgrade(peerID)
+		defer unsub()
+		bridgeRelayPTYWithHotMigration(uconn, qstream, upCh)
+		return
+	}
 	bridgeHalfCloseBidirectional(uconn, qstream)
+}
+
+// bridgeRelayPTYWithHotMigration bridges a resumable PEER_PTY stream on LinkRelay frame-by-frame
+// so that as soon as peerID upgrades to LinkDirect, the bridge stops cleanly at a frame boundary,
+// emits PTYFrameMigrate (telling attach-pty to reattach immediately at 0ms onto LinkDirect),
+// and closes the old relay stream without terminating the remote shell or corrupting any frame.
+func bridgeRelayPTYWithHotMigration(uconn *hijackedUnixConn, qstream *trackedStream, upgradeCh <-chan struct{}) {
+	defer func() {
+		_ = uconn.Close()
+		_ = qstream.Close()
+	}()
+
+	var migrating atomic.Bool
+	bridgeDone := make(chan struct{})
+	defer close(bridgeDone)
+
+	go func() {
+		select {
+		case <-upgradeCh:
+			migrating.Store(true)
+			qstream.CancelRead(0)
+			_ = qstream.Close()
+		case <-bridgeDone:
+		}
+	}()
+
+	// Local CLI Unix Socket -> Remote Peer QUIC Stream
+	inDone := make(chan struct{})
+	go func() {
+		defer close(inDone)
+		for {
+			ft, payload, err := ReadPTYFrame(uconn)
+			if err != nil {
+				if !migrating.Load() {
+					qstream.CancelRead(0)
+					_ = qstream.Close()
+				}
+				return
+			}
+			if migrating.Load() {
+				return
+			}
+			if err := NewPTYFrameWriter(qstream).WriteFrame(ft, payload); err != nil {
+				return
+			}
+		}
+	}()
+
+	// Remote Peer QUIC Stream -> Local CLI Unix Socket (frame-aligned for zero partial corruption)
+	ufw := NewPTYFrameWriter(uconn)
+	for {
+		ft, payload, err := ReadPTYFrame(qstream)
+		if err != nil {
+			break
+		}
+		if err := ufw.WriteFrame(ft, payload); err != nil {
+			_ = qstream.Close()
+			break
+		}
+		if ft == proto.PTYFrameExit {
+			break
+		}
+	}
+
+	if migrating.Load() {
+		_ = uconn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+		_ = ufw.WriteFrame(proto.PTYFrameMigrate, nil)
+	}
+	_ = uconn.Close()
+	_ = qstream.Close()
+	<-inDone
 }
 
 func (d *Daemon) handleBridgeSFTP(w http.ResponseWriter, r *http.Request) {
@@ -1096,6 +1298,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		// Read PTY frames -> stdout
 		var readErr error
 		var exited bool
+		var migrated bool
 		var exitCode int
 		for {
 			ft, payload, err := ReadPTYFrame(bc)
@@ -1115,6 +1318,9 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 				}
 			case proto.PTYFramePong:
 				// keepalive ack
+			case proto.PTYFrameMigrate:
+				// Peer upgraded from LinkRelay -> LinkDirect; reattach immediately (0ms) onto Direct!
+				migrated = true
 			case proto.PTYFrameExit:
 				var exitPayload PTYExitPayload
 				if err := json.Unmarshal(payload, &exitPayload); err == nil {
@@ -1122,7 +1328,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 				}
 				exited = true
 			}
-			if exited {
+			if exited || migrated {
 				break
 			}
 		}
@@ -1135,6 +1341,10 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		}
 		if ctx.Err() != nil {
 			return 0, nil
+		}
+		if migrated && sessionID != "" {
+			// Seamless 0ms immediate reattach onto newly established LinkDirect QUIC connection!
+			continue
 		}
 		if sessionID == "" {
 			if errors.Is(readErr, io.EOF) {

@@ -142,6 +142,12 @@ extension AppModel {
             guard let self, let session else { return }
             self.openTabInCurrentDirectory(from: session.id)
         }
+        if let peerNodeID = state.server.peerNodeID {
+            session.onUpgradePeerDirect = { [weak self] in
+                guard let self else { return }
+                Task { await self.meshController.upgradePeerDirect(nodeID: peerNodeID) }
+            }
+        }
         session.didConnect = { [weak self] in
             guard let self else { return }
             self.start(id, automatic: true, reveal: false)
@@ -363,12 +369,14 @@ extension AppModel {
         for connection in connections.values { connection.resume() }
         checkTerminalsAfterNetworkOrWake()
         checkSFTPAfterNetworkOrWake()
+        Task { await meshController.notifyNetworkChanged() }
     }
 
     func handleNetworkRouteChanged() {
         for connection in connections.values { connection.handleNetworkRouteChange() }
         checkTerminalsAfterNetworkOrWake()
         checkSFTPAfterNetworkOrWake()
+        Task { await meshController.notifyNetworkChanged() }
     }
 
     func exportConfigurationData() throws -> Data {

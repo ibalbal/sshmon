@@ -759,6 +759,64 @@ final class MeshDaemonController: ObservableObject {
         }
     }
 
+    func upgradePeerDirect(nodeID: String) async {
+        guard !pingingNodeIDs.contains(nodeID) else { return }
+        pingingNodeIDs.insert(nodeID)
+        defer { pingingNodeIDs.remove(nodeID) }
+
+        if isDemo {
+            try? await Task.sleep(for: .milliseconds(200))
+            if let index = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
+                status.peers[index].linkType = .direct
+                status.peers[index].rttMillis = 6
+            }
+            setBanner("演示模式：已切换至 P2P 直连。", isError: false)
+            return
+        }
+
+        do {
+            let updatedPeer = try await client.upgradePeerDirect(nodeID: nodeID)
+            if let index = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
+                status.peers[index] = updatedPeer
+            } else {
+                await refreshStatusSilently()
+            }
+            if updatedPeer.linkType == .direct {
+                let rtt = updatedPeer.rttMillis > 0 ? "（\(updatedPeer.rttMillis) ms）" : ""
+                setBanner("已成功打通 P2P 直连\(rtt)。", isError: false)
+            } else {
+                setBanner("本次打洞未建立直连，仍通过安全中继保持连通（后台将持续尝试直连）。", isError: false)
+            }
+        } catch {
+            setBanner("切换 P2P 直连失败：\(cleanLabel(error.localizedDescription))", isError: true)
+        }
+    }
+
+    func updateNetPreferences(_ nextPrefs: MeshNetPreferences) async {
+        if isDemo {
+            status.netPrefs = nextPrefs
+            status.portMapStatus = nextPrefs.enablePortMap ? "upnp: 203.0.113.8:51820" : "disabled"
+            setBanner("演示模式：已更新 P2P 直连与穿透策略。", isError: false)
+            return
+        }
+
+        isBusy = true
+        defer { isBusy = false }
+        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        do {
+            let next = try await client.updateNetPreferences(nextPrefs)
+            applyStatus(next)
+            setBanner("P2P 直连与加速策略已生效。", isError: false)
+        } catch {
+            setBanner("更新网络策略失败：\(cleanLabel(error.localizedDescription))", isError: true)
+        }
+    }
+
+    func notifyNetworkChanged() async {
+        guard !isDemo, !isShuttingDown, status.running else { return }
+        try? await client.notifyNetworkChanged(timeout: 3)
+    }
+
     func refreshPeers() async {
         if isDemo {
             setBanner("演示节点状态已刷新。", isError: false)

@@ -532,17 +532,26 @@ final class SSHTerminalTests: XCTestCase {
         let menu = try XCTUnwrap(terminal.menu(for: rightClick))
         let titles = menu.items.map(\.title)
         XCTAssertTrue(titles.contains("复制"))
-        XCTAssertTrue(titles.contains("粘贴…"))
+        XCTAssertTrue(titles.contains("粘贴"))
         XCTAssertTrue(titles.contains("查找输出…"))
         XCTAssertTrue(titles.contains("清屏"))
         XCTAssertTrue(titles.contains("将 Option 作为 Meta 键"))
 
-        // Enable mouse tracking (CSI ? 1000 h): plain right-click goes to TUI, Option+right-click opens menu.
-        terminal.feed(text: "\u{1b}[?1000h")
+        // By default (1A), right-click ALWAYS opens the native context menu even when mouse tracking is enabled.
+        terminal.feed(text: "\u{1b}[?1049h\u{1b}[?1000h")
+        XCTAssertNotNil(terminal.menu(for: rightClick))
+
+        // When user explicitly opts into right-click mouse reporting, plain right-click goes to TUI,
+        // while Shift+Right-Click or Option+Right-Click still opens the context menu.
+        session.toggleAllowRightClickMouseReporting()
         XCTAssertNil(terminal.menu(for: rightClick))
+        let shiftRightClick = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: NSPoint(x: 40, y: 40), modifierFlags: [.shift],
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 1))
+        XCTAssertNotNil(terminal.menu(for: shiftRightClick))
         let optionRightClick = try XCTUnwrap(NSEvent.mouseEvent(
             with: .rightMouseDown, location: NSPoint(x: 40, y: 40), modifierFlags: [.option],
-            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 1))
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 3, clickCount: 1, pressure: 1))
         XCTAssertNotNil(terminal.menu(for: optionRightClick))
 
         XCTAssertTrue(SSHShellView.isAllowedLink("https://developer.apple.com/documentation"))

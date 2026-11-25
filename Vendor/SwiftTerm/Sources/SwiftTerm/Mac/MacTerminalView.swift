@@ -805,7 +805,6 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     public override func resizeSubviews(withOldSize oldSize: NSSize) {
         super.resizeSubviews(withOldSize: oldSize)
         updateScroller()
-        selection.active = false
         updateProgressBarFrame()
     }
     
@@ -2531,9 +2530,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// Called on mouseUp after the user finishes dragging or multi-clicking to select non-empty text.
     public var selectionCompleted: (() -> Void)?
 
+    /// Controls whether right-click is forwarded to remote mouse-reporting TUIs in alternate screen.
+    /// Defaults to `false` so right-click reliably opens the native context menu unless opted in.
+    public var allowRightClickMouseReporting: Bool = false
+
     private var mouseDownAnchor: Position?
     private var didSelectOnMouseDown = false
     private var bypassingMouseReportingForDrag = false
+    private var forwardedRightMouseDown = false
 
     private func shouldForwardMouseToTerminal(with event: NSEvent) -> Bool {
         guard allowMouseReporting, terminal.mouseMode != .off else { return false }
@@ -2543,7 +2547,39 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         return isAlternateScreen
     }
 
-    public override func mouseDown(with event: NSEvent) {
+    /// Resolves explicit (OSC 8) or implicit URL text under the given mouse event.
+    public func linkText(at event: NSEvent) -> String? {
+        guard cellDimension != nil, terminal != nil, terminal.cols > 0, terminal.rows > 0 else {
+            return nil
+        }
+        let hit = calculateMouseHit(with: event).grid
+        return terminal.link(at: .buffer(hit), mode: .explicitAndImplicit)
+    }
+
+    open override func rightMouseDown(with event: NSEvent) {
+        forwardedRightMouseDown = false
+        if allowRightClickMouseReporting && shouldForwardMouseToTerminal(with: event) && !event.modifierFlags.contains(.shift) {
+            if terminal.mouseMode.sendButtonPress() {
+                forwardedRightMouseDown = true
+                sharedMouseEvent(with: event)
+                return
+            }
+        }
+        super.rightMouseDown(with: event)
+    }
+
+    open override func rightMouseUp(with event: NSEvent) {
+        if forwardedRightMouseDown {
+            forwardedRightMouseDown = false
+            if terminal.mouseMode.sendButtonRelease() {
+                sharedMouseEvent(with: event)
+                return
+            }
+        }
+        super.rightMouseUp(with: event)
+    }
+
+    open override func mouseDown(with event: NSEvent) {
         if window?.firstResponder !== self {
             window?.makeFirstResponder(self)
         }
@@ -3054,6 +3090,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     public func iTermContent (source: Terminal, content: ArraySlice<UInt8>) {
         terminalDelegate?.iTermContent(source: self, content: content)
+    }
+
+    public func clipboardCopy(source: Terminal, content: Data) {
+        terminalDelegate?.clipboardCopy(source: self, content: content)
     }
 }
 

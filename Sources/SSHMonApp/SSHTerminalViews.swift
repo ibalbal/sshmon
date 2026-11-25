@@ -160,8 +160,6 @@ struct SSHTerminalPane: View {
                         TerminalEmulatorSurface(sessionID: session.id, view: session.terminal)
                             .equatable()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
                     } else {
                         emptyState
                     }
@@ -217,6 +215,7 @@ struct SSHTerminalPane: View {
                 openTabInCurrentDirectory(sessionID)
             }
         }
+        session.onOpenSFTP = toggleSFTP
         session.onTabShortcut = { action in
             switch action {
             case .newSameServerTab:
@@ -607,6 +606,22 @@ private struct TerminalTopToolbar: View {
                 set: { enabled in
                     if session.allowOSC52Clipboard != enabled {
                         session.toggleAllowOSC52Clipboard()
+                    }
+                }
+            ))
+            Toggle("向远程上报鼠标事件（关闭可在 tmux/vim 直接划选）", isOn: Binding(
+                get: { session.allowMouseReporting },
+                set: { enabled in
+                    if session.allowMouseReporting != enabled {
+                        session.toggleAllowMouseReporting()
+                    }
+                }
+            ))
+            Toggle("右键透传给远程应用（Shift+右键仍弹菜单）", isOn: Binding(
+                get: { session.allowRightClickMouseReporting },
+                set: { enabled in
+                    if session.allowRightClickMouseReporting != enabled {
+                        session.toggleAllowRightClickMouseReporting()
                     }
                 }
             ))
@@ -1571,6 +1586,21 @@ private struct SSHLightningStatusIndicator: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .help(connectedEndpointLabel)
 
+                if session.isRelayFallback, let upgradeAction = session.onUpgradePeerDirect {
+                    Button {
+                        upgradeAction()
+                    } label: {
+                        Text("尝试直连")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.98, green: 0.62, blue: 0.22))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("立即发起 P2P 打洞并无缝切换直连")
+                }
+
                 if !session.remoteDirectory.isEmpty {
                     Text("·")
                         .foregroundStyle(secondary.opacity(0.55))
@@ -1635,7 +1665,9 @@ private struct TerminalEmulator: NSViewRepresentable {
     }
 }
 
-private final class TerminalContainer: NSView {
+private final class TerminalContainer: NSView, FloatingDragExcluding {
+    private static let horizontalInset: CGFloat = 12
+    private static let verticalInset: CGFloat = 4
     private var terminal: SSHShellView
     init(terminal: SSHShellView) {
         self.terminal = terminal
@@ -1644,6 +1676,7 @@ private final class TerminalContainer: NSView {
         addSubview(terminal)
     }
     required init?(coder: NSCoder) { nil }
+    override var mouseDownCanMoveWindow: Bool { false }
     func install(terminal next: SSHShellView) {
         guard terminal !== next else { return }
         terminal.removeFromSuperview()
@@ -1653,7 +1686,24 @@ private final class TerminalContainer: NSView {
     }
     override func layout() {
         super.layout()
-        if !terminal.geometrySuspended, bounds.width >= 200, bounds.height >= 80, terminal.frame != bounds { terminal.frame = bounds }
+        guard !terminal.geometrySuspended else { return }
+        let insetBounds = bounds.insetBy(dx: Self.horizontalInset, dy: Self.verticalInset)
+        let targetFrame = (insetBounds.width >= 200 && insetBounds.height >= 80) ? insetBounds : bounds
+        if targetFrame.width >= 200, targetFrame.height >= 80, terminal.frame != targetFrame {
+            terminal.frame = targetFrame
+        }
+    }
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== terminal {
+            window?.makeFirstResponder(terminal)
+        }
+        terminal.mouseDown(with: event)
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        terminal.rightMouseDown(with: event)
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        terminal.menu(for: event)
     }
 }
 

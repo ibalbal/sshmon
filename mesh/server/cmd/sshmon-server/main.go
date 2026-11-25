@@ -22,6 +22,7 @@ func main() {
 	flag.StringVar(&cfg.DBDSN, "db-dsn", cfg.DBDSN, "Database DSN (file path for sqlite, standard DSN for mysql)")
 	flag.IntVar(&cfg.STUNPort1, "stun-port-1", cfg.STUNPort1, "Primary UDP STUN port (0 for ephemeral, <0 to disable)")
 	flag.IntVar(&cfg.STUNPort2, "stun-port-2", cfg.STUNPort2, "Secondary UDP STUN port (0 for ephemeral, <0 to disable)")
+	flag.IntVar(&cfg.UDPRelayPort, "udp-relay-port", cfg.UDPRelayPort, "Stateless UDP relay port (0 for ephemeral, <0 to disable)")
 	flag.StringVar(&cfg.StaticDir, "static-dir", cfg.StaticDir, "Optional path to built SPA directory (e.g. mesh/web/dist)")
 	flag.StringVar(&cfg.AdminUser, "admin-user", cfg.AdminUser, "Optional bootstrap admin username")
 	flag.StringVar(&cfg.AdminPass, "admin-pass", cfg.AdminPass, "Optional bootstrap admin password")
@@ -38,8 +39,8 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("sshmon-server listening on %s (db=%s stun=%d/%d)",
-			cfg.ListenAddr, cfg.DBDriver, srv.STUNPort1(), srv.STUNPort2())
+		log.Printf("sshmon-server listening on %s (db=%s stun=%d/%d udpRelay=%d)",
+			cfg.ListenAddr, cfg.DBDriver, srv.STUNPort1(), srv.STUNPort2(), srv.UDPRelayPort())
 		errCh <- srv.ListenAndServe()
 	}()
 

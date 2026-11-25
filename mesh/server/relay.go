@@ -77,11 +77,19 @@ func newRelayHub(srv *Server) *RelayHub {
 }
 
 func (r *RelayHub) ActiveSessions() int {
-	return int(r.activeSessions.Load())
+	total := int(r.activeSessions.Load())
+	if r.srv != nil && r.srv.udpRelay != nil {
+		total += r.srv.udpRelay.ActiveSessions()
+	}
+	return total
 }
 
 func (r *RelayHub) BytesForwarded() int64 {
-	return r.bytesForwarded.Load()
+	total := r.bytesForwarded.Load()
+	if r.srv != nil && r.srv.udpRelay != nil {
+		total += r.srv.udpRelay.BytesForwarded()
+	}
+	return total
 }
 
 // InvalidateAuthCache clears cached authorization decisions immediately (called on grant/share revoke, etc.).
@@ -162,6 +170,9 @@ func (r *RelayHub) isAuthorizedFast(nodeA, nodeB string, now time.Time) bool {
 }
 
 func (r *RelayHub) DisconnectNode(nodeID string) {
+	if r.srv != nil && r.srv.udpRelay != nil {
+		r.srv.udpRelay.DisconnectNode(nodeID)
+	}
 	r.mu.Lock()
 	c := r.conns[nodeID]
 	delete(r.conns, nodeID)
@@ -172,6 +183,9 @@ func (r *RelayHub) DisconnectNode(nodeID string) {
 }
 
 func (r *RelayHub) DisconnectUserNodes(userID string) {
+	if r.srv != nil && r.srv.udpRelay != nil {
+		r.srv.udpRelay.DisconnectUserNodes(userID)
+	}
 	var toClose []*relayConn
 	r.mu.Lock()
 	for id, c := range r.conns {
@@ -210,6 +224,28 @@ func formatPaddedNodeID(nodeID string) [relayNodeIDHeaderLen]byte {
 
 func parsePaddedNodeID(hdr []byte) string {
 	return strings.Trim(string(hdr), " \t\r\n\x00")
+}
+
+// ForwardFromUDP delivers a packet originated on stateless UDP relay into a destination peer's /relay WebSocket.
+func (r *RelayHub) ForwardFromUDP(srcNodeID, dstNodeID string, payload []byte) bool {
+	if len(srcNodeID) == 0 || len(srcNodeID) > relayNodeIDHeaderLen {
+		return false
+	}
+	r.mu.RLock()
+	destConn := r.conns[dstNodeID]
+	r.mu.RUnlock()
+	if destConn == nil {
+		return false
+	}
+	srcHdr := formatPaddedNodeID(srcNodeID)
+	outFrame := make([]byte, relayNodeIDHeaderLen+len(payload))
+	copy(outFrame[:relayNodeIDHeaderLen], srcHdr[:])
+	copy(outFrame[relayNodeIDHeaderLen:], payload)
+	if err := destConn.SendBinary(outFrame); err == nil {
+		r.bytesForwarded.Add(int64(len(payload)))
+		return true
+	}
+	return false
 }
 
 func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
@@ -349,6 +385,11 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 			if waitErr != nil {
 				continue
 			}
+		}
+
+		// Prefer stateless UDP relay if destination has an active UDP registration; fall back to WSS /relay.
+		if r.srv != nil && r.srv.udpRelay != nil && r.srv.udpRelay.ForwardToUDP(selfNodeID, peerNodeID, payload) {
+			continue
 		}
 
 		r.mu.RLock()

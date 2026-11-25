@@ -188,9 +188,87 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         }
     }
 
-    private struct RemoteLocaleNegotiation {
+    private struct RemoteLocaleNegotiation: Equatable, Sendable {
         let locale: String
         let requiresBootstrap: Bool
+    }
+
+    private enum CachedLocaleResult: Equatable, Sendable {
+        case keep
+        case negotiated(RemoteLocaleNegotiation)
+    }
+
+    private final class RemoteLocaleCache: @unchecked Sendable {
+        static let shared = RemoteLocaleCache()
+        static let ttl: TimeInterval = 30 * 60
+
+        private struct Entry {
+            let result: CachedLocaleResult
+            let expiresAt: Date
+        }
+
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+
+        func get(_ key: String, now: Date = Date()) -> CachedLocaleResult? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let entry = entries[key] else { return nil }
+            if now >= entry.expiresAt {
+                entries.removeValue(forKey: key)
+                return nil
+            }
+            return entry.result
+        }
+
+        func set(_ key: String, result: CachedLocaleResult, now: Date = Date()) {
+            lock.lock()
+            if entries.count > 128 {
+                entries = entries.filter { $0.value.expiresAt > now }
+            }
+            entries[key] = Entry(result: result, expiresAt: now.addingTimeInterval(Self.ttl))
+            lock.unlock()
+        }
+
+        func clear() {
+            lock.lock()
+            entries.removeAll()
+            lock.unlock()
+        }
+    }
+
+    static func remoteLocaleCacheKey(for config: SSHConnectionConfiguration) -> String {
+        let portPart = config.port.map(String.init) ?? ""
+        let userPart = config.username ?? ""
+        let jumpPart = config.jumpChannelID?.uuidString ?? ""
+        let peerPart = config.peerNodeID ?? ""
+        return "\(config.host)|\(portPart)|\(userPart)|\(config.usesSSHConfig ? 1 : 0)|\(jumpPart)|\(peerPart)"
+    }
+
+    static func clearRemoteLocaleCacheForTesting() {
+        RemoteLocaleCache.shared.clear()
+    }
+
+    static func seedRemoteLocaleCacheForTesting(for config: SSHConnectionConfiguration, locale: String?, requiresBootstrap: Bool = false) {
+        let key = remoteLocaleCacheKey(for: config)
+        if let locale {
+            RemoteLocaleCache.shared.set(key, result: .negotiated(RemoteLocaleNegotiation(locale: locale, requiresBootstrap: requiresBootstrap)))
+        } else {
+            RemoteLocaleCache.shared.set(key, result: .keep)
+        }
+    }
+
+    static func cachedRemoteLocaleForTesting(for config: SSHConnectionConfiguration) -> (hit: Bool, locale: String?, requiresBootstrap: Bool) {
+        let key = remoteLocaleCacheKey(for: config)
+        guard let cached = RemoteLocaleCache.shared.get(key) else {
+            return (false, nil, false)
+        }
+        switch cached {
+        case .keep:
+            return (true, nil, false)
+        case .negotiated(let neg):
+            return (true, neg.locale, neg.requiresBootstrap)
+        }
     }
 
     private static func waitForProcessExit(
@@ -318,8 +396,19 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
 
     /// Probes the authenticated mux master to ensure the remote shell has an active,
     /// installed UTF-8 locale even when `/etc/default/locale` is unset or `sshd_config`
-    /// disables `AcceptEnv LANG`.
+    /// disables `AcceptEnv LANG`. Results are cached per host for 30 minutes to eliminate
+    /// repeated serial probe subprocesses on new tabs and reconnects.
     private func probeRemoteUTF8Locale() -> RemoteLocaleNegotiation? {
+        let cacheKey = Self.remoteLocaleCacheKey(for: configuration)
+        if let cached = RemoteLocaleCache.shared.get(cacheKey) {
+            switch cached {
+            case .keep:
+                return nil
+            case .negotiated(let neg):
+                return neg
+            }
+        }
+
         let probeScript = "sh -c 'case \"$(locale charmap 2>/dev/null)\" in UTF-8|utf8|utf-8) printf KEEP; exit 0;; esac; for loc in en_US.UTF-8 C.UTF-8 C.utf8 en_US.utf8 zh_CN.UTF-8 zh_CN.utf8 UTF-8; do case \"$(LANG=\"$loc\" LC_ALL=\"$loc\" locale charmap 2>/dev/null)\" in UTF-8|utf8|utf-8) printf \"%s\" \"$loc\"; exit 0;; esac; done; for loc in $(locale -a 2>/dev/null); do case \"$loc\" in *[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) case \"$(LANG=\"$loc\" LC_ALL=\"$loc\" locale charmap 2>/dev/null)\" in UTF-8|utf8|utf-8) printf \"%s\" \"$loc\"; exit 0;; esac;; esac; done'"
         let muxPrefix = Array(SSHArguments.monitorSession(configuration, controlPath: controlPath).dropLast(2))
         // Do NOT set LC_ALL=C in probe environment, because /etc/ssh/ssh_config `SendEnv LC_*`
@@ -329,7 +418,14 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             muxPrefix + ["-o", "SendEnv=-LC_*", "-o", "SendEnv=-LANG", configuration.host, probeScript],
             environment: cleanEnv,
             timeout: 0.45
-        ), !token.isEmpty, token != "KEEP", Self.isValidLocaleIdentifier(token) else {
+        ), !token.isEmpty else {
+            return nil
+        }
+        if token == "KEEP" {
+            RemoteLocaleCache.shared.set(cacheKey, result: .keep)
+            return nil
+        }
+        guard Self.isValidLocaleIdentifier(token) else {
             return nil
         }
 
@@ -340,10 +436,14 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             environment: ["PATH": "/usr/bin:/bin", "LANG": token, "SSH_ASKPASS_REQUIRE": "never"],
             timeout: 0.3
         )
+        let negotiated: RemoteLocaleNegotiation
         if let verifyOutput, verifyOutput.uppercased() == "UTF-8" || verifyOutput.uppercased() == "UTF8" {
-            return RemoteLocaleNegotiation(locale: token, requiresBootstrap: false)
+            negotiated = RemoteLocaleNegotiation(locale: token, requiresBootstrap: false)
+        } else {
+            negotiated = RemoteLocaleNegotiation(locale: token, requiresBootstrap: !hasCustomRemoteCommand())
         }
-        return RemoteLocaleNegotiation(locale: token, requiresBootstrap: !hasCustomRemoteCommand())
+        RemoteLocaleCache.shared.set(cacheKey, result: .negotiated(negotiated))
+        return negotiated
     }
 
     public func checkAlive() async -> Bool {

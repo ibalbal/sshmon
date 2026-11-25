@@ -15,6 +15,7 @@ type Config struct {
 	DBDSN             string
 	STUNPort1         int // 3478 default, 0 for ephemeral port, <0 to disable
 	STUNPort2         int // 3479 default, 0 for ephemeral port, <0 to disable
+	UDPRelayPort      int // 3480 default, 0 for ephemeral port, <0 to disable
 	StaticDir         string
 	AdminUser         string
 	AdminPass         string
@@ -33,6 +34,7 @@ func DefaultConfig() Config {
 		DBDSN:             envOrDefault("SSHMON_DB_DSN", "./data/sshmon.db"),
 		STUNPort1:         envIntOrDefault("SSHMON_STUN_PORT_1", 3478),
 		STUNPort2:         envIntOrDefault("SSHMON_STUN_PORT_2", 3479),
+		UDPRelayPort:      envIntOrDefault("SSHMON_UDP_RELAY_PORT", 3480),
 		StaticDir:         envOrDefault("SSHMON_STATIC_DIR", ""),
 		AdminUser:         envOrDefault("SSHMON_ADMIN_USER", ""),
 		AdminPass:         envOrDefault("SSHMON_ADMIN_PASS", ""),

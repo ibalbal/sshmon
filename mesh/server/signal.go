@@ -126,18 +126,62 @@ func (c *signalConn) Close() {
 	})
 }
 
+type cachedPunchNode struct {
+	node          NodeModel
+	ownerUsername string
+	ownerDisabled bool
+	expiresAt     time.Time
+}
+
 // SignalHub manages active /ws/signal WebSocket connections per nodeId.
 type SignalHub struct {
-	srv   *Server
-	mu    sync.RWMutex
-	conns map[string]*signalConn
+	srv          *Server
+	mu           sync.RWMutex
+	conns        map[string]*signalConn
+	punchCacheMu sync.RWMutex
+	punchCache   map[string]cachedPunchNode
 }
 
 func newSignalHub(srv *Server) *SignalHub {
 	return &SignalHub{
-		srv:   srv,
-		conns: make(map[string]*signalConn),
+		srv:        srv,
+		conns:      make(map[string]*signalConn),
+		punchCache: make(map[string]cachedPunchNode),
 	}
+}
+
+func (h *SignalHub) invalidatePunchCache(nodeID string) {
+	h.punchCacheMu.Lock()
+	delete(h.punchCache, nodeID)
+	h.punchCacheMu.Unlock()
+}
+
+func (h *SignalHub) loadPunchNodeFast(nodeID string, now time.Time) (NodeModel, string, bool) {
+	h.punchCacheMu.RLock()
+	entry, ok := h.punchCache[nodeID]
+	h.punchCacheMu.RUnlock()
+	if ok && now.Before(entry.expiresAt) {
+		return entry.node, entry.ownerUsername, !entry.ownerDisabled
+	}
+
+	var node NodeModel
+	if err := h.srv.db.First(&node, "id = ?", nodeID).Error; err != nil {
+		return NodeModel{}, "", false
+	}
+	var owner UserModel
+	if err := h.srv.db.First(&owner, "id = ?", node.OwnerUserID).Error; err != nil {
+		return NodeModel{}, "", false
+	}
+
+	h.punchCacheMu.Lock()
+	h.punchCache[nodeID] = cachedPunchNode{
+		node:          node,
+		ownerUsername: owner.Username,
+		ownerDisabled: owner.Disabled,
+		expiresAt:     now.Add(5 * time.Second),
+	}
+	h.punchCacheMu.Unlock()
+	return node, owner.Username, !owner.Disabled
 }
 
 func (h *SignalHub) IsOnline(nodeID string) bool {
@@ -285,11 +329,19 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	} else {
 		peers = []proto.NodeInfo{}
 	}
+	var udpRelayPort int
+	var udpRelayToken string
+	if !node.PendingApproval && h.srv.udpRelay != nil && h.srv.udpRelay.Port() > 0 {
+		udpRelayPort = h.srv.udpRelay.Port()
+		udpRelayToken = h.srv.udpRelay.IssueToken(nodeID, now)
+	}
 	sc.Send(proto.SignalEnvelope{
-		Type:      "peers_snapshot",
-		ToNodeID:  nodeID,
-		Peers:     peers,
-		Timestamp: now.Unix(),
+		Type:          "peers_snapshot",
+		ToNodeID:      nodeID,
+		Peers:         peers,
+		UDPRelayPort:  udpRelayPort,
+		UDPRelayToken: udpRelayToken,
+		Timestamp:     now.Unix(),
 	})
 
 	if h.srv.snapshots != nil {
@@ -363,10 +415,18 @@ func (h *SignalHub) handleEnvelope(sc *signalConn, env proto.SignalEnvelope) {
 	switch env.Type {
 	case "ping":
 		_ = h.srv.db.Model(&NodeModel{}).Where("id = ?", sc.nodeID).Update("last_seen_at", now).Error
+		var udpRelayPort int
+		var udpRelayToken string
+		if h.srv.udpRelay != nil && h.srv.udpRelay.Port() > 0 {
+			udpRelayPort = h.srv.udpRelay.Port()
+			udpRelayToken = h.srv.udpRelay.IssueToken(sc.nodeID, now)
+		}
 		sc.Send(proto.SignalEnvelope{
-			Type:      "pong",
-			ToNodeID:  sc.nodeID,
-			Timestamp: now.Unix(),
+			Type:          "pong",
+			ToNodeID:      sc.nodeID,
+			UDPRelayPort:  udpRelayPort,
+			UDPRelayToken: udpRelayToken,
+			Timestamp:     now.Unix(),
 		})
 
 	case "metrics":
@@ -406,6 +466,7 @@ func (h *SignalHub) handleEnvelope(sc *signalConn, env proto.SignalEnvelope) {
 		node.LastSeenAt = now
 		node.UpdatedAt = now
 		_ = h.srv.db.Save(&node).Error
+		h.invalidatePunchCache(sc.nodeID)
 
 		h.srv.broadcastPeerUpdate(sc.nodeID)
 
@@ -419,29 +480,27 @@ func (h *SignalHub) handleEnvelope(sc *signalConn, env proto.SignalEnvelope) {
 }
 
 func (h *SignalHub) handlePunchRequest(sc *signalConn, targetNodeID string, now time.Time) {
-	authorized, _ := h.srv.checkNodePairAuth(sc.nodeID, targetNodeID, now)
+	authorized := false
+	if h.srv.relay != nil {
+		authorized = h.srv.relay.isAuthorizedFast(sc.nodeID, targetNodeID, now)
+	} else {
+		authorized, _ = h.srv.checkNodePairAuth(sc.nodeID, targetNodeID, now)
+	}
 	if !authorized {
 		return
 	}
 
-	var fromNode, toNode NodeModel
-	if err := h.srv.db.First(&fromNode, "id = ?", sc.nodeID).Error; err != nil {
+	fromNode, fromUsername, fromOK := h.loadPunchNodeFast(sc.nodeID, now)
+	if !fromOK {
 		return
 	}
-	if err := h.srv.db.First(&toNode, "id = ?", targetNodeID).Error; err != nil {
-		return
-	}
-
-	var fromOwner, toOwner UserModel
-	if err := h.srv.db.First(&fromOwner, "id = ?", fromNode.OwnerUserID).Error; err != nil || fromOwner.Disabled {
-		return
-	}
-	if err := h.srv.db.First(&toOwner, "id = ?", toNode.OwnerUserID).Error; err != nil || toOwner.Disabled {
+	toNode, toUsername, toOK := h.loadPunchNodeFast(targetNodeID, now)
+	if !toOK {
 		return
 	}
 
-	infoToForFrom := h.srv.buildPeerNodeInfoForViewer(&toNode, toOwner.Username, fromOwner.ID, now)
-	infoFromForTo := h.srv.buildPeerNodeInfoForViewer(&fromNode, fromOwner.Username, toOwner.ID, now)
+	infoToForFrom := h.srv.buildPeerNodeInfoForViewer(&toNode, toUsername, fromNode.OwnerUserID, now)
+	infoFromForTo := h.srv.buildPeerNodeInfoForViewer(&fromNode, fromUsername, toNode.OwnerUserID, now)
 
 	// Send punch_start simultaneously to BOTH fromNodeId and toNodeId.
 	envForFrom := proto.SignalEnvelope{

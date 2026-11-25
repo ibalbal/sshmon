@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	DaemonVersion  = "0.7.7"
+	DaemonVersion  = "0.7.8"
 	identityFile   = "identity.json"
 	sessionFile    = "session.json"
 	knownPeersFile = "known_peers.json"
+	netPrefsFile   = "net_prefs.json"
 )
 
 type persistedIdentity struct {
@@ -279,4 +280,35 @@ func saveKnownPeerKeys(stateDir string, pinned map[string]string) error {
 		return err
 	}
 	return WriteSecureFile(filepath.Join(stateDir, knownPeersFile), raw)
+}
+
+func defaultNetPreferences() proto.NetPreferences {
+	return proto.NetPreferences{
+		EnablePortMap:    true,
+		EnablePublicSTUN: true,
+		DirectOnly:       false,
+	}
+}
+
+func loadNetPreferences(stateDir string) proto.NetPreferences {
+	prefs := defaultNetPreferences()
+	path := filepath.Join(stateDir, netPrefsFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return prefs
+	}
+	_ = os.Chmod(path, 0600)
+	var loaded proto.NetPreferences
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		return prefs
+	}
+	return loaded
+}
+
+func saveNetPreferences(stateDir string, prefs proto.NetPreferences) error {
+	raw, err := json.MarshalIndent(prefs, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteSecureFile(filepath.Join(stateDir, netPrefsFile), raw)
 }
