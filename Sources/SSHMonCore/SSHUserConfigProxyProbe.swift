@@ -22,6 +22,7 @@ public enum SSHUserConfigProxyProbe {
 
     /// Returns true when the user's ssh config defines a proxy for `host`, or when it cannot be
     /// determined (fail safe: do not override something we could not inspect).
+    /// Blocks up to 2s (spawns `ssh -G`): never call on the main thread; use `definesProxyAsync`.
     public static func definesProxy(host: String, username: String?) -> Bool {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHost.isEmpty else { return false }
@@ -40,6 +41,14 @@ public enum SSHUserConfigProxyProbe {
         cache[key] = (value, now.addingTimeInterval(30))
         lock.unlock()
         return value
+    }
+
+    /// Runs the probe off the calling actor so UI threads are never blocked by `ssh -G`
+    /// (e.g. slow `Match exec` rules in the user's config).
+    public static func definesProxyAsync(host: String, username: String?) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            definesProxy(host: host, username: username)
+        }.value
     }
 
     private static func runProbe(host: String, username: String) -> Bool {
@@ -68,6 +77,7 @@ public enum SSHUserConfigProxyProbe {
         }
         if done.wait(timeout: .now() + .seconds(2)) == .timedOut {
             process.terminate()
+            process.waitUntilExit()
             return true
         }
         process.waitUntilExit()

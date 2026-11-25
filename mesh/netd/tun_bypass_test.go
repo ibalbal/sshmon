@@ -258,3 +258,24 @@ default            192.168.1.1        UGScIg                en0
 		t.Fatal("public server behind a default-route TUN should be bypassed")
 	}
 }
+
+func TestHasProxyTUNIsGlobalNotPerProbe(t *testing.T) {
+	// Even when the server IP / a DNS IP is explicitly routed direct via en0, a proxy TUN is present,
+	// so MagicSock's shared UDP socket must still be pinned for other peers.
+	table := sampleProxyTUNTable + "139.224.194.32     192.168.10.1       UGHS                  en0\n223.5.5.5          192.168.10.1       UGHS                  en0\n"
+	entries := parseNetstatRoutes(table, false)
+	if decideBypassForRoute(entries, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("explicitly direct-routed server IP should not need per-dial bypass")
+	}
+	if !hasProxyTUN(entries) {
+		t.Fatal("proxy TUN must still be detected for the shared mesh UDP socket")
+	}
+	splitVPN := parseNetstatRoutes(`Destination Gateway Flags Netif Expire
+default            192.168.1.1        UGScg                 en0
+10                 link#20            UCS                 utun2
+100.64/10          link#21            UCS                 utun3
+`, false)
+	if hasProxyTUN(splitVPN) {
+		t.Fatal("split-tunnel VPNs (10/8, 100.64/10) are not proxy TUNs")
+	}
+}

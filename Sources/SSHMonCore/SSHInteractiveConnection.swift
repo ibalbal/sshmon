@@ -992,12 +992,9 @@ extension ServerDefinition {
                                  bypassTUN: Bool = false) -> SSHConnectionConfiguration {
         let method: SSHAuthenticationMethod
         switch authentication { case .password: method = .password; case .privateKey: method = .privateKey; case .agent: method = .automatic }
-        // Only the A-side TCP socket is ever touched. A user-defined ProxyCommand/ProxyJump in
-        // ~/.ssh/config wins: we never replace it with our direct-dial bypass.
-        // (App jump hosts run with -F /dev/null, so only direct hosts consult the user's config.)
+        // `bypassTUN` must already account for the user's own ssh config (see
+        // SSHUserConfigProxyProbe); this function stays synchronous and side-effect free.
         let effectiveBypass = bypassTUN && peerNodeID == nil
-            && !(usesSSHConfig && jumpChannelID == nil
-                 && SSHUserConfigProxyProbe.definesProxy(host: host, username: username))
         var result = SSHConnectionConfiguration(
             identifier: id.uuidString,
             host: host,

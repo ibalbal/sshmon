@@ -91,7 +91,7 @@ final class ConnectionController {
                     )
                 } else {
                     var directBypassTUN = false
-                    if let candidateNetd = SSHAppSupport.directBypassNetdURL(
+                    if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
                         for: server, globalEnabled: model?.sshBypassTUNProvider?() ?? RuntimeOptions.preferredSSHBypassTUNEnabled(),
                         netdProvider: { model?.netdURLProvider?() }) {
                         resolvedNetdURL = candidateNetd

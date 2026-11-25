@@ -181,6 +181,8 @@ type MagicSock struct {
 
 	keepalivePeriod time.Duration
 	bypassTUN       atomic.Bool
+	boundIfIdx4     atomic.Int64 // last IP_BOUND_IF applied to udpConn (-1 = never applied)
+	boundIfIdx6     atomic.Int64
 	closedCh        chan struct{}
 	closeOnce       sync.Once
 }
@@ -233,6 +235,8 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		keepalivePeriod: defaultKeepalivePeriod,
 		closedCh:        make(chan struct{}),
 	}
+	m.boundIfIdx4.Store(-1)
+	m.boundIfIdx6.Store(-1)
 	m.relayDialer = &websocket.Dialer{
 		HandshakeTimeout: 8 * time.Second,
 		ReadBufferSize:   32 * 1024,
@@ -265,38 +269,27 @@ func (m *MagicSock) SetBypassTUN(enabled bool) {
 	m.RefreshBypassTUNBinding()
 }
 
-// Probe destinations used to decide whether the main UDP sockets would be routed into a proxy TUN
-// before the relay server address is known.
-var (
-	bypassProbeV4 = netip.MustParseAddr("223.5.5.5")
-	bypassProbeV6 = netip.MustParseAddr("2400:3200::1")
-)
-
-// RefreshBypassTUNBinding re-evaluates IP_BOUND_IF on MagicSock's main UDP sockets. They are pinned
-// to the physical NIC only while the system route toward the sshmon server goes into a proxy TUN;
-// otherwise the binding is cleared and the OS routes normally (no interference).
+// RefreshBypassTUNBinding re-evaluates IP_BOUND_IF on MagicSock's main UDP sockets: pinned to the
+// primary physical NIC while a proxy-style TUN is present, cleared (normal OS routing) otherwise.
+// setsockopt is only issued when the chosen interface actually changes.
 func (m *MagicSock) RefreshBypassTUNBinding() {
 	if !supportsPhysicalInterfaceBind() {
 		return
 	}
 	ifIdx4, ifIdx6 := 0, 0
 	if m.bypassTUN.Load() {
-		probe4 := bypassProbeV4
-		m.udpRelayMu.RLock()
-		if m.udpRelayAddr != nil {
-			if ip, ok := netip.AddrFromSlice(m.udpRelayAddr.IP); ok && ip.Unmap().Is4() {
-				probe4 = ip.Unmap()
-			}
-		}
-		m.udpRelayMu.RUnlock()
-		ifIdx4 = bypassInterfaceFor(probe4)
+		ifIdx4 = meshUDPBindInterface(false)
 		if m.udp6Conn != nil {
-			ifIdx6 = bypassInterfaceFor(bypassProbeV6)
+			ifIdx6 = meshUDPBindInterface(true)
 		}
 	}
-	setUDPConnBoundInterface(m.udpConn, false, ifIdx4)
+	if prev := m.boundIfIdx4.Swap(int64(ifIdx4)); prev != int64(ifIdx4) {
+		setUDPConnBoundInterface(m.udpConn, false, ifIdx4)
+	}
 	if m.udp6Conn != nil {
-		setUDPConnBoundInterface(m.udp6Conn, true, ifIdx6)
+		if prev := m.boundIfIdx6.Swap(int64(ifIdx6)); prev != int64(ifIdx6) {
+			setUDPConnBoundInterface(m.udp6Conn, true, ifIdx6)
+		}
 	}
 }
 
@@ -1917,9 +1910,6 @@ func (m *MagicSock) ConfigureUDPRelay(serverURL string, port int, tokenB64 strin
 	}
 	m.udpRelayMu.Unlock()
 
-	if addrChanged && m.bypassTUN.Load() {
-		m.RefreshBypassTUNBinding()
-	}
 	// Immediately register & probe UDP relay reachability
 	m.sendUDPRelayRegister()
 }

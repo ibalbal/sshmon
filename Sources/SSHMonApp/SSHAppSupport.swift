@@ -3,14 +3,21 @@ import SSHMonCore
 
 enum SSHAppSupport {
     /// Resolves the netd helper to use for an A-side TUN bypass of a direct (non-Mesh) SSH host,
-    /// or nil when the bypass is off for this host or the helper is unavailable.
-    static func directBypassNetdURL(for server: ServerDefinition,
+    /// or nil when the bypass is off for this host, the helper is unavailable, or the user's own
+    /// ~/.ssh/config already defines a ProxyCommand/ProxyJump for it (never overridden).
+    /// The `ssh -G` probe runs off the main actor.
+    @MainActor static func directBypassNetdURL(for server: ServerDefinition,
                                     globalEnabled: Bool,
-                                    netdProvider: () -> URL?) -> URL? {
+                                    netdProvider: () -> URL?) async -> URL? {
         guard server.peerNodeID == nil,
               server.tunBypassPolicy.resolvesToBypass(globalEnabled: globalEnabled),
               let candidate = netdProvider() ?? netdURL(),
               FileManager.default.isExecutableFile(atPath: candidate.path) else { return nil }
+        // App jump hosts run with -F /dev/null, so only direct hosts consult the user's config.
+        if server.usesSSHConfig && server.jumpChannelID == nil,
+           await SSHUserConfigProxyProbe.definesProxyAsync(host: server.host, username: server.username) {
+            return nil
+        }
         return candidate
     }
 

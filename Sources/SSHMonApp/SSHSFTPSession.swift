@@ -360,7 +360,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                         }
                     }
                     var directBypassTUN = false
-                    if let candidateNetd = SSHAppSupport.directBypassNetdURL(
+                    if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
                         for: self.server, globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled(),
                         netdProvider: { self.netdURLProvider() }) {
                         resolvedNetdURL = candidateNetd

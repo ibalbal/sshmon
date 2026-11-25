@@ -511,6 +511,36 @@ func shouldBypassTUNFor(ip netip.Addr) bool {
 	return decideBypassForRoute(snap.v6, u)
 }
 
+// hasProxyTUN reports whether a proxy-style TUN (a virtual interface owning a default route or
+// very broad split routes) is present in the given routing table.
+func hasProxyTUN(entries []routeEntry) bool {
+	for _, e := range entries {
+		if e.prefix.Bits() < 8 && isVirtualInterfaceName(e.iface) {
+			return true
+		}
+	}
+	return false
+}
+
+// meshUDPBindInterface returns the physical interface MagicSock's main UDP socket should be pinned
+// to, or 0 for normal routing. That socket talks to many peers, so the decision is global: pin while
+// a proxy TUN is capturing general traffic, regardless of how one particular IP happens to be routed.
+func meshUDPBindInterface(v6 bool) int {
+	if !supportsPhysicalInterfaceBind() {
+		return 0
+	}
+	snap := getRoutingSnapshot()
+	entries := snap.v4
+	if v6 {
+		entries = snap.v6
+	}
+	if !hasProxyTUN(entries) {
+		return 0
+	}
+	idx, _ := selectPrimaryPhysicalInterface(v6)
+	return idx
+}
+
 // bypassInterfaceFor returns the physical interface to pin a socket to for ip, or 0 when the
 // socket should keep normal system routing.
 func bypassInterfaceFor(ip netip.Addr) int {
@@ -848,6 +878,7 @@ func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool
 	}
 
 	var lastErr error
+	triedPinned := false
 	for _, ip := range addrs {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -871,6 +902,7 @@ func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool
 				attempt = half
 			}
 		}
+		triedPinned = true
 		actx, cancel := context.WithTimeout(ctx, attempt)
 		conn, derr := plainDial(actx, dialNet, target, makeBindInterfaceControl(ifIdx))
 		cancel()
@@ -881,6 +913,10 @@ func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if !triedPinned && lastErr != nil {
+		// Every candidate already went through normal system routing; retrying would only double the wait.
+		return nil, lastErr
 	}
 	// Last resort: exactly what the system would have done without the bypass.
 	if conn, derr := plainDial(ctx, network, addr, nil); derr == nil {
