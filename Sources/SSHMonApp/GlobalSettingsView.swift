@@ -609,6 +609,7 @@ private struct SystemAndCrossDevicePageView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var meshController: MeshDaemonController
     @ObservedObject var options: RuntimeOptions
+    @ObservedObject private var localNetworkService = LocalNetworkPermissionService.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -621,6 +622,37 @@ private struct SystemAndCrossDevicePageView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     WatchBridgeSettingsView(model: model, meshController: meshController)
+
+                    SettingsSection(
+                        title: "本地网络权限（macOS 15+）",
+                        subtitle: nil,
+                        badge: nil
+                    ) {
+                        SettingsRow(
+                            title: "局域网 SSH 与组网直连权限",
+                            subtitle: localNetworkService.statusSummary,
+                            icon: nil
+                        ) {
+                            HStack(spacing: 8) {
+                                Button("检测 / 申请权限") {
+                                    localNetworkService.triggerAuthorizationIfNeeded(force: true)
+                                }
+                                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                                .disabled(model.isDemo)
+                                Button("本地网络设置…") {
+                                    localNetworkService.openLocalNetworkSettings()
+                                }
+                                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                            }
+                        }
+                        if localNetworkService.isDenied {
+                            SettingsNote(
+                                text: "如终端内命令提示「No route to host / 无本地网络权限」，请先在系统设置中开启 SSH Mon 的本地网络权限，然后重连终端或重启应用。",
+                                icon: "exclamationmark.triangle",
+                                tone: MonitorColor.copper
+                            )
+                        }
+                    }
 
                     SettingsSection(
                         title: "系统登录启动",

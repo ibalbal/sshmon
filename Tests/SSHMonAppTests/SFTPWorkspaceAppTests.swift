@@ -13,54 +13,42 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         dock.panel.orderFrontRegardless()
         let hostID = model.servers[0].id
 
-        // 1. Hover/open Server Info only (320 pt)
+        // 1. Hover/open Server Info only (320 pt floating preview)
         dock.session.open(hostID)
         try await settle(dock.presentation)
         let monitorOnlyWidth = dock.preview.frame.width
         XCTAssertEqual(monitorOnlyWidth, 320, accuracy: 1)
-        XCTAssertFalse(dock.session.terminalExpanded)
-        XCTAssertFalse(dock.session.sftpExpanded)
+        XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
 
-        // 2. Click SFTP on Monitor -> opens SFTP on Monitor's right (641 pt) and stays persistent on app switch (Finder drag)
+        // 2. Click SFTP on Monitor -> dismisses hover preview & opens standard macOS Workspace window with [Monitor | SFTP]
         dock.openSFTP(for: hostID)
-        try await settle(dock.presentation)
-        XCTAssertTrue(dock.session.sftpExpanded)
-        XCTAssertFalse(dock.session.terminalExpanded)
-        XCTAssertEqual(dock.preview.frame.width, 641, accuracy: 2)
-        XCTAssertNotNil(dock.presentation.sftp)
-        dock.applicationActivated(processIdentifier: -1)
-        dock.closeIfOutside()
-        XCTAssertEqual(dock.session.previewID, hostID, "Expanded SFTP preview must stay open when switching to Finder to drag files")
-        XCTAssertTrue(dock.preview.isVisible)
+        XCTAssertFalse(dock.preview.isVisible, "Opening SFTP must dismiss floating hover preview")
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        XCTAssertTrue(workspace.window.canBecomeMain)
+        XCTAssertTrue(workspace.window.styleMask.contains(.miniaturizable))
+        XCTAssertEqual(workspace.window.level, .normal)
+        XCTAssertNotNil(workspace.presentation.sftp)
+        XCTAssertNil(workspace.presentation.terminal)
+        XCTAssertTrue(workspace.window.isVisible)
 
-        // 3. Open SSH Terminal -> expands to 3-column workspace [Monitor | Terminal | SFTP]
+        // 3. Open SSH Terminal -> merges into same standard Workspace window as [Monitor | Terminal | SFTP]
         dock.openTerminal(for: hostID)
-        try await settle(dock.presentation)
-        XCTAssertTrue(dock.session.terminalExpanded)
-        XCTAssertTrue(dock.session.sftpExpanded)
-        XCTAssertNotNil(dock.presentation.terminal)
-        XCTAssertNotNil(dock.presentation.sftp)
-        XCTAssertGreaterThan(dock.preview.frame.width, 1000)
+        XCTAssertEqual(model.workspaceWindows.count, 1)
+        XCTAssertNotNil(workspace.presentation.terminal)
+        XCTAssertNotNil(workspace.presentation.sftp)
+        XCTAssertGreaterThan(workspace.window.frame.width, 900)
 
-        // 4. Close Terminal ONLY -> returns to [Monitor | SFTP] (641 pt) without closing SFTP
-        dock.session.closeTerminalPane()
-        try await settle(dock.presentation)
-        XCTAssertFalse(dock.session.terminalExpanded)
-        XCTAssertTrue(dock.session.sftpExpanded)
-        XCTAssertNil(dock.presentation.terminal)
-        XCTAssertNotNil(dock.presentation.sftp)
-        XCTAssertEqual(dock.preview.frame.width, 641, accuracy: 2)
+        // 4. Collapse Terminal ONLY while SFTP is open -> keeps SFTP open in the Workspace window
+        workspace.collapseTerminal()
+        XCTAssertNil(workspace.presentation.terminal)
+        XCTAssertNotNil(workspace.presentation.sftp)
 
-        // 5. Reopen Terminal, then close SFTP ONLY -> returns to [Monitor | Terminal] (961 pt) without closing Terminal
+        // 5. Reopen Terminal, then close SFTP ONLY -> returns to [Monitor | Terminal] without closing Terminal
         dock.openTerminal(for: hostID)
-        try await settle(dock.presentation)
-        dock.session.closeSFTPPane()
-        try await settle(dock.presentation)
-        XCTAssertTrue(dock.session.terminalExpanded)
-        XCTAssertFalse(dock.session.sftpExpanded)
-        XCTAssertNotNil(dock.presentation.terminal)
-        XCTAssertNil(dock.presentation.sftp)
-        XCTAssertEqual(dock.preview.frame.width, 961, accuracy: 2)
+        workspace.collapseSFTP()
+        XCTAssertNotNil(workspace.presentation.terminal)
+        XCTAssertNil(workspace.presentation.sftp)
+        XCTAssertTrue(workspace.window.isVisible)
 
         dock.shutdown()
         await model.shutdown()
@@ -203,12 +191,12 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)
-        try await settle(dock.presentation)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
 
         // 1. Interactive divider column width adjustment
-        dock.presentation.applyInteractiveColumnWidths(monitorWidth: 260, sftpWidth: 380)
-        XCTAssertEqual(dock.presentation.monitorWidth, 260, accuracy: 0.5)
-        XCTAssertEqual(dock.presentation.sftpWidth, 380, accuracy: 0.5)
+        workspace.presentation.applyInteractiveColumnWidths(monitorWidth: 260, sftpWidth: 380)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 260, accuracy: 0.5)
+        XCTAssertEqual(workspace.presentation.sftpWidth, 380, accuracy: 0.5)
 
         let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
         sftp.navigate(to: "/etc/nginx")
@@ -297,7 +285,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)
-        try await settle(dock.presentation)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
 
         // 1. Shell path escaping for Finder & SFTP drag-into-terminal
         XCTAssertEqual(
@@ -325,17 +313,17 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostTabs = model.sessions(for: hostID)
         XCTAssertEqual(hostTabs.count, 2)
         let secondTab = try XCTUnwrap(hostTabs.last)
-        XCTAssertEqual(dock.session.activeTerminalTabID, secondTab.id)
+        XCTAssertEqual(workspace.terminalSession?.id, secondTab.id)
 
         secondTab.onTabShortcut?(.stepTab(-1))
-        XCTAssertEqual(dock.session.activeTerminalTabID, firstTab.id)
+        XCTAssertEqual(workspace.terminalSession?.id, firstTab.id)
 
         firstTab.onTabShortcut?(.selectIndex(9)) // Cmd+9 jumps to last tab
-        XCTAssertEqual(dock.session.activeTerminalTabID, secondTab.id)
+        XCTAssertEqual(workspace.terminalSession?.id, secondTab.id)
 
         secondTab.onTabShortcut?(.closeCurrentTab) // Cmd+W closes only active tab from visible tab bar
-        XCTAssertEqual(dock.session.visibleTerminalTabIDs, [firstTab.id])
-        XCTAssertEqual(dock.session.activeTerminalTabID, firstTab.id)
+        XCTAssertEqual(workspace.openTabs.map(\.id), [firstTab.id])
+        XCTAssertEqual(workspace.terminalSession?.id, firstTab.id)
 
         // 4. Monitoring -> Terminal closed-loop command dispatch
         model.runTerminalCommand(for: hostID, command: "docker logs -f --tail 100 'api-server'", execute: true)

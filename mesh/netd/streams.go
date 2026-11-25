@@ -158,6 +158,18 @@ func (pw *PTYFrameWriter) WriteExit(exitCode int) error {
 	return pw.WriteFrame(proto.PTYFrameExit, raw)
 }
 
+func (pw *PTYFrameWriter) WriteClose() error {
+	return pw.WriteFrame(proto.PTYFrameClose, nil)
+}
+
+func (pw *PTYFrameWriter) WritePing() error {
+	return pw.WriteFrame(proto.PTYFramePing, nil)
+}
+
+func (pw *PTYFrameWriter) WritePong() error {
+	return pw.WriteFrame(proto.PTYFramePong, nil)
+}
+
 func ReadPTYFrame(r io.Reader) (byte, []byte, error) {
 	var hdr [5]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -276,7 +288,11 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 		_ = bs.Close()
 
 	case proto.StreamPeerPTY:
-		d.serveInboundPTY(streamCtx, bs, req, linkType)
+		if sanitizePTYSessionID(req.SessionID) != "" {
+			d.servePersistentInboundPTY(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+		} else {
+			d.serveInboundPTY(streamCtx, bs, req, linkType)
+		}
 
 	case proto.StreamPeerSFTP:
 		d.serveInboundSFTP(streamCtx, bs, linkType)

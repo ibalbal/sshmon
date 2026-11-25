@@ -35,6 +35,10 @@ extension AppModel {
 
     func openTabInCurrentDirectory(from sourceTabID: UUID) {
         guard let source = session(byTabID: sourceTabID) else { return }
+        if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(sourceTabID) }) {
+            ownerWorkspace.openTabInCurrentDirectory(from: sourceTabID)
+            return
+        }
         if let ownerPanel = panels.values.first(where: { $0.hasOpenTab(sourceTabID) }) {
             ownerPanel.openTabInCurrentDirectory(from: sourceTabID)
             return
@@ -44,6 +48,77 @@ extension AppModel {
             return
         }
         panels[source.server.id]?.openTabInCurrentDirectory(from: sourceTabID)
+    }
+
+    func notifyWorkspaceSessionsChanged() {
+        objectWillChange.send()
+    }
+
+    func obtainTerminalSessionForWorkspace(hostID: UUID, in target: WorkspaceWindowController) -> SSHTerminalSession? {
+        if let existing = existingTerminalSession(for: hostID) {
+            let ownedElsewhere = workspaceWindows.contains { $0 !== target && $0.hasOpenTab(existing.id) }
+            if !ownedElsewhere {
+                return existing
+            }
+        }
+        return createAdditionalTerminalSession(for: hostID)
+    }
+
+    private func registerWorkspaceWindow(_ controller: WorkspaceWindowController) {
+        controller.onDidClose = { [weak self] closed in
+            guard let self else { return }
+            self.workspaceWindows.removeAll { $0 === closed }
+            self.objectWillChange.send()
+            self.standardWindowsDidChange?(false)
+        }
+        controller.onWindowStateChanged = { [weak self] activate in
+            guard let self else { return }
+            self.objectWillChange.send()
+            self.standardWindowsDidChange?(activate)
+        }
+        workspaceWindows.append(controller)
+    }
+
+    @discardableResult
+    func openWorkspaceTerminal(for id: UUID, inNewWindow: Bool = false) -> WorkspaceWindowController? {
+        guard !isUpdatingServers, !isShuttingDown, states[id] != nil else { return nil }
+        strip?.closePreview()
+        panels[id]?.collapseTerminal()
+
+        let controller: WorkspaceWindowController
+        if !inNewWindow,
+           let existing = workspaceWindows.first(where: { $0.isOpenInDock && $0.openTerminalHostIDs.contains(id) })
+            ?? primaryWorkspaceWindow {
+            controller = existing
+        } else {
+            let offset = CGFloat(workspaceWindows.count % 6) * 28
+            let created = WorkspaceWindowController(model: self, initialHostID: id, cascadeOffset: offset)
+            registerWorkspaceWindow(created)
+            controller = created
+        }
+        controller.openTerminal(for: id, focus: true)
+        return controller
+    }
+
+    @discardableResult
+    func openWorkspaceSFTP(for id: UUID, inNewWindow: Bool = false) -> WorkspaceWindowController? {
+        guard !isUpdatingServers, !isShuttingDown, states[id] != nil else { return nil }
+        strip?.closePreview()
+        panels[id]?.collapseSFTP()
+
+        let controller: WorkspaceWindowController
+        if !inNewWindow,
+           let existing = workspaceWindows.first(where: { $0.isOpenInDock && $0.containsHost(id) })
+            ?? primaryWorkspaceWindow {
+            controller = existing
+        } else {
+            let offset = CGFloat(workspaceWindows.count % 6) * 28
+            let created = WorkspaceWindowController(model: self, initialHostID: id, cascadeOffset: offset)
+            registerWorkspaceWindow(created)
+            controller = created
+        }
+        controller.openSFTP(for: id, focus: true)
+        return controller
     }
 
     private func makeTerminalSession(for id: UUID) -> SSHTerminalSession? {
@@ -158,74 +233,43 @@ extension AppModel {
     }
 
     func openSFTP(for id: UUID, toggle: Bool = true) {
-        guard !isUpdatingServers, let session = sftpSession(for: id), let panel = panels[id] else { return }
-        strip?.handoffTerminalPreview(for: id)
-        detachedHostIDs.insert(id)
-        if panel.sftpSession != nil && (!toggle || !panel.panel.isVisible) {
-            panel.presentSFTP(session, animated: false)
-        } else {
-            panel.toggleSFTP(session)
-        }
-        persistDetachedPanels()
-        refreshDetailVisibility()
+        _ = openWorkspaceSFTP(for: id, inNewWindow: false)
     }
 
     func detachWorkspace(for id: UUID, expandTerminal: Bool, expandSFTP: Bool) {
         guard !isUpdatingServers, let panel = panels[id] else { return }
         strip?.handoffTerminalPreview(for: id)
+        if expandTerminal || expandSFTP {
+            if expandTerminal {
+                _ = openWorkspaceTerminal(for: id, inNewWindow: false)
+            }
+            if expandSFTP {
+                _ = openWorkspaceSFTP(for: id, inNewWindow: false)
+            }
+            return
+        }
         detachedHostIDs.insert(id)
-        if expandTerminal, let termSession = terminalSession(for: id) {
-            let hostTabs = sessions(for: id)
-            panel.syncTabs(hostTabs, active: termSession)
-        }
-        if expandSFTP, let fileSession = sftpSession(for: id) {
-            panel.presentSFTP(fileSession, animated: false)
-        } else {
-            panel.show()
-            panel.panel.makeKeyAndOrderFront(nil)
-        }
-        if expandTerminal, let termSession = panel.terminalSession {
-            termSession.activate(in: panel.panel, focus: true)
-        }
+        panel.show()
+        panel.panel.makeKeyAndOrderFront(nil)
         persistDetachedPanels()
         refreshDetailVisibility()
     }
 
     func openTerminal(for id: UUID, toggle: Bool = true) {
-        guard !isUpdatingServers, let session = terminalSession(for: id), let panel = panels[id] else { return }
-        let hostTabs = sessions(for: id)
-        strip?.handoffTerminalPreview(for: id)
-        detachedHostIDs.insert(id)
-        if panel.terminalSession != nil && (!toggle || !panel.panel.isVisible) {
-            panel.syncTabs(hostTabs, active: session)
-            panel.show()
-            panel.panel.makeKeyAndOrderFront(nil)
-            session.activate(in: panel.panel, focus: true)
-        } else {
-            panel.toggleTerminal(session, initialTabs: hostTabs)
-        }
-        persistDetachedPanels()
-        refreshDetailVisibility()
+        _ = openWorkspaceTerminal(for: id, inNewWindow: false)
     }
 
     func runTerminalCommand(for id: UUID, command: String, execute: Bool = true) {
         guard !isUpdatingServers else { return }
-        if !detachedHostIDs.contains(id),
-           let strip,
-           strip.preview.isVisible,
-           strip.session.previewID == id {
-            if !strip.session.terminalExpanded {
-                strip.openTerminal(for: id)
-            }
-            (existingTerminalSession(for: id) ?? terminalSession(for: id))?
-                .sendShellCommand(command, execute: execute)
-            return
+        if let controller = openWorkspaceTerminal(for: id, inNewWindow: false) {
+            controller.terminalSession?.sendShellCommand(command, execute: execute)
         }
-        openTerminal(for: id, toggle: false)
-        existingTerminalSession(for: id)?.sendShellCommand(command, execute: execute)
     }
 
     func discardTerminal(for id: UUID) {
+        for workspace in workspaceWindows {
+            workspace.removeHostSessions(id)
+        }
         panels[id]?.collapseTerminal()
         panels[id]?.collapseSFTP()
         strip?.collapseTerminal(for: id)
@@ -243,7 +287,7 @@ extension AppModel {
     func showTerminalPreview() {
         guard isDemo, let id = selectedID else { return }
         showStrip()
-        strip?.openTerminal(for: id)
+        _ = openWorkspaceTerminal(for: id)
     }
 
     func persistDetachedPanels() {
@@ -299,6 +343,10 @@ extension AppModel {
 
     func checkTerminalsAfterNetworkOrWake() {
         for terminal in terminalSessions { terminal.handleNetworkOrWakeChange() }
+    }
+
+    func triggerTerminalAutoReconnectAfterNetworkRecovery() {
+        for terminal in terminalSessions { terminal.triggerAutoReconnectIfNeeded() }
     }
 
     func checkSFTPAfterNetworkOrWake() {

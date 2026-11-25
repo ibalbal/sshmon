@@ -177,6 +177,10 @@ enum SSHTerminalAppearance {
     private static let fontSizeKey = "terminal.fontSize.v1"
     private static let optionAsMetaKey = "terminal.optionAsMeta.v1"
     private static let confirmMultilinePasteKey = "terminal.confirmMultilinePaste.v1"
+    private static let copyOnSelectKey = "terminal.copyOnSelect.v1"
+    private static let allowOSC52ClipboardKey = "terminal.allowOSC52Clipboard.v1"
+    private static let autoReconnectKey = "terminal.autoReconnect.v1"
+    private static let antiIdleEnabledKey = "terminal.antiIdle.v1"
     private static let themeKey = "terminal.colorTheme.v1"
     private static let fontFamilyKey = "terminal.fontFamily.v1"
 
@@ -257,6 +261,38 @@ enum SSHTerminalAppearance {
 
     static func savePreferredConfirmMultilinePaste(_ enabled: Bool, defaults: UserDefaults? = .standard) {
         defaults?.set(enabled, forKey: confirmMultilinePasteKey)
+    }
+
+    static func preferredCopyOnSelect(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: copyOnSelectKey) as? Bool ?? true
+    }
+
+    static func savePreferredCopyOnSelect(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: copyOnSelectKey)
+    }
+
+    static func preferredAllowOSC52Clipboard(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: allowOSC52ClipboardKey) as? Bool ?? true
+    }
+
+    static func savePreferredAllowOSC52Clipboard(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: allowOSC52ClipboardKey)
+    }
+
+    static func preferredAutoReconnect(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: autoReconnectKey) as? Bool ?? true
+    }
+
+    static func savePreferredAutoReconnect(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: autoReconnectKey)
+    }
+
+    static func preferredAntiIdleEnabled(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: antiIdleEnabledKey) as? Bool ?? false
+    }
+
+    static func savePreferredAntiIdleEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: antiIdleEnabledKey)
     }
 
     static func preferredTheme(defaults: UserDefaults? = .standard) -> TerminalColorTheme {

@@ -67,6 +67,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             let oldValue = tabState.status
             tabState.status = newValue
             if newValue != oldValue {
+                TerminalActivityAssertion.shared.setActive(id, active: !isDemo && (newValue == .connecting || newValue == .connected))
                 reconcileActivityTransition()
             }
         }
@@ -92,6 +93,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var isPinned = true
     private(set) var optionAsMeta = false
     private(set) var confirmMultilinePaste = true
+    private(set) var copyOnSelect = true
+    private(set) var allowOSC52Clipboard = true
+    private(set) var autoReconnectEnabled = true
+    private(set) var antiIdleEnabled = false
+    private(set) var copiedBannerVisible = false
+    private(set) var isAutoReconnecting = false
+    private(set) var autoReconnectAttempt = 0
     private(set) var pendingMultilinePaste: PendingMultilinePaste?
     private(set) var colorTheme: TerminalColorTheme {
         didSet {
@@ -181,6 +189,14 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored private var progressTimeoutToken = UUID()
     @ObservationIgnored private var bellTask: Task<Void, Never>?
     @ObservationIgnored private var bellToken = UUID()
+    @ObservationIgnored private var copiedBannerTask: Task<Void, Never>?
+    @ObservationIgnored private var copiedBannerToken = UUID()
+    @ObservationIgnored private var autoReconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var autoReconnectToken = UUID()
+    @ObservationIgnored private var antiIdleTask: Task<Void, Never>?
+    @ObservationIgnored private var antiIdleToken = UUID()
+    @ObservationIgnored private var userInitiatedStop = false
+    @ObservationIgnored private var lastConnectedDirectory: String?
     @ObservationIgnored private var queuedCommandAfterConnect: (command: String, execute: Bool)?
     private static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")
     @ObservationIgnored private var preferencesCancellable: AnyCancellable?
@@ -295,11 +311,19 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
         let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
+        let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect()
+        let initialAllowOSC52 = isDemo ? true : SSHTerminalAppearance.preferredAllowOSC52Clipboard()
+        let initialAutoReconnect = isDemo ? false : SSHTerminalAppearance.preferredAutoReconnect()
+        let initialAntiIdle = isDemo ? false : SSHTerminalAppearance.preferredAntiIdleEnabled()
         let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
         let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
         fontSize = initialFontSize
         optionAsMeta = initialOptionAsMeta
         confirmMultilinePaste = initialConfirmPaste
+        copyOnSelect = initialCopyOnSelect
+        allowOSC52Clipboard = initialAllowOSC52
+        autoReconnectEnabled = initialAutoReconnect
+        antiIdleEnabled = initialAntiIdle
         colorTheme = initialTheme
         canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme)
         fontFamily = initialFontFamily
@@ -313,6 +337,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.acceptsShellInput = false
         terminal.optionAsMetaKey = initialOptionAsMeta
         terminal.confirmMultilinePasteEnabled = initialConfirmPaste
+        terminal.copyOnSelectEnabled = initialCopyOnSelect
+        terminal.allowOSC52ClipboardEnabled = initialAllowOSC52
         SSHTerminalAppearance.apply(
             to: terminal,
             fontSize: initialFontSize,
@@ -335,6 +361,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.resetFontRequested = { [weak self] in self?.resetFont() }
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.toggleOptionAsMetaRequested = { [weak self] in self?.toggleOptionAsMeta() }
+        terminal.toggleCopyOnSelectRequested = { [weak self] in self?.toggleCopyOnSelect() }
+        terminal.clipboardCopiedFeedback = { [weak self] in self?.flashCopiedBanner() }
         terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
         terminal.closeTabRequested = { [weak self] in self?.onTabShortcut?(.closeCurrentTab) }
         terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
@@ -400,6 +428,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.getTerminal().setCursorStyle(.blinkBar)
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
+    }
+
+    deinit {
+        let sessionID = id
+        Task { @MainActor in
+            TerminalActivityAssertion.shared.setActive(sessionID, active: false)
+        }
     }
 
     // MARK: - Presentation & Tab Labels
@@ -596,10 +631,26 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     func start(focusOnConnect: Bool = false) {
+        startInternal(focusOnConnect: focusOnConnect, allowsAuthenticationInteraction: true, fromAutoReconnect: false)
+    }
+
+    private func startInternal(
+        focusOnConnect: Bool,
+        allowsAuthenticationInteraction: Bool,
+        fromAutoReconnect: Bool
+    ) {
         guard !isDemo, status != .connecting, status != .connected else { return }
         let wasEndedOrFailed = (status == .ended || status == .failed)
         let preservedPromptDir = (queuedCommandAfterConnect != nil) ? directoryTracker.oscPromptDirectory : ""
-        stop()
+        let preservedLastDir = lastConnectedDirectory
+        let priorAutoReconnectAttempt = autoReconnectAttempt
+        stopInternal(userInitiated: false, clearAutoReconnectState: !fromAutoReconnect)
+        userInitiatedStop = false
+        lastConnectedDirectory = preservedLastDir
+        if fromAutoReconnect {
+            isAutoReconnecting = true
+            autoReconnectAttempt = priorAutoReconnectAttempt
+        }
         hasStarted = true
         remoteDirectory = ""
         fullRemoteDirectory = ""
@@ -615,17 +666,21 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         message = ""
         terminal.acceptsShellInput = false
         if wasEndedOrFailed {
-            terminal.feed(text: "\r\n\u{1b}[90m─── 正在重新连接 \(cleanLabel(server.displayName)) ───\u{1b}[0m\r\n")
+            let reconnectLabel = fromAutoReconnect ? "正在自动重连" : "正在重新连接"
+            terminal.feed(text: "\r\n\u{1b}[90m─── \(reconnectLabel) \(cleanLabel(server.displayName)) ───\u{1b}[0m\r\n")
         }
         connectionDriver.startConnection(
             terminal: terminal,
             focusOnConnect: isPresented && focusOnConnect,
+            allowsAuthenticationInteraction: allowsAuthenticationInteraction,
             syncViewportBeforeStart: { [weak self] in self?.syncViewportBeforeProcessStart() },
             onConnected: { [weak self] credentialWarning in
                 guard let self else { return }
+                self.cancelAutoReconnectState()
                 self.status = .connected
                 self.terminal.acceptsShellInput = true
                 self.startLatencyMonitoring()
+                self.startAntiIdleIfNeeded()
                 self.didConnect?()
                 self.flushQueuedCommandIfNeeded()
                 self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
@@ -635,18 +690,39 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             },
             onFailed: { [weak self] cleanedMessage in
                 guard let self else { return }
+                self.stopAntiIdle()
                 self.latencyMilliseconds = nil
                 self.meshLinkType = .disconnected
                 self.status = .failed
                 self.message = cleanedMessage
                 self.terminal.feed(text: "\r\n\u{1b}[38;5;180m\(cleanedMessage.replacingOccurrences(of: "\n", with: "\r\n"))\u{1b}[0m\r\n")
+                if fromAutoReconnect {
+                    if Self.shouldAbortAutoReconnect(for: cleanedMessage) {
+                        self.cancelAutoReconnectState()
+                    } else {
+                        self.scheduleAutoReconnect(nextAttempt: self.autoReconnectAttempt + 1)
+                    }
+                }
             }
         )
     }
 
     func stop() {
+        stopInternal(userInitiated: true, clearAutoReconnectState: true)
+    }
+
+    private func stopInternal(userInitiated: Bool, clearAutoReconnectState: Bool) {
+        if userInitiated {
+            userInitiatedStop = true
+        }
+        if clearAutoReconnectState {
+            cancelAutoReconnectState()
+        }
+        stopAntiIdle()
         cancelActivityTimers()
         bellToken = UUID(); bellTask?.cancel(); bellTask = nil
+        copiedBannerToken = UUID(); copiedBannerTask?.cancel(); copiedBannerTask = nil
+        if copiedBannerVisible { copiedBannerVisible = false }
         directoryTracker.resetForStop()
         if !tabState.oscPromptDirectory.isEmpty { tabState.oscPromptDirectory = "" }
         if bellActive { bellActive = false }
@@ -663,6 +739,100 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         connectionDriver.cancelAll(terminateTerminal: terminal)
         if !isDemo { status = hasStarted ? .ended : .idle }
         reconcileActivityTransition()
+    }
+
+    func cancelAutoReconnect() {
+        userInitiatedStop = true
+        cancelAutoReconnectState()
+    }
+
+    private func cancelAutoReconnectState() {
+        autoReconnectToken = UUID()
+        autoReconnectTask?.cancel()
+        autoReconnectTask = nil
+        if isAutoReconnecting { isAutoReconnecting = false }
+        if autoReconnectAttempt != 0 { autoReconnectAttempt = 0 }
+    }
+
+    func triggerAutoReconnectIfNeeded() {
+        guard !isDemo, autoReconnectEnabled, !userInitiatedStop, hasStarted, status == .failed else { return }
+        guard !Self.shouldAbortAutoReconnect(for: message) else { return }
+        scheduleAutoReconnect(nextAttempt: 1, immediate: true)
+    }
+
+    private static let autoReconnectDelaysSeconds = [2, 4, 8, 15, 30]
+
+    private func scheduleAutoReconnect(nextAttempt: Int = 1, immediate: Bool = false) {
+        guard !isDemo, autoReconnectEnabled, !userInitiatedStop else { return }
+        guard nextAttempt <= Self.autoReconnectDelaysSeconds.count else {
+            cancelAutoReconnectState()
+            return
+        }
+        autoReconnectTask?.cancel()
+        let token = UUID()
+        autoReconnectToken = token
+        isAutoReconnecting = true
+        autoReconnectAttempt = nextAttempt
+        let delaySec = immediate ? 0 : Self.autoReconnectDelaysSeconds[nextAttempt - 1]
+        autoReconnectTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.autoReconnectToken == token {
+                    self.autoReconnectTask = nil
+                }
+            }
+            if delaySec > 0 {
+                do { try await Task.sleep(for: .seconds(delaySec)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.autoReconnectToken == token else { return }
+            guard self.autoReconnectEnabled, !self.userInitiatedStop, self.status == .failed || self.status == .ended else {
+                self.cancelAutoReconnectState()
+                return
+            }
+            if self.queuedCommandAfterConnect == nil,
+               let dir = self.lastConnectedDirectory,
+               !dir.isEmpty, dir != "~",
+               let cdCmd = Self.buildInitialDirectoryCommand(dir) {
+                self.queuedCommandAfterConnect = (cdCmd, true)
+            }
+            self.startInternal(focusOnConnect: false, allowsAuthenticationInteraction: false, fromAutoReconnect: true)
+        }
+    }
+
+    private static func shouldAbortAutoReconnect(for errorMessage: String) -> Bool {
+        let lower = errorMessage.lowercased()
+        let fatalKeywords = [
+            "permission denied", "authentication", "password", "passphrase",
+            "host key", "known_hosts", "fingerprint", "publickey",
+            "密码", "口令", "认证", "身份验证", "主机密钥", "指纹", "已取消", "配置无效", "拒绝访问"
+        ]
+        return fatalKeywords.contains { lower.contains($0) }
+    }
+
+    private func startAntiIdleIfNeeded() {
+        stopAntiIdle()
+        guard !isDemo, antiIdleEnabled, status == .connected else { return }
+        let token = UUID()
+        antiIdleToken = token
+        antiIdleTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.antiIdleToken == token { self.antiIdleTask = nil }
+            }
+            while let self, !Task.isCancelled, self.antiIdleToken == token, self.antiIdleEnabled, self.status == .connected {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard !Task.isCancelled, self.antiIdleToken == token, self.antiIdleEnabled, self.status == .connected else { return }
+                guard self.terminal.acceptsShellInput, !self.terminal.isAlternateScreen, !self.isStreamingOutput else { continue }
+                let idleEnough = self.terminal.lastUserTypingAt.map { ContinuousClock.now - $0 >= .seconds(55) } ?? true
+                if idleEnough {
+                    self.terminal.send(source: self.terminal, data: [0x00][...])
+                }
+            }
+        }
+    }
+
+    private func stopAntiIdle() {
+        antiIdleToken = UUID()
+        antiIdleTask?.cancel()
+        antiIdleTask = nil
     }
 
     private func startLatencyMonitoring() {
@@ -689,12 +859,19 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             isConnected: { [weak self] in self?.status == .connected },
             onBroken: { [weak self] reason in
                 guard let self else { return }
+                self.stopAntiIdle()
+                if let dir = self.currentWorkingDirectoryForNewTab, !dir.isEmpty {
+                    self.lastConnectedDirectory = dir
+                }
                 self.latencyMilliseconds = nil
                 self.meshLinkType = .disconnected
                 self.status = .failed
                 self.message = reason
                 self.remoteDirectory = ""
                 self.terminal.feed(text: "\r\n\u{1b}[90m连接已中断。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
+                if self.autoReconnectEnabled && !self.userInitiatedStop {
+                    self.scheduleAutoReconnect(nextAttempt: 1)
+                }
             }
         )
     }
@@ -704,14 +881,77 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func toggleOptionAsMeta() {
         optionAsMeta.toggle()
         terminal.optionAsMetaKey = optionAsMeta
-        if !isDemo { SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta) }
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
     }
 
     func toggleConfirmMultilinePaste() {
         confirmMultilinePaste.toggle()
         terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
         if !confirmMultilinePaste { pendingMultilinePaste = nil }
-        if !isDemo { SSHTerminalAppearance.savePreferredConfirmMultilinePaste(confirmMultilinePaste) }
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredConfirmMultilinePaste(confirmMultilinePaste)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    func toggleCopyOnSelect() {
+        copyOnSelect.toggle()
+        terminal.copyOnSelectEnabled = copyOnSelect
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredCopyOnSelect(copyOnSelect)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    func toggleAllowOSC52Clipboard() {
+        allowOSC52Clipboard.toggle()
+        terminal.allowOSC52ClipboardEnabled = allowOSC52Clipboard
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredAllowOSC52Clipboard(allowOSC52Clipboard)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    func toggleAutoReconnect() {
+        autoReconnectEnabled.toggle()
+        if !autoReconnectEnabled {
+            cancelAutoReconnectState()
+        }
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredAutoReconnect(autoReconnectEnabled)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    func toggleAntiIdle() {
+        antiIdleEnabled.toggle()
+        if antiIdleEnabled {
+            startAntiIdleIfNeeded()
+        } else {
+            stopAntiIdle()
+        }
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredAntiIdleEnabled(antiIdleEnabled)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    private func flashCopiedBanner() {
+        copiedBannerTask?.cancel()
+        if !copiedBannerVisible { copiedBannerVisible = true }
+        let token = UUID()
+        copiedBannerToken = token
+        copiedBannerTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.copiedBannerToken == token { self.copiedBannerTask = nil }
+            }
+            do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
+            guard let self, !Task.isCancelled, self.copiedBannerToken == token else { return }
+            if self.copiedBannerVisible { self.copiedBannerVisible = false }
+        }
     }
 
     func stageMultilinePaste(_ text: String) {
@@ -1305,6 +1545,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         if remoteDirectory != displayNext { remoteDirectory = displayNext }
         if fullRemoteDirectory != fullNext {
             fullRemoteDirectory = fullNext
+            if !fullNext.isEmpty { lastConnectedDirectory = fullNext }
             directoryTracker.recordDirectorySequenceIncrement()
             if !fullNext.isEmpty { onRemoteDirectoryChanged?(fullNext) }
         }
@@ -1444,6 +1685,10 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let savedFamily = SSHTerminalAppearance.preferredFontFamily()
         let savedMeta = SSHTerminalAppearance.preferredOptionAsMeta()
         let savedConfirmPaste = SSHTerminalAppearance.preferredConfirmMultilinePaste()
+        let savedCopyOnSelect = SSHTerminalAppearance.preferredCopyOnSelect()
+        let savedAllowOSC52 = SSHTerminalAppearance.preferredAllowOSC52Clipboard()
+        let savedAutoReconnect = SSHTerminalAppearance.preferredAutoReconnect()
+        let savedAntiIdle = SSHTerminalAppearance.preferredAntiIdleEnabled()
         var fontChanged = false
         if fontSize != savedSize { fontSize = savedSize; fontChanged = true }
         if fontFamily != savedFamily { fontFamily = savedFamily; fontChanged = true }
@@ -1458,6 +1703,22 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         if confirmMultilinePaste != savedConfirmPaste {
             confirmMultilinePaste = savedConfirmPaste
             terminal.confirmMultilinePasteEnabled = savedConfirmPaste
+        }
+        if copyOnSelect != savedCopyOnSelect {
+            copyOnSelect = savedCopyOnSelect
+            terminal.copyOnSelectEnabled = savedCopyOnSelect
+        }
+        if allowOSC52Clipboard != savedAllowOSC52 {
+            allowOSC52Clipboard = savedAllowOSC52
+            terminal.allowOSC52ClipboardEnabled = savedAllowOSC52
+        }
+        if autoReconnectEnabled != savedAutoReconnect {
+            autoReconnectEnabled = savedAutoReconnect
+            if !savedAutoReconnect { cancelAutoReconnectState() }
+        }
+        if antiIdleEnabled != savedAntiIdle {
+            antiIdleEnabled = savedAntiIdle
+            if savedAntiIdle { startAntiIdleIfNeeded() } else { stopAntiIdle() }
         }
         if colorTheme != savedTheme {
             colorTheme = savedTheme
@@ -1502,6 +1763,10 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard status == .connected else { return }
+        if let dir = currentWorkingDirectoryForNewTab, !dir.isEmpty {
+            lastConnectedDirectory = dir
+        }
+        stopAntiIdle()
         connectionDriver.stopLatencyMonitoring()
         latencyMilliseconds = nil
         meshLinkType = .disconnected
@@ -1518,5 +1783,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         connectionDriver.disconnectActiveConnection()
         terminal.feed(text: "\r\n\u{1b}[90m会话已结束。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
         reconcileActivityTransition()
+        if !isDemo && !userInitiatedStop && exitCode != 0 && autoReconnectEnabled {
+            scheduleAutoReconnect(nextAttempt: 1)
+        }
     }
 }

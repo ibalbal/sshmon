@@ -293,16 +293,11 @@ final class MonitorDockSession: ObservableObject {
         interaction.setTerminalExpanded(value, now: now); publish()
     }
 
-    func openTerminal(_ id: UUID) {
+    func openTerminal(_ id: UUID, inNewWindow: Bool = false) {
         guard ids.contains(id) else { return }
-        terminalOpenHostIDs.insert(id)
-        ensureHostTabsVisible(id)
-        interaction.choose(id, hold: true, now: now)
-        interaction.setTerminalExpanded(true, now: now)
-        interaction.setSFTPExpanded(sftpOpenHostIDs.contains(id), now: now)
-        publish()
+        dismiss()
         model.updateDockPreferences { $0.selectedHostID = id }
-        activateTerminal?()
+        _ = model.openWorkspaceTerminal(for: id, inNewWindow: inNewWindow)
     }
 
     func closeTerminal(for id: UUID? = nil) {
@@ -341,20 +336,11 @@ final class MonitorDockSession: ObservableObject {
         }
     }
 
-    func openSFTP(_ id: UUID) {
+    func openSFTP(_ id: UUID, inNewWindow: Bool = false) {
         guard ids.contains(id) else { return }
-        sftpOpenHostIDs.insert(id)
-        let restoreTerminal = terminalOpenHostIDs.contains(id)
-        if restoreTerminal {
-            ensureHostTabsVisible(id)
-        }
-        interaction.choose(id, hold: true, now: now)
-        interaction.setTerminalExpanded(restoreTerminal, now: now)
-        interaction.setSFTPExpanded(true, now: now)
-        publish()
+        dismiss()
         model.updateDockPreferences { $0.selectedHostID = id }
-        activateSFTP?()
-        focusPreview?()
+        _ = model.openWorkspaceSFTP(for: id, inNewWindow: inNewWindow)
     }
 
     func closeSFTPPane() {
@@ -840,15 +826,14 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         }
     }
     private func toggleTerminal() {
-        if session.terminalExpanded {
-            session.closeTerminal()
-        } else {
-            session.setTerminalExpanded(true)
-            presentedTerminal?.activate(in: preview, focus: true)
+        if let id = session.previewID {
+            session.openTerminal(id)
         }
     }
     private func toggleSFTP() {
-        session.toggleSFTP()
+        if let id = session.previewID {
+            session.openSFTP(id)
+        }
     }
     func refreshPreview(for id: UUID) {
         guard session.previewID == id, let state = model.states[id] else { return }

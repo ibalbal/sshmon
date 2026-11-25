@@ -36,6 +36,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSLocalNetworkUsageDescription</key><string>用于在局域网内通过 SSH 监控服务器、建立 P2P 加密组网直连，并在开启时向 Apple Watch 共享监控快照。</string>
+<key>NSBonjourServices</key><array><string>_sshmon-mesh._udp</string></array>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.sshmon.mac.host</string><key>CFBundleURLSchemes</key><array><string>sshmon</string></array></dict></array>
 </dict></plist>
 PLIST
@@ -76,11 +77,43 @@ elif [[ -x "$PWD/.build/mesh/sshmon-netd" ]]; then
   cp "$PWD/.build/mesh/sshmon-netd" "$app_dir/Contents/Helpers/sshmon-netd"
 fi
 
-sign_identity="${CODESIGN_IDENTITY:--}"
-codesign --force --sign "$sign_identity" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
-if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
-  codesign --force --sign "$sign_identity" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
+resolve_codesign_identity() {
+  if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    printf '%s' "$CODESIGN_IDENTITY"
+    return
+  fi
+  local team=""
+  if [[ -f "$PWD/Xcode/Local.xcconfig" ]]; then
+    team="$(awk -F'=' '/^[[:space:]]*DEVELOPMENT_TEAM[[:space:]]*=/{gsub(/[[:space:]]|\/\/.*/, "", $2); print $2; exit}' "$PWD/Xcode/Local.xcconfig" || true)"
+  fi
+  local identities=""
+  identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  local chosen=""
+  if [[ -n "$team" && -n "$identities" ]]; then
+    chosen="$(printf '%s\n' "$identities" | grep -F "($team)" | grep -E '"Developer ID Application:|"Apple Development:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+  fi
+  if [[ -z "$chosen" && -n "$identities" ]]; then
+    chosen="$(printf '%s\n' "$identities" | grep -E '"Developer ID Application:|"Apple Development:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+  fi
+  if [[ -n "$chosen" ]]; then
+    printf '%s' "$chosen"
+  else
+    printf '%s' "-"
+  fi
+}
+
+sign_identity="$(resolve_codesign_identity)"
+sign_args=(--force --sign "$sign_identity")
+if [[ "$sign_identity" != "-" ]]; then
+  sign_args+=(--options runtime --timestamp=none)
+  printf '%s\n' "Signing bundle with stable identity: $sign_identity"
+else
+  printf '%s\n' "Warning: ad-hoc codesign (-); macOS 15 Local Network permission may reset across rebuilds. Set CODESIGN_IDENTITY or Xcode/Local.xcconfig DEVELOPMENT_TEAM for stable identity." >&2
 fi
-codesign --force --sign "$sign_identity" --identifier com.sshmon.mac "$app_dir"
+codesign "${sign_args[@]}" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
+  codesign "${sign_args[@]}" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
+fi
+codesign "${sign_args[@]}" --identifier com.sshmon.mac "$app_dir"
 codesign --verify --strict "$app_dir"
 printf '%s\n' "Built local development app: $app_dir"

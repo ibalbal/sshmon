@@ -76,8 +76,6 @@ final class MeshDaemonController: ObservableObject {
     private var isSettingsVisible = false
     private var isShuttingDown = false
     private var sleepAssertionID: IOPMAssertionID = IOPMAssertionID(0)
-    private var localNetworkProbeBrowser: NWBrowser?
-    private static var didTriggerLocalNetworkProbe = false
 
     init(isDemo: Bool,
          autoLaunchDaemon: Bool = true,
@@ -176,22 +174,8 @@ final class MeshDaemonController: ObservableObject {
     /// child `sshmon-netd` helper can send LAN UDP hole-punch/QUIC datagrams without hitting
     /// `EHOSTUNREACH` (`sendto: no route to host`).
     func triggerLocalNetworkAuthorizationIfNeeded() {
-        guard !isDemo,
-              !usesInjectedIPCClient,
-              !Self.didTriggerLocalNetworkProbe,
-              Bundle.main.bundlePath.hasSuffix(".app") else { return }
-        Self.didTriggerLocalNetworkProbe = true
-        let params = NWParameters()
-        params.includePeerToPeer = true
-        let browser = NWBrowser(for: .bonjour(type: "_sshmon-mesh._udp", domain: nil), using: params)
-        localNetworkProbeBrowser = browser
-        browser.stateUpdateHandler = { _ in }
-        browser.start(queue: .main)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            self?.localNetworkProbeBrowser?.cancel()
-            self?.localNetworkProbeBrowser = nil
-        }
+        guard !isDemo, !usesInjectedIPCClient else { return }
+        LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
     }
 
     func setSettingsVisible(_ visible: Bool) {
@@ -269,10 +253,25 @@ final class MeshDaemonController: ObservableObject {
     func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         if let reachable = try? await client.status(timeout: 1.2) {
+            let expectedNetdURL = SSHAppSupport.netdURL()
+            let runningBinaryMismatchesBundle: Bool = {
+                guard Bundle.main.bundlePath.hasSuffix(".app"),
+                      let expectedPath = expectedNetdURL?.resolvingSymlinksInPath().path else {
+                    return false
+                }
+                let runningPID = MeshIPCClient.resolveListeningDaemonPID(socketPath: controlSocketPath)
+                    ?? (reachable.pid > 1 ? pid_t(reachable.pid) : nil)
+                guard let runningPID,
+                      let actualRawPath = MeshIPCClient.executablePath(forPID: runningPID) else {
+                    return false
+                }
+                let actualPath = URL(fileURLWithPath: actualRawPath).resolvingSymlinksInPath().path
+                return actualPath != expectedPath
+            }()
             let requiresUpgrade = autoLaunchDaemon
                 && !usesInjectedIPCClient
-                && !MeshDaemonStatus.isVersionCompatible(reachable.version)
-                && SSHAppSupport.netdURL() != nil
+                && expectedNetdURL != nil
+                && (!MeshDaemonStatus.isVersionCompatible(reachable.version) || runningBinaryMismatchesBundle)
             if !requiresUpgrade {
                 applyStatus(reachable)
                 return true

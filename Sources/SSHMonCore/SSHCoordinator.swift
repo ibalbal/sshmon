@@ -254,6 +254,21 @@ enum SSHArguments {
         return options + ["-N", value.host]
     }
 
+    /// Interactive terminal and jump masters tolerate brief Wi-Fi/VPN/NAT jitter (300s)
+    /// while keeping TCP keepalives active so NAT tables never silently drop idle sessions.
+    static func interactiveMaster(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
+        let options = Array(make(value).dropLast(4)).map {
+            switch $0 {
+            case "ControlMaster=no": return "ControlMaster=yes"
+            case "ControlPath=none": return "ControlPath=" + controlPath
+            case "ServerAliveInterval=15": return "ServerAliveInterval=20"
+            case "ServerAliveCountMax=2": return "ServerAliveCountMax=15"
+            default: return $0
+            }
+        }
+        return options + ["-o", "TCPKeepAlive=yes", "-N", value.host]
+    }
+
     static func monitorSession(_ value: SSHConnectionConfiguration, controlPath: String) -> [String] {
         var muxOnly = value
         muxOnly.jumpProxyCommand = "/usr/bin/false"

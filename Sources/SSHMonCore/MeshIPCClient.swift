@@ -150,14 +150,18 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         let _: MeshOKResponse = try await request(method: "POST", path: "/v1/shutdown", body: EmptyBody(), timeout: timeout)
     }
 
-    public static func isSSHMonNetdProcess(pid: pid_t) -> Bool {
-        guard pid > 1, pid != getpid() else { return false }
+    public static func executablePath(forPID pid: pid_t) -> String? {
+        guard pid > 1 else { return nil }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return false }
-        let path = buffer.withUnsafeBufferPointer { ptr in
+        guard length > 0 else { return nil }
+        return buffer.withUnsafeBufferPointer { ptr in
             String(decoding: UnsafeRawBufferPointer(ptr).prefix(Int(length)), as: UTF8.self)
         }
+    }
+
+    public static func isSSHMonNetdProcess(pid: pid_t) -> Bool {
+        guard pid > 1, pid != getpid(), let path = executablePath(forPID: pid) else { return false }
         let lastComponent = (path as NSString).lastPathComponent
         return lastComponent.hasPrefix("sshmon-netd")
     }

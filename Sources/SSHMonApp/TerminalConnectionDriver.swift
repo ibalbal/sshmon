@@ -2,6 +2,36 @@ import AppKit
 import Foundation
 import SSHMonCore
 
+/// Prevents macOS App Nap from suspending SSH Mon while interactive terminal sessions are connecting or connected.
+@MainActor
+final class TerminalActivityAssertion {
+    static let shared = TerminalActivityAssertion()
+
+    private var activeSessionIDs: Set<UUID> = []
+    private var activityToken: NSObjectProtocol?
+
+    private init() {}
+
+    var isActive: Bool { activityToken != nil }
+
+    func setActive(_ sessionID: UUID, active: Bool) {
+        if active {
+            activeSessionIDs.insert(sessionID)
+        } else {
+            activeSessionIDs.remove(sessionID)
+        }
+        if !activeSessionIDs.isEmpty && activityToken == nil {
+            activityToken = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Keep active SSH terminal sessions alive"
+            )
+        } else if activeSessionIDs.isEmpty, let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
+        }
+    }
+}
+
 /// Manages SSH / Jump Host / Mesh `PEER_PTY` interactive transport lifecycle, wake/network liveness checks, and RTT probes.
 @MainActor
 final class TerminalConnectionDriver {
@@ -16,7 +46,9 @@ final class TerminalConnectionDriver {
 
     private(set) var connection: SSHInteractiveConnection?
     private(set) var generation = UUID()
+    private(set) var ptySessionID = UUID().uuidString.lowercased()
     private var connectTask: Task<Void, Never>?
+    private var wakeCheckTask: Task<Void, Never>?
     private var latencyProbeTask: Task<Void, Never>?
     private var latencyProbeToken = UUID()
 
@@ -44,8 +76,11 @@ final class TerminalConnectionDriver {
 
     func cancelAll(terminateTerminal terminal: SSHShellView) {
         generation = UUID()
+        ptySessionID = UUID().uuidString.lowercased()
         connectTask?.cancel()
         connectTask = nil
+        wakeCheckTask?.cancel()
+        wakeCheckTask = nil
         stopLatencyMonitoring()
         presenter.cancel(hostID: authenticationScope)
         terminal.acceptsShellInput = false
@@ -70,12 +105,16 @@ final class TerminalConnectionDriver {
     func startConnection(
         terminal: SSHShellView,
         focusOnConnect: Bool,
+        allowsAuthenticationInteraction: Bool = true,
         syncViewportBeforeStart: @escaping @MainActor () -> Void,
         onConnected: @escaping @MainActor (_ credentialWarning: Bool) -> Void,
         onFailed: @escaping @MainActor (_ errorMessage: String) -> Void
     ) {
         let current = UUID()
         generation = current
+        if isPeerDirect || server.peerNodeID != nil || LocalNetworkPermissionService.isPrivateLANHost(server.host) {
+            LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
+        }
         connectTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -96,7 +135,12 @@ final class TerminalConnectionDriver {
                     syncViewportBeforeStart()
                     terminal.startProcess(
                         executable: netdURL.path,
-                        args: ["attach-pty", "--control-socket", controlSocket, "--peer", peerNodeID],
+                        args: [
+                            "attach-pty",
+                            "--control-socket", controlSocket,
+                            "--peer", peerNodeID,
+                            "--session-id", self.ptySessionID
+                        ],
                         environment: environment
                     )
                     guard terminal.process.running else { throw SSHError.connectionFailed }
@@ -123,6 +167,7 @@ final class TerminalConnectionDriver {
                 let allowSaved = self.useSavedCredentials()
                 var configuration = self.server.sshConfiguration(
                     useSavedCredentials: allowSaved,
+                    allowsAuthenticationInteraction: allowsAuthenticationInteraction,
                     jumpHost: self.jumpHost,
                     netdURL: resolvedNetdURL,
                     meshControlSocket: resolvedControlSocket
@@ -204,11 +249,14 @@ final class TerminalConnectionDriver {
 
     func handleNetworkOrWakeChange(
         terminal: SSHShellView,
+        settleDelay: Duration = .milliseconds(3_500),
         isConnected: @escaping @MainActor () -> Bool,
         onBroken: @escaping @MainActor (_ message: String) -> Void
     ) {
         guard isConnected() else { return }
         if isPeerDirect {
+            // `sshmon-netd attach-pty` transparently reconnects and resumes the remote PTY session
+            // while the local attach process stays alive; only treat it as broken if it exited.
             guard !terminal.process.running else { return }
             stopLatencyMonitoring()
             terminal.acceptsShellInput = false
@@ -217,9 +265,18 @@ final class TerminalConnectionDriver {
         }
         guard let currentConnection = connection else { return }
         let expectedGeneration = generation
-        Task { @MainActor [weak self] in
+        wakeCheckTask?.cancel()
+        wakeCheckTask = Task { @MainActor [weak self] in
+            if settleDelay > .zero {
+                do {
+                    try await Task.sleep(for: settleDelay)
+                } catch {
+                    return
+                }
+            }
+            guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
             let muxAlive = await currentConnection.checkAlive()
-            guard let self, self.generation == expectedGeneration, isConnected() else { return }
+            guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
             let alive = muxAlive && terminal.process.running
             guard !alive else { return }
             self.stopLatencyMonitoring()

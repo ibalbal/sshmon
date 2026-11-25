@@ -44,7 +44,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         controlPath = server.directory.appendingPathComponent("terminal").path
         _ = try SSHLocalWire.address(controlPath)
         master.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        master.arguments = SSHArguments.monitorMaster(configuration, controlPath: controlPath)
+        master.arguments = SSHArguments.interactiveMaster(configuration, controlPath: controlPath)
         var environment = ProcessInfo.processInfo.environment
         environment["LC_ALL"] = "C"
         environment["SSH_ASKPASS"] = helperURL.path
@@ -82,7 +82,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             if let jump {
                 var prepared = configuration
                 prepared.jumpProxyCommand = try jump.prepare(target: configuration)
-                master.arguments = SSHArguments.monitorMaster(prepared, controlPath: controlPath)
+                master.arguments = SSHArguments.interactiveMaster(prepared, controlPath: controlPath)
             }
             let error = Pipe()
             let errRead = error.fileHandleForReading

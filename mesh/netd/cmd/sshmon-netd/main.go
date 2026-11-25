@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -73,7 +76,7 @@ func printUsage() {
   sshmon-netd daemon --state-dir <dir> --control-socket <sock> [--udp-port 0]
   sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>
   sshmon-netd stream-metrics (--control-socket <sock> --peer <nodeID> | --local [--mode all|basic|slow])
-  sshmon-netd attach-pty --control-socket <sock> --peer <nodeID>
+  sshmon-netd attach-pty --control-socket <sock> --peer <nodeID> [--session-id <id>]
   sshmon-netd attach-sftp --control-socket <sock> --peer <nodeID>`)
 }
 
@@ -176,19 +179,33 @@ func runStreamMetricsCmd(args []string) error {
 	return netd.RunStreamMetrics(ctx, *controlSocket, *peerID, os.Stdout)
 }
 
+func generatePTYSessionID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return "pty-" + hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("pty-%d", time.Now().UnixNano())
+}
+
 func runAttachPTYCmd(args []string) (int, error) {
 	fs := flag.NewFlagSet("attach-pty", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	controlSocket := fs.String("control-socket", "", "Unix control socket path")
 	peerID := fs.String("peer", "", "Target peer node ID")
+	sessionID := fs.String("session-id", "", "Persistent resumable PTY session ID (auto-generated if omitted)")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
+	}
+
+	resolvedSessionID := strings.TrimSpace(*sessionID)
+	if resolvedSessionID == "" {
+		resolvedSessionID = generatePTYSessionID()
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	return netd.RunAttachPTY(ctx, *controlSocket, *peerID, os.Stdin, os.Stdout)
+	return netd.RunAttachPTYWithSession(ctx, *controlSocket, *peerID, resolvedSessionID, os.Stdin, os.Stdout)
 }
 
 func runAttachSFTPCmd(args []string) error {

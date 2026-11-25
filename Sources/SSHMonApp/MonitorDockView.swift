@@ -82,8 +82,8 @@ struct MonitorDockView: View {
                                 if let state = model.states[server.id] {
                                     let row = DockServerRow(state: state, now: now, selected: selectedID == server.id, selection: selection,
                                                   favorite: model.dockPreferences.favorites.contains(server.id),
-                                                  terminalOpen: session.terminalOpenHostIDs.contains(server.id),
-                                                  sftpOpen: session.sftpOpenHostIDs.contains(server.id),
+                                                  terminalOpen: model.workspaceTerminalOpenHostIDs.contains(server.id) || session.terminalOpenHostIDs.contains(server.id),
+                                                  sftpOpen: model.workspaceSFTPOpenHostIDs.contains(server.id) || session.sftpOpenHostIDs.contains(server.id),
                                                   open: { session.open(server.id) },
                                                   openTerminal: { session.openTerminal(server.id) },
                                                   openSFTP: { session.openSFTP(server.id) },
@@ -210,8 +210,10 @@ struct MonitorDockView: View {
     @ViewBuilder private func serverMenu(_ server: ServerDefinition, state: HostState) -> some View {
         Button("固定监控面板") { session.open(server.id) }
         Button("打开 SSH 终端") { session.openTerminal(server.id) }
+        Button("在新窗口打开终端") { session.openTerminal(server.id, inNewWindow: true) }
         Button("打开 SFTP 文件管理") { session.openSFTP(server.id) }
-        Button("独立显示") { session.detach(server.id) }
+        Button("在新窗口打开 SFTP") { session.openSFTP(server.id, inNewWindow: true) }
+        Button("独立显示监控浮窗") { session.detach(server.id) }
         Button(model.dockPreferences.favorites.contains(server.id) ? "取消收藏" : "收藏并排在前面") { session.favorite(server.id) }
         Divider()
         Button(state.isMonitoring || state.connecting ? "断开连接" : "开始监控") {

@@ -75,6 +75,7 @@ plists = {
     'App': {'CFBundleDisplayName': 'SSH Mon', 'CFBundleIconFile': 'AppIcon', 'LSUIElement': True, 'NSPrincipalClass': 'NSApplication',
             'NSHighResolutionCapable': True, 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
             'NSLocalNetworkUsageDescription': '用于在局域网内通过 SSH 监控服务器、建立 P2P 加密组网直连，并在开启时向 Apple Watch 共享监控快照。',
+            'NSBonjourServices': ['_sshmon-mesh._udp'],
             'CFBundleURLTypes': [{'CFBundleURLName': 'com.sshmon.mac.host', 'CFBundleURLSchemes': ['sshmon']}]},
     'Widget': {'CFBundleDisplayName': 'SSH Mon', 'SSHMonAppGroup': '$(SSHMON_APP_GROUP)',
                'NSExtension': {'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'}},

@@ -12,6 +12,8 @@ struct PanelPreviewActions {
 struct PanelView: View {
     @Bindable var model: HostState
     var previewActions: PanelPreviewActions? = nil
+    var isStandardWindow = false
+    var showsTrafficLightInset = false
     var terminalExpanded = false
     var sftpExpanded = false
     var terminalCompression: CGFloat = 0
@@ -90,8 +92,8 @@ struct PanelView: View {
             .font(.system(size: 11.5))
             .foregroundStyle(MonitorColor.text)
             .background(MonitorColor.background)
-            .clipShape(RoundedRectangle(cornerRadius: workspaceExpanded ? 0 : 15, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(workspaceExpanded ? .clear : MonitorColor.border, lineWidth: 0.75))
+            .clipShape(RoundedRectangle(cornerRadius: (workspaceExpanded || isStandardWindow) ? 0 : 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke((workspaceExpanded || isStandardWindow) ? .clear : MonitorColor.border, lineWidth: 0.75))
             .preferredColorScheme(model.preferences.appearance.colorScheme)
             .accessibilityElement(children: .contain)
         }
@@ -155,15 +157,17 @@ struct PanelView: View {
                         .help(model.isMonitoring ? "断开监控连接" : "开始实时监控")
                         .accessibilityLabel(model.isMonitoring ? "断开监控连接" : "开始实时监控")
                     }
-                    Button {
-                        if let previewActions { previewActions.detach() }
-                        else { model.updatePreferences { $0.alwaysOnTop.toggle() } }
-                    } label: {
-                        Image(systemName: previewActions == nil && model.preferences.alwaysOnTop ? "pin.fill" : "pin")
-                            .frame(width: 18, height: 22)
-                            .foregroundStyle(previewActions == nil && model.preferences.alwaysOnTop ? MonitorColor.mint : MonitorColor.secondary)
-                    }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
-                        .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
+                    if !isStandardWindow {
+                        Button {
+                            if let previewActions { previewActions.detach() }
+                            else { model.updatePreferences { $0.alwaysOnTop.toggle() } }
+                        } label: {
+                            Image(systemName: previewActions == nil && model.preferences.alwaysOnTop ? "pin.fill" : "pin")
+                                .frame(width: 18, height: 22)
+                                .foregroundStyle(previewActions == nil && model.preferences.alwaysOnTop ? MonitorColor.mint : MonitorColor.secondary)
+                        }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
+                            .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
+                    }
                     if visibleColumns.count >= 2 {
                         WorkspaceColumnLayoutMenu(
                             column: .monitor,
@@ -197,16 +201,18 @@ struct PanelView: View {
                         }
                         if let previewActions { Button("独立显示", action: previewActions.detach) }
                         Button("复位窗口位置") { resetPosition() }
-                        if previewActions == nil {
+                        if previewActions == nil && !isStandardWindow {
                             Button(model.preferences.clickThrough ? "恢复交互" : "启用鼠标穿透") { model.updatePreferences { $0.clickThrough.toggle() } }
                         }
                     } label: { Image(systemName: "ellipsis").frame(width: 16, height: 22) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .help("更多窗口选项").accessibilityLabel("更多窗口选项")
-                    Button { if let previewActions { previewActions.dismiss() } else { model.hidePanel?() } } label: {
-                        Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 22)
-                    }.help(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
-                        .accessibilityLabel(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                    if !isStandardWindow {
+                        Button { if let previewActions { previewActions.dismiss() } else { model.hidePanel?() } } label: {
+                            Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 22)
+                        }.help(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                            .accessibilityLabel(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                    }
                 }
             }
             HStack(spacing: 5) {
@@ -217,7 +223,7 @@ struct PanelView: View {
                         .foregroundStyle(MonitorColor.copper).fixedSize()
                 }
             }.font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
-        }.padding(.horizontal, horizontalInset).padding(.top, 14).padding(.bottom, 12).buttonStyle(MonitorControlStyle(icon: true))
+        }.padding(.horizontal, horizontalInset).padding(.top, showsTrafficLightInset ? 32 : 14).padding(.bottom, 12).buttonStyle(MonitorControlStyle(icon: true))
     }
 
     private var hostSummary: String {

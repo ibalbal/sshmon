@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     private(set) var states: [UUID: HostState] = [:]
     var connections: [UUID: ConnectionController] = [:]
     var panels: [UUID: FloatingPanelController] = [:]
+    var workspaceWindows: [WorkspaceWindowController] = []
     var terminalSessions: [SSHTerminalSession] = []
     var sftpSessions: [UUID: SSHSFTPSession] = [:]
     var activeTerminalByHost: [UUID: UUID] = [:]
@@ -48,8 +49,22 @@ final class AppModel: ObservableObject {
     private var lastObservedHostStatus: [UUID: String] = [:]
     let defaults: UserDefaults
     var openSettings: (() -> Void)?
+    var standardWindowsDidChange: ((_ activateIfRegular: Bool) -> Void)?
     var appearanceDidChange: ((PanelAppearance) -> Void)?
     var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
+
+    var hasOpenStandardWorkspaceWindows: Bool {
+        workspaceWindows.contains(where: \.isOpenInDock)
+    }
+    var primaryWorkspaceWindow: WorkspaceWindowController? {
+        workspaceWindows.last(where: \.isOpenInDock) ?? workspaceWindows.last
+    }
+    var workspaceTerminalOpenHostIDs: Set<UUID> {
+        workspaceWindows.reduce(into: Set<UUID>()) { $0.formUnion($1.openTerminalHostIDs) }
+    }
+    var workspaceSFTPOpenHostIDs: Set<UUID> {
+        workspaceWindows.reduce(into: Set<UUID>()) { $0.formUnion($1.openSFTPHostIDs) }
+    }
 
     init(isDemo: Bool,
          sharedDirectory: URL? = nil,
@@ -339,7 +354,8 @@ final class AppModel: ObservableObject {
     func refreshDetailVisibility() {
         let previewID = strip?.session.previewID
         for id in servers.map(\.id) {
-            let visible = (previewID == id) || (panels[id]?.panel.isVisible == true)
+            let visibleInWorkspace = workspaceWindows.contains { $0.isOpenInDock && $0.containsHost(id) }
+            let visible = (previewID == id) || (panels[id]?.panel.isVisible == true) || visibleInWorkspace
             connections[id]?.setDetailActive(visible)
         }
     }
@@ -513,6 +529,9 @@ final class AppModel: ObservableObject {
         for panel in panels.values {
             panel.applyPreferences()
         }
+        for workspace in workspaceWindows {
+            workspace.applyAppearance(value)
+        }
         let isDark = AppAppearanceStore.shared.resolvedIsDark()
         for session in terminalSessions {
             session.refreshAppearance(isDark: isDark)
@@ -635,6 +654,11 @@ final class AppModel: ObservableObject {
         GlobalHotKeyCenter.shared.unregister()
         watchBridge.stop()
         strip?.shutdown()
+        let openWorkspaces = workspaceWindows
+        workspaceWindows.removeAll()
+        for workspace in openWorkspaces {
+            workspace.forceCloseAndDisconnect()
+        }
         for terminal in terminalSessions { terminal.stop() }
         terminalSessions.removeAll()
         for sftp in sftpSessions.values { sftp.stop() }

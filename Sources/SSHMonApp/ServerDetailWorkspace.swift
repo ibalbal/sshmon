@@ -18,6 +18,7 @@ struct ServerDetailWorkspace: View {
     var state: HostState
     @ObservedObject var presentation: ServerDetailPresentation
     var previewActions: PanelPreviewActions?
+    var isStandardWindow: Bool = false
     let connectTerminal: () -> Void
     let collapseTerminal: () -> Void
     var toggleSFTP: () -> Void = {}
@@ -39,6 +40,7 @@ struct ServerDetailWorkspace: View {
             activeState: activeState,
             presentation: presentation,
             previewActions: previewActions,
+            isStandardWindow: isStandardWindow,
             connectTerminal: connectTerminal,
             collapseTerminal: collapseTerminal,
             toggleSFTP: toggleSFTP,
@@ -58,6 +60,7 @@ private struct ServerDetailColumnsStage: View {
     var activeState: HostState
     @ObservedObject var presentation: ServerDetailPresentation
     var previewActions: PanelPreviewActions?
+    var isStandardWindow: Bool
     let connectTerminal: () -> Void
     let collapseTerminal: () -> Void
     var toggleSFTP: () -> Void
@@ -164,11 +167,14 @@ private struct ServerDetailColumnsStage: View {
                         )
                         .zIndex(5)
                     }
+                    let isLeftmostColumn = (index == 0)
                     switch column {
                     case .monitor:
                         PanelView(
                             model: activeState,
                             previewActions: previewActions,
+                            isStandardWindow: isStandardWindow,
+                            showsTrafficLightInset: isStandardWindow && isLeftmostColumn,
                             terminalExpanded: hasTerminal,
                             sftpExpanded: hasSFTP,
                             terminalCompression: compression,
@@ -194,6 +200,8 @@ private struct ServerDetailColumnsStage: View {
                                 visibleColumns: visibleColumns,
                                 columnOrder: columnOrder,
                                 showsPin: previewActions != nil,
+                                isStandardWindow: isStandardWindow,
+                                showsTrafficLightInset: isStandardWindow && isLeftmostColumn,
                                 toggleMonitorCollapsed: toggleMonitorCollapsed,
                                 toggleSFTP: toggleSFTP,
                                 moveColumn: { delta in moveColumn(.terminal, by: delta, visible: activeSet) },
@@ -222,6 +230,7 @@ private struct ServerDetailColumnsStage: View {
                                 visibleColumns: visibleColumns,
                                 columnOrder: columnOrder,
                                 terminalOpen: hasTerminal,
+                                showsTrafficLightInset: isStandardWindow && isLeftmostColumn,
                                 openTerminal: {
                                     if let previewActions { previewActions.openTerminal() }
                                     else { activeState.openTerminal?() }
@@ -245,10 +254,10 @@ private struct ServerDetailColumnsStage: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: columnOrder)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: isStandardWindow ? 0 : 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder((presentation.terminal == nil && presentation.sftp == nil) ? .clear : MonitorColor.border, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: isStandardWindow ? 0 : 15, style: .continuous)
+                .strokeBorder((isStandardWindow || (presentation.terminal == nil && presentation.sftp == nil)) ? .clear : MonitorColor.border, lineWidth: 0.75)
         )
         .preferredColorScheme(activeState.preferences.appearance.colorScheme)
     }
@@ -416,6 +425,8 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
     let visibleColumns: [WorkspaceColumn]
     let columnOrder: [WorkspaceColumn]
     let showsPin: Bool
+    let isStandardWindow: Bool
+    let showsTrafficLightInset: Bool
     let toggleMonitorCollapsed: () -> Void
     let toggleSFTP: () -> Void
     let moveColumn: (Int) -> Void
@@ -438,7 +449,9 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
               lhs.sftpExpanded == rhs.sftpExpanded,
               lhs.visibleColumns == rhs.visibleColumns,
               lhs.columnOrder == rhs.columnOrder,
-              lhs.showsPin == rhs.showsPin else {
+              lhs.showsPin == rhs.showsPin,
+              lhs.isStandardWindow == rhs.isStandardWindow,
+              lhs.showsTrafficLightInset == rhs.showsTrafficLightInset else {
             return false
         }
         for (a, b) in zip(lhs.tabs, rhs.tabs) where a !== b {
@@ -469,7 +482,9 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
             openServerTab: openServerTab,
             connect: connect,
             collapse: collapse,
-            showsPin: showsPin
+            showsPin: showsPin,
+            isStandardWindow: isStandardWindow,
+            showsTrafficLightInset: showsTrafficLightInset
         )
     }
 }

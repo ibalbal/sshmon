@@ -28,6 +28,8 @@ struct SSHTerminalPane: View {
     let connect: () -> Void
     let collapse: () -> Void
     var showsPin: Bool = false
+    var isStandardWindow: Bool = false
+    var showsTrafficLightInset: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -53,7 +55,9 @@ struct SSHTerminalPane: View {
         openServerTab: @escaping (UUID) -> Void = { _ in },
         connect: @escaping () -> Void,
         collapse: @escaping () -> Void,
-        showsPin: Bool = false
+        showsPin: Bool = false,
+        isStandardWindow: Bool = false,
+        showsTrafficLightInset: Bool = false
     ) {
         self.session = session
         self.canvasState = session.canvasState
@@ -77,6 +81,8 @@ struct SSHTerminalPane: View {
         self.connect = connect
         self.collapse = collapse
         self.showsPin = showsPin
+        self.isStandardWindow = isStandardWindow
+        self.showsTrafficLightInset = showsTrafficLightInset
     }
 
     private var effectiveTabs: [SSHTerminalSession] {
@@ -135,7 +141,9 @@ struct SSHTerminalPane: View {
                     openTabInCurrentDirectory: openTabInCurrentDirectory ?? { _ in },
                     openServerTab: openServerTab,
                     connect: connect,
-                    collapse: collapse
+                    collapse: collapse,
+                    isStandardWindow: isStandardWindow,
+                    showsTrafficLightInset: showsTrafficLightInset
                 )
                 .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
 
@@ -274,6 +282,8 @@ private struct TerminalTopToolbar: View {
     let openServerTab: (UUID) -> Void
     let connect: () -> Void
     let collapse: () -> Void
+    var isStandardWindow: Bool = false
+    var showsTrafficLightInset: Bool = false
 
     private var chipWidth: CGFloat {
         switch effectiveTabs.count {
@@ -497,17 +507,18 @@ private struct TerminalTopToolbar: View {
                 }
 
                 Button(action: collapse) {
-                    Image(systemName: "chevron.right.2")
+                    Image(systemName: (isStandardWindow && !sftpExpanded) ? "minus" : "chevron.right.2")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(secondary)
                 }
                 .buttonStyle(MonitorControlStyle(icon: true))
-                .help("收起终端面板（后台保持连接）")
-                .accessibilityLabel("收起终端面板")
+                .help((isStandardWindow && !sftpExpanded) ? "最小化到程序坞（后台保持连接）" : "收起终端面板（后台保持连接）")
+                .accessibilityLabel((isStandardWindow && !sftpExpanded) ? "最小化到程序坞" : "收起终端面板")
             }
         }
         .font(.system(size: 11))
-        .padding(.horizontal, 10)
+        .padding(.leading, showsTrafficLightInset ? 74 : 10)
+        .padding(.trailing, 10)
         .frame(height: 38)
     }
 
@@ -583,11 +594,44 @@ private struct TerminalTopToolbar: View {
                     }
                 }
             ))
+            Toggle("划选松手自动复制", isOn: Binding(
+                get: { session.copyOnSelect },
+                set: { enabled in
+                    if session.copyOnSelect != enabled {
+                        session.toggleCopyOnSelect()
+                    }
+                }
+            ))
+            Toggle("允许远程应用写入剪贴板 (OSC 52)", isOn: Binding(
+                get: { session.allowOSC52Clipboard },
+                set: { enabled in
+                    if session.allowOSC52Clipboard != enabled {
+                        session.toggleAllowOSC52Clipboard()
+                    }
+                }
+            ))
             Toggle("粘贴多行命令前确认", isOn: Binding(
                 get: { session.confirmMultilinePaste },
                 set: { enabled in
                     if session.confirmMultilinePaste != enabled {
                         session.toggleConfirmMultilinePaste()
+                    }
+                }
+            ))
+            Divider()
+            Toggle("断线或恢复网络后自动重连", isOn: Binding(
+                get: { session.autoReconnectEnabled },
+                set: { enabled in
+                    if session.autoReconnectEnabled != enabled {
+                        session.toggleAutoReconnect()
+                    }
+                }
+            ))
+            Toggle("防空闲超时断开 (Anti-Idle)", isOn: Binding(
+                get: { session.antiIdleEnabled },
+                set: { enabled in
+                    if session.antiIdleEnabled != enabled {
+                        session.toggleAntiIdle()
                     }
                 }
             ))
@@ -682,6 +726,60 @@ private struct TerminalFloatingOverlayPills: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if session.copiedBannerVisible {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("已复制")
+                }
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .foregroundStyle(isDark ? Color.white : primaryText)
+                .background(mint.opacity(isDark ? 0.24 : 0.16), in: Capsule())
+                .overlay { Capsule().strokeBorder(mint.opacity(0.55), lineWidth: 0.75) }
+                .transition(.opacity)
+            }
+
+            if session.isAutoReconnecting {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("自动重连中 (\(max(1, session.autoReconnectAttempt))/5)…")
+                    Button("取消") {
+                        session.cancelAutoReconnect()
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(mint)
+                }
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .foregroundStyle(primaryText)
+                .background(pillBackground, in: Capsule())
+                .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
+                .transition(.opacity)
+            }
+
+            if isDisconnectedAfterStart && LocalNetworkPermissionService.isLikelyLocalNetworkPermissionError(session.message) {
+                Button {
+                    LocalNetworkPermissionService.shared.openLocalNetworkSettings()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "network.badge.shield.half.filled")
+                        Text("打开本地网络设置…")
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(isDark ? Color.white : primaryText)
+                    .background(Color.orange.opacity(isDark ? 0.24 : 0.15), in: Capsule())
+                    .overlay { Capsule().strokeBorder(Color.orange.opacity(0.55), lineWidth: 0.75) }
+                }
+                .buttonStyle(.plain)
+                .help("在 macOS 系统设置中授予 SSH Mon「本地网络」访问权限")
+                .transition(.opacity)
+            }
+
             if isDisconnectedAfterStart {
                 Button(action: connect) {
                     HStack(spacing: 6) {
@@ -722,7 +820,10 @@ private struct TerminalFloatingOverlayPills: View {
         }
         .padding(.trailing, 16)
         .padding(.bottom, 8)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.historyOffset > 0 || isDisconnectedAfterStart)
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.16),
+            value: session.historyOffset > 0 || isDisconnectedAfterStart || session.copiedBannerVisible || session.isAutoReconnecting
+        )
     }
 }
 

@@ -162,6 +162,7 @@ type Daemon struct {
 	revokedGrants map[string]bool
 	revokedShares map[string]bool
 	grantStreams  map[uint64]*activeGrantStream
+	ptyManager    *ptySessionManager
 
 	sigMu               sync.Mutex
 	sigWriteMu          sync.Mutex
@@ -232,6 +233,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		revokedGrants:       make(map[string]bool),
 		revokedShares:       make(map[string]bool),
 		grantStreams:        make(map[uint64]*activeGrantStream),
+		ptyManager:          newPTYSessionManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
 		httpClient:          &http.Client{Timeout: 12 * time.Second},
 		wsDialer:            &websocket.Dialer{HandshakeTimeout: 8 * time.Second},
@@ -280,7 +282,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout:           6 * time.Second,
-		MaxIdleTimeout:                 60 * time.Second,
+		MaxIdleTimeout:                 180 * time.Second,
 		KeepAlivePeriod:                15 * time.Second,
 		InitialStreamReceiveWindow:     2 * 1024 * 1024,
 		MaxStreamReceiveWindow:         16 * 1024 * 1024,
@@ -345,6 +347,10 @@ func (d *Daemon) Close() error {
 		}
 		d.activeConns = make(map[string]*peerConnEntry)
 		d.connMu.Unlock()
+
+		if d.ptyManager != nil {
+			d.ptyManager.CloseAll()
+		}
 
 		if d.quicListener != nil {
 			_ = d.quicListener.Close()
@@ -752,6 +758,10 @@ func (d *Daemon) RevokeGrantOrShare(grantID, shareID string) int {
 			gs.stream.CancelWrite(quicErrRevoked)
 			_ = gs.stream.Close()
 		}
+	}
+
+	if d.ptyManager != nil {
+		d.ptyManager.RevokeByGrantOrShare(grantID, shareID)
 	}
 
 	// If we were the grantee of this revoked grant, prune it from local peer directory as well

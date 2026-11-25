@@ -671,10 +671,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open func linefeed(source: Terminal) {
-        // Preserve manual selection while output is streaming when mouse reporting is disabled.
-        if allowMouseReporting && terminal.mouseMode != .off {
-            selection.selectNone()
-        }
+        // Preserve manual selection while output is streaming (including Option-drag selection inside TUIs).
     }
     
     /// This vaiable controls whether mouse events are sent to the application running under the
@@ -851,6 +848,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         get {
             return true
         }
+    }
+
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
     }
 
     @objc(_wantsKeyDownForEvent:)
@@ -1060,8 +1061,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     // of those keys.
     //
     open override func keyDown(with event: NSEvent) {
-        selection.active = false
         let eventFlags = event.modifierFlags
+        if !eventFlags.contains(.command) {
+            selection.active = false
+        }
 
         // While macOS Chinese/CJK IME has active uncommitted marked text, route all keys
         // directly through `interpretKeyEvents` so Arrow/Backspace/Enter/Escape control the
@@ -2451,6 +2454,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     {
         // find the selected range of text in the buffer and put in the clipboard
         let str = selection.getSelectedText()
+        guard !str.isEmpty else { return }
         
         let clipboard = NSPasteboard.general
         clipboard.clearContents()
@@ -2524,19 +2528,43 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
     }
     
+    /// Called on mouseUp after the user finishes dragging or multi-clicking to select non-empty text.
+    public var selectionCompleted: (() -> Void)?
+
+    private var mouseDownAnchor: Position?
+    private var didSelectOnMouseDown = false
+    private var bypassingMouseReportingForDrag = false
+
+    private func shouldForwardMouseToTerminal(with event: NSEvent) -> Bool {
+        guard allowMouseReporting, terminal.mouseMode != .off else { return false }
+        if event.modifierFlags.contains(.option) { return false }
+        // On normal screen, allow local text selection even if an interactive CLI left mouseMode enabled.
+        // Inside alternate-screen TUIs (vim, tmux, htop), forward mouse events unless Option is held.
+        return isAlternateScreen
+    }
+
     public override func mouseDown(with event: NSEvent) {
-        if allowMouseReporting && terminal.mouseMode.sendButtonPress() {
+        if window?.firstResponder !== self {
+            window?.makeFirstResponder(self)
+        }
+        mouseDownAnchor = nil
+        didSelectOnMouseDown = false
+        bypassingMouseReportingForDrag = event.modifierFlags.contains(.option) || !isAlternateScreen
+
+        if shouldForwardMouseToTerminal(with: event) && terminal.mouseMode.sendButtonPress() {
             sharedMouseEvent(with: event)
             return
         }
         
         let hit = calculateMouseHit(with: event).grid
+        mouseDownAnchor = hit
         
         switch event.clickCount {
         case 1:
             if selection.active == true {
                 if event.modifierFlags.contains(.shift) {
                     selection.shiftExtend(bufferPosition: Position(col: hit.col, row: hit.row))
+                    didSelectOnMouseDown = true
                 } else {
                     selection.active = false
                 }
@@ -2544,11 +2572,13 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         case 2:
             let displayBuffer = terminal.displayBuffer
             selection.selectWordOrExpression(at: Position(col: hit.col, row: hit.row), in: displayBuffer)
+            didSelectOnMouseDown = true
             
         default:
             // 3 and higher
             
             selection.select(row: hit.row)
+            didSelectOnMouseDown = true
         }
         setNeedsDisplay(bounds)
     }
@@ -2561,33 +2591,36 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         return cd.getPayload()
     }
     
-    var didSelectionDrag: Bool = false
+    public internal(set) var didSelectionDrag: Bool = false
     
     public override func mouseUp(with event: NSEvent) {
         let hit = calculateMouseHit(with: event).grid
+        let wasSelecting = didSelectionDrag || didSelectOnMouseDown
+        let bypassed = bypassingMouseReportingForDrag
+        didSelectionDrag = false
+        didSelectOnMouseDown = false
+        mouseDownAnchor = nil
+        bypassingMouseReportingForDrag = false
+
         updateHoverLink(at: hit, commandOverride: commandActive || event.modifierFlags.contains(.command))
-        if let result = linkForClick(at: hit, hasCommandModifier: event.modifierFlags.contains(.command)) {
+        if !wasSelecting, let result = linkForClick(at: hit, hasCommandModifier: event.modifierFlags.contains(.command)) {
             terminalDelegate?.requestOpenLink(source: self, link: result.link, params: result.params)
             return
         }
-        if allowMouseReporting && terminal.mouseMode.sendButtonRelease() {
+        if !bypassed && shouldForwardMouseToTerminal(with: event) && terminal.mouseMode.sendButtonRelease() {
             sharedMouseEvent(with: event)
             return
         }
-        
-        #if DEBUG
-        // let hit = calculateMouseHit(with: event)
-        //print ("Up at col=\(hit.col) row=\(hit.row) count=\(event.clickCount) selection.active=\(selection.active) didSelectionDrag=\(didSelectionDrag) ")
-        #endif
-        
-        didSelectionDrag = false
+        if wasSelecting && selection.active && !selection.getSelectedText().isEmpty {
+            selectionCompleted?()
+        }
     }
     
     public override func mouseDragged(with event: NSEvent) {
         let displayBuffer = terminal.displayBuffer
         let mouseHit = calculateMouseHit(with: event)
         let hit = mouseHit.grid
-        if allowMouseReporting {
+        if !bypassingMouseReportingForDrag && shouldForwardMouseToTerminal(with: event) {
             if terminal.mouseMode.sendMotionEvent() {
                 let flags = encodeMouseEvent(with: event)
                 let screenRow = max (0, min (displayBuffer.rows - 1, hit.row - displayBuffer.yDisp))
@@ -2603,8 +2636,12 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         if selection.active {
             selection.dragExtend(bufferPosition: Position(col: hit.col, row: hit.row))
         } else {
-            selection.setSoftStart(bufferPosition: Position(col: hit.col, row: hit.row))
+            let startPos = mouseDownAnchor ?? Position(col: hit.col, row: hit.row)
+            selection.setSoftStart(bufferPosition: startPos)
             selection.startSelection()
+            if startPos != Position(col: hit.col, row: hit.row) {
+                selection.dragExtend(bufferPosition: Position(col: hit.col, row: hit.row))
+            }
         }
         didSelectionDrag = true
         autoScrollDelta = 0

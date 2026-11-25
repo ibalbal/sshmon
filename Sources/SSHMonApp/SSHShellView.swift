@@ -26,6 +26,10 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var selectTabIndexRequested: ((Int) -> Void)?
     var multilinePasteRequested: ((String) -> Void)?
     var confirmMultilinePasteEnabled = true
+    var copyOnSelectEnabled = true
+    var allowOSC52ClipboardEnabled = true
+    var toggleCopyOnSelectRequested: (() -> Void)?
+    var clipboardCopiedFeedback: (() -> Void)?
     var bellTriggered: (() -> Void)?
     var outputActivityReceived: ((Int, Bool) -> Void)?
     var commandLineSubmitted: ((String) -> Void)?
@@ -61,6 +65,23 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var geometrySuspended: Bool { geometryHolds > 0 }
     func beginGeometryTransition() { geometryHolds += 1 }
     func endGeometryTransition() { geometryHolds = max(0, geometryHolds - 1) }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        installSelectionAutoCopyHandler()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        installSelectionAutoCopyHandler()
+    }
+
+    private func installSelectionAutoCopyHandler() {
+        selectionCompleted = { [weak self] in
+            guard let self, self.copyOnSelectEnabled else { return }
+            self.copy(self)
+        }
+    }
 
     override var isOpaque: Bool { false }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -212,8 +233,9 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     override func copy(_ sender: Any) {
-        guard hasSelection else { return }
+        guard hasSelection, let selected = getSelection(), !selected.isEmpty else { return }
         super.copy(sender)
+        clipboardCopiedFeedback?()
     }
 
     func returnToLatest() {
@@ -282,6 +304,26 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             return super.performKeyEquivalent(with: event)
         }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let isDirectTerminalResponder = (window?.firstResponder === self)
+        if isDirectTerminalResponder {
+            switch key {
+            case "c":
+                if hasSelection, let text = getSelection(), !text.isEmpty {
+                    copy(self)
+                }
+                return true
+            case "v":
+                if acceptsShellInput {
+                    paste(self)
+                }
+                return true
+            case "a":
+                selectAll(self)
+                return true
+            default:
+                break
+            }
+        }
         if let digit = Int(key), (1...9).contains(digit), let selectTabIndexRequested {
             selectTabIndexRequested(digit)
             return true
@@ -486,7 +528,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        if allowMouseReporting && getTerminal().mouseMode != .off && !event.modifierFlags.contains(.option) {
+        if !hasSelection && allowMouseReporting && getTerminal().mouseMode != .off && !event.modifierFlags.contains(.option) {
             return nil
         }
         let menu = NSMenu(title: "终端")
@@ -494,7 +536,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
         let copyItem = NSMenuItem(title: "复制", action: #selector(copy(_:)), keyEquivalent: "c")
         copyItem.target = self
-        copyItem.isEnabled = hasSelection
+        copyItem.isEnabled = hasSelection && !(getSelection()?.isEmpty ?? true)
         menu.addItem(copyItem)
 
         let pasteItem = NSMenuItem(title: "粘贴…", action: #selector(paste(_:)), keyEquivalent: "v")
@@ -526,6 +568,12 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         optionMetaItem.state = optionAsMetaKey ? .on : .off
         optionMetaItem.isEnabled = true
         menu.addItem(optionMetaItem)
+
+        let copyOnSelectItem = NSMenuItem(title: "划选松手自动复制", action: #selector(contextToggleCopyOnSelect(_:)), keyEquivalent: "")
+        copyOnSelectItem.target = self
+        copyOnSelectItem.state = copyOnSelectEnabled ? .on : .off
+        copyOnSelectItem.isEnabled = true
+        menu.addItem(copyOnSelectItem)
 
         let hasNewTabInCurrentDir = (newTabInCurrentDirectoryRequested != nil)
         let connectionItem = connectionMenuAction?()
@@ -565,6 +613,14 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         }
     }
 
+    @objc private func contextToggleCopyOnSelect(_ sender: Any?) {
+        if let toggleCopyOnSelectRequested {
+            toggleCopyOnSelectRequested()
+        } else {
+            copyOnSelectEnabled.toggle()
+        }
+    }
+
     @objc private func contextPerformConnectionAction(_ sender: Any?) {
         if let item = sender as? NSMenuItem, let action = item.representedObject as? () -> Void {
             action()
@@ -575,13 +631,18 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
+        case #selector(copy(_:)):
+            return hasSelection && !(getSelection()?.isEmpty ?? true)
         case #selector(paste(_:)):
             return acceptsShellInput
+        case #selector(selectAll(_:)):
+            return true
         case #selector(contextOpenNewTabInCurrentDirectory(_:)):
             return newTabInCurrentDirectoryRequested != nil
         case #selector(contextFindInOutput(_:)),
              #selector(contextClearScreen(_:)),
              #selector(contextToggleOptionAsMeta(_:)),
+             #selector(contextToggleCopyOnSelect(_:)),
              #selector(contextPerformConnectionAction(_:)):
             return true
         default:
@@ -667,9 +728,22 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         if acceptsShellInput { super.send(source: source, data: data) }
     }
 
-    // Remote OSC 52 must not silently replace the Mac clipboard. Normal user
-    // Copy/Paste remains available through TerminalView and the Edit menu.
-    override func clipboardCopy(source: TerminalView, content: Data) {}
+    static let maxOSC52ClipboardBytes = 1_048_576
+
+    // Safe write-only OSC 52 support (never allows clipboard reads; bounded to 1 MB UTF-8).
+    override func clipboardCopy(source: TerminalView, content: Data) {
+        guard allowOSC52ClipboardEnabled,
+              !content.isEmpty,
+              content.count <= Self.maxOSC52ClipboardBytes,
+              let text = String(data: content, encoding: .utf8),
+              !text.isEmpty else {
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        clipboardCopiedFeedback?()
+    }
 
     override func paste(_ sender: Any) {
         guard acceptsShellInput else { return }

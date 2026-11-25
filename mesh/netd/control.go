@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -484,13 +486,32 @@ func (h *hijackedUnixConn) Read(p []byte) (int, error) {
 }
 
 func upgradeUnixConn(w http.ResponseWriter) (*hijackedUnixConn, error) {
+	return upgradeUnixConnWithHeaders(w, nil)
+}
+
+func upgradeUnixConnWithHeaders(w http.ResponseWriter, extraHeaders map[string]string) (*hijackedUnixConn, error) {
 	rc := http.NewResponseController(w)
 	conn, rw, err := rc.Hijack()
 	if err != nil {
 		return nil, err
 	}
-	resp := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: sshmon-bridge\r\nConnection: Upgrade\r\n\r\n"
-	if _, err := io.WriteString(conn, resp); err != nil {
+	var sb strings.Builder
+	sb.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: sshmon-bridge\r\nConnection: Upgrade\r\n")
+	if len(extraHeaders) > 0 {
+		keys := make([]string, 0, len(extraHeaders))
+		for k := range extraHeaders {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			sb.WriteString(k)
+			sb.WriteString(": ")
+			sb.WriteString(extraHeaders[k])
+			sb.WriteString("\r\n")
+		}
+	}
+	sb.WriteString("\r\n")
+	if _, err := io.WriteString(conn, sb.String()); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -511,15 +532,25 @@ func bridgeHalfCloseBidirectional(uconn *hijackedUnixConn, qstream *trackedStrea
 
 	// Local CLI Unix Socket -> Remote Peer QUIC Stream
 	go func() {
-		_, _ = io.Copy(qstream, uconn)
-		_ = qstream.Close() // Sends QUIC STREAM FIN (write half-close)
+		_, err := io.Copy(qstream, uconn)
+		if err != nil {
+			qstream.CancelRead(0)
+			_ = qstream.Close()
+			_ = uconn.Close()
+		} else {
+			_ = qstream.Close() // Sends QUIC STREAM FIN (write half-close)
+		}
 		done <- struct{}{}
 	}()
 
 	// Remote Peer QUIC Stream -> Local CLI Unix Socket
 	go func() {
-		_, _ = io.Copy(uconn, qstream)
-		if uc, ok := uconn.Conn.(*net.UnixConn); ok {
+		_, err := io.Copy(uconn, qstream)
+		if err != nil {
+			// Propagate QUIC transport/stream failure immediately instead of hanging local stdin copy.
+			_ = uconn.Close()
+			_ = qstream.Close()
+		} else if uc, ok := uconn.Conn.(*net.UnixConn); ok {
 			_ = uc.CloseWrite()
 		} else {
 			_ = uconn.Close()
@@ -614,6 +645,14 @@ func (d *Daemon) handleBridgeMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func parseUint64Query(raw string) uint64 {
+	v, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
 func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
@@ -628,19 +667,28 @@ func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 	cols := parseUint16Query(q.Get("cols"), 80)
 	rows := parseUint16Query(q.Get("rows"), 24)
 	term := sanitizeTerm(q.Get("term"))
+	sessionID := sanitizePTYSessionID(q.Get("sessionId"))
+	resumeOffset := parseUint64Query(q.Get("resumeOffset"))
 
-	qstream, _, err := d.OpenPeerStream(r.Context(), peerID, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY,
-		Cols: cols,
-		Rows: rows,
-		Term: term,
+	qstream, resp, err := d.OpenPeerStream(r.Context(), peerID, proto.StreamOpenRequest{
+		Kind:         proto.StreamPeerPTY,
+		Cols:         cols,
+		Rows:         rows,
+		Term:         term,
+		SessionID:    sessionID,
+		ResumeOffset: resumeOffset,
 	})
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
 	}
 
-	uconn, err := upgradeUnixConn(w)
+	headers := map[string]string{
+		"X-SSHMon-Resumed":        strconv.FormatBool(resp.Resumed),
+		"X-SSHMon-Base-Offset":    strconv.FormatUint(resp.BaseOffset, 10),
+		"X-SSHMon-Current-Offset": strconv.FormatUint(resp.CurrentOffset, 10),
+	}
+	uconn, err := upgradeUnixConnWithHeaders(w, headers)
 	if err != nil {
 		_ = qstream.Close()
 		return
@@ -681,7 +729,8 @@ func (d *Daemon) handleBridgeSFTP(w http.ResponseWriter, r *http.Request) {
 
 type clientBridgeConn struct {
 	net.Conn
-	br *bufio.Reader
+	br      *bufio.Reader
+	headers http.Header
 }
 
 func (c *clientBridgeConn) Read(p []byte) (int, error) {
@@ -737,7 +786,7 @@ func dialControlBridge(ctx context.Context, controlSocket string, pathAndQuery s
 		}
 		return nil, fmt.Errorf("bridge failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	return &clientBridgeConn{Conn: conn, br: br}, nil
+	return &clientBridgeConn{Conn: conn, br: br, headers: resp.Header}, nil
 }
 
 // RunDialTCP implements `sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>`.
@@ -812,21 +861,63 @@ func RunStreamMetrics(ctx context.Context, controlSocket, peerID string, stdout 
 // Inspects stdin TTY window size via TIOCGWINSZ (fallback 80x24), listens for SIGWINCH to send PTYFrameResize,
 // streams stdin/stdout via PTYFrameData, and returns the remote shell's exit code.
 func RunAttachPTY(ctx context.Context, controlSocket, peerID string, stdin *os.File, stdout io.Writer) (int, error) {
+	return RunAttachPTYWithSession(ctx, controlSocket, peerID, "", stdin, stdout)
+}
+
+func isFatalPTYAttachError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	fatalTokens := []string{
+		"unauthorized",
+		"revoked",
+		"disabled by target node",
+		"does not allow host pty",
+		"different peer identity",
+		"unknown peer",
+		"has been closed",
+		"session expired",
+		"安全拦截",
+		"审批",
+		"--peer is required",
+		"--control-socket is required",
+	}
+	for _, tok := range fatalTokens {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// RunAttachPTYWithSession attaches to a remote PEER_PTY stream. When sessionID is non-empty,
+// the remote daemon maintains a persistent PTY with a 256 KB replay ring buffer so transient
+// QUIC / Wi-Fi / relay interruptions transparently reattach without killing the remote shell.
+func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, sessionID string, stdin *os.File, stdout io.Writer) (int, error) {
 	if strings.TrimSpace(peerID) == "" {
 		return 1, errors.New("--peer is required")
 	}
+	sessionID = sanitizePTYSessionID(sessionID)
 
-	cols := uint16(80)
-	rows := uint16(24)
+	currentWinSize := func() (uint16, uint16) {
+		cols, rows := uint16(80), uint16(24)
+		if stdin != nil {
+			if ws, err := pty.GetsizeFull(stdin); err == nil {
+				if ws.Cols > 0 {
+					cols = ws.Cols
+				}
+				if ws.Rows > 0 {
+					rows = ws.Rows
+				}
+			}
+		}
+		return cols, rows
+	}
+
 	var restoreRaw func()
 	if stdin != nil {
-		if ws, err := pty.GetsizeFull(stdin); err == nil {
-			if ws.Cols > 0 {
-				cols = ws.Cols
-			}
-			if ws.Rows > 0 {
-				rows = ws.Rows
-			}
+		if _, err := pty.GetsizeFull(stdin); err == nil {
 			if restore, rerr := makeTerminalRaw(stdin); rerr == nil {
 				restoreRaw = restore
 			}
@@ -841,92 +932,225 @@ func RunAttachPTY(ctx context.Context, controlSocket, peerID string, stdin *os.F
 		term = "xterm-256color"
 	}
 
-	q := url.Values{}
-	q.Set("peer", peerID)
-	q.Set("cols", strconv.Itoa(int(cols)))
-	q.Set("rows", strconv.Itoa(int(rows)))
-	q.Set("term", term)
-
-	bc, err := dialControlBridge(ctx, controlSocket, "/v1/bridge/pty?"+q.Encode())
-	if err != nil {
-		return 1, err
-	}
-	defer bc.Close()
-
-	fw := NewPTYFrameWriter(bc)
-
-	done := make(chan struct{})
-	defer close(done)
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = bc.Close()
-		case <-done:
-		}
-	}()
-
-	// Watch SIGWINCH for live terminal resize events
-	sigWinch := make(chan os.Signal, 2)
-	signal.Notify(sigWinch, syscall.SIGWINCH)
-	defer signal.Stop(sigWinch)
-
-	go func() {
-		for {
-			select {
-			case <-done:
-				return
-			case <-sigWinch:
-				if stdin != nil {
-					if ws, err := pty.GetsizeFull(stdin); err == nil && ws.Cols > 0 && ws.Rows > 0 {
-						_ = fw.WriteResize(ws.Cols, ws.Rows)
-					}
-				}
-			}
-		}
-	}()
-
-	// Copy stdin -> PTYFrameData
+	// Single persistent stdin reader & SIGWINCH watcher shared across seamless reconnections.
+	stdinCh := make(chan []byte, 64)
+	stdinEOF := make(chan struct{})
 	if stdin != nil {
 		go func() {
+			defer close(stdinEOF)
 			buf := make([]byte, 16*1024)
 			for {
 				n, rerr := stdin.Read(buf)
 				if n > 0 {
-					if werr := fw.WriteData(buf[:n]); werr != nil {
+					chunk := make([]byte, n)
+					copy(chunk, buf[:n])
+					select {
+					case stdinCh <- chunk:
+					case <-ctx.Done():
 						return
 					}
 				}
 				if rerr != nil {
-					_ = bc.CloseWrite()
 					return
 				}
 			}
 		}()
 	}
 
-	// Read PTYFrameData / PTYFrameExit -> stdout
+	sigWinch := make(chan os.Signal, 2)
+	signal.Notify(sigWinch, syscall.SIGWINCH)
+	defer signal.Stop(sigWinch)
+
+	const (
+		ptyKeepaliveInterval = 20 * time.Second
+		maxReconnectWindow   = 10 * time.Minute
+	)
+
+	var receivedBytes uint64
+	hasConnectedOnce := false
+	backoff := 400 * time.Millisecond
+	var disconnectSince time.Time
+
 	for {
-		ft, payload, err := ReadPTYFrame(bc)
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return 1, errors.New("remote PTY closed without exit status")
+		cols, rows := currentWinSize()
+		q := url.Values{}
+		q.Set("peer", peerID)
+		q.Set("cols", strconv.Itoa(int(cols)))
+		q.Set("rows", strconv.Itoa(int(rows)))
+		q.Set("term", term)
+		if sessionID != "" {
+			q.Set("sessionId", sessionID)
+			if hasConnectedOnce {
+				q.Set("resumeOffset", strconv.FormatUint(receivedBytes, 10))
 			}
-			return 1, err
 		}
-		switch ft {
-		case proto.PTYFrameData:
-			if len(payload) > 0 {
-				if err := writeAll(stdout, payload); err != nil {
-					return 1, err
+
+		bc, err := dialControlBridge(ctx, controlSocket, "/v1/bridge/pty?"+q.Encode())
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, nil
+			}
+			if !hasConnectedOnce || sessionID == "" || isFatalPTYAttachError(err) {
+				return 1, err
+			}
+			if disconnectSince.IsZero() {
+				disconnectSince = time.Now()
+			}
+			if time.Since(disconnectSince) > maxReconnectWindow {
+				return 1, fmt.Errorf("reconnect remote PTY timed out: %w", err)
+			}
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return 0, nil
+			case <-timer.C:
+			}
+			if backoff < 5*time.Second {
+				backoff *= 2
+				if backoff > 5*time.Second {
+					backoff = 5 * time.Second
 				}
 			}
-		case proto.PTYFrameExit:
-			var exitPayload PTYExitPayload
-			if err := json.Unmarshal(payload, &exitPayload); err == nil {
-				return exitPayload.ExitCode, nil
+			continue
+		}
+
+		resumedHeader := strings.EqualFold(strings.TrimSpace(bc.headers.Get("X-SSHMon-Resumed")), "true")
+		baseOffset := parseUint64Query(bc.headers.Get("X-SSHMon-Base-Offset"))
+		if hasConnectedOnce {
+			if !resumedHeader {
+				// Remote daemon either restarted or is an older version without resumable sessions;
+				// abort cleanly instead of dropping the user into a surprise fresh shell.
+				_ = NewPTYFrameWriter(bc).WriteClose()
+				_ = bc.Close()
+				return 1, errors.New("remote PTY session expired or remote daemon does not support resume")
 			}
+			if baseOffset > receivedBytes {
+				receivedBytes = baseOffset
+			}
+		}
+
+		hasConnectedOnce = true
+		disconnectSince = time.Time{}
+		backoff = 400 * time.Millisecond
+
+		fw := NewPTYFrameWriter(bc)
+		attemptDone := make(chan struct{})
+		var closeOnce sync.Once
+		sendExplicitClose := func() {
+			closeOnce.Do(func() {
+				if sessionID != "" {
+					_ = bc.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+					_ = fw.WriteClose()
+				}
+				_ = bc.Close()
+			})
+		}
+
+		// Close transport cleanly on context cancellation (user closed terminal / SIGTERM)
+		go func() {
+			select {
+			case <-ctx.Done():
+				sendExplicitClose()
+			case <-attemptDone:
+			}
+		}()
+
+		// Forward stdin, SIGWINCH, and periodic keepalive pings over this active bridge attempt.
+		go func() {
+			ticker := time.NewTicker(ptyKeepaliveInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-attemptDone:
+					return
+				case <-ctx.Done():
+					return
+				case data := <-stdinCh:
+					if len(data) > 0 {
+						if err := fw.WriteData(data); err != nil {
+							_ = bc.Close()
+							return
+						}
+					}
+				case <-stdinEOF:
+					// In legacy mode with piped stdin, signal half-close write so tests complete cleanly.
+					if sessionID == "" {
+						_ = bc.CloseWrite()
+					}
+					return
+				case <-sigWinch:
+					c, r := currentWinSize()
+					_ = fw.WriteResize(c, r)
+				case <-ticker.C:
+					if sessionID != "" {
+						if err := fw.WritePing(); err != nil {
+							_ = bc.Close()
+							return
+						}
+					}
+				}
+			}
+		}()
+
+		// Read PTY frames -> stdout
+		var readErr error
+		var exited bool
+		var exitCode int
+		for {
+			ft, payload, err := ReadPTYFrame(bc)
+			if err != nil {
+				readErr = err
+				break
+			}
+			switch ft {
+			case proto.PTYFrameData:
+				if len(payload) > 0 {
+					if err := writeAll(stdout, payload); err != nil {
+						close(attemptDone)
+						sendExplicitClose()
+						return 1, err
+					}
+					receivedBytes += uint64(len(payload))
+				}
+			case proto.PTYFramePong:
+				// keepalive ack
+			case proto.PTYFrameExit:
+				var exitPayload PTYExitPayload
+				if err := json.Unmarshal(payload, &exitPayload); err == nil {
+					exitCode = exitPayload.ExitCode
+				}
+				exited = true
+			}
+			if exited {
+				break
+			}
+		}
+
+		close(attemptDone)
+		_ = bc.Close()
+
+		if exited {
+			return exitCode, nil
+		}
+		if ctx.Err() != nil {
 			return 0, nil
+		}
+		if sessionID == "" {
+			if errors.Is(readErr, io.EOF) {
+				return 1, errors.New("remote PTY closed without exit status")
+			}
+			return 1, readErr
+		}
+
+		// Seamless reattach on transient QUIC / network / relay drop!
+		disconnectSince = time.Now()
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return 0, nil
+		case <-timer.C:
 		}
 	}
 }

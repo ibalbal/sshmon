@@ -480,20 +480,25 @@ type SignalEnvelope struct {
 
 // StreamOpenRequest is the length-prefixed / newline JSON header sent first on every QUIC stream.
 type StreamOpenRequest struct {
-	Kind        StreamKind `json:"kind"`
-	Target      string     `json:"target,omitempty"`      // host:port for SUBNET_TCP
-	Cols        uint16     `json:"cols,omitempty"`        // initial columns for PEER_PTY
-	Rows        uint16     `json:"rows,omitempty"`        // initial rows for PEER_PTY
-	Term        string     `json:"term,omitempty"`        // e.g. xterm-256color
-	GrantTicket string     `json:"grantTicket,omitempty"` // required if cross-account
-	ClientTime  int64      `json:"clientTime,omitempty"`  // unix nano for PING_DIAG
+	Kind         StreamKind `json:"kind"`
+	Target       string     `json:"target,omitempty"`       // host:port for SUBNET_TCP
+	Cols         uint16     `json:"cols,omitempty"`         // initial columns for PEER_PTY
+	Rows         uint16     `json:"rows,omitempty"`         // initial rows for PEER_PTY
+	Term         string     `json:"term,omitempty"`         // e.g. xterm-256color
+	SessionID    string     `json:"sessionId,omitempty"`    // optional persistent resumable PTY session ID
+	ResumeOffset uint64     `json:"resumeOffset,omitempty"` // byte offset already received by client
+	GrantTicket  string     `json:"grantTicket,omitempty"`  // required if cross-account
+	ClientTime   int64      `json:"clientTime,omitempty"`   // unix nano for PING_DIAG
 }
 
 type StreamOpenResponse struct {
-	OK         bool     `json:"ok"`
-	Error      string   `json:"error,omitempty"`
-	LinkType   LinkType `json:"linkType,omitempty"`
-	ServerTime int64    `json:"serverTime,omitempty"`
+	OK            bool     `json:"ok"`
+	Error         string   `json:"error,omitempty"`
+	LinkType      LinkType `json:"linkType,omitempty"`
+	ServerTime    int64    `json:"serverTime,omitempty"`
+	Resumed       bool     `json:"resumed,omitempty"`       // true when reattached to an existing live PTY session
+	BaseOffset    uint64   `json:"baseOffset,omitempty"`    // earliest offset available in session replay ring
+	CurrentOffset uint64   `json:"currentOffset,omitempty"` // latest produced byte offset on remote PTY
 }
 
 // PTYFrameHeader frames PEER_PTY stream messages: 1 byte type + 4 byte big-endian length.
@@ -501,6 +506,9 @@ const (
 	PTYFrameData   byte = 1 // raw terminal bytes
 	PTYFrameResize byte = 2 // JSON {"cols":120,"rows":36}
 	PTYFrameExit   byte = 3 // JSON {"exitCode":0}
+	PTYFrameClose  byte = 4 // explicit client disconnect -> terminate remote PTY
+	PTYFramePing   byte = 5 // application-level keepalive probe
+	PTYFramePong   byte = 6 // application-level keepalive ack
 )
 
 type PTYResizePayload struct {

@@ -96,6 +96,7 @@ struct SSHSFTPPane: View {
     var visibleColumns: [WorkspaceColumn]
     var columnOrder: [WorkspaceColumn]
     var terminalOpen: Bool
+    var showsTrafficLightInset: Bool = false
     var openTerminal: () -> Void
     var sendPathToTerminal: (String) -> Void
     var moveColumn: (Int) -> Void
@@ -133,6 +134,7 @@ struct SSHSFTPPane: View {
         visibleColumns: [WorkspaceColumn] = [.monitor, .sftp],
         columnOrder: [WorkspaceColumn] = WorkspaceColumn.defaultOrder,
         terminalOpen: Bool = false,
+        showsTrafficLightInset: Bool = false,
         openTerminal: @escaping () -> Void = {},
         sendPathToTerminal: @escaping (String) -> Void = { _ in },
         moveColumn: @escaping (Int) -> Void = { _ in },
@@ -145,6 +147,7 @@ struct SSHSFTPPane: View {
         self.visibleColumns = visibleColumns
         self.columnOrder = columnOrder
         self.terminalOpen = terminalOpen
+        self.showsTrafficLightInset = showsTrafficLightInset
         self.openTerminal = openTerminal
         self.sendPathToTerminal = sendPathToTerminal
         self.moveColumn = moveColumn
@@ -253,6 +256,9 @@ struct SSHSFTPPane: View {
 
     private var toolbar: some View {
         HStack(spacing: 4) {
+            if showsTrafficLightInset {
+                Color.clear.frame(width: 66, height: 1)
+            }
             HStack(spacing: 5) {
                 Circle()
                     .fill(statusDotColor)

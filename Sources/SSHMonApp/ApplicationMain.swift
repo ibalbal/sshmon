@@ -28,7 +28,7 @@ enum ApplicationMain {
 }
 
 @MainActor
-final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var model: AppModel!
     private var pendingHostURLs: [URL] = []
     private var settingsWindow: NSWindow?
@@ -55,8 +55,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         if !model.isDemo {
             DispatchQueue.global(qos: .utility).async { SSHOrphanSweeper.sweep() }
+            LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
         }
         model.openSettings = { [weak self] in self?.openSettings() }
+        model.standardWindowsDidChange = { [weak self] activate in
+            self?.reconcileActivationPolicy(activateIfRegular: activate)
+        }
         createStatusItem()
         observeStatusBarUpdates()
         model.showInitialPanels()
@@ -103,15 +107,60 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         activeInterfaceNames = interfaces
         if previous != available {
             if !available {
+                // Suspend metrics polling immediately, but let interactive terminals ride out
+                // transient network drops (resumable PEER_PTY / SSH ServerAlive / auto-reconnect).
                 model.suspendAll()
-                model.checkTerminalsAfterNetworkOrWake()
-                model.checkSFTPAfterNetworkOrWake()
             } else if !sleeping, previous == false {
                 model.resumeAll()
+                model.triggerTerminalAutoReconnectAfterNetworkRecovery()
             }
         } else if available, !sleeping, let previousInterfaces, previousInterfaces != interfaces {
             model.handleNetworkRouteChanged()
+            model.triggerTerminalAutoReconnectAfterNetworkRecovery()
         }
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let workspace = model?.workspaceWindows.last(where: { $0.window.isMiniaturized })
+            ?? model?.workspaceWindows.last(where: { $0.window.isVisible }) {
+            workspace.bringToFront()
+            return true
+        }
+        if let settingsWindow, settingsWindow.isMiniaturized || settingsWindow.isVisible {
+            if settingsWindow.isMiniaturized { settingsWindow.deminiaturize(nil) }
+            settingsWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return true
+        }
+        return false
+    }
+    func reconcileActivationPolicy(excluding closingWindow: NSWindow? = nil, activateIfRegular: Bool = false) {
+        let hasWorkspace = model?.workspaceWindows.contains {
+            $0.window !== closingWindow && ($0.window.isVisible || $0.window.isMiniaturized)
+        } ?? false
+        let hasSettings = settingsWindow != nil
+            && settingsWindow !== closingWindow
+            && (settingsWindow?.isVisible == true || settingsWindow?.isMiniaturized == true)
+        let hasStandardWindow = hasWorkspace || hasSettings
+        let desiredPolicy: NSApplication.ActivationPolicy = hasStandardWindow ? .regular : .accessory
+        if NSApp.activationPolicy() != desiredPolicy {
+            NSApp.setActivationPolicy(desiredPolicy)
+        }
+        if hasStandardWindow && activateIfRegular {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+    func windowWillClose(_ notification: Notification) {
+        let closing = notification.object as? NSWindow
+        reconcileActivationPolicy(excluding: closing, activateIfRegular: false)
+        DispatchQueue.main.async { [weak self] in
+            self?.reconcileActivationPolicy(activateIfRegular: false)
+        }
+    }
+    func windowDidMiniaturize(_ notification: Notification) {
+        reconcileActivationPolicy(activateIfRegular: false)
+    }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        reconcileActivationPolicy(activateIfRegular: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -221,6 +270,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 openTerm.target = self; openTerm.representedObject = server.id.uuidString; openTerm.isEnabled = !model.isUpdatingServers
                 submenu.addItem(openTerm)
 
+                let openTermNewWindow = NSMenuItem(title: "在新窗口打开终端", action: #selector(openHostTerminalInNewWindow(_:)), keyEquivalent: "")
+                openTermNewWindow.target = self; openTermNewWindow.representedObject = server.id.uuidString; openTermNewWindow.isEnabled = !model.isUpdatingServers
+                submenu.addItem(openTermNewWindow)
+
                 let openFiles = NSMenuItem(title: "打开 SFTP 文件管理", action: #selector(openHostSFTP(_:)), keyEquivalent: "")
                 openFiles.target = self; openFiles.representedObject = server.id.uuidString; openFiles.isEnabled = !model.isUpdatingServers
                 submenu.addItem(openFiles)
@@ -270,6 +323,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc private func openHostTerminal(_ sender: NSMenuItem) {
         if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
             model.openTerminal(for: id, toggle: false)
+        }
+    }
+    @objc private func openHostTerminalInNewWindow(_ sender: NSMenuItem) {
+        if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
+            _ = model.openWorkspaceTerminal(for: id, inNewWindow: true)
         }
     }
     @objc private func openHostSFTP(_ sender: NSMenuItem) {
@@ -386,10 +444,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
             window.setContentSize(NSSize(width: 860, height: min(680, max(580, availableHeight - 80))))
             window.contentMinSize = NSSize(width: 780, height: 560)
-            window.isReleasedWhenClosed = false; window.center(); settingsWindow = window
+            window.isReleasedWhenClosed = false; window.delegate = self; window.center(); settingsWindow = window
         }
         settingsWindow?.appearance = model.appAppearance.nativeAppearance
-        settingsWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        if settingsWindow?.isMiniaturized == true { settingsWindow?.deminiaturize(nil) }
+        reconcileActivationPolicy(activateIfRegular: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        reconcileActivationPolicy(activateIfRegular: true)
     }
 }
 

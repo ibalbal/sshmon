@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -119,6 +120,7 @@ type MagicSock struct {
 	relayDialer   *websocket.Dialer
 	relayAuthFn   RelayAuthProvider
 	relayWakeCh   chan struct{}
+	lastRelayRxNs atomic.Int64
 
 	deadlineMu   sync.Mutex
 	readDeadline time.Time
@@ -451,7 +453,19 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
 				continue
 			}
-			return
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// Transient macOS interface/VPN/proxy errors (e.g. ENETDOWN/EHOSTUNREACH)
+			// must not permanently kill the UDP receive loop; back off briefly and retry.
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-m.closedCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+				continue
+			}
 		}
 		if n == 0 || src == nil {
 			continue
@@ -1318,7 +1332,7 @@ func (m *MagicSock) sendKeepalives() {
 	var list []target
 	m.peerMu.Lock()
 	for pid, ps := range m.peers {
-		if ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) < 90*time.Second {
+		if ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) < 5*time.Minute {
 			list = append(list, target{peerID: pid, addr: ps.bestAddr, aux: ps.pinnedAux})
 		}
 	}
@@ -1399,8 +1413,19 @@ func (m *MagicSock) WakeRelay() {
 	}()
 }
 
-// ForceReconnectRelay drops any potentially half-open /relay socket and establishes a fresh one immediately.
+// ForceReconnectRelay drops a potentially stale /relay socket and establishes a fresh one immediately.
+// If the shared /relay WebSocket had healthy inbound traffic within the last 10s, keep it intact so
+// one peer's transient dial error never kicks another peer's active relay session.
 func (m *MagicSock) ForceReconnectRelay() {
+	lastRx := m.lastRelayRxNs.Load()
+	if lastRx > 0 && time.Since(time.Unix(0, lastRx)) < 10*time.Second {
+		m.relayMu.Lock()
+		hasConn := m.relayConn != nil
+		m.relayMu.Unlock()
+		if hasConn {
+			return
+		}
+	}
 	m.relayMu.Lock()
 	old := m.relayConn
 	m.relayConn = nil
@@ -1556,11 +1581,14 @@ func (m *MagicSock) ensureRelayConnected() (*websocket.Conn, error) {
 	}
 
 	_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
+	m.lastRelayRxNs.Store(time.Now().UnixNano())
 	conn.SetPongHandler(func(string) error {
+		m.lastRelayRxNs.Store(time.Now().UnixNano())
 		_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
 		return nil
 	})
 	conn.SetPingHandler(func(appData string) error {
+		m.lastRelayRxNs.Store(time.Now().UnixNano())
 		_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
 		m.relayWriteM.Lock()
 		defer m.relayWriteM.Unlock()
@@ -1631,6 +1659,7 @@ func (m *MagicSock) readRelayLoop(conn *websocket.Conn, done chan struct{}) {
 		if err != nil {
 			return
 		}
+		m.lastRelayRxNs.Store(time.Now().UnixNano())
 		_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
 		if msgType != websocket.BinaryMessage || len(data) <= relayHeaderSize {
 			continue

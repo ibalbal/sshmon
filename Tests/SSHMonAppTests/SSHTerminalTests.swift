@@ -86,33 +86,32 @@ final class SSHTerminalTests: XCTestCase {
         dock.panel.orderFrontRegardless()
         let a = model.servers[0].id, b = model.servers[1].id
         let monitorGeneration = model.states[a]!.connectionGeneration
+
+        // Monitor Dock preview stays a lightweight floating monitor-only card without creating terminal sessions.
         dock.session.open(a)
-        let originalWindow = dock.preview.windowNumber
-        let narrowWidth = dock.preview.frame.width
+        XCTAssertTrue(dock.preview.isVisible)
+        XCTAssertNil(model.existingTerminalSession(for: a))
+        dock.session.open(b)
+        XCTAssertNil(model.existingTerminalSession(for: b), "Switching monitor preview must not create or authenticate a shell")
+
+        // Opening Terminal dismisses hover preview and opens one shared standard macOS Workspace window (Option A).
         dock.openTerminal(for: a)
-        try await settle(dock.presentation)
+        XCTAssertFalse(dock.preview.isVisible)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
         let first = try XCTUnwrap(model.existingTerminalSession(for: a))
         first.terminal.feed(text: "\r\nretained-session-A\r\n")
-        XCTAssertGreaterThan(dock.preview.frame.width, narrowWidth + 350,
-            "expanded=\(dock.session.terminalExpanded), preview=\(dock.preview.frame), dock=\(dock.panel.frame), monitor=\(model.states[a]!.preferences.width), screens=\(NSScreen.screens.map(\.visibleFrame))")
-        XCTAssertEqual(dock.preview.windowNumber, originalWindow)
-        XCTAssertEqual(dock.presentation.monitorWidth, 240)
-        XCTAssertFalse(dock.preview.frame.intersects(dock.panel.frame), "Expanded details must keep the host switcher reachable")
-        dock.session.open(b)
-        XCTAssertNil(model.existingTerminalSession(for: b), "Switching to a host whose terminal was not opened must not create or authenticate a shell")
-        XCTAssertFalse(first.isPresented)
-        XCTAssertFalse(dock.session.terminalExpanded)
-        dock.session.open(a)
-        XCTAssertTrue(dock.session.terminalExpanded, "Returning to a host whose terminal was left open must reopen monitor and terminal together")
-        XCTAssertTrue(model.existingTerminalSession(for: a) === first)
-        XCTAssertTrue(buffer(first.terminal).contains("retained-session-A"))
-        XCTAssertEqual(dock.preview.windowNumber, originalWindow)
+        XCTAssertTrue(workspace.window.canBecomeMain)
+        XCTAssertEqual(workspace.window.level, .normal)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 240)
         XCTAssertEqual(model.states[a]?.connectionGeneration, monitorGeneration)
         XCTAssertFalse(model.states[a]?.connecting ?? true)
-        dock.session.setTerminalExpanded(false)
-        try await settle(dock.presentation)
-        XCTAssertEqual(dock.preview.frame.width, narrowWidth, accuracy: 1)
+
+        // Opening Terminal for Server B merges into the SAME standard Workspace window as a tab.
+        dock.openTerminal(for: b)
+        XCTAssertEqual(model.workspaceWindows.count, 1)
+        XCTAssertEqual(workspace.openTabs.count, 2)
         XCTAssertTrue(buffer(first.terminal).contains("retained-session-A"))
+
         dock.shutdown()
         await model.shutdown()
     }
@@ -121,32 +120,31 @@ final class SSHTerminalTests: XCTestCase {
     func testAnimatedWorkspaceCanReverseWithoutReplacingTheShellOrLosingItsOutput() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
-        let id = model.servers[0].id
-        dock.session.open(id)
-        let originalFrame = dock.preview.frame
-        let originalContent = dock.preview.contentView
-        dock.openTerminal(for: id)
-        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
+        let server = model.servers[0]
+        let state = try XCTUnwrap(model.states[server.id])
+        let panelController = FloatingPanelController(model: state)
+        defer { panelController.hide() }
+        panelController.show()
+        let originalFrame = panelController.panel.frame
+        let originalContent = panelController.panel.contentView
+        let shell = try XCTUnwrap(model.terminalSession(for: server.id))
+        panelController.toggleTerminal(shell)
         shell.terminal.feed(text: "\r\nanimation-keeps-this-output\r\n")
         try await Task.sleep(for: .milliseconds(70))
-        dock.session.setTerminalExpanded(false)
+        panelController.collapseTerminal()
         try await Task.sleep(for: .milliseconds(35))
-        dock.session.setTerminalExpanded(true)
-        try await settle(dock.presentation)
-        XCTAssertTrue(dock.preview.contentView === originalContent)
-        XCTAssertTrue(dock.presentation.terminal === shell)
-        XCTAssertEqual(dock.presentation.monitorWidth, 240)
+        panelController.toggleTerminal(shell)
+        try await settle(panelController.presentation)
+        XCTAssertTrue(panelController.panel.contentView === originalContent)
+        XCTAssertTrue(panelController.presentation.terminal === shell)
+        XCTAssertEqual(panelController.presentation.monitorWidth, 240)
         XCTAssertFalse(shell.terminal.geometrySuspended)
         XCTAssertTrue(buffer(shell.terminal).contains("animation-keeps-this-output"))
-        dock.session.setTerminalExpanded(false)
-        try await settle(dock.presentation)
-        XCTAssertEqual(dock.preview.frame.width, originalFrame.width, accuracy: 1)
-        XCTAssertEqual(dock.preview.frame.minX, originalFrame.minX, accuracy: 1)
-        XCTAssertNil(dock.presentation.terminal)
+        panelController.collapseTerminal()
+        try await settle(panelController.presentation)
+        XCTAssertEqual(panelController.panel.frame.width, originalFrame.width, accuracy: 1)
+        XCTAssertNil(panelController.presentation.terminal)
         XCTAssertFalse(shell.terminal.geometrySuspended)
-        dock.shutdown()
         await model.shutdown()
     }
 
@@ -158,7 +156,7 @@ final class SSHTerminalTests: XCTestCase {
         defer { dock.shutdown() }
         dock.panel.orderFrontRegardless()
         let a = model.servers[0].id, b = model.servers[1].id
-        dock.openTerminal(for: a)
+        dock.session.open(a)
         try await settle(dock.presentation)
         let screen = MonitorScreenGeometry.visibleFrame(for: dock.preview)
         let dropped = CGPoint(x: screen.minX + 20, y: screen.minY + 20)
@@ -168,10 +166,6 @@ final class SSHTerminalTests: XCTestCase {
         let topLeft = CGPoint(x: dock.preview.frame.minX, y: dock.preview.frame.maxY)
         dock.session.open(b)
         XCTAssertEqual(dock.preview.frame.minX, topLeft.x, accuracy: 1)
-        dock.session.setTerminalExpanded(false)
-        try await settle(dock.presentation)
-        XCTAssertEqual(dock.preview.frame.minX, topLeft.x, accuracy: 1)
-        XCTAssertEqual(dock.preview.frame.maxY, topLeft.y, accuracy: 1)
         dock.session.dismiss(); dock.session.open(a)
         XCTAssertEqual(dock.preview.frame.minX, topLeft.x, accuracy: 1)
         dock.resetPreviewPosition()
@@ -189,31 +183,32 @@ final class SSHTerminalTests: XCTestCase {
         let dock = MultiHostStripController(model: model)
         dock.panel.orderFrontRegardless()
         let id = model.servers[0].id
-        dock.openTerminal(for: id)
-        try await settle(dock.presentation)
-        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
-        shell.terminal.feed(text: "retained-after-app-switch")
 
-        // Clicking another application or outside keeps the expanded SSH terminal window open (not dismissed),
-        // while using normal window level so other active apps can naturally cover it without forced always-on-top.
-        XCTAssertEqual(dock.preview.level, .normal)
-        shell.isPinned = false
-        dock.applicationActivated(processIdentifier: -1)
-        dock.closeIfOutside()
-        XCTAssertEqual(dock.session.previewID, id, "Visible SSH terminal window must never disappear when clicking another application")
-        XCTAssertTrue(dock.preview.isVisible)
-        XCTAssertTrue(buffer(shell.terminal).contains("retained-after-app-switch"))
-
-        // Once the SSH terminal pane is explicitly closed (monitor-only preview), floating level and auto-dismiss are restored.
-        dock.session.closeTerminalPane()
+        // Monitor-only floating preview auto-dismisses when switching to another app.
+        dock.session.open(id)
         try await settle(dock.presentation)
-        XCTAssertFalse(dock.session.terminalExpanded)
         XCTAssertGreaterThan(dock.preview.level.rawValue, NSWindow.Level.normal.rawValue)
         dock.applicationActivated(processIdentifier: -1)
         XCTAssertNil(dock.session.previewID)
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertTrue(dock.panel.isVisible)
+
+        // Opening Terminal opens a real standard NSWindow that stays visible when switching apps.
+        dock.openTerminal(for: id)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let shell = try XCTUnwrap(workspace.terminalSession)
+        shell.terminal.feed(text: "retained-after-app-switch")
+        XCTAssertEqual(workspace.window.level, .normal)
+        XCTAssertTrue(workspace.window.canBecomeMain)
+        dock.applicationActivated(processIdentifier: -1)
+        dock.closeIfOutside()
+        XCTAssertTrue(workspace.window.isVisible, "Standard Workspace window must stay visible when switching apps")
         XCTAssertTrue(buffer(shell.terminal).contains("retained-after-app-switch"))
+
+        // Closing the Workspace window (Option B) disconnects and cleans up its tabs.
+        workspace.forceCloseAndDisconnect()
+        XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
+        XCTAssertEqual(model.sessions(for: id).count, 0)
         dock.shutdown(); await model.shutdown()
     }
 
@@ -226,59 +221,30 @@ final class SSHTerminalTests: XCTestCase {
         let a = model.servers[0].id
         let b = model.servers[1].id
 
+        // Opening terminal on A shows green terminal badge in Monitor Dock via model.workspaceTerminalOpenHostIDs.
         dock.openTerminal(for: a)
-        try await settle(dock.presentation)
-        XCTAssertTrue(dock.session.terminalExpanded)
-        XCTAssertTrue(dock.session.terminalOpenHostIDs.contains(a))
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        XCTAssertTrue(model.workspaceTerminalOpenHostIDs.contains(a))
+        XCTAssertFalse(dock.preview.isVisible)
 
-        // Switching to server B opens monitor only, while remembering server A's terminal.
+        // Hovering/opening B in Monitor Dock stays pure floating monitor preview without touching workspace A.
         dock.session.open(b)
         try await settle(dock.presentation)
         XCTAssertEqual(dock.session.previewID, b)
-        XCTAssertFalse(dock.session.terminalExpanded)
+        XCTAssertTrue(dock.preview.isVisible)
+        XCTAssertTrue(workspace.window.isVisible)
 
-        // Clicking server A again reopens monitor + terminal together.
-        dock.session.open(a)
-        try await settle(dock.presentation)
-        XCTAssertEqual(dock.session.previewID, a)
-        XCTAssertTrue(dock.session.terminalExpanded)
+        // Clicking terminal for A again dismisses hover preview and brings existing tab A to front without duplicating it.
+        let initialTabID = workspace.terminalSession?.id
+        dock.openTerminal(for: a)
+        XCTAssertFalse(dock.preview.isVisible)
+        XCTAssertEqual(workspace.openTabs.count, 1)
+        XCTAssertEqual(workspace.terminalSession?.id, initialTabID)
 
-        // Dismissing preview window preserves terminal pairing for both hover and click.
-        dock.session.dismiss()
-        XCTAssertNil(dock.session.previewID)
-        dock.session.hover(a, entered: true)
-        try await Task.sleep(for: .milliseconds(300))
-        dock.session.tick()
-        try await settle(dock.presentation)
-        XCTAssertEqual(dock.session.previewID, a)
-        XCTAssertTrue(dock.session.terminalExpanded, "Hovering a host whose terminal was not explicitly closed must reopen terminal with monitor")
-
-        // Clicking terminal on a freshly hovered host (without prior terminal) must open on first click even if keepOpen fires first.
-        dock.session.dismiss()
-        dock.session.hover(b, entered: true)
-        try await Task.sleep(for: .milliseconds(300))
-        dock.session.tick()
-        XCTAssertEqual(dock.session.previewID, b)
-        XCTAssertFalse(dock.session.terminalExpanded)
-        dock.session.keepOpen()
-        dock.session.setTerminalExpanded(true)
-        try await settle(dock.presentation)
-        XCTAssertTrue(dock.session.terminalExpanded)
-        dock.collapseTerminal(for: b)
-        try await settle(dock.presentation)
-
-        // Explicitly closing terminal stops auto-opening it on future clicks/hovers.
-        dock.session.open(a)
-        try await settle(dock.presentation)
-        dock.collapseTerminal(for: a)
-        try await settle(dock.presentation)
-        XCTAssertFalse(dock.session.terminalExpanded)
-        XCTAssertFalse(dock.session.terminalOpenHostIDs.contains(a))
-
-        dock.session.dismiss()
-        dock.session.open(a)
-        try await settle(dock.presentation)
-        XCTAssertFalse(dock.session.terminalExpanded)
+        // Explicitly closing the workspace disconnects and clears the badge.
+        workspace.forceCloseAndDisconnect()
+        XCTAssertFalse(model.workspaceTerminalOpenHostIDs.contains(a))
+        XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
 
         dock.shutdown(); await model.shutdown()
     }
@@ -616,23 +582,15 @@ final class SSHTerminalTests: XCTestCase {
         dock.panel.orderFrontRegardless()
         let id = model.servers[0].id
         dock.openTerminal(for: id)
-        try await settle(dock.presentation)
-        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let shell = try XCTUnwrap(workspace.terminalSession)
         shell.terminal.feed(text: "pinned-session-content")
 
-        shell.isPinned = true
         dock.applicationActivated(processIdentifier: -1)
         dock.closeIfOutside()
-        XCTAssertEqual(dock.session.previewID, id, "Pinned terminal must stay visible when switching apps to copy commands")
-        XCTAssertTrue(dock.preview.isVisible)
-
-        // Detaching while terminal is expanded must carry the expanded terminal into the detached panel.
-        dock.session.detach(id)
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertFalse(dock.preview.isVisible)
-        XCTAssertTrue(model.detachedHostIDs.contains(id))
-        XCTAssertTrue(shell.isPresented, "Detached panel must immediately present the handed-off terminal")
-        XCTAssertNotEqual(shell.terminal.window, dock.preview)
+        XCTAssertTrue(workspace.window.isVisible, "Standard Workspace window must stay visible when switching apps")
+        XCTAssertTrue(shell.isPresented)
+        XCTAssertEqual(shell.terminal.window, workspace.window)
         XCTAssertTrue(buffer(shell.terminal).contains("pinned-session-content"))
 
         dock.shutdown()
@@ -694,26 +652,26 @@ final class SSHTerminalTests: XCTestCase {
         let id = model.servers[0].id
         dock.session.open(id)
 
-        // Expand terminal with animation; columns/rows must already match final geometry BEFORE animation settles.
+        // Open terminal in standard Workspace window; columns/rows must already match final geometry BEFORE process start.
         dock.openTerminal(for: id)
-        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let shell = try XCTUnwrap(workspace.terminalSession)
         let preSettleCols = shell.columns
         let preSettleRows = shell.rows
         XCTAssertGreaterThan(preSettleCols, 60)
         XCTAssertGreaterThan(preSettleRows, 20)
 
-        // Simulate Zsh PROMPT_SP (`%` + (cols - 1) spaces + `\r \r`) + p10k prompt arriving mid-animation!
+        // Simulate Zsh PROMPT_SP (`%` + (cols - 1) spaces + `\r \r`) + p10k prompt arriving immediately!
         let promptSP = "\u{1b}[1m\u{1b}[7m%\u{1b}[27m\u{1b}[1m\u{1b}[0m"
             + String(repeating: " ", count: max(0, preSettleCols - 1))
             + "\r \r"
         shell.terminal.feed(text: promptSP + "deploy@prod ~/app \u{e0b0} ")
 
-        try await settle(dock.presentation)
-        dock.preview.contentView?.layoutSubtreeIfNeeded()
+        workspace.window.contentView?.layoutSubtreeIfNeeded()
         shell.refreshDimensions()
 
-        XCTAssertEqual(shell.columns, preSettleCols, "Columns must not jump when expand animation completes")
-        XCTAssertEqual(shell.rows, preSettleRows, "Rows must not jump when expand animation completes")
+        XCTAssertEqual(shell.columns, preSettleCols, "Columns must not jump after layout settles")
+        XCTAssertEqual(shell.rows, preSettleRows, "Rows must not jump after layout settles")
         let topLine = shell.terminal.getTerminal().getLine(row: 0)?.translateToString(trimRight: true) ?? ""
         XCTAssertFalse(topLine.hasPrefix("%"), "Zsh PROMPT_SP must cleanly erase '%' without leaving an orphan '%' at row 0, got: \(topLine)")
         XCTAssertTrue(topLine.contains("deploy@prod ~/app"), "First prompt must remain intact on row 0 without duplication, got: \(topLine)")
@@ -864,23 +822,22 @@ final class SSHTerminalTests: XCTestCase {
         let hostA = model.servers[0].id
         let hostB = model.servers[1].id
 
-        // 1. Open initial terminal on host A
+        // 1. Open initial terminal on host A in standard Workspace window
         dock.openTerminal(for: hostA)
-        try await settle(dock.presentation)
-        let tabA1 = try XCTUnwrap(dock.presentation.terminal)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let tabA1 = try XCTUnwrap(workspace.presentation.terminal)
         tabA1.terminal.feed(text: "\r\nTAB_A1_OUTPUT\r\n")
-        XCTAssertEqual(dock.presentation.openTabs.count, 1)
+        XCTAssertEqual(workspace.presentation.openTabs.count, 1)
         XCTAssertEqual(tabA1.tabServerTitle, model.servers[0].displayName)
-        XCTAssertTrue(dock.presentation.hostState === model.states[hostA])
-        let initialHostingView = dock.preview.contentView?.subviews.last
+        XCTAssertTrue(workspace.presentation.hostState === model.states[hostA])
+        let initialContentView = workspace.window.contentView
 
         // 2. Open second terminal tab on the SAME server (Icon 1) -> no serial numbers, differentiated by execution content & status
-        dock.session.addSameServerTerminalTab()
-        try await settle(dock.presentation)
-        let tabA2 = try XCTUnwrap(dock.presentation.terminal)
+        workspace.addSameServerTab()
+        let tabA2 = try XCTUnwrap(workspace.presentation.terminal)
         XCTAssertFalse(tabA2 === tabA1, "Adding a same-server tab must create an independent terminal session")
         XCTAssertEqual(tabA2.server.id, hostA)
-        XCTAssertEqual(dock.presentation.openTabs.count, 2)
+        XCTAssertEqual(workspace.presentation.openTabs.count, 2)
         XCTAssertEqual(tabA1.tabServerTitle, model.servers[0].displayName, "Tab title must show clean server name without serial suffix")
         XCTAssertEqual(tabA2.tabServerTitle, model.servers[0].displayName, "Second tab on same server must also omit serial suffix")
         tabA2.showPreview()
@@ -911,65 +868,58 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertTrue(buffer(tabA2.terminal).contains("TAB_A2_OUTPUT"))
 
         // 3. Open another server's terminal tab in the same workspace (Icon 2) -> left monitor syncs to host B
-        dock.session.openServerTerminalTab(hostB)
-        try await settle(dock.presentation)
-        let tabB1 = try XCTUnwrap(dock.presentation.terminal)
+        workspace.openServerTab(hostB)
+        let tabB1 = try XCTUnwrap(workspace.presentation.terminal)
         XCTAssertEqual(tabB1.server.id, hostB)
-        XCTAssertEqual(dock.presentation.openTabs.count, 3)
-        XCTAssertEqual(dock.session.previewID, hostB)
-        XCTAssertTrue(dock.presentation.hostState === model.states[hostB],
+        XCTAssertEqual(workspace.presentation.openTabs.count, 3)
+        XCTAssertEqual(workspace.currentHostID, hostB)
+        XCTAssertTrue(workspace.presentation.hostState === model.states[hostB],
                       "Opening/selecting host B's terminal tab must sync left monitor state to host B")
-        XCTAssertTrue(dock.preview.contentView?.subviews.last === initialHostingView,
+        XCTAssertTrue(workspace.window.contentView === initialContentView,
                       "Cross-server tab switch must update workspace in-place without recreating NSHostingView")
         tabB1.showPreview()
         tabB1.terminal.feed(text: "\r\nTAB_B1_OUTPUT\r\n")
 
         // 4. Switch back to tabA1 -> left monitor syncs back to host A
-        dock.session.selectTerminalTab(tabA1.id)
-        try await settle(dock.presentation)
-        XCTAssertTrue(dock.presentation.terminal === tabA1)
-        XCTAssertEqual(dock.session.previewID, hostA)
-        XCTAssertTrue(dock.presentation.hostState === model.states[hostA],
+        workspace.selectTab(tabA1.id)
+        XCTAssertTrue(workspace.presentation.terminal === tabA1)
+        XCTAssertEqual(workspace.currentHostID, hostA)
+        XCTAssertTrue(workspace.presentation.hostState === model.states[hostA],
                       "Selecting tabA1 must restore host A's monitor state on the left")
         XCTAssertTrue(buffer(tabA1.terminal).contains("TAB_A1_OUTPUT"))
 
         // 5. Collapse left monitor column -> outer window width stays fixed while terminal widens
-        let outerWidthBeforeCollapse = dock.preview.frame.width
+        let outerWidthBeforeCollapse = workspace.window.frame.width
         let colsWithMonitor = tabA1.columns
-        XCTAssertEqual(dock.presentation.monitorWidth, 240, accuracy: 0.5)
-        XCTAssertFalse(dock.presentation.monitorCollapsed)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 240, accuracy: 0.5)
+        XCTAssertFalse(workspace.presentation.monitorCollapsed)
 
-        dock.session.toggleMonitorCollapsed()
-        try await settle(dock.presentation)
-        dock.preview.contentView?.layoutSubtreeIfNeeded()
+        workspace.toggleMonitorCollapsed()
+        workspace.window.contentView?.layoutSubtreeIfNeeded()
         tabA1.refreshDimensions()
-        XCTAssertTrue(dock.presentation.monitorCollapsed)
-        XCTAssertEqual(dock.presentation.monitorWidth, 0, accuracy: 0.5)
-        XCTAssertEqual(dock.preview.frame.width, outerWidthBeforeCollapse, accuracy: 1,
+        XCTAssertTrue(workspace.presentation.monitorCollapsed)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 0, accuracy: 0.5)
+        XCTAssertEqual(workspace.window.frame.width, outerWidthBeforeCollapse, accuracy: 1,
                        "Pushing terminal leftward to hide monitor must preserve outer window width")
         XCTAssertGreaterThan(tabA1.columns, colsWithMonitor + 15,
                              "Hiding the 240pt monitor column must hand extra columns to the PTY")
 
         // Toggle again restores 240pt monitor column
-        dock.session.toggleMonitorCollapsed()
-        try await settle(dock.presentation)
-        XCTAssertFalse(dock.presentation.monitorCollapsed)
-        XCTAssertEqual(dock.presentation.monitorWidth, 240, accuracy: 0.5)
+        workspace.toggleMonitorCollapsed()
+        XCTAssertFalse(workspace.presentation.monitorCollapsed)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 240, accuracy: 0.5)
 
-        // 6. Closing a tab via its 'x' disconnects & removes that tab, while collapsing the pane preserves active sessions
-        dock.session.closeTerminalTab(tabB1.id)
-        try await settle(dock.presentation)
-        XCTAssertEqual(dock.presentation.openTabs.count, 2)
+        // 6. Closing a tab via its 'x' disconnects & removes that tab, while closing the workspace disconnects all remaining tabs
+        workspace.closeTab(tabB1.id)
+        XCTAssertEqual(workspace.presentation.openTabs.count, 2)
         XCTAssertEqual(model.sessions(for: hostB).count, 0,
                        "Closing a tab chip via its x button must disconnect and remove that session")
 
-        dock.session.closeTerminalPane()
-        try await settle(dock.presentation)
-        XCTAssertFalse(dock.session.terminalExpanded)
-        XCTAssertEqual(model.sessions(for: hostA).count, 2,
-                       "Collapsing SSH terminal pane via top-right stow icon must preserve all started sessions in background")
         XCTAssertTrue(buffer(tabA1.terminal).contains("TAB_A1_OUTPUT"))
         XCTAssertTrue(buffer(tabA2.terminal).contains("TAB_A2_OUTPUT"))
+        workspace.forceCloseAndDisconnect()
+        XCTAssertEqual(model.sessions(for: hostA).count, 0,
+                       "Closing the standard Workspace window via red close button disconnects hosted tabs")
 
         await model.shutdown()
     }
@@ -1853,8 +1803,8 @@ final class SSHTerminalTests: XCTestCase {
         let hostA = model.servers[0].id
 
         dock.openTerminal(for: hostA)
-        try await settle(dock.presentation)
-        let tab1 = try XCTUnwrap(dock.presentation.terminal)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let tab1 = try XCTUnwrap(workspace.presentation.terminal)
         tab1.showPreview()
         tab1.hostCurrentDirectoryUpdate(
             source: tab1.terminal,
@@ -1862,12 +1812,11 @@ final class SSHTerminalTests: XCTestCase {
         )
         XCTAssertNotNil(tab1.currentWorkingDirectoryForNewTab)
 
-        dock.session.openTabInCurrentDirectory(from: tab1.id)
-        try await settle(dock.presentation)
-        let tab2 = try XCTUnwrap(dock.presentation.terminal)
+        workspace.openTabInCurrentDirectory(from: tab1.id)
+        let tab2 = try XCTUnwrap(workspace.presentation.terminal)
         XCTAssertFalse(tab2 === tab1, "Opening tab in current directory must create and select a new tab")
         XCTAssertEqual(tab2.server.id, hostA)
-        XCTAssertEqual(dock.presentation.openTabs.count, 2)
+        XCTAssertEqual(workspace.presentation.openTabs.count, 2)
         XCTAssertEqual(
             tab2.tabDisplayLabel(
                 ordinal: 2,
