@@ -50,6 +50,13 @@ export interface StoredAuthSession {
 
 export const AUTH_STORAGE_KEY = 'sshmon.mesh.auth'
 
+// Optional build-time API origin (e.g. https://api.example.com). Defaults to '' (same-origin Nginx proxy).
+const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
+
+function apiURL(path: string): string {
+  return `${API_ORIGIN}/api/v1${path}`
+}
+
 type SessionListener = (session: StoredAuthSession | null) => void
 
 let sessionListener: SessionListener | null = null
@@ -92,7 +99,7 @@ async function performRefresh(): Promise<StoredAuthSession | null> {
   }
 
   try {
-    const res = await fetch('/api/v1/auth/refresh', {
+    const res = await fetch(apiURL('/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: current.refreshToken }),
@@ -152,7 +159,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
   }
 
-  const res = await fetch(`/api/v1${path}`, {
+  const res = await fetch(apiURL(path), {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
