@@ -162,6 +162,16 @@ final class TerminalConnectionDriver {
                         throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
                     }
                 }
+                var directBypassTUN = false
+                if self.server.peerNodeID == nil {
+                    let globalBypass = RuntimeOptions.preferredSSHBypassTUNEnabled()
+                    if self.server.tunBypassPolicy.resolvesToBypass(globalEnabled: globalBypass),
+                       let candidateNetd = self.netdURLProvider() ?? SSHAppSupport.netdURL(),
+                       FileManager.default.isExecutableFile(atPath: candidateNetd.path) {
+                        resolvedNetdURL = candidateNetd
+                        directBypassTUN = true
+                    }
+                }
                 let presenter = self.presenter
                 let scope = self.authenticationScope
                 let allowSaved = self.useSavedCredentials()
@@ -170,7 +180,8 @@ final class TerminalConnectionDriver {
                     allowsAuthenticationInteraction: allowsAuthenticationInteraction,
                     jumpHost: self.jumpHost,
                     netdURL: resolvedNetdURL,
-                    meshControlSocket: resolvedControlSocket
+                    meshControlSocket: resolvedControlSocket,
+                    bypassTUN: directBypassTUN
                 )
                 configuration.jumpUsesSavedCredentials = allowSaved
                 let transport = try SSHInteractiveConnection(configuration: configuration, helperURL: helper) { request in

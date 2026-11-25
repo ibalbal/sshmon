@@ -14,6 +14,28 @@ public enum AuthenticationMethod: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum SSHTUNBypassPolicy: String, Codable, CaseIterable, Sendable {
+    case inherit
+    case bypass
+    case allowTUN
+
+    public var title: String {
+        switch self {
+        case .inherit: return "跟随全局"
+        case .bypass: return "绕过 TUN 直连"
+        case .allowTUN: return "允许走系统 TUN"
+        }
+    }
+
+    public func resolvesToBypass(globalEnabled: Bool) -> Bool {
+        switch self {
+        case .inherit: return globalEnabled
+        case .bypass: return true
+        case .allowTUN: return false
+        }
+    }
+}
+
 /// Connection metadata only. Credentials are deliberately excluded from persistence.
 public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
@@ -28,11 +50,13 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     public var jumpChannelID: UUID?
     public var peerNodeID: String?
     public var isPeerSelfHost: Bool
+    public var tunBypassPolicy: SSHTUNBypassPolicy
 
     public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
                 username: String = "", authentication: AuthenticationMethod = .agent,
                 privateKeyPath: String = "", usesSSHConfig: Bool = true, connectionTimeoutSeconds: Int = 30,
-                jumpChannelID: UUID? = nil, peerNodeID: String? = nil, isPeerSelfHost: Bool = false) {
+                jumpChannelID: UUID? = nil, peerNodeID: String? = nil, isPeerSelfHost: Bool = false,
+                tunBypassPolicy: SSHTUNBypassPolicy = .inherit) {
         self.id = id
         self.name = name
         self.host = host
@@ -45,10 +69,11 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         self.jumpChannelID = jumpChannelID
         self.peerNodeID = peerNodeID
         self.isPeerSelfHost = isPeerSelfHost
+        self.tunBypassPolicy = tunBypassPolicy
     }
 
     enum CodingKeys: CodingKey {
-        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost
+        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost, tunBypassPolicy
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -66,6 +91,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         let decodedPeer = try c.decodeIfPresent(String.self, forKey: .peerNodeID)?.trimmingCharacters(in: .whitespacesAndNewlines)
         peerNodeID = (decodedPeer?.isEmpty == false) ? decodedPeer : nil
         isPeerSelfHost = try c.decodeIfPresent(Bool.self, forKey: .isPeerSelfHost) ?? false
+        tunBypassPolicy = try c.decodeIfPresent(SSHTUNBypassPolicy.self, forKey: .tunBypassPolicy) ?? .inherit
     }
 
     public var displayName: String {

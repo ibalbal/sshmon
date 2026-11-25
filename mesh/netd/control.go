@@ -429,7 +429,7 @@ func (d *Daemon) handleControlNetPrefs(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeControlJSON(w, http.StatusOK, d.GetNetPreferences())
 	case http.MethodPut, http.MethodPost:
-		var prefs proto.NetPreferences
+		prefs := d.GetNetPreferences()
 		if err := decodeControlBody(r, &prefs); err != nil {
 			writeControlError(w, http.StatusBadRequest, err)
 			return

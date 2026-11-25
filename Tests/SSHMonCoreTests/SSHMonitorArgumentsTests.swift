@@ -51,6 +51,56 @@ final class SSHMonitorArgumentsTests: XCTestCase {
         XCTAssertFalse(diagnostic.contains("Connecting to example.invalid"), diagnostic)
     }
 
+    func testDirectDialProxyCommandEmittedOnlyWhenBypassTUNEnabled() throws {
+        var direct = config
+        direct.bypassTUN = true
+        direct.netdURL = URL(fileURLWithPath: "/Applications/SSH Mon.app/Contents/Helpers/sshmon-netd")
+
+        let bypassed = try effectiveConfiguration(SSHArguments.monitorMaster(direct, controlPath: socket))
+        XCTAssertEqual(
+            bypassed["proxycommand"],
+            "'/Applications/SSH Mon.app/Contents/Helpers/sshmon-netd' direct-dial --target '%h:%p' --timeout 30"
+        )
+
+        // Mux child sessions must STILL stay fail-closed with /usr/bin/false.
+        let muxChild = try effectiveConfiguration(SSHArguments.monitorSession(direct, controlPath: socket))
+        XCTAssertEqual(muxChild["proxycommand"], "/usr/bin/false")
+
+        // When bypassTUN is disabled, OpenSSH uses normal system routing (no ProxyCommand).
+        var normal = direct
+        normal.bypassTUN = false
+        let normalOpts = try effectiveConfiguration(SSHArguments.monitorMaster(normal, controlPath: socket))
+        XCTAssertTrue(normalOpts["proxycommand"] == nil || normalOpts["proxycommand"] == "none",
+                      "expected no proxycommand when bypassTUN is false, got: \(normalOpts["proxycommand"] ?? "nil")")
+    }
+
+    func testSSHTUNBypassPolicyAndMeshNetPreferencesBackwardCompatibility() throws {
+        XCTAssertTrue(SSHTUNBypassPolicy.inherit.resolvesToBypass(globalEnabled: true))
+        XCTAssertFalse(SSHTUNBypassPolicy.inherit.resolvesToBypass(globalEnabled: false))
+        XCTAssertTrue(SSHTUNBypassPolicy.bypass.resolvesToBypass(globalEnabled: false))
+        XCTAssertFalse(SSHTUNBypassPolicy.allowTUN.resolvesToBypass(globalEnabled: true))
+
+        // Legacy ServerDefinition JSON without tunBypassPolicy decodes cleanly as .inherit
+        let legacyServerJSON = """
+        {"id":"11111111-1111-1111-1111-111111111111","name":"prod","host":"139.224.194.32","port":22,"username":"root","authentication":"password"}
+        """
+        let decodedServer = try JSONDecoder().decode(ServerDefinition.self, from: Data(legacyServerJSON.utf8))
+        XCTAssertEqual(decodedServer.tunBypassPolicy, .inherit)
+
+        // Legacy MeshNetPreferences JSON without bypassTun defaults to true
+        let legacyNetPrefsJSON = """
+        {"enablePortMap":true,"enablePublicStun":true,"directOnly":false}
+        """
+        let decodedNetPrefs = try JSONDecoder().decode(MeshNetPreferences.self, from: Data(legacyNetPrefsJSON.utf8))
+        XCTAssertTrue(decodedNetPrefs.bypassTun)
+
+        let explicitOffJSON = """
+        {"enablePortMap":true,"enablePublicStun":true,"directOnly":false,"bypassTun":false}
+        """
+        let decodedOff = try JSONDecoder().decode(MeshNetPreferences.self, from: Data(explicitOffJSON.utf8))
+        XCTAssertFalse(decodedOff.bypassTun)
+    }
+
     // -G evaluates the actual system SSH options and exits without any network,
     // credential, host-key or server changes. This tests OpenSSH's real semantics.
     private func effectiveConfiguration(_ arguments: [String]) throws -> [String: String] {

@@ -935,8 +935,11 @@ final class SSHJumpTransport: @unchecked Sendable {
     static func make(configuration: SSHConnectionConfiguration, helperURL: URL, credentialStore: any CredentialsStoring,
                      interaction: @escaping SSHInteraction) throws -> SSHJumpTransport? {
         guard let jump = configuration.jumpHost else { return nil }
-        let endpoint = jump.configuration(useSavedCredentials: configuration.jumpUsesSavedCredentials ?? configuration.useSavedCredentials,
+        var endpoint = jump.configuration(useSavedCredentials: configuration.jumpUsesSavedCredentials ?? configuration.useSavedCredentials,
             allowsInteraction: configuration.allowsAuthenticationInteraction, timeout: configuration.connectionTimeoutSeconds)
+        // First hop (A -> JumpHost) honors the outer TUN bypass setting; JumpHost -> B runs untouched on JumpHost.
+        endpoint.bypassTUN = configuration.bypassTUN
+        endpoint.netdURL = configuration.netdURL
         return SSHJumpTransport(connection: try SSHInteractiveConnection(configuration: endpoint, helperURL: helperURL,
             credentialStore: credentialStore, needsLocaleNegotiation: false, interaction: interaction))
     }
@@ -985,7 +988,8 @@ extension ServerDefinition {
                                  allowsAuthenticationInteraction: Bool = true,
                                  jumpHost: SSHJumpChannel? = nil,
                                  netdURL: URL? = nil,
-                                 meshControlSocket: String? = nil) -> SSHConnectionConfiguration {
+                                 meshControlSocket: String? = nil,
+                                 bypassTUN: Bool = false) -> SSHConnectionConfiguration {
         let method: SSHAuthenticationMethod
         switch authentication { case .password: method = .password; case .privateKey: method = .privateKey; case .agent: method = .automatic }
         var result = SSHConnectionConfiguration(
@@ -1001,7 +1005,8 @@ extension ServerDefinition {
             connectionTimeoutSeconds: connectionTimeoutSeconds,
             peerNodeID: peerNodeID,
             meshControlSocket: meshControlSocket,
-            netdURL: netdURL
+            netdURL: netdURL,
+            bypassTUN: bypassTUN && peerNodeID == nil
         )
         result.jumpChannelID = jumpChannelID; result.jumpHost = jumpHost
         return result

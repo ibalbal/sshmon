@@ -177,10 +177,11 @@ type Daemon struct {
 	signalMetricsNs     atomic.Int64
 	signalMetricsWakeCh chan struct{}
 
-	httpClient *http.Client
-	wsDialer   *websocket.Dialer
-	controlLn  net.Listener
-	controlSrv *http.Server
+	httpTransport *http.Transport
+	httpClient    *http.Client
+	wsDialer      *websocket.Dialer
+	controlLn     net.Listener
+	controlSrv    *http.Server
 }
 
 func NewDaemon(cfg Config) (*Daemon, error) {
@@ -244,8 +245,21 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		grantStreams:        make(map[uint64]*activeGrantStream),
 		ptyManager:          newPTYSessionManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
-		httpClient:          &http.Client{Timeout: 12 * time.Second},
-		wsDialer:            &websocket.Dialer{HandshakeTimeout: 8 * time.Second},
+	}
+	d.httpTransport = &http.Transport{
+		DialContext:         d.dialServerContext,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        16,
+		IdleConnTimeout:     60 * time.Second,
+		TLSHandshakeTimeout: 8 * time.Second,
+	}
+	d.httpClient = &http.Client{
+		Timeout:   12 * time.Second,
+		Transport: d.httpTransport,
+	}
+	d.wsDialer = &websocket.Dialer{
+		HandshakeTimeout: 8 * time.Second,
+		NetDialContext:   d.dialServerContext,
 	}
 	d.signalMetricsNs.Store(int64(cfg.SignalMetricsInterval))
 
@@ -261,6 +275,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	ms.SetRelayAuthProvider(d.provideRelayAuth)
+	ms.SetBypassTUN(netPrefs.BypassTUN && sess.ServerURL != "" && !isLoopbackServerURL(sess.ServerURL))
 	d.magicsock = ms
 	d.portMapper = NewPortMapper(ms.UDPPort(), netPrefs.EnablePortMap)
 
@@ -1803,14 +1818,47 @@ func (d *Daemon) GetNetPreferences() proto.NetPreferences {
 	return out
 }
 
+func (d *Daemon) isBypassTUNEnabled() bool {
+	d.stateMu.RLock()
+	enabled := d.netPrefs.BypassTUN
+	d.stateMu.RUnlock()
+	return enabled
+}
+
+func (d *Daemon) dialServerContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return dialContextBypassTUN(ctx, network, addr, d.isBypassTUNEnabled())
+}
+
 func (d *Daemon) UpdateNetPreferences(ctx context.Context, prefs proto.NetPreferences) (proto.DaemonStatus, error) {
 	d.stateMu.Lock()
+	prevBypass := d.netPrefs.BypassTUN
 	d.netPrefs = prefs
 	serverURL := d.session.ServerURL
+	loggedIn := d.session.LoggedIn && serverURL != ""
 	d.stateMu.Unlock()
 
 	if err := saveNetPreferences(d.cfg.StateDir, prefs); err != nil {
 		return d.BuildStatus(), err
+	}
+	if prevBypass != prefs.BypassTUN {
+		InvalidateTUNBypassCache()
+		if d.httpTransport != nil {
+			d.httpTransport.CloseIdleConnections()
+		}
+		if d.magicsock != nil {
+			d.magicsock.SetBypassTUN(prefs.BypassTUN && serverURL != "" && !isLoopbackServerURL(serverURL))
+		}
+		if loggedIn {
+			// Reconnect signal and relay sockets cleanly under the new routing preference without touching peer shells.
+			d.stopSignalLoop()
+			d.ensureSignalLoop()
+			if d.magicsock != nil {
+				go func() {
+					d.magicsock.ForceReconnectRelay()
+					d.magicsock.sendUDPRelayRegister()
+				}()
+			}
+		}
 	}
 	if d.portMapper != nil {
 		d.portMapper.SetEnabled(prefs.EnablePortMap)
@@ -1851,11 +1899,20 @@ func (d *Daemon) UpgradePeerToDirect(ctx context.Context, peerID string) (proto.
 // HandleNetworkChanged re-probes UPnP/STUN/local interfaces, sends updated hello, wakes relay,
 // and re-punches active/relay peers after Wi-Fi/VPN/sleep transitions.
 func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
+	InvalidateTUNBypassCache()
+	if d.httpTransport != nil {
+		d.httpTransport.CloseIdleConnections()
+	}
+
 	d.stateMu.RLock()
 	serverURL := d.session.ServerURL
 	loggedIn := d.session.LoggedIn && serverURL != ""
 	prefs := d.netPrefs
 	d.stateMu.RUnlock()
+
+	if d.magicsock != nil {
+		d.magicsock.SetBypassTUN(prefs.BypassTUN && serverURL != "" && !isLoopbackServerURL(serverURL))
+	}
 
 	if d.portMapper != nil && prefs.EnablePortMap && !isLoopbackServerURL(serverURL) {
 		pCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
@@ -2089,8 +2146,13 @@ func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, u
 		User:            &u,
 	}
 	d.serverPubKey = srvPub
+	bypassMeshTUN := d.netPrefs.BypassTUN && !isLoopbackServerURL(normURL)
 	sessCopy := *d.session
 	d.stateMu.Unlock()
+
+	if d.magicsock != nil {
+		d.magicsock.SetBypassTUN(bypassMeshTUN)
+	}
 
 	if err := saveSession(d.cfg.StateDir, &sessCopy); err != nil {
 		return d.BuildStatus(), err
@@ -2119,6 +2181,7 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 
 	d.stopSignalLoop()
 	d.magicsock.DisconnectRelay()
+	d.magicsock.SetBypassTUN(false)
 
 	d.connMu.Lock()
 	for _, entry := range d.activeConns {

@@ -645,6 +645,30 @@ private struct SystemAndCrossDevicePageView: View {
                     WatchBridgeSettingsView(model: model, meshController: meshController)
 
                     SettingsSection(
+                        title: "连接链路与系统 TUN 绕过（macOS）",
+                        subtitle: nil,
+                        badge: nil
+                    ) {
+                        SettingsRow(
+                            title: "SSH / SFTP / 监控直连绕过系统 TUN 代理",
+                            subtitle: "默认开启；仅作用于本机建立外层 SSH 连接（自动跳过 Fake-IP），连上后远端终端内部网络完全按远端本机配置运行，不干预本机或远端网络。单台服务器可在主机设置中单独覆盖；组网链路请在「组网与设备中心」单独控制。",
+                            icon: nil
+                        ) {
+                            Toggle(
+                                "SSH 直连绕过系统 TUN",
+                                isOn: Binding(
+                                    get: { options.sshBypassTUNEnabled },
+                                    set: { options.setSSHBypassTUNEnabled($0) }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .disabled(options.isDemo)
+                        }
+                    }
+
+                    SettingsSection(
                         title: "本地网络权限（macOS 15+）",
                         subtitle: nil,
                         badge: nil

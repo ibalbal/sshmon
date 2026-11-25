@@ -90,12 +90,23 @@ final class ConnectionController {
                         onSnapshot: { mailbox.yield($0) }
                     )
                 } else {
+                    var directBypassTUN = false
+                    if server.peerNodeID == nil {
+                        let globalBypass = model?.sshBypassTUNProvider?() ?? RuntimeOptions.preferredSSHBypassTUNEnabled()
+                        if server.tunBypassPolicy.resolvesToBypass(globalEnabled: globalBypass),
+                           let candidateNetd = model?.netdURLProvider?() ?? SSHAppSupport.netdURL(),
+                           FileManager.default.isExecutableFile(atPath: candidateNetd.path) {
+                            resolvedNetdURL = candidateNetd
+                            directBypassTUN = true
+                        }
+                    }
                     var configuration = server.sshConfiguration(
                         useSavedCredentials: password == nil && useSaved,
                         allowsAuthenticationInteraction: !automatic,
                         jumpHost: jumpHost,
                         netdURL: resolvedNetdURL,
-                        meshControlSocket: resolvedControlSocket
+                        meshControlSocket: resolvedControlSocket,
+                        bypassTUN: directBypassTUN
                     )
                     configuration.jumpUsesSavedCredentials = useSaved
                     result = try await coordinator.monitor(configuration: configuration,

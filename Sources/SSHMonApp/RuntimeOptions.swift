@@ -17,9 +17,15 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     @Published private(set) var diskThreshold: Double = 90
     @Published private(set) var consecutiveSamples: Int = 5
     @Published private(set) var cooldownSeconds: Double = 300
+    @Published private(set) var sshBypassTUNEnabled: Bool = true
     var policyDidChange: (() -> Void)?
     let isDemo: Bool
     private let defaults = UserDefaults.standard
+    static let sshBypassTUNKey = "network.sshBypassTun.v1"
+
+    static func preferredSSHBypassTUNEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: sshBypassTUNKey) as? Bool ?? true
+    }
 
     init(isDemo: Bool) {
         self.isDemo = isDemo
@@ -31,6 +37,7 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
         diskThreshold = min(100, max(50, defaults.object(forKey: "alerts.disk.v1") as? Double ?? 90))
         consecutiveSamples = min(60, max(2, defaults.object(forKey: "alerts.samples.v1") as? Int ?? 5))
         cooldownSeconds = min(3600, max(60, defaults.object(forKey: "alerts.cooldown.v1") as? Double ?? 300))
+        sshBypassTUNEnabled = Self.preferredSSHBypassTUNEnabled(defaults: defaults)
         UNUserNotificationCenter.current().delegate = self
         refreshLoginStatus()
         Task { await refreshNotificationStatus() }
@@ -41,6 +48,11 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     func setDiskThreshold(_ value: Double) { guard !isDemo else { return }; diskThreshold = min(100, max(50, value)); defaults.set(diskThreshold, forKey: "alerts.disk.v1"); policyDidChange?() }
     func setConsecutiveSamples(_ value: Int) { guard !isDemo else { return }; consecutiveSamples = min(60, max(2, value)); defaults.set(consecutiveSamples, forKey: "alerts.samples.v1"); policyDidChange?() }
     func setCooldown(_ value: Double) { guard !isDemo else { return }; cooldownSeconds = min(3600, max(60, value)); defaults.set(cooldownSeconds, forKey: "alerts.cooldown.v1"); policyDidChange?() }
+    func setSSHBypassTUNEnabled(_ enabled: Bool) {
+        guard !isDemo else { return }
+        sshBypassTUNEnabled = enabled
+        defaults.set(enabled, forKey: Self.sshBypassTUNKey)
+    }
 
     func setNotificationsEnabled(_ enabled: Bool) {
         guard !isDemo, !notificationBusy else { return }

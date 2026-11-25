@@ -180,6 +180,7 @@ type MagicSock struct {
 	readTimer    *time.Timer
 
 	keepalivePeriod time.Duration
+	bypassTUN       atomic.Bool
 	closedCh        chan struct{}
 	closeOnce       sync.Once
 }
@@ -227,11 +228,18 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		incomingCh:      make(chan rxPacket, 2048),
 		pendingSTUN:     make(map[[12]byte]chan netip.AddrPort),
 		peers:           make(map[string]*peerDirectState),
-		relayDialer:     &websocket.Dialer{HandshakeTimeout: 8 * time.Second, ReadBufferSize: 32 * 1024, WriteBufferSize: 32 * 1024},
 		relayWakeCh:     make(chan struct{}, 1),
 		deadlineWake:    make(chan struct{}, 1),
 		keepalivePeriod: defaultKeepalivePeriod,
 		closedCh:        make(chan struct{}),
+	}
+	m.relayDialer = &websocket.Dialer{
+		HandshakeTimeout: 8 * time.Second,
+		ReadBufferSize:   32 * 1024,
+		WriteBufferSize:  32 * 1024,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialContextBypassTUN(ctx, network, addr, m.bypassTUN.Load())
+		},
 	}
 
 	go m.readUDPLoop(udpConn, nil)
@@ -247,6 +255,32 @@ func (m *MagicSock) SetRelayAuthProvider(fn RelayAuthProvider) {
 	m.relayMu.Lock()
 	m.relayAuthFn = fn
 	m.relayMu.Unlock()
+}
+
+// SetBypassTUN enables or disables per-socket physical interface binding (IP_BOUND_IF)
+// on MagicSock's UDP and WSS relay transport without touching OS routes or peer shells.
+func (m *MagicSock) SetBypassTUN(enabled bool) {
+	m.bypassTUN.Store(enabled)
+	m.RefreshBypassTUNBinding()
+}
+
+// RefreshBypassTUNBinding re-applies or clears IP_BOUND_IF on MagicSock's active UDP sockets
+// (e.g. after Wi-Fi/Ethernet transitions or toggling BypassTUN).
+func (m *MagicSock) RefreshBypassTUNBinding() {
+	if !supportsPhysicalInterfaceBind() {
+		return
+	}
+	if !m.bypassTUN.Load() {
+		setUDPConnBoundInterface(m.udpConn, false, 0)
+		setUDPConnBoundInterface(m.udp6Conn, true, 0)
+		return
+	}
+	ifIdx4, _ := selectPrimaryPhysicalInterface(false)
+	setUDPConnBoundInterface(m.udpConn, false, ifIdx4)
+	if m.udp6Conn != nil {
+		ifIdx6, _ := selectPrimaryPhysicalInterface(true)
+		setUDPConnBoundInterface(m.udp6Conn, true, ifIdx6)
+	}
 }
 
 func (m *MagicSock) SetSelfNodeID(id string) {
@@ -780,7 +814,7 @@ func (m *MagicSock) handleSTUNPacket(pkt []byte) {
 }
 
 func (m *MagicSock) querySTUNOnceNetwork(ctx context.Context, network, serverAddr string) (netip.AddrPort, error) {
-	ua, err := net.ResolveUDPAddr(network, serverAddr)
+	ua, err := resolveUDPAddrBypassTUN(ctx, network, serverAddr, m.bypassTUN.Load())
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
@@ -861,7 +895,7 @@ func ClassifyDualSTUN(mapped1, mapped2 netip.AddrPort, hasPublicIPv6 bool) (prot
 }
 
 var virtualIfPrefixes = []string{
-	"lo", "utun", "tun", "tap", "awdl", "llw", "bridge", "docker", "veth", "br-", "virbr", "gif", "stf", "anpi", "wg", "tailscale",
+	"lo", "utun", "tun", "tap", "ppp", "ipsec", "awdl", "llw", "bridge", "docker", "veth", "br-", "virbr", "gif", "stf", "anpi", "wg", "tailscale", "feth", "vboxnet", "vmnet",
 }
 
 func isVirtualInterfaceName(name string) bool {
@@ -1696,6 +1730,13 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 			continue
 		}
 		applyInteractiveUDPSocketOptions(c)
+		if m.bypassTUN.Load() && target != nil {
+			if tip, ok := netip.AddrFromSlice(target.IP); ok {
+				if ifIdx, _ := selectPhysicalInterfaceForTarget(tip); ifIdx > 0 {
+					setUDPConnBoundInterface(c, false, ifIdx)
+				}
+			}
+		}
 		aux := &auxSocket{conn: c, closed: make(chan struct{})}
 		auxList = append(auxList, aux)
 		go m.readUDPLoop(c, aux)
@@ -1822,7 +1863,9 @@ func (m *MagicSock) ConfigureUDPRelay(serverURL string, port int, tokenB64 strin
 	if err != nil || u.Hostname() == "" {
 		return
 	}
-	ua, err := net.ResolveUDPAddr("udp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
+	rCtx, rCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ua, err := resolveUDPAddrBypassTUN(rCtx, "udp4", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)), m.bypassTUN.Load())
+	rCancel()
 	if err != nil || ua == nil {
 		return
 	}

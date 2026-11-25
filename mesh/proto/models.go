@@ -123,6 +123,7 @@ type NetPreferences struct {
 	EnablePortMap     bool     `json:"enablePortMap"`
 	EnablePublicSTUN  bool     `json:"enablePublicStun"`
 	DirectOnly        bool     `json:"directOnly"`
+	BypassTUN         bool     `json:"bypassTun"`
 	PublicSTUNServers []string `json:"publicStunServers,omitempty"`
 }
 

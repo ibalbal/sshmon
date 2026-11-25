@@ -198,6 +198,19 @@ enum SSHArguments {
         return "\(shellQuote(netdPath)) dial-tcp --control-socket \(shellQuote(controlSocket)) --peer \(shellQuote(peerNodeID)) --target '%h:%p'"
     }
 
+    static func directDialProxyCommand(_ value: SSHConnectionConfiguration) -> String? {
+        guard value.bypassTUN,
+              let netdPath = value.netdURL?.path, !netdPath.isEmpty,
+              !netdPath.contains(where: { $0 == "\0" || $0 == "\n" || $0 == "\r" }) else {
+            return nil
+        }
+        func shellQuote(_ literal: String) -> String {
+            "'" + literal.replacingOccurrences(of: "%", with: "%%").replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        let timeout = max(5, min(300, value.connectionTimeoutSeconds))
+        return "\(shellQuote(netdPath)) direct-dial --target '%h:%p' --timeout \(timeout)"
+    }
+
     static func make(_ value: SSHConnectionConfiguration) -> [String] {
         var arguments = ["-T", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask",
                          "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=\(value.connectionTimeoutSeconds)",
@@ -214,6 +227,9 @@ enum SSHArguments {
         } else if value.peerNodeID != nil {
             // Missing netd or control socket must fail closed, never fall back to local LAN.
             arguments += ["-o", "ProxyCommand=" + meshProxyCommand(value), "-o", "ProxyJump=none"]
+        } else if let directProxy = directDialProxyCommand(value) {
+            // Bypass local TUN proxy on the outer SSH TCP socket only; never affects remote shell network.
+            arguments += ["-o", "ProxyCommand=" + directProxy, "-o", "ProxyJump=none"]
         }
         if let alias = hostKeyAlias(value) {
             arguments += ["-o", "HostKeyAlias=" + alias]
@@ -274,6 +290,7 @@ enum SSHArguments {
         muxOnly.jumpProxyCommand = "/usr/bin/false"
         muxOnly.netdURL = nil
         muxOnly.meshControlSocket = nil
+        muxOnly.bypassTUN = false
         let options = Array(make(muxOnly).dropLast(4)).map {
             switch $0 {
             case "BatchMode=no": return "BatchMode=yes"

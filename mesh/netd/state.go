@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	DaemonVersion  = "0.7.8"
+	DaemonVersion  = "0.7.9"
 	identityFile   = "identity.json"
 	sessionFile    = "session.json"
 	knownPeersFile = "known_peers.json"
@@ -287,6 +287,7 @@ func defaultNetPreferences() proto.NetPreferences {
 		EnablePortMap:    true,
 		EnablePublicSTUN: true,
 		DirectOnly:       false,
+		BypassTUN:        true,
 	}
 }
 
@@ -298,11 +299,12 @@ func loadNetPreferences(stateDir string) proto.NetPreferences {
 		return prefs
 	}
 	_ = os.Chmod(path, 0600)
-	var loaded proto.NetPreferences
-	if err := json.Unmarshal(raw, &loaded); err != nil {
-		return prefs
+	// Unmarshal directly onto defaults so older net_prefs.json files without newly added bool fields
+	// (like bypassTun) seamlessly inherit the default value instead of zeroing to false.
+	if err := json.Unmarshal(raw, &prefs); err != nil {
+		return defaultNetPreferences()
 	}
-	return loaded
+	return prefs
 }
 
 func saveNetPreferences(stateDir string, prefs proto.NetPreferences) error {

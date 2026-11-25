@@ -297,6 +297,9 @@ final class AppModel: ObservableObject {
         state.ensureMeshDaemonReady = { [weak self] in
             await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
         }
+        state.sshBypassTUNProvider = { [weak self] in
+            self?.services.options.sshBypassTUNEnabled ?? RuntimeOptions.preferredSSHBypassTUNEnabled()
+        }
         state.showHost = { [weak self] in self?.showPanel(for: $0) }
         state.showSettings = { [weak self] in self?.showPanelSettings(for: server.id); self?.openSettings?() }
         state.openTerminal = { [weak self] in self?.openTerminal(for: server.id) }
