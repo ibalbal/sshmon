@@ -17,10 +17,12 @@ func (h *SignalHub) newUpgrader() websocket.Upgrader {
 		WriteBufferSize: 32 * 1024,
 		CheckOrigin: func(r *http.Request) bool {
 			pubURL := ""
+			var allowed []string
 			if h.srv != nil {
 				pubURL = h.srv.getSettings().PublicServerURL
+				allowed = h.srv.cfg.AllowedOrigins
 			}
-			return IsAllowedBrowserOrigin(r, pubURL)
+			return IsAllowedBrowserOrigin(r, pubURL, allowed...)
 		},
 	}
 }

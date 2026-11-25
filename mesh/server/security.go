@@ -486,8 +486,9 @@ func isLoopbackHostname(host string) bool {
 }
 
 // IsAllowedBrowserOrigin allows native non-browser clients (empty Origin), same-host origins,
-// local dev servers (localhost / 127.0.0.1), and the configured PublicServerURL origin.
-func IsAllowedBrowserOrigin(r *http.Request, publicServerURL string) bool {
+// local dev servers (localhost / 127.0.0.1), the configured PublicServerURL origin, and any
+// explicitly configured allowedOrigins (e.g. https://sshmon.com calling https://api.sshmon.com).
+func IsAllowedBrowserOrigin(r *http.Request, publicServerURL string, allowedOrigins ...string) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return true
@@ -509,6 +510,23 @@ func IsAllowedBrowserOrigin(r *http.Request, publicServerURL string) bool {
 	if strings.TrimSpace(publicServerURL) != "" {
 		if pu, perr := url.Parse(strings.TrimSpace(publicServerURL)); perr == nil && pu.Host != "" {
 			if strings.EqualFold(ou.Host, pu.Host) && strings.EqualFold(ou.Scheme, pu.Scheme) {
+				return true
+			}
+		}
+	}
+	for _, raw := range allowedOrigins {
+		for _, part := range strings.Split(raw, ",") {
+			entry := strings.TrimRight(strings.TrimSpace(part), "/")
+			if entry == "" || entry == "*" {
+				continue
+			}
+			if strings.Contains(entry, "://") {
+				if au, aerr := url.Parse(entry); aerr == nil && au.Host != "" {
+					if strings.EqualFold(ou.Host, au.Host) && strings.EqualFold(ou.Scheme, au.Scheme) {
+						return true
+					}
+				}
+			} else if strings.EqualFold(ou.Host, entry) {
 				return true
 			}
 		}

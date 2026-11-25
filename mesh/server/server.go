@@ -333,7 +333,7 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if origin != "" {
-			if IsAllowedBrowserOrigin(r, s.getSettings().PublicServerURL) {
+			if IsAllowedBrowserOrigin(r, s.getSettings().PublicServerURL, s.cfg.AllowedOrigins...) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
 				w.Header().Set("Access-Control-Allow-Credentials", "true")

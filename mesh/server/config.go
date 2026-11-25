@@ -21,6 +21,7 @@ type Config struct {
 	AdminPass         string
 	PublicServerURL   string
 	TrustedProxies    []string // CIDR or IP list from SSHMON_TRUSTED_PROXIES; empty = trust none
+	AllowedOrigins    []string // Extra allowed browser origins (e.g. https://sshmon.com) from SSHMON_ALLOWED_ORIGINS
 	MinPasswordLength int      // Default 8 characters
 }
 
@@ -40,6 +41,7 @@ func DefaultConfig() Config {
 		AdminPass:         envOrDefault("SSHMON_ADMIN_PASS", ""),
 		PublicServerURL:   envOrDefault("SSHMON_PUBLIC_URL", ""),
 		TrustedProxies:    envCSV("SSHMON_TRUSTED_PROXIES"),
+		AllowedOrigins:    envCSV("SSHMON_ALLOWED_ORIGINS"),
 		MinPasswordLength: envIntOrDefault("SSHMON_MIN_PASSWORD_LEN", defaultMinPasswordLength),
 	}
 }

@@ -12,6 +12,11 @@ rm -rf "$out_dir"
 mkdir -p "$out_dir/nginx" "$npm_cache"
 
 echo "==> [1/2] Building Vue 3 + Vite production bundle (mesh/web)..."
+if [[ -n "${VITE_API_BASE_URL:-}" ]]; then
+  echo "    API Origin : ${VITE_API_BASE_URL} (split-domain mode)"
+else
+  echo "    API Origin : same-origin (/api/v1 via Nginx reverse proxy)"
+fi
 if [[ ! -d "$PWD/mesh/web/node_modules" ]]; then
   npm --prefix "$PWD/mesh/web" --cache "$npm_cache" ci
 fi

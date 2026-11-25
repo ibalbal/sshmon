@@ -12,7 +12,7 @@ import {
   Smartphone,
   Watch,
 } from 'lucide-vue-next'
-import { api } from '@/lib/api'
+import { API_ORIGIN, api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 import type {
   AlertEventInfo,
@@ -244,6 +244,9 @@ const copiedTarget = ref<'token' | 'endpoint' | null>(null)
 let copiedTimer: number | undefined
 
 const snapshotsEndpointUrl = computed(() => {
+  if (API_ORIGIN) {
+    return `${API_ORIGIN}/v1/snapshots`
+  }
   if (typeof window !== 'undefined' && window.location?.origin) {
     return `${window.location.origin}/v1/snapshots`
   }

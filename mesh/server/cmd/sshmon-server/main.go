@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 func main() {
 	cfg := server.DefaultConfig()
+	allowedOriginsFlag := strings.Join(cfg.AllowedOrigins, ",")
 
 	flag.StringVar(&cfg.ListenAddr, "listen", cfg.ListenAddr, "HTTP/HTTPS listen address (default :8090)")
 	flag.StringVar(&cfg.TLSCertFile, "tls-cert", cfg.TLSCertFile, "Path to TLS certificate file for HTTPS")
@@ -27,7 +29,19 @@ func main() {
 	flag.StringVar(&cfg.AdminUser, "admin-user", cfg.AdminUser, "Optional bootstrap admin username")
 	flag.StringVar(&cfg.AdminPass, "admin-pass", cfg.AdminPass, "Optional bootstrap admin password")
 	flag.StringVar(&cfg.PublicServerURL, "public-url", cfg.PublicServerURL, "Optional public server URL for share links")
+	flag.StringVar(&allowedOriginsFlag, "allowed-origins", allowedOriginsFlag, "Optional comma-separated allowed CORS browser origins (e.g. https://sshmon.com,https://www.sshmon.com)")
 	flag.Parse()
+
+	if strings.TrimSpace(allowedOriginsFlag) != "" {
+		parts := strings.Split(allowedOriginsFlag, ",")
+		origins := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				origins = append(origins, trimmed)
+			}
+		}
+		cfg.AllowedOrigins = origins
+	}
 
 	srv, err := server.New(cfg)
 	if err != nil {

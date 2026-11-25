@@ -50,8 +50,8 @@ export interface StoredAuthSession {
 
 export const AUTH_STORAGE_KEY = 'sshmon.mesh.auth'
 
-// Optional build-time API origin (e.g. https://api.example.com). Defaults to '' (same-origin Nginx proxy).
-const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
+// Optional build-time API origin (e.g. https://api.sshmon.com). Defaults to '' (same-origin Nginx proxy).
+export const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
 
 function apiURL(path: string): string {
   return `${API_ORIGIN}/api/v1${path}`
