@@ -163,14 +163,11 @@ final class TerminalConnectionDriver {
                     }
                 }
                 var directBypassTUN = false
-                if self.server.peerNodeID == nil {
-                    let globalBypass = RuntimeOptions.preferredSSHBypassTUNEnabled()
-                    if self.server.tunBypassPolicy.resolvesToBypass(globalEnabled: globalBypass),
-                       let candidateNetd = self.netdURLProvider() ?? SSHAppSupport.netdURL(),
-                       FileManager.default.isExecutableFile(atPath: candidateNetd.path) {
-                        resolvedNetdURL = candidateNetd
-                        directBypassTUN = true
-                    }
+                if let candidateNetd = SSHAppSupport.directBypassNetdURL(
+                    for: self.server, globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled(),
+                    netdProvider: { self.netdURLProvider() }) {
+                    resolvedNetdURL = candidateNetd
+                    directBypassTUN = true
                 }
                 let presenter = self.presenter
                 let scope = self.authenticationScope

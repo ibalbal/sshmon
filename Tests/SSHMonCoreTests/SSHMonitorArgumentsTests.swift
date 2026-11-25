@@ -51,6 +51,13 @@ final class SSHMonitorArgumentsTests: XCTestCase {
         XCTAssertFalse(diagnostic.contains("Connecting to example.invalid"), diagnostic)
     }
 
+    func testUserSSHConfigProxyIsDetectedSoBypassNeverOverridesIt() {
+        XCTAssertFalse(SSHUserConfigProxyProbe.outputDefinesProxy("user root\nhostname 1.2.3.4\nproxyusefdpass no\n"))
+        XCTAssertFalse(SSHUserConfigProxyProbe.outputDefinesProxy("proxycommand none\nproxyjump none\n"))
+        XCTAssertTrue(SSHUserConfigProxyProbe.outputDefinesProxy("hostname x\nproxyjump bastion@10.0.0.1\n"))
+        XCTAssertTrue(SSHUserConfigProxyProbe.outputDefinesProxy("proxycommand nc -X 5 -x 127.0.0.1:7890 %h %p\n"))
+    }
+
     func testDirectDialProxyCommandEmittedOnlyWhenBypassTUNEnabled() throws {
         var direct = config
         direct.bypassTUN = true

@@ -168,3 +168,93 @@ func TestRunDirectDialLoopbackEndToEnd(t *testing.T) {
 		t.Fatalf("echo mismatch: got %q, want %q", out.String(), payload)
 	}
 }
+
+// Real macOS table captured with a proxy TUN (utun4) active: broad split routes on utun4,
+// private ranges excluded to en0, scoped (I) defaults and cloned (W) host routes present.
+const sampleProxyTUNTable = `Routing tables
+
+Internet:
+Destination        Gateway            Flags               Netif Expire
+default            link#31            UCSg                utun4
+default            192.168.10.1       UGScIg                en0
+default            link#24            UCSIg           bridge100      !
+1                  link#31            UCS                 utun4
+2/7                link#31            UCS                 utun4
+4/6                link#31            UCS                 utun4
+8/5                link#31            UCS                 utun4
+8.8.8.8            link#31            UHW3I               utun4     10
+10                 192.168.10.1       UGSc                  en0
+16/4               link#31            UCS                 utun4
+32/3               link#31            UCS                 utun4
+64/2               link#31            UCS                 utun4
+100.64/10          192.168.10.1       UGSc                  en0
+127                127.0.0.1          UCS                   lo0
+128.0/1            link#31            UCS                 utun4
+192.168.10         link#14            UCS                   en0      !
+198.18/15          link#31            UCS                 utun4
+`
+
+func TestParseNetstatDestination(t *testing.T) {
+	cases := map[string]string{
+		"default":    "0.0.0.0/0",
+		"10":         "10.0.0.0/8",
+		"2/7":        "2.0.0.0/7",
+		"128.0/1":    "128.0.0.0/1",
+		"100.64/10":  "100.64.0.0/10",
+		"192.168.10": "192.168.10.0/24",
+		"8.8.8.8":    "8.8.8.8/32",
+	}
+	for in, want := range cases {
+		got, ok := parseNetstatDestination(in, false)
+		if !ok || got.String() != want {
+			t.Fatalf("parseNetstatDestination(%q) = %v,%v want %s", in, got, ok, want)
+		}
+	}
+	if got, ok := parseNetstatDestination("fe80::%lo0/64", true); !ok || got.String() != "fe80::/64" {
+		t.Fatalf("v6 zone parse = %v,%v", got, ok)
+	}
+}
+
+func TestDecideBypassForProxyTUN(t *testing.T) {
+	entries := parseNetstatRoutes(sampleProxyTUNTable, false)
+	bypass := []string{"139.224.194.32", "1.1.1.1", "8.8.8.8", "223.5.5.5"}
+	for _, s := range bypass {
+		if !decideBypassForRoute(entries, netip.MustParseAddr(s)) {
+			t.Fatalf("%s is routed into proxy TUN and must be bypassed", s)
+		}
+	}
+	// Already physical (LAN / excluded private ranges), loopback and Fake-IP: never touched.
+	keep := []string{"192.168.10.20", "10.1.2.3", "100.100.1.1", "127.0.0.1", "198.18.0.5"}
+	for _, s := range keep {
+		if decideBypassForRoute(entries, netip.MustParseAddr(s)) {
+			t.Fatalf("%s must keep system routing", s)
+		}
+	}
+}
+
+func TestDecideBypassLeavesRealVPNsAlone(t *testing.T) {
+	// Corporate split-tunnel VPN: only specific networks on utun2, internet via en0.
+	splitVPN := parseNetstatRoutes(`Destination Gateway Flags Netif Expire
+default            192.168.1.1        UGScg                 en0
+10.20              link#20            UCS                 utun2
+172.16/12          link#20            UCS                 utun2
+`, false)
+	for _, s := range []string{"10.20.1.5", "172.16.3.4", "139.224.194.32"} {
+		if decideBypassForRoute(splitVPN, netip.MustParseAddr(s)) {
+			t.Fatalf("split VPN target %s must not be bypassed", s)
+		}
+	}
+
+	// Tailscale with an exit node: default via utun but 100.64/10 peers must stay on the tunnel.
+	exitNode := parseNetstatRoutes(`Destination Gateway Flags Netif Expire
+default            link#30            UCSg                utun6
+default            192.168.1.1        UGScIg                en0
+100.64/10          link#30            UCS                 utun6
+`, false)
+	if decideBypassForRoute(exitNode, netip.MustParseAddr("100.101.5.6")) {
+		t.Fatal("tailscale peer must stay on the tunnel")
+	}
+	if !decideBypassForRoute(exitNode, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("public server behind a default-route TUN should be bypassed")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -67,12 +68,51 @@ var (
 	physIfaceCache   []physicalIfaceInfo
 	physIfaceExpires time.Time
 
-	bypassDNSMu      sync.Mutex
-	bypassDNSCache   = make(map[string]cachedDNSRecord)
-	localDNSMu       sync.Mutex
-	localDNSCache    []string
-	localDNSExpires  time.Time
+	bypassDNSMu     sync.Mutex
+	bypassDNSCache  = make(map[string]cachedDNSRecord)
+	localDNSMu      sync.Mutex
+	localDNSCache   []string
+	localDNSExpires time.Time
+
+	routeSnapMu      sync.Mutex
+	routeSnap        routingSnapshot
+	routeSnapExpires time.Time
 )
+
+// routeEntry is one non-scoped, non-cloned entry of the kernel routing table.
+type routeEntry struct {
+	prefix netip.Prefix
+	iface  string
+}
+
+type routingSnapshot struct {
+	v4, v6       []routeEntry
+	defV4, defV6 []string
+}
+
+func getRoutingSnapshot() routingSnapshot {
+	now := time.Now()
+	routeSnapMu.Lock()
+	if now.Before(routeSnapExpires) {
+		snap := routeSnap
+		routeSnapMu.Unlock()
+		return snap
+	}
+	routeSnapMu.Unlock()
+
+	v4Out, v6Out := readRoutingTables()
+	snap := routingSnapshot{
+		v4:    parseNetstatRoutes(v4Out, false),
+		v6:    parseNetstatRoutes(v6Out, true),
+		defV4: parseNetstatDefaultPhysicalInterfaces(v4Out),
+		defV6: parseNetstatDefaultPhysicalInterfaces(v6Out),
+	}
+	routeSnapMu.Lock()
+	routeSnap = snap
+	routeSnapExpires = time.Now().Add(4 * time.Second)
+	routeSnapMu.Unlock()
+	return snap
+}
 
 // InvalidateTUNBypassCache clears cached physical interfaces and DNS records (e.g. on Wi-Fi/VPN changes).
 func InvalidateTUNBypassCache() {
@@ -89,6 +129,11 @@ func InvalidateTUNBypassCache() {
 	localDNSCache = nil
 	localDNSExpires = time.Time{}
 	localDNSMu.Unlock()
+
+	routeSnapMu.Lock()
+	routeSnap = routingSnapshot{}
+	routeSnapExpires = time.Time{}
+	routeSnapMu.Unlock()
 }
 
 func getPhysicalInterfacesCached() []physicalIfaceInfo {
@@ -116,7 +161,8 @@ func discoverPhysicalInterfaces() []physicalIfaceInfo {
 	if err != nil {
 		return nil
 	}
-	defV4, defV6 := discoverDefaultPhysicalInterfaceNames()
+	snap := getRoutingSnapshot()
+	defV4, defV6 := snap.defV4, snap.defV6
 	defV4Rank := make(map[string]int, len(defV4))
 	for i, name := range defV4 {
 		if _, exists := defV4Rank[name]; !exists {
@@ -325,6 +371,156 @@ func parseNetstatDefaultPhysicalInterfaces(output string) []string {
 	return out
 }
 
+// parseNetstatDestination converts a `netstat -rn` destination column into a prefix.
+// netstat abbreviates IPv4 classfully: "10" = 10/8, "192.168.10" = /24, "128.0/1" = 128.0.0.0/1.
+func parseNetstatDestination(dest string, v6 bool) (netip.Prefix, bool) {
+	if dest == "default" {
+		if v6 {
+			return netip.PrefixFrom(netip.IPv6Unspecified(), 0), true
+		}
+		return netip.PrefixFrom(netip.IPv4Unspecified(), 0), true
+	}
+	addrPart, bitsPart, hasBits := strings.Cut(dest, "/")
+	if pct := strings.Index(addrPart, "%"); pct >= 0 {
+		addrPart = addrPart[:pct]
+	}
+	if v6 {
+		addr, err := netip.ParseAddr(addrPart)
+		if err != nil || !addr.Is6() {
+			return netip.Prefix{}, false
+		}
+		bits := 128
+		if hasBits {
+			if bits, err = strconv.Atoi(bitsPart); err != nil || bits < 0 || bits > 128 {
+				return netip.Prefix{}, false
+			}
+		}
+		return netip.PrefixFrom(addr, bits).Masked(), true
+	}
+	octets := strings.Split(addrPart, ".")
+	if len(octets) == 0 || len(octets) > 4 {
+		return netip.Prefix{}, false
+	}
+	var raw [4]byte
+	for i, o := range octets {
+		v, err := strconv.Atoi(o)
+		if err != nil || v < 0 || v > 255 {
+			return netip.Prefix{}, false
+		}
+		raw[i] = byte(v)
+	}
+	bits := 8 * len(octets)
+	if hasBits {
+		var err error
+		if bits, err = strconv.Atoi(bitsPart); err != nil || bits < 0 || bits > 32 {
+			return netip.Prefix{}, false
+		}
+	}
+	return netip.PrefixFrom(netip.AddrFrom4(raw), bits).Masked(), true
+}
+
+// parseNetstatRoutes extracts the unscoped, non-cloned routes from `netstat -rn -f inet[6]`.
+// Interface-scoped (I) routes and per-host clones (W) are skipped so longest-prefix match over
+// the result mirrors what the kernel picks for an ordinary unbound socket.
+func parseNetstatRoutes(output string, v6 bool) []routeEntry {
+	var out []routeEntry
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || fields[0] == "Destination" {
+			continue
+		}
+		flags := fields[2]
+		if strings.ContainsAny(flags, "IWRB") {
+			continue
+		}
+		var iface string
+		for idx := 3; idx < len(fields); idx++ {
+			if _, err := strconv.Atoi(fields[idx]); err == nil {
+				continue
+			}
+			iface = fields[idx]
+			break
+		}
+		if iface == "" {
+			continue
+		}
+		pfx, ok := parseNetstatDestination(fields[0], v6)
+		if !ok {
+			continue
+		}
+		out = append(out, routeEntry{prefix: pfx, iface: iface})
+	}
+	return out
+}
+
+func lookupRoute(entries []routeEntry, ip netip.Addr) (routeEntry, bool) {
+	best, found := routeEntry{}, false
+	for _, e := range entries {
+		if e.prefix.Contains(ip) && (!found || e.prefix.Bits() > best.prefix.Bits()) {
+			best, found = e, true
+		}
+	}
+	return best, found
+}
+
+// isPrivateTarget reports RFC1918 / ULA / CGNAT (Tailscale-style) destinations.
+func isPrivateTarget(ip netip.Addr) bool {
+	return ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
+}
+
+// decideBypassForRoute decides whether a socket to ip should be pinned to the physical NIC.
+// We only step around *proxy-style* TUNs (Clash/Surge/sing-box/Shadowrocket): those own a default
+// route or a set of very broad split routes (0/1, 128/1, 1/8, 2/7, 4/6 ...). Real VPNs that route
+// specific private networks (corporate split tunnels, Tailscale 100.64/10, WireGuard 10.x) are left
+// alone so the user's connectivity to those networks is never broken. Physical routes are untouched.
+func decideBypassForRoute(entries []routeEntry, ip netip.Addr) bool {
+	u := ip.Unmap()
+	if !u.IsValid() || u.IsLoopback() || u.IsUnspecified() || u.IsMulticast() || u.IsLinkLocalUnicast() || isFakeIP(u) {
+		return false
+	}
+	r, ok := lookupRoute(entries, u)
+	if !ok || !isVirtualInterfaceName(r.iface) {
+		return false
+	}
+	proxyLike := false
+	for _, e := range entries {
+		if e.iface == r.iface && e.prefix.Bits() < 8 {
+			proxyLike = true
+			break
+		}
+	}
+	if !proxyLike {
+		return false // split-tunnel VPN: only specific networks go through it
+	}
+	if isPrivateTarget(u) && r.prefix.Bits() >= 8 {
+		return false // explicit private-network route on the tunnel (Tailscale / corporate VPN)
+	}
+	return true
+}
+
+// shouldBypassTUNFor reports whether the system would send traffic for ip into a proxy TUN.
+func shouldBypassTUNFor(ip netip.Addr) bool {
+	if !supportsPhysicalInterfaceBind() || !ip.IsValid() {
+		return false
+	}
+	u := ip.Unmap()
+	snap := getRoutingSnapshot()
+	if u.Is4() {
+		return decideBypassForRoute(snap.v4, u)
+	}
+	return decideBypassForRoute(snap.v6, u)
+}
+
+// bypassInterfaceFor returns the physical interface to pin a socket to for ip, or 0 when the
+// socket should keep normal system routing.
+func bypassInterfaceFor(ip netip.Addr) int {
+	if !shouldBypassTUNFor(ip) {
+		return 0
+	}
+	idx, _ := selectPhysicalInterfaceForTarget(ip)
+	return idx
+}
+
 // parseScutilRealDNSServers parses `scutil --dns` output and extracts non-loopback, non-Fake-IP DNS servers.
 func parseScutilRealDNSServers(output string) []string {
 	seen := make(map[string]bool)
@@ -427,7 +623,9 @@ func lookupViaPhysicalDNSServer(ctx context.Context, dnsServer, ipNet, host stri
 	if err != nil {
 		return nil, err
 	}
-	ifIdx, _ := selectPhysicalInterfaceForTarget(dnsIP)
+	// Pin the DNS socket only when the system would push it into a proxy TUN (which may hijack :53).
+	// VPN / LAN resolvers keep normal routing.
+	ifIdx := bypassInterfaceFor(dnsIP)
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(dctx context.Context, network, _ string) (net.Conn, error) {
@@ -451,7 +649,44 @@ func lookupViaPhysicalDNSServer(ctx context.Context, dnsServer, ipNet, host stri
 	return filtered, nil
 }
 
-// resolveHostBypassTUN resolves host to real IP addresses bypassing Fake-IP (198.18.0.0/15) TUN proxies.
+// raceDNSServers queries servers concurrently and returns the first non-fake answer.
+func raceDNSServers(ctx context.Context, servers []string, ipNet, host string) []netip.Addr {
+	if len(servers) == 0 {
+		return nil
+	}
+	bctx, cancel := context.WithTimeout(ctx, 1600*time.Millisecond)
+	defer cancel()
+	resCh := make(chan []netip.Addr, len(servers))
+	var wg sync.WaitGroup
+	for _, srv := range servers {
+		wg.Add(1)
+		go func(s string) {
+			defer wg.Done()
+			if addrs, err := lookupViaPhysicalDNSServer(bctx, s, ipNet, host); err == nil && len(addrs) > 0 {
+				resCh <- addrs
+			}
+		}(srv)
+	}
+	go func() {
+		wg.Wait()
+		close(resCh)
+	}()
+	select {
+	case addrs, ok := <-resCh:
+		if ok {
+			return addrs
+		}
+	case <-bctx.Done():
+	}
+	return nil
+}
+
+// resolveHostBypassTUN resolves host to real (non-Fake-IP) addresses.
+// Order, least intrusive first:
+//  1. the system resolver, accepted as-is when it returns real addresses (respects /etc/hosts,
+//     split DNS, VPN resolvers);
+//  2. the machine's own non-fake DNS servers from `scutil --dns`;
+//  3. public resolvers as a last resort.
 func resolveHostBypassTUN(ctx context.Context, ipNet, host string) ([]netip.Addr, error) {
 	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
 	if trimmed == "" {
@@ -484,60 +719,29 @@ func resolveHostBypassTUN(ctx context.Context, ipNet, host string) ([]netip.Addr
 	}
 	bypassDNSMu.Unlock()
 
-	servers := getBypassDNSServers()
-	// Race up to first 3 DNS servers concurrently for low-latency resolution; fall back to remaining if needed.
-	queryBatch := func(batch []string) []netip.Addr {
-		if len(batch) == 0 {
-			return nil
-		}
-		bctx, cancel := context.WithTimeout(ctx, 1600*time.Millisecond)
-		defer cancel()
-		resCh := make(chan []netip.Addr, len(batch))
-		var wg sync.WaitGroup
-		for _, srv := range batch {
-			wg.Add(1)
-			go func(s string) {
-				defer wg.Done()
-				if addrs, err := lookupViaPhysicalDNSServer(bctx, s, ipNet, trimmed); err == nil && len(addrs) > 0 {
-					select {
-					case resCh <- addrs:
-					default:
-					}
-				}
-			}(srv)
-		}
-		go func() {
-			wg.Wait()
-			close(resCh)
-		}()
-		select {
-		case addrs, ok := <-resCh:
-			if ok && len(addrs) > 0 {
-				return addrs
-			}
-		case <-bctx.Done():
-		}
-		return nil
-	}
-
 	var resolved []netip.Addr
-	if len(servers) <= 3 {
-		resolved = queryBatch(servers)
-	} else {
-		resolved = queryBatch(servers[:3])
-		if len(resolved) == 0 {
-			resolved = queryBatch(servers[3:])
-		}
+	sysCtx, sysCancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	if ips, err := net.DefaultResolver.LookupNetIP(sysCtx, ipNet, trimmed); err == nil {
+		resolved = filterRealIPs(ips, ipNet)
 	}
+	sysCancel()
 
-	// Graceful fallback to system resolver ONLY if it yields real (non-Fake-IP) addresses
-	// (e.g., private intranet domains resolved by /etc/hosts or corporate DNS).
 	if len(resolved) == 0 {
-		sysCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		ips, err := net.DefaultResolver.LookupNetIP(sysCtx, ipNet, trimmed)
-		cancel()
-		if err == nil {
-			resolved = filterRealIPs(ips, ipNet)
+		servers := getBypassDNSServers()
+		var local, public []string
+		isFallback := make(map[string]bool, len(bypassFallbackDNSServers))
+		for _, s := range bypassFallbackDNSServers {
+			isFallback[s] = true
+		}
+		for _, s := range servers {
+			if isFallback[s] {
+				public = append(public, s)
+			} else {
+				local = append(local, s)
+			}
+		}
+		if resolved = raceDNSServers(ctx, local, ipNet, trimmed); len(resolved) == 0 {
+			resolved = raceDNSServers(ctx, public, ipNet, trimmed)
 		}
 	}
 
@@ -595,21 +799,39 @@ func resolveUDPAddrBypassTUN(ctx context.Context, network, addr string, bypass b
 	return &net.UDPAddr{IP: chosen.AsSlice(), Port: port}, nil
 }
 
-// dialContextBypassTUN dials TCP/UDP with per-socket physical interface binding (IP_BOUND_IF)
-// and Fake-IP-proof DNS when bypass is true. Strictly per-socket: never mutates OS routes or shell env.
-func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool) (net.Conn, error) {
-	baseDialer := &net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 15 * time.Second,
+func concreteDialNetwork(network string, ip netip.Addr) string {
+	switch network {
+	case "tcp":
+		if ip.Is6() {
+			return "tcp6"
+		}
+		return "tcp4"
+	case "udp":
+		if ip.Is6() {
+			return "udp6"
+		}
+		return "udp4"
 	}
-	if !bypass || !supportsPhysicalInterfaceBind() {
-		conn, err := baseDialer.DialContext(ctx, network, addr)
+	return network
+}
+
+// dialContextBypassTUN dials with per-socket physical interface binding (IP_BOUND_IF) only when the
+// system route to the destination goes into a proxy TUN. It never mutates OS routes, DNS settings or
+// the environment of any shell. If the pinned path fails it falls back to normal system routing, so
+// enabling the bypass can never make a destination less reachable than it is without it.
+func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool) (net.Conn, error) {
+	plainDial := func(dctx context.Context, dnet, daddr string, control func(string, string, syscall.RawConn) error) (net.Conn, error) {
+		d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second, Control: control}
+		conn, err := d.DialContext(dctx, dnet, daddr)
 		if err == nil {
 			if tc, ok := conn.(*net.TCPConn); ok {
 				applyInteractiveTCPSocketOptions(tc)
 			}
 		}
 		return conn, err
+	}
+	if !bypass || !supportsPhysicalInterfaceBind() {
+		return plainDial(ctx, network, addr, nil)
 	}
 
 	host, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
@@ -617,25 +839,12 @@ func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool
 		return nil, err
 	}
 	if isLoopbackHost(host) {
-		conn, err := baseDialer.DialContext(ctx, network, addr)
-		if err == nil {
-			if tc, ok := conn.(*net.TCPConn); ok {
-				applyInteractiveTCPSocketOptions(tc)
-			}
-		}
-		return conn, err
+		return plainDial(ctx, network, addr, nil)
 	}
 
 	addrs, err := resolveHostBypassTUN(ctx, ipNetworkForProto(network), host)
 	if err != nil || len(addrs) == 0 {
-		// Graceful fallback to normal system dial only if resolution failed completely.
-		conn, derr := baseDialer.DialContext(ctx, network, addr)
-		if derr == nil {
-			if tc, ok := conn.(*net.TCPConn); ok {
-				applyInteractiveTCPSocketOptions(tc)
-			}
-		}
-		return conn, derr
+		return plainDial(ctx, network, addr, nil)
 	}
 
 	var lastErr error
@@ -643,39 +852,43 @@ func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		ifIdx, _ := selectPhysicalInterfaceForTarget(ip)
-		dialNet := network
-		if network == "tcp" {
-			if ip.Is6() {
-				dialNet = "tcp6"
-			} else {
-				dialNet = "tcp4"
+		target := net.JoinHostPort(ip.String(), portStr)
+		dialNet := concreteDialNetwork(network, ip)
+		ifIdx := bypassInterfaceFor(ip)
+		if ifIdx <= 0 {
+			// System route does not go through a proxy TUN: keep the OS's own path.
+			conn, derr := plainDial(ctx, dialNet, target, nil)
+			if derr == nil {
+				return conn, nil
 			}
-		} else if network == "udp" {
-			if ip.Is6() {
-				dialNet = "udp6"
-			} else {
-				dialNet = "udp4"
+			lastErr = derr
+			continue
+		}
+		// Give the pinned attempt at most half of the remaining budget so a fallback still fits.
+		attempt := 6 * time.Second
+		if dl, ok := ctx.Deadline(); ok {
+			if half := time.Until(dl) / 2; half < attempt {
+				attempt = half
 			}
 		}
-		d := &net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 15 * time.Second,
-			Control:   makeBindInterfaceControl(ifIdx),
-		}
-		conn, derr := d.DialContext(ctx, dialNet, net.JoinHostPort(ip.String(), portStr))
+		actx, cancel := context.WithTimeout(ctx, attempt)
+		conn, derr := plainDial(actx, dialNet, target, makeBindInterfaceControl(ifIdx))
+		cancel()
 		if derr == nil {
-			if tc, ok := conn.(*net.TCPConn); ok {
-				applyInteractiveTCPSocketOptions(tc)
-			}
 			return conn, nil
 		}
 		lastErr = derr
 	}
-	if lastErr != nil {
-		return nil, lastErr
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
-	return nil, fmt.Errorf("dial %s failed", addr)
+	// Last resort: exactly what the system would have done without the bypass.
+	if conn, derr := plainDial(ctx, network, addr, nil); derr == nil {
+		return conn, nil
+	} else if lastErr == nil {
+		lastErr = derr
+	}
+	return nil, lastErr
 }
 
 // RunDirectDial implements `sshmon-netd direct-dial --target <host:port> [--timeout 30]`.

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && !ios
 
 package netd
 
@@ -63,16 +63,17 @@ func setUDPConnBoundInterface(conn *net.UDPConn, isV6 bool, ifIndex int) {
 	})
 }
 
-func discoverDefaultPhysicalInterfaceNames() (v4 []string, v6 []string) {
+// readRoutingTables returns raw `netstat -rn` output for IPv4 and IPv6.
+func readRoutingTables() (v4 string, v6 string) {
 	ctx4, cancel4 := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	if out, err := exec.CommandContext(ctx4, "/usr/sbin/netstat", "-rn", "-f", "inet").Output(); err == nil {
-		v4 = parseNetstatDefaultPhysicalInterfaces(string(out))
+		v4 = string(out)
 	}
 	cancel4()
 
 	ctx6, cancel6 := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	if out, err := exec.CommandContext(ctx6, "/usr/sbin/netstat", "-rn", "-f", "inet6").Output(); err == nil {
-		v6 = parseNetstatDefaultPhysicalInterfaces(string(out))
+		v6 = string(out)
 	}
 	cancel6()
 	return v4, v6

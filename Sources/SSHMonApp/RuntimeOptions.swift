@@ -21,9 +21,9 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     var policyDidChange: (() -> Void)?
     let isDemo: Bool
     private let defaults = UserDefaults.standard
-    static let sshBypassTUNKey = "network.sshBypassTun.v1"
+    nonisolated static let sshBypassTUNKey = "network.sshBypassTun.v1"
 
-    static func preferredSSHBypassTUNEnabled(defaults: UserDefaults = .standard) -> Bool {
+    nonisolated static func preferredSSHBypassTUNEnabled(defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: sshBypassTUNKey) as? Bool ?? true
     }
 

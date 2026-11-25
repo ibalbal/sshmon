@@ -91,14 +91,11 @@ final class ConnectionController {
                     )
                 } else {
                     var directBypassTUN = false
-                    if server.peerNodeID == nil {
-                        let globalBypass = model?.sshBypassTUNProvider?() ?? RuntimeOptions.preferredSSHBypassTUNEnabled()
-                        if server.tunBypassPolicy.resolvesToBypass(globalEnabled: globalBypass),
-                           let candidateNetd = model?.netdURLProvider?() ?? SSHAppSupport.netdURL(),
-                           FileManager.default.isExecutableFile(atPath: candidateNetd.path) {
-                            resolvedNetdURL = candidateNetd
-                            directBypassTUN = true
-                        }
+                    if let candidateNetd = SSHAppSupport.directBypassNetdURL(
+                        for: server, globalEnabled: model?.sshBypassTUNProvider?() ?? RuntimeOptions.preferredSSHBypassTUNEnabled(),
+                        netdProvider: { model?.netdURLProvider?() }) {
+                        resolvedNetdURL = candidateNetd
+                        directBypassTUN = true
                     }
                     var configuration = server.sshConfiguration(
                         useSavedCredentials: password == nil && useSaved,

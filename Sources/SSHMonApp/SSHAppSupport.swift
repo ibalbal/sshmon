@@ -1,6 +1,19 @@
 import Foundation
+import SSHMonCore
 
 enum SSHAppSupport {
+    /// Resolves the netd helper to use for an A-side TUN bypass of a direct (non-Mesh) SSH host,
+    /// or nil when the bypass is off for this host or the helper is unavailable.
+    static func directBypassNetdURL(for server: ServerDefinition,
+                                    globalEnabled: Bool,
+                                    netdProvider: () -> URL?) -> URL? {
+        guard server.peerNodeID == nil,
+              server.tunBypassPolicy.resolvesToBypass(globalEnabled: globalEnabled),
+              let candidate = netdProvider() ?? netdURL(),
+              FileManager.default.isExecutableFile(atPath: candidate.path) else { return nil }
+        return candidate
+    }
+
     static func helperURL() -> URL? {
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SSHMonAskpass")
         if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled }

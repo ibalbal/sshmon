@@ -1,4 +1,7 @@
-//go:build !darwin
+//go:build !darwin || ios
+
+// iOS (gomobile core) and non-macOS builds never pin sockets: the OS / Network Extension
+// owns routing there and we must not second-guess it.
 
 package netd
 
@@ -17,8 +20,8 @@ func makeBindInterfaceControl(_ int) func(network, address string, c syscall.Raw
 
 func setUDPConnBoundInterface(_ *net.UDPConn, _ bool, _ int) {}
 
-func discoverDefaultPhysicalInterfaceNames() (v4 []string, v6 []string) {
-	return nil, nil
+func readRoutingTables() (v4 string, v6 string) {
+	return "", ""
 }
 
 func discoverLocalNonFakeDNSServers() []string {
