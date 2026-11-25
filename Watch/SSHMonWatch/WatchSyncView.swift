@@ -21,10 +21,10 @@ struct WatchSyncView: View {
             return ("未配对", WatchPalette.secondary)
         }
         if effectiveLinkState == .reachable {
-            return ("iPhone 已连接", WatchPalette.accent)
+            return ("iPhone 已连接", WatchPalette.opsGreen)
         }
         if model.activeChannel == .cloudServer || (model.hasCloudCredential && !model.cloudEndpointHost.isEmpty) {
-            return ("云端同步", WatchPalette.flow)
+            return ("云端同步", WatchPalette.opsBlueText)
         }
         if effectiveLinkState == .backgroundOnly {
             return ("仅后台同步", WatchPalette.warning)
@@ -38,12 +38,9 @@ struct WatchSyncView: View {
         }
         let timeText = WatchFormat.time(model.effectiveCacheUpdatedAt)
         switch model.activeChannel {
-        case .iphoneBluetooth:
-            return "上次同步 \(timeText) · iPhone 蓝牙"
-        case .cloudServer:
-            return "上次同步 \(timeText) · 云端"
-        case .cached:
-            return model.effectiveCacheUpdatedAt != nil ? "上次同步 \(timeText) · 缓存" : "等待首次同步"
+        case .iphoneBluetooth: return "\(timeText) · 蓝牙通道"
+        case .cloudServer: return "\(timeText) · 云端通道"
+        case .cached: return model.effectiveCacheUpdatedAt != nil ? "\(timeText) · 本地缓存" : "等待首次同步"
         }
     }
 
@@ -51,13 +48,12 @@ struct WatchSyncView: View {
         let status = statusDescriptor
         NavigationStack {
             List {
-                // Status header
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 7) {
                             Circle()
                                 .fill(status.dotColor)
-                                .frame(width: 8, height: 8)
+                                .frame(width: 7.5, height: 7.5)
                                 .watchMotionAware(WatchMotion.content, value: status.dotColor)
 
                             Text(status.title)
@@ -67,23 +63,27 @@ struct WatchSyncView: View {
                         }
 
                         Text(channelSubtitle)
-                            .font(.footnote)
-                            .monospacedDigit()
+                            .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(WatchPalette.secondary)
                             .contentTransition(.interpolate)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 2, leading: 2, bottom: 4, trailing: 2))
+                    .padding(.vertical, 4)
+                    .listRowBackground(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(WatchPalette.card)
+                    )
 
                     if !model.message.isEmpty && !model.isDemo {
                         Label(model.message, systemImage: "exclamationmark.circle")
                             .font(.footnote)
                             .foregroundStyle(WatchPalette.warning)
-                            .listRowBackground(WatchPalette.warning.opacity(0.14))
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(WatchPalette.card)
+                            )
                     }
                 }
 
-                // Primary CTA pill: 立即同步
                 Section {
                     Button {
                         Task { await runManualSync() }
@@ -97,9 +97,9 @@ struct WatchSyncView: View {
                                 .font(.headline)
                                 .contentTransition(.interpolate)
                         }
-                        .foregroundStyle(WatchPalette.accentInk)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(WatchPalette.accent, in: Capsule())
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(WatchPalette.opsBlue, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(model.isSyncingManually)
@@ -107,56 +107,44 @@ struct WatchSyncView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                 }
 
-                // Secondary navigation links
                 Section {
                     NavigationLink {
                         WatchWidgetGallery(model: model)
                     } label: {
-                        Text("管理表盘组件")
+                        Text("表盘组件")
                             .font(.footnote.weight(.medium))
-                            .frame(minHeight: 40)
+                            .frame(minHeight: 38)
                     }
                     .listRowBackground(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(WatchPalette.surface)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(WatchPalette.card)
                     )
 
                     NavigationLink {
                         WatchAdvancedView(model: model, onDisconnected: { dismiss() })
                     } label: {
-                        HStack {
-                            Text("高级")
-                                .font(.footnote.weight(.medium))
-                            Spacer(minLength: 4)
-                            Text("诊断 · 断开")
-                                .font(.caption2)
-                                .foregroundStyle(WatchPalette.secondary)
-                        }
-                        .frame(minHeight: 40)
+                        Text("诊断与断开")
+                            .font(.footnote.weight(.medium))
+                            .frame(minHeight: 38)
                     }
                     .listRowBackground(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(WatchPalette.surface)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(WatchPalette.card)
                     )
                 }
             }
+            .containerBackground(for: .navigation) { Color.black }
             .navigationTitle("同步")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("关闭")
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("关闭")
                 }
             }
             .sensoryFeedback(.success, trigger: syncSuccessTrigger)
             .sensoryFeedback(.error, trigger: syncFailureTrigger)
-            .onAppear {
-                link.refreshDiagnostics()
-            }
+            .onAppear { link.refreshDiagnostics() }
         }
     }
 
@@ -170,62 +158,17 @@ struct WatchSyncView: View {
             syncSuccessTrigger += 1
             Task {
                 try? await Task.sleep(for: .milliseconds(1200))
-                await MainActor.run {
-                    showSuccessCheck = false
-                }
+                await MainActor.run { showSuccessCheck = false }
             }
         }
     }
 }
 
-// MARK: - Previews (IOS-WATCH-EXECUTION.md §4: All 6 Watch Sync States)
-
 #if DEBUG
-#Preview("手表同步 · iPhone 已连接") {
+#Preview("Watch Sync · Server Ops") {
     WatchSyncView(
         model: .makePreview(hosts: [], configured: true, activeChannel: .iphoneBluetooth),
         previewLinkState: .reachable
-    )
-}
-
-#Preview("手表同步 · 仅后台") {
-    WatchSyncView(
-        model: .makePreview(hosts: [], configured: true, activeChannel: .cached, hasCloudCredential: false),
-        previewLinkState: .backgroundOnly
-    )
-}
-
-#Preview("手表同步 · 云端") {
-    WatchSyncView(
-        model: .makePreview(hosts: [], configured: true, activeChannel: .cloudServer, hasCloudCredential: true),
-        previewLinkState: .backgroundOnly
-    )
-}
-
-#Preview("手表同步 · 未配对") {
-    WatchSyncView(
-        model: .makePreview(hosts: [], configured: false),
-        previewLinkState: .notPaired
-    )
-}
-
-#Preview("手表同步 · 同步中") {
-    WatchSyncView(
-        model: .makePreview(hosts: [], configured: true, activeChannel: .iphoneBluetooth, isSyncingManually: true),
-        previewLinkState: .reachable
-    )
-}
-
-#Preview("手表同步 · 同步失败") {
-    WatchSyncView(
-        model: .makePreview(
-            hosts: [],
-            configured: true,
-            activeChannel: .cached,
-            refreshFailed: true,
-            message: "iPhone 蓝牙暂不可达，请保持手机蓝牙开启并打开 SSH Mon。"
-        ),
-        previewLinkState: .backgroundOnly
     )
 }
 #endif

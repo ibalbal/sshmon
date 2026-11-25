@@ -85,16 +85,6 @@ struct SSHMonIOSApp: App {
     #endif
 
     init() {
-        let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithDefaultBackground()
-        UITabBar.appearance().standardAppearance = tabAppearance
-        UITabBar.appearance().scrollEdgeAppearance = tabAppearance
-
-        let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithDefaultBackground()
-        UINavigationBar.appearance().standardAppearance = navAppearance
-        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
-
         #if DEBUG
         let opts = DebugLaunchOptions.parse()
         self.debugOptions = opts
@@ -225,54 +215,88 @@ private struct RootTabShell: View {
     @Namespace private var terminalZoomNS
 
     var body: some View {
-        TabView(selection: $model.selectedTab) {
-            FleetDashboardView()
-                .tabItem {
-                    Label("服务器", systemImage: "server.rack")
-                }
-                .tag(MobileTab.dashboard)
+        tabShellContent
+            .environment(model)
+            .environment(authStore)
+            .environment(fleetStore)
+            .environment(terminalStore)
+            .environment(alertStore)
+            .environment(watchBridge)
+            .environment(\.terminalZoomNamespace, terminalZoomNS)
+            .tint(MobilePalette.accentText)
+            .preferredColorScheme(model.appearanceMode.colorScheme)
+            .fullScreenCover(isPresented: $terminalStore.isPresentingWorkspace, onDismiss: {
+                model.updateFleetVisibility()
+            }) {
+                MobileFullScreenTerminalView()
+                    .environment(terminalStore)
+                    .environment(model)
+                    .environment(authStore)
+                    .environment(fleetStore)
+                    .preferredColorScheme(model.appearanceMode.colorScheme)
+                    .zoomTransitionDestination(sourceID: "terminalCover", in: terminalZoomNS)
+            }
+    }
 
-            MobileTerminalWorkspaceView()
-                .tabItem {
-                    Label("终端", systemImage: "terminal")
+    @ViewBuilder
+    private var tabShellContent: some View {
+        if #available(iOS 26.0, *) {
+            TabView(selection: $model.selectedTab) {
+                Tab("服务器", systemImage: "server.rack", value: MobileTab.dashboard) {
+                    FleetDashboardView()
                 }
-                .tag(MobileTab.terminal)
 
-            MobileAlertsView()
-                .tabItem {
-                    Label("告警", systemImage: "bell")
+                Tab("终端", systemImage: "terminal", value: MobileTab.terminal) {
+                    MobileTerminalWorkspaceView()
+                }
+
+                Tab("告警", systemImage: "bell", value: MobileTab.alerts) {
+                    MobileAlertsView()
                 }
                 .badge(alertStore.triggeredAlertCount)
-                .tag(MobileTab.alerts)
 
-            MobileSettingsView(
-                previewWatchState: demoWatchConnected ? .reachable : nil,
-                previewWatchSyncedAt: demoWatchConnected ? Date() : nil
-            )
-                .tabItem {
-                    Label("设置", systemImage: "gearshape")
+                Tab("设置", systemImage: "gearshape", value: MobileTab.settings) {
+                    MobileSettingsView(
+                        previewWatchState: demoWatchConnected ? .reachable : nil,
+                        previewWatchSyncedAt: demoWatchConnected ? Date() : nil
+                    )
                 }
-                .tag(MobileTab.settings)
-        }
-        .environment(model)
-        .environment(authStore)
-        .environment(fleetStore)
-        .environment(terminalStore)
-        .environment(alertStore)
-        .environment(watchBridge)
-        .environment(\.terminalZoomNamespace, terminalZoomNS)
-        .tint(MobilePalette.pulse)
-        .preferredColorScheme(model.appearanceMode.colorScheme)
-        .fullScreenCover(isPresented: $terminalStore.isPresentingWorkspace, onDismiss: {
-            model.updateFleetVisibility()
-        }) {
-            MobileFullScreenTerminalView()
-                .environment(terminalStore)
-                .environment(model)
-                .environment(authStore)
-                .environment(fleetStore)
-                .preferredColorScheme(model.appearanceMode.colorScheme)
-                .zoomTransitionDestination(sourceID: "terminalCover", in: terminalZoomNS)
+
+                Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search, role: .search) {
+                    FleetSearchTabView()
+                }
+            }
+            .tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            TabView(selection: $model.selectedTab) {
+                FleetDashboardView()
+                    .tabItem {
+                        Label("服务器", systemImage: "server.rack")
+                    }
+                    .tag(MobileTab.dashboard)
+
+                MobileTerminalWorkspaceView()
+                    .tabItem {
+                        Label("终端", systemImage: "terminal")
+                    }
+                    .tag(MobileTab.terminal)
+
+                MobileAlertsView()
+                    .tabItem {
+                        Label("告警", systemImage: "bell")
+                    }
+                    .badge(alertStore.triggeredAlertCount)
+                    .tag(MobileTab.alerts)
+
+                MobileSettingsView(
+                    previewWatchState: demoWatchConnected ? .reachable : nil,
+                    previewWatchSyncedAt: demoWatchConnected ? Date() : nil
+                )
+                    .tabItem {
+                        Label("设置", systemImage: "gearshape")
+                    }
+                    .tag(MobileTab.settings)
+            }
         }
     }
 }

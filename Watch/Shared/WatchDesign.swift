@@ -2,18 +2,24 @@ import SwiftUI
 import SSHMonShared
 
 enum WatchPalette {
-    static let surface = Color(red: 0.09, green: 0.105, blue: 0.115)
-    static let chip = Color(red: 0.11, green: 0.122, blue: 0.129)
-    static let text = Color(red: 0.94, green: 0.96, blue: 0.94)
-    static let secondary = Color(red: 0.69, green: 0.74, blue: 0.75)
+    static let surface = Color(red: 0.082, green: 0.090, blue: 0.106)
+    static let card = Color(red: 0.082, green: 0.090, blue: 0.106)
+    static let attentionCard = Color(red: 0.082, green: 0.090, blue: 0.106)
+    static let chip = Color(red: 0.11, green: 0.122, blue: 0.14)
+    static let text = Color(red: 0.957, green: 0.961, blue: 0.969)
+    static let secondary = Color(red: 0.545, green: 0.573, blue: 0.620)
     static let accent = Color(red: 0.79, green: 0.93, blue: 0.42)
+    static let opsBlue = Color(red: 0.145, green: 0.388, blue: 0.922)
+    static let opsBlueText = Color(red: 0.376, green: 0.647, blue: 0.980)
+    static let opsGreen = Color(red: 0.204, green: 0.827, blue: 0.600)
     static let accentInk = Color(red: 0.055, green: 0.078, blue: 0.0)
     static let flow = Color(red: 0.53, green: 0.80, blue: 0.82)
     static let memory = Color(red: 0.76, green: 0.83, blue: 0.88)
-    static let warning = Color(red: 1, green: 0.75, blue: 0.31)
-    static let critical = Color(red: 1.0, green: 0.42, blue: 0.369)
-    static let track = Color.white.opacity(0.12)
-    static let line = Color.white.opacity(0.16)
+    static let memoryBlue = Color(red: 0.376, green: 0.647, blue: 0.980)
+    static let warning = Color(red: 0.961, green: 0.620, blue: 0.043)
+    static let critical = Color(red: 0.973, green: 0.443, blue: 0.443)
+    static let track = Color.white.opacity(0.10)
+    static let line = Color.white.opacity(0.14)
 
     static func resource(_ value: Double?, primary: Bool = false, stale: Bool = false) -> Color {
         if stale { return secondary }
@@ -25,6 +31,55 @@ enum WatchPalette {
         if stale { return secondary }
         guard let value, value.isFinite else { return secondary }
         return value >= 90 ? warning : accent
+    }
+
+    static func vitalsBarColor(_ value: Double?, primaryTint: Color = opsBlueText, stale: Bool = false) -> Color {
+        if stale { return secondary }
+        guard let value, value.isFinite else { return secondary }
+        return value >= 90 ? warning : primaryTint
+    }
+}
+
+/// Pure OLED black canvas for Server Ops Watch screens (zero Weather/Health gradient glow).
+struct WatchAmbientGradient: View {
+    let tint: Color
+
+    var body: some View {
+        Color.black.ignoresSafeArea()
+    }
+}
+
+/// Glanceable capsule progress bar for watchOS Vitals host cards & metric tiles.
+struct WatchMetricCapsuleBar: View {
+    let value: Double?
+    var primaryTint: Color = WatchPalette.accent
+    var stale: Bool = false
+    var height: CGFloat = 4.5
+
+    private var clampedFraction: CGFloat {
+        guard let value, value.isFinite else { return 0 }
+        return CGFloat(min(100, max(0, value)) / 100.0)
+    }
+
+    private var fillColor: Color {
+        WatchPalette.vitalsBarColor(value, primaryTint: primaryTint, stale: stale)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = max(0, proxy.size.width)
+            let fillW = clampedFraction > 0 ? max(height, w * clampedFraction) : 0
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(WatchPalette.track)
+                Capsule()
+                    .fill(fillColor)
+                    .frame(width: fillW)
+                    .watchMotionAware(WatchMotion.value, value: clampedFraction)
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
     }
 }
 
@@ -212,6 +267,7 @@ struct ResourceCurve: View {
     let cpu: [SnapshotPoint]
     var memory: [SnapshotPoint] = []
     var stale = false
+    var filledGradient = false
     var body: some View {
         Canvas { context, size in
             guard let end = (cpu + memory).map(\.sampledAt).max() else { return }
@@ -222,7 +278,7 @@ struct ResourceCurve: View {
                     for point in segment {
                         guard let value = point.value else { continue }
                         positions.append(CGPoint(x: size.width * (point.sampledAt.timeIntervalSince(end) + 60) / 60,
-                                                 y: 1 + max(0, size.height - 2) * (1 - value / 100)))
+                                                 y: 2 + max(0, size.height - 4) * (1 - value / 100)))
                     }
                     guard let first = positions.first, let last = positions.last else { continue }
                     path.move(to: first)
@@ -230,15 +286,34 @@ struct ResourceCurve: View {
                     let warning = (points.last?.value ?? nil).map { $0 >= 90 } ?? false
                     let ink = stale ? WatchPalette.secondary : (warning ? WatchPalette.warning : color)
                     if positions.count == 1 {
-                        context.fill(Path(ellipseIn: CGRect(x: first.x - 1, y: first.y - 1, width: 2, height: 2)), with: .color(ink))
+                        context.fill(Path(ellipseIn: CGRect(x: first.x - 1.5, y: first.y - 1.5, width: 3, height: 3)), with: .color(ink))
                     } else {
                         if memory.isEmpty {
                             var area = path
                             area.addLine(to: CGPoint(x: last.x, y: size.height))
                             area.addLine(to: CGPoint(x: first.x, y: size.height)); area.closeSubpath()
-                            context.fill(area, with: .color(ink.opacity(0.10)))
+                            if filledGradient {
+                                context.fill(
+                                    area,
+                                    with: .linearGradient(
+                                        Gradient(colors: [ink.opacity(0.32), ink.opacity(0.0)]),
+                                        startPoint: CGPoint(x: 0, y: 0),
+                                        endPoint: CGPoint(x: 0, y: size.height)
+                                    )
+                                )
+                            } else {
+                                context.fill(area, with: .color(ink.opacity(0.10)))
+                            }
                         }
-                        context.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round))
+                        context.stroke(
+                            path,
+                            with: .color(ink),
+                            style: StrokeStyle(lineWidth: filledGradient ? 1.8 : 1.1, lineCap: .round, lineJoin: .round)
+                        )
+                        if filledGradient {
+                            let dot = CGRect(x: last.x - 2.2, y: last.y - 2.2, width: 4.4, height: 4.4)
+                            context.fill(Path(ellipseIn: dot), with: .color(ink))
+                        }
                     }
                 }
             }

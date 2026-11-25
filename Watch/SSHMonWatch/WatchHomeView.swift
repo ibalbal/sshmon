@@ -5,6 +5,7 @@ import SSHMonShared
 private final class WatchHomeUIState: ObservableObject {
     @Published var showSyncSheet = false
     @Published var path: [UUID] = []
+    @Published var jumpFeedbackTrigger = 0
 }
 
 struct WatchHomeView: View {
@@ -34,6 +35,13 @@ struct WatchHomeView: View {
             }
         }
         return (normal, attention, offline, firstAttention)
+    }
+
+    private func statusTint(for stats: (normal: Int, attention: Int, offline: Int, topAttention: HostSnapshot?)) -> Color {
+        if stats.normal == 0 && stats.attention == 0 && stats.offline > 0 { return WatchPalette.critical }
+        if stats.attention > 0 { return WatchPalette.warning }
+        if stats.offline > 0 { return WatchPalette.critical }
+        return WatchPalette.opsGreen
     }
 
     private var shortChannelName: String {
@@ -97,8 +105,9 @@ struct WatchHomeView: View {
     private var unpairedGuideView: some View {
         ScrollView {
             VStack(spacing: 10) {
-                ResourceMark(color: WatchPalette.accent)
-                    .frame(width: 28, height: 18)
+                Image(systemName: "server.rack")
+                    .font(.title2)
+                    .foregroundStyle(WatchPalette.opsBlueText)
                     .padding(.top, 6)
 
                 Text("在 iPhone 上打开 SSH Mon 并登录")
@@ -106,7 +115,7 @@ struct WatchHomeView: View {
                     .foregroundStyle(WatchPalette.text)
                     .multilineTextAlignment(.center)
 
-                Text("手表将通过蓝牙自动配对并同步全部服务器")
+                Text("手表将自动同步服务器列表与状态")
                     .font(.footnote)
                     .foregroundStyle(WatchPalette.secondary)
                     .multilineTextAlignment(.center)
@@ -123,9 +132,9 @@ struct WatchHomeView: View {
                 } label: {
                     Text(model.isSyncingManually ? "同步中…" : "从 iPhone 同步")
                         .font(.headline)
-                        .foregroundStyle(WatchPalette.accentInk)
+                        .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(WatchPalette.accent, in: Capsule())
+                        .background(WatchPalette.opsBlue, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isSyncingManually)
@@ -144,13 +153,15 @@ struct WatchHomeView: View {
             .padding(.horizontal, 6)
             .padding(.bottom, 12)
         }
+        .containerBackground(for: .navigation) { Color.black }
     }
 
-    // MARK: - Paired Fleet List
+    // MARK: - Pure OLED Server Ops List
 
     private var pairedFleetListView: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let stats = counts(at: context.date)
+            let tint = statusTint(for: stats)
             ScrollViewReader { proxy in
                 List {
                     if model.isDemo {
@@ -163,44 +174,60 @@ struct WatchHomeView: View {
                                 Button("退出") { model.endDemo() }
                                     .font(.footnote)
                             }
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(WatchPalette.card)
+                            )
                         }
                     }
 
-                    // Section 1: Overview Ring + Highlighted Attention Summary
+                    // Section 1: Compact Server Ops Status Strip (Tap to jump to top alert host)
                     Section {
                         Button {
                             if let target = stats.topAttention {
+                                ui.jumpFeedbackTrigger += 1
                                 withAnimation(WatchMotion.content) {
                                     proxy.scrollTo(target.hostID, anchor: .top)
                                 }
                             }
                         } label: {
-                            HStack(spacing: 10) {
-                                WatchOverviewRing(
-                                    normalCount: stats.normal,
-                                    attentionCount: stats.attention,
-                                    offlineCount: stats.offline,
-                                    size: 56,
-                                    lineWidth: 6
-                                )
-                                overviewRightColumn(stats: stats)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(tint)
+                                    .frame(width: 7, height: 7)
+                                Text(summaryHeadline(stats: stats))
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(tint)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Spacer(minLength: 4)
+                                Text("\(stats.normal + stats.attention)/\(stats.normal + stats.attention + stats.offline)")
+                                    .font(.system(.footnote, design: .monospaced).bold())
+                                    .foregroundStyle(WatchPalette.text)
+                                    .contentTransition(.numericText())
                             }
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(WatchPalette.card)
+                            )
                         }
                         .buttonStyle(.plain)
                         .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 2, bottom: 4, trailing: 2))
+                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 4, trailing: 0))
                     }
 
-                    // Section 2: Hosts with 3 Mini Rings
+                    // Section 2: Clean OLED Graphite Host Cards
                     Section {
                         if orderedHosts.isEmpty {
                             Text(model.isLoading ? "正在同步服务器…" : "暂无服务器")
                                 .font(.footnote)
                                 .foregroundStyle(WatchPalette.secondary)
-                                .listRowBackground(WatchPalette.surface)
+                                .listRowBackground(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(WatchPalette.card)
+                                )
                         } else {
                             ForEach(orderedHosts) { host in
                                 NavigationLink(value: host.hostID) {
@@ -212,8 +239,8 @@ struct WatchHomeView: View {
                                 }
                                 .id(host.hostID)
                                 .listRowBackground(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(WatchPalette.surface)
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(WatchPalette.card)
                                 )
                             }
                         }
@@ -221,74 +248,23 @@ struct WatchHomeView: View {
                         footerStatusLine(at: context.date)
                     }
                 }
+                .sensoryFeedback(.selection, trigger: ui.jumpFeedbackTrigger)
                 .refreshable {
                     await model.syncNow()
                 }
             }
+            .containerBackground(for: .navigation) { Color.black }
         }
     }
 
-    @ViewBuilder
-    private func overviewRightColumn(
-        stats: (normal: Int, attention: Int, offline: Int, topAttention: HostSnapshot?)
-    ) -> some View {
+    private func summaryHeadline(stats: (normal: Int, attention: Int, offline: Int, topAttention: HostSnapshot?)) -> String {
         let total = stats.normal + stats.attention + stats.offline
-        let issueCount = stats.attention + stats.offline
-        if total == 0 {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("暂无主机")
-                    .font(.headline)
-                    .foregroundStyle(WatchPalette.secondary)
-                Text("下拉刷新同步")
-                    .font(.footnote)
-                    .foregroundStyle(WatchPalette.secondary)
-            }
-        } else if stats.normal == 0 && stats.attention == 0 && stats.offline > 0 {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("全部离线")
-                    .font(.headline)
-                    .foregroundStyle(WatchPalette.critical)
-                Text("\(stats.offline) 台待恢复")
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(WatchPalette.secondary)
-            }
-        } else if issueCount > 0, let top = stats.topAttention {
-            let isOffline = WatchHostHealth.evaluate(top, failed: model.refreshFailed) == .offline
-            VStack(alignment: .leading, spacing: 1) {
-                Text("需关注 \(issueCount)")
-                    .font(.footnote.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(isOffline && stats.attention == 0 ? WatchPalette.critical : WatchPalette.warning)
-
-                Text(top.name)
-                    .font(.headline)
-                    .foregroundStyle(WatchPalette.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                if isOffline {
-                    Text("已离线")
-                        .font(.footnote)
-                        .foregroundStyle(WatchPalette.critical)
-                } else if let hot = WatchHostHealth.hotMetricSummary(top) {
-                    Text("\(hot.label) \(Int(hot.value.rounded()))%")
-                        .font(.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(WatchPalette.warning)
-                }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("全部正常")
-                    .font(.headline)
-                    .foregroundStyle(WatchPalette.accent)
-                Text("\(total) 台运行平稳")
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(WatchPalette.secondary)
-            }
-        }
+        if total == 0 { return "暂无主机" }
+        if stats.normal == 0 && stats.attention == 0 && stats.offline > 0 { return "全部离线" }
+        if stats.attention > 0 && stats.offline > 0 { return "\(stats.attention) 高载 · \(stats.offline) 离线" }
+        if stats.attention > 0 { return "\(stats.attention) 台高负载" }
+        if stats.offline > 0 { return "\(stats.offline) 台离线" }
+        return "全部在线"
     }
 
     private func footerStatusLine(at now: Date) -> some View {
@@ -296,7 +272,7 @@ struct WatchHomeView: View {
         return HStack(spacing: 4) {
             if model.isSyncingIndicatorVisible {
                 Text("同步中…")
-                    .foregroundStyle(WatchPalette.accent)
+                    .foregroundStyle(WatchPalette.opsBlueText)
             } else if model.isDemo {
                 Text("演示预览 · 4 台")
                     .foregroundStyle(WatchPalette.secondary)
@@ -309,13 +285,13 @@ struct WatchHomeView: View {
                 }
             }
         }
-        .font(.caption2)
-        .monospacedDigit()
+        .font(.system(.caption2, design: .monospaced))
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.top, 4)
     }
 }
 
+/// Clean OLED Server Ops Host Card: monospace primary CPU readout + single focused load bar.
 struct WatchHomeHostRow: View {
     let host: HostSnapshot
     var now: Date = Date()
@@ -330,76 +306,61 @@ struct WatchHomeHostRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(host.name)
-                .font(.headline)
-                .foregroundStyle(isOffline ? WatchPalette.secondary : WatchPalette.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(host.name)
+                    .font(.headline)
+                    .foregroundStyle(isOffline ? WatchPalette.secondary : WatchPalette.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-            if isOffline {
-                Text("离线")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(WatchPalette.critical)
-                    .fixedSize()
-            } else {
-                HStack(spacing: 4) {
-                    WatchRing(value: host.cpuPercent, size: 14, lineWidth: 2.5, animateOnAppear: false)
-                    WatchRing(value: host.memoryPercent, size: 14, lineWidth: 2.5, animateOnAppear: false)
-                    WatchRing(value: host.diskPercent, size: 14, lineWidth: 2.5, animateOnAppear: false)
+                if isOffline {
+                    Text("离线")
+                        .font(.system(.caption2, design: .monospaced).bold())
+                        .foregroundStyle(WatchPalette.critical)
+                        .fixedSize()
+                } else {
+                    Text(WatchFormat.percent(host.cpuPercent))
+                        .font(.system(.footnote, design: .monospaced).bold())
+                        .foregroundStyle(health == .attention ? WatchPalette.warning : WatchPalette.text)
+                        .contentTransition(.numericText())
+                        .fixedSize()
                 }
-                .accessibilityHidden(true)
+            }
+
+            if !isOffline {
+                WatchMetricCapsuleBar(
+                    value: host.cpuPercent,
+                    primaryTint: WatchPalette.opsBlueText,
+                    height: 3.5
+                )
             }
         }
+        .padding(.vertical, 3)
         .frame(minHeight: 44)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }
 
     private var accessibilityLabel: String {
-        if isOffline {
-            return "\(host.name)，已离线"
-        }
+        if isOffline { return "\(host.name)，已离线" }
         return "\(host.name)，CPU \(WatchFormat.percent(host.cpuPercent))，内存 \(WatchFormat.percent(host.memoryPercent))，磁盘 \(WatchFormat.percent(host.diskPercent))"
     }
 }
 
-// MARK: - Previews (IOS-WATCH-EXECUTION.md §4: All 6 Watch Home States)
-
 #if DEBUG
 @MainActor
 private enum WatchHomePreviewFixtures {
-    static func makeHost(
-        index: Int,
-        name: String,
-        cpu: Double?,
-        mem: Double?,
-        disk: Double?,
-        status: SnapshotConnectionStatus = .connected,
-        age: TimeInterval = 0
-    ) -> HostSnapshot {
+    static func makeHost(index: Int, name: String, cpu: Double?, mem: Double?, disk: Double?, status: SnapshotConnectionStatus = .connected, age: TimeInterval = 0) -> HostSnapshot {
         let sampled = Date().addingTimeInterval(-age)
-        let curve: [SnapshotPoint] = cpu.map { c in
-            (0..<20).map { i in
-                SnapshotPoint(sampledAt: sampled.addingTimeInterval(Double(i - 19) * 3), value: min(100, max(0, c - 15 + Double(i) * 0.8)))
-            }
-        } ?? []
         return HostSnapshot(
             hostID: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index + 1))!,
-            name: name,
-            status: status,
-            sampledAt: sampled,
-            cpuPercent: cpu,
-            memoryPercent: mem,
-            temperatureCelsius: 52,
-            receiveBytesPerSecond: 2_400_000,
-            sendBytesPerSecond: 186_000,
-            diskPercent: disk,
-            cpuHistory: curve
+            name: name, status: status, sampledAt: sampled,
+            cpuPercent: cpu, memoryPercent: mem, temperatureCelsius: 52,
+            receiveBytesPerSecond: 2_400_000, sendBytesPerSecond: 186_000, diskPercent: disk
         )
     }
-
     static var normalHosts: [HostSnapshot] {
         [
             makeHost(index: 0, name: "prod-01", cpu: 94, mem: 42, disk: 63),
@@ -408,72 +369,9 @@ private enum WatchHomePreviewFixtures {
             makeHost(index: 3, name: "staging", cpu: nil, mem: nil, disk: nil, status: .disconnected, age: 300),
         ]
     }
-
-    static var allNormalHosts: [HostSnapshot] {
-        [
-            makeHost(index: 0, name: "prod-01", cpu: 24, mem: 42, disk: 63),
-            makeHost(index: 1, name: "mysql-01", cpu: 12, mem: 78, disk: 40),
-            makeHost(index: 2, name: "worker-01", cpu: 37, mem: 51, disk: 22),
-        ]
-    }
-
-    static var allOfflineHosts: [HostSnapshot] {
-        [
-            makeHost(index: 0, name: "prod-01", cpu: nil, mem: nil, disk: nil, status: .disconnected, age: 420),
-            makeHost(index: 1, name: "mysql-01", cpu: nil, mem: nil, disk: nil, status: .disconnected, age: 420),
-        ]
-    }
-
-    static var thirtyHosts: [HostSnapshot] {
-        (0..<30).map { i in
-            let hot = i < 2
-            let offline = i == 29
-            return makeHost(
-                index: i,
-                name: String(format: "node-%02d", i + 1),
-                cpu: offline ? nil : (hot ? 93 : Double((i * 11) % 75 + 8)),
-                mem: offline ? nil : Double((i * 17) % 80 + 10),
-                disk: offline ? nil : Double((i * 13) % 75 + 15),
-                status: offline ? .disconnected : .connected,
-                age: offline ? 600 : 0
-            )
-        }
-    }
-
-    static var staleHosts: [HostSnapshot] {
-        [
-            makeHost(index: 0, name: "prod-01", cpu: 44, mem: 58, disk: 63, age: 2_400),
-            makeHost(index: 1, name: "mysql-01", cpu: 18, mem: 71, disk: 40, age: 2_400),
-        ]
-    }
 }
 
-#Preview("手表首页 · 未配对") {
-    WatchHomeView(model: .makePreview(hosts: [], configured: false))
-}
-
-#Preview("手表首页 · 正常") {
+#Preview("Watch Home · Server Ops") {
     WatchHomeView(model: .makePreview(hosts: WatchHomePreviewFixtures.normalHosts))
-}
-
-#Preview("手表首页 · 全部正常") {
-    WatchHomeView(model: .makePreview(hosts: WatchHomePreviewFixtures.allNormalHosts))
-}
-
-#Preview("手表首页 · 全部离线") {
-    WatchHomeView(model: .makePreview(hosts: WatchHomePreviewFixtures.allOfflineHosts))
-}
-
-#Preview("手表首页 · 30 台") {
-    WatchHomeView(model: .makePreview(hosts: WatchHomePreviewFixtures.thirtyHosts))
-}
-
-#Preview("手表首页 · 数据过期") {
-    WatchHomeView(model: .makePreview(
-        hosts: WatchHomePreviewFixtures.staleHosts,
-        activeChannel: .cached,
-        lastReceived: Date().addingTimeInterval(-2_400),
-        refreshFailed: true
-    ))
 }
 #endif

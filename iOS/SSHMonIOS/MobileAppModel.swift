@@ -9,6 +9,7 @@ public enum MobileTab: String, CaseIterable, Identifiable {
     case terminal
     case alerts
     case settings
+    case search
     public var id: String { rawValue }
 }
 
@@ -171,7 +172,7 @@ public final class MobileAppModel {
     public func updateFleetVisibility() {
         let resolved = FleetPollingPolicy.resolveVisibility(
             isSceneActive: isSceneActive,
-            isFleetTabSelected: selectedTab == .dashboard,
+            isFleetTabSelected: selectedTab == .dashboard || selectedTab == .search,
             isHostDetailVisible: isHostDetailVisible || !dashboardPath.isEmpty,
             isTerminalFullScreen: terminalStore.isPresentingWorkspace
         )

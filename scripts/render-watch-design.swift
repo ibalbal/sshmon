@@ -124,13 +124,13 @@ struct RenderWatch {
         try save(syncScreen, to: directory.appendingPathComponent("watch-sync.png"), scale: 2)
 
         let appShowcase = VStack(alignment: .leading, spacing: 18) {
-            Text("Apple Watch · 三屏界面实现（原生 SwiftUI 渲染）")
+            Text("Apple Watch · Server Ops OLED 三屏实现（原生 SwiftUI 渲染）")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(WatchPalette.text)
             HStack(spacing: 24) {
-                showcaseCard(title: "首页：总览圆环 + 迷你圆环") { homeScreen }
-                showcaseCard(title: "主机详情：三大圆环 + 趋势") { detailScreen }
-                showcaseCard(title: "同步状态：简洁操作 + 高级入口") { syncScreen }
+                showcaseCard(title: "首页：纯黑 OLED 运维列表") { homeScreen }
+                showcaseCard(title: "主机详情：CPU 曲线 + 硬件读数") { detailScreen }
+                showcaseCard(title: "同步状态：克制通道与操作") { syncScreen }
             }
         }
         .padding(24)
@@ -178,85 +178,88 @@ struct RenderWatch {
     }
 }
 
-// MARK: - Native SwiftUI Watch App Screen Renderers (using real WatchRings & WatchDesign tokens)
+// MARK: - Native SwiftUI Watch App Screen Renderers (Pure OLED Server Ops)
 
 private struct WatchHomeRenderScreen: View {
     let hosts: [HostSnapshot]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("服务器")
-                    .font(.system(.title3, design: .rounded).bold())
-                    .foregroundStyle(WatchPalette.accent)
-                Spacer()
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(WatchPalette.text)
-                    .frame(width: 26, height: 26)
-                    .background(WatchPalette.chip, in: Circle())
-            }
+        ZStack(alignment: .top) {
+            Color.black
 
-            HStack(spacing: 10) {
-                WatchOverviewRing(
-                    normalCount: 12,
-                    attentionCount: 2,
-                    offlineCount: 1,
-                    size: 54,
-                    lineWidth: 6,
-                    animateOnAppear: false
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("需关注 2")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(WatchPalette.warning)
-                    Text("prod-01")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("服务器")
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(WatchPalette.text)
-                    Text("CPU 94%")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(WatchPalette.warning)
+                    Spacer()
+                    Text("12:03")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(WatchPalette.secondary)
                 }
-                Spacer(minLength: 0)
-            }
+                .padding(.horizontal, 2)
 
-            VStack(spacing: 4) {
-                ForEach(hosts) { host in
-                    let isOffline = host.status == .disconnected
-                    HStack(spacing: 6) {
-                        Text(host.name)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(isOffline ? WatchPalette.secondary : WatchPalette.text)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if isOffline {
-                            Text("离线")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(WatchPalette.critical)
-                        } else {
+                // Compact Server Ops Status Strip
+                HStack(spacing: 5) {
+                    Circle().fill(WatchPalette.warning).frame(width: 6, height: 6)
+                    Text("1 高载 · 1 离线")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(WatchPalette.warning)
+                    Spacer()
+                    Text("5/6")
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(WatchPalette.text)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+                VStack(spacing: 5) {
+                    ForEach(hosts) { host in
+                        let isOffline = host.status == .disconnected
+                        let isHot = !isOffline && (host.cpuPercent ?? 0) >= 90
+                        VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 4) {
-                                WatchRing(value: host.cpuPercent, size: 14, lineWidth: 2.5, animateOnAppear: false)
-                                WatchRing(value: host.memoryPercent, size: 14, lineWidth: 2.5, animateOnAppear: false)
-                                WatchRing(value: host.diskPercent, size: 14, lineWidth: 2.5, animateOnAppear: false)
+                                Text(host.name)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(isOffline ? WatchPalette.secondary : WatchPalette.text)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if isOffline {
+                                    Text("离线")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(WatchPalette.critical)
+                                } else {
+                                    Text(WatchFormat.percent(host.cpuPercent))
+                                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(isHot ? WatchPalette.warning : WatchPalette.text)
+                                }
+                            }
+                            if !isOffline {
+                                WatchMetricCapsuleBar(
+                                    value: host.cpuPercent,
+                                    primaryTint: WatchPalette.opsBlueText,
+                                    height: 3.5
+                                )
                             }
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(WatchPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-            }
 
-            Text("12:03 · iPhone")
-                .font(.system(size: 9, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(WatchPalette.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
+                Spacer(minLength: 0)
+
+                Text("12:03 · iPhone")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(WatchPalette.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
     }
 }
 
@@ -264,143 +267,163 @@ private struct WatchDetailRenderScreen: View {
     let host: HostSnapshot
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(WatchPalette.text)
-                    .frame(width: 28, height: 28)
-                    .background(WatchPalette.chip, in: Circle())
-                Text(host.name)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(WatchPalette.text)
-                Spacer()
-            }
+        ZStack(alignment: .top) {
+            Color.black
 
-            HStack(spacing: 6) {
-                detailRing(label: "CPU", value: host.cpuPercent)
-                detailRing(label: "内存", value: host.memoryPercent)
-                detailRing(label: "磁盘", value: host.diskPercent)
-            }
+            VStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Text("‹ \(host.name)")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(WatchPalette.text)
+                    Spacer()
+                    Text("12:03")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(WatchPalette.secondary)
+                }
+                .padding(.horizontal, 2)
 
-            VStack(alignment: .leading, spacing: 5) {
-                ResourceCurve(cpu: host.cpuHistory, memory: [], stale: false)
-                    .frame(height: 24)
+                // Hero CPU Load + Trend Card
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("CPU LOAD")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(WatchPalette.secondary)
+                        Spacer()
+                        Text("94%")
+                            .font(.system(size: 23, weight: .bold, design: .monospaced))
+                            .foregroundStyle(WatchPalette.warning)
+                    }
+                    ResourceCurve(cpu: host.cpuHistory, memory: [], stale: false, filledGradient: true)
+                        .frame(height: 26)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                // 2-Column MEM / DISK
+                HStack(spacing: 6) {
+                    specTile(label: "MEM", value: WatchFormat.percent(host.memoryPercent), tint: WatchPalette.opsBlueText)
+                    specTile(label: "DISK", value: WatchFormat.percent(host.diskPercent), tint: WatchPalette.text)
+                }
+
                 HStack {
-                    Text("↓ \(WatchFormat.rate(host.receiveBytesPerSecond, compact: true))  ↑ \(WatchFormat.rate(host.sendBytesPerSecond, compact: true))")
-                        .foregroundStyle(WatchPalette.flow)
+                    Text("↓\(WatchFormat.rate(host.receiveBytesPerSecond, compact: true))  ↑\(WatchFormat.rate(host.sendBytesPerSecond, compact: true))")
+                        .foregroundStyle(WatchPalette.secondary)
                     Spacer(minLength: 4)
                     Text("52°C")
                         .foregroundStyle(WatchPalette.text)
                 }
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .monospacedDigit()
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                Spacer(minLength: 0)
+
+                Text("设为表盘主机")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .background(WatchPalette.opsBlue, in: Capsule())
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(WatchPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            Text("更新于 12:03:18")
-                .font(.system(size: 9, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(WatchPalette.secondary)
-
-            Text("设为表盘主机")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(WatchPalette.text)
-                .frame(maxWidth: .infinity, minHeight: 28)
-                .background(WatchPalette.surface, in: Capsule())
+            .padding(.top, 12)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 14)
-        .padding(.bottom, 8)
     }
 
-    private func detailRing(label: String, value: Double?) -> some View {
-        VStack(spacing: 3) {
-            WatchRing(value: value, size: 46, lineWidth: 5.5, showValueLabel: true, animateOnAppear: false)
+    private func specTile(label: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.system(size: 9.5, design: .rounded))
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
                 .foregroundStyle(WatchPalette.secondary)
+            Text(value)
+                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                .foregroundStyle(tint)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
 private struct WatchSyncRenderScreen: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(WatchPalette.text)
-                    .frame(width: 28, height: 28)
-                    .background(WatchPalette.chip, in: Circle())
-                Text("同步")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(WatchPalette.text)
-                Spacer()
-            }
+        ZStack(alignment: .top) {
+            Color.black
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(WatchPalette.accent)
-                        .frame(width: 8, height: 8)
-                    Text("iPhone 已连接")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("✕ 同步")
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(WatchPalette.text)
+                    Spacer()
+                    Text("12:03")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(WatchPalette.secondary)
                 }
-                Text("上次同步 12:03 · iPhone 蓝牙")
-                    .font(.system(size: 10, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(WatchPalette.secondary)
-            }
-            .padding(.horizontal, 2)
+                .padding(.horizontal, 2)
 
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 11, weight: .bold))
-                Text("立即同步")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-            }
-            .foregroundStyle(WatchPalette.accentInk)
-            .frame(maxWidth: .infinity, minHeight: 34)
-            .background(WatchPalette.accent, in: Capsule())
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(WatchPalette.opsGreen)
+                            .frame(width: 7, height: 7)
+                        Text("iPhone 已连接")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(WatchPalette.text)
+                    }
+                    Text("12:03 · 蓝牙通道")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(WatchPalette.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
 
-            HStack {
-                Text("管理表盘组件")
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(WatchPalette.text)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(WatchPalette.secondary)
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("立即同步")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(WatchPalette.opsBlue, in: Capsule())
+
+                HStack {
+                    Text("表盘组件")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(WatchPalette.text)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(WatchPalette.secondary)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 31)
+                .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                HStack {
+                    Text("诊断与断开")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(WatchPalette.text)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(WatchPalette.secondary)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 31)
+                .background(WatchPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .frame(height: 33)
-            .background(WatchPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            HStack {
-                Text("高级")
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(WatchPalette.text)
-                Spacer()
-                Text("诊断 · 断开")
-                    .font(.system(size: 9.5, design: .rounded))
-                    .foregroundStyle(WatchPalette.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(WatchPalette.secondary)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 33)
-            .background(WatchPalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            Spacer(minLength: 0)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 14)
-        .padding(.bottom, 8)
     }
 }

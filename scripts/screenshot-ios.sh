@@ -19,31 +19,35 @@ fi
 BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Info.plist")"
 echo "Using bundle ID: $BUNDLE_ID"
 
-UDID="$(python3 - <<'PY'
-import json, subprocess, sys
+UDID="${SIM_UDID:-$(python3 - <<'PY'
+import json, re, subprocess, sys
 out = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
 data = json.loads(out)
+def runtime_ver(rt):
+    m = re.search(r"iOS-(\d+)-(\d+)", rt)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 preferred = []
 fallback = []
 for runtime, devices in data.get("devices", {}).items():
     if "iOS" not in runtime:
         continue
+    ver = runtime_ver(runtime)
     for d in devices:
         if not d.get("isAvailable"):
             continue
         name = d.get("name", "")
-        if "iPhone 16 Pro" in name and "Max" not in name:
-            preferred.append((d.get("state") == "Booted", d["udid"], name))
-        elif "iPhone" in name:
-            fallback.append((d.get("state") == "Booted", d["udid"], name))
+        if "Pro" in name and "Max" not in name and "iPhone" in name:
+            preferred.append((ver, d.get("state") == "Booted", d["udid"], name))
+        elif "iPhone" in name and "Duo" not in name:
+            fallback.append((ver, d.get("state") == "Booted", d["udid"], name))
 preferred.sort(reverse=True)
 fallback.sort(reverse=True)
 choices = preferred or fallback
 if not choices:
     sys.exit(1)
-print(choices[0][1])
+print(choices[0][2])
 PY
-)"
+)}"
 
 if [[ -z "$UDID" ]]; then
   echo "ERROR: No available iPhone simulator found." >&2
@@ -76,7 +80,7 @@ for appearance in "${appearances[@]}"; do
   for screen in "${screens[@]}"; do
     xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
     xcrun simctl launch "$UDID" "$BUNDLE_ID" --demo "--screen=$screen" "--appearance=$appearance" >/dev/null
-    sleep 2.2
+    sleep 3.0
     out_file="$OUT_DIR/${screen}-${appearance}.png"
     xcrun simctl io "$UDID" screenshot "$out_file" >/dev/null
     echo "Captured: $out_file"

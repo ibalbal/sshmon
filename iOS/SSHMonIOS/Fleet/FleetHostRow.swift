@@ -1,272 +1,346 @@
 import SwiftUI
 import SSHMonShared
 
-/// 4-cell segmented micro-bar with numeric text transition and single-source-of-truth threshold coloring.
-struct MetricBars: View {
-    let label: String
-    let value: Double?
+/// Hardware LED status indicator with subtle glow and one-shot transition pulse.
+struct HardwareLEDBadge: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let code: String
+    let health: HostHealth
+    var cutoutColor: Color = MobilePalette.surface
 
-    private var litCount: Int {
-        guard let value, value.isFinite else { return 0 }
-        let clamped = min(100, max(0, value))
-        return min(MobileMetrics.barCellCount, max(1, Int((clamped / 25.0).rounded())))
-    }
-
-    private var isAttention: Bool {
-        HostHealth.isMetricAttention(value)
-    }
-
-    private var activeColor: Color {
-        isAttention ? MobilePalette.amber : MobilePalette.pulse
-    }
+    @State private var pulseTrigger: Int = 0
 
     var body: some View {
-        HStack(spacing: 5) {
-            Text(label)
-                .font(MobileType.caption)
-                .foregroundStyle(MobilePalette.secondary)
-                .lineLimit(1)
+        ZStack(alignment: .bottomTrailing) {
+            Text(code)
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(MobilePalette.wellInk)
+                .frame(width: 36, height: 36)
+                .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            HStack(spacing: MobileMetrics.barCellSpacing) {
-                ForEach(0..<MobileMetrics.barCellCount, id: \.self) { index in
-                    let lit = index < litCount
-                    RoundedRectangle(cornerRadius: MobileMetrics.barCellCornerRadius, style: .continuous)
-                        .fill(lit ? activeColor : MobilePalette.line)
-                        .opacity(lit ? 1.0 : 0.9)
-                        .frame(width: MobileMetrics.barCellWidth, height: MobileMetrics.barCellHeight)
-                        .motionAware(MobileMotion.value, value: lit)
-                        .motionAware(MobileMotion.value, value: isAttention)
+            ZStack {
+                if !reduceMotion {
+                    Circle()
+                        .fill(health.color.opacity(0.35))
+                        .frame(width: 10, height: 10)
+                        .phaseAnimator([1.0, 1.85, 1.0], trigger: pulseTrigger) { view, scale in
+                            view.scaleEffect(scale).opacity(scale > 1.05 ? 0.35 : 0.0)
+                        } animation: { _ in
+                            .easeInOut(duration: 0.32)
+                        }
                 }
+                Circle()
+                    .fill(health.color)
+                    .frame(width: 10, height: 10)
+                    .overlay(Circle().stroke(cutoutColor, lineWidth: 2))
+                    .motionAware(MobileMotion.value, value: health)
             }
-            .accessibilityHidden(true)
-
-            Group {
-                if let value, value.isFinite {
-                    Text(Int(value.rounded()), format: .percent)
-                        .contentTransition(.numericText(value: value))
-                        .motionAware(MobileMotion.value, value: Int(value.rounded()))
-                } else {
-                    Text("—")
-                }
-            }
-            .font(MobileType.captionStrong)
-            .monospacedDigit()
-            .foregroundStyle(isAttention ? MobilePalette.amber : (value == nil ? MobilePalette.muted : MobilePalette.text))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .offset(x: 2.5, y: 2.5)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label) \(MobileFormat.percent(value))")
+        .onChange(of: health) { oldVal, newVal in
+            if oldVal != newVal && (newVal == .attention || newVal == .offline) {
+                pulseTrigger += 1
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
-/// Compact server list row matching IOS-WATCH-PROTOTYPE.html & IOS-WATCH-EXECUTION.md §1.3, §4.
+/// Apple Native Server Ops host row:
+/// OS/Role monogram + hardware LED dot | hostname + monospace IP & M/D readout | tabular CPU + sleek load bar + 1-tap `>_` SSH button.
 struct FleetHostRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let host: HostSnapshot
     let health: HostHealth
+    var endpointLabel: String? = nil
     var now: Date = Date()
+    var onOpenDetail: (() -> Void)? = nil
+    var onQuickTerminal: (() -> Void)? = nil
+
+    @State private var sshTapTrigger = 0
 
     private var isOfflineOrEmpty: Bool {
         health == .offline || health == .noData
     }
 
-    private var statusTrailingText: String {
-        switch health {
-        case .offline:
-            return Self.offlineDurationLabel(sampledAt: host.sampledAt, now: now)
-        case .noData:
-            return "等待数据"
-        case .normal, .attention:
-            return ""
+    private var roleCode: String {
+        Self.inferRoleCode(name: host.name)
+    }
+
+    private var cpuFraction: CGFloat {
+        guard let cpu = host.cpuPercent, cpu.isFinite else { return 0 }
+        return CGFloat(min(100, max(0, cpu)) / 100.0)
+    }
+
+    private var isCPUHot: Bool {
+        HostHealth.isMetricAttention(host.cpuPercent)
+    }
+
+    private var subtitleLine: String {
+        var parts: [String] = []
+        if let ep = endpointLabel, !ep.isEmpty {
+            parts.append(ep)
         }
+        if isOfflineOrEmpty {
+            parts.append(health == .noData ? "等待数据上报" : "信号中断")
+        } else {
+            var md: [String] = []
+            if let m = host.memoryPercent, m.isFinite {
+                md.append("M\(Int(m.rounded()))%")
+            }
+            if let d = host.diskPercent, d.isFinite {
+                md.append("D\(Int(d.rounded()))%")
+            }
+            if !md.isEmpty {
+                parts.append(md.joined(separator: " "))
+            }
+        }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileMetrics.hostRowLineSpacing) {
-            if isOfflineOrEmpty && dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        StatusDotView(health: health, size: MobileMetrics.statusDotSize)
-                        Text(host.name)
-                            .font(MobileType.headline)
-                            .foregroundStyle(MobilePalette.muted)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Text(statusTrailingText)
-                        .font(MobileType.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(MobilePalette.muted)
-                        .padding(.leading, MobileMetrics.statusDotSize + 8)
+        HStack(spacing: 10) {
+            if let onOpenDetail {
+                Button(action: onOpenDetail) {
+                    rowMainContent
                 }
+                .buttonStyle(.plain)
             } else {
-                HStack(spacing: 8) {
-                    StatusDotView(health: health, size: MobileMetrics.statusDotSize)
-
-                    Text(host.name)
-                        .font(MobileType.headline)
-                        .foregroundStyle(isOfflineOrEmpty ? MobilePalette.muted : MobilePalette.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Spacer(minLength: 8)
-
-                    if isOfflineOrEmpty {
-                        Text(statusTrailingText)
-                            .font(MobileType.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(MobilePalette.muted)
-                            .lineLimit(1)
-                    } else {
-                        MiniSparkline(points: host.cpuHistory, tint: health.color)
-                    }
-                }
+                rowMainContent
             }
 
-            if !isOfflineOrEmpty {
-                metricsContainer
-                    .padding(.leading, MobileMetrics.statusDotSize + 8)
+            if !isOfflineOrEmpty, let onQuickTerminal {
+                Button {
+                    sshTapTrigger += 1
+                    onQuickTerminal()
+                } label: {
+                    Text(">_")
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(MobilePalette.wellInk)
+                        .frame(width: 30, height: 30)
+                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .frame(minWidth: 38, minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .sensoryFeedback(.impact(weight: .medium), trigger: sshTapTrigger)
+                .accessibilityLabel("打开 \(host.name) SSH 终端")
             }
         }
-        .padding(.vertical, MobileMetrics.hostRowVerticalPadding)
-        .padding(.trailing, 14)
-        .frame(minHeight: MobileMetrics.minTapSize, alignment: .leading)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 58)
+    }
+
+    private var rowMainContent: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        HardwareLEDBadge(code: roleCode, health: health)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(host.name)
+                                .font(MobileType.headline)
+                                .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
+                                .lineLimit(2)
+                            if !subtitleLine.isEmpty {
+                                Text(subtitleLine)
+                                    .font(MobileType.monoCaption)
+                                    .foregroundStyle(MobilePalette.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    if isOfflineOrEmpty {
+                        offlinePill
+                    } else {
+                        HStack(spacing: 10) {
+                            cpuReadoutText
+                            cpuMiniBar
+                                .frame(maxWidth: 120)
+                        }
+                        .padding(.leading, 46)
+                    }
+                }
+            } else {
+                HStack(spacing: 11) {
+                    HardwareLEDBadge(code: roleCode, health: health)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(host.name)
+                            .font(MobileType.headline)
+                            .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        if !subtitleLine.isEmpty {
+                            Text(subtitleLine)
+                                .font(MobileType.monoCaption)
+                                .foregroundStyle(MobilePalette.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if isOfflineOrEmpty {
+                        offlinePill
+                    } else {
+                        VStack(alignment: .trailing, spacing: 5) {
+                            cpuReadoutText
+                            cpuMiniBar
+                                .frame(width: 46)
+                        }
+                        .fixedSize()
+                    }
+                }
+            }
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
     }
 
-    @ViewBuilder
-    private var metricsContainer: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 6) {
-                MetricBars(label: "CPU", value: host.cpuPercent)
-                MetricBars(label: "内存", value: host.memoryPercent)
-                MetricBars(label: "磁盘", value: host.diskPercent)
-            }
-        } else {
-            HStack(spacing: MobileMetrics.hostRowMetricSpacing) {
-                MetricBars(label: "CPU", value: host.cpuPercent)
-                MetricBars(label: "内存", value: host.memoryPercent)
-                MetricBars(label: "磁盘", value: host.diskPercent)
-                Spacer(minLength: 0)
+    private var cpuReadoutText: some View {
+        Group {
+            if let cpu = host.cpuPercent, cpu.isFinite {
+                Text(Int(cpu.rounded()), format: .percent)
+                    .contentTransition(.numericText(value: cpu))
+                    .motionAware(MobileMotion.value, value: Int(cpu.rounded()))
+            } else {
+                Text("—")
             }
         }
+        .font(.system(.subheadline, design: .monospaced, weight: .bold))
+        .monospacedDigit()
+        .foregroundStyle(isCPUHot ? MobilePalette.amber : MobilePalette.text)
+        .lineLimit(1)
+    }
+
+    private var cpuMiniBar: some View {
+        GeometryReader { proxy in
+            let w = max(0, proxy.size.width)
+            let fillW = cpuFraction > 0 ? max(3.5, w * cpuFraction) : 0
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(MobilePalette.progressTrack)
+                Capsule()
+                    .fill(isCPUHot ? MobilePalette.amber : MobilePalette.text.opacity(0.82))
+                    .frame(width: fillW)
+                    .motionAware(MobileMotion.value, value: cpuFraction)
+                    .motionAware(MobileMotion.value, value: isCPUHot)
+            }
+        }
+        .frame(height: MobileMetrics.progressTrackHeight)
+        .accessibilityHidden(true)
+    }
+
+    private var offlinePill: some View {
+        let isOffline = health == .offline
+        let label = isOffline ? Self.compactOfflineLabel(sampledAt: host.sampledAt, now: now) : "等待数据"
+        return Text(label)
+            .font(MobileType.monoCaptionStrong)
+            .foregroundStyle(isOffline ? MobilePalette.coral : MobilePalette.muted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                (isOffline ? MobilePalette.coral : MobilePalette.muted).opacity(0.12),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .fixedSize()
     }
 
     private var accessibilityText: String {
         switch health {
         case .offline:
-            return "\(host.name)，\(statusTrailingText)"
+            return "\(host.name)，\(Self.offlineDurationLabel(sampledAt: host.sampledAt, now: now))"
         case .noData:
             return "\(host.name)，等待数据"
         case .normal, .attention:
-            let state = health == .attention ? "需要关注" : "正常"
+            let state = health == .attention ? "需要关注" : "在线"
             return "\(host.name)，\(state)，CPU \(MobileFormat.percent(host.cpuPercent))，内存 \(MobileFormat.percent(host.memoryPercent))，磁盘 \(MobileFormat.percent(host.diskPercent))"
         }
+    }
+
+    static func inferRoleCode(name: String) -> String {
+        let lower = name.lowercased()
+        if lower.contains("sql") || lower.contains("db") || lower.contains("pg") || lower.contains("redis") || lower.contains("mongo") {
+            return "SQL"
+        }
+        if lower.contains("mac") || lower.contains("darwin") || lower.contains("mini") || lower.contains("studio") {
+            return "MAC"
+        }
+        if lower.contains("gw") || lower.contains("edge") || lower.contains("proxy") || lower.contains("nginx") || lower.contains("cdn") {
+            return "GW"
+        }
+        if lower.contains("stag") || lower.contains("dev") || lower.contains("test") {
+            return "STG"
+        }
+        if lower.contains("k8s") || lower.contains("kube") || lower.contains("cluster") {
+            return "K8S"
+        }
+        return "LNX"
+    }
+
+    static func compactOfflineLabel(sampledAt: Date?, now: Date = Date()) -> String {
+        guard let sampledAt else { return "离线" }
+        let seconds = max(0, Int(now.timeIntervalSince(sampledAt)))
+        if seconds < 60 { return "离线 <1m" }
+        let minutes = seconds / 60
+        if minutes < 60 { return "离线 \(minutes)m" }
+        let hours = minutes / 60
+        if hours < 24 { return "离线 \(hours)h" }
+        return "离线 \(hours / 24)d"
     }
 
     static func offlineDurationLabel(sampledAt: Date?, now: Date = Date()) -> String {
         guard let sampledAt else { return "离线" }
         let seconds = max(0, Int(now.timeIntervalSince(sampledAt)))
-        if seconds < 60 {
-            return "离线不足 1 分钟"
-        }
+        if seconds < 60 { return "离线不足 1 分钟" }
         let minutes = seconds / 60
-        if minutes < 60 {
-            return "离线 \(minutes) 分钟"
-        }
+        if minutes < 60 { return "离线 \(minutes) 分钟" }
         let hours = minutes / 60
-        if hours < 24 {
-            return "离线 \(hours) 小时"
-        }
+        if hours < 24 { return "离线 \(hours) 小时" }
         return "离线 \(hours / 24) 天"
     }
 }
 
-// MARK: - Previews (IOS-WATCH-EXECUTION.md §4: All Host Row States, Dark & Light)
+// MARK: - Previews (All Host Row States, Dark & Light + AX3)
 
 #if DEBUG
 private enum FleetHostRowPreviewData {
     static let now = Date()
-
-    static func curve(_ vals: [Double]) -> [SnapshotPoint] {
-        vals.enumerated().map { idx, v in
-            SnapshotPoint(sampledAt: now.addingTimeInterval(Double(idx - vals.count) * 3), value: v)
-        }
-    }
-
-    static let normal = HostSnapshot(
-        hostID: UUID(), name: "mysql-01", status: .connected, sampledAt: now,
-        cpuPercent: 12, memoryPercent: 78, diskPercent: 40,
-        cpuHistory: curve([10, 14, 12, 18, 11, 13, 12, 12])
-    )
-
-    static let attention = HostSnapshot(
-        hostID: UUID(), name: "prod-01", status: .connected, sampledAt: now,
-        cpuPercent: 94, memoryPercent: 42, diskPercent: 63,
-        cpuHistory: curve([40, 52, 61, 70, 82, 91, 88, 94])
-    )
-
-    static let offline = HostSnapshot(
-        hostID: UUID(), name: "staging", status: .disconnected,
-        sampledAt: now.addingTimeInterval(-300)
-    )
-
-    static let noData = HostSnapshot(
-        hostID: UUID(), name: "fresh-node-01", status: .disconnected, sampledAt: nil
-    )
-
-    static let longName = HostSnapshot(
-        hostID: UUID(), name: "prod-eu-west-kubernetes-ingress-worker-node-01",
-        status: .connected, sampledAt: now,
-        cpuPercent: 55, memoryPercent: 64, diskPercent: 71,
-        cpuHistory: curve([20, 48, 70, 62, 58, 44, 60, 55])
-    )
+    static let attention = HostSnapshot(hostID: UUID(), name: "prod-01", status: .connected, sampledAt: now, cpuPercent: 94, memoryPercent: 42, diskPercent: 63)
+    static let normal = HostSnapshot(hostID: UUID(), name: "mysql-01", status: .connected, sampledAt: now, cpuPercent: 12, memoryPercent: 78, diskPercent: 40)
+    static let mac = HostSnapshot(hostID: UUID(), name: "build-mac", status: .connected, sampledAt: now, cpuPercent: 55, memoryPercent: 64, diskPercent: 71)
+    static let offline = HostSnapshot(hostID: UUID(), name: "staging", status: .disconnected, sampledAt: now.addingTimeInterval(-300))
+    static let noData = HostSnapshot(hostID: UUID(), name: "fresh-node-01", status: .disconnected, sampledAt: nil)
 }
 
 private struct FleetHostRowPreviewGallery: View {
     var body: some View {
-        VStack(spacing: 0) {
-            FleetHostRow(host: FleetHostRowPreviewData.normal, health: .normal)
-            Divider().overlay(MobilePalette.line)
-            FleetHostRow(host: FleetHostRowPreviewData.attention, health: .attention)
-            Divider().overlay(MobilePalette.line)
-            FleetHostRow(host: FleetHostRowPreviewData.offline, health: .offline)
-            Divider().overlay(MobilePalette.line)
-            FleetHostRow(host: FleetHostRowPreviewData.noData, health: .noData)
-            Divider().overlay(MobilePalette.line)
-            FleetHostRow(host: FleetHostRowPreviewData.longName, health: .normal)
+        ScrollView {
+            VStack(spacing: 0) {
+                FleetHostRow(host: FleetHostRowPreviewData.attention, health: .attention, endpointLabel: "10.0.0.10", onQuickTerminal: {})
+                Divider().overlay(MobilePalette.line).padding(.leading, 60)
+                FleetHostRow(host: FleetHostRowPreviewData.normal, health: .normal, endpointLabel: "10.0.0.11", onQuickTerminal: {})
+                Divider().overlay(MobilePalette.line).padding(.leading, 60)
+                FleetHostRow(host: FleetHostRowPreviewData.mac, health: .normal, endpointLabel: "组网直连", onQuickTerminal: {})
+                Divider().overlay(MobilePalette.line).padding(.leading, 60)
+                FleetHostRow(host: FleetHostRowPreviewData.offline, health: .offline, endpointLabel: "10.0.0.14")
+                Divider().overlay(MobilePalette.line).padding(.leading, 60)
+                FleetHostRow(host: FleetHostRowPreviewData.noData, health: .noData)
+            }
+            .serverCard()
+            .padding(16)
         }
-        .padding(.leading, 14)
-        .background(MobilePalette.surface, in: RoundedRectangle(cornerRadius: MobileMetrics.groupCornerRadius, style: .continuous))
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(MobilePalette.background)
+        .background(MobilePalette.background.ignoresSafeArea())
     }
 }
 
-#Preview("主机行 · 深色全状态") {
-    FleetHostRowPreviewGallery()
-        .preferredColorScheme(.dark)
-}
-
-#Preview("主机行 · 浅色全状态") {
-    FleetHostRowPreviewGallery()
-        .preferredColorScheme(.light)
-}
-
-#Preview("主机行 · AX3 深色") {
-    FleetHostRowPreviewGallery()
-        .environment(\.dynamicTypeSize, .accessibility3)
-        .preferredColorScheme(.dark)
-}
-
-#Preview("主机行 · AX3 浅色") {
-    FleetHostRowPreviewGallery()
-        .environment(\.dynamicTypeSize, .accessibility3)
-        .preferredColorScheme(.light)
-}
+#Preview("主机行 · 深色") { FleetHostRowPreviewGallery().preferredColorScheme(.dark) }
+#Preview("主机行 · 浅色") { FleetHostRowPreviewGallery().preferredColorScheme(.light) }
+#Preview("主机行 · AX3") { FleetHostRowPreviewGallery().environment(\.dynamicTypeSize, .accessibility3).preferredColorScheme(.dark) }
 #endif
