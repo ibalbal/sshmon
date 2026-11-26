@@ -273,7 +273,7 @@ public sealed class VtParserTests
         // Establish known scroll region (rows 2..8 => 1..7), cursor pos, and saved cursor
         parser.Feed("\x1b[2;8r");
         parser.Feed("\x1b[4;7H");
-        parser.Feed("\x1b7"); // DECSC saves (col=6, row=3)
+        parser.Feed("\u001b7"); // DECSC saves (col=6, row=3)
         parser.Feed("\x1b[5;10H"); // Move to (col=9, row=4)
 
         // Private CSI sequences emitted by vim/tmux/xterm: `?s` (XTSAVE), `?r` (XTRESTORE), `?4m` (XTQMODKEYS)
@@ -290,7 +290,7 @@ public sealed class VtParserTests
         Assert.False(buffer.CurrentAttributes.IsUnderline);
 
         // Saved cursor must still restore to (6, 3) (not overwritten by `?s`)
-        parser.Feed("\x1b8");
+        parser.Feed("\u001b8");
         Assert.Equal(6, buffer.CursorX);
         Assert.Equal(3, buffer.CursorY);
 

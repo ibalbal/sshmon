@@ -315,7 +315,7 @@ public sealed class Sm2MetricsTests
     [Fact]
     public void SshOutputSanitizer_StripsOscCsiAndTwoByteEscSequences()
     {
-        string dirty = "\x1B]0;Evil Title\x07hello \x1B[31mworld\x1B[0m \x1B]52;c;YWJj\x1B\\ok \x1B(B\x1B7end";
+        string dirty = "\u001B]0;Evil Title\u0007hello \u001B[31mworld\u001B[0m \u001B]52;c;YWJj\u001B\\ok \u001B(B\u001B7end";
         string cleaned = SshOutputSanitizer.Clean(dirty);
         Assert.Equal("hello world ok end", cleaned);
     }
