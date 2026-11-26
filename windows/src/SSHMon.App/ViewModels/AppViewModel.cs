@@ -238,7 +238,14 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     public bool IsDemoMode
     {
         get => _isDemoMode;
-        private set => SetField(ref _isDemoMode, value);
+        private set
+        {
+            if (SetField(ref _isDemoMode, value))
+            {
+                OnPropertyChanged(nameof(IsEmptyRealFleet));
+                NotifyAccountProperties();
+            }
+        }
     }
 
     public bool IsDarkTheme
@@ -400,7 +407,71 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     public MeshDaemonStatus? MeshStatus
     {
         get => _meshStatus ?? (IsDemoMode ? _demoFleet.DemoMeshStatus : _meshController.Status);
-        private set => SetField(ref _meshStatus, value);
+        private set
+        {
+            if (SetField(ref _meshStatus, value))
+            {
+                NotifyAccountProperties();
+            }
+        }
+    }
+
+    public bool IsAccountLoggedIn => MeshStatus is { LoggedIn: true };
+
+    public bool IsAccountSignalOnline => MeshStatus is { LoggedIn: true, SignalConnected: true };
+
+    public string AccountDisplayName
+    {
+        get
+        {
+            var status = MeshStatus;
+            if (status is not { LoggedIn: true })
+            {
+                return "登录 / 注册账号";
+            }
+            string raw = string.IsNullOrWhiteSpace(status.User?.Username) ? "已登录用户" : status.User!.Username.Trim();
+            return raw.StartsWith('@') ? raw : "@" + raw;
+        }
+    }
+
+    public string AccountSubtitle
+    {
+        get
+        {
+            var status = MeshStatus;
+            if (status is not { LoggedIn: true })
+            {
+                return "Mesh 组网 · 跨端同步";
+            }
+            if (!status.SignalConnected)
+            {
+                return "信令重连中…";
+            }
+            int onlinePeers = status.Peers.Count(p => p.Node.Online);
+            return $"组网在线 · {onlinePeers}/{status.Peers.Count} 节点";
+        }
+    }
+
+    public string AccountInitial
+    {
+        get
+        {
+            var status = MeshStatus;
+            if (status is not { LoggedIn: true }) return string.Empty;
+            string raw = (status.User?.Username ?? "U").Trim().TrimStart('@');
+            return string.IsNullOrEmpty(raw) ? "U" : raw[..1].ToUpperInvariant();
+        }
+    }
+
+    public bool IsEmptyRealFleet => !IsDemoMode && HostItems.Count == 0;
+
+    private void NotifyAccountProperties()
+    {
+        OnPropertyChanged(nameof(IsAccountLoggedIn));
+        OnPropertyChanged(nameof(IsAccountSignalOnline));
+        OnPropertyChanged(nameof(AccountDisplayName));
+        OnPropertyChanged(nameof(AccountSubtitle));
+        OnPropertyChanged(nameof(AccountInitial));
     }
 
     public string HistoryDatabasePath => _historyStore.DatabasePath;
@@ -464,7 +535,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         _meshController.SetPreventSleepWhenConnector(_preventSleepEnabled);
         _meshController.SnapshotCollector = CollectMeshScalarSnapshots;
 
-        bool enterDemo = forceDemo || _settings.Servers.Count == 0;
+        bool enterDemo = forceDemo;
         if (enterDemo)
         {
             await EnterDemoModeAsync().ConfigureAwait(false);
@@ -492,7 +563,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
     public async Task ToggleDemoModeAsync()
     {
-        if (IsDemoMode && _settings.Servers.Count > 0)
+        if (IsDemoMode)
         {
             await EnterRealModeAsync().ConfigureAwait(false);
         }
@@ -1852,6 +1923,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     {
         OnPropertyChanged(nameof(OnlineCount));
         OnPropertyChanged(nameof(AlertCount));
+        OnPropertyChanged(nameof(IsEmptyRealFleet));
     }
 
     private void TrimAlertTimeline()

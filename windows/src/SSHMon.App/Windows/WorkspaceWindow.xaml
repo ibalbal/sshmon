@@ -463,40 +463,184 @@
               <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
+            <!-- Top Navigation Destinations -->
             <StackPanel Grid.Row="0" Margin="0,6,0,0">
+              <!-- Terminal Workspace -->
               <Button x:Name="RailWorkspaceBtn" Style="{StaticResource NavRailButtonStyle}"
                       Tag="Active" ToolTip="终端工作台 (Ctrl+1)" Click="OnNavWorkspaceClick">
-                <TextBlock Text="&gt;_" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold"/>
+                <Viewbox Width="16" Height="16">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M3,5 C3,3.9 3.9,3 5,3 H19 C20.1,3 21,3.9 21,5 V19 C21,20.1 20.1,21 19,21 H5 C3.9,21 3,20.1 3,19 Z M7,9 L10.5,12 L7,15 M12.5,15 H17"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                  </Canvas>
+                </Viewbox>
               </Button>
+
+              <!-- Mesh Network -->
               <Button x:Name="RailMeshBtn" Style="{StaticResource NavRailButtonStyle}"
                       ToolTip="Mesh 组网互联 (Ctrl+2)" Click="OnNavMeshClick">
-                <TextBlock Text="❖" FontSize="14"/>
+                <Grid Width="20" Height="20">
+                  <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M12,7.5 V10.5 M10.2,13.3 L7.3,15.8 M13.8,13.3 L16.7,15.8 M12,3 A2.3,2.3 0 1,1 11.99,3 Z M5.5,15.4 A2.3,2.3 0 1,1 5.49,15.4 Z M18.5,15.4 A2.3,2.3 0 1,1 18.49,15.4 Z M12,10.5 A1.8,1.8 0 1,1 11.99,10.5 Z"
+                            Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                            StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Canvas>
+                  </Viewbox>
+                  <Ellipse Width="6" Height="6"
+                           Fill="{DynamicResource MintBrush}"
+                           HorizontalAlignment="Right" VerticalAlignment="Top"
+                           Margin="0,1,1,0"
+                           Visibility="{Binding IsAccountSignalOnline, Converter={StaticResource BoolToVis}}"/>
+                </Grid>
               </Button>
+
+              <!-- Jump Channels -->
               <Button x:Name="RailJumpBtn" Style="{StaticResource NavRailButtonStyle}"
                       ToolTip="跳板通道管理 (Ctrl+3)" Click="OnNavJumpClick">
-                <TextBlock Text="⇄" FontSize="14"/>
+                <Viewbox Width="16" Height="16">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M4,8 H20 M16,4 L20,8 L16,12 M20,16 H4 M8,12 L4,16 L8,20"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                  </Canvas>
+                </Viewbox>
               </Button>
+
+              <!-- Alerts & History -->
               <Button x:Name="RailAlertsBtn" Style="{StaticResource NavRailButtonStyle}"
                       ToolTip="阈值告警与历史 (Ctrl+4)" Click="OnNavAlertsClick">
-                <Grid>
-                  <TextBlock Text="⚑" FontSize="13"/>
+                <Grid Width="20" Height="20">
+                  <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M18,8 A6,6 0 0,0 6,8 C6,15 3,17 3,17 H21 C21,17 18,15 18,8 M13.73,21 A2,2 0 0,1 10.27,21"
+                            Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                            StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Canvas>
+                  </Viewbox>
                   <Border Width="6" Height="6" CornerRadius="3"
                           Background="{DynamicResource CoralBrush}"
                           HorizontalAlignment="Right" VerticalAlignment="Top"
-                          Margin="0,-1,-2,0"
+                          Margin="0,1,1,0"
                           Visibility="{Binding AlertCount, Converter={StaticResource PosIntToVis}}"/>
                 </Grid>
               </Button>
             </StackPanel>
 
+            <!-- Bottom Utility Controls: Collapse Left / Collapse Right / Theme / Settings / Account -->
             <StackPanel Grid.Row="1" Margin="0,0,0,6">
-              <Button Style="{StaticResource NavRailButtonStyle}"
-                      ToolTip="切换深色 / 浅色主题" Click="OnQuickToggleThemeClick">
-                <TextBlock x:Name="ThemeGlyphText" Text="☾" FontSize="13"/>
+              <!-- Collapse / Expand Left Sidebar (Ctrl+B) -->
+              <Button x:Name="RailToggleLeftBtn" Style="{StaticResource NavRailButtonStyle}"
+                      Height="34"
+                      ToolTip="折叠 / 展开左侧服务器栏 (Ctrl+B)" Click="OnRailToggleLeftClick">
+                <Viewbox Width="16" Height="16">
+                  <Canvas Width="24" Height="24">
+                    <Rectangle x:Name="RailLeftFillRect" Canvas.Left="3.8" Canvas.Top="3.8" Width="5.2" Height="16.4" RadiusX="1.2" RadiusY="1.2"
+                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Opacity="0.32"/>
+                    <Path Data="M3,5 C3,3.9 3.9,3 5,3 H19 C20.1,3 21,3.9 21,5 V19 C21,20.1 20.1,21 19,21 H5 C3.9,21 3,20.1 3,19 Z M9.5,3 V21"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                  </Canvas>
+                </Viewbox>
               </Button>
+
+              <!-- Collapse / Expand Right Telemetry Column (Ctrl+Shift+M) -->
+              <Button x:Name="RailToggleRightBtn" Style="{StaticResource NavRailButtonStyle}"
+                      Height="34"
+                      ToolTip="折叠 / 展开右侧监控栏 (Ctrl+Shift+M)" Click="OnRailToggleRightClick">
+                <Viewbox Width="16" Height="16">
+                  <Canvas Width="24" Height="24">
+                    <Rectangle x:Name="RailRightFillRect" Canvas.Left="15" Canvas.Top="3.8" Width="5.2" Height="16.4" RadiusX="1.2" RadiusY="1.2"
+                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Opacity="0.32"/>
+                    <Path Data="M3,5 C3,3.9 3.9,3 5,3 H19 C20.1,3 21,3.9 21,5 V19 C21,20.1 20.1,21 19,21 H5 C3.9,21 3,20.1 3,19 Z M14.5,3 V21"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                  </Canvas>
+                </Viewbox>
+              </Button>
+
+              <Border Height="1" Margin="10,4" Background="{DynamicResource BorderBrushSubtle}"/>
+
+              <!-- Quick Theme Toggle -->
+              <Button Style="{StaticResource NavRailButtonStyle}"
+                      Height="34"
+                      ToolTip="切换深色 / 浅色主题" Click="OnQuickToggleThemeClick">
+                <Grid Width="16" Height="16">
+                  <Viewbox x:Name="ThemeSunIcon" Width="16" Height="16">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M12,2 V4 M12,20 V22 M4.93,4.93 L6.34,6.34 M17.66,17.66 L19.07,19.07 M2,12 H4 M20,12 H22 M6.34,17.66 L4.93,19.07 M19.07,4.93 L17.66,6.34 M12,8 A4,4 0 1,1 11.99,8 Z"
+                            Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                            StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Canvas>
+                  </Viewbox>
+                  <Viewbox x:Name="ThemeMoonIcon" Width="15" Height="15" Visibility="Collapsed">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M21,12.79 A9,9 0 1,1 11.21,3 A7,7 0 0,0 21,12.79 Z"
+                            Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                            StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Canvas>
+                  </Viewbox>
+                </Grid>
+              </Button>
+
+              <!-- Global Settings (Crisp 8-Tooth Vector Gear) -->
               <Button x:Name="RailSettingsBtn" Style="{StaticResource NavRailButtonStyle}"
+                      Height="36"
                       ToolTip="全局设置与备份 (Ctrl+,)" Click="OnNavSettingsClick">
-                <TextBlock Text="⚙" FontSize="14"/>
+                <Viewbox Width="16" Height="16">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M12,9 A3,3 0 1,1 11.99,9 Z M19.4,15 A1.65,1.65 0 0,0 19.73,16.82 L19.79,16.88 A2,2 0 1,1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0,0 15.08,19.32 A1.65,1.65 0 0,0 14.08,20.83 V21 A2,2 0 1,1 10.08,21 V20.91 A1.65,1.65 0 0,0 9,19.4 A1.65,1.65 0 0,0 7.18,19.73 L7.12,19.79 A2,2 0 1,1 4.29,16.96 L4.35,16.9 A1.65,1.65 0 0,0 4.68,15.08 A1.65,1.65 0 0,0 3.17,14.08 H3 A2,2 0 1,1 3,10.08 H3.09 A1.65,1.65 0 0,0 4.6,9 A1.65,1.65 0 0,0 4.27,7.18 L4.21,7.12 A2,2 0 1,1 7.04,4.29 L7.1,4.35 A1.65,1.65 0 0,0 8.92,4.68 H9 A1.65,1.65 0 0,0 10,3.17 V3 A2,2 0 1,1 14,3 V3.09 A1.65,1.65 0 0,0 15,4.6 A1.65,1.65 0 0,0 16.82,4.27 L16.88,4.21 A2,2 0 1,1 19.71,7.04 L19.65,7.1 A1.65,1.65 0 0,0 19.32,8.92 V9 A1.65,1.65 0 0,0 20.83,10 H21 A2,2 0 1,1 21,14 H20.91 A1.65,1.65 0 0,0 19.4,15 Z"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                  </Canvas>
+                </Viewbox>
+              </Button>
+
+              <!-- Account / Login Entry at Bottom of Rail -->
+              <Button x:Name="RailAccountBtn" Style="{StaticResource NavRailButtonStyle}"
+                      Height="38"
+                      ToolTip="{Binding AccountDisplayName}" Click="OnOpenAccountDialogClick">
+                <Grid Width="24" Height="24">
+                  <!-- Logged Out User Icon -->
+                  <Border Width="24" Height="24" CornerRadius="12"
+                          Background="{DynamicResource CardElevatedBrush}"
+                          BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1"
+                          Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource InvBoolToVis}}">
+                    <Viewbox Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center">
+                      <Canvas Width="24" Height="24">
+                        <Path Data="M12,4 A4,4 0 1,1 11.99,4 Z M4.5,20 C4.8,15.8 7.8,14 12,14 C16.2,14 19.2,15.8 19.5,20"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                      </Canvas>
+                    </Viewbox>
+                  </Border>
+                  <!-- Logged In Avatar Badge -->
+                  <Border Width="24" Height="24" CornerRadius="12"
+                          Background="{DynamicResource MintSoftBrush}"
+                          BorderBrush="{DynamicResource MintBrush}" BorderThickness="1"
+                          Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding AccountInitial}" FontSize="11" FontWeight="Bold"
+                               Foreground="{DynamicResource MintBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <!-- Online Dot -->
+                  <Ellipse Width="7" Height="7"
+                           Stroke="{DynamicResource RailBrush}" StrokeThickness="1.3"
+                           HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                           Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource BoolToVis}}">
+                    <Ellipse.Style>
+                      <Style TargetType="Ellipse">
+                        <Setter Property="Fill" Value="{DynamicResource CopperBrush}"/>
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsAccountSignalOnline}" Value="True">
+                            <Setter Property="Fill" Value="{DynamicResource MintBrush}"/>
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Ellipse.Style>
+                  </Ellipse>
+                </Grid>
               </Button>
             </StackPanel>
           </Grid>
@@ -527,6 +671,7 @@
                 <Grid.RowDefinitions>
                   <RowDefinition Height="34"/>
                   <RowDefinition Height="*"/>
+                  <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- Win11 Pivot Underline Switcher -->
@@ -615,15 +760,15 @@
                   </Border>
 
                   <!-- Host Cards List -->
-                  <ListBox x:Name="HostListBox"
-                           Grid.Row="3"
-                           Background="Transparent"
-                           BorderThickness="0"
-                           Padding="6,0,6,8"
-                           HorizontalContentAlignment="Stretch"
-                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                           SelectionChanged="OnHostSelectionChanged"
-                           MouseDoubleClick="OnHostDoubleClick">
+                  <Grid Grid.Row="3">
+                    <ListBox x:Name="HostListBox"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Padding="6,0,6,8"
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectionChanged="OnHostSelectionChanged"
+                             MouseDoubleClick="OnHostDoubleClick">
                     <ListBox.ItemContainerStyle>
                       <Style TargetType="ListBoxItem">
                         <Setter Property="Padding" Value="0"/>
@@ -737,7 +882,37 @@
                         </Grid>
                       </DataTemplate>
                     </ListBox.ItemTemplate>
-                  </ListBox>
+                    </ListBox>
+
+                    <!-- Clean Real-Mode Empty State (No Fake Data) -->
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16,0"
+                                Visibility="{Binding IsEmptyRealFleet, Converter={StaticResource BoolToVis}}">
+                      <Border Width="38" Height="38" CornerRadius="10"
+                              Background="{DynamicResource CardBrush}"
+                              BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1"
+                              HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="M3,5 C3,3.9 3.9,3 5,3 H19 C20.1,3 21,3.9 21,5 V9 C21,10.1 20.1,11 19,11 H5 C3.9,11 3,10.1 3,9 Z M3,15 C3,13.9 3.9,13 5,13 H19 C20.1,13 21,13.9 21,15 V19 C21,20.1 20.1,21 19,21 H5 C3.9,21 3,20.1 3,19 Z M7,7 H7.01 M7,17 H7.01"
+                                  Stroke="{DynamicResource TextMutedBrush}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                          </Canvas>
+                        </Viewbox>
+                      </Border>
+                      <TextBlock Text="暂无服务器" FontSize="12.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
+                      <TextBlock Text="添加你的 SSH 主机，或登录账号同步 Mesh 节点" FontSize="10.5"
+                                 Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" TextAlignment="Center"
+                                 Margin="0,4,0,12"/>
+                      <Button Content="+ 添加服务器" Style="{StaticResource AccentButtonStyle}"
+                              Padding="12,5" FontSize="11.5" HorizontalAlignment="Stretch"
+                              Click="OnAddServerClick"/>
+                      <Button Content="登录账号同步" Style="{StaticResource OutlineButtonStyle}"
+                              Padding="12,4" FontSize="11" Margin="0,6,0,0" HorizontalAlignment="Stretch"
+                              Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource InvBoolToVis}}"
+                              Click="OnOpenAccountDialogClick"/>
+                    </StackPanel>
+                  </Grid>
                 </Grid>
 
                 <!-- PIVOT B: SFTP FILE BROWSER -->
@@ -896,6 +1071,91 @@
                     </StackPanel>
                   </Border>
                 </Grid>
+
+                <!-- BOTTOM-LEFT ACCOUNT & LOGIN FOOTER CARD -->
+                <Border Grid.Row="2"
+                        BorderBrush="{DynamicResource BorderBrushSubtle}"
+                        BorderThickness="0,1,0,0"
+                        Background="{DynamicResource ChromeBrush}"
+                        Padding="6,6">
+                  <Button Style="{StaticResource SubtleButtonStyle}"
+                          HorizontalContentAlignment="Stretch"
+                          Padding="6,5"
+                          ToolTip="管理 SSH Mon 账号与 Mesh 组网登录"
+                          Click="OnOpenAccountDialogClick">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+
+                      <!-- Avatar / Person Icon + Online Status Dot -->
+                      <Grid Grid.Column="0" Width="28" Height="28" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <Border Width="28" Height="28" CornerRadius="14"
+                                Background="{DynamicResource CardElevatedBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1"
+                                Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource InvBoolToVis}}">
+                          <Viewbox Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                              <Path Data="M12,4 A4,4 0 1,1 11.99,4 Z M4.5,20 C4.8,15.8 7.8,14 12,14 C16.2,14 19.2,15.8 19.5,20"
+                                    Stroke="{DynamicResource TextSecondaryBrush}"
+                                    StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Canvas>
+                          </Viewbox>
+                        </Border>
+                        <Border Width="28" Height="28" CornerRadius="14"
+                                Background="{DynamicResource MintSoftBrush}"
+                                BorderBrush="{DynamicResource MintBrush}" BorderThickness="1"
+                                Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource BoolToVis}}">
+                          <TextBlock Text="{Binding AccountInitial}" FontSize="12" FontWeight="Bold"
+                                     Foreground="{DynamicResource MintBrush}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Ellipse Width="8" Height="8"
+                                 Stroke="{DynamicResource ChromeBrush}" StrokeThickness="1.4"
+                                 HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                 Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource BoolToVis}}">
+                          <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                              <Setter Property="Fill" Value="{DynamicResource CopperBrush}"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsAccountSignalOnline}" Value="True">
+                                  <Setter Property="Fill" Value="{DynamicResource MintBrush}"/>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Ellipse.Style>
+                        </Ellipse>
+                      </Grid>
+
+                      <!-- Username & Subtitle -->
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding AccountDisplayName}"
+                                   FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding AccountSubtitle}"
+                                   FontSize="10"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,1,0,0"/>
+                      </StackPanel>
+
+                      <!-- Subtle Action Indicator -->
+                      <Border Grid.Column="2" VerticalAlignment="Center" Margin="4,0,0,0"
+                              CornerRadius="4" Padding="5,2"
+                              Background="{DynamicResource MintSoftBrush}"
+                              Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource InvBoolToVis}}">
+                        <TextBlock Text="登录" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
+                      </Border>
+                      <TextBlock Grid.Column="2" Text="›" FontSize="14"
+                                 Foreground="{DynamicResource TextMutedBrush}"
+                                 VerticalAlignment="Center" Margin="4,0,2,0"
+                                 Visibility="{Binding IsAccountLoggedIn, Converter={StaticResource BoolToVis}}"/>
+                    </Grid>
+                  </Button>
+                </Border>
               </Grid>
             </Border>
 
@@ -1070,11 +1330,31 @@
                       <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="&gt;_" FontFamily="{StaticResource MonoFont}" FontSize="34"
                                    Foreground="{DynamicResource MintBrush}" HorizontalAlignment="Center" Margin="0,0,0,10"/>
-                        <TextBlock Text="双击左侧服务器或点击新建终端开始会话"
-                                   FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,14"/>
+                        <TextBlock FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,14">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Text" Value="双击左侧服务器或点击新建终端开始会话"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsEmptyRealFleet}" Value="True">
+                                  <Setter Property="Text" Value="添加第一台 SSH 服务器，或登录账号接入 Mesh 组网"/>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                          <Button Content="新建终端标签页" Style="{StaticResource AccentButtonStyle}" Margin="0,0,8,0" Click="OnNewTabClick"/>
-                          <Button Content="添加服务器" Style="{StaticResource OutlineButtonStyle}" Click="OnAddServerClick"/>
+                          <Button Content="+ 添加服务器" Style="{StaticResource AccentButtonStyle}" Margin="0,0,8,0"
+                                  Visibility="{Binding IsEmptyRealFleet, Converter={StaticResource BoolToVis}}"
+                                  Click="OnAddServerClick"/>
+                          <Button Content="登录账号" Style="{StaticResource OutlineButtonStyle}"
+                                  Visibility="{Binding IsEmptyRealFleet, Converter={StaticResource BoolToVis}}"
+                                  Click="OnOpenAccountDialogClick"/>
+                          <Button Content="新建终端标签页" Style="{StaticResource AccentButtonStyle}" Margin="0,0,8,0"
+                                  Visibility="{Binding IsEmptyRealFleet, Converter={StaticResource InvBoolToVis}}"
+                                  Click="OnNewTabClick"/>
+                          <Button Content="添加服务器" Style="{StaticResource OutlineButtonStyle}"
+                                  Visibility="{Binding IsEmptyRealFleet, Converter={StaticResource InvBoolToVis}}"
+                                  Click="OnAddServerClick"/>
                         </StackPanel>
                       </StackPanel>
                     </Border>
@@ -1509,9 +1789,9 @@
           <!-- Left: Connection Status, RTT, Route, Fleet Online Count -->
           <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
             <Ellipse Width="7" Height="7"
-                     Fill="{Binding ActiveTab.StatusTone, FallbackValue=#FF7DE3AD, Converter={StaticResource ToneToBrush}}"
+                     Fill="{Binding ActiveTab.StatusTone, FallbackValue=#FF687180, Converter={StaticResource ToneToBrush}}"
                      Margin="0,0,6,0"/>
-            <TextBlock Text="{Binding ActiveTab.RouteLabel, FallbackValue=SSH Mon}"
+            <TextBlock Text="{Binding ActiveTab.RouteLabel, FallbackValue=就绪}"
                        FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,10,0"/>
             <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                        Foreground="{DynamicResource MintBrush}" Margin="0,0,12,0">

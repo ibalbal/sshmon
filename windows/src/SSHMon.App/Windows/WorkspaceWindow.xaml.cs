@@ -67,6 +67,7 @@ public partial class WorkspaceWindow : Window
         RefreshFilteredHosts();
         SyncTerminalDeckControls();
         UpdateThemeToggleGlyph();
+        UpdateCollapseRailVisuals();
     }
 
     // -------------------------------------------------------------------------
@@ -144,9 +145,10 @@ public partial class WorkspaceWindow : Window
 
     private void UpdateThemeToggleGlyph()
     {
-        if (ThemeGlyphText is not null)
+        if (ThemeSunIcon is not null && ThemeMoonIcon is not null)
         {
-            ThemeGlyphText.Text = _vm.IsDarkTheme ? "☀" : "☾";
+            ThemeSunIcon.Visibility = _vm.IsDarkTheme ? Visibility.Visible : Visibility.Collapsed;
+            ThemeMoonIcon.Visibility = _vm.IsDarkTheme ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
@@ -485,6 +487,50 @@ public partial class WorkspaceWindow : Window
     private void OnQuickToggleThemeClick(object sender, RoutedEventArgs e) =>
         _vm.ApplyTheme(_vm.IsDarkTheme ? AppThemeMode.Light : AppThemeMode.Dark);
 
+    private void OnRailToggleLeftClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeNavSection != "workspace")
+        {
+            ShowWorkspaceSection();
+        }
+        ToggleLeftSidebar();
+    }
+
+    private void OnRailToggleRightClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeNavSection != "workspace")
+        {
+            ShowWorkspaceSection();
+        }
+        ToggleRightMonitorColumn();
+    }
+
+    private void OnOpenAccountDialogClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new AccountDialog(_vm) { Owner = this };
+        dialog.ShowDialog();
+    }
+
+    private void UpdateCollapseRailVisuals()
+    {
+        if (RailLeftFillRect is not null)
+        {
+            RailLeftFillRect.Visibility = _leftCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (RailRightFillRect is not null)
+        {
+            RailRightFillRect.Visibility = _rightCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (RailToggleLeftBtn is not null)
+        {
+            RailToggleLeftBtn.ToolTip = _leftCollapsed ? "展开左侧服务器栏 (Ctrl+B)" : "折叠左侧服务器栏 (Ctrl+B)";
+        }
+        if (RailToggleRightBtn is not null)
+        {
+            RailToggleRightBtn.ToolTip = _rightCollapsed ? "展开右侧监控栏 (Ctrl+Shift+M)" : "折叠右侧监控栏 (Ctrl+Shift+M)";
+        }
+    }
+
     private void UpdateNavRailActiveState()
     {
         RailWorkspaceBtn.Tag = _activeNavSection == "workspace" ? "Active" : null;
@@ -519,6 +565,7 @@ public partial class WorkspaceWindow : Window
             LeftSplitter.Visibility = Visibility.Collapsed;
             _leftCollapsed = true;
         }
+        UpdateCollapseRailVisuals();
     }
 
     private void ToggleRightMonitorColumn()
@@ -542,6 +589,7 @@ public partial class WorkspaceWindow : Window
             RightSplitter.Visibility = Visibility.Collapsed;
             _rightCollapsed = true;
         }
+        UpdateCollapseRailVisuals();
     }
 
     private void OnPivotServersClick(object sender, RoutedEventArgs e) => SwitchLeftPivot(sftp: false);
