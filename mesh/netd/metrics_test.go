@@ -22,6 +22,73 @@ func TestDaemonVersionIs077(t *testing.T) {
 }
 
 func TestBuildCommandEnvSinglePathAndOverrides(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		base := []string{
+			`Path=C:\Windows\System32;C:\Windows`,
+			"LC_ALL=en_US.UTF-8",
+			"USER=tester",
+			"DOCKER_HOST=npipe:////./pipe/old",
+		}
+		env := buildCommandEnvFrom(
+			base,
+			`C:\Users\tester`,
+			`C:\Program Files\Docker\Docker\resources\bin\docker.exe`,
+			"DOCKER_HOST=npipe:////./pipe/docker_engine",
+			"CUSTOM_FLAG=1",
+		)
+
+		var pathVals, lcAllVals, homeVals, dockerHostVals []string
+		for _, kv := range env {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			switch strings.ToUpper(k) {
+			case "PATH":
+				pathVals = append(pathVals, v)
+			case "LC_ALL":
+				lcAllVals = append(lcAllVals, v)
+			case "HOME":
+				homeVals = append(homeVals, v)
+			case "DOCKER_HOST":
+				dockerHostVals = append(dockerHostVals, v)
+			}
+		}
+
+		if len(pathVals) != 1 {
+			t.Fatalf("expected exactly 1 PATH= entry, got %d: %v", len(pathVals), pathVals)
+		}
+		wantPrefix := `C:\Program Files\Docker\Docker\resources\bin;C:\Windows\System32;C:\Windows`
+		if pathVals[0] != wantPrefix {
+			t.Fatalf("expected Windows PATH %q, got %q", wantPrefix, pathVals[0])
+		}
+		if len(lcAllVals) != 1 || lcAllVals[0] != "C" {
+			t.Fatalf("expected single LC_ALL=C, got %v", lcAllVals)
+		}
+		if len(homeVals) != 1 || homeVals[0] != `C:\Users\tester` {
+			t.Fatalf("expected fallback HOME=C:\\Users\\tester, got %v", homeVals)
+		}
+		if len(dockerHostVals) != 1 || dockerHostVals[0] != "npipe:////./pipe/docker_engine" {
+			t.Fatalf("expected overridden single DOCKER_HOST, got %v", dockerHostVals)
+		}
+
+		out, err := runCmdTimeoutEnv(
+			2*time.Second,
+			[]string{"SSHMON_TEST_EXTRA=ok-123"},
+			"cmd.exe",
+			"/c",
+			"echo %PATH%^|%SSHMON_TEST_EXTRA%",
+		)
+		if err != nil {
+			t.Fatalf("runCmdTimeoutEnv failed on Windows: %v", err)
+		}
+		parts := strings.SplitN(strings.TrimSpace(out), "|", 2)
+		if len(parts) != 2 || parts[1] != "ok-123" || !strings.Contains(strings.ToLower(parts[0]), `windows\system32`) {
+			t.Fatalf("unexpected Windows child env output: %q", out)
+		}
+		return
+	}
+
 	base := []string{
 		"PATH=/usr/bin:/bin",
 		"LC_ALL=en_US.UTF-8",
@@ -110,6 +177,9 @@ func TestContainerSocketFallbackAndReuseForStats(t *testing.T) {
 	}
 
 	candidates := candidateDockerSockets(tmpHome)
+	if runtime.GOOS == "windows" {
+		candidates = []string{dockerDesktopSock, orbSock, colimaSock}
+	}
 	statFn := func(p string) bool {
 		st, err := os.Stat(p)
 		return err == nil && !st.IsDir()

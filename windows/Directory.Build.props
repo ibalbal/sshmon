@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Authors>SSH Mon</Authors>
+    <Product>SSH Mon for Windows</Product>
+    <Version>0.8.0</Version>
+  </PropertyGroup>
+</Project>

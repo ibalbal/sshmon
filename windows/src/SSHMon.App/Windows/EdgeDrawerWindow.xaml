@@ -1,0 +1,128 @@
+<Window x:Class="SSHMon.App.Windows.EdgeDrawerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SSH Mon 右边缘抽屉"
+        Width="8"
+        Height="112"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        FontFamily="{StaticResource UiFont}"
+        MouseEnter="OnWindowMouseEnter"
+        MouseLeave="OnWindowMouseLeave">
+  <Grid ClipToBounds="True">
+    <!-- Collapsed 3px right-edge glowing rail -->
+    <Grid x:Name="CollapsedRailHitZone"
+          Width="8"
+          HorizontalAlignment="Right"
+          Background="#01000000"
+          Cursor="Hand">
+      <Border x:Name="GlowStrip"
+              Width="3"
+              Height="96"
+              HorizontalAlignment="Right"
+              VerticalAlignment="Center"
+              CornerRadius="2,0,0,2"
+              Background="{DynamicResource MintBrush}">
+        <Border.Effect>
+          <DropShadowEffect x:Name="GlowEffect"
+                            BlurRadius="10"
+                            ShadowDepth="0"
+                            Opacity="0.85"
+                            Color="#7DE3AD"/>
+        </Border.Effect>
+      </Border>
+    </Grid>
+
+    <!-- Expanded 248px live fleet drawer -->
+    <Border x:Name="ExpandedDrawerShell"
+            Width="248"
+            HorizontalAlignment="Right"
+            Visibility="Collapsed"
+            Margin="8,6,0,6"
+            CornerRadius="12,0,0,12"
+            Background="{DynamicResource OverlaySurfaceBrush}"
+            BorderBrush="{DynamicResource BorderBrushStrong}"
+            BorderThickness="1,1,0,1">
+      <Border.RenderTransform>
+        <TranslateTransform x:Name="DrawerTranslate" X="248"/>
+      </Border.RenderTransform>
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.38" Color="#000000"/>
+      </Border.Effect>
+
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Grid.Row="0"
+                Padding="12,10,10,9"
+                BorderBrush="{DynamicResource BorderBrushSubtle}"
+                BorderThickness="0,0,0,1">
+          <Grid>
+            <StackPanel VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="HeaderPulseDot" Width="7" Height="7" Fill="{DynamicResource MintBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                <TextBlock Text="SSH Mon 边缘抽屉"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+              </StackPanel>
+              <TextBlock x:Name="DrawerSummaryText"
+                         Text="0 / 0 在线"
+                         FontSize="10.5"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         Margin="13,2,0,0"/>
+            </StackPanel>
+
+            <Button HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource OutlineButtonStyle}"
+                    Content="工作台"
+                    Padding="8,3"
+                    FontSize="11"
+                    Click="OnOpenWorkspaceClick"/>
+          </Grid>
+        </Border>
+
+        <!-- Scrollable Host List -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="8,8,8,6">
+          <StackPanel x:Name="DrawerHostsPanel"/>
+        </ScrollViewer>
+
+        <!-- Footer -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource StatusBarBrush}"
+                CornerRadius="0,0,0,11"
+                Padding="10,6"
+                BorderBrush="{DynamicResource BorderBrushSubtle}"
+                BorderThickness="0,1,0,0">
+          <Grid>
+            <TextBlock Text="双击打开终端 · 移开收回"
+                       FontSize="10"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       VerticalAlignment="Center"/>
+            <Button HorizontalAlignment="Right"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    Content="隐藏"
+                    Padding="5,1"
+                    FontSize="10"
+                    Click="OnDisableDrawerClick"/>
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

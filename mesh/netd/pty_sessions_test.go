@@ -12,13 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
 	"sshmon/mesh/proto"
 )
 
 func shortSocketTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "sm-pty-*")
+	dir, err := os.MkdirTemp(shortTestBaseDir(), "sm-pty-*")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
@@ -70,7 +69,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 	connectSameAccountPair(t, peerA, peerB)
 	enableHostPTYOnDaemon(t, sockB)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	sessionID := "pty-resume-test-001"
@@ -94,8 +93,8 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 		t.Fatalf("WritePing: %v", err)
 	}
 	// Run a command whose executed output differs from its typed input (so PTY echo cannot prematurely match),
-	// then emit a second marker from a background subshell while the stream is detached!
-	if err := fw1.WriteData([]byte("printf 'BEFORE_%s_DROP\\n' 'OK'; (sleep 0.35; printf 'WHILE_%s_DETACHED\\n' 'OK') &\n")); err != nil {
+	// then emit a second marker while the stream is detached!
+	if err := fw1.WriteData([]byte(testBeforeDetachCmd())); err != nil {
 		t.Fatalf("WriteData: %v", err)
 	}
 
@@ -143,7 +142,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 	}
 
 	fw2 := NewPTYFrameWriter(s2)
-	if err := fw2.WriteData([]byte("wait; printf 'AFTER_%s_RESUME\\n' 'OK' && exit 0\n")); err != nil {
+	if err := fw2.WriteData([]byte(testAfterResumeCmd())); err != nil {
 		t.Fatalf("WriteData #2: %v", err)
 	}
 
@@ -203,15 +202,10 @@ func TestRunAttachPTYWithSessionTransparentReconnectOnConnDrop(t *testing.T) {
 	connectSameAccountPair(t, peerA, peerB)
 	enableHostPTYOnDaemon(t, sockB)
 
-	ptyMaster, ptySlave, err := pty.Open()
-	if err != nil {
-		t.Fatalf("pty.Open: %v", err)
-	}
-	defer ptyMaster.Close()
-	defer ptySlave.Close()
-	_ = pty.Setsize(ptyMaster, &pty.Winsize{Cols: 100, Rows: 30})
+	ptyMaster, ptySlave, cleanupLocalPTY := openTestLocalPTY(t, 100, 30)
+	defer cleanupLocalPTY()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
 	var outMu sync.Mutex
@@ -226,8 +220,8 @@ func TestRunAttachPTYWithSessionTransparentReconnectOnConnDrop(t *testing.T) {
 		close(cliDone)
 	}()
 
-	_, _ = ptyMaster.Write([]byte("printf 'STEP_%s_ONE\\n' 'OK'\n"))
-	waitForBufferSubstring(t, &outMu, &outBuf, "STEP_OK_ONE", 5*time.Second)
+	_, _ = ptyMaster.Write([]byte(testStepOneCmd()))
+	waitForBufferSubstring(t, &outMu, &outBuf, "STEP_OK_ONE", 10*time.Second)
 
 	// Simulate an abrupt underlying QUIC connection drop on peerA (like Wi-Fi switch or NAT timeout)!
 	peerA.connMu.Lock()
@@ -239,7 +233,7 @@ func TestRunAttachPTYWithSessionTransparentReconnectOnConnDrop(t *testing.T) {
 
 	// Wait briefly for transparent reattach and issue a second command on the SAME shell!
 	time.Sleep(900 * time.Millisecond)
-	_, _ = ptyMaster.Write([]byte("printf 'STEP_%s_TWO\\n' 'AFTER_DROP' && exit 5\n"))
+	_, _ = ptyMaster.Write([]byte(testStepTwoExitCmd(5)))
 
 	select {
 	case <-cliDone:

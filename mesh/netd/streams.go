@@ -13,15 +13,11 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/creack/pty"
 	"github.com/quic-go/quic-go"
 	"sshmon/mesh/proto"
 )
@@ -432,18 +428,8 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req pr
 		rows = 24
 	}
 	termEnv := sanitizeTerm(req.Term)
-	shellPath, shellArgs := resolveLoginShell()
 
-	cmd := exec.Command(shellPath, shellArgs...)
-	cmd.Env = buildPTYEnv(termEnv)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if f, err := os.Open(home); err == nil {
-			_ = f.Close()
-			cmd.Dir = home
-		}
-	}
-
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
+	ptyH, err := startPTY(cols, rows, termEnv)
 	if err != nil {
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: fmt.Sprintf("start pty: %v", err), LinkType: linkType})
 		_ = bs.Close()
@@ -451,40 +437,22 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req pr
 	}
 
 	if err := WriteJSONLine(bs, proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
-		_ = ptmx.Close()
-		terminateProcessGroup(cmd)
-		_ = cmd.Wait()
+		ptyH.Terminate()
+		_ = ptyH.Close()
+		_ = ptyH.Wait()
 		_ = bs.Close()
 		return
 	}
 
 	fw := NewPTYFrameWriter(bs)
-	var waitOnce sync.Once
-	var exitCode int
-	waitChild := func() int {
-		waitOnce.Do(func() {
-			err := cmd.Wait()
-			if err != nil {
-				if ee, ok := err.(*exec.ExitError); ok {
-					exitCode = ee.ExitCode()
-				} else {
-					exitCode = 1
-				}
-			} else {
-				exitCode = 0
-			}
-		})
-		return exitCode
-	}
-
 	childDone := make(chan struct{})
 	defer func() {
-		_ = ptmx.Close()
+		_ = ptyH.Close()
 		select {
 		case <-childDone:
 		default:
-			terminateProcessGroup(cmd)
-			_ = waitChild()
+			ptyH.Terminate()
+			_ = ptyH.Wait()
 		}
 		_ = bs.Close()
 	}()
@@ -493,8 +461,7 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req pr
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = ptmx.Close()
-			terminateProcessGroup(cmd)
+			ptyH.Terminate()
 		case <-childDone:
 		}
 	}()
@@ -505,20 +472,19 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req pr
 			ft, payload, err := ReadPTYFrame(bs)
 			if err != nil {
 				if !errors.Is(err, io.EOF) {
-					_ = ptmx.Close()
-					terminateProcessGroup(cmd)
+					ptyH.Terminate()
 				}
 				return
 			}
 			switch ft {
 			case proto.PTYFrameData:
 				if len(payload) > 0 {
-					_, _ = ptmx.Write(payload)
+					_, _ = ptyH.Write(payload)
 				}
 			case proto.PTYFrameResize:
 				var rz proto.PTYResizePayload
 				if json.Unmarshal(payload, &rz) == nil && rz.Cols > 0 && rz.Rows > 0 {
-					_ = pty.Setsize(ptmx, &pty.Winsize{Cols: rz.Cols, Rows: rz.Rows})
+					_ = ptyH.Resize(rz.Cols, rz.Rows)
 				}
 			}
 		}
@@ -527,54 +493,20 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req pr
 	// PTY master -> Outbound client frames
 	buf := make([]byte, 16*1024)
 	for {
-		n, rerr := ptmx.Read(buf)
+		n, rerr := ptyH.Read(buf)
 		if n > 0 {
 			if werr := fw.WriteData(buf[:n]); werr != nil {
 				return
 			}
 		}
 		if rerr != nil {
-			// On Linux, closing slave fd returns EIO on master; treat both EOF and EIO as normal shell exit.
-			if errors.Is(rerr, io.EOF) || errors.Is(rerr, syscall.EIO) || errors.Is(rerr, os.ErrClosed) {
-				break
-			}
 			break
 		}
 	}
 
-	code := waitChild()
+	code := ptyH.Wait()
 	close(childDone)
 	_ = fw.WriteExit(code)
-}
-
-func terminateProcessGroup(cmd *exec.Cmd) {
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	pid := cmd.Process.Pid
-	if pid > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGHUP)
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
-	}
-	_ = cmd.Process.Kill()
-}
-
-func resolveLoginShell() (string, []string) {
-	candidates := []string{
-		strings.TrimSpace(os.Getenv("SHELL")),
-		"/bin/zsh",
-		"/bin/bash",
-		"/bin/sh",
-	}
-	for _, c := range candidates {
-		if c == "" {
-			continue
-		}
-		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c, []string{"-l"}
-		}
-	}
-	return "/bin/sh", []string{"-l"}
 }
 
 func sanitizeTerm(t string) string {
@@ -589,65 +521,6 @@ func sanitizeTerm(t string) string {
 		}
 	}
 	return t
-}
-
-var (
-	localUTF8LocaleOnce sync.Once
-	cachedLocalUTF8     string
-)
-
-func resolveLocalUTF8Locale() string {
-	localUTF8LocaleOnce.Do(func() {
-		candidates := []string{"en_US.UTF-8", "C.UTF-8", "C.utf8", "en_US.utf8", "zh_CN.UTF-8", "zh_CN.utf8", "UTF-8"}
-		for _, loc := range candidates {
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			cmd := exec.CommandContext(ctx, "locale", "charmap")
-			cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=" + loc, "LC_ALL=" + loc}
-			out, err := cmd.Output()
-			cancel()
-			if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "UTF-8") {
-				cachedLocalUTF8 = loc
-				return
-			}
-		}
-	})
-	return cachedLocalUTF8
-}
-
-func buildPTYEnv(term string) []string {
-	base := os.Environ()
-	out := make([]string, 0, len(base)+3)
-	hasUTF8Lang := false
-	hasColorTerm := false
-	for _, kv := range base {
-		if strings.HasPrefix(kv, "TERM=") || strings.HasPrefix(kv, "LC_") {
-			// Strip TERM and all LC_* (especially LC_ALL=C inherited from daemon supervisor,
-			// which otherwise overrides LANG and forces 7-bit ASCII '?' output in ls/shells).
-			continue
-		}
-		if strings.HasPrefix(kv, "LANG=") {
-			val := strings.ToUpper(strings.TrimPrefix(kv, "LANG="))
-			if strings.Contains(val, "UTF-8") || strings.Contains(val, "UTF8") {
-				hasUTF8Lang = true
-				out = append(out, kv)
-			}
-			continue
-		}
-		if strings.HasPrefix(kv, "COLORTERM=") {
-			hasColorTerm = true
-		}
-		out = append(out, kv)
-	}
-	if !hasUTF8Lang {
-		if verified := resolveLocalUTF8Locale(); verified != "" {
-			out = append(out, "LANG="+verified)
-		}
-	}
-	if !hasColorTerm {
-		out = append(out, "COLORTERM=truecolor")
-	}
-	out = append(out, "TERM="+term)
-	return out
 }
 
 func (d *Daemon) serveInboundSubnetTCP(

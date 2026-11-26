@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>SSHMon.Terminal</RootNamespace>
+    <AssemblyName>SSHMon.Terminal</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SSHMon.Core\SSHMon.Core.csproj" />
+  </ItemGroup>
+</Project>

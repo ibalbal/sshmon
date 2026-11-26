@@ -124,10 +124,12 @@ type Daemon struct {
 	cfg             Config
 	metricsInterval time.Duration
 
-	ctx       context.Context
-	cancel    context.CancelFunc
-	closeOnce sync.Once
-	wg        sync.WaitGroup
+	ctx          context.Context
+	cancel       context.CancelFunc
+	shutdownCh   chan struct{}
+	shutdownOnce sync.Once
+	closeOnce    sync.Once
+	wg           sync.WaitGroup
 
 	stateMu        sync.RWMutex
 	identity       *persistedIdentity
@@ -172,10 +174,12 @@ type Daemon struct {
 	signalMetricsNs     atomic.Int64
 	signalMetricsWakeCh chan struct{}
 
-	httpClient *http.Client
-	wsDialer   *websocket.Dialer
-	controlLn  net.Listener
-	controlSrv *http.Server
+	httpClient          *http.Client
+	wsDialer            *websocket.Dialer
+	controlLn           net.Listener
+	controlSrv          *http.Server
+	controlToken        string
+	controlRequireToken bool
 }
 
 func NewDaemon(cfg Config) (*Daemon, error) {
@@ -213,6 +217,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		metricsInterval:     cfg.MetricsInterval,
 		ctx:                 ctx,
 		cancel:              cancel,
+		shutdownCh:          make(chan struct{}),
 		identity:            id,
 		pubKey:              pub,
 		privKey:             priv,
@@ -326,6 +331,7 @@ func (d *Daemon) Start() error {
 
 func (d *Daemon) Close() error {
 	d.closeOnce.Do(func() {
+		d.RequestShutdown()
 		d.cancel()
 		d.stopSignalLoop()
 
@@ -337,9 +343,7 @@ func (d *Daemon) Close() error {
 		if d.controlLn != nil {
 			_ = d.controlLn.Close()
 		}
-		if d.cfg.ControlSocket != "" {
-			_ = os.Remove(d.cfg.ControlSocket)
-		}
+		cleanupControlSocket(d.cfg.ControlSocket)
 
 		d.connMu.Lock()
 		for _, entry := range d.activeConns {
@@ -364,6 +368,31 @@ func (d *Daemon) Close() error {
 		d.wg.Wait()
 	})
 	return nil
+}
+
+// ShutdownCh returns a channel closed when graceful shutdown is requested (via /v1/shutdown, Close, or parent watchdog).
+func (d *Daemon) ShutdownCh() <-chan struct{} {
+	return d.shutdownCh
+}
+
+// RequestShutdown triggers graceful daemon shutdown on all platforms (including Windows where SIGTERM signaling is unavailable).
+func (d *Daemon) RequestShutdown() {
+	d.shutdownOnce.Do(func() {
+		close(d.shutdownCh)
+	})
+}
+
+// ControlAddr returns the actual bound control listener address (useful when bound to tcp://127.0.0.1:0).
+func (d *Daemon) ControlAddr() string {
+	if d.controlLn == nil {
+		return ""
+	}
+	return d.controlLn.Addr().String()
+}
+
+// ControlToken returns the local control API authentication token persisted in <stateDir>/control.token.
+func (d *Daemon) ControlToken() string {
+	return d.controlToken
 }
 
 // ============================================================================

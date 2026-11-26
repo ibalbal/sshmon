@@ -3,6 +3,9 @@ package netd
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,40 +14,57 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/creack/pty"
 	"sshmon/mesh/proto"
 )
 
+const controlTokenHeader = "X-SSHMon-Control-Token"
+
+type closeWriter interface {
+	CloseWrite() error
+}
+
+func generateControlToken() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("tok-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
 func (d *Daemon) startControlServer(socketPath string) error {
-	parentDir := filepath.Dir(socketPath)
-	if err := EnsureSecureDir(parentDir); err != nil {
+	ln, requireToken, err := listenControl(socketPath)
+	if err != nil {
 		return err
 	}
-	_ = os.Remove(socketPath)
 
-	ln, err := net.Listen("unix", socketPath)
-	if err != nil {
-		return fmt.Errorf("listen control socket %s: %w", socketPath, err)
-	}
-	if err := os.Chmod(socketPath, 0600); err != nil {
-		_ = ln.Close()
-		return fmt.Errorf("chmod 0600 %s: %w", socketPath, err)
+	d.controlRequireToken = requireToken
+	if (requireToken || runtime.GOOS == "windows") && d.cfg.StateDir != "" {
+		tok := generateControlToken()
+		d.controlToken = tok
+		if err := WriteSecureFile(filepath.Join(d.cfg.StateDir, controlTokenFile), []byte(tok+"\n")); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("write control token: %w", err)
+		}
 	}
 
 	mux := http.NewServeMux()
 	d.registerControlRoutes(mux)
 
+	var handler http.Handler = mux
+	if d.controlRequireToken && d.controlToken != "" {
+		handler = d.controlTokenMiddleware(mux)
+	}
+
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	d.controlLn = ln
@@ -56,6 +76,17 @@ func (d *Daemon) startControlServer(socketPath string) error {
 		_ = srv.Serve(ln)
 	}()
 	return nil
+}
+
+func (d *Daemon) controlTokenMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := strings.TrimSpace(r.Header.Get(controlTokenHeader))
+		if subtle.ConstantTimeCompare([]byte(got), []byte(d.controlToken)) != 1 {
+			writeControlError(w, http.StatusUnauthorized, errors.New("missing or invalid control token"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ControlHandler builds and returns the HTTP handler for the local control API.
@@ -125,9 +156,7 @@ func (d *Daemon) handleControlShutdown(w http.ResponseWriter, r *http.Request) {
 	writeControlJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	go func() {
 		time.Sleep(25 * time.Millisecond)
-		if p, err := os.FindProcess(os.Getpid()); err == nil {
-			_ = p.Signal(syscall.SIGTERM)
-		}
+		d.RequestShutdown()
 		_ = d.Close()
 	}()
 }
@@ -550,8 +579,8 @@ func bridgeHalfCloseBidirectional(uconn *hijackedUnixConn, qstream *trackedStrea
 			// Propagate QUIC transport/stream failure immediately instead of hanging local stdin copy.
 			_ = uconn.Close()
 			_ = qstream.Close()
-		} else if uc, ok := uconn.Conn.(*net.UnixConn); ok {
-			_ = uc.CloseWrite()
+		} else if cw, ok := uconn.Conn.(closeWriter); ok {
+			_ = cw.CloseWrite()
 		} else {
 			_ = uconn.Close()
 		}
@@ -636,8 +665,8 @@ func (d *Daemon) handleBridgeMetrics(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	_, _ = io.Copy(uconn, qstream)
-	if uc, ok := uconn.Conn.(*net.UnixConn); ok {
-		_ = uc.CloseWrite()
+	if cw, ok := uconn.Conn.(closeWriter); ok {
+		_ = cw.CloseWrite()
 	}
 	select {
 	case <-closedLocal:
@@ -738,21 +767,31 @@ func (c *clientBridgeConn) Read(p []byte) (int, error) {
 }
 
 func (c *clientBridgeConn) CloseWrite() error {
-	if uc, ok := c.Conn.(*net.UnixConn); ok {
-		return uc.CloseWrite()
+	if cw, ok := c.Conn.(closeWriter); ok {
+		return cw.CloseWrite()
 	}
 	return nil
 }
 
-func dialControlBridge(ctx context.Context, controlSocket string, pathAndQuery string) (*clientBridgeConn, error) {
-	sockPath := ExpandPath(controlSocket)
-	if sockPath == "" {
-		return nil, errors.New("--control-socket is required")
+func resolveClientControlToken(controlSocket string) string {
+	if tok := strings.TrimSpace(os.Getenv("SSHMON_CONTROL_TOKEN")); tok != "" {
+		return tok
 	}
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "unix", sockPath)
+	sockPath := ExpandPath(controlSocket)
+	if sockPath != "" && !strings.HasPrefix(strings.ToLower(sockPath), "tcp://") && !strings.HasPrefix(sockPath, "127.0.0.1:") {
+		if raw, err := os.ReadFile(filepath.Join(filepath.Dir(sockPath), controlTokenFile)); err == nil {
+			if tok := strings.TrimSpace(string(raw)); tok != "" {
+				return tok
+			}
+		}
+	}
+	return ""
+}
+
+func dialControlBridge(ctx context.Context, controlSocket string, pathAndQuery string) (*clientBridgeConn, error) {
+	conn, err := dialControl(ctx, controlSocket)
 	if err != nil {
-		return nil, fmt.Errorf("connect control socket %s: %w", sockPath, err)
+		return nil, err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix"+pathAndQuery, nil)
@@ -762,6 +801,9 @@ func dialControlBridge(ctx context.Context, controlSocket string, pathAndQuery s
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "sshmon-bridge")
+	if tok := resolveClientControlToken(controlSocket); tok != "" {
+		req.Header.Set(controlTokenHeader, tok)
+	}
 
 	if err := req.Write(conn); err != nil {
 		_ = conn.Close()
@@ -903,12 +945,12 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 	currentWinSize := func() (uint16, uint16) {
 		cols, rows := uint16(80), uint16(24)
 		if stdin != nil {
-			if ws, err := pty.GetsizeFull(stdin); err == nil {
-				if ws.Cols > 0 {
-					cols = ws.Cols
+			if c, r, ok := getTerminalSize(stdin); ok {
+				if c > 0 {
+					cols = c
 				}
-				if ws.Rows > 0 {
-					rows = ws.Rows
+				if r > 0 {
+					rows = r
 				}
 			}
 		}
@@ -917,7 +959,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 
 	var restoreRaw func()
 	if stdin != nil {
-		if _, err := pty.GetsizeFull(stdin); err == nil {
+		if _, _, ok := getTerminalSize(stdin); ok {
 			if restore, rerr := makeTerminalRaw(stdin); rerr == nil {
 				restoreRaw = restore
 			}
@@ -932,7 +974,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		term = "xterm-256color"
 	}
 
-	// Single persistent stdin reader & SIGWINCH watcher shared across seamless reconnections.
+	// Single persistent stdin reader & terminal resize watcher shared across seamless reconnections.
 	stdinCh := make(chan []byte, 64)
 	stdinEOF := make(chan struct{})
 	if stdin != nil {
@@ -957,9 +999,8 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		}()
 	}
 
-	sigWinch := make(chan os.Signal, 2)
-	signal.Notify(sigWinch, syscall.SIGWINCH)
-	defer signal.Stop(sigWinch)
+	winResizeCh, stopResizeWatch := watchTerminalResize(ctx, stdin)
+	defer stopResizeWatch()
 
 	const (
 		ptyKeepaliveInterval = 20 * time.Second
@@ -1079,7 +1120,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 						_ = bc.CloseWrite()
 					}
 					return
-				case <-sigWinch:
+				case <-winResizeCh:
 					c, r := currentWinSize()
 					_ = fw.WriteResize(c, r)
 				case <-ticker.C:

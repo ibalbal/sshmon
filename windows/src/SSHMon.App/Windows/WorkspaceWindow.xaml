@@ -1,0 +1,1679 @@
+<Window x:Class="SSHMon.App.Windows.WorkspaceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:SSHMon.App.Controls"
+        xmlns:local="clr-namespace:SSHMon.App.Windows"
+        Title="SSH Mon"
+        Width="1360"
+        Height="840"
+        MinWidth="960"
+        MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        PreviewKeyDown="OnWindowPreviewKeyDown"
+        Closing="OnWindowClosing"
+        StateChanged="OnWindowStateChanged">
+
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="36"
+                  ResizeBorderThickness="6"
+                  CornerRadius="8"
+                  GlassFrameThickness="0"/>
+  </WindowChrome.WindowChrome>
+
+  <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    <local:InverseBoolToVisibilityConverter x:Key="InvBoolToVis"/>
+    <local:PositiveIntToVisibilityConverter x:Key="PosIntToVis"/>
+    <local:StringNotEmptyToVisibilityConverter x:Key="StrNotEmptyToVis"/>
+    <local:ToneToBrushConverter x:Key="ToneToBrush"/>
+    <local:FractionToWidthConverter x:Key="FractionToWidth"/>
+
+    <!-- Win11 Navigation Rail Button -->
+    <Style x:Key="NavRailButtonStyle" TargetType="Button">
+      <Setter Property="Width" Value="44"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <!-- 3px Mint Vertical Active Pill -->
+              <Border x:Name="ActivePill"
+                      Width="3" Height="18"
+                      CornerRadius="1.5"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Center"
+                      Margin="1,0,0,0"
+                      Background="{DynamicResource MintBrush}"
+                      Visibility="Collapsed"/>
+              <Border x:Name="IconBg"
+                      Width="34" Height="32"
+                      CornerRadius="6"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Background="Transparent">
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="IconBg" Property="Background" Value="{DynamicResource HoverBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+              </Trigger>
+              <Trigger Property="Tag" Value="Active">
+                <Setter TargetName="ActivePill" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="IconBg" Property="Background" Value="{DynamicResource SelectedBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource MintBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Win11 Pivot Tab Button (Server / SFTP) -->
+    <Style x:Key="PivotTabButtonStyle" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="4,6"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0,4,5"/>
+              <Border x:Name="Underline" Height="2" VerticalAlignment="Bottom"
+                      CornerRadius="1" Background="{DynamicResource MintBrush}" Visibility="Collapsed"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+              </Trigger>
+              <Trigger Property="Tag" Value="Active">
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter TargetName="Underline" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Filter Chip Button -->
+    <Style x:Key="FilterChipStyle" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Padding" Value="6,2"/>
+      <Setter Property="FontSize" Value="10.5"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="4" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+              </Trigger>
+              <Trigger Property="Tag" Value="Active">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MintSoftBrush}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MintBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource MintBrush}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Hover-reveal row container for Docker Containers & Processes -->
+    <Style x:Key="TelemetryActionRowStyle" TargetType="Border">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="5,4"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- Mini Quick Action Button -->
+    <Style x:Key="MiniActionBtnStyle" TargetType="Button">
+      <Setter Property="Background" Value="{DynamicResource CardElevatedBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushStrong}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="5,1"/>
+      <Setter Property="FontSize" Value="10"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="3" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MintSoftBrush}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource MintBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource MintBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Border x:Name="RootWindowBorder"
+          BorderBrush="{DynamicResource BorderBrushSubtle}"
+          BorderThickness="1"
+          Background="{DynamicResource CanvasBrush}">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="36"/>   <!-- Merged Win11 Terminal Title-Tab Bar -->
+        <RowDefinition Height="*"/>    <!-- Main Workspace / Admin Body -->
+        <RowDefinition Height="26"/>   <!-- Compact Bottom Telemetry Bar -->
+      </Grid.RowDefinitions>
+
+      <!-- ================================================================= -->
+      <!-- ROW 0: 36px WINDOWS TERMINAL STYLE MERGED TITLE-TAB BAR           -->
+      <!-- ================================================================= -->
+      <Grid Grid.Row="0" Background="{DynamicResource ChromeBrush}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="44"/>   <!-- Aligns with Nav Rail -->
+          <ColumnDefinition Width="*"/>    <!-- Tab Strip + '+' -->
+          <ColumnDefinition Width="Auto"/> <!-- Right Utility Actions + Win11 Caption Buttons -->
+        </Grid.ColumnDefinitions>
+
+        <!-- Brand Emblem above Rail -->
+        <Grid Grid.Column="0">
+          <Border Width="22" Height="22" CornerRadius="6"
+                  Background="{DynamicResource MintSoftBrush}"
+                  BorderBrush="{DynamicResource MintBrush}"
+                  BorderThickness="1"
+                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                  ToolTip="SSH Mon · Windows 11 Native">
+            <TextBlock Text="&gt;_" FontFamily="{StaticResource MonoFont}" FontSize="10"
+                       FontWeight="Bold" Foreground="{DynamicResource MintBrush}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </Grid>
+
+        <!-- Merged Multi-Tab Strip -->
+        <Grid Grid.Column="1">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+
+          <ScrollViewer Grid.Column="0"
+                        MaxWidth="780"
+                        HorizontalScrollBarVisibility="Hidden"
+                        VerticalScrollBarVisibility="Disabled"
+                        VerticalAlignment="Bottom"
+                        WindowChrome.IsHitTestVisibleInChrome="True">
+            <ItemsControl ItemsSource="{Binding Tabs}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Orientation="Horizontal"/>
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border x:Name="TabChrome"
+                          Height="30"
+                          MinWidth="128"
+                          MaxWidth="216"
+                          Margin="2,6,2,0"
+                          CornerRadius="6,6,0,0"
+                          BorderThickness="1,1,1,0"
+                          Cursor="Hand"
+                          MouseLeftButtonDown="OnTabHeaderMouseDown">
+                    <Border.Style>
+                      <Style TargetType="Border">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
+                          </Trigger>
+                          <DataTrigger Binding="{Binding IsActive}" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSubtle}"/>
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Border.Style>
+
+                    <Grid>
+                      <Grid Margin="9,0,6,0">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="Auto"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Status / AI Spinner / Unread Green Checkmark -->
+                        <Grid Grid.Column="0" Width="14" VerticalAlignment="Center" Margin="0,0,5,0">
+                          <!-- Unread Completion Green Checkmark -->
+                          <TextBlock Text="✓" FontSize="11.5" FontWeight="Bold"
+                                     Foreground="{DynamicResource MintBrush}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                                     Visibility="{Binding HasUnreadCompletion, Converter={StaticResource BoolToVis}}"/>
+                          <!-- Busy / Connecting Spinner -->
+                          <TextBlock Text="{Binding SpinnerGlyph}" FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                     Foreground="{DynamicResource BlueBrush}"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                              <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding IsConnecting}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </TextBlock.Style>
+                          </TextBlock>
+                          <!-- Idle Status Dot -->
+                          <Ellipse Width="6" Height="6"
+                                   Fill="{Binding StatusTone, Converter={StaticResource ToneToBrush}}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Ellipse.Style>
+                              <Style TargetType="Ellipse">
+                                <Setter Property="Visibility" Value="Visible"/>
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding HasUnreadCompletion}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding IsConnecting}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </Ellipse.Style>
+                          </Ellipse>
+                        </Grid>
+
+                        <!-- Tab Title -->
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding TabTitle}"
+                                   FontSize="11.5"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                  <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                  <Setter Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+
+                        <!-- Close Tab Button -->
+                        <Button Grid.Column="2"
+                                Content="✕"
+                                FontSize="9.5"
+                                Width="18" Height="18"
+                                Margin="4,0,0,0"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Padding="0"
+                                Click="OnCloseTabClick"/>
+                      </Grid>
+
+                      <!-- OSC 9;4 Bottom 2px Progress Line -->
+                      <Grid Height="2" VerticalAlignment="Bottom"
+                            Visibility="{Binding HasProgressBar, Converter={StaticResource BoolToVis}}">
+                        <Border Background="{DynamicResource BorderBrushSubtle}"/>
+                        <Border HorizontalAlignment="Left" CornerRadius="1">
+                          <Border.Width>
+                            <MultiBinding Converter="{StaticResource FractionToWidth}">
+                              <Binding Path="ProgressFraction"/>
+                              <Binding RelativeSource="{RelativeSource AncestorType=Grid}" Path="ActualWidth"/>
+                            </MultiBinding>
+                          </Border.Width>
+                          <Border.Style>
+                            <Style TargetType="Border">
+                              <Setter Property="Background" Value="{DynamicResource MintBrush}"/>
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsProgressIndeterminate}" Value="True">
+                                  <Setter Property="Background" Value="{DynamicResource CopperBrush}"/>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Border.Style>
+                        </Border>
+                      </Grid>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+
+          <!-- '+' New Tab Button -->
+          <Button Grid.Column="1"
+                  Content="+"
+                  FontSize="14"
+                  Width="28" Height="26"
+                  VerticalAlignment="Bottom"
+                  Margin="4,0,4,2"
+                  Style="{StaticResource SubtleButtonStyle}"
+                  Padding="0"
+                  WindowChrome.IsHitTestVisibleInChrome="True"
+                  ToolTip="新建终端标签页 (Ctrl+T)"
+                  Click="OnNewTabClick"/>
+        </Grid>
+
+        <!-- Titlebar Right Utility Controls & Win11 Caption Buttons -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                    WindowChrome.IsHitTestVisibleInChrome="True">
+          <Button x:Name="SplitToggleBtn"
+                  Style="{StaticResource SubtleButtonStyle}"
+                  Padding="8,4" Margin="0,0,2,0"
+                  ToolTip="左右分屏终端 (Alt+Shift+D)"
+                  Click="OnToggleSplitClick">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="◫" FontSize="12" Margin="0,0,4,0"/>
+              <TextBlock Text="分屏" FontSize="11.5"/>
+            </StackPanel>
+          </Button>
+
+          <Button Style="{StaticResource SubtleButtonStyle}"
+                  Padding="8,4" Margin="0,0,2,0"
+                  ToolTip="快速命令面板 (Ctrl+K)"
+                  Click="OnOpenCommandPaletteClick">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="🔍" FontSize="11" Margin="0,0,4,0"/>
+              <TextBlock Text="Ctrl+K" FontFamily="{StaticResource MonoFont}" FontSize="10.5"/>
+            </StackPanel>
+          </Button>
+
+          <Button Style="{StaticResource SubtleButtonStyle}"
+                  Padding="8,4" Margin="0,0,8,0"
+                  ToolTip="切换桌面常驻监控浮窗 (Ctrl+Alt+M)"
+                  Click="OnToggleDesktopResidencyClick">
+            <StackPanel Orientation="Horizontal">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource MintBrush}" Margin="0,0,5,0"/>
+              <TextBlock Text="桌面常驻" FontSize="11.5"/>
+            </StackPanel>
+          </Button>
+
+          <!-- Standard Win11 Caption Three-Buttons -->
+          <Button Content="─" Style="{StaticResource CaptionButtonStyle}" Click="OnMinimizeClick" ToolTip="最小化"/>
+          <Button x:Name="MaximizeBtn" Content="□" Style="{StaticResource CaptionButtonStyle}" Click="OnMaximizeRestoreClick" ToolTip="最大化/还原"/>
+          <Button Content="✕" Style="{StaticResource CaptionCloseButtonStyle}" Click="OnCloseWindowClick" ToolTip="关闭"/>
+        </StackPanel>
+      </Grid>
+
+      <!-- ================================================================= -->
+      <!-- ROW 1: 44px NAV RAIL + (WORKSPACE 3-COL  OR  ADMIN VIEW HOST)     -->
+      <!-- ================================================================= -->
+      <Grid Grid.Row="1">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="44"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 44px Win11 Navigation Rail -->
+        <Border Grid.Column="0"
+                Background="{DynamicResource RailBrush}"
+                BorderBrush="{DynamicResource BorderBrushSubtle}"
+                BorderThickness="0,1,1,0">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" Margin="0,6,0,0">
+              <Button x:Name="RailWorkspaceBtn" Style="{StaticResource NavRailButtonStyle}"
+                      Tag="Active" ToolTip="终端工作台 (Ctrl+1)" Click="OnNavWorkspaceClick">
+                <TextBlock Text="&gt;_" FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold"/>
+              </Button>
+              <Button x:Name="RailMeshBtn" Style="{StaticResource NavRailButtonStyle}"
+                      ToolTip="Mesh 组网互联 (Ctrl+2)" Click="OnNavMeshClick">
+                <TextBlock Text="❖" FontSize="14"/>
+              </Button>
+              <Button x:Name="RailJumpBtn" Style="{StaticResource NavRailButtonStyle}"
+                      ToolTip="跳板通道管理 (Ctrl+3)" Click="OnNavJumpClick">
+                <TextBlock Text="⇄" FontSize="14"/>
+              </Button>
+              <Button x:Name="RailAlertsBtn" Style="{StaticResource NavRailButtonStyle}"
+                      ToolTip="阈值告警与历史 (Ctrl+4)" Click="OnNavAlertsClick">
+                <Grid>
+                  <TextBlock Text="⚑" FontSize="13"/>
+                  <Border Width="6" Height="6" CornerRadius="3"
+                          Background="{DynamicResource CoralBrush}"
+                          HorizontalAlignment="Right" VerticalAlignment="Top"
+                          Margin="0,-1,-2,0"
+                          Visibility="{Binding AlertCount, Converter={StaticResource PosIntToVis}}"/>
+                </Grid>
+              </Button>
+            </StackPanel>
+
+            <StackPanel Grid.Row="1" Margin="0,0,0,6">
+              <Button Style="{StaticResource NavRailButtonStyle}"
+                      ToolTip="切换深色 / 浅色主题" Click="OnQuickToggleThemeClick">
+                <TextBlock x:Name="ThemeGlyphText" Text="☾" FontSize="13"/>
+              </Button>
+              <Button x:Name="RailSettingsBtn" Style="{StaticResource NavRailButtonStyle}"
+                      ToolTip="全局设置与备份 (Ctrl+,)" Click="OnNavSettingsClick">
+                <TextBlock Text="⚙" FontSize="14"/>
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- Main Right Body Container -->
+        <Grid Grid.Column="1">
+
+          <!-- 1) WIDE TERMINAL WORKSPACE (3 Columns: 210px Left + >=68% Terminal + 228px Right) -->
+          <Grid x:Name="WorkspaceGrid">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition x:Name="LeftSidebarCol" Width="210" MinWidth="180" MaxWidth="280"/>
+              <ColumnDefinition x:Name="LeftSplitterCol" Width="4"/>
+              <ColumnDefinition Width="*" MinWidth="420"/>
+              <ColumnDefinition x:Name="RightSplitterCol" Width="4"/>
+              <ColumnDefinition x:Name="RightMonitorCol" Width="228" MinWidth="204" MaxWidth="280"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- ========================================================= -->
+            <!-- LEFT COMPACT SIDEBAR (210px): Servers / SFTP Pivot       -->
+            <!-- ========================================================= -->
+            <Border x:Name="LeftSidebarBorder"
+                    Grid.Column="0"
+                    Background="{DynamicResource SidebarBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="0,1,1,0">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="34"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Win11 Pivot Underline Switcher -->
+                <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,0,0,1" Padding="8,0">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PivotServersBtn" Grid.Column="0" Content="服务器"
+                            Style="{StaticResource PivotTabButtonStyle}" Tag="Active"
+                            Margin="0,0,10,0" Click="OnPivotServersClick"/>
+                    <Button x:Name="PivotSftpBtn" Grid.Column="1" Content="SFTP"
+                            Style="{StaticResource PivotTabButtonStyle}"
+                            Click="OnPivotSftpClick"/>
+                    <Button Grid.Column="3" Content="+" FontSize="14" Width="24" Height="24"
+                            Style="{StaticResource SubtleButtonStyle}" Padding="0"
+                            ToolTip="添加新服务器" Click="OnAddServerClick"/>
+                  </Grid>
+                </Border>
+
+                <!-- PIVOT A: SERVERS LIST -->
+                <Grid x:Name="ServersPane" Grid.Row="1">
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                  </Grid.RowDefinitions>
+
+                  <!-- Search Input -->
+                  <Grid Grid.Row="0" Margin="8,8,8,6">
+                    <TextBox x:Name="HostSearchBox"
+                             Style="{StaticResource FluentTextBoxStyle}"
+                             Padding="8,4" FontSize="11.5"
+                             TextChanged="OnHostSearchTextChanged"/>
+                    <TextBlock Text="筛选服务器…"
+                               IsHitTestVisible="False"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               FontSize="11.5"
+                               VerticalAlignment="Center"
+                               Margin="9,0,0,0">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Setter Property="Visibility" Value="Collapsed"/>
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Text, ElementName=HostSearchBox}" Value="">
+                              <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                  </Grid>
+
+                  <!-- Filter Chips: 全部 / 在线 / 异常 / 离线 -->
+                  <UniformGrid Grid.Row="1" Columns="4" Margin="8,0,8,6">
+                    <Button x:Name="FilterAllBtn" Content="全部" Style="{StaticResource FilterChipStyle}" Tag="Active" Click="OnFilterClick"/>
+                    <Button x:Name="FilterOnlineBtn" Content="在线" Style="{StaticResource FilterChipStyle}" Click="OnFilterClick"/>
+                    <Button x:Name="FilterAlertBtn" Content="异常" Style="{StaticResource FilterChipStyle}" Click="OnFilterClick"/>
+                    <Button x:Name="FilterOfflineBtn" Content="离线" Style="{StaticResource FilterChipStyle}" Click="OnFilterClick"/>
+                  </UniformGrid>
+
+                  <!-- Demo Mode Subtle Banner -->
+                  <Border Grid.Row="2"
+                          Margin="8,0,8,6"
+                          Padding="8,5"
+                          CornerRadius="5"
+                          Background="{DynamicResource MintSoftBrush}"
+                          BorderBrush="{DynamicResource MintBrush}"
+                          BorderThickness="1"
+                          Visibility="{Binding IsDemoMode, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Text="Demo 体验模式" FontSize="10.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource MintBrush}" VerticalAlignment="Center"/>
+                      <Button Grid.Column="1" Content="+ 真实主机" FontSize="10"
+                              Style="{StaticResource MiniActionBtnStyle}"
+                              Click="OnAddServerClick"/>
+                    </Grid>
+                  </Border>
+
+                  <!-- Host Cards List -->
+                  <ListBox x:Name="HostListBox"
+                           Grid.Row="3"
+                           Background="Transparent"
+                           BorderThickness="0"
+                           Padding="6,0,6,8"
+                           HorizontalContentAlignment="Stretch"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           SelectionChanged="OnHostSelectionChanged"
+                           MouseDoubleClick="OnHostDoubleClick">
+                    <ListBox.ItemContainerStyle>
+                      <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0"/>
+                        <Setter Property="Margin" Value="0,1.5"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="0"/>
+                        <Setter Property="Template">
+                          <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                              <Border x:Name="ItemBd"
+                                      CornerRadius="6"
+                                      Padding="8,6"
+                                      Background="Transparent"
+                                      BorderBrush="Transparent"
+                                      BorderThickness="1">
+                                <ContentPresenter/>
+                              </Border>
+                              <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                  <Setter TargetName="ItemBd" Property="Background" Value="{DynamicResource HoverBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                  <Setter TargetName="ItemBd" Property="Background" Value="{DynamicResource SelectedBrush}"/>
+                                  <Setter TargetName="ItemBd" Property="BorderBrush" Value="{DynamicResource BorderBrushStrong}"/>
+                                </Trigger>
+                              </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                          </Setter.Value>
+                        </Setter>
+                      </Style>
+                    </ListBox.ItemContainerStyle>
+
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Background="Transparent">
+                          <Grid.ContextMenu>
+                            <ContextMenu>
+                              <MenuItem Header="打开终端标签页" Click="OnHostCtxOpenTerminal"/>
+                              <MenuItem Header="新窗口打开终端" Click="OnHostCtxOpenNewWindow"/>
+                              <MenuItem Header="打开 SFTP 文件" Click="OnHostCtxOpenSftp"/>
+                              <MenuItem Header="弹出独立监控浮窗" Click="OnHostCtxDetachedWidget"/>
+                              <Separator/>
+                              <MenuItem Header="启动 / 重连监控" Click="OnHostCtxStartMonitor"/>
+                              <MenuItem Header="停止监控" Click="OnHostCtxStopMonitor"/>
+                              <Separator/>
+                              <MenuItem Header="编辑服务器配置" Click="OnHostCtxEdit"/>
+                              <MenuItem Header="重置主机指纹信任" Click="OnHostCtxResetTrust"/>
+                              <MenuItem Header="清除已保存凭据" Click="OnHostCtxForgetCreds"/>
+                              <Separator/>
+                              <MenuItem Header="删除服务器" Click="OnHostCtxDelete"/>
+                            </ContextMenu>
+                          </Grid.ContextMenu>
+
+                          <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                          </Grid.RowDefinitions>
+
+                          <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="Auto"/>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse Width="7" Height="7"
+                                     Fill="{Binding StatusTone, Converter={StaticResource ToneToBrush}}"
+                                     VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding DisplayName}"
+                                       FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Padding="3,0" FontSize="11"
+                                    Click="OnToggleStarClick"
+                                    ToolTip="星标置顶">
+                              <TextBlock>
+                                <TextBlock.Style>
+                                  <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="☆"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding IsStarred}" Value="True">
+                                        <Setter Property="Text" Value="★"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource CopperBrush}"/>
+                                      </DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </TextBlock.Style>
+                              </TextBlock>
+                            </Button>
+                          </Grid>
+
+                          <Grid Grid.Row="1" Margin="13,3,0,0">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding RouteSummary}"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding CompactMetricsText}"
+                                       FontFamily="{StaticResource MonoFont}"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="6,0,0,0"/>
+                          </Grid>
+                        </Grid>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+
+                <!-- PIVOT B: SFTP FILE BROWSER -->
+                <Grid x:Name="SftpPaneView" Grid.Row="1" Visibility="Collapsed" DataContext="{Binding SftpPane}">
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+
+                  <!-- Follow Terminal CWD + Hidden Files Toggle -->
+                  <Grid Grid.Row="0" Margin="8,7,8,4">
+                    <CheckBox IsChecked="{Binding FollowTerminalDirectory}"
+                              Foreground="{DynamicResource TextSecondaryBrush}"
+                              FontSize="11" Content="跟随终端目录"/>
+                    <CheckBox HorizontalAlignment="Right"
+                              IsChecked="{Binding ShowHiddenFiles}"
+                              Foreground="{DynamicResource TextMutedBrush}"
+                              FontSize="10.5" Content=".*"/>
+                  </Grid>
+
+                  <!-- Action Toolbar: Up / Mkdir / Upload / Refresh -->
+                  <UniformGrid Grid.Row="1" Columns="4" Margin="8,0,8,5">
+                    <Button Content="↑ 上级" Style="{StaticResource SubtleButtonStyle}" Padding="2,3" FontSize="10.5" Click="OnSftpUpClick"/>
+                    <Button Content="+ 新建" Style="{StaticResource SubtleButtonStyle}" Padding="2,3" FontSize="10.5" Click="OnSftpNewFolderClick"/>
+                    <Button Content="⬆ 上传" Style="{StaticResource SubtleButtonStyle}" Padding="2,3" FontSize="10.5" Click="OnSftpUploadClick"/>
+                    <Button Content="↻ 刷新" Style="{StaticResource SubtleButtonStyle}" Padding="2,3" FontSize="10.5" Click="OnSftpRefreshClick"/>
+                  </UniformGrid>
+
+                  <!-- Breadcrumbs -->
+                  <Border Grid.Row="2" Margin="8,0,8,5" Padding="6,4"
+                          Background="{DynamicResource CanvasBrush}"
+                          BorderBrush="{DynamicResource BorderBrushSubtle}"
+                          BorderThickness="1" CornerRadius="4">
+                    <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                      <ItemsControl ItemsSource="{Binding Breadcrumbs}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal"/>
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                              <Button Content="{Binding Title}"
+                                      Style="{StaticResource SubtleButtonStyle}"
+                                      Padding="3,1" FontSize="10.5"
+                                      FontFamily="{StaticResource MonoFont}"
+                                      Click="OnSftpBreadcrumbClick"/>
+                              <TextBlock Text="/" FontSize="10" Foreground="{DynamicResource TextMutedBrush}"
+                                         VerticalAlignment="Center"
+                                         Visibility="{Binding IsLast, Converter={StaticResource InvBoolToVis}}"/>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </Border>
+
+                  <!-- SFTP Error Banner -->
+                  <Border Grid.Row="3" Margin="8,0,8,4" Padding="6,4" CornerRadius="4"
+                          Background="{DynamicResource CoralSoftBrush}"
+                          Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding ErrorMessage}" FontSize="10.5"
+                               Foreground="{DynamicResource CoralBrush}" TextWrapping="Wrap"/>
+                  </Border>
+
+                  <!-- Remote File List (Drop Windows files directly to upload!) -->
+                  <ListBox x:Name="SftpFileListBox"
+                           Grid.Row="4"
+                           ItemsSource="{Binding Entries}"
+                           Background="Transparent"
+                           BorderThickness="0"
+                           Padding="6,0,6,6"
+                           AllowDrop="True"
+                           Drop="OnSftpFilesDrop"
+                           DragOver="OnSftpDragOver"
+                           HorizontalContentAlignment="Stretch"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           MouseDoubleClick="OnSftpEntryDoubleClick">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <Grid Margin="0,1">
+                          <Grid.ContextMenu>
+                            <ContextMenu>
+                              <MenuItem Header="在线文本编辑" Click="OnSftpCtxEditText"/>
+                              <MenuItem Header="下载到本地…" Click="OnSftpCtxDownload"/>
+                              <Separator/>
+                              <MenuItem Header="重命名…" Click="OnSftpCtxRename"/>
+                              <MenuItem Header="修改权限 (chmod)…" Click="OnSftpCtxChmod"/>
+                              <Separator/>
+                              <MenuItem Header="删除" Click="OnSftpCtxDelete"/>
+                            </ContextMenu>
+                          </Grid.ContextMenu>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Text="{Binding IconGlyph}" FontSize="11.5" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11.5"
+                                     Foreground="{DynamicResource TextPrimaryBrush}"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                          <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontFamily="{StaticResource MonoFont}"
+                                     FontSize="10" Foreground="{DynamicResource TextMutedBrush}"
+                                     Margin="6,0,0,0" VerticalAlignment="Center"/>
+                        </Grid>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+
+                  <!-- Bottom Transfer Queue -->
+                  <Border Grid.Row="5"
+                          BorderBrush="{DynamicResource BorderBrushSubtle}"
+                          BorderThickness="0,1,0,0"
+                          Background="{DynamicResource ChromeBrush}"
+                          Padding="8,6"
+                          Visibility="{Binding HasTransfers, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                      <Grid Margin="0,0,0,4">
+                        <TextBlock Text="传输队列 (并发 8)" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <Button HorizontalAlignment="Right" Content="清空"
+                                Style="{StaticResource SubtleButtonStyle}" Padding="4,1" FontSize="10"
+                                Click="OnSftpClearTransfersClick"/>
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding Transfers}" MaxHeight="96">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Grid Margin="0,2">
+                              <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="3"/>
+                              </Grid.RowDefinitions>
+                              <Grid>
+                                <Grid.ColumnDefinitions>
+                                  <ColumnDefinition Width="Auto"/>
+                                  <ColumnDefinition Width="*"/>
+                                  <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding DirectionGlyph}" FontSize="10" Foreground="{DynamicResource MintBrush}" Margin="0,0,4,0"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FileName}" FontSize="10.5"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="2" Text="{Binding StatusText}" FontFamily="{StaticResource MonoFont}"
+                                           FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" Margin="4,0,0,0"/>
+                              </Grid>
+                              <ProgressBar Grid.Row="1" Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}"
+                                           Height="2.5" Foreground="{DynamicResource MintBrush}" Background="{DynamicResource BorderBrushSubtle}" BorderThickness="0"/>
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </Grid>
+            </Border>
+
+            <!-- Left GridSplitter -->
+            <GridSplitter x:Name="LeftSplitter" Grid.Column="1" Width="4" HorizontalAlignment="Stretch"
+                          Background="Transparent" Cursor="SizeWE"/>
+
+            <!-- ========================================================= -->
+            <!-- CENTER ULTRA-WIDE NATIVE TERMINAL MAIN AREA (>= 68%)      -->
+            <!-- ========================================================= -->
+            <Border Grid.Column="2"
+                    Background="{DynamicResource TerminalBgBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="0,1,0,0">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="26"/>   <!-- Compact 24-26px Terminal Info Strip -->
+                  <RowDefinition Height="Auto"/> <!-- Multiline Paste Guard Banner -->
+                  <RowDefinition Height="Auto"/> <!-- Broadcast Input Warning Banner -->
+                  <RowDefinition Height="*"/>    <!-- NativeTerminalControl Deck + Overlays -->
+                </Grid.RowDefinitions>
+
+                <!-- Top Compact Info Strip -->
+                <Border Grid.Row="0"
+                        Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSubtle}"
+                        BorderThickness="0,0,0,1"
+                        Padding="10,0">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Route Mode Badge + Remote Path -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Border Background="{DynamicResource MintSoftBrush}" CornerRadius="3" Padding="5,1" Margin="0,0,8,0">
+                        <TextBlock Text="{Binding ActiveTab.RouteLabel, FallbackValue=就绪}"
+                                   FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource MintBrush}"/>
+                      </Border>
+                      <Button Style="{StaticResource SubtleButtonStyle}" Padding="4,1"
+                              ToolTip="点击同步 SFTP 到此目录"
+                              Click="OnSyncSftpFromTerminalPathClick">
+                        <TextBlock Text="{Binding ActiveTab.CurrentDirectory, FallbackValue=~}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   MaxWidth="260" TextTrimming="CharacterEllipsis"/>
+                      </Button>
+                      <Border Background="{DynamicResource MintSoftBrush}" CornerRadius="3" Padding="5,1" Margin="8,0,0,0"
+                              Visibility="{Binding ActiveTab.CopiedNotice, FallbackValue=Collapsed, Converter={StaticResource StrNotEmptyToVis}}">
+                        <TextBlock Text="{Binding ActiveTab.CopiedNotice}" FontSize="10" Foreground="{DynamicResource MintBrush}"/>
+                      </Border>
+                    </StackPanel>
+
+                    <!-- Subtle Ergonomics Hint -->
+                    <TextBlock Grid.Column="1"
+                               Text="划词即复制 · 右键粘贴 · Alt+拖拽强选"
+                               FontSize="10.5"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"/>
+
+                    <!-- Terminal Quick Tools: Broadcast, Find, Clear, Reconnect -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button x:Name="BroadcastBtn"
+                              Style="{StaticResource SubtleButtonStyle}"
+                              Padding="6,2" FontSize="11" Margin="0,0,2,0"
+                              ToolTip="广播输入到所有已连接标签页"
+                              Click="OnToggleBroadcastClick">
+                        <StackPanel Orientation="Horizontal">
+                          <Ellipse x:Name="BroadcastDot" Width="6" Height="6" Fill="{DynamicResource TextMutedBrush}" Margin="0,0,4,0"/>
+                          <TextBlock Text="广播"/>
+                        </StackPanel>
+                      </Button>
+                      <Button Content="查找" Style="{StaticResource SubtleButtonStyle}" Padding="6,2" FontSize="11"
+                              ToolTip="全缓冲搜索 (Ctrl+Shift+F)" Click="OnOpenSearchClick"/>
+                      <Button Content="清屏" Style="{StaticResource SubtleButtonStyle}" Padding="6,2" FontSize="11"
+                              ToolTip="清空终端缓冲" Click="OnClearTerminalClick"/>
+                      <Button Content="重连" Style="{StaticResource SubtleButtonStyle}" Padding="6,2" FontSize="11"
+                              ToolTip="重新连接当前终端" Click="OnReconnectTerminalClick"/>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <!-- Multiline Paste Safety Confirmation Bar -->
+                <Border Grid.Row="1"
+                        Background="{DynamicResource CopperSoftBrush}"
+                        BorderBrush="{DynamicResource CopperBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="10,6"
+                        Visibility="{Binding ActiveTab.HasPendingMultilinePaste, FallbackValue=Collapsed, Converter={StaticResource BoolToVis}}">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}">
+                        <Run Text="多行粘贴安全确认（共 "/>
+                        <Run Text="{Binding ActiveTab.PendingPasteLineCount, Mode=OneWay}"/>
+                        <Run Text=" 行，可能包含自动执行的换行符）："/>
+                      </TextBlock>
+                      <TextBlock Text="{Binding ActiveTab.PendingPastePreview}"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                 TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                      <Button Content="取消" Style="{StaticResource OutlineButtonStyle}" Padding="8,3" FontSize="11"
+                              Margin="0,0,6,0" Click="OnCancelMultilinePasteClick"/>
+                      <Button Content="确认粘贴" Style="{StaticResource AccentButtonStyle}" Padding="10,3" FontSize="11"
+                              Click="OnConfirmMultilinePasteClick"/>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <!-- Broadcast Input Warning Banner -->
+                <Border Grid.Row="2"
+                        Background="{DynamicResource CopperSoftBrush}"
+                        BorderBrush="{DynamicResource CopperBrush}"
+                        BorderThickness="0,0,0,1"
+                        Padding="10,5"
+                        Visibility="{Binding IsBroadcastMode, Converter={StaticResource BoolToVis}}">
+                  <Grid>
+                    <TextBlock Text="⚠ 广播输入模式已开启：你的键盘输入将同步发送到所有已连接的终端标签页"
+                               FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource CopperBrush}" VerticalAlignment="Center"/>
+                    <Button HorizontalAlignment="Right" Content="关闭广播"
+                            Style="{StaticResource OutlineButtonStyle}" Padding="8,2" FontSize="10.5"
+                            Click="OnToggleBroadcastClick"/>
+                  </Grid>
+                </Border>
+
+                <!-- Terminal Host Deck + Floating Overlays -->
+                <Border Grid.Row="3">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="BorderThickness" Value="0"/>
+                      <Setter Property="BorderBrush" Value="Transparent"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsBroadcastMode}" Value="True">
+                          <Setter Property="BorderThickness" Value="2"/>
+                          <Setter Property="BorderBrush" Value="{DynamicResource CopperBrush}"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+
+                  <Grid>
+                    <!-- Persistent Deck hosting all open NativeTerminalControl instances without Unloaded! -->
+                    <Grid x:Name="TerminalDeckGrid">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="PrimaryTermCol" Width="*"/>
+                        <ColumnDefinition x:Name="SplitTermSplitterCol" Width="0"/>
+                        <ColumnDefinition x:Name="SecondaryTermCol" Width="0"/>
+                      </Grid.ColumnDefinitions>
+
+                      <GridSplitter x:Name="SplitTermSplitter"
+                                    Grid.Column="1"
+                                    Width="4"
+                                    HorizontalAlignment="Stretch"
+                                    Background="{DynamicResource BorderBrushStrong}"
+                                    Visibility="Collapsed"
+                                    Cursor="SizeWE"/>
+                    </Grid>
+
+                    <!-- Empty State when no tabs open -->
+                    <Border Background="{DynamicResource TerminalBgBrush}"
+                            Visibility="{Binding HasTabs, Converter={StaticResource InvBoolToVis}}">
+                      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="&gt;_" FontFamily="{StaticResource MonoFont}" FontSize="34"
+                                   Foreground="{DynamicResource MintBrush}" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                        <TextBlock Text="双击左侧服务器或点击新建终端开始会话"
+                                   FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,14"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                          <Button Content="新建终端标签页" Style="{StaticResource AccentButtonStyle}" Margin="0,0,8,0" Click="OnNewTabClick"/>
+                          <Button Content="添加服务器" Style="{StaticResource OutlineButtonStyle}" Click="OnAddServerClick"/>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- Floating Terminal Find Bar (Ctrl+Shift+F) -->
+                    <Border x:Name="SearchOverlayBar"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,10,14,0"
+                            Padding="8,6"
+                            CornerRadius="6"
+                            Background="{DynamicResource OverlaySurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderBrushStrong}"
+                            BorderThickness="1"
+                            Visibility="{Binding ActiveTab.IsSearchOpen, FallbackValue=Collapsed, Converter={StaticResource BoolToVis}}">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBox x:Name="TerminalSearchInput"
+                                 Width="190"
+                                 Style="{StaticResource FluentTextBoxStyle}"
+                                 Padding="7,3" FontSize="11.5"
+                                 Text="{Binding ActiveTab.SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                 KeyDown="OnTerminalSearchKeyDown"/>
+                        <TextBlock Text="{Binding ActiveTab.SearchMatchSummary}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="11"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   VerticalAlignment="Center" Margin="8,0,6,0" MinWidth="34"/>
+                        <Button Content="↑" Style="{StaticResource SubtleButtonStyle}" Padding="5,2" Click="OnSearchPrevClick" ToolTip="上一个"/>
+                        <Button Content="↓" Style="{StaticResource SubtleButtonStyle}" Padding="5,2" Click="OnSearchNextClick" ToolTip="下一个"/>
+                        <Button Content="✕" Style="{StaticResource SubtleButtonStyle}" Padding="5,2" Margin="2,0,0,0" Click="OnSearchCloseClick" ToolTip="关闭 (Esc)"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- Scrollback Jump-to-Bottom Pill -->
+                    <Button HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,16,14"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Padding="10,4" FontSize="11"
+                            Visibility="{Binding ActiveTab.IsScrolledBack, FallbackValue=Collapsed, Converter={StaticResource BoolToVis}}"
+                            Click="OnScrollToBottomClick">
+                      <TextBlock Text="↓ 回到终端底部"/>
+                    </Button>
+
+                    <!-- Inline SFTP UTF-8 Text Editor Overlay (Ctrl+S save) -->
+                    <Border DataContext="{Binding SftpPane}"
+                            Background="{DynamicResource PanelBrush}"
+                            BorderBrush="{DynamicResource BorderBrushStrong}"
+                            BorderThickness="1"
+                            Margin="14"
+                            CornerRadius="8"
+                            Visibility="{Binding IsEditorOpen, Converter={StaticResource BoolToVis}}">
+                      <Grid>
+                        <Grid.RowDefinitions>
+                          <RowDefinition Height="38"/>
+                          <RowDefinition Height="*"/>
+                          <RowDefinition Height="26"/>
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Background="{DynamicResource ChromeBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,0,0,1"
+                                CornerRadius="8,8,0,0" Padding="12,0">
+                          <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                              <TextBlock Text="📄" Margin="0,0,6,0"/>
+                              <TextBlock Text="{Binding EditorFilePath}" FontFamily="{StaticResource MonoFont}"
+                                         FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                              <TextBlock Text=" ●" Foreground="{DynamicResource CopperBrush}" FontSize="12"
+                                         Visibility="{Binding EditorIsDirty, Converter={StaticResource BoolToVis}}"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                              <Button Content="保存 (Ctrl+S)" Style="{StaticResource AccentButtonStyle}"
+                                      Padding="10,4" FontSize="11.5" Margin="0,0,6,0"
+                                      Click="OnSftpEditorSaveClick"/>
+                              <Button Content="关闭" Style="{StaticResource OutlineButtonStyle}"
+                                      Padding="8,4" FontSize="11.5"
+                                      Click="OnSftpEditorCloseClick"/>
+                            </StackPanel>
+                          </Grid>
+                        </Border>
+
+                        <TextBox x:Name="SftpInlineEditorBox"
+                                 Grid.Row="1"
+                                 Text="{Binding EditorContent, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True"
+                                 AcceptsTab="True"
+                                 TextWrapping="NoWrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 Background="{DynamicResource TerminalBgBrush}"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                 CaretBrush="{DynamicResource MintBrush}"
+                                 BorderThickness="0"
+                                 Padding="12,10"
+                                 FontFamily="{StaticResource MonoFont}"
+                                 FontSize="12.5"
+                                 KeyDown="OnSftpEditorKeyDown"/>
+
+                        <Border Grid.Row="2" Background="{DynamicResource ChromeBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,1,0,0"
+                                CornerRadius="0,0,8,8" Padding="12,0">
+                          <TextBlock Text="{Binding EditorStatusText}" FontSize="11"
+                                     Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                        </Border>
+                      </Grid>
+                    </Border>
+                  </Grid>
+                </Border>
+              </Grid>
+            </Border>
+
+            <!-- Right GridSplitter -->
+            <GridSplitter x:Name="RightSplitter" Grid.Column="3" Width="4" HorizontalAlignment="Stretch"
+                          Background="Transparent" Cursor="SizeWE"/>
+
+            <!-- ========================================================= -->
+            <!-- RIGHT HIGH-DENSITY TELEMETRY COLUMN (228px, 6 Modules)    -->
+            <!-- ========================================================= -->
+            <Border x:Name="RightMonitorBorder"
+                    Grid.Column="4"
+                    Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="1,1,0,0">
+              <Grid DataContext="{Binding SelectedHost}">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Telemetry Host Header -->
+                <Border Grid.Row="0" Padding="10,8" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,0,0,1">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                      <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="7" Height="7" Fill="{Binding StatusTone, Converter={StaticResource ToneToBrush}}"
+                                 VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Text="{Binding DisplayName, FallbackValue=未选择主机}"
+                                   FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                      </StackPanel>
+                      <TextBlock Text="{Binding OsSummary, FallbackValue=--}"
+                                 FontSize="10" Foreground="{DynamicResource TextMutedBrush}"
+                                 Margin="13,2,0,0" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                      <Button x:Name="HistoryToggleBtn" Content="1h" Style="{StaticResource SubtleButtonStyle}"
+                              Padding="5,2" FontSize="10.5" FontFamily="{StaticResource MonoFont}"
+                              ToolTip="展开 SQLite 1h / 24h 历史趋势" Click="OnToggleHistoryDrawerClick"/>
+                      <Button Content="⧉" Style="{StaticResource SubtleButtonStyle}"
+                              Padding="5,2" FontSize="11.5"
+                              ToolTip="弹出该主机独立桌面监控浮窗" Click="OnPopoutDetachedWidgetClick"/>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <!-- 6 High-Density Telemetry Modules -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="8,8,8,10">
+                  <StackPanel>
+                    <!-- Expandable 1h / 24h SQLite History Card -->
+                    <Border x:Name="HistoryDrawerCard" Visibility="Collapsed"
+                            Style="{StaticResource SettingsCardStyle}" Padding="8" Margin="0,0,0,7">
+                      <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                          <TextBlock Text="历史趋势 (SQLite)" FontSize="10.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="History1hBtn" Content="1h" Style="{StaticResource FilterChipStyle}" Tag="Active"
+                                    Click="OnHistoryRange1hClick"/>
+                            <Button x:Name="History24hBtn" Content="24h" Style="{StaticResource FilterChipStyle}"
+                                    Click="OnHistoryRange24hClick"/>
+                          </StackPanel>
+                        </Grid>
+                        <controls:SparklineChart x:Name="HistorySparkline"
+                                                 Height="54"
+                                                 FixedMaximum="100"
+                                                 ShowReferenceGrid="True"
+                                                 PrimaryBrush="{DynamicResource MintBrush}"
+                                                 SecondaryBrush="{DynamicResource BlueBrush}"/>
+                        <TextBlock x:Name="HistorySummaryText" Text="已保留断线空隙 · 绿 CPU / 蓝 内存"
+                                   FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- MODULE 1 & 2: CPU (Click to expand 8-Core Heatmap!) & MEMORY -->
+                    <Border Style="{StaticResource SettingsCardStyle}" Padding="9,8" Margin="0,0,0,7"
+                            Cursor="Hand" MouseLeftButtonDown="OnCpuCardClick"
+                            ToolTip="点击原地展开/折叠多核 CPU 热力微格">
+                      <StackPanel>
+                        <Grid>
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="CPU" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <TextBlock x:Name="CpuCoreExpandHint" Text=" ▾" FontSize="10" Foreground="{DynamicResource TextMutedBrush}"/>
+                          </StackPanel>
+                          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <TextBlock Text="{Binding TempText, FallbackValue=--}" FontFamily="{StaticResource MonoFont}"
+                                       FontSize="10" Foreground="{DynamicResource CopperBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding CpuText, FallbackValue=--}" FontFamily="{StaticResource MonoFont}"
+                                       FontSize="13" FontWeight="Bold" Foreground="{DynamicResource MintBrush}"/>
+                          </StackPanel>
+                        </Grid>
+
+                        <controls:SparklineChart Height="32" Margin="0,5,0,4"
+                                                 FixedMaximum="100"
+                                                 PrimaryValues="{Binding CpuHistory60s}"
+                                                 PrimaryBrush="{DynamicResource MintBrush}"/>
+
+                        <TextBlock Text="{Binding LoadText, FallbackValue=Load --}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+
+                        <!-- Expandable 8-Core CPU Heatmap Micro-Grid -->
+                        <ItemsControl x:Name="PerCoreHeatmapPanel"
+                                      Visibility="Collapsed"
+                                      ItemsSource="{Binding PerCoreHeatmap}"
+                                      Margin="0,7,0,0">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <UniformGrid Columns="4"/>
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Border Margin="1.5" Padding="3,3" CornerRadius="3"
+                                      Background="{DynamicResource CanvasBrush}"
+                                      BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
+                                <StackPanel>
+                                  <Grid>
+                                    <TextBlock Text="{Binding Label}" FontFamily="{StaticResource MonoFont}"
+                                               FontSize="8.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                                    <TextBlock Text="{Binding PercentText}" FontFamily="{StaticResource MonoFont}"
+                                               FontSize="8.5" HorizontalAlignment="Right"
+                                               Foreground="{Binding HeatTone, Converter={StaticResource ToneToBrush}}"/>
+                                  </Grid>
+                                  <Border Height="3" CornerRadius="1.5" Margin="0,2,0,0"
+                                          Background="{Binding HeatTone, Converter={StaticResource ToneToBrush}}"
+                                          Opacity="{Binding BarOpacity}"/>
+                                </StackPanel>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- MODULE 2: MEMORY -->
+                    <Border Style="{StaticResource SettingsCardStyle}" Padding="9,8" Margin="0,0,0,7">
+                      <StackPanel>
+                        <Grid Margin="0,0,0,4">
+                          <TextBlock Text="内存" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                          <TextBlock Text="{Binding MemoryText, FallbackValue=--}" HorizontalAlignment="Right"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="Bold"
+                                     Foreground="{DynamicResource BlueBrush}"/>
+                        </Grid>
+                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding MemoryPercent, TargetNullValue=0, FallbackValue=0, Mode=OneWay}"
+                                     Height="4" Foreground="{DynamicResource BlueBrush}"
+                                     Background="{DynamicResource BorderBrushSubtle}" BorderThickness="0" Margin="0,0,0,5"/>
+                        <TextBlock Text="{Binding MemoryRatioText, FallbackValue=-- / --}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{Binding SwapText, FallbackValue=Swap --}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- MODULE 3: NETWORK -->
+                    <Border Style="{StaticResource SettingsCardStyle}" Padding="9,8" Margin="0,0,0,7">
+                      <StackPanel>
+                        <Grid Margin="0,0,0,4">
+                          <TextBlock Text="网络" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                          <TextBlock Text="{Binding NetworkInterfaceLabel, FallbackValue=eth0}" HorizontalAlignment="Right"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                          <TextBlock Text="{Binding NetworkUpText, FallbackValue=↑ --}" FontFamily="{StaticResource MonoFont}"
+                                     FontSize="10.5" Foreground="{DynamicResource MintBrush}"/>
+                          <TextBlock Text="{Binding NetworkDownText, FallbackValue=↓ --}" HorizontalAlignment="Right"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource BlueBrush}"/>
+                        </Grid>
+                        <controls:SparklineChart Height="30"
+                                                 PrimaryValues="{Binding NetUpHistory60s}"
+                                                 SecondaryValues="{Binding NetDownHistory60s}"
+                                                 PrimaryBrush="{DynamicResource MintBrush}"
+                                                 SecondaryBrush="{DynamicResource BlueBrush}"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- MODULE 4: DISK CAPACITY & IO -->
+                    <Border Style="{StaticResource SettingsCardStyle}" Padding="9,8" Margin="0,0,0,7">
+                      <StackPanel>
+                        <Grid Margin="0,0,0,4">
+                          <TextBlock Text="磁盘 &amp; IO" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                          <TextBlock Text="{Binding DiskText, FallbackValue=--}" HorizontalAlignment="Right"
+                                     FontFamily="{StaticResource MonoFont}" FontSize="12" FontWeight="Bold"
+                                     Foreground="{DynamicResource CopperBrush}"/>
+                        </Grid>
+                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding DiskPercent, TargetNullValue=0, FallbackValue=0, Mode=OneWay}"
+                                     Height="4" Foreground="{DynamicResource CopperBrush}"
+                                     Background="{DynamicResource BorderBrushSubtle}" BorderThickness="0" Margin="0,0,0,4"/>
+                        <TextBlock Text="{Binding DiskMountSummary, FallbackValue=/ · --}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding DiskIoText, FallbackValue=R -- · W --}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- MODULE 5: DOCKER CONTAINERS TOP 3 (Hover reveals 日志 / 进终端) -->
+                    <Border Style="{StaticResource SettingsCardStyle}" Padding="8,7" Margin="0,0,0,7">
+                      <StackPanel>
+                        <TextBlock Text="容器 TOP 3" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,4"/>
+                        <ItemsControl ItemsSource="{Binding TopContainers}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Border x:Name="ContainerRow" Style="{StaticResource TelemetryActionRowStyle}">
+                                <Grid>
+                                  <StackPanel>
+                                    <TextBlock Text="{Binding Name}" FontSize="11" FontWeight="Medium"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding SummaryText}" FontFamily="{StaticResource MonoFont}"
+                                               FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                                  </StackPanel>
+                                  <!-- Hover Quick Actions -->
+                                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                              Background="{DynamicResource CardElevatedBrush}">
+                                    <StackPanel.Style>
+                                      <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                          <DataTrigger Binding="{Binding IsMouseOver, ElementName=ContainerRow}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                          </DataTrigger>
+                                        </Style.Triggers>
+                                      </Style>
+                                    </StackPanel.Style>
+                                    <Button Content="日志" Style="{StaticResource MiniActionBtnStyle}" Margin="0,0,3,0"
+                                            Click="OnContainerLogsClick" ToolTip="查看容器实时日志"/>
+                                    <Button Content="进终端" Style="{StaticResource MiniActionBtnStyle}"
+                                            Click="OnContainerExecClick" ToolTip="进入容器交互 Shell"/>
+                                  </StackPanel>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="无运行中容器" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" Margin="3,2,0,0"
+                                   Visibility="{Binding HasContainers, Converter={StaticResource InvBoolToVis}}"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- MODULE 6: PROCESSES TOP 3 (Hover reveals 详情 / Kill) -->
+                    <Border Style="{StaticResource SettingsCardStyle}" Padding="8,7">
+                      <StackPanel>
+                        <TextBlock Text="进程 TOP 3" FontSize="10.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,0,4"/>
+                        <ItemsControl ItemsSource="{Binding TopProcesses}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Border x:Name="ProcRow" Style="{StaticResource TelemetryActionRowStyle}">
+                                <Grid>
+                                  <StackPanel>
+                                    <TextBlock FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis">
+                                      <Run Text="{Binding Name, Mode=OneWay}" FontWeight="Medium"/>
+                                      <Run Text=" #" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5"/>
+                                      <Run Text="{Binding Pid, Mode=OneWay}" Foreground="{DynamicResource TextMutedBrush}" FontSize="9.5"/>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding SummaryText}" FontFamily="{StaticResource MonoFont}"
+                                               FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                                  </StackPanel>
+                                  <!-- Hover Quick Actions -->
+                                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                              Background="{DynamicResource CardElevatedBrush}">
+                                    <StackPanel.Style>
+                                      <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                          <DataTrigger Binding="{Binding IsMouseOver, ElementName=ProcRow}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                          </DataTrigger>
+                                        </Style.Triggers>
+                                      </Style>
+                                    </StackPanel.Style>
+                                    <Button Content="详情" Style="{StaticResource MiniActionBtnStyle}" Margin="0,0,3,0"
+                                            Click="OnProcessInspectClick" ToolTip="查看进程详细信息"/>
+                                    <Button Content="Kill" Style="{StaticResource MiniActionBtnStyle}"
+                                            Click="OnProcessKillClick" ToolTip="在终端填入 kill -15 命令（需人工回车确认）"/>
+                                  </StackPanel>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="等待进程采样…" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" Margin="3,2,0,0"
+                                   Visibility="{Binding HasProcesses, Converter={StaticResource InvBoolToVis}}"/>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+          </Grid>
+
+          <!-- 2) EMBEDDED ADMIN VIEW HOST SLOT (Mesh / Jump / Alerts / Settings injected by App.xaml.cs) -->
+          <Border x:Name="AdminViewContainer"
+                  Visibility="Collapsed"
+                  Background="{DynamicResource CanvasBrush}"
+                  BorderBrush="{DynamicResource BorderBrushSubtle}"
+                  BorderThickness="0,1,0,0">
+            <ContentControl x:Name="AdminViewHost"/>
+          </Border>
+        </Grid>
+      </Grid>
+
+      <!-- ================================================================= -->
+      <!-- ROW 2: 26px COMPACT BOTTOM TELEMETRY STATUS BAR                   -->
+      <!-- ================================================================= -->
+      <Border Grid.Row="2"
+              Background="{DynamicResource StatusBarBrush}"
+              BorderBrush="{DynamicResource BorderBrushSubtle}"
+              BorderThickness="0,1,0,0"
+              Padding="10,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+
+          <!-- Left: Connection Status, RTT, Route, Fleet Online Count -->
+          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <Ellipse Width="7" Height="7"
+                     Fill="{Binding ActiveTab.StatusTone, FallbackValue=#FF7DE3AD, Converter={StaticResource ToneToBrush}}"
+                     Margin="0,0,6,0"/>
+            <TextBlock Text="{Binding ActiveTab.RouteLabel, FallbackValue=SSH Mon}"
+                       FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,10,0"/>
+            <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                       Foreground="{DynamicResource MintBrush}" Margin="0,0,12,0">
+              <Run Text="RTT "/>
+              <Run Text="{Binding ActiveTab.RttText, FallbackValue=--, Mode=OneWay}"/>
+            </TextBlock>
+            <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                       Foreground="{DynamicResource TextSecondaryBrush}">
+              <Run Text="在线 "/>
+              <Run Text="{Binding OnlineCount, Mode=OneWay}"/>
+              <Run Text="/"/>
+              <Run Text="{Binding HostItems.Count, Mode=OneWay}"/>
+            </TextBlock>
+            <Border Background="{DynamicResource CoralSoftBrush}" CornerRadius="3" Padding="5,1" Margin="8,0,0,0"
+                    Visibility="{Binding AlertCount, Converter={StaticResource PosIntToVis}}">
+              <TextBlock FontSize="10" Foreground="{DynamicResource CoralBrush}" FontWeight="SemiBold">
+                <Run Text="告警 "/>
+                <Run Text="{Binding AlertCount, Mode=OneWay}"/>
+              </TextBlock>
+            </Border>
+          </StackPanel>
+
+          <!-- Center: Live Active Host Telemetry Strip -->
+          <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      DataContext="{Binding SelectedHost}">
+            <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource MintBrush}" Margin="0,0,10,0">
+              <Run Text="CPU "/><Run Text="{Binding CpuText, FallbackValue=--, Mode=OneWay}"/>
+            </TextBlock>
+            <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{DynamicResource BlueBrush}" Margin="0,0,10,0">
+              <Run Text="MEM "/><Run Text="{Binding MemoryText, FallbackValue=--, Mode=OneWay}"/>
+            </TextBlock>
+            <TextBlock Text="{Binding NetworkUpText, FallbackValue=↑ --}" FontFamily="{StaticResource MonoFont}"
+                       FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0"/>
+            <TextBlock Text="{Binding NetworkDownText, FallbackValue=↓ --}" FontFamily="{StaticResource MonoFont}"
+                       FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+          </StackPanel>
+
+          <!-- Right: Terminal Dimensions + Persistent Keepalive -->
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="{Binding ActiveTab.DimensionsText, FallbackValue=80×24}"
+                       FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                       Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0"/>
+            <TextBlock Text="{Binding ActiveTab.FontSizeText, FallbackValue=13pt}"
+                       FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                       Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,12,0"/>
+            <StackPanel Orientation="Horizontal">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource MintBrush}" Margin="0,0,4,0"/>
+              <TextBlock Text="持久保活" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- ================================================================= -->
+      <!-- OVERLAY: Ctrl+K QUICK COMMAND PALETTE                             -->
+      <!-- ================================================================= -->
+      <Grid x:Name="CommandPaletteOverlay"
+            Grid.RowSpan="3"
+            Visibility="Collapsed"
+            Background="#88090B0E"
+            MouseLeftButtonDown="OnCommandPaletteBackdropClick">
+        <Border Width="520"
+                MaxHeight="420"
+                VerticalAlignment="Top"
+                Margin="0,72,0,0"
+                CornerRadius="10"
+                Background="{DynamicResource OverlaySurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrushStrong}"
+                BorderThickness="1"
+                MouseLeftButtonDown="OnCommandPaletteCardMouseDown">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Padding="12,10" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="0,0,0,1">
+              <Grid>
+                <TextBox x:Name="CommandPaletteInput"
+                         Style="{StaticResource FluentTextBoxStyle}"
+                         FontSize="13" Padding="10,7"
+                         TextChanged="OnCommandPaletteTextChanged"
+                         PreviewKeyDown="OnCommandPaletteInputKeyDown"/>
+                <TextBlock Text="搜索服务器或命令（回车执行，Esc 关闭）…"
+                           IsHitTestVisible="False"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           FontSize="12.5" VerticalAlignment="Center" Margin="12,0,0,0">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Text, ElementName=CommandPaletteInput}" Value="">
+                          <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
+            </Border>
+
+            <ListBox x:Name="CommandPaletteList"
+                     Grid.Row="1"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="6"
+                     HorizontalContentAlignment="Stretch"
+                     MouseDoubleClick="OnCommandPaletteItemDoubleClick">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Grid Margin="4,4">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Background="{DynamicResource MintSoftBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding Category}" FontSize="10" Foreground="{DynamicResource MintBrush}" FontWeight="SemiBold"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Title}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                      <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                    </StackPanel>
+                    <TextBlock Grid.Column="2" Text="{Binding Shortcut}" FontFamily="{StaticResource MonoFont}"
+                               FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Grid>
+        </Border>
+      </Grid>
+
+      <!-- ================================================================= -->
+      <!-- OVERLAY: CLOSE CONFIRMATION FOR ACTIVE REAL CONNECTIONS           -->
+      <!-- ================================================================= -->
+      <Grid x:Name="CloseConfirmOverlay"
+            Grid.RowSpan="3"
+            Visibility="Collapsed"
+            Background="#99090B0E">
+        <Border Width="420"
+                VerticalAlignment="Center"
+                HorizontalAlignment="Center"
+                CornerRadius="10"
+                Padding="20"
+                Background="{DynamicResource PanelBrush}"
+                BorderBrush="{DynamicResource BorderBrushStrong}"
+                BorderThickness="1">
+          <StackPanel>
+            <TextBlock Text="仍有活跃 SSH 终端连接" FontSize="15" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+            <TextBlock Text="直接关闭窗口将中断当前活跃的非 Demo 终端会话。你可以选择最小化到托盘保持后台连接与监控，或断开并关闭。"
+                       FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,18"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+              <Button Content="取消" Style="{StaticResource SubtleButtonStyle}" Margin="0,0,8,0" Click="OnCloseConfirmCancelClick"/>
+              <Button Content="断开并关闭" Style="{StaticResource OutlineButtonStyle}" Margin="0,0,8,0" Click="OnCloseConfirmDisconnectClick"/>
+              <Button Content="最小化保持连接" Style="{StaticResource AccentButtonStyle}" Click="OnCloseConfirmMinimizeClick"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

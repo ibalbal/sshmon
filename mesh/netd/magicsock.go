@@ -758,12 +758,45 @@ func ClassifyDualSTUN(mapped1, mapped2 netip.AddrPort, hasPublicIPv6 bool) (prot
 
 var virtualIfPrefixes = []string{
 	"lo", "utun", "tun", "tap", "awdl", "llw", "bridge", "docker", "veth", "br-", "virbr", "gif", "stf", "anpi", "wg", "tailscale",
+	"vethernet", "vmnet", "vbox", "zerotier", "wintun", "wireguard", "isatap", "teredo",
+}
+
+var virtualIfSubstrings = []string{
+	"vethernet",
+	"wsl",
+	"default switch",
+	"loopback",
+	"npcap",
+	"vmware",
+	"vmnet",
+	"virtualbox",
+	"vbox",
+	"tailscale",
+	"zerotier",
+	"hyper-v",
+	"wintun",
+	"wireguard",
+	"isatap",
+	"teredo",
+	"docker",
+	"bluetooth",
+	"virtual adapter",
+	"pseudo-interface",
+	"wan miniport",
 }
 
 func isVirtualInterfaceName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
 	for _, pfx := range virtualIfPrefixes {
 		if strings.HasPrefix(lower, pfx) {
+			return true
+		}
+	}
+	for _, sub := range virtualIfSubstrings {
+		if strings.Contains(lower, sub) {
 			return true
 		}
 	}

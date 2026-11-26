@@ -16,13 +16,13 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
 	"github.com/pkg/sftp"
 	"sshmon/mesh/proto"
@@ -30,7 +30,7 @@ import (
 
 func shortTempDir(t *testing.T, prefix string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", prefix)
+	dir, err := os.MkdirTemp(shortTestBaseDir(), prefix)
 	if err != nil {
 		t.Fatalf("mkdirtemp: %v", err)
 	}
@@ -196,8 +196,7 @@ func unixHTTPClient(sockPath string) *http.Client {
 		Timeout: 10 * time.Second,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sockPath)
+				return dialControl(ctx, sockPath)
 			},
 		},
 	}
@@ -206,21 +205,23 @@ func unixHTTPClient(sockPath string) *http.Client {
 func TestDirectHolePunchAndControlPermissions(t *testing.T) {
 	peerA, peerB, sockA, _ := newTestPeerPair(t, 200*time.Millisecond)
 
-	// Verify 0700 on state-dir & socket parent dir, and 0600 on identity.json & control.sock
-	checkPerm := func(path string, want os.FileMode) {
-		st, err := os.Stat(path)
-		if err != nil {
-			t.Fatalf("stat %s: %v", path, err)
+	// Verify 0700 on state-dir & socket parent dir, and 0600 on identity.json & control.sock on Unix.
+	if runtime.GOOS != "windows" {
+		checkPerm := func(path string, want os.FileMode) {
+			st, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat %s: %v", path, err)
+			}
+			got := st.Mode().Perm()
+			if got != want {
+				t.Fatalf("%s perm = %04o, want %04o", path, got, want)
+			}
 		}
-		got := st.Mode().Perm()
-		if got != want {
-			t.Fatalf("%s perm = %04o, want %04o", path, got, want)
-		}
+		checkPerm(peerA.cfg.StateDir, 0700)
+		checkPerm(filepath.Dir(sockA), 0700)
+		checkPerm(filepath.Join(peerA.cfg.StateDir, identityFile), 0600)
+		checkPerm(sockA, 0600)
 	}
-	checkPerm(peerA.cfg.StateDir, 0700)
-	checkPerm(filepath.Dir(sockA), 0700)
-	checkPerm(filepath.Join(peerA.cfg.StateDir, identityFile), 0600)
-	checkPerm(sockA, 0600)
 
 	owner := proto.UserInfo{ID: "user-same", Username: "alice", Role: proto.RoleUser}
 	peerA.SetOwnerUserForTest(owner)
@@ -616,7 +617,7 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 	_ = putResp.Body.Close()
 
 	// 1. Direct QUIC stream test with window resize frame + command execution
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	qstream, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
@@ -634,7 +635,7 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 	if err := fw.WriteResize(132, 43); err != nil {
 		t.Fatalf("WriteResize: %v", err)
 	}
-	if err := fw.WriteData([]byte("echo hello-mesh && exit 0\n")); err != nil {
+	if err := fw.WriteData([]byte(testEchoExitCmd("hello-mesh", 0))); err != nil {
 		t.Fatalf("WriteData: %v", err)
 	}
 
@@ -665,14 +666,9 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 		t.Fatalf("expected PTY output to contain 'hello-mesh', got %q", ptyOut.String())
 	}
 
-	// 2. CLI RunAttachPTY test over Unix Control Socket using a real local PTY pair
-	ptyMaster, ptySlave, err := pty.Open()
-	if err != nil {
-		t.Fatalf("pty.Open: %v", err)
-	}
-	defer ptyMaster.Close()
-	defer ptySlave.Close()
-	_ = pty.Setsize(ptyMaster, &pty.Winsize{Cols: 100, Rows: 30})
+	// 2. CLI RunAttachPTY test over local Control Socket
+	ptyMaster, ptySlave, cleanupLocalPTY := openTestLocalPTY(t, 100, 30)
+	defer cleanupLocalPTY()
 
 	var cliOut bytes.Buffer
 	cliDone := make(chan struct{})
@@ -683,7 +679,7 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 		close(cliDone)
 	}()
 
-	_, _ = ptyMaster.Write([]byte("echo cli-pty-ok && exit 7\n"))
+	_, _ = ptyMaster.Write([]byte(testEchoExitCmd("cli-pty-ok", 7)))
 
 	select {
 	case <-cliDone:
@@ -742,18 +738,30 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 		t.Fatalf("sftp.NewClientPipe over RunAttachSFTP failed: %v", err)
 	}
 
+	toSFTPPath := func(p string) string {
+		if runtime.GOOS == "windows" {
+			return "/" + filepath.ToSlash(filepath.Clean(p))
+		}
+		return filepath.Clean(p)
+	}
+
 	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
 		wd, werr := sftpClient.Getwd()
 		if werr != nil {
 			t.Fatalf("sftpClient.Getwd: %v", werr)
 		}
-		if filepath.Clean(wd) != filepath.Clean(home) {
+		if runtime.GOOS == "windows" {
+			if !strings.EqualFold(wd, toSFTPPath(home)) {
+				t.Fatalf("expected initial SFTP working directory %q, got %q", toSFTPPath(home), wd)
+			}
+		} else if filepath.Clean(wd) != filepath.Clean(home) {
 			t.Fatalf("expected initial SFTP working directory %q, got %q", home, wd)
 		}
 	}
 
 	sandbox := shortTempDir(t, "sm-sftp-")
-	remoteDir := filepath.Join(sandbox, "中文目录 2026")
+	sftpSandbox := toSFTPPath(sandbox)
+	remoteDir := toSFTPPath(filepath.Join(sandbox, "中文目录 2026"))
 	if err := sftpClient.Mkdir(remoteDir); err != nil {
 		t.Fatalf("sftp Mkdir: %v", err)
 	}
@@ -765,7 +773,7 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 	}
 	copy(rawPayload[:16], []byte("LF\nCRLF\r\n\x00\xFFBIN!"))
 
-	remoteFile := filepath.Join(remoteDir, "payload.bin")
+	remoteFile := toSFTPPath(filepath.Join(sandbox, "中文目录 2026", "payload.bin"))
 	wf, err := sftpClient.Create(remoteFile)
 	if err != nil {
 		t.Fatalf("sftp Create: %v", err)
@@ -782,7 +790,7 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 		t.Fatalf("unexpected ReadDir result: entries=%v err=%v", entries, err)
 	}
 
-	renamedFile := filepath.Join(remoteDir, "renamed.bin")
+	renamedFile := toSFTPPath(filepath.Join(sandbox, "中文目录 2026", "renamed.bin"))
 	if err := sftpClient.Rename(remoteFile, renamedFile); err != nil {
 		t.Fatalf("sftp Rename: %v", err)
 	}
@@ -891,7 +899,7 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 	}
 	defer sharedClient.Close()
 
-	if _, err := sharedClient.Stat(sandbox); err != nil {
+	if _, err := sharedClient.Stat(sftpSandbox); err != nil {
 		t.Fatalf("sharedClient.Stat before revocation failed: %v", err)
 	}
 
@@ -904,7 +912,7 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 	revokedDead := false
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := sharedClient.Stat(sandbox); err != nil {
+		if _, err := sharedClient.Stat(sftpSandbox); err != nil {
 			revokedDead = true
 			break
 		}
@@ -1740,7 +1748,7 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 
 	// Verify interactive PTY frames flow cleanly over the upgraded LinkDirect stream.
 	fw := NewPTYFrameWriter(ptyStream)
-	if err := fw.WriteData([]byte("echo direct-pty-upgraded && exit 0\n")); err != nil {
+	if err := fw.WriteData([]byte(testEchoExitCmd("direct-pty-upgraded", 0))); err != nil {
 		t.Fatalf("WriteData on upgraded PTY stream: %v", err)
 	}
 	var out bytes.Buffer

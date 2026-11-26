@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/google/uuid"
@@ -16,10 +17,11 @@ import (
 )
 
 const (
-	DaemonVersion  = "0.7.7"
-	identityFile   = "identity.json"
-	sessionFile    = "session.json"
-	knownPeersFile = "known_peers.json"
+	DaemonVersion    = "0.7.7"
+	identityFile     = "identity.json"
+	sessionFile      = "session.json"
+	knownPeersFile   = "known_peers.json"
+	controlTokenFile = "control.token"
 )
 
 type persistedIdentity struct {
@@ -40,10 +42,10 @@ type persistedSession struct {
 	User            *proto.UserInfo `json:"user,omitempty"`
 }
 
-// ExpandPath expands a leading "~/" to the current user's home directory.
+// ExpandPath expands a leading "~/" (or "~\" on Windows) to the current user's home directory.
 func ExpandPath(p string) string {
 	p = strings.TrimSpace(p)
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if p == "~" || strings.HasPrefix(p, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(p, `~\`)) {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			if p == "~" {
 				return home
@@ -74,10 +76,7 @@ func EnsureSecureDir(dir string) error {
 	} else if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
 		return fmt.Errorf("security error: %s is not a real directory", dir)
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		return fmt.Errorf("chmod 0700 %s: %w", dir, err)
-	}
-	return nil
+	return secureDirPermissions(dir)
 }
 
 // WriteSecureFile atomically writes data to path with 0600 permissions.
@@ -97,9 +96,9 @@ func WriteSecureFile(path string, data []byte) error {
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if err := tmp.Chmod(0600); err != nil {
+	if err := secureTempFilePermissions(tmp); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("chmod temp: %w", err)
+		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
@@ -112,11 +111,8 @@ func WriteSecureFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("rename %s -> %s: %w", tmpName, path, err)
-	}
-	if err := os.Chmod(path, 0600); err != nil {
-		return fmt.Errorf("chmod 0600 %s: %w", path, err)
+	if err := replaceFileAtomic(tmpName, path); err != nil {
+		return err
 	}
 	cleanup = false
 	return nil
@@ -179,7 +175,7 @@ func loadOrCreateIdentity(stateDir string) (*persistedIdentity, ed25519.PublicKe
 	}
 	path := filepath.Join(stateDir, identityFile)
 	if raw, err := os.ReadFile(path); err == nil {
-		_ = os.Chmod(path, 0600)
+		_ = secureFilePermissions(path)
 		var id persistedIdentity
 		if err := json.Unmarshal(raw, &id); err != nil {
 			return nil, nil, nil, fmt.Errorf("parse %s: %w", path, err)
@@ -239,7 +235,7 @@ func loadSession(stateDir string) (*persistedSession, error) {
 		}
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	_ = os.Chmod(path, 0600)
+	_ = secureFilePermissions(path)
 	var sess persistedSession
 	if err := json.Unmarshal(raw, &sess); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
@@ -262,7 +258,7 @@ func loadKnownPeerKeys(stateDir string) map[string]string {
 	if err != nil {
 		return out
 	}
-	_ = os.Chmod(path, 0600)
+	_ = secureFilePermissions(path)
 	_ = json.Unmarshal(raw, &out)
 	if out == nil {
 		out = make(map[string]string)

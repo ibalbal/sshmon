@@ -16,3 +16,8 @@ mesh/web/dist/
 *.db-shm
 mesh/bin/
 sshmon-windows/
+windows/**/bin/
+windows/**/obj/
+windows/.vs/
+.idea/
+*.user

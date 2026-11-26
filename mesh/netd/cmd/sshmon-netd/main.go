@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -116,29 +115,14 @@ func runDaemonCmd(args []string) error {
 
 	stopWatchdog := make(chan struct{})
 	defer close(stopWatchdog)
-	if *watchPPID > 1 && runtime.GOOS != "windows" {
-		expectedPPID := *watchPPID
-		go func() {
-			ticker := time.NewTicker(1500 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-stopWatchdog:
-					return
-				case <-ticker.C:
-					if os.Getppid() != expectedPPID {
-						select {
-						case sigCh <- syscall.SIGTERM:
-						default:
-						}
-						return
-					}
-				}
-			}
-		}()
+	if *watchPPID > 0 {
+		startParentWatchdog(*watchPPID, stopWatchdog, d.RequestShutdown)
 	}
 
-	<-sigCh
+	select {
+	case <-sigCh:
+	case <-d.ShutdownCh():
+	}
 	signal.Stop(sigCh)
 	return d.Close()
 }

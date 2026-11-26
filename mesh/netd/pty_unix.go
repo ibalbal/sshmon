@@ -1,0 +1,169 @@
+//go:build !windows
+
+package netd
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+)
+
+type unixPTYHandle struct {
+	cmd      *exec.Cmd
+	ptmx     *os.File
+	waitOnce sync.Once
+	exitCode int
+}
+
+func startPTY(cols, rows uint16, termEnv string) (ptyHandle, error) {
+	shellPath, shellArgs := resolveLoginShell()
+	cmd := exec.Command(shellPath, shellArgs...)
+	cmd.Env = buildPTYEnv(termEnv)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if f, err := os.Open(home); err == nil {
+			_ = f.Close()
+			cmd.Dir = home
+		}
+	}
+
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
+	if err != nil {
+		return nil, err
+	}
+	return &unixPTYHandle{
+		cmd:  cmd,
+		ptmx: ptmx,
+	}, nil
+}
+
+func (h *unixPTYHandle) Read(p []byte) (int, error) {
+	return h.ptmx.Read(p)
+}
+
+func (h *unixPTYHandle) Write(p []byte) (int, error) {
+	return h.ptmx.Write(p)
+}
+
+func (h *unixPTYHandle) Resize(cols, rows uint16) error {
+	return pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+}
+
+func (h *unixPTYHandle) Wait() int {
+	h.waitOnce.Do(func() {
+		err := h.cmd.Wait()
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				h.exitCode = ee.ExitCode()
+			} else {
+				h.exitCode = 1
+			}
+		} else {
+			h.exitCode = 0
+		}
+	})
+	return h.exitCode
+}
+
+func (h *unixPTYHandle) Terminate() {
+	_ = h.ptmx.Close()
+	terminateProcessGroup(h.cmd)
+}
+
+func (h *unixPTYHandle) Close() error {
+	return h.ptmx.Close()
+}
+
+func terminateProcessGroup(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	pid := cmd.Process.Pid
+	if pid > 0 {
+		_ = syscall.Kill(-pid, syscall.SIGHUP)
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+	}
+	_ = cmd.Process.Kill()
+}
+
+func resolveLoginShell() (string, []string) {
+	candidates := []string{
+		strings.TrimSpace(os.Getenv("SHELL")),
+		"/bin/zsh",
+		"/bin/bash",
+		"/bin/sh",
+	}
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c, []string{"-l"}
+		}
+	}
+	return "/bin/sh", []string{"-l"}
+}
+
+var (
+	localUTF8LocaleOnce sync.Once
+	cachedLocalUTF8     string
+)
+
+func resolveLocalUTF8Locale() string {
+	localUTF8LocaleOnce.Do(func() {
+		candidates := []string{"en_US.UTF-8", "C.UTF-8", "C.utf8", "en_US.utf8", "zh_CN.UTF-8", "zh_CN.utf8", "UTF-8"}
+		for _, loc := range candidates {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			cmd := exec.CommandContext(ctx, "locale", "charmap")
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=" + loc, "LC_ALL=" + loc}
+			out, err := cmd.Output()
+			cancel()
+			if err == nil && strings.EqualFold(strings.TrimSpace(string(out)), "UTF-8") {
+				cachedLocalUTF8 = loc
+				return
+			}
+		}
+	})
+	return cachedLocalUTF8
+}
+
+func buildPTYEnv(term string) []string {
+	base := os.Environ()
+	out := make([]string, 0, len(base)+3)
+	hasUTF8Lang := false
+	hasColorTerm := false
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "TERM=") || strings.HasPrefix(kv, "LC_") {
+			// Strip TERM and all LC_* (especially LC_ALL=C inherited from daemon supervisor,
+			// which otherwise overrides LANG and forces 7-bit ASCII '?' output in ls/shells).
+			continue
+		}
+		if strings.HasPrefix(kv, "LANG=") {
+			val := strings.ToUpper(strings.TrimPrefix(kv, "LANG="))
+			if strings.Contains(val, "UTF-8") || strings.Contains(val, "UTF8") {
+				hasUTF8Lang = true
+				out = append(out, kv)
+			}
+			continue
+		}
+		if strings.HasPrefix(kv, "COLORTERM=") {
+			hasColorTerm = true
+		}
+		out = append(out, kv)
+	}
+	if !hasUTF8Lang {
+		if verified := resolveLocalUTF8Locale(); verified != "" {
+			out = append(out, "LANG="+verified)
+		}
+	}
+	if !hasColorTerm {
+		out = append(out, "COLORTERM=truecolor")
+	}
+	out = append(out, "TERM="+term)
+	return out
+}

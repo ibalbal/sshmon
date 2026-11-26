@@ -72,6 +72,7 @@ type metricsCollector struct {
 	pageSize              int
 	prevLinuxCPU          []uint64
 	prevDarwinCPU         []uint64
+	winState              *windowsMetricsState
 	hasCachedContainerEnv bool
 	cachedContainerEnv    []string
 	containerBackoffUntil time.Time
@@ -94,17 +95,23 @@ func newMetricsCollector() *metricsCollector {
 		page = 4096
 	}
 
+	kernel := ""
+	if runtime.GOOS != "windows" {
+		kernel = sanitizeSingleLine(runCmdQuick("uname", "-r"))
+	}
 	c := &metricsCollector{
 		startTime:  now,
 		bootEpoch:  now.Unix(),
 		hostname:   sanitizeSingleLine(host),
-		kernel:     sanitizeSingleLine(runCmdQuick("uname", "-r")),
+		kernel:     kernel,
 		coreCount:  cores,
 		clockTicks: 100,
 		pageSize:   page,
 	}
 
 	switch runtime.GOOS {
+	case "windows":
+		initWindowsMetricsCollector(c, now)
 	case "darwin":
 		ver := sanitizeSingleLine(runCmdQuick("sw_vers", "-productVersion"))
 		if ver != "" {
@@ -286,21 +293,25 @@ func streamMetricsWithCollector(ctx context.Context, w io.Writer, interval time.
 					if streamCtx.Err() != nil || sw.writeFrame(vol) != nil {
 						return false
 					}
-					if runtime.GOOS == "darwin" {
+					if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+						msg := "macOS 未开放免权限温度传感器"
+						if runtime.GOOS == "windows" {
+							msg = "Windows 未开放免权限温度传感器"
+						}
 						tempFrame := SM2RawFrame{
 							Kind:     "temperatures",
 							Sequence: seq,
 							Uptime:   collector.currentUptime(),
 							BootID:   collector.bootID,
 							State:    "unavailable",
-							Message:  "macOS 未开放免权限温度传感器",
+							Message:  msg,
 						}
 						if streamCtx.Err() != nil || sw.writeFrame(tempFrame) != nil {
 							return false
 						}
 					}
 				}
-				if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+				if runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 					procFrame := collector.collectProcessesFrame(seq, collector.currentUptime())
 					if streamCtx.Err() != nil || sw.writeFrame(procFrame) != nil {
 						return false
@@ -398,6 +409,8 @@ func (c *metricsCollector) collectBasicFrame(seq int64) SM2RawFrame {
 		c.populateLinuxBasic(&frame)
 	case "darwin":
 		c.populateDarwinBasic(&frame)
+	case "windows":
+		c.populateWindowsBasic(&frame)
 	default:
 		c.populateFallbackBasic(&frame)
 	}
@@ -568,22 +581,26 @@ func (c *metricsCollector) populateFallbackBasic(frame *SM2RawFrame) {
 
 func (c *metricsCollector) collectVolumesFrame(seq int64, uptime float64) SM2RawFrame {
 	var volLines []string
-	var dfOut string
-	if runtime.GOOS == "darwin" {
-		dfOut = runCmdQuick("df", "-Pk", "/", "/System/Volumes/Data")
-		if dfOut == "" {
-			dfOut = runCmdQuick("df", "-Pk")
-		}
+	if runtime.GOOS == "windows" {
+		volLines = collectWindowsVolumeLines()
 	} else {
-		dfOut = runCmdQuick("df", "-Pk", "-l")
-		if dfOut == "" {
-			dfOut = runCmdQuick("df", "-Pk")
+		var dfOut string
+		if runtime.GOOS == "darwin" {
+			dfOut = runCmdQuick("df", "-Pk", "/", "/System/Volumes/Data")
+			if dfOut == "" {
+				dfOut = runCmdQuick("df", "-Pk")
+			}
+		} else {
+			dfOut = runCmdQuick("df", "-Pk", "-l")
+			if dfOut == "" {
+				dfOut = runCmdQuick("df", "-Pk")
+			}
 		}
-	}
-	for _, line := range strings.Split(dfOut, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			volLines = append(volLines, line)
+		for _, line := range strings.Split(dfOut, "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" {
+				volLines = append(volLines, line)
+			}
 		}
 	}
 
@@ -597,6 +614,14 @@ func (c *metricsCollector) collectVolumesFrame(seq int64, uptime float64) SM2Raw
 	}
 }
 
+func sanitizeInterfaceToken(name string) string {
+	name = sanitizeSingleLine(name)
+	if strings.ContainsAny(name, " \t") {
+		name = strings.Join(strings.Fields(name), "_")
+	}
+	return name
+}
+
 func collectGoInterfaceAddressLines() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -605,6 +630,10 @@ func collectGoInterfaceAddressLines() []string {
 	var lines []string
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		ifaceName := sanitizeInterfaceToken(iface.Name)
+		if ifaceName == "" {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -626,7 +655,7 @@ func collectGoInterfaceAddressLines() []string {
 			if addr.Is6() {
 				fam = "inet6"
 			}
-			lines = append(lines, fmt.Sprintf("%d: %s %s %s/%d", iface.Index, iface.Name, fam, addr.String(), ones))
+			lines = append(lines, fmt.Sprintf("%d: %s %s %s/%d", iface.Index, ifaceName, fam, addr.String(), ones))
 		}
 	}
 	return lines
@@ -1127,6 +1156,9 @@ func extractIOKitString(line, key string) string {
 }
 
 func (c *metricsCollector) collectProcessesFrame(seq int64, uptime float64) SM2RawFrame {
+	if runtime.GOOS == "windows" {
+		return c.collectWindowsProcessesFrame(seq, uptime)
+	}
 	out, err := runCmdTimeout(2*time.Second, "ps", "-axo", "pid=,stat=,%cpu=,rss=,comm=")
 	if err != nil {
 		return SM2RawFrame{
@@ -1245,6 +1277,31 @@ func findContainerCLI() string {
 	if p, err := exec.LookPath("podman"); err == nil && p != "" {
 		return p
 	}
+	if runtime.GOOS == "windows" {
+		var candidates []string
+		for _, base := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
+			base = strings.TrimSpace(base)
+			if base == "" {
+				continue
+			}
+			candidates = append(candidates,
+				filepath.Join(base, "Docker", "Docker", "resources", "bin", "docker.exe"),
+				filepath.Join(base, "RedHat", "Podman", "podman.exe"),
+			)
+		}
+		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localApp != "" {
+			candidates = append(candidates,
+				filepath.Join(localApp, "Programs", "Docker", "Docker", "resources", "bin", "docker.exe"),
+				filepath.Join(localApp, "Programs", "Rancher Desktop", "resources", "resources", "win32", "bin", "docker.exe"),
+			)
+		}
+		for _, cand := range candidates {
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				return cand
+			}
+		}
+		return ""
+	}
 	home, _ := os.UserHomeDir()
 	candidates := []string{
 		"/usr/local/bin/docker",
@@ -1271,6 +1328,12 @@ func findContainerCLI() string {
 }
 
 func candidateDockerSockets(home string) []string {
+	if runtime.GOOS == "windows" {
+		return []string{
+			"npipe:////./pipe/docker_engine",
+			"npipe:////./pipe/dockerDesktopLinuxEngine",
+		}
+	}
 	var socks []string
 	if home != "" {
 		socks = append(socks,
@@ -1283,6 +1346,23 @@ func candidateDockerSockets(home string) []string {
 	}
 	socks = append(socks, "/var/run/docker.sock")
 	return socks
+}
+
+func statDockerSocketPath(sockPath string) bool {
+	if strings.HasPrefix(sockPath, "npipe://") {
+		pipePath := strings.ReplaceAll(strings.TrimPrefix(sockPath, "npipe://"), "/", `\`)
+		_, err := os.Stat(pipePath)
+		return err == nil
+	}
+	st, err := os.Stat(sockPath)
+	return err == nil && !st.IsDir()
+}
+
+func formatDockerHostEnv(sockPath string) string {
+	if strings.Contains(sockPath, "://") {
+		return "DOCKER_HOST=" + sockPath
+	}
+	return "DOCKER_HOST=unix://" + sockPath
 }
 
 func (c *metricsCollector) currentTime() time.Time {
@@ -1300,10 +1380,7 @@ func (c *metricsCollector) collectContainersFrame(seq int64, uptime float64) SM2
 		findContainerCLI(),
 		os.Getenv("DOCKER_HOST"),
 		candidateDockerSockets(home),
-		func(sockPath string) bool {
-			st, err := os.Stat(sockPath)
-			return err == nil && !st.IsDir()
-		},
+		statDockerSocketPath,
 		runCmdTimeoutEnv,
 	)
 }
@@ -1370,7 +1447,7 @@ func (c *metricsCollector) collectContainersFrameStateful(
 				if sockPath == "" || (statSocket != nil && !statSocket(sockPath)) {
 					continue
 				}
-				tryEnv := []string{"DOCKER_HOST=unix://" + sockPath}
+				tryEnv := []string{formatDockerHostEnv(sockPath)}
 				if retryOut, retryErr := runner(2*time.Second, tryEnv, cli, "ps", "-a", "--no-trunc", "--format", "{{json .}}"); retryErr == nil {
 					psOut = retryOut
 					err = nil
@@ -1549,6 +1626,14 @@ func buildCommandEnv(name string, extraVars ...string) []string {
 }
 
 func buildCommandEnvFrom(baseEnv []string, fallbackHome string, name string, extraVars ...string) []string {
+	isWin := runtime.GOOS == "windows"
+	normKey := func(k string) string {
+		if isWin {
+			return strings.ToUpper(k)
+		}
+		return k
+	}
+
 	overridden := make(map[string]bool, len(extraVars)+2)
 	var cleanExtra []string
 	for _, kv := range extraVars {
@@ -1556,12 +1641,12 @@ func buildCommandEnvFrom(baseEnv []string, fallbackHome string, name string, ext
 		if !ok || k == "" {
 			continue
 		}
-		overridden[k] = true
+		overridden[normKey(k)] = true
 		cleanExtra = append(cleanExtra, kv)
 	}
 
 	var existingPath string
-	hasHome := overridden["HOME"]
+	hasHome := overridden[normKey("HOME")]
 	filtered := make([]string, 0, len(baseEnv)+len(cleanExtra)+3)
 
 	for _, kv := range baseEnv {
@@ -1569,16 +1654,17 @@ func buildCommandEnvFrom(baseEnv []string, fallbackHome string, name string, ext
 		if !ok || k == "" {
 			continue
 		}
-		if k == "PATH" {
+		nk := normKey(k)
+		if nk == "PATH" {
 			if existingPath == "" {
 				existingPath = v
 			}
 			continue
 		}
-		if k == "LC_ALL" || overridden[k] {
+		if nk == "LC_ALL" || overridden[nk] {
 			continue
 		}
-		if k == "HOME" {
+		if nk == "HOME" {
 			if v == "" {
 				continue
 			}
@@ -1591,33 +1677,45 @@ func buildCommandEnvFrom(baseEnv []string, fallbackHome string, name string, ext
 		filtered = append(filtered, "HOME="+fallbackHome)
 	}
 
-	if !overridden["PATH"] {
+	if !overridden[normKey("PATH")] {
+		sep := string(os.PathListSeparator)
 		var segs []string
 		seenSeg := make(map[string]bool, 12)
 		addSeg := func(p string) {
 			p = strings.TrimSpace(p)
-			if p == "" || p == "." || seenSeg[p] {
+			if p == "" || p == "." {
 				return
 			}
-			seenSeg[p] = true
+			key := p
+			if isWin {
+				key = strings.ToLower(p)
+			}
+			if seenSeg[key] {
+				return
+			}
+			seenSeg[key] = true
 			segs = append(segs, p)
 		}
 		if filepath.IsAbs(name) {
 			addSeg(filepath.Dir(name))
 		}
-		addSeg("/opt/homebrew/bin")
-		addSeg("/usr/local/bin")
-		for _, p := range strings.Split(existingPath, ":") {
+		if !isWin {
+			addSeg("/opt/homebrew/bin")
+			addSeg("/usr/local/bin")
+		}
+		for _, p := range strings.Split(existingPath, sep) {
 			addSeg(p)
 		}
-		addSeg("/usr/bin")
-		addSeg("/bin")
-		addSeg("/usr/sbin")
-		addSeg("/sbin")
-		filtered = append(filtered, "PATH="+strings.Join(segs, ":"))
+		if !isWin {
+			addSeg("/usr/bin")
+			addSeg("/bin")
+			addSeg("/usr/sbin")
+			addSeg("/sbin")
+		}
+		filtered = append(filtered, "PATH="+strings.Join(segs, sep))
 	}
 
-	if !overridden["LC_ALL"] {
+	if !overridden[normKey("LC_ALL")] {
 		filtered = append(filtered, "LC_ALL=C")
 	}
 
@@ -1755,7 +1853,8 @@ func sumNonLoopbackNetworkBytes(lines []string) (rxTotal uint64, txTotal uint64,
 		if lower == "lo" || strings.HasPrefix(lower, "lo0") || strings.HasPrefix(lower, "utun") ||
 			strings.HasPrefix(lower, "awdl") || strings.HasPrefix(lower, "llw") || strings.HasPrefix(lower, "anpi") ||
 			strings.HasPrefix(lower, "gif") || strings.HasPrefix(lower, "stf") || strings.HasPrefix(lower, "pktap") ||
-			strings.HasPrefix(lower, "ipsec") || strings.HasPrefix(lower, "feth") || strings.HasPrefix(lower, "xhc") {
+			strings.HasPrefix(lower, "ipsec") || strings.HasPrefix(lower, "feth") || strings.HasPrefix(lower, "xhc") ||
+			isVirtualInterfaceName(iface) {
 			continue
 		}
 		fields := strings.Fields(line[colon+1:])
@@ -1808,6 +1907,19 @@ func parseRootDiskUsedPercent(lines []string) (float64, bool) {
 	}
 	for _, r := range rows {
 		if r.mount == "/" {
+			return r.pct, true
+		}
+	}
+	if sysDrive := strings.TrimSpace(os.Getenv("SystemDrive")); sysDrive != "" {
+		want := strings.ToUpper(sysDrive) + `\`
+		for _, r := range rows {
+			if strings.EqualFold(r.mount, want) {
+				return r.pct, true
+			}
+		}
+	}
+	for _, r := range rows {
+		if strings.EqualFold(r.mount, `C:\`) {
 			return r.pct, true
 		}
 	}

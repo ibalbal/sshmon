@@ -13,11 +13,6 @@ import (
 )
 
 func (d *Daemon) serveInboundSFTP(ctx context.Context, bs *BufferedStream, linkType proto.LinkType) {
-	if err := WriteJSONLine(bs, proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
-		_ = bs.Close()
-		return
-	}
-
 	var opts []sftp.ServerOption
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		if st, serr := os.Stat(home); serr == nil && st.IsDir() {
@@ -35,6 +30,12 @@ func (d *Daemon) serveInboundSFTP(ctx context.Context, bs *BufferedStream, linkT
 			Error:    fmt.Sprintf("init sftp server: %v", err),
 			LinkType: linkType,
 		})
+		_ = bs.Close()
+		return
+	}
+
+	if err := WriteJSONLine(bs, proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+		_ = srv.Close()
 		_ = bs.Close()
 		return
 	}

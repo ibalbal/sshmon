@@ -7,17 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/creack/pty"
 	"sshmon/mesh/proto"
 )
+
+type ptyHandle interface {
+	Read(p []byte) (int, error)
+	Write(p []byte) (int, error)
+	Resize(cols, rows uint16) error
+	Wait() int
+	Terminate()
+	Close() error
+}
 
 const (
 	defaultPTYRingCapacity = 256 * 1024
@@ -53,8 +57,7 @@ type managedPTYSession struct {
 	shareID  string
 	manager  *ptySessionManager
 
-	cmd  *exec.Cmd
-	ptmx *os.File
+	pty ptyHandle
 
 	mu           sync.Mutex
 	ring         []byte
@@ -69,8 +72,6 @@ type managedPTYSession struct {
 	closed       bool
 	detachTimer  *time.Timer
 	exitedTimer  *time.Timer
-	waitOnce     sync.Once
-	cachedExit   int
 	readLoopDone chan struct{}
 }
 
@@ -140,17 +141,7 @@ func (m *ptySessionManager) getOrCreate(
 	}
 	m.mu.Unlock()
 
-	shellPath, shellArgs := resolveLoginShell()
-	cmd := exec.Command(shellPath, shellArgs...)
-	cmd.Env = buildPTYEnv(termEnv)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if f, err := os.Open(home); err == nil {
-			_ = f.Close()
-			cmd.Dir = home
-		}
-	}
-
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
+	ptyH, err := startPTY(cols, rows, termEnv)
 	if err != nil {
 		return nil, false, fmt.Errorf("start pty: %w", err)
 	}
@@ -164,8 +155,7 @@ func (m *ptySessionManager) getOrCreate(
 		grantID:      grantID,
 		shareID:      shareID,
 		manager:      m,
-		cmd:          cmd,
-		ptmx:         ptmx,
+		pty:          ptyH,
 		ring:         make([]byte, ringCap),
 		changed:      make(chan struct{}),
 		readLoopDone: make(chan struct{}),
@@ -174,9 +164,9 @@ func (m *ptySessionManager) getOrCreate(
 	m.mu.Lock()
 	if raceExisting, ok := m.sessions[sessionID]; ok {
 		m.mu.Unlock()
-		_ = ptmx.Close()
-		terminateProcessGroup(cmd)
-		_ = cmd.Wait()
+		ptyH.Terminate()
+		_ = ptyH.Close()
+		_ = ptyH.Wait()
 		if subtle.ConstantTimeCompare(raceExisting.ownerPub, callerPub) != 1 {
 			return nil, false, errors.New("pty session belongs to a different peer identity")
 		}
@@ -296,27 +286,11 @@ func (s *managedPTYSession) copyFromOffsetLocked(offset uint64) ([]byte, uint64)
 	return out, s.totalBytes
 }
 
-func (s *managedPTYSession) waitChild() int {
-	s.waitOnce.Do(func() {
-		err := s.cmd.Wait()
-		if err != nil {
-			if ee, ok := err.(*exec.ExitError); ok {
-				s.cachedExit = ee.ExitCode()
-			} else {
-				s.cachedExit = 1
-			}
-		} else {
-			s.cachedExit = 0
-		}
-	})
-	return s.cachedExit
-}
-
 func (s *managedPTYSession) readPTYLoop() {
 	defer close(s.readLoopDone)
 	buf := make([]byte, 16*1024)
 	for {
-		n, err := s.ptmx.Read(buf)
+		n, err := s.pty.Read(buf)
 		if n > 0 {
 			s.mu.Lock()
 			s.appendRingLocked(buf[:n])
@@ -324,15 +298,12 @@ func (s *managedPTYSession) readPTYLoop() {
 			s.mu.Unlock()
 		}
 		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, syscall.EIO) || errors.Is(err, os.ErrClosed) {
-				break
-			}
 			break
 		}
 	}
 
-	code := s.waitChild()
-	_ = s.ptmx.Close()
+	code := s.pty.Wait()
+	_ = s.pty.Close()
 
 	s.mu.Lock()
 	s.exited = true
@@ -383,9 +354,9 @@ func (s *managedPTYSession) terminate() {
 			_ = active.stream.Close()
 		}
 	}
-	_ = s.ptmx.Close()
-	terminateProcessGroup(s.cmd)
-	_ = s.waitChild()
+	s.pty.Terminate()
+	_ = s.pty.Close()
+	_ = s.pty.Wait()
 }
 
 func (s *managedPTYSession) attach(
@@ -437,7 +408,7 @@ func (s *managedPTYSession) attach(
 	}
 
 	if req.Cols > 0 && req.Rows > 0 {
-		_ = pty.Setsize(s.ptmx, &pty.Winsize{Cols: req.Cols, Rows: req.Rows})
+		_ = s.pty.Resize(req.Cols, req.Rows)
 	}
 
 	resp := proto.StreamOpenResponse{
@@ -473,12 +444,12 @@ func (s *managedPTYSession) attach(
 			switch ft {
 			case proto.PTYFrameData:
 				if len(payload) > 0 {
-					_, _ = s.ptmx.Write(payload)
+					_, _ = s.pty.Write(payload)
 				}
 			case proto.PTYFrameResize:
 				var rz proto.PTYResizePayload
 				if json.Unmarshal(payload, &rz) == nil && rz.Cols > 0 && rz.Rows > 0 {
-					_ = pty.Setsize(s.ptmx, &pty.Winsize{Cols: rz.Cols, Rows: rz.Rows})
+					_ = s.pty.Resize(rz.Cols, rz.Rows)
 				}
 			case proto.PTYFramePing:
 				_ = fw.WritePong()
