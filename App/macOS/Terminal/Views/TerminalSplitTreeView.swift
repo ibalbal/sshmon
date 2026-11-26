@@ -1,0 +1,208 @@
+import Foundation
+import SwiftUI
+import SSHMonCore
+
+struct TerminalSplitTreeView: View {
+    let node: SplitNode
+    let splitContainer: TerminalSplitContainer
+    let isDark: Bool
+    let primaryText: Color
+    let secondary: Color
+    let mint: Color
+    let pillBackground: Color
+    let lineSeparator: Color
+    let reduceMotion: Bool
+    let connectPane: (SSHTerminalSession) -> Void
+
+    @State private var dragStartRatio: CGFloat?
+
+    private func beginInteractiveSplitResize(initialRatio: CGFloat) {
+        dragStartRatio = initialRatio
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = true
+        }
+    }
+
+    private func endInteractiveSplitResize() {
+        dragStartRatio = nil
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = false
+            pane.terminal.flushPendingWindowSizeIfNeeded()
+            pane.refreshDimensions()
+        }
+    }
+
+    private func resetSplitRatio(splitID: UUID) {
+        dragStartRatio = nil
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = false
+        }
+        splitContainer.resetRatio(splitID: splitID)
+        for pane in splitContainer.panes {
+            pane.terminal.flushPendingWindowSizeIfNeeded()
+            pane.refreshDimensions()
+        }
+    }
+
+    var body: some View {
+        switch node {
+        case .leaf(let paneSession):
+            let isFocused = (splitContainer.focusedSessionID == paneSession.id)
+            ZStack(alignment: .bottomTrailing) {
+                if paneSession.hasStarted {
+                    TerminalEmulatorSurface(sessionID: paneSession.id, view: paneSession.terminal)
+                        .equatable()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 20, weight: .light))
+                            .foregroundStyle(secondary)
+                        Text("连接到 " + cleanLabel(paneSession.server.displayName))
+                            .font(.system(size: 12, weight: .medium))
+                        Button(paneSession.isDemo ? "预览分屏" : (paneSession.isPeerDirect ? "打开直连分屏" : "连接 SSH")) {
+                            connectPane(paneSession)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(mint)
+                        .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        splitContainer.focus(paneSession.id)
+                    }
+                }
+
+                TerminalFloatingOverlayPills(
+                    session: paneSession,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    mint: mint,
+                    pillBackground: pillBackground,
+                    lineSeparator: lineSeparator,
+                    reduceMotion: reduceMotion,
+                    connect: { connectPane(paneSession) }
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(isFocused ? mint.opacity(isDark ? 0.72 : 0.82) : Color.clear)
+                    .frame(height: 1.5)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                Rectangle()
+                    .strokeBorder(isFocused ? mint.opacity(isDark ? 0.24 : 0.30) : Color.clear, lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
+            .clipped()
+
+        case .split(let splitID, let axis, let first, let second, let ratio):
+            GeometryReader { geo in
+                let totalSpan = max(1, (axis == .horizontal ? geo.size.width : geo.size.height) - 1)
+                let firstSpan = max(0, floor(totalSpan * ratio))
+                let secondSpan = max(0, totalSpan - firstSpan)
+
+                if axis == .horizontal {
+                    HStack(spacing: 0) {
+                        TerminalSplitTreeView(
+                            node: first,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: firstSpan, height: geo.size.height)
+
+                        TerminalSplitDividerView(
+                            axis: .horizontal,
+                            mint: mint,
+                            lineSeparator: lineSeparator,
+                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
+                            onDragDelta: { delta in
+                                let base = dragStartRatio ?? ratio
+                                splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                            },
+                            onDragEnd: {
+                                endInteractiveSplitResize()
+                            },
+                            onDoubleClickReset: {
+                                resetSplitRatio(splitID: splitID)
+                            }
+                        )
+                        .zIndex(4)
+
+                        TerminalSplitTreeView(
+                            node: second,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: secondSpan, height: geo.size.height)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        TerminalSplitTreeView(
+                            node: first,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: geo.size.width, height: firstSpan)
+
+                        TerminalSplitDividerView(
+                            axis: .vertical,
+                            mint: mint,
+                            lineSeparator: lineSeparator,
+                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
+                            onDragDelta: { delta in
+                                let base = dragStartRatio ?? ratio
+                                splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                            },
+                            onDragEnd: {
+                                endInteractiveSplitResize()
+                            },
+                            onDoubleClickReset: {
+                                resetSplitRatio(splitID: splitID)
+                            }
+                        )
+                        .zIndex(4)
+
+                        TerminalSplitTreeView(
+                            node: second,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: geo.size.width, height: secondSpan)
+                    }
+                }
+            }
+        }
+    }
+}

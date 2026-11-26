@@ -1,345 +1,1397 @@
 // !$*UTF8*$!
-{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
-		582681C2EAE02B3F3D399C0C = { isa = XCLocalSwiftPackageReference; relativePath = .; };
-		768E06A95B70C9663E1E6A27 = { isa = XCLocalSwiftPackageReference; relativePath = Vendor/SwiftTerm; };
-		E01A37539DD44DE20F00A582 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Xcode/Config.xcconfig; sourceTree = SOURCE_ROOT; };
-		19BCC91738ED869448690042 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/AppModel+WorkspaceAndBackup.swift"; sourceTree = SOURCE_ROOT; };
-		DD3FF98685407F666BBD54E8 = { isa = PBXBuildFile; fileRef = 19BCC91738ED869448690042; };
-		35B046C8DF47529F3148D534 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/AppModel.swift"; sourceTree = SOURCE_ROOT; };
-		F53D95ADD4741FB394680D29 = { isa = PBXBuildFile; fileRef = 35B046C8DF47529F3148D534; };
-		934AFEE2019ADD8CFA537C4A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/Appearance.swift"; sourceTree = SOURCE_ROOT; };
-		8716C6C2193A7A9B48464160 = { isa = PBXBuildFile; fileRef = 934AFEE2019ADD8CFA537C4A; };
-		5FCD1E945375FD78FC78C237 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/ApplicationMain.swift"; sourceTree = SOURCE_ROOT; };
-		7323EA10B054FA11F69F0B08 = { isa = PBXBuildFile; fileRef = 5FCD1E945375FD78FC78C237; };
-		3CFE290C67024D12269B48F9 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/AuthenticationPresenter.swift"; sourceTree = SOURCE_ROOT; };
-		E76F5864809C36920FAB3C87 = { isa = PBXBuildFile; fileRef = 3CFE290C67024D12269B48F9; };
-		9A9FBA913F1F6A39FCE0D9D5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/ConnectionController.swift"; sourceTree = SOURCE_ROOT; };
-		B47685C342EC7075B92AB50F = { isa = PBXBuildFile; fileRef = 9A9FBA913F1F6A39FCE0D9D5; };
-		AB5BF53509DB64277CED452D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/FloatingPanelController.swift"; sourceTree = SOURCE_ROOT; };
-		26243EE99ECB5732FDA4E6CB = { isa = PBXBuildFile; fileRef = AB5BF53509DB64277CED452D; };
-		E64E9A77A9C618D7F44AC3EF = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/FloatingWindowDrag.swift"; sourceTree = SOURCE_ROOT; };
-		0D4A9242E0D1C0280E6F16C4 = { isa = PBXBuildFile; fileRef = E64E9A77A9C618D7F44AC3EF; };
-		EA590F330DFE66B8747FD676 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/GlobalSettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		913911CB3EE4D4A8E19EC63B = { isa = PBXBuildFile; fileRef = EA590F330DFE66B8747FD676; };
-		E4C3B9D7B0A9D85F5A7D0408 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/HostState.swift"; sourceTree = SOURCE_ROOT; };
-		5B97CDADFCFF07EFC1ED4DD7 = { isa = PBXBuildFile; fileRef = E4C3B9D7B0A9D85F5A7D0408; };
-		357BC061EA15E7FA7749DFDB = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/HostSubstates.swift"; sourceTree = SOURCE_ROOT; };
-		6F59370A22A798DC7246DB26 = { isa = PBXBuildFile; fileRef = 357BC061EA15E7FA7749DFDB; };
-		C64742FE8AC6941E37C3D2BC = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/InteractionStyle.swift"; sourceTree = SOURCE_ROOT; };
-		69E7E3C3420D7C62087D3148 = { isa = PBXBuildFile; fileRef = C64742FE8AC6941E37C3D2BC; };
-		4F67A30FA253A05DF3475DB7 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/LocalNetworkPermissionService.swift"; sourceTree = SOURCE_ROOT; };
-		089D3652B4818A4828D09576 = { isa = PBXBuildFile; fileRef = 4F67A30FA253A05DF3475DB7; };
-		875B31C9AA89C326870EE116 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/MeshDaemonController.swift"; sourceTree = SOURCE_ROOT; };
-		C5B5AEB1B9DDD11E2114366A = { isa = PBXBuildFile; fileRef = 875B31C9AA89C326870EE116; };
-		70DFDA6E27121A761942124E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/MeshNetworkView.swift"; sourceTree = SOURCE_ROOT; };
-		2773692326D069A6CBDA9D84 = { isa = PBXBuildFile; fileRef = 70DFDA6E27121A761942124E; };
-		C2254C9A92A711B8E609B81A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/MonitorDockSettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		2C7AF93D330A914BF0D6A6D6 = { isa = PBXBuildFile; fileRef = C2254C9A92A711B8E609B81A; };
-		05B153CF7E51B73ADA2B258E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/MonitorDockView.swift"; sourceTree = SOURCE_ROOT; };
-		A40EB20E3B824DEAF937D6DD = { isa = PBXBuildFile; fileRef = 05B153CF7E51B73ADA2B258E; };
-		AB6DE7C0E9E3443F37137EE4 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/MonitoringServices.swift"; sourceTree = SOURCE_ROOT; };
-		92252987849C05ED736164EF = { isa = PBXBuildFile; fileRef = AB6DE7C0E9E3443F37137EE4; };
-		E40D67B1C0DE5BC460ABF4B1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/MonitoringSettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		822A33B2A22D2ADF60C2490E = { isa = PBXBuildFile; fileRef = E40D67B1C0DE5BC460ABF4B1; };
-		C928F3018103B3C0885B3CB1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/MultiHostStripController.swift"; sourceTree = SOURCE_ROOT; };
-		1FC9050F87E654155A7A6FBE = { isa = PBXBuildFile; fileRef = C928F3018103B3C0885B3CB1; };
-		57F647632FC873A6B550C05A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/PanelPreferencesEditor.swift"; sourceTree = SOURCE_ROOT; };
-		EDA58AE883162B0D1DA0F249 = { isa = PBXBuildFile; fileRef = 57F647632FC873A6B550C05A; };
-		AA6D4FFEC27076AA24704DD8 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/PanelView.swift"; sourceTree = SOURCE_ROOT; };
-		6AAD5DFAE52109BD215CBF2B = { isa = PBXBuildFile; fileRef = AA6D4FFEC27076AA24704DD8; };
-		C6684B7202C42ECAC9A9292A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/PasteableSecureField.swift"; sourceTree = SOURCE_ROOT; };
-		86D4AB33C184E7B0B327B503 = { isa = PBXBuildFile; fileRef = C6684B7202C42ECAC9A9292A; };
-		034C90DDB6B5AB5E0ECCC0F8 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/RuntimeOptions.swift"; sourceTree = SOURCE_ROOT; };
-		FEAF790123DB45F78FB4EA9D = { isa = PBXBuildFile; fileRef = 034C90DDB6B5AB5E0ECCC0F8; };
-		2309C8B7042C160131805F54 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHAppSupport.swift"; sourceTree = SOURCE_ROOT; };
-		7A763473D7D972D62EE7D1C1 = { isa = PBXBuildFile; fileRef = 2309C8B7042C160131805F54; };
-		C512EAF3BE5B2993B3483DAD = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHSFTPBrowserComponents.swift"; sourceTree = SOURCE_ROOT; };
-		1F5D29C8D6F7F447948D3F27 = { isa = PBXBuildFile; fileRef = C512EAF3BE5B2993B3483DAD; };
-		A4433F34237AB4F70460A883 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHSFTPPane+Interactions.swift"; sourceTree = SOURCE_ROOT; };
-		0142111568FF1453AFEF373C = { isa = PBXBuildFile; fileRef = A4433F34237AB4F70460A883; };
-		AAB5E5D4E5D5E3BC4B4DCD41 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHSFTPQuickLookController.swift"; sourceTree = SOURCE_ROOT; };
-		39EE8B7F40233D60A0B490A4 = { isa = PBXBuildFile; fileRef = AAB5E5D4E5D5E3BC4B4DCD41; };
-		6DC7173D71373EB92E23B5AB = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHSFTPSession.swift"; sourceTree = SOURCE_ROOT; };
-		1F1D0A2FDA1593013AB1B94D = { isa = PBXBuildFile; fileRef = 6DC7173D71373EB92E23B5AB; };
-		C72038B0E7A18DF78970D6F4 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHSFTPView.swift"; sourceTree = SOURCE_ROOT; };
-		8D7C8EF70C7DE22DD28A7DC4 = { isa = PBXBuildFile; fileRef = C72038B0E7A18DF78970D6F4; };
-		9C51A2E946808A9D7BB38813 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHShellView.swift"; sourceTree = SOURCE_ROOT; };
-		B0C6118CBC4E13781E9DD4E0 = { isa = PBXBuildFile; fileRef = 9C51A2E946808A9D7BB38813; };
-		84AFF3992FF9B00ED8ACCA41 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHTerminal.swift"; sourceTree = SOURCE_ROOT; };
-		29F587C996F69CF107A0A809 = { isa = PBXBuildFile; fileRef = 84AFF3992FF9B00ED8ACCA41; };
-		178E544A2EB0BBC7252B80DE = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHTerminalAppearance.swift"; sourceTree = SOURCE_ROOT; };
-		83E265D8E8891E8BA343627E = { isa = PBXBuildFile; fileRef = 178E544A2EB0BBC7252B80DE; };
-		094C8EA20FD4FA784E815051 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHTerminalSplitState.swift"; sourceTree = SOURCE_ROOT; };
-		E2A500E736831F875D9A1699 = { isa = PBXBuildFile; fileRef = 094C8EA20FD4FA784E815051; };
-		9989535EAE56422107220E8E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SSHTerminalViews.swift"; sourceTree = SOURCE_ROOT; };
-		5BE9CFBBAE264A28AD9D7426 = { isa = PBXBuildFile; fileRef = 9989535EAE56422107220E8E; };
-		D3BA2F2D4FC931D22FBF45EA = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/ServerDetailPresentation.swift"; sourceTree = SOURCE_ROOT; };
-		379DEA8C2ED6820BE0ED5CC9 = { isa = PBXBuildFile; fileRef = D3BA2F2D4FC931D22FBF45EA; };
-		2FD64B94721899DB97C8371F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/ServerDetailWorkspace.swift"; sourceTree = SOURCE_ROOT; };
-		56E23AC1AAB00DEF4FA4F593 = { isa = PBXBuildFile; fileRef = 2FD64B94721899DB97C8371F; };
-		357534049152C595CDA97A10 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SettingsComponents.swift"; sourceTree = SOURCE_ROOT; };
-		22239C60A7E85C342AEDF561 = { isa = PBXBuildFile; fileRef = 357534049152C595CDA97A10; };
-		569A32B6DE78E1CB232491B6 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SettingsJumpAndAccountViews.swift"; sourceTree = SOURCE_ROOT; };
-		5DA4A8888BF4613B7CED8E2D = { isa = PBXBuildFile; fileRef = 569A32B6DE78E1CB232491B6; };
-		8E5B11FBED9986B90733C6ED = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SettingsServerInspectorView.swift"; sourceTree = SOURCE_ROOT; };
-		6E4FC361A2A957230D23D8C9 = { isa = PBXBuildFile; fileRef = 8E5B11FBED9986B90733C6ED; };
-		10F5A189C57E6DFA1131F822 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/SettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		F6ABD63E9F8B6CC206C1E9C0 = { isa = PBXBuildFile; fileRef = 10F5A189C57E6DFA1131F822; };
-		84BE23FA883E3CD724067C60 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/StoredHistoryChart.swift"; sourceTree = SOURCE_ROOT; };
-		CBD8EE7183E46885621B49BF = { isa = PBXBuildFile; fileRef = 84BE23FA883E3CD724067C60; };
-		B5C39028EAC08F0C2C33A5AC = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/TerminalActivityStateMachine.swift"; sourceTree = SOURCE_ROOT; };
-		02DD8122B018C78F73C46591 = { isa = PBXBuildFile; fileRef = B5C39028EAC08F0C2C33A5AC; };
-		645E51EE02255B5810BC5917 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/TerminalConnectionDriver.swift"; sourceTree = SOURCE_ROOT; };
-		3C870CF316A74FCDB700BD89 = { isa = PBXBuildFile; fileRef = 645E51EE02255B5810BC5917; };
-		DC03F3712C70DF71493407DF = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/TerminalDirectoryTracker.swift"; sourceTree = SOURCE_ROOT; };
-		390EF555A9BAB1AE43284E79 = { isa = PBXBuildFile; fileRef = DC03F3712C70DF71493407DF; };
-		84E006D00356BD0171D8ED65 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/TerminalTitleResolver.swift"; sourceTree = SOURCE_ROOT; };
-		93DC40EDE84B9BC30F27F9EB = { isa = PBXBuildFile; fileRef = 84E006D00356BD0171D8ED65; };
-		9ABDE2FBD0536A18D085A0CB = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/WatchBridgeServer.swift"; sourceTree = SOURCE_ROOT; };
-		5FF9E150F67B6991BAAFD282 = { isa = PBXBuildFile; fileRef = 9ABDE2FBD0536A18D085A0CB; };
-		2D8599DE4CDBB5AB7C621E94 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/WorkspaceUtilities.swift"; sourceTree = SOURCE_ROOT; };
-		4780CCF6C7A21A0F1BBB07BB = { isa = PBXBuildFile; fileRef = 2D8599DE4CDBB5AB7C621E94; };
-		421EB3E7DEF070DA98235C62 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonApp/WorkspaceWindowController.swift"; sourceTree = SOURCE_ROOT; };
-		9228C9977BAAC97C320E8235 = { isa = PBXBuildFile; fileRef = 421EB3E7DEF070DA98235C62; };
-		438EECDA513C2D578D7C413C = { isa = PBXFileReference; explicitFileType = "wrapper.application"; includeInIndex = 0; path = "SSH Mon.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		DE8AB71B05692100AA8C4EC0 = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonCore; };
-		AC396BF5A1DD0F2BAE2A3A5C = { isa = PBXBuildFile; productRef = DE8AB71B05692100AA8C4EC0; };
-		662E0BBDC9A50B552AB5B035 = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonShared; };
-		792CB07F59EBC3AD4A2FEC0B = { isa = PBXBuildFile; productRef = 662E0BBDC9A50B552AB5B035; };
-		70E77D0FB406104CFA666EBD = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonPersistence; };
-		B61FB966BCE54D593520DD13 = { isa = PBXBuildFile; productRef = 70E77D0FB406104CFA666EBD; };
-		B01337FCED9CE0F9AE56BD55 = { isa = XCSwiftPackageProductDependency; package = 768E06A95B70C9663E1E6A27; productName = SwiftTerm; };
-		BA79937E9FC0695A180B0F6E = { isa = PBXBuildFile; productRef = B01337FCED9CE0F9AE56BD55; };
-		6BBD49794731DF99EF6B490E = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (DD3FF98685407F666BBD54E8, F53D95ADD4741FB394680D29, 8716C6C2193A7A9B48464160, 7323EA10B054FA11F69F0B08, E76F5864809C36920FAB3C87, B47685C342EC7075B92AB50F, 26243EE99ECB5732FDA4E6CB, 0D4A9242E0D1C0280E6F16C4, 913911CB3EE4D4A8E19EC63B, 5B97CDADFCFF07EFC1ED4DD7, 6F59370A22A798DC7246DB26, 69E7E3C3420D7C62087D3148, 089D3652B4818A4828D09576, C5B5AEB1B9DDD11E2114366A, 2773692326D069A6CBDA9D84, 2C7AF93D330A914BF0D6A6D6, A40EB20E3B824DEAF937D6DD, 92252987849C05ED736164EF, 822A33B2A22D2ADF60C2490E, 1FC9050F87E654155A7A6FBE, EDA58AE883162B0D1DA0F249, 6AAD5DFAE52109BD215CBF2B, 86D4AB33C184E7B0B327B503, FEAF790123DB45F78FB4EA9D, 7A763473D7D972D62EE7D1C1, 1F5D29C8D6F7F447948D3F27, 0142111568FF1453AFEF373C, 39EE8B7F40233D60A0B490A4, 1F1D0A2FDA1593013AB1B94D, 8D7C8EF70C7DE22DD28A7DC4, B0C6118CBC4E13781E9DD4E0, 29F587C996F69CF107A0A809, 83E265D8E8891E8BA343627E, E2A500E736831F875D9A1699, 5BE9CFBBAE264A28AD9D7426, 379DEA8C2ED6820BE0ED5CC9, 56E23AC1AAB00DEF4FA4F593, 22239C60A7E85C342AEDF561, 5DA4A8888BF4613B7CED8E2D, 6E4FC361A2A957230D23D8C9, F6ABD63E9F8B6CC206C1E9C0, CBD8EE7183E46885621B49BF, 02DD8122B018C78F73C46591, 3C870CF316A74FCDB700BD89, 390EF555A9BAB1AE43284E79, 93DC40EDE84B9BC30F27F9EB, 5FF9E150F67B6991BAAFD282, 4780CCF6C7A21A0F1BBB07BB, 9228C9977BAAC97C320E8235,); runOnlyForDeploymentPostprocessing = 0; };
-		D26AD25E7154909E8680EE5F = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (AC396BF5A1DD0F2BAE2A3A5C, 792CB07F59EBC3AD4A2FEC0B, B61FB966BCE54D593520DD13, BA79937E9FC0695A180B0F6E,); runOnlyForDeploymentPostprocessing = 0; };
-		537B78AFE888F64A626CFFC7 = { isa = PBXFileReference; lastKnownFileType = image.icns; path = Xcode/AppIcon.icns; sourceTree = SOURCE_ROOT; };
-		E361ABCA37CC1D6A7916C342 = { isa = PBXBuildFile; fileRef = 537B78AFE888F64A626CFFC7; };
-		84DF6C4633CADE2AC9909327 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (E361ABCA37CC1D6A7916C342,); runOnlyForDeploymentPostprocessing = 0; };
-		891DF43D5960B7045C57683D = { isa = PBXContainerItemProxy; containerPortal = 98F54143AB4E86B28C3AFEE0; proxyType = 1; remoteGlobalIDString = AD25EA3189071D3BFF8D8F97; remoteInfo = SSHMonAskpass; };
-		AA18B2DABCF072BB024A1516 = { isa = PBXTargetDependency; target = AD25EA3189071D3BFF8D8F97; targetProxy = 891DF43D5960B7045C57683D; };
-		231FEA7DC7289DA8A36BD3E4 = { isa = PBXBuildFile; fileRef = E86E184E29978040F4DE8DFF; settings = { ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };
-		6452FA30A6F78CB608F95D1A = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = "Contents/Helpers"; dstSubfolderSpec = 1; files = (231FEA7DC7289DA8A36BD3E4,); name = "Embed SSHMonAskpass"; runOnlyForDeploymentPostprocessing = 0; };
-		C97E2842D3B53EFC2D591368 = { isa = PBXContainerItemProxy; containerPortal = 98F54143AB4E86B28C3AFEE0; proxyType = 1; remoteGlobalIDString = 0FBEE8724066601E6C346096; remoteInfo = SSHMonWidget; };
-		2491499A570A7A61E1E7A19B = { isa = PBXTargetDependency; target = 0FBEE8724066601E6C346096; targetProxy = C97E2842D3B53EFC2D591368; };
-		1930101A49BDDABBB2F0D01A = { isa = PBXBuildFile; fileRef = E8E8CA1FDC9D36654F99EEDE; settings = { ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };
-		ACCD870C4617C21F950E605A = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (1930101A49BDDABBB2F0D01A,); name = "Embed SSHMonWidget"; runOnlyForDeploymentPostprocessing = 0; };
-		1C42E83C6BA5C0B02AE85B52 = { isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Build and Embed sshmon-netd"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "set -euo pipefail\nif [[ \"${ACTION:-build}\" == \"installhdrs\" || \"${ACTION:-build}\" == \"clean\" ]]; then\n  exit 0\nfi\nexport PATH=\"/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:/opt/local/bin:$HOME/go/bin:$HOME/.local/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$PATH\"\nfor sdk_bin in \"$HOME\"/sdk/go*/bin \"$HOME\"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin /usr/local/opt/go/libexec/bin; do\n  if [[ -d \"$sdk_bin\" ]]; then export PATH=\"$sdk_bin:$PATH\"; fi\ndone\nif [[ -f \"$SRCROOT/mesh/netd/cmd/sshmon-netd/main.go\" ]]; then\n  helper_dir=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\n  mkdir -p \"$helper_dir\"\n  if ! command -v go >/dev/null 2>&1; then\n    if [[ -x \"$SRCROOT/build/sshmon-netd\" ]]; then\n      cp -f \"$SRCROOT/build/sshmon-netd\" \"$helper_dir/sshmon-netd\"\n    else\n      echo \"error: 未检测到 Go 编译环境（需 Go 1.24+），请先执行 'brew install go' 后重新编译。\" >&2\n      exit 1\n    fi\n  else\n    if [[ -d \"$SRCROOT/.build/gocache\" ]] && [[ -w \"$SRCROOT/.build/gocache\" ]]; then\n      export GOCACHE=\"$SRCROOT/.build/gocache\"\n    else\n      export GOCACHE=\"${OBJROOT:-$DERIVED_FILE_DIR}/go-cache\"\n      mkdir -p \"$GOCACHE\"\n    fi\n    common_git_dir=\"$(git -C \"$SRCROOT\" rev-parse --git-common-dir 2>/dev/null || echo \"\")\"\n    main_repo_root=\"\"\n    if [[ -n \"$common_git_dir\" ]]; then\n      main_repo_root=\"$(cd \"$SRCROOT\" && cd \"$common_git_dir/..\" 2>/dev/null && pwd || echo \"\")\"\n    fi\n    if [[ -d \"$SRCROOT/.build/gopath/pkg/mod\" ]]; then\n      export GOTOOLCHAIN=\"${GOTOOLCHAIN:-local}\"\n      export GOSUMDB=\"${GOSUMDB:-off}\"\n      export GOPATH=\"$SRCROOT/.build/gopath\"\n      export GOMODCACHE=\"$SRCROOT/.build/gopath/pkg/mod\"\n    elif [[ -n \"$main_repo_root\" && -d \"$main_repo_root/.build/gopath/pkg/mod\" ]]; then\n      export GOTOOLCHAIN=\"${GOTOOLCHAIN:-local}\"\n      export GOSUMDB=\"${GOSUMDB:-off}\"\n      export GOPATH=\"$main_repo_root/.build/gopath\"\n      export GOMODCACHE=\"$main_repo_root/.build/gopath/pkg/mod\"\n    else\n      export GOPROXY=\"${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}\"\n    fi\n    clang_bin=\"$(xcrun --sdk \"${PLATFORM_NAME:-macosx}\" --find clang 2>/dev/null || command -v clang)\"\n    min_mac=\"${MACOSX_DEPLOYMENT_TARGET:-15.0}\"\n    slice_dir=\"${DERIVED_FILE_DIR:-$SRCROOT/.build}/netd-slices\"\n    mkdir -p \"$slice_dir\"\n    slice_bins=()\n    for arch in ${ARCHS:-$(uname -m)}; do\n      case \"$arch\" in\n        arm64) goarch=\"arm64\" ;;\n        x86_64) goarch=\"amd64\" ;;\n        *)\n          echo \"warning: Skipping unsupported Go macOS architecture '$arch'\" >&2\n          continue\n          ;;\n      esac\n      cc_wrap=\"$slice_dir/cc-${arch}.sh\"\n      if [[ -n \"${SDKROOT:-}\" && -d \"${SDKROOT:-}\" ]]; then\n        cat > \"$cc_wrap\" <<EOF\n#!/bin/sh\nexec \"$clang_bin\" -isysroot \"$SDKROOT\" \"-mmacosx-version-min=$min_mac\" -arch \"$arch\" \"\\$@\"\nEOF\n      else\n        cat > \"$cc_wrap\" <<EOF\n#!/bin/sh\nexec \"$clang_bin\" \"-mmacosx-version-min=$min_mac\" -arch \"$arch\" \"\\$@\"\nEOF\n      fi\n      chmod +x \"$cc_wrap\"\n      out_slice=\"$slice_dir/sshmon-netd-${arch}\"\n      (\n        cd \"$SRCROOT/mesh\"\n        CGO_ENABLED=1 GOOS=darwin GOARCH=\"$goarch\" CC=\"$cc_wrap\" \\\n          go build -trimpath -o \"$out_slice\" ./netd/cmd/sshmon-netd\n      )\n      slice_bins+=(\"$out_slice\")\n    done\n    if [[ \"${#slice_bins[@]}\" -eq 0 ]]; then\n      echo \"error: sshmon-netd 未生成任何有效架构切片 (ARCHS=${ARCHS:-empty})\" >&2\n      exit 1\n    elif [[ \"${#slice_bins[@]}\" -eq 1 ]]; then\n      cp -f \"${slice_bins[0]}\" \"$helper_dir/sshmon-netd\"\n    else\n      /usr/bin/lipo -create \"${slice_bins[@]}\" -output \"$helper_dir/sshmon-netd\"\n    fi\n  fi\n  if [[ \"${CODE_SIGNING_ALLOWED:-YES}\" != \"NO\" ]]; then\n    sign_id=\"${EXPANDED_CODE_SIGN_IDENTITY:--}\"\n    /usr/bin/codesign --force --sign \"$sign_id\" --identifier com.sshmon.mac.netd --timestamp=none \"$helper_dir/sshmon-netd\"\n  fi\nfi\n"; };
-		8979FD1AEC9B209776E4BAB9 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSH Mon"; PRODUCT_BUNDLE_IDENTIFIER = "com.sshmon.mac"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "YES"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "macosx"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "NO"; INFOPLIST_FILE = "Xcode/App-Info.plist"; EXECUTABLE_NAME = "SSHMonApp"; ENABLE_APP_SANDBOX = "NO"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_APP_ENTITLEMENTS)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; ONLY_ACTIVE_ARCH = "YES"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG"; }; name = Debug; };
-		B6314B98BB4409212FF53BB7 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSH Mon"; PRODUCT_BUNDLE_IDENTIFIER = "com.sshmon.mac"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "YES"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "macosx"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "NO"; INFOPLIST_FILE = "Xcode/App-Info.plist"; EXECUTABLE_NAME = "SSHMonApp"; ENABLE_APP_SANDBOX = "NO"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_APP_ENTITLEMENTS)"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ONLY_ACTIVE_ARCH = "NO"; }; name = Release; };
-		CC38F201C91DC10C29493C4A = { isa = XCConfigurationList; buildConfigurations = (8979FD1AEC9B209776E4BAB9, B6314B98BB4409212FF53BB7,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		B30580A4EF93F7D4C8C7FAC4 = { isa = PBXNativeTarget; buildConfigurationList = CC38F201C91DC10C29493C4A; buildPhases = (6BBD49794731DF99EF6B490E, D26AD25E7154909E8680EE5F, 84DF6C4633CADE2AC9909327, 6452FA30A6F78CB608F95D1A, ACCD870C4617C21F950E605A, 1C42E83C6BA5C0B02AE85B52,); buildRules = (); dependencies = (AA18B2DABCF072BB024A1516, 2491499A570A7A61E1E7A19B,); name = SSHMonApp; packageProductDependencies = (DE8AB71B05692100AA8C4EC0, 662E0BBDC9A50B552AB5B035, 70E77D0FB406104CFA666EBD, B01337FCED9CE0F9AE56BD55,); productName = "SSH Mon.app"; productReference = 438EECDA513C2D578D7C413C; productType = "com.apple.product-type.application"; };
-		D1BB27025D9A0C6E61A02EEB = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonAskpass/main.swift"; sourceTree = SOURCE_ROOT; };
-		EEB782BF192C657CCDDB4897 = { isa = PBXBuildFile; fileRef = D1BB27025D9A0C6E61A02EEB; };
-		E86E184E29978040F4DE8DFF = { isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "SSHMonAskpass"; sourceTree = BUILT_PRODUCTS_DIR; };
-		24F047CA508A704AC9AF9E92 = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonCore; };
-		D97951260A96E90E9FE33EFB = { isa = PBXBuildFile; productRef = 24F047CA508A704AC9AF9E92; };
-		842099B52BB380997276CE12 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (EEB782BF192C657CCDDB4897,); runOnlyForDeploymentPostprocessing = 0; };
-		44EDCA08AA481EFDBA3E0A83 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (D97951260A96E90E9FE33EFB,); runOnlyForDeploymentPostprocessing = 0; };
-		8F89888F40A454A0FA32E4C9 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonAskpass"; PRODUCT_BUNDLE_IDENTIFIER = "com.sshmon.mac.askpass"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "YES"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "macosx"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; CREATE_INFOPLIST_SECTION_IN_BINARY = "YES"; GENERATE_INFOPLIST_FILE = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; ONLY_ACTIVE_ARCH = "YES"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG"; }; name = Debug; };
-		74D6A6395F7353CE8E7C1EE4 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonAskpass"; PRODUCT_BUNDLE_IDENTIFIER = "com.sshmon.mac.askpass"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "YES"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "macosx"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; CREATE_INFOPLIST_SECTION_IN_BINARY = "YES"; GENERATE_INFOPLIST_FILE = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ONLY_ACTIVE_ARCH = "NO"; }; name = Release; };
-		BE047D600D11666A701E4746 = { isa = XCConfigurationList; buildConfigurations = (8F89888F40A454A0FA32E4C9, 74D6A6395F7353CE8E7C1EE4,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		AD25EA3189071D3BFF8D8F97 = { isa = PBXNativeTarget; buildConfigurationList = BE047D600D11666A701E4746; buildPhases = (842099B52BB380997276CE12, 44EDCA08AA481EFDBA3E0A83,); buildRules = (); dependencies = (); name = SSHMonAskpass; packageProductDependencies = (24F047CA508A704AC9AF9E92,); productName = "SSHMonAskpass"; productReference = E86E184E29978040F4DE8DFF; productType = "com.apple.product-type.tool"; };
-		2DFEE4D188C7AE0AA1B8840B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonWidget/SSHMonWidget.swift"; sourceTree = SOURCE_ROOT; };
-		5193F9480416B6EE9337C18A = { isa = PBXBuildFile; fileRef = 2DFEE4D188C7AE0AA1B8840B; };
-		E8E8CA1FDC9D36654F99EEDE = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "SSHMonWidget.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
-		0C3DC17EBB198D57E680D515 = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonShared; };
-		8569CC5AD926E5426B84F14C = { isa = PBXBuildFile; productRef = 0C3DC17EBB198D57E680D515; };
-		BF8B269E37599C7ABE4ACA03 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (5193F9480416B6EE9337C18A,); runOnlyForDeploymentPostprocessing = 0; };
-		594B15B39551A0ACE447057A = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (8569CC5AD926E5426B84F14C,); runOnlyForDeploymentPostprocessing = 0; };
-		05D30B40F8F77948E22415E9 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonWidget"; PRODUCT_BUNDLE_IDENTIFIER = "com.sshmon.mac.widgets"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "YES"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "macosx"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/Widget-Info.plist"; ENABLE_APP_SANDBOX = "YES"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WIDGET_ENTITLEMENTS)"; APPLICATION_EXTENSION_API_ONLY = "YES"; SWIFT_EMIT_LOC_STRINGS = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; ONLY_ACTIVE_ARCH = "YES"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG"; }; name = Debug; };
-		773E9D1A949C3B6CED0337BC = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonWidget"; PRODUCT_BUNDLE_IDENTIFIER = "com.sshmon.mac.widgets"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "YES"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "macosx"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/Widget-Info.plist"; ENABLE_APP_SANDBOX = "YES"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WIDGET_ENTITLEMENTS)"; APPLICATION_EXTENSION_API_ONLY = "YES"; SWIFT_EMIT_LOC_STRINGS = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ONLY_ACTIVE_ARCH = "NO"; }; name = Release; };
-		2FA52D033F95379D3C1CDFA7 = { isa = XCConfigurationList; buildConfigurations = (05D30B40F8F77948E22415E9, 773E9D1A949C3B6CED0337BC,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		0FBEE8724066601E6C346096 = { isa = PBXNativeTarget; buildConfigurationList = 2FA52D033F95379D3C1CDFA7; buildPhases = (BF8B269E37599C7ABE4ACA03, 594B15B39551A0ACE447057A,); buildRules = (); dependencies = (); name = SSHMonWidget; packageProductDependencies = (0C3DC17EBB198D57E680D515,); productName = "SSHMonWidget.appex"; productReference = E8E8CA1FDC9D36654F99EEDE; productType = "com.apple.product-type.app-extension"; };
-		48D5942E6FCD3311DF8C23D3 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/DarwinCollectorScript.swift"; sourceTree = SOURCE_ROOT; };
-		4781A787AAB7C40A93398022 = { isa = PBXBuildFile; fileRef = 48D5942E6FCD3311DF8C23D3; };
-		31D2E51662ADA07D94EE77D5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/HostTrust.swift"; sourceTree = SOURCE_ROOT; };
-		19576A47A401F0CF03536703 = { isa = PBXBuildFile; fileRef = 31D2E51662ADA07D94EE77D5; };
-		03559361CE8A0474AAF6B0E6 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/LinuxCollectorScript.swift"; sourceTree = SOURCE_ROOT; };
-		FEFDB2B9643667A71493363C = { isa = PBXBuildFile; fileRef = 03559361CE8A0474AAF6B0E6; };
-		6AC220DBEC1E0637F950B7CA = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/LinuxFrameDecoder.swift"; sourceTree = SOURCE_ROOT; };
-		54EBB8A8012639E85B2E1C2E = { isa = PBXBuildFile; fileRef = 6AC220DBEC1E0637F950B7CA; };
-		A91E68741AC2CFAB3D0F9787 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/LinuxMetrics.swift"; sourceTree = SOURCE_ROOT; };
-		688D5E4E579D7C1142CA5C76 = { isa = PBXBuildFile; fileRef = A91E68741AC2CFAB3D0F9787; };
-		35DBC9A50351FC57E2AAA47D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/LinuxMetricsProcessor.swift"; sourceTree = SOURCE_ROOT; };
-		94AFC718E63F579C5A27A5AC = { isa = PBXBuildFile; fileRef = 35DBC9A50351FC57E2AAA47D; };
-		2BDE908A3C7523CF31A8A942 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/MeshModels.swift"; sourceTree = SOURCE_ROOT; };
-		8F157FD611E733D919BDC11C = { isa = PBXBuildFile; fileRef = 2BDE908A3C7523CF31A8A942; };
-		1E3E51186BAE9D7607B1654D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/Models.swift"; sourceTree = SOURCE_ROOT; };
-		8751794366513768ADAB403B = { isa = PBXBuildFile; fileRef = 1E3E51186BAE9D7607B1654D; };
-		C96E00C9920F8E5507933A1B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SSHMonCore/SSHModels.swift"; sourceTree = SOURCE_ROOT; };
-		9E7F10C5109E0F42AC9701B9 = { isa = PBXBuildFile; fileRef = C96E00C9920F8E5507933A1B; };
-		F38229C35465EA0AAAAEE9AC = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Alerts/AlertRow.swift"; sourceTree = SOURCE_ROOT; };
-		E8CC47A8D80C068A86D51B4C = { isa = PBXBuildFile; fileRef = F38229C35465EA0AAAAEE9AC; };
-		A97989636D0EDC669DD2C08D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Alerts/AlertsInboxView.swift"; sourceTree = SOURCE_ROOT; };
-		0C2F4A212860B2439D109F6C = { isa = PBXBuildFile; fileRef = A97989636D0EDC669DD2C08D; };
-		09C7B793D222DC1DB8B0979F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Fleet/FleetHostDetailView.swift"; sourceTree = SOURCE_ROOT; };
-		B70DAFF9FBF3707F0F2A4B95 = { isa = PBXBuildFile; fileRef = 09C7B793D222DC1DB8B0979F; };
-		B849F78F575C509740981B50 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Fleet/FleetHostRow.swift"; sourceTree = SOURCE_ROOT; };
-		0E3F97AB20DFB4BA95D5CCC7 = { isa = PBXBuildFile; fileRef = B849F78F575C509740981B50; };
-		14D32E2A98E5629F11F6E4A6 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Fleet/FleetListView.swift"; sourceTree = SOURCE_ROOT; };
-		365E432C880367F57A538E4A = { isa = PBXBuildFile; fileRef = 14D32E2A98E5629F11F6E4A6; };
-		15B801B8E2B3343B510133C5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Fleet/FleetWorkloadsCard.swift"; sourceTree = SOURCE_ROOT; };
-		61FFF35267AFB525E55C31B1 = { isa = PBXBuildFile; fileRef = 15B801B8E2B3343B510133C5; };
-		DDA83DB39E498B8724CDB2E1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Fleet/MiniSparkline.swift"; sourceTree = SOURCE_ROOT; };
-		AB89085F8590484663F7B68A = { isa = PBXBuildFile; fileRef = DDA83DB39E498B8724CDB2E1; };
-		03D491028475E5A28BEA4672 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/MobileAlertsView.swift"; sourceTree = SOURCE_ROOT; };
-		1CB572C3EDE93879C8481835 = { isa = PBXBuildFile; fileRef = 03D491028475E5A28BEA4672; };
-		55572723F702F8FB05B977C5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/MobileAppModel.swift"; sourceTree = SOURCE_ROOT; };
-		21F5F33A2F49E96E8D554918 = { isa = PBXBuildFile; fileRef = 55572723F702F8FB05B977C5; };
-		3225A354B84C65122627AF0E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/MobileBridgeClient.swift"; sourceTree = SOURCE_ROOT; };
-		0D62AD850FE9E21DE9ACE411 = { isa = PBXBuildFile; fileRef = 3225A354B84C65122627AF0E; };
-		3D45410D545A862A9BB1ECDD = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/MobileKeychainStore.swift"; sourceTree = SOURCE_ROOT; };
-		384B8478F0507AB9228C09FF = { isa = PBXBuildFile; fileRef = 3D45410D545A862A9BB1ECDD; };
-		64E0D7EC4A674EFFB0D23D37 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/MobileServerAPIClient.swift"; sourceTree = SOURCE_ROOT; };
-		28908886D3EFC15B856E7D32 = { isa = PBXBuildFile; fileRef = 64E0D7EC4A674EFFB0D23D37; };
-		9F3C018854E31FB71B015BFD = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/MobileSettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		6DA381D07546C51A3B586162 = { isa = PBXBuildFile; fileRef = 9F3C018854E31FB71B015BFD; };
-		5D695C314548634B93878547 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/MobileTerminalSessionController.swift"; sourceTree = SOURCE_ROOT; };
-		86572F3E48B2732951602279 = { isa = PBXBuildFile; fileRef = 5D695C314548634B93878547; };
-		E5AF07CD9BE10D78264E970F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/PushNotificationCoordinator.swift"; sourceTree = SOURCE_ROOT; };
-		ABDB94EF50B189D99A442328 = { isa = PBXBuildFile; fileRef = E5AF07CD9BE10D78264E970F; };
-		58A2B615BB2A46A06799CE73 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/SSHCoreShims.swift"; sourceTree = SOURCE_ROOT; };
-		C0B6C0432F5D3C6BC86DF14F = { isa = PBXBuildFile; fileRef = 58A2B615BB2A46A06799CE73; };
-		16750A4F438DA127CFC81CE5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/SSHMonIOSApp.swift"; sourceTree = SOURCE_ROOT; };
-		63FA35CCFAE985290EA9EA89 = { isa = PBXBuildFile; fileRef = 16750A4F438DA127CFC81CE5; };
-		B5FE6B018EF3F0BF54B47828 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Settings/AccountSettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		63AC95829F1BD2F766362A11 = { isa = PBXBuildFile; fileRef = B5FE6B018EF3F0BF54B47828; };
-		0B0699A5BE27682204486ADA = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Settings/JumpChannelsView.swift"; sourceTree = SOURCE_ROOT; };
-		CDE8FB8DCFF11AB10CAF3830 = { isa = PBXBuildFile; fileRef = 0B0699A5BE27682204486ADA; };
-		3EA57AD59EF74EB254DBF97F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Settings/LocalServersView.swift"; sourceTree = SOURCE_ROOT; };
-		852182CE27C2E60B1B0D271A = { isa = PBXBuildFile; fileRef = 3EA57AD59EF74EB254DBF97F; };
-		63D1D4C6FAC82C7472F5DBAA = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Settings/ServerEditorView.swift"; sourceTree = SOURCE_ROOT; };
-		1DE56021826EC4BCCC956B6A = { isa = PBXBuildFile; fileRef = 63D1D4C6FAC82C7472F5DBAA; };
-		DA7C60DF2E9867C8CCC7FCF2 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Settings/TrustedHostKeysView.swift"; sourceTree = SOURCE_ROOT; };
-		A273B59B787D2458E2C0A9A7 = { isa = PBXBuildFile; fileRef = DA7C60DF2E9867C8CCC7FCF2; };
-		72990BCEF656707777DB090E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Settings/WatchDiagnosticsView.swift"; sourceTree = SOURCE_ROOT; };
-		3BF790D354FDA730AF36A068 = { isa = PBXBuildFile; fileRef = 72990BCEF656707777DB090E; };
-		A118923F10CA10E67327CEAC = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Settings/WatchSyncSettingsView.swift"; sourceTree = SOURCE_ROOT; };
-		A47C2625805DE1125C5BBDFA = { isa = PBXBuildFile; fileRef = A118923F10CA10E67327CEAC; };
-		93AA55260C705FD355B22E7D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Stores/AlertStore.swift"; sourceTree = SOURCE_ROOT; };
-		03734F3056BC8872B5E0F62C = { isa = PBXBuildFile; fileRef = 93AA55260C705FD355B22E7D; };
-		1359ECFC21810064237888CA = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Stores/AuthStore.swift"; sourceTree = SOURCE_ROOT; };
-		F5221E8457321CA6BFB591AB = { isa = PBXBuildFile; fileRef = 1359ECFC21810064237888CA; };
-		A3ED33A270AF776D5660BB47 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Stores/FleetStore+Targets.swift"; sourceTree = SOURCE_ROOT; };
-		44BBD4E03974F385AE94C29D = { isa = PBXBuildFile; fileRef = A3ED33A270AF776D5660BB47; };
-		B27B3A53B8F370C322411ECA = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Stores/FleetStore.swift"; sourceTree = SOURCE_ROOT; };
-		2D7BADA3001F2222D7A4D2B0 = { isa = PBXBuildFile; fileRef = B27B3A53B8F370C322411ECA; };
-		8D9E3BFB1E28D00E0E40D986 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Stores/TerminalStore.swift"; sourceTree = SOURCE_ROOT; };
-		FE9620C5DABFF97F88B3BEF2 = { isa = PBXBuildFile; fileRef = 8D9E3BFB1E28D00E0E40D986; };
-		585DCB6F1D6B41D7E95701D8 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Stores/WatchBridge.swift"; sourceTree = SOURCE_ROOT; };
-		EA613E2F8C63C0BA773683CD = { isa = PBXBuildFile; fileRef = 585DCB6F1D6B41D7E95701D8; };
-		6BA068DD6C7AE2D0E6554EE4 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Terminal/HostKeyModal.swift"; sourceTree = SOURCE_ROOT; };
-		329323809E0C959B9F6E56BD = { isa = PBXBuildFile; fileRef = 6BA068DD6C7AE2D0E6554EE4; };
-		56C480DE175D194CFDB28698 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Terminal/NewSessionSheet.swift"; sourceTree = SOURCE_ROOT; };
-		0B710B39993A143A9A9016BC = { isa = PBXBuildFile; fileRef = 56C480DE175D194CFDB28698; };
-		A37C10BCD0A50B5FAF3D079C = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Terminal/TerminalRepresentable.swift"; sourceTree = SOURCE_ROOT; };
-		576ECEC6E7C68A4D0B9360AC = { isa = PBXBuildFile; fileRef = A37C10BCD0A50B5FAF3D079C; };
-		D10A605D1A3AAABB14512CF7 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Terminal/TerminalTabStrip.swift"; sourceTree = SOURCE_ROOT; };
-		0CA53C5CA14C9F72EEA97D43 = { isa = PBXBuildFile; fileRef = D10A605D1A3AAABB14512CF7; };
-		1570F818D9FD09208FDD43BB = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/Terminal/TerminalWorkspaceView.swift"; sourceTree = SOURCE_ROOT; };
-		C74CF8F1870B85898C13D633 = { isa = PBXBuildFile; fileRef = 1570F818D9FD09208FDD43BB; };
-		339307C72C514F28E3D2BBD8 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOS/WatchSyncCoordinator.swift"; sourceTree = SOURCE_ROOT; };
-		FE58BFD847415F48772F87BE = { isa = PBXBuildFile; fileRef = 339307C72C514F28E3D2BBD8; };
-		C4489A3313B47FBFF6C8EA85 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/Shared/MobileAppGroupCache.swift"; sourceTree = SOURCE_ROOT; };
-		CF816323C3C384B3BEBE31FA = { isa = PBXBuildFile; fileRef = C4489A3313B47FBFF6C8EA85; };
-		AF4E9118D33995C9205C8832 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/Shared/MobileMotion.swift"; sourceTree = SOURCE_ROOT; };
-		6358398306D507844C619063 = { isa = PBXBuildFile; fileRef = AF4E9118D33995C9205C8832; };
-		625B0D77CFFAB12CE5BF08FC = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/Shared/MobileSharedDesign.swift"; sourceTree = SOURCE_ROOT; };
-		CDF799A17416D481B80C2ACC = { isa = PBXBuildFile; fileRef = 625B0D77CFFAB12CE5BF08FC; };
-		238A413BFB9E86E67C6EF235 = { isa = PBXFileReference; explicitFileType = "wrapper.application"; includeInIndex = 0; path = "SSHMonIOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		EC669BE6D839AE8EC8BFE768 = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonShared; };
-		E92303D8EFE6C174666F2380 = { isa = PBXBuildFile; productRef = EC669BE6D839AE8EC8BFE768; };
-		23E06C9937B9E7024D36C446 = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonPersistence; };
-		28265816B9410EDA61102242 = { isa = PBXBuildFile; productRef = 23E06C9937B9E7024D36C446; };
-		16B71DF8699C08620E93CA96 = { isa = XCSwiftPackageProductDependency; package = 768E06A95B70C9663E1E6A27; productName = SwiftTerm; };
-		A3A39A6A111D07379FF93D71 = { isa = PBXBuildFile; productRef = 16B71DF8699C08620E93CA96; };
-		7D6F1AA2DB78209B417D8971 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (4781A787AAB7C40A93398022, 19576A47A401F0CF03536703, FEFDB2B9643667A71493363C, 54EBB8A8012639E85B2E1C2E, 688D5E4E579D7C1142CA5C76, 94AFC718E63F579C5A27A5AC, 8F157FD611E733D919BDC11C, 8751794366513768ADAB403B, 9E7F10C5109E0F42AC9701B9, E8CC47A8D80C068A86D51B4C, 0C2F4A212860B2439D109F6C, B70DAFF9FBF3707F0F2A4B95, 0E3F97AB20DFB4BA95D5CCC7, 365E432C880367F57A538E4A, 61FFF35267AFB525E55C31B1, AB89085F8590484663F7B68A, 1CB572C3EDE93879C8481835, 21F5F33A2F49E96E8D554918, 0D62AD850FE9E21DE9ACE411, 384B8478F0507AB9228C09FF, 28908886D3EFC15B856E7D32, 6DA381D07546C51A3B586162, 86572F3E48B2732951602279, ABDB94EF50B189D99A442328, C0B6C0432F5D3C6BC86DF14F, 63FA35CCFAE985290EA9EA89, 63AC95829F1BD2F766362A11, CDE8FB8DCFF11AB10CAF3830, 852182CE27C2E60B1B0D271A, 1DE56021826EC4BCCC956B6A, A273B59B787D2458E2C0A9A7, 3BF790D354FDA730AF36A068, A47C2625805DE1125C5BBDFA, 03734F3056BC8872B5E0F62C, F5221E8457321CA6BFB591AB, 44BBD4E03974F385AE94C29D, 2D7BADA3001F2222D7A4D2B0, FE9620C5DABFF97F88B3BEF2, EA613E2F8C63C0BA773683CD, 329323809E0C959B9F6E56BD, 0B710B39993A143A9A9016BC, 576ECEC6E7C68A4D0B9360AC, 0CA53C5CA14C9F72EEA97D43, C74CF8F1870B85898C13D633, FE58BFD847415F48772F87BE, CF816323C3C384B3BEBE31FA, 6358398306D507844C619063, CDF799A17416D481B80C2ACC,); runOnlyForDeploymentPostprocessing = 0; };
-		56AB5E76C66C28B9B9F4B190 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (E92303D8EFE6C174666F2380, 28265816B9410EDA61102242, A3A39A6A111D07379FF93D71,); runOnlyForDeploymentPostprocessing = 0; };
-		EB45A85027EB1667F2613C90 = { isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Build Go SSHMonMobileCore"; outputFileListPaths = (); outputPaths = ("$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a",); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "set -euo pipefail\nif [[ \"${ACTION:-build}\" == \"installhdrs\" || \"${ACTION:-build}\" == \"clean\" ]]; then\n  exit 0\nfi\nmkdir -p \"$DERIVED_FILE_DIR/go-slices\"\nexport PATH=\"/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:/opt/local/bin:$HOME/go/bin:$HOME/.local/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$PATH\"\nfor sdk_bin in \"$HOME\"/sdk/go*/bin \"$HOME\"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin /usr/local/opt/go/libexec/bin; do\n  if [[ -d \"$sdk_bin\" ]]; then export PATH=\"$sdk_bin:$PATH\"; fi\ndone\n\ncommon_git_dir=\"$(git -C \"$SRCROOT\" rev-parse --git-common-dir 2>/dev/null || echo \"\")\"\nmain_repo_root=\"\"\nif [[ -n \"$common_git_dir\" ]]; then\n  main_repo_root=\"$(cd \"$SRCROOT\" && cd \"$common_git_dir/..\" 2>/dev/null && pwd || echo \"\")\"\nfi\n\ntry_prebuilt_xcframework() {\n  local xcfw_slice=\"ios-arm64\"\n  if [[ \"${PLATFORM_NAME:-}\" == *simulator* ]]; then\n    xcfw_slice=\"ios-arm64_x86_64-simulator\"\n  fi\n  local candidates=(\n    \"$SRCROOT/.build/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a\"\n    \"$SRCROOT/Vendor/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a\"\n    \"$SRCROOT/iOS/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a\"\n  )\n  if [[ -n \"$main_repo_root\" ]]; then\n    candidates+=(\"$main_repo_root/.build/SSHMonMobileCore.xcframework/$xcfw_slice/libSSHMonMobileCore.a\")\n  fi\n  for cand in \"${candidates[@]}\"; do\n    if [[ -f \"$cand\" ]]; then\n      echo \"note: Using prebuilt SSHMonMobileCore archive: $cand\"\n      cp -f \"$cand\" \"$DERIVED_FILE_DIR/libSSHMonMobileCore.a\"\n      return 0\n    fi\n  done\n  return 1\n}\n\nif [[ \"${SSHMON_USE_PREBUILT_MOBILE_CORE:-0}\" == \"1\" ]]; then\n  if try_prebuilt_xcframework; then exit 0; fi\nfi\n\nif ! command -v go >/dev/null 2>&1; then\n  if try_prebuilt_xcframework; then exit 0; fi\n  echo \"error: 未检测到 Go 编译环境（需 Go 1.24+）。请先在终端执行 'brew install go' 后重新编译，或在已安装 Go 的机器运行 './scripts/build-mobile-xcframework.sh' 并将 .build/SSHMonMobileCore.xcframework 复制到本工程目录下。\" >&2\n  exit 1\nfi\n\nif [[ -d \"$SRCROOT/.build/gocache\" ]] && [[ -w \"$SRCROOT/.build/gocache\" ]]; then\n  export GOCACHE=\"$SRCROOT/.build/gocache\"\nelse\n  export GOCACHE=\"${OBJROOT:-$DERIVED_FILE_DIR}/go-cache\"\n  mkdir -p \"$GOCACHE\"\nfi\n\nif [[ -d \"$SRCROOT/.build/gopath/pkg/mod\" ]]; then\n  export GOTOOLCHAIN=\"${GOTOOLCHAIN:-local}\"\n  export GOSUMDB=\"${GOSUMDB:-off}\"\n  export GOPATH=\"$SRCROOT/.build/gopath\"\n  export GOMODCACHE=\"$SRCROOT/.build/gopath/pkg/mod\"\nelif [[ -n \"$main_repo_root\" && -d \"$main_repo_root/.build/gopath/pkg/mod\" ]]; then\n  export GOTOOLCHAIN=\"${GOTOOLCHAIN:-local}\"\n  export GOSUMDB=\"${GOSUMDB:-off}\"\n  export GOPATH=\"$main_repo_root/.build/gopath\"\n  export GOMODCACHE=\"$main_repo_root/.build/gopath/pkg/mod\"\nelse\n  export GOPROXY=\"${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}\"\nfi\n\nclang_bin=\"$(xcrun --sdk \"$PLATFORM_NAME\" --find clang)\"\nmin_ios=\"${IPHONEOS_DEPLOYMENT_TARGET:-17.0}\"\nif [[ \"$PLATFORM_NAME\" == *simulator* ]]; then\n  min_flag=\"-mios-simulator-version-min=$min_ios\"\nelse\n  min_flag=\"-miphoneos-version-min=$min_ios\"\nfi\n\nslice_libs=()\nfor arch in ${ARCHS:-arm64}; do\n  case \"$arch\" in\n    arm64) goarch=\"arm64\" ;;\n    x86_64) goarch=\"amd64\" ;;\n    *)\n      echo \"warning: Skipping unsupported Go iOS architecture '$arch'\" >&2\n      continue\n      ;;\n  esac\n  out_slice=\"$DERIVED_FILE_DIR/go-slices/libSSHMonMobileCore-${arch}.a\"\n  cc_wrap=\"$DERIVED_FILE_DIR/go-slices/cc-${arch}.sh\"\n  cat > \"$cc_wrap\" <<EOF\n#!/bin/sh\nexec \"$clang_bin\" -isysroot \"$SDKROOT\" \"$min_flag\" -arch \"$arch\" \"\\$@\"\nEOF\n  chmod +x \"$cc_wrap\"\n  build_log=\"$DERIVED_FILE_DIR/go-slices/go-build-${arch}.log\"\n  if ! (\n    cd \"$SRCROOT/mesh\"\n    CGO_ENABLED=1 GOOS=ios GOARCH=\"$goarch\" SDKROOT=\"$SDKROOT\"       CC=\"$cc_wrap\" CGO_CFLAGS=\"\" CGO_LDFLAGS=\"\"       go build -trimpath -buildmode=c-archive -o \"$out_slice\" ./mobile/cbridge\n  ) >\"$build_log\" 2>&1; then\n    cat \"$build_log\" >&2\n    if try_prebuilt_xcframework; then exit 0; fi\n    last_err=\"$(tail -n 3 \"$build_log\" | tr '\n' ' ')\"\n    echo \"error: Build Go SSHMonMobileCore (${arch}) 编译失败: ${last_err}\" >&2\n    exit 1\n  fi\n  slice_libs+=(\"$out_slice\")\ndone\n\nif [[ \"${#slice_libs[@]}\" -eq 0 ]]; then\n  if try_prebuilt_xcframework; then exit 0; fi\n  echo \"error: Build Go SSHMonMobileCore 未生成任何有效架构切片 (ARCHS=${ARCHS:-empty})。\" >&2\n  exit 1\nelif [[ \"${#slice_libs[@]}\" -eq 1 ]]; then\n  cp -f \"${slice_libs[0]}\" \"$DERIVED_FILE_DIR/libSSHMonMobileCore.a\"\nelse\n  lipo -create \"${slice_libs[@]}\" -output \"$DERIVED_FILE_DIR/libSSHMonMobileCore.a\"\nfi\n"; };
-		30E8CCFD98A99C5F4CD45482 = { isa = PBXContainerItemProxy; containerPortal = 98F54143AB4E86B28C3AFEE0; proxyType = 1; remoteGlobalIDString = 0C61C079FD418971F4DCD059; remoteInfo = SSHMonIOSWidget; };
-		ABDF0F188374C838957C0B9B = { isa = PBXTargetDependency; target = 0C61C079FD418971F4DCD059; targetProxy = 30E8CCFD98A99C5F4CD45482; };
-		DD62A44E9D08736554EE12EE = { isa = PBXBuildFile; fileRef = 7FDAFB4663F063790FF9C2E3; settings = { ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };
-		A3E8DCD28D94EA2C49107A24 = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (DD62A44E9D08736554EE12EE,); name = "Embed iOS Widgets"; runOnlyForDeploymentPostprocessing = 0; };
-		83A56C08AB7E7FF7C49D39E2 = { isa = PBXContainerItemProxy; containerPortal = 98F54143AB4E86B28C3AFEE0; proxyType = 1; remoteGlobalIDString = 4DE30DB4A9863533D15DFC83; remoteInfo = SSHMonWatch; };
-		0EA2C6A030514AB01A132EB8 = { isa = PBXTargetDependency; target = 4DE30DB4A9863533D15DFC83; targetProxy = 83A56C08AB7E7FF7C49D39E2; };
-		747749D20EF789522B9DDB69 = { isa = PBXBuildFile; fileRef = 2EE94A966EF398606A594A81; settings = { ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
-		7E866E255EB091C8EC1FE7E3 = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = "$(CONTENTS_FOLDER_PATH)/Watch"; dstSubfolderSpec = 16; files = (747749D20EF789522B9DDB69,); name = "Embed Watch Content"; runOnlyForDeploymentPostprocessing = 0; };
-		4070B996A74B30EDC8F62512 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonIOS"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID)"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "iphoneos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "NO"; INFOPLIST_FILE = "Xcode/IOS-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = "17.0"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; SWIFT_INCLUDE_PATHS = ("$(SRCROOT)/iOS/Shared/SSHMonMobileCore",); HEADER_SEARCH_PATHS = ("$(SRCROOT)/iOS/Shared/SSHMonMobileCore",); OTHER_LDFLAGS = ("-force_load", "$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a", "-lresolv", "-lsqlite3", "-framework", "CoreFoundation", "-framework", "Security",); SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; ONLY_ACTIVE_ARCH = "YES"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG"; }; name = Debug; };
-		B3EF728E3C35AC20D3F01F9E = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonIOS"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID)"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "iphoneos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "NO"; INFOPLIST_FILE = "Xcode/IOS-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = "17.0"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; SWIFT_INCLUDE_PATHS = ("$(SRCROOT)/iOS/Shared/SSHMonMobileCore",); HEADER_SEARCH_PATHS = ("$(SRCROOT)/iOS/Shared/SSHMonMobileCore",); OTHER_LDFLAGS = ("-force_load", "$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a", "-lresolv", "-lsqlite3", "-framework", "CoreFoundation", "-framework", "Security",); SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ONLY_ACTIVE_ARCH = "NO"; }; name = Release; };
-		C788D19889B9D70190D8B9FE = { isa = XCConfigurationList; buildConfigurations = (4070B996A74B30EDC8F62512, B3EF728E3C35AC20D3F01F9E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		1C149AEE071BBEE4663B72F0 = { isa = PBXNativeTarget; buildConfigurationList = C788D19889B9D70190D8B9FE; buildPhases = (EB45A85027EB1667F2613C90, 7D6F1AA2DB78209B417D8971, 56AB5E76C66C28B9B9F4B190, A3E8DCD28D94EA2C49107A24, 7E866E255EB091C8EC1FE7E3,); buildRules = (); dependencies = (ABDF0F188374C838957C0B9B, 0EA2C6A030514AB01A132EB8,); name = SSHMonIOS; packageProductDependencies = (EC669BE6D839AE8EC8BFE768, 23E06C9937B9E7024D36C446, 16B71DF8699C08620E93CA96,); productName = "SSHMonIOS.app"; productReference = 238A413BFB9E86E67C6EF235; productType = "com.apple.product-type.application"; };
-		4E40EE6EF8579580960C52AB = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "iOS/SSHMonIOSWidget/SSHMonIOSWidget.swift"; sourceTree = SOURCE_ROOT; };
-		E0A59963F6F9A578454B05C6 = { isa = PBXBuildFile; fileRef = 4E40EE6EF8579580960C52AB; };
-		1F34688DF9DF613788580438 = { isa = PBXBuildFile; fileRef = C4489A3313B47FBFF6C8EA85; };
-		752C0B88C00F9E4542CA5910 = { isa = PBXBuildFile; fileRef = AF4E9118D33995C9205C8832; };
-		86DF78FFFA2450EA895B27F1 = { isa = PBXBuildFile; fileRef = 625B0D77CFFAB12CE5BF08FC; };
-		7FDAFB4663F063790FF9C2E3 = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "SSHMonIOSWidget.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
-		B2C78A1899E3F25A0FD7DB02 = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonShared; };
-		EDE5CFE3412C8AD75225EF75 = { isa = PBXBuildFile; productRef = B2C78A1899E3F25A0FD7DB02; };
-		52676948AF8CA1AD6DCB9ABC = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E0A59963F6F9A578454B05C6, 1F34688DF9DF613788580438, 752C0B88C00F9E4542CA5910, 86DF78FFFA2450EA895B27F1,); runOnlyForDeploymentPostprocessing = 0; };
-		74A79FF42F1CA9311F94E7E1 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (EDE5CFE3412C8AD75225EF75,); runOnlyForDeploymentPostprocessing = 0; };
-		77EE613078BD9B76DAB0E8C6 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonIOSWidget"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID).widgets"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "iphoneos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/IOSWidget-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = "17.0"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_WIDGET_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; APPLICATION_EXTENSION_API_ONLY = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; ONLY_ACTIVE_ARCH = "YES"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG"; }; name = Debug; };
-		A078C8544226096FF2EB7B6B = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonIOSWidget"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID).widgets"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "iphoneos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/IOSWidget-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = "17.0"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_WIDGET_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; APPLICATION_EXTENSION_API_ONLY = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ONLY_ACTIVE_ARCH = "NO"; }; name = Release; };
-		1A8D431694C7B0F3E7E96B5A = { isa = XCConfigurationList; buildConfigurations = (77EE613078BD9B76DAB0E8C6, A078C8544226096FF2EB7B6B,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		0C61C079FD418971F4DCD059 = { isa = PBXNativeTarget; buildConfigurationList = 1A8D431694C7B0F3E7E96B5A; buildPhases = (52676948AF8CA1AD6DCB9ABC, 74A79FF42F1CA9311F94E7E1,); buildRules = (); dependencies = (); name = SSHMonIOSWidget; packageProductDependencies = (B2C78A1899E3F25A0FD7DB02,); productName = "SSHMonIOSWidget.appex"; productReference = 7FDAFB4663F063790FF9C2E3; productType = "com.apple.product-type.app-extension"; };
-		FE2B8D549DEA4925FE026074 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatch/SSHMonWatchApp.swift"; sourceTree = SOURCE_ROOT; };
-		F32A3719B2635B5F8E8F50E2 = { isa = PBXBuildFile; fileRef = FE2B8D549DEA4925FE026074; };
-		385FEB56244EC34BC47FFAB2 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatch/WatchAdvancedView.swift"; sourceTree = SOURCE_ROOT; };
-		DA32665CC45AF25A89007EAE = { isa = PBXBuildFile; fileRef = 385FEB56244EC34BC47FFAB2; };
-		626B85B653ECB55447D6D488 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatch/WatchHomeView.swift"; sourceTree = SOURCE_ROOT; };
-		09FA5F90CF1A7A7E7A8DC5FC = { isa = PBXBuildFile; fileRef = 626B85B653ECB55447D6D488; };
-		FB19262FDB105A9C54E73D45 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatch/WatchHostDetailView.swift"; sourceTree = SOURCE_ROOT; };
-		6DB10C1092C734A11B2D4E73 = { isa = PBXBuildFile; fileRef = FB19262FDB105A9C54E73D45; };
-		F399F1E244045D8697BEFDF8 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatch/WatchModel.swift"; sourceTree = SOURCE_ROOT; };
-		CA5E61B873C759C2BC077574 = { isa = PBXBuildFile; fileRef = F399F1E244045D8697BEFDF8; };
-		0374E5CE87520BB81D922A30 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatch/WatchSyncView.swift"; sourceTree = SOURCE_ROOT; };
-		7D7DE877A8573BDC549E191D = { isa = PBXBuildFile; fileRef = 0374E5CE87520BB81D922A30; };
-		556E313F7F38BB4310B29BDF = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatch/WatchViews.swift"; sourceTree = SOURCE_ROOT; };
-		01E481E01C5BF17F79E78A48 = { isa = PBXBuildFile; fileRef = 556E313F7F38BB4310B29BDF; };
-		130DD369BFE583FCE6F504E5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/Shared/WatchConnection.swift"; sourceTree = SOURCE_ROOT; };
-		A4F9425D53CD89BC9B2BB712 = { isa = PBXBuildFile; fileRef = 130DD369BFE583FCE6F504E5; };
-		B48FC7F770B3192F18163669 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/Shared/WatchDesign.swift"; sourceTree = SOURCE_ROOT; };
-		5573094B4684404305051F3B = { isa = PBXBuildFile; fileRef = B48FC7F770B3192F18163669; };
-		3DF6B463CE98ADA584EE522E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/Shared/WatchMotion.swift"; sourceTree = SOURCE_ROOT; };
-		70C9F34DB1480FC3FB8387DF = { isa = PBXBuildFile; fileRef = 3DF6B463CE98ADA584EE522E; };
-		4BB8D8B7A48B714880D5B9D6 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/Shared/WatchPhoneSync.swift"; sourceTree = SOURCE_ROOT; };
-		8020E5782D6DDC9117D2A31D = { isa = PBXBuildFile; fileRef = 4BB8D8B7A48B714880D5B9D6; };
-		EDA2A9748ADBA72265BB4CF7 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/Shared/WatchRings.swift"; sourceTree = SOURCE_ROOT; };
-		8BC4DC1652F76DAE24C23720 = { isa = PBXBuildFile; fileRef = EDA2A9748ADBA72265BB4CF7; };
-		2EE94A966EF398606A594A81 = { isa = PBXFileReference; explicitFileType = "wrapper.application"; includeInIndex = 0; path = "SSHMonWatch.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		152503CBDB502DA336984E5E = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonShared; };
-		582136FE422D046286E95F41 = { isa = PBXBuildFile; productRef = 152503CBDB502DA336984E5E; };
-		30022082B79985B7B720437E = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F32A3719B2635B5F8E8F50E2, DA32665CC45AF25A89007EAE, 09FA5F90CF1A7A7E7A8DC5FC, 6DB10C1092C734A11B2D4E73, CA5E61B873C759C2BC077574, 7D7DE877A8573BDC549E191D, 01E481E01C5BF17F79E78A48, A4F9425D53CD89BC9B2BB712, 5573094B4684404305051F3B, 70C9F34DB1480FC3FB8387DF, 8020E5782D6DDC9117D2A31D, 8BC4DC1652F76DAE24C23720,); runOnlyForDeploymentPostprocessing = 0; };
-		EC8BB88F1CED66BA71AFBA8D = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (582136FE422D046286E95F41,); runOnlyForDeploymentPostprocessing = 0; };
-		36ABF008363DCB97E70A7CD4 = { isa = PBXContainerItemProxy; containerPortal = 98F54143AB4E86B28C3AFEE0; proxyType = 1; remoteGlobalIDString = A95158DBDBA8E87A993E66AC; remoteInfo = SSHMonWatchWidget; };
-		EF97B1AE6347A56236C2E6CE = { isa = PBXTargetDependency; target = A95158DBDBA8E87A993E66AC; targetProxy = 36ABF008363DCB97E70A7CD4; };
-		79C75ADDCD02144827A4F600 = { isa = PBXBuildFile; fileRef = 575554419DD10E12ABBC7202; settings = { ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };
-		D85F084C6AF8CDC11CBF918E = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (79C75ADDCD02144827A4F600,); name = "Embed Watch Widgets"; runOnlyForDeploymentPostprocessing = 0; };
-		36ACDDF472E007F32CF84A36 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonWatch"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID)"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "watchos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/Watch-Info.plist"; WATCHOS_DEPLOYMENT_TARGET = "10.0"; SUPPORTED_PLATFORMS = "watchos watchsimulator"; TARGETED_DEVICE_FAMILY = "4"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; ONLY_ACTIVE_ARCH = "YES"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG"; }; name = Debug; };
-		AAF601B74AF5C74ED738EA72 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonWatch"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID)"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "watchos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/Watch-Info.plist"; WATCHOS_DEPLOYMENT_TARGET = "10.0"; SUPPORTED_PLATFORMS = "watchos watchsimulator"; TARGETED_DEVICE_FAMILY = "4"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ONLY_ACTIVE_ARCH = "NO"; }; name = Release; };
-		B8674A20FA057454037053BF = { isa = XCConfigurationList; buildConfigurations = (36ACDDF472E007F32CF84A36, AAF601B74AF5C74ED738EA72,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		4DE30DB4A9863533D15DFC83 = { isa = PBXNativeTarget; buildConfigurationList = B8674A20FA057454037053BF; buildPhases = (30022082B79985B7B720437E, EC8BB88F1CED66BA71AFBA8D, D85F084C6AF8CDC11CBF918E,); buildRules = (); dependencies = (EF97B1AE6347A56236C2E6CE,); name = SSHMonWatch; packageProductDependencies = (152503CBDB502DA336984E5E,); productName = "SSHMonWatch.app"; productReference = 2EE94A966EF398606A594A81; productType = "com.apple.product-type.application"; };
-		40F7EE0A203F0E20553420E7 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Watch/SSHMonWatchWidget/SSHMonWatchWidget.swift"; sourceTree = SOURCE_ROOT; };
-		7B53F43F29CE94B7B4B4A160 = { isa = PBXBuildFile; fileRef = 40F7EE0A203F0E20553420E7; };
-		6C601163D23722EA5A9CCAD1 = { isa = PBXBuildFile; fileRef = 130DD369BFE583FCE6F504E5; };
-		DD548796541950A4584A523D = { isa = PBXBuildFile; fileRef = B48FC7F770B3192F18163669; };
-		0261AC1B2AE442E24D54E36F = { isa = PBXBuildFile; fileRef = 3DF6B463CE98ADA584EE522E; };
-		A50B0F2B09F34BAFB25D9309 = { isa = PBXBuildFile; fileRef = 4BB8D8B7A48B714880D5B9D6; };
-		0B74D3212B4349AD234D7F2A = { isa = PBXBuildFile; fileRef = EDA2A9748ADBA72265BB4CF7; };
-		575554419DD10E12ABBC7202 = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "SSHMonWatchWidget.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
-		AF1053A9BABCA5FCC6DEA66C = { isa = XCSwiftPackageProductDependency; package = 582681C2EAE02B3F3D399C0C; productName = SSHMonShared; };
-		609100B399D9CD835E9FE4B3 = { isa = PBXBuildFile; productRef = AF1053A9BABCA5FCC6DEA66C; };
-		737DC0476C6DF1D3EB76B5A6 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (7B53F43F29CE94B7B4B4A160, 6C601163D23722EA5A9CCAD1, DD548796541950A4584A523D, 0261AC1B2AE442E24D54E36F, A50B0F2B09F34BAFB25D9309, 0B74D3212B4349AD234D7F2A,); runOnlyForDeploymentPostprocessing = 0; };
-		450DC80AFC71ECB817BC5442 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (609100B399D9CD835E9FE4B3,); runOnlyForDeploymentPostprocessing = 0; };
-		7952E3563AFA02C627B66123 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonWatchWidget"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID).widgets"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "watchos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/WatchWidget-Info.plist"; WATCHOS_DEPLOYMENT_TARGET = "10.0"; SUPPORTED_PLATFORMS = "watchos watchsimulator"; TARGETED_DEVICE_FAMILY = "4"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_WIDGET_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; APPLICATION_EXTENSION_API_ONLY = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = "dwarf"; ONLY_ACTIVE_ARCH = "YES"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG"; }; name = Debug; };
-		662F6027BDFCA9A97EA1C192 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = { PRODUCT_NAME = "SSHMonWatchWidget"; PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID).widgets"; SWIFT_STRICT_CONCURRENCY = "complete"; ALWAYS_SEARCH_USER_PATHS = "NO"; ENABLE_HARDENED_RUNTIME = "NO"; ENABLE_USER_SCRIPT_SANDBOXING = "NO"; SDKROOT = "watchos"; OTHER_SWIFT_FLAGS = ("-disable-sandbox",); SKIP_INSTALL = "YES"; INFOPLIST_FILE = "Xcode/WatchWidget-Info.plist"; WATCHOS_DEPLOYMENT_TARGET = "10.0"; SUPPORTED_PLATFORMS = "watchos watchsimulator"; TARGETED_DEVICE_FAMILY = "4"; CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_WIDGET_ENTITLEMENTS)"; SWIFT_EMIT_LOC_STRINGS = "YES"; APPLICATION_EXTENSION_API_ONLY = "YES"; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ONLY_ACTIVE_ARCH = "NO"; }; name = Release; };
-		94F55A38F762ECF60BC38435 = { isa = XCConfigurationList; buildConfigurations = (7952E3563AFA02C627B66123, 662F6027BDFCA9A97EA1C192,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		A95158DBDBA8E87A993E66AC = { isa = PBXNativeTarget; buildConfigurationList = 94F55A38F762ECF60BC38435; buildPhases = (737DC0476C6DF1D3EB76B5A6, 450DC80AFC71ECB817BC5442,); buildRules = (); dependencies = (); name = SSHMonWatchWidget; packageProductDependencies = (AF1053A9BABCA5FCC6DEA66C,); productName = "SSHMonWatchWidget.appex"; productReference = 575554419DD10E12ABBC7202; productType = "com.apple.product-type.app-extension"; };
-		FBDC4F23F93125BBEEAE800C = { isa = PBXGroup; children = (438EECDA513C2D578D7C413C, E86E184E29978040F4DE8DFF, E8E8CA1FDC9D36654F99EEDE, 238A413BFB9E86E67C6EF235, 7FDAFB4663F063790FF9C2E3, 2EE94A966EF398606A594A81, 575554419DD10E12ABBC7202,); name = Products; sourceTree = "<group>"; };
-		B28B7AF69320201D1CF206EB = { isa = PBXGroup; children = (E01A37539DD44DE20F00A582, 19BCC91738ED869448690042, 35B046C8DF47529F3148D534, 934AFEE2019ADD8CFA537C4A, 5FCD1E945375FD78FC78C237, 3CFE290C67024D12269B48F9, 9A9FBA913F1F6A39FCE0D9D5, AB5BF53509DB64277CED452D, E64E9A77A9C618D7F44AC3EF, EA590F330DFE66B8747FD676, E4C3B9D7B0A9D85F5A7D0408, 357BC061EA15E7FA7749DFDB, C64742FE8AC6941E37C3D2BC, 4F67A30FA253A05DF3475DB7, 875B31C9AA89C326870EE116, 70DFDA6E27121A761942124E, C2254C9A92A711B8E609B81A, 05B153CF7E51B73ADA2B258E, AB6DE7C0E9E3443F37137EE4, E40D67B1C0DE5BC460ABF4B1, C928F3018103B3C0885B3CB1, 57F647632FC873A6B550C05A, AA6D4FFEC27076AA24704DD8, C6684B7202C42ECAC9A9292A, 034C90DDB6B5AB5E0ECCC0F8, 2309C8B7042C160131805F54, C512EAF3BE5B2993B3483DAD, A4433F34237AB4F70460A883, AAB5E5D4E5D5E3BC4B4DCD41, 6DC7173D71373EB92E23B5AB, C72038B0E7A18DF78970D6F4, 9C51A2E946808A9D7BB38813, 84AFF3992FF9B00ED8ACCA41, 178E544A2EB0BBC7252B80DE, 094C8EA20FD4FA784E815051, 9989535EAE56422107220E8E, D3BA2F2D4FC931D22FBF45EA, 2FD64B94721899DB97C8371F, 357534049152C595CDA97A10, 569A32B6DE78E1CB232491B6, 8E5B11FBED9986B90733C6ED, 10F5A189C57E6DFA1131F822, 84BE23FA883E3CD724067C60, B5C39028EAC08F0C2C33A5AC, 645E51EE02255B5810BC5917, DC03F3712C70DF71493407DF, 84E006D00356BD0171D8ED65, 9ABDE2FBD0536A18D085A0CB, 2D8599DE4CDBB5AB7C621E94, 421EB3E7DEF070DA98235C62, 537B78AFE888F64A626CFFC7, D1BB27025D9A0C6E61A02EEB, 2DFEE4D188C7AE0AA1B8840B, 48D5942E6FCD3311DF8C23D3, 31D2E51662ADA07D94EE77D5, 03559361CE8A0474AAF6B0E6, 6AC220DBEC1E0637F950B7CA, A91E68741AC2CFAB3D0F9787, 35DBC9A50351FC57E2AAA47D, 2BDE908A3C7523CF31A8A942, 1E3E51186BAE9D7607B1654D, C96E00C9920F8E5507933A1B, F38229C35465EA0AAAAEE9AC, A97989636D0EDC669DD2C08D, 09C7B793D222DC1DB8B0979F, B849F78F575C509740981B50, 14D32E2A98E5629F11F6E4A6, 15B801B8E2B3343B510133C5, DDA83DB39E498B8724CDB2E1, 03D491028475E5A28BEA4672, 55572723F702F8FB05B977C5, 3225A354B84C65122627AF0E, 3D45410D545A862A9BB1ECDD, 64E0D7EC4A674EFFB0D23D37, 9F3C018854E31FB71B015BFD, 5D695C314548634B93878547, E5AF07CD9BE10D78264E970F, 58A2B615BB2A46A06799CE73, 16750A4F438DA127CFC81CE5, B5FE6B018EF3F0BF54B47828, 0B0699A5BE27682204486ADA, 3EA57AD59EF74EB254DBF97F, 63D1D4C6FAC82C7472F5DBAA, DA7C60DF2E9867C8CCC7FCF2, 72990BCEF656707777DB090E, A118923F10CA10E67327CEAC, 93AA55260C705FD355B22E7D, 1359ECFC21810064237888CA, A3ED33A270AF776D5660BB47, B27B3A53B8F370C322411ECA, 8D9E3BFB1E28D00E0E40D986, 585DCB6F1D6B41D7E95701D8, 6BA068DD6C7AE2D0E6554EE4, 56C480DE175D194CFDB28698, A37C10BCD0A50B5FAF3D079C, D10A605D1A3AAABB14512CF7, 1570F818D9FD09208FDD43BB, 339307C72C514F28E3D2BBD8, C4489A3313B47FBFF6C8EA85, AF4E9118D33995C9205C8832, 625B0D77CFFAB12CE5BF08FC, 4E40EE6EF8579580960C52AB, FE2B8D549DEA4925FE026074, 385FEB56244EC34BC47FFAB2, 626B85B653ECB55447D6D488, FB19262FDB105A9C54E73D45, F399F1E244045D8697BEFDF8, 0374E5CE87520BB81D922A30, 556E313F7F38BB4310B29BDF, 130DD369BFE583FCE6F504E5, B48FC7F770B3192F18163669, 3DF6B463CE98ADA584EE522E, 4BB8D8B7A48B714880D5B9D6, EDA2A9748ADBA72265BB4CF7, 40F7EE0A203F0E20553420E7, FBDC4F23F93125BBEEAE800C,); sourceTree = "<group>"; };
-		AA60E62D3E7BAEF305ADABEA = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = {}; name = Debug; };
-		3D553B551D2688E2E7A15153 = { isa = XCBuildConfiguration; baseConfigurationReference = E01A37539DD44DE20F00A582; buildSettings = {}; name = Release; };
-		640DC9EFD529235A8D9E2727 = { isa = XCConfigurationList; buildConfigurations = (AA60E62D3E7BAEF305ADABEA, 3D553B551D2688E2E7A15153,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		98F54143AB4E86B28C3AFEE0 = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 2600; }; buildConfigurationList = 640DC9EFD529235A8D9E2727; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, "zh-Hans",); mainGroup = B28B7AF69320201D1CF206EB; packageReferences = (582681C2EAE02B3F3D399C0C, 768E06A95B70C9663E1E6A27,); productRefGroup = FBDC4F23F93125BBEEAE800C; projectDirPath = ""; projectRoot = ""; targets = (B30580A4EF93F7D4C8C7FAC4, AD25EA3189071D3BFF8D8F97, 0FBEE8724066601E6C346096, 1C149AEE071BBEE4663B72F0, 0C61C079FD418971F4DCD059, 4DE30DB4A9863533D15DFC83, A95158DBDBA8E87A993E66AC,); };
-	}; rootObject = 98F54143AB4E86B28C3AFEE0;
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 71;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1930101A49BDDABBB2F0D01A /* SSHMonWidget.appex in Embed SSHMonWidget */ = {isa = PBXBuildFile; fileRef = E8E8CA1FDC9D36654F99EEDE /* SSHMonWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		231FEA7DC7289DA8A36BD3E4 /* SSHMonAskpass in Embed SSHMonAskpass */ = {isa = PBXBuildFile; fileRef = E86E184E29978040F4DE8DFF /* SSHMonAskpass */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		28265816B9410EDA61102242 /* SSHMonPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = 23E06C9937B9E7024D36C446 /* SSHMonPersistence */; };
+		340DD9ACABD543FDABCF7E71 /* SSHMonSSHMac in Frameworks */ = {isa = PBXBuildFile; productRef = AB96EF8D80F81C5174B40818 /* SSHMonSSHMac */; };
+		582136FE422D046286E95F41 /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 152503CBDB502DA336984E5E /* SSHMonShared */; };
+		609100B399D9CD835E9FE4B3 /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = AF1053A9BABCA5FCC6DEA66C /* SSHMonShared */; };
+		792CB07F59EBC3AD4A2FEC0B /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 662E0BBDC9A50B552AB5B035 /* SSHMonShared */; };
+		79C75ADDCD02144827A4F600 /* SSHMonWatchWidget.appex in Embed Watch Widgets */ = {isa = PBXBuildFile; fileRef = 575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		8569CC5AD926E5426B84F14C /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 0C3DC17EBB198D57E680D515 /* SSHMonShared */; };
+		8B75F103546A090CC325338B /* SSHMonSSHMac in Frameworks */ = {isa = PBXBuildFile; productRef = 309917BC44BCE1CC9FF3AEA8 /* SSHMonSSHMac */; };
+		A3A39A6A111D07379FF93D71 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 16B71DF8699C08620E93CA96 /* SwiftTerm */; };
+		AC396BF5A1DD0F2BAE2A3A5C /* SSHMonCore in Frameworks */ = {isa = PBXBuildFile; productRef = DE8AB71B05692100AA8C4EC0 /* SSHMonCore */; };
+		B61FB966BCE54D593520DD13 /* SSHMonPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = 70E77D0FB406104CFA666EBD /* SSHMonPersistence */; };
+		BA79937E9FC0695A180B0F6E /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = B01337FCED9CE0F9AE56BD55 /* SwiftTerm */; };
+		D97951260A96E90E9FE33EFB /* SSHMonCore in Frameworks */ = {isa = PBXBuildFile; productRef = 24F047CA508A704AC9AF9E92 /* SSHMonCore */; };
+		DD62A44E9D08736554EE12EE /* SSHMonIOSWidget.appex in Embed iOS Widgets */ = {isa = PBXBuildFile; fileRef = 7FDAFB4663F063790FF9C2E3 /* SSHMonIOSWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		DF9E8F8DCD43F1FC7A665AFB /* SSHMonCore in Frameworks */ = {isa = PBXBuildFile; productRef = C236F36D61494852FA2C0933 /* SSHMonCore */; };
+		E92303D8EFE6C174666F2380 /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = EC669BE6D839AE8EC8BFE768 /* SSHMonShared */; };
+		EDE5CFE3412C8AD75225EF75 /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = B2C78A1899E3F25A0FD7DB02 /* SSHMonShared */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		30E8CCFD98A99C5F4CD45482 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0C61C079FD418971F4DCD059;
+			remoteInfo = SSHMonIOSWidget;
+		};
+		36ABF008363DCB97E70A7CD4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A95158DBDBA8E87A993E66AC;
+			remoteInfo = SSHMonWatchWidget;
+		};
+		4FF1BF10016FA520D978AB9C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B30580A4EF93F7D4C8C7FAC4;
+			remoteInfo = SSHMonApp;
+		};
+		891DF43D5960B7045C57683D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AD25EA3189071D3BFF8D8F97;
+			remoteInfo = SSHMonAskpass;
+		};
+		C97E2842D3B53EFC2D591368 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0FBEE8724066601E6C346096;
+			remoteInfo = SSHMonWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		6452FA30A6F78CB608F95D1A /* Embed SSHMonAskpass */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				231FEA7DC7289DA8A36BD3E4 /* SSHMonAskpass in Embed SSHMonAskpass */,
+			);
+			name = "Embed SSHMonAskpass";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A3E8DCD28D94EA2C49107A24 /* Embed iOS Widgets */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DD62A44E9D08736554EE12EE /* SSHMonIOSWidget.appex in Embed iOS Widgets */,
+			);
+			name = "Embed iOS Widgets";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ACCD870C4617C21F950E605A /* Embed SSHMonWidget */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				1930101A49BDDABBB2F0D01A /* SSHMonWidget.appex in Embed SSHMonWidget */,
+			);
+			name = "Embed SSHMonWidget";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D85F084C6AF8CDC11CBF918E /* Embed Watch Widgets */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				79C75ADDCD02144827A4F600 /* SSHMonWatchWidget.appex in Embed Watch Widgets */,
+			);
+			name = "Embed Watch Widgets";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0BAD944CE3F31073AC145969 /* SSHMonAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SSHMonAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		238A413BFB9E86E67C6EF235 /* SSHMonIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SSHMonIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2EE94A966EF398606A594A81 /* SSHMonWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SSHMonWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		438EECDA513C2D578D7C413C /* SSH Mon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "SSH Mon.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		50778595AA221B068518C8A3 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Base.xcconfig; path = Config/Base.xcconfig; sourceTree = SOURCE_ROOT; };
+		575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SSHMonWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7FDAFB4663F063790FF9C2E3 /* SSHMonIOSWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SSHMonIOSWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E86E184E29978040F4DE8DFF /* SSHMonAskpass */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = SSHMonAskpass; sourceTree = BUILT_PRODUCTS_DIR; };
+		E8E8CA1FDC9D36654F99EEDE /* SSHMonWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SSHMonWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		149C9B07B2A7C6CD0942DB1F /* iOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = iOS; path = App/iOS; sourceTree = SOURCE_ROOT; };
+		1558FD0B6C74C99CB26AA7D1 /* macOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = macOS; path = App/macOS; sourceTree = SOURCE_ROOT; };
+		3C7FB461F87F982C0096C8AF /* macOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = macOS; path = App/Widgets/macOS; sourceTree = SOURCE_ROOT; };
+		51E508F2145067D501720173 /* iOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = iOS; path = App/Shared/iOS; sourceTree = SOURCE_ROOT; };
+		6364B7C81ACD70EACEB108B1 /* SSHMonAskpass */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = SSHMonAskpass; path = App/Helpers/SSHMonAskpass; sourceTree = SOURCE_ROOT; };
+		72D75578A69ED5D87265047C /* watchOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = watchOS; path = App/watchOS; sourceTree = SOURCE_ROOT; };
+		BEEC19BF740AACF04B2294CA /* iOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = iOS; path = App/Widgets/iOS; sourceTree = SOURCE_ROOT; };
+		C00878BD4A8827580A14B212 /* SSHMonAppTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = SSHMonAppTests; path = App/Tests/SSHMonAppTests; sourceTree = SOURCE_ROOT; };
+		CC5FAE4BE7770F4F5461A0CB /* watchOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = watchOS; path = App/Widgets/watchOS; sourceTree = SOURCE_ROOT; };
+		E06E34421F2AA40B0380734D /* watchOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = watchOS; path = App/Shared/watchOS; sourceTree = SOURCE_ROOT; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		44EDCA08AA481EFDBA3E0A83 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D97951260A96E90E9FE33EFB /* SSHMonCore in Frameworks */,
+				340DD9ACABD543FDABCF7E71 /* SSHMonSSHMac in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		450DC80AFC71ECB817BC5442 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				609100B399D9CD835E9FE4B3 /* SSHMonShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		56AB5E76C66C28B9B9F4B190 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DF9E8F8DCD43F1FC7A665AFB /* SSHMonCore in Frameworks */,
+				E92303D8EFE6C174666F2380 /* SSHMonShared in Frameworks */,
+				28265816B9410EDA61102242 /* SSHMonPersistence in Frameworks */,
+				A3A39A6A111D07379FF93D71 /* SwiftTerm in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		594B15B39551A0ACE447057A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8569CC5AD926E5426B84F14C /* SSHMonShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		74A79FF42F1CA9311F94E7E1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EDE5CFE3412C8AD75225EF75 /* SSHMonShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D26AD25E7154909E8680EE5F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC396BF5A1DD0F2BAE2A3A5C /* SSHMonCore in Frameworks */,
+				8B75F103546A090CC325338B /* SSHMonSSHMac in Frameworks */,
+				792CB07F59EBC3AD4A2FEC0B /* SSHMonShared in Frameworks */,
+				B61FB966BCE54D593520DD13 /* SSHMonPersistence in Frameworks */,
+				BA79937E9FC0695A180B0F6E /* SwiftTerm in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E0821A36BAFF11CA8E57DA94 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EC8BB88F1CED66BA71AFBA8D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				582136FE422D046286E95F41 /* SSHMonShared in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		14E2991A767FBDC8701C5316 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				51E508F2145067D501720173 /* iOS */,
+				E06E34421F2AA40B0380734D /* watchOS */,
+			);
+			name = Shared;
+			sourceTree = "<group>";
+		};
+		528CBA7BEFFDBBD096B6D860 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				C00878BD4A8827580A14B212 /* SSHMonAppTests */,
+			);
+			name = Tests;
+			sourceTree = "<group>";
+		};
+		6848D4F71A85F094641ACD18 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				1558FD0B6C74C99CB26AA7D1 /* macOS */,
+				149C9B07B2A7C6CD0942DB1F /* iOS */,
+				72D75578A69ED5D87265047C /* watchOS */,
+				14E2991A767FBDC8701C5316 /* Shared */,
+				69F8E206C118ADCD643CE904 /* Widgets */,
+				9F6CBAFC417BE864582819C3 /* Helpers */,
+				528CBA7BEFFDBBD096B6D860 /* Tests */,
+			);
+			name = App;
+			sourceTree = "<group>";
+		};
+		69F8E206C118ADCD643CE904 /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				3C7FB461F87F982C0096C8AF /* macOS */,
+				BEEC19BF740AACF04B2294CA /* iOS */,
+				CC5FAE4BE7770F4F5461A0CB /* watchOS */,
+			);
+			name = Widgets;
+			sourceTree = "<group>";
+		};
+		9F6CBAFC417BE864582819C3 /* Helpers */ = {
+			isa = PBXGroup;
+			children = (
+				6364B7C81ACD70EACEB108B1 /* SSHMonAskpass */,
+			);
+			name = Helpers;
+			sourceTree = "<group>";
+		};
+		B28B7AF69320201D1CF206EB = {
+			isa = PBXGroup;
+			children = (
+				6848D4F71A85F094641ACD18 /* App */,
+				BA5BB2C397D469D3B14E5684 /* Config */,
+				FBDC4F23F93125BBEEAE800C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		BA5BB2C397D469D3B14E5684 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				50778595AA221B068518C8A3 /* Base.xcconfig */,
+			);
+			name = Config;
+			sourceTree = "<group>";
+		};
+		FBDC4F23F93125BBEEAE800C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				438EECDA513C2D578D7C413C /* SSH Mon.app */,
+				E86E184E29978040F4DE8DFF /* SSHMonAskpass */,
+				E8E8CA1FDC9D36654F99EEDE /* SSHMonWidget.appex */,
+				0BAD944CE3F31073AC145969 /* SSHMonAppTests.xctest */,
+				238A413BFB9E86E67C6EF235 /* SSHMonIOS.app */,
+				7FDAFB4663F063790FF9C2E3 /* SSHMonIOSWidget.appex */,
+				2EE94A966EF398606A594A81 /* SSHMonWatch.app */,
+				575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0C61C079FD418971F4DCD059 /* SSHMonIOSWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1A8D431694C7B0F3E7E96B5A /* Build configuration list for PBXNativeTarget "SSHMonIOSWidget" */;
+			buildPhases = (
+				52676948AF8CA1AD6DCB9ABC /* Sources */,
+				74A79FF42F1CA9311F94E7E1 /* Frameworks */,
+				F8DB38F278000C226B29615A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				51E508F2145067D501720173 /* iOS */,
+				BEEC19BF740AACF04B2294CA /* iOS */,
+			);
+			name = SSHMonIOSWidget;
+			packageProductDependencies = (
+				B2C78A1899E3F25A0FD7DB02 /* SSHMonShared */,
+			);
+			productName = SSHMonIOSWidget.appex;
+			productReference = 7FDAFB4663F063790FF9C2E3 /* SSHMonIOSWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		0FBEE8724066601E6C346096 /* SSHMonWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2FA52D033F95379D3C1CDFA7 /* Build configuration list for PBXNativeTarget "SSHMonWidget" */;
+			buildPhases = (
+				BF8B269E37599C7ABE4ACA03 /* Sources */,
+				594B15B39551A0ACE447057A /* Frameworks */,
+				FC7D504B00E183AD12593351 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				3C7FB461F87F982C0096C8AF /* macOS */,
+			);
+			name = SSHMonWidget;
+			packageProductDependencies = (
+				0C3DC17EBB198D57E680D515 /* SSHMonShared */,
+			);
+			productName = SSHMonWidget.appex;
+			productReference = E8E8CA1FDC9D36654F99EEDE /* SSHMonWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		1C149AEE071BBEE4663B72F0 /* SSHMonIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C788D19889B9D70190D8B9FE /* Build configuration list for PBXNativeTarget "SSHMonIOS" */;
+			buildPhases = (
+				EB45A85027EB1667F2613C90 /* Build Go SSHMonMobileCore */,
+				7D6F1AA2DB78209B417D8971 /* Sources */,
+				56AB5E76C66C28B9B9F4B190 /* Frameworks */,
+				E0C6E9CE9AEA0B1BE3DFC6F5 /* Resources */,
+				A3E8DCD28D94EA2C49107A24 /* Embed iOS Widgets */,
+				5A1E7C0D9B2F4A6E8C3D1B72 /* Embed Watch Content (SSHMON_EMBED_WATCH) */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				ABDF0F188374C838957C0B9B /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				149C9B07B2A7C6CD0942DB1F /* iOS */,
+				51E508F2145067D501720173 /* iOS */,
+			);
+			name = SSHMonIOS;
+			packageProductDependencies = (
+				C236F36D61494852FA2C0933 /* SSHMonCore */,
+				EC669BE6D839AE8EC8BFE768 /* SSHMonShared */,
+				23E06C9937B9E7024D36C446 /* SSHMonPersistence */,
+				16B71DF8699C08620E93CA96 /* SwiftTerm */,
+			);
+			productName = SSHMonIOS.app;
+			productReference = 238A413BFB9E86E67C6EF235 /* SSHMonIOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4DE30DB4A9863533D15DFC83 /* SSHMonWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B8674A20FA057454037053BF /* Build configuration list for PBXNativeTarget "SSHMonWatch" */;
+			buildPhases = (
+				30022082B79985B7B720437E /* Sources */,
+				EC8BB88F1CED66BA71AFBA8D /* Frameworks */,
+				EF2E22640F26736EEB74EC55 /* Resources */,
+				D85F084C6AF8CDC11CBF918E /* Embed Watch Widgets */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EF97B1AE6347A56236C2E6CE /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				72D75578A69ED5D87265047C /* watchOS */,
+				E06E34421F2AA40B0380734D /* watchOS */,
+			);
+			name = SSHMonWatch;
+			packageProductDependencies = (
+				152503CBDB502DA336984E5E /* SSHMonShared */,
+			);
+			productName = SSHMonWatch.app;
+			productReference = 2EE94A966EF398606A594A81 /* SSHMonWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A95158DBDBA8E87A993E66AC /* SSHMonWatchWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 94F55A38F762ECF60BC38435 /* Build configuration list for PBXNativeTarget "SSHMonWatchWidget" */;
+			buildPhases = (
+				737DC0476C6DF1D3EB76B5A6 /* Sources */,
+				450DC80AFC71ECB817BC5442 /* Frameworks */,
+				759558B2681A845FCBD74413 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				CC5FAE4BE7770F4F5461A0CB /* watchOS */,
+				E06E34421F2AA40B0380734D /* watchOS */,
+			);
+			name = SSHMonWatchWidget;
+			packageProductDependencies = (
+				AF1053A9BABCA5FCC6DEA66C /* SSHMonShared */,
+			);
+			productName = SSHMonWatchWidget.appex;
+			productReference = 575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		AD25EA3189071D3BFF8D8F97 /* SSHMonAskpass */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BE047D600D11666A701E4746 /* Build configuration list for PBXNativeTarget "SSHMonAskpass" */;
+			buildPhases = (
+				842099B52BB380997276CE12 /* Sources */,
+				44EDCA08AA481EFDBA3E0A83 /* Frameworks */,
+				D06601D3385B365AE6387E46 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				6364B7C81ACD70EACEB108B1 /* SSHMonAskpass */,
+			);
+			name = SSHMonAskpass;
+			packageProductDependencies = (
+				24F047CA508A704AC9AF9E92 /* SSHMonCore */,
+				AB96EF8D80F81C5174B40818 /* SSHMonSSHMac */,
+			);
+			productName = SSHMonAskpass;
+			productReference = E86E184E29978040F4DE8DFF /* SSHMonAskpass */;
+			productType = "com.apple.product-type.tool";
+		};
+		B30580A4EF93F7D4C8C7FAC4 /* SSHMonApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CC38F201C91DC10C29493C4A /* Build configuration list for PBXNativeTarget "SSHMonApp" */;
+			buildPhases = (
+				6BBD49794731DF99EF6B490E /* Sources */,
+				D26AD25E7154909E8680EE5F /* Frameworks */,
+				84DF6C4633CADE2AC9909327 /* Resources */,
+				6452FA30A6F78CB608F95D1A /* Embed SSHMonAskpass */,
+				ACCD870C4617C21F950E605A /* Embed SSHMonWidget */,
+				1C42E83C6BA5C0B02AE85B52 /* Build and Embed sshmon-netd */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA18B2DABCF072BB024A1516 /* PBXTargetDependency */,
+				2491499A570A7A61E1E7A19B /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				1558FD0B6C74C99CB26AA7D1 /* macOS */,
+			);
+			name = SSHMonApp;
+			packageProductDependencies = (
+				DE8AB71B05692100AA8C4EC0 /* SSHMonCore */,
+				309917BC44BCE1CC9FF3AEA8 /* SSHMonSSHMac */,
+				662E0BBDC9A50B552AB5B035 /* SSHMonShared */,
+				70E77D0FB406104CFA666EBD /* SSHMonPersistence */,
+				B01337FCED9CE0F9AE56BD55 /* SwiftTerm */,
+			);
+			productName = "SSH Mon.app";
+			productReference = 438EECDA513C2D578D7C413C /* SSH Mon.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F01EDDB95E3FE317ED0F833D /* SSHMonAppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E7A1B6D16803D58B13E76E25 /* Build configuration list for PBXNativeTarget "SSHMonAppTests" */;
+			buildPhases = (
+				694365205E5AAD4DB1AD0648 /* Sources */,
+				E0821A36BAFF11CA8E57DA94 /* Frameworks */,
+				940C26E8CBA36A35E5390388 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9B472B22D6A3A8CA156ED6BB /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C00878BD4A8827580A14B212 /* SSHMonAppTests */,
+			);
+			name = SSHMonAppTests;
+			packageProductDependencies = (
+			);
+			productName = SSHMonAppTests.xctest;
+			productReference = 0BAD944CE3F31073AC145969 /* SSHMonAppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = 640DC9EFD529235A8D9E2727 /* Build configuration list for PBXProject "SSHMon" */;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = B28B7AF69320201D1CF206EB;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */,
+				125CE8AA8EB4C84B954B8768 /* XCLocalSwiftPackageReference "Packages/SwiftTerm" */,
+			);
+			productRefGroup = FBDC4F23F93125BBEEAE800C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B30580A4EF93F7D4C8C7FAC4 /* SSHMonApp */,
+				AD25EA3189071D3BFF8D8F97 /* SSHMonAskpass */,
+				0FBEE8724066601E6C346096 /* SSHMonWidget */,
+				F01EDDB95E3FE317ED0F833D /* SSHMonAppTests */,
+				1C149AEE071BBEE4663B72F0 /* SSHMonIOS */,
+				0C61C079FD418971F4DCD059 /* SSHMonIOSWidget */,
+				4DE30DB4A9863533D15DFC83 /* SSHMonWatch */,
+				A95158DBDBA8E87A993E66AC /* SSHMonWatchWidget */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		759558B2681A845FCBD74413 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		84DF6C4633CADE2AC9909327 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		940C26E8CBA36A35E5390388 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D06601D3385B365AE6387E46 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E0C6E9CE9AEA0B1BE3DFC6F5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EF2E22640F26736EEB74EC55 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F8DB38F278000C226B29615A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FC7D504B00E183AD12593351 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		1C42E83C6BA5C0B02AE85B52 /* Build and Embed sshmon-netd */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/xcode/build-netd.sh",
+				"$(SRCROOT)/scripts/xcode/go-env.sh",
+			);
+			name = "Build and Embed sshmon-netd";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/sshmon-netd",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/scripts/xcode/build-netd.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		5A1E7C0D9B2F4A6E8C3D1B72 /* Embed Watch Content (SSHMON_EMBED_WATCH) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/xcode/embed-watch.sh",
+			);
+			name = "Embed Watch Content (SSHMON_EMBED_WATCH)";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/scripts/xcode/embed-watch.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		EB45A85027EB1667F2613C90 /* Build Go SSHMonMobileCore */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/xcode/build-mobile-core.sh",
+				"$(SRCROOT)/scripts/xcode/go-env.sh",
+			);
+			name = "Build Go SSHMonMobileCore";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/scripts/xcode/build-mobile-core.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		30022082B79985B7B720437E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52676948AF8CA1AD6DCB9ABC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		694365205E5AAD4DB1AD0648 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6BBD49794731DF99EF6B490E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		737DC0476C6DF1D3EB76B5A6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7D6F1AA2DB78209B417D8971 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		842099B52BB380997276CE12 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BF8B269E37599C7ABE4ACA03 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		2491499A570A7A61E1E7A19B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0FBEE8724066601E6C346096 /* SSHMonWidget */;
+			targetProxy = C97E2842D3B53EFC2D591368 /* PBXContainerItemProxy */;
+		};
+		9B472B22D6A3A8CA156ED6BB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B30580A4EF93F7D4C8C7FAC4 /* SSHMonApp */;
+			targetProxy = 4FF1BF10016FA520D978AB9C /* PBXContainerItemProxy */;
+		};
+		AA18B2DABCF072BB024A1516 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AD25EA3189071D3BFF8D8F97 /* SSHMonAskpass */;
+			targetProxy = 891DF43D5960B7045C57683D /* PBXContainerItemProxy */;
+		};
+		ABDF0F188374C838957C0B9B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0C61C079FD418971F4DCD059 /* SSHMonIOSWidget */;
+			targetProxy = 30E8CCFD98A99C5F4CD45482 /* PBXContainerItemProxy */;
+		};
+		EF97B1AE6347A56236C2E6CE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A95158DBDBA8E87A993E66AC /* SSHMonWatchWidget */;
+			targetProxy = 36ABF008363DCB97E70A7CD4 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		05D30B40F8F77948E22415E9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WIDGET_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/macOSWidget-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.widgets;
+				PRODUCT_NAME = SSHMonWidget;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Debug;
+		};
+		3367D3D59CBF2D242E1C583D /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.tests;
+				PRODUCT_NAME = SSHMonAppTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SSH Mon.app/Contents/MacOS/SSHMonApp";
+			};
+			name = Release;
+		};
+		36ACDDF472E007F32CF84A36 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/watchOS-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID)";
+				PRODUCT_NAME = SSHMonWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = "$(SSHMON_WATCH_SKIP_INSTALL)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		3D553B551D2688E2E7A15153 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				DEAD_CODE_STRIPPING = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		4070B996A74B30EDC8F62512 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Config/CBridge/SSHMonMobileCore",
+				);
+				INFOPLIST_FILE = "Config/iOS-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-force_load",
+					"$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a",
+					"-lresolv",
+					"-lsqlite3",
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Security,
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID)";
+				PRODUCT_NAME = SSHMonIOS;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Config/CBridge/SSHMonMobileCore";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		662F6027BDFCA9A97EA1C192 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_WIDGET_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/watchOSWidget-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID).widgets";
+				PRODUCT_NAME = SSHMonWatchWidget;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		74D6A6395F7353CE8E7C1EE4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.askpass;
+				PRODUCT_NAME = SSHMonAskpass;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Release;
+		};
+		773E9D1A949C3B6CED0337BC /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WIDGET_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/macOSWidget-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.widgets;
+				PRODUCT_NAME = SSHMonWidget;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Release;
+		};
+		77EE613078BD9B76DAB0E8C6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_WIDGET_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/iOSWidget-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID).widgets";
+				PRODUCT_NAME = SSHMonIOSWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7952E3563AFA02C627B66123 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_WIDGET_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/watchOSWidget-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID).widgets";
+				PRODUCT_NAME = SSHMonWatchWidget;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		8979FD1AEC9B209776E4BAB9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_APP_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EXECUTABLE_NAME = SSHMonApp;
+				INFOPLIST_FILE = "Config/macOS-Info.plist";
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac;
+				PRODUCT_MODULE_NAME = SSHMonApp;
+				PRODUCT_NAME = "SSH Mon";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Debug;
+		};
+		8F89888F40A454A0FA32E4C9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.askpass;
+				PRODUCT_NAME = SSHMonAskpass;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Debug;
+		};
+		9E5EE5F0BFFCF375E4624818 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.tests;
+				PRODUCT_NAME = SSHMonAppTests;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SSH Mon.app/Contents/MacOS/SSHMonApp";
+			};
+			name = Debug;
+		};
+		A078C8544226096FF2EB7B6B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_WIDGET_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/iOSWidget-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID).widgets";
+				PRODUCT_NAME = SSHMonIOSWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		AA60E62D3E7BAEF305ADABEA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_TESTABILITY = YES;
+				SWIFT_COMPILATION_MODE = singlefile;
+			};
+			name = Debug;
+		};
+		AAF601B74AF5C74ED738EA72 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Config/watchOS-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID)";
+				PRODUCT_NAME = SSHMonWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = "$(SSHMON_WATCH_SKIP_INSTALL)";
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		B3EF728E3C35AC20D3F01F9E /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_IOS_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Config/CBridge/SSHMonMobileCore",
+				);
+				INFOPLIST_FILE = "Config/iOS-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-force_load",
+					"$(DERIVED_FILE_DIR)/libSSHMonMobileCore.a",
+					"-lresolv",
+					"-lsqlite3",
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Security,
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_IOS_BUNDLE_ID)";
+				PRODUCT_NAME = SSHMonIOS;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Config/CBridge/SSHMonMobileCore";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B6314B98BB4409212FF53BB7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_APP_ENTITLEMENTS)";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				EXECUTABLE_NAME = SSHMonApp;
+				INFOPLIST_FILE = "Config/macOS-Info.plist";
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_SWIFT_FLAGS = "$(inherited)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac;
+				PRODUCT_MODULE_NAME = SSHMonApp;
+				PRODUCT_NAME = "SSH Mon";
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1A8D431694C7B0F3E7E96B5A /* Build configuration list for PBXNativeTarget "SSHMonIOSWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				77EE613078BD9B76DAB0E8C6 /* Debug */,
+				A078C8544226096FF2EB7B6B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2FA52D033F95379D3C1CDFA7 /* Build configuration list for PBXNativeTarget "SSHMonWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				05D30B40F8F77948E22415E9 /* Debug */,
+				773E9D1A949C3B6CED0337BC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		640DC9EFD529235A8D9E2727 /* Build configuration list for PBXProject "SSHMon" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA60E62D3E7BAEF305ADABEA /* Debug */,
+				3D553B551D2688E2E7A15153 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		94F55A38F762ECF60BC38435 /* Build configuration list for PBXNativeTarget "SSHMonWatchWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7952E3563AFA02C627B66123 /* Debug */,
+				662F6027BDFCA9A97EA1C192 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B8674A20FA057454037053BF /* Build configuration list for PBXNativeTarget "SSHMonWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				36ACDDF472E007F32CF84A36 /* Debug */,
+				AAF601B74AF5C74ED738EA72 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BE047D600D11666A701E4746 /* Build configuration list for PBXNativeTarget "SSHMonAskpass" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8F89888F40A454A0FA32E4C9 /* Debug */,
+				74D6A6395F7353CE8E7C1EE4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C788D19889B9D70190D8B9FE /* Build configuration list for PBXNativeTarget "SSHMonIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4070B996A74B30EDC8F62512 /* Debug */,
+				B3EF728E3C35AC20D3F01F9E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CC38F201C91DC10C29493C4A /* Build configuration list for PBXNativeTarget "SSHMonApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8979FD1AEC9B209776E4BAB9 /* Debug */,
+				B6314B98BB4409212FF53BB7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E7A1B6D16803D58B13E76E25 /* Build configuration list for PBXNativeTarget "SSHMonAppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9E5EE5F0BFFCF375E4624818 /* Debug */,
+				3367D3D59CBF2D242E1C583D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		125CE8AA8EB4C84B954B8768 /* XCLocalSwiftPackageReference "Packages/SwiftTerm" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/SwiftTerm;
+		};
+		63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/SSHMonKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0C3DC17EBB198D57E680D515 /* SSHMonShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonShared;
+		};
+		152503CBDB502DA336984E5E /* SSHMonShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonShared;
+		};
+		16B71DF8699C08620E93CA96 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 125CE8AA8EB4C84B954B8768 /* XCLocalSwiftPackageReference "Packages/SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+		23E06C9937B9E7024D36C446 /* SSHMonPersistence */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonPersistence;
+		};
+		24F047CA508A704AC9AF9E92 /* SSHMonCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonCore;
+		};
+		309917BC44BCE1CC9FF3AEA8 /* SSHMonSSHMac */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonSSHMac;
+		};
+		662E0BBDC9A50B552AB5B035 /* SSHMonShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonShared;
+		};
+		70E77D0FB406104CFA666EBD /* SSHMonPersistence */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonPersistence;
+		};
+		AB96EF8D80F81C5174B40818 /* SSHMonSSHMac */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonSSHMac;
+		};
+		AF1053A9BABCA5FCC6DEA66C /* SSHMonShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonShared;
+		};
+		B01337FCED9CE0F9AE56BD55 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 125CE8AA8EB4C84B954B8768 /* XCLocalSwiftPackageReference "Packages/SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+		B2C78A1899E3F25A0FD7DB02 /* SSHMonShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonShared;
+		};
+		C236F36D61494852FA2C0933 /* SSHMonCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonCore;
+		};
+		DE8AB71B05692100AA8C4EC0 /* SSHMonCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonCore;
+		};
+		EC669BE6D839AE8EC8BFE768 /* SSHMonShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonShared;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
 }

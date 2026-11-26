@@ -1,0 +1,339 @@
+import AppKit
+import Foundation
+import QuartzCore
+import SwiftTerm
+import SSHMonCore
+
+/// The emulator owns keyboard input, selection, bracketed paste and terminal
+/// resizing. It is deliberately excluded from the monitor's drag recognizer.
+final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
+    struct AppliedColorKey: Equatable {
+        let theme: TerminalColorTheme
+        let paletteIsDark: Bool
+    }
+
+    var appliedColorKey: AppliedColorKey?
+    var acceptsShellInput = true
+    var viewportChanged: ((Int, Bool) -> Void)?
+    var selectionDidChange: ((Bool) -> Void)?
+    var fontAdjustment: ((CGFloat) -> Void)?
+    var resetFontRequested: (() -> Void)?
+    var clearRequested: (() -> Void)?
+    var toggleOptionAsMetaRequested: (() -> Void)?
+    var reconnectRequested: (() -> Void)?
+    var newTabRequested: (() -> Void)?
+    var newTabInCurrentDirectoryRequested: (() -> Void)?
+    var closeTabRequested: (() -> Void)?
+    var switchTabByDeltaRequested: ((Int) -> Void)?
+    var selectTabIndexRequested: ((Int) -> Void)?
+    var multilinePasteRequested: ((String) -> Void)?
+    var confirmMultilinePasteEnabled = true
+    var copyOnSelectEnabled = true
+    var allowOSC52ClipboardEnabled = true
+    var toggleCopyOnSelectRequested: (() -> Void)?
+    var toggleAllowOSC52Requested: (() -> Void)?
+    var toggleAllowMouseReportingRequested: (() -> Void)?
+    var toggleRightClickMouseReportingRequested: (() -> Void)?
+    var resetTerminalStateRequested: (() -> Void)?
+    var openSFTPRequested: (() -> Void)?
+    var upgradePeerDirectRequested: (() -> Void)?
+    var linkStatusSummaryProvider: (() -> (summary: String, isRelay: Bool)?)?
+    var clipboardCopiedFeedback: (() -> Void)?
+    var bellTriggered: (() -> Void)?
+    var outputActivityReceived: ((Int, Bool) -> Void)?
+    var commandLineSubmitted: ((String) -> Void)?
+    var isInteractiveCLISessionProvider: (() -> Bool)?
+    var interruptSent: (() -> Void)?
+    var synchronizedOutputActiveChanged: ((Bool) -> Void)?
+    var progressReportReceived: ((Terminal.ProgressReport) -> Void)?
+    var alternateScreenChanged: ((Bool) -> Void)?
+    var connectionMenuAction: (() -> (title: String, action: () -> Void)?)?
+    var appearanceChanged: (() -> Void)?
+    var windowAttachmentChanged: ((Bool) -> Void)?
+    var didBecomeFirstResponder: (() -> Void)?
+    var splitRightRequested: (() -> Void)?
+    var splitDownRequested: (() -> Void)?
+    var closeSplitPaneRequested: (() -> Void)?
+    var focusNextPaneRequested: (() -> Void)?
+    var focusPreviousPaneRequested: (() -> Void)?
+    var canSplitProvider: (() -> Bool)?
+    var hasSplitsProvider: (() -> Bool)?
+    var canReconnectProvider: (() -> Bool)?
+    var metalRendererEnabled = false
+    var toggleMetalRendererRequested: (() -> Void)?
+    var outgoingDataObserver: ((ArraySlice<UInt8>) -> Void)?
+    /// Text clipboard for copy / copy-on-select / paste / OSC 52. Drag and drop
+    /// keeps using the dragging pasteboard carried by the drag event.
+    var clipboard: any TerminalClipboard = SystemTerminalClipboard.shared
+
+    private(set) var lastUserTypingAt: ContinuousClock.Instant?
+    private(set) var isCursorHidden = false
+    private(set) var typedPromptBuffer = ""
+
+    func markUserTyping(_ instant: ContinuousClock.Instant?) {
+        lastUserTypingAt = instant
+    }
+
+    func mutateTypedPromptBuffer(_ mutate: (inout String) -> Void) {
+        mutate(&typedPromptBuffer)
+    }
+
+    var ownsInputResponder: Bool {
+        guard let responder = window?.firstResponder else { return false }
+        if responder === self { return true }
+        if let view = responder as? NSView, view.isDescendant(of: self) { return true }
+        if let editor = responder as? NSTextView, let field = editor.delegate as? NSView {
+            return field.isDescendant(of: self)
+        }
+        return false
+    }
+
+    static let winSizeCoalesceIntervalNs: UInt64 = 45_000_000
+    static let liveResizeHUDAutoHideDelay: DispatchTimeInterval = .milliseconds(450)
+
+    let resizeWorkItems = ResizeWorkItemBox()
+    var lastWinSizeSentNs: UInt64 = 0
+    var liveResizeHUDView: NSView?
+    var liveResizeHUDLabel: NSTextField?
+    var onLiveResizeDimensionsChanged: (((cols: Int, rows: Int)?) -> Void)?
+    var isInteractiveDividerResizing = false {
+        didSet {
+            if oldValue && !isInteractiveDividerResizing {
+                scheduleLiveResizeHUDAutoHide()
+            }
+        }
+    }
+    var simulateRunningProcessForWinSizeTesting = false
+    var winSizeApplyCountForTesting = 0
+    var onPtyWindowSizeAppliedForTesting: ((winsize) -> Void)?
+    var hasPendingWinSizeForTesting: Bool { resizeWorkItems.pendingWinSize != nil }
+    var isLiveResizeHUDVisible: Bool {
+        guard let pill = liveResizeHUDView else { return false }
+        return !pill.isHidden && pill.alphaValue > 0.01
+    }
+    var liveResizeHUDText: String? {
+        guard isLiveResizeHUDVisible else { return nil }
+        return liveResizeHUDLabel?.stringValue
+    }
+
+    var scrollAccumulator = TerminalScrollAccumulator()
+    var tracking: NSTrackingArea?
+    var fadeTask: Task<Void, Never>?
+    var fadeToken = UUID()
+    var viewportPending = false
+    var pendingNewOutput = false
+    var lastNotifiedScrollback = 0
+    var geometryHolds = 0
+    var geometrySuspended: Bool { geometryHolds > 0 }
+    func beginGeometryTransition() { geometryHolds += 1 }
+    func endGeometryTransition() { geometryHolds = max(0, geometryHolds - 1) }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configureBackingStoreAndSelectionHandler()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureBackingStoreAndSelectionHandler()
+    }
+
+    deinit {
+        resizeWorkItems.cancelAll()
+    }
+
+    private func configureBackingStoreAndSelectionHandler() {
+        wantsLayer = true
+        layerContentsPlacement = .topLeft
+        layerContentsRedrawPolicy = .duringViewResize
+        clearsDefaultBackground = false
+        disableFullRedrawOnAnyChanges = true
+        selectionCompleted = { [weak self] in
+            guard let self, self.copyOnSelectEnabled else { return }
+            self.copy(self)
+        }
+    }
+
+    override var isOpaque: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    // MARK: - Superclass Overrides & Forwarding
+
+    override func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        handleTerminalSizeChanged(newCols: newCols, newRows: newRows)
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        flushPendingWindowSizeIfNeeded()
+        scheduleLiveResizeHUDAutoHide()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutLiveResizeHUDIfNeeded()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        appearanceChanged?()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            didBecomeFirstResponder?()
+        }
+        return accepted
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            registerForDraggedTypes([.fileURL, .string])
+        }
+        windowAttachmentChanged?(window != nil)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        handleDraggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        handleDraggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        handlePerformDragOperation(sender)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area); tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); showScrollIndicator() }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); fadeScrollIndicator() }
+
+    override func scrollWheel(with event: NSEvent) {
+        handleScrollWheel(with: event) { super.scrollWheel(with: $0) }
+    }
+
+    override func synchronizedOutputChanged(source: Terminal, active: Bool) {
+        super.synchronizedOutputChanged(source: source, active: active)
+        synchronizedOutputActiveChanged?(active)
+        if !active {
+            notifyViewport()
+        }
+    }
+
+    override func progressReport(source: Terminal, report: Terminal.ProgressReport) {
+        super.progressReport(source: source, report: report)
+        progressReportReceived?(report)
+    }
+
+    override func bufferActivated(source: Terminal) {
+        super.bufferActivated(source: source)
+        alternateScreenChanged?(isAlternateScreen)
+    }
+
+    override func showCursor(source: Terminal) {
+        isCursorHidden = false
+        super.showCursor(source: source)
+    }
+
+    override func hideCursor(source: Terminal) {
+        isCursorHidden = true
+        super.hideCursor(source: source)
+    }
+
+    override func scrolled(source: TerminalView, position: Double) {
+        super.scrolled(source: source, position: position)
+        if !getTerminal().isSynchronizedOutputActive {
+            notifyViewport()
+        }
+    }
+
+    override func dataReceived(slice: ArraySlice<UInt8>) {
+        let readingHistory = scrollbackDistance > 0
+        super.dataReceived(slice: slice)
+        if !slice.isEmpty {
+            outputActivityReceived?(slice.count, isAlternateScreen)
+        }
+        guard !getTerminal().isSynchronizedOutputActive else { return }
+        let afterScrollback = scrollbackDistance
+        if readingHistory || afterScrollback != lastNotifiedScrollback {
+            notifyViewport(newOutput: readingHistory)
+        }
+    }
+
+    override func selectionChanged(source: Terminal) {
+        super.selectionChanged(source: source)
+        selectionDidChange?(hasSelection)
+    }
+
+    override func copy(_ sender: Any) {
+        guard hasSelection, let selected = getSelection(), !selected.isEmpty else { return }
+        clipboard.clearContents()
+        clipboard.setString(selected, forType: .string)
+        clipboardCopiedFeedback?()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handlePerformKeyEquivalent(with: event) { super.performKeyEquivalent(with: $0) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        handleKeyDown(with: event) { super.keyDown(with: $0) }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        handleInsertText(string, replacementRange: replacementRange) {
+            super.insertText($0, replacementRange: $1)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        handleMouseDown(with: event) { super.mouseDown(with: $0) }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        handleRightMouseDown(with: event) { super.rightMouseDown(with: $0) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        buildContextMenu(for: event)
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        validateTerminalUserInterfaceItem(item) { super.validateUserInterfaceItem($0) }
+    }
+
+    override func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        guard let url = Self.validatedWebURL(link) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    override func bell(source: TerminalView) {
+        bellTriggered?()
+    }
+
+    override func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        if acceptsShellInput {
+            outgoingDataObserver?(data)
+            super.send(source: source, data: data)
+        }
+    }
+
+    override func clipboardCopy(source: TerminalView, content: Data) {
+        handleOSC52ClipboardCopy(content: content)
+    }
+
+    override func paste(_ sender: Any) {
+        guard acceptsShellInput else { return }
+        let rawText = clipboard.string(forType: .string) ?? ""
+        handlePasteText(rawText)
+    }
+}

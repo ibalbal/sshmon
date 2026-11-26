@@ -1,0 +1,148 @@
+#if os(macOS)
+import Foundation
+import SSHMonCore
+
+public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
+    case daemonUnavailable
+    case socketPermissionDenied
+    case invalidSocketPath
+    case peerUIDMismatch
+    case timedOut
+    case malformedHTTPResponse
+    case responseTooLarge
+    case apiError(statusCode: Int, message: String)
+    case decodingFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .daemonUnavailable:
+            return "本地组网守护进程（sshmon-netd）尚未就绪。"
+        case .socketPermissionDenied:
+            return "无权访问本地组网控制通道。"
+        case .invalidSocketPath:
+            return "本地组网控制套接字路径无效。"
+        case .peerUIDMismatch:
+            return "本地组网守护进程身份校验未通过，已拒绝通信。"
+        case .timedOut:
+            return "与组网守护进程通信超时。"
+        case .malformedHTTPResponse:
+            return "组网守护进程返回了无效的响应格式。"
+        case .responseTooLarge:
+            return "组网守护进程响应超出安全大小限制。"
+        case .apiError(_, let message):
+            return message
+        case .decodingFailed(let detail):
+            return "无法解析组网数据：\(detail)"
+        }
+    }
+}
+
+public protocol MeshIPCClientProtocol: Sendable {
+    func status(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func shutdown(timeout: TimeInterval) async throws
+    func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo
+    func revokeShare(shareID: String, timeout: TimeInterval) async throws
+    func revokeGrant(grantID: String, timeout: TimeInterval) async throws
+    func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo
+    func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
+    func upgradePeerDirect(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
+    func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func notifyNetworkChanged(timeout: TimeInterval) async throws
+    func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func trustPeerKey(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse
+    func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse
+}
+
+public extension MeshIPCClientProtocol {
+    func status() async throws -> MeshDaemonStatus {
+        try await status(timeout: 5)
+    }
+
+    func shutdown(timeout: TimeInterval = 2) async throws {}
+
+    func login(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
+        try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: 20)
+    }
+
+    func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
+        try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: timeout)
+    }
+
+    func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
+    }
+
+    func trustPeerKey(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
+    }
+
+    func register(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
+        try await register(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: 20)
+    }
+
+    func logout() async throws -> MeshDaemonStatus {
+        try await logout(timeout: 10)
+    }
+
+    func updateSelfPolicy(_ policy: MeshNodeSelfPolicy) async throws -> MeshDaemonStatus {
+        try await updateSelfPolicy(policy, timeout: 15)
+    }
+
+    func createShare(_ createRequest: MeshCreateShareRequest) async throws -> MeshShareCodeInfo {
+        try await createShare(createRequest, timeout: 15)
+    }
+
+    func revokeShare(shareID: String) async throws {
+        try await revokeShare(shareID: shareID, timeout: 15)
+    }
+
+    func revokeGrant(grantID: String) async throws {
+        try await revokeGrant(grantID: grantID, timeout: 15)
+    }
+
+    func redeemShare(serverURL: String, code: String) async throws -> MeshShareGrantInfo {
+        try await redeemShare(serverURL: serverURL, code: code, timeout: 20)
+    }
+
+    func pingPeer(nodeID: String) async throws -> MeshPeerRuntimeStatus {
+        try await pingPeer(nodeID: nodeID, timeout: 15)
+    }
+
+    func upgradePeerDirect(nodeID: String, timeout: TimeInterval = 10) async throws -> MeshPeerRuntimeStatus {
+        try await pingPeer(nodeID: nodeID, timeout: timeout)
+    }
+
+    func upgradePeerDirect(nodeID: String) async throws -> MeshPeerRuntimeStatus {
+        try await upgradePeerDirect(nodeID: nodeID, timeout: 10)
+    }
+
+    func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval = 10) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
+    }
+
+    func updateNetPreferences(_ prefs: MeshNetPreferences) async throws -> MeshDaemonStatus {
+        try await updateNetPreferences(prefs, timeout: 10)
+    }
+
+    func notifyNetworkChanged(timeout: TimeInterval = 5) async throws {}
+
+    func refreshPeers() async throws -> MeshDaemonStatus {
+        try await refreshPeers(timeout: 15)
+    }
+
+    func reportSnapshots(_ request: MeshSnapshotReportRequest) async throws -> MeshSnapshotReportResponse {
+        try await reportSnapshots(request, timeout: 10)
+    }
+
+    func createWatchToken() async throws -> MeshWatchTokenResponse {
+        try await createWatchToken(timeout: 15)
+    }
+}
+#endif

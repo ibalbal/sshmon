@@ -19,7 +19,7 @@
 
 ## 本地构建
 
-需要 Xcode/Swift 6 与 macOS 15+。终端使用本地固定版本 SwiftTerm（MIT，见 `Vendor/SwiftTerm/UPSTREAM.md`），构建不需要联网下载依赖；SSH 仍使用系统 OpenSSH：
+需要 Xcode 16+ / Swift 6 与 macOS 15+。终端使用本地固定版本 SwiftTerm（MIT，见 `Packages/SwiftTerm/UPSTREAM.md`），构建不需要联网下载依赖；SSH 仍使用系统 OpenSSH：
 
 ```sh
 ./scripts/build-app.sh
@@ -36,12 +36,14 @@ open "build/SSH Mon.app"
 
 双架构二进制已编译并验证签名；当前主机只运行了 arm64 单元测试，没有将 Intel 编译当作 Intel 实机验收。普通 `build-app.sh` 会生成当前主机架构开发包。
 
-运行测试：
+运行测试与苹果开发规范门禁检查：
 
 ```sh
+./scripts/check-apple-standards.sh
+
 CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache" \
 SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/module-cache" \
-swift test --disable-sandbox --cache-path "$PWD/.build/cache"
+swift test --package-path Packages/SSHMonKit --disable-sandbox --cache-path "$PWD/.build/cache"
 ```
 
 `--disable-sandbox` 只针对 SwiftPM 构建工具，不会赋予 App 额外系统权限。
@@ -127,7 +129,7 @@ open 'build/SSH Mon Demo.app' --args --terminal-preview
 ./scripts/build-xcode.sh
 ```
 
-默认只做无签名编译，生成 App、helper 和 Widget 三个 target 的真实 Xcode 工程，产物在 `.build/XcodeDerivedData`，不覆盖普通开发包。**当前未配置有效 Team/App Group，无法宣称系统小组件库和共享读取可用。** 正式启用需 App 与扩展使用同一真实团队签名及 macOS App Group；未配置时小组件显示明确说明，不访问 App 私有文件。配置方式、工程结构与目标机验收见 [Xcode/README.md](Xcode/README.md)。
+默认只做无签名编译，生成 App、helper 和 Widget 三个 target 的真实 Xcode 工程，产物在 `.build/XcodeDerivedData`，不覆盖普通开发包。**当前未配置有效 Team/App Group，无法宣称系统小组件库和共享读取可用。** 正式启用需 App 与扩展使用同一真实团队签名及 macOS App Group；未配置时小组件显示明确说明，不访问 App 私有文件。配置方式、工程结构与目标机验收见 [Config/README.md](Config/README.md)。
 
 ## 指标边界
 
@@ -149,16 +151,16 @@ open "build/SSH Mon Demo.app"
 
 `--demo` 与单独的 `SSH Mon Demo.app` 均使用明确标记的六台示例主机，不读取或改写真实主机配置，不建立 SSH 连接。Demo App 使用独立 bundle ID，可从 Finder 打开；其中 staging 带一条明确的模拟异常，便于预览筛选。已通过实际原生窗口检查列表、搜索、轮播、详情、独立浮窗和设置；精确悬停时序由状态机测试覆盖，尚未完成真实鼠标悬停时序及多屏验收。
 
-## 工程结构
+## 工程结构（Apple Multiplatform Standard）
 
-- `Sources/SSHMonApp`：窗口、视图、认证交互、指标展示及生命周期。
-- `Sources/SSHMonCore`：SSH 认证/复用、Linux 采集协议、解析与差分、重连与认证队列策略。
-- `Sources/SSHMonShared`：脱敏快照、历史样本和纯逻辑阈值状态机。
-- `Sources/SSHMonPersistence`：后台 SQLite 历史与原子 JSON 快照存储。
-- `Sources/SSHMonAskpass`：随 App 打包签名的本地认证辅助程序。
-- `Sources/SSHMonWidget`：仅依赖 Shared 的原生 WidgetKit 扩展。
-- `SSHMon.xcodeproj`、`Xcode`：App/helper/Widget 工程、签名配置与使用说明。
-- `Tests/SSHMonCoreTests`：布局、认证、指标格式和计算用例。
+- `SSHMon.xcodeproj`：原生 Xcode 16+ 顶层多端工程（`objectVersion = 77`，采用 `PBXFileSystemSynchronizedRootGroup` Buildable Folders 实时同步磁盘目录，零生成脚本）。
+- `App/macOS`：macOS 主应用（SwiftUI `App/Scene` 生命周期 + 全量 `@Observable` 状态层），按业务域内聚划分为 `App`、`Fleet`、`MonitorPanels`、`Terminal`、`SFTP`、`Mesh`、`Settings`、`SharedUI` 与 `Resources`（`Assets.xcassets` + `Localizable.xcstrings`）。
+- `App/iOS`、`App/watchOS`、`App/Shared`、`App/Widgets`、`App/Helpers`：iOS / watchOS 客户端、多端 WidgetKit 小组件与 `SSHMonAskpass` 认证辅助程序。
+- `App/Tests/SSHMonAppTests`：macOS 宿主应用级回归与 UI 交互单元测试套件。
+- `Packages/SSHMonKit`：本地模块化 Swift Package，拆分为 `SSHMonShared`（跨端快照与告警契约）、`SSHMonPersistence`（SQLite 历史与原子快照存储）、`SSHMonCore`（100% 纯跨端核心协议与指标解析）与 `SSHMonSSHMac`（macOS OpenSSH / SFTP / Mesh IPC 运行时）及对应单元测试。
+- `Packages/SwiftTerm`：本地锁定的终端仿真引擎 Swift Package。
+- `Config`：`Base.xcconfig`、`Local.xcconfig` 签名配置与各平台 `Info.plist` / `*.entitlements`（说明见 [Config/README.md](Config/README.md)）。
+- `scripts/check-apple-standards.sh`：工程规范自动化门禁脚本（校验 Buildable Folders、资源目录、单文件行数上限与 `@Observable` 纯度）。
 - [PRODUCT.md](PRODUCT.md)、[DESIGN.md](DESIGN.md)、[PLAN.md](PLAN.md)：产品、视觉与分阶段约定。
 
 实现依据包括 [Apple NSPanel](https://developer.apple.com/documentation/appkit/nspanel)、[OpenSSH 手册](https://man.openbsd.org/ssh) 和 [Linux proc 文档](https://docs.kernel.org/filesystems/proc.html)。

@@ -1,0 +1,290 @@
+import AppKit
+import Foundation
+
+extension ApplicationDelegate {
+    var effectiveKeyWindow: NSWindow? {
+        testingKeyWindow ?? NSApp.keyWindow
+    }
+
+    func keyWorkspaceController() -> WorkspaceWindowController? {
+        guard let model else { return nil }
+        return model.workspaceWindow(for: effectiveKeyWindow)
+    }
+
+    func fallbackMenuHostID() -> UUID? {
+        guard let model else { return nil }
+        if let ws = model.primaryWorkspaceWindow {
+            return ws.terminalSession?.server.id ?? ws.currentHostID
+        }
+        return model.selectedID ?? model.orderedDockServers.first?.id ?? model.servers.first?.id
+    }
+
+    @objc func newTerminalTab(_ sender: Any?) {
+        guard let model, !model.isUpdatingServers else { return }
+        if let workspace = keyWorkspaceController() {
+            workspace.addSameServerTab()
+            return
+        }
+        if let hostID = fallbackMenuHostID() {
+            _ = model.openWorkspaceTerminal(for: hostID, inNewWindow: false)
+        }
+    }
+
+    @objc func newTerminalTabInCurrentDirectory(_ sender: Any?) {
+        guard let workspace = keyWorkspaceController() else { return }
+        if let activeTab = workspace.terminalSession {
+            workspace.openTabInCurrentDirectory(from: activeTab.id)
+        } else {
+            workspace.addSameServerTab()
+        }
+    }
+
+    @objc func smartCloseTabOrWindow(_ sender: Any?) {
+        if let workspace = keyWorkspaceController() {
+            let responder = workspace.window.firstResponder
+            let isShellResponder = (responder is SSHShellView)
+                || (workspace.terminalSession?.terminal.ownsInputResponder == true)
+            if isShellResponder,
+               let shell = (responder as? SSHShellView) ?? workspace.terminalSession?.terminal,
+               let closeAction = shell.closeTabRequested {
+                closeAction()
+                return
+            }
+            if workspace.openTabs.count > 1, let activeTab = workspace.terminalSession {
+                workspace.closeTab(activeTab.id)
+                return
+            }
+            if !isShellResponder && workspace.sftpSession != nil && !workspace.openTabs.isEmpty {
+                workspace.collapseSFTP()
+                return
+            }
+            workspace.window.performClose(sender)
+            return
+        }
+        guard let keyWindow = effectiveKeyWindow else { return }
+        if let model, let panelEntry = model.panels.first(where: { $0.value.panel === keyWindow }) {
+            model.hidePanel(for: panelEntry.key)
+            return
+        }
+        keyWindow.performClose(sender)
+    }
+
+    @objc func toggleWorkspaceSFTPColumn(_ sender: Any?) {
+        keyWorkspaceController()?.toggleSFTP()
+    }
+
+    @objc func toggleWorkspaceMonitorColumn(_ sender: Any?) {
+        keyWorkspaceController()?.toggleMonitorCollapsed()
+    }
+
+    @objc func selectPreviousWorkspaceTab(_ sender: Any?) {
+        keyWorkspaceController()?.stepTab(by: -1)
+    }
+
+    @objc func selectNextWorkspaceTab(_ sender: Any?) {
+        keyWorkspaceController()?.stepTab(by: 1)
+    }
+
+    @objc func selectWorkspaceTabByNumber(_ sender: NSMenuItem) {
+        keyWorkspaceController()?.selectTabAtShortcutIndex(sender.tag)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(quit):
+            return true
+        case #selector(openHostTerminal(_:)),
+             #selector(openHostTerminalInNewWindow(_:)),
+             #selector(openHostSFTP(_:)):
+            return model.map { !$0.isUpdatingServers } ?? false
+        case #selector(toggleHost(_:)):
+            return model.map { !$0.isDemo && !$0.isUpdatingServers } ?? false
+        case #selector(newTerminalTab(_:)):
+            return (model.map { !$0.isUpdatingServers } ?? false) && (keyWorkspaceController() != nil || fallbackMenuHostID() != nil)
+        case #selector(newTerminalTabInCurrentDirectory(_:)):
+            return keyWorkspaceController()?.terminalSession != nil
+        case #selector(smartCloseTabOrWindow(_:)):
+            if let workspace = keyWorkspaceController() {
+                let isShellResponder = (workspace.window.firstResponder is SSHShellView)
+                    || (workspace.terminalSession?.terminal.ownsInputResponder == true)
+                if workspace.openTabs.count > 1 {
+                    menuItem.title = "关闭标签页"
+                } else if !isShellResponder && workspace.sftpSession != nil && !workspace.openTabs.isEmpty {
+                    menuItem.title = "关闭 SFTP 分栏"
+                } else {
+                    menuItem.title = "关闭窗口"
+                }
+                return true
+            }
+            if let keyWindow = effectiveKeyWindow {
+                menuItem.title = "关闭窗口"
+                return keyWindow.styleMask.contains(.closable)
+                    || (model?.panels.values.contains { $0.panel === keyWindow } ?? false)
+            }
+            menuItem.title = "关闭标签页 / 窗口"
+            return false
+        case #selector(toggleWorkspaceSFTPColumn(_:)):
+            return keyWorkspaceController() != nil
+        case #selector(toggleWorkspaceMonitorColumn(_:)):
+            guard let workspace = keyWorkspaceController() else { return false }
+            return workspace.terminalSession != nil || workspace.sftpSession != nil
+        case #selector(selectPreviousWorkspaceTab(_:)),
+             #selector(selectNextWorkspaceTab(_:)):
+            return (keyWorkspaceController()?.openTabs.count ?? 0) > 1
+        case #selector(selectWorkspaceTabByNumber(_:)):
+            return !(keyWorkspaceController()?.openTabs.isEmpty ?? true)
+        default:
+            return model != nil
+        }
+    }
+
+    @objc func navigateSidebar(_ sender: NSMenuItem) {
+        guard let model else { return }
+        switch sender.tag {
+        case 1: model.selectServer(model.selectedID ?? model.servers.first?.id)
+        case 2: model.settingsRoute = .mesh
+        case 3: model.settingsRoute = .channels
+        case 4: model.showGlobalSettings(page: .panels)
+        case 5: model.showGlobalSettings(page: .monitoring)
+        case 6: model.showGlobalSettings(page: .watch)
+        default: break
+        }
+        if model.settingsRoute != .mesh {
+            model.meshController.setSettingsVisible(false)
+        }
+        openSettings()
+    }
+
+    func installMainMenu() {
+        let main = NSMenu()
+        main.identifier = Self.mainMenuIdentifier
+        let application = NSMenuItem(title: "SSH Mon", action: nil, keyEquivalent: "")
+        let applicationMenu = NSMenu(title: "SSH Mon")
+        let consoleItem = NSMenuItem(title: "打开管理控制台…", action: #selector(openFleetConsole), keyEquivalent: "o")
+        consoleItem.keyEquivalentModifierMask = [.command, .shift]
+        consoleItem.target = self
+        applicationMenu.addItem(consoleItem)
+        let preferences = NSMenuItem(title: "偏好设置…", action: #selector(openGlobalSettings), keyEquivalent: ",")
+        preferences.target = self
+        applicationMenu.addItem(preferences)
+        applicationMenu.addItem(.separator())
+        let quit = NSMenuItem(title: "退出 SSH Mon", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        applicationMenu.addItem(quit)
+        application.submenu = applicationMenu
+        main.addItem(application)
+
+        let shellItem = NSMenuItem(title: "终端", action: nil, keyEquivalent: "")
+        let shellMenu = NSMenu(title: "终端")
+        let newTab = NSMenuItem(title: "新建标签页", action: #selector(newTerminalTab(_:)), keyEquivalent: "t")
+        newTab.target = self
+        shellMenu.addItem(newTab)
+        let newTabCwd = NSMenuItem(title: "在当前路径新建标签页", action: #selector(newTerminalTabInCurrentDirectory(_:)), keyEquivalent: "t")
+        newTabCwd.keyEquivalentModifierMask = [.command, .shift]
+        newTabCwd.target = self
+        shellMenu.addItem(newTabCwd)
+        let splitRight = NSMenuItem(title: "向右分屏", action: #selector(SSHShellView.sshmonSplitRight(_:)), keyEquivalent: "d")
+        splitRight.target = nil
+        shellMenu.addItem(splitRight)
+        let splitDown = NSMenuItem(title: "向下分屏", action: #selector(SSHShellView.sshmonSplitDown(_:)), keyEquivalent: "d")
+        splitDown.keyEquivalentModifierMask = [.command, .shift]
+        splitDown.target = nil
+        shellMenu.addItem(splitDown)
+        shellMenu.addItem(.separator())
+        let clearScrollback = NSMenuItem(title: "清屏", action: #selector(SSHShellView.sshmonClearScrollback(_:)), keyEquivalent: "k")
+        clearScrollback.target = nil
+        shellMenu.addItem(clearScrollback)
+        let reconnectTerminal = NSMenuItem(title: "重新连接终端", action: #selector(SSHShellView.sshmonReconnectSession(_:)), keyEquivalent: "r")
+        reconnectTerminal.keyEquivalentModifierMask = [.command, .shift]
+        reconnectTerminal.target = nil
+        shellMenu.addItem(reconnectTerminal)
+        shellMenu.addItem(.separator())
+        let smartClose = NSMenuItem(title: "关闭标签页 / 窗口", action: #selector(smartCloseTabOrWindow(_:)), keyEquivalent: "w")
+        smartClose.target = self
+        shellMenu.addItem(smartClose)
+        shellItem.submenu = shellMenu
+        main.addItem(shellItem)
+
+        let edit = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
+        let editing = NSMenu(title: "编辑")
+        for (title, action, key) in [("撤销", Selector(("undo:")), "z"),
+                                     ("剪切", #selector(NSText.cut(_:)), "x"),
+                                     ("拷贝", #selector(NSText.copy(_:)), "c"),
+                                     ("粘贴", #selector(NSText.paste(_:)), "v"),
+                                     ("全选", #selector(NSText.selectAll(_:)), "a")] {
+            editing.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
+        }
+        editing.addItem(.separator())
+        let find = NSMenuItem(title: "查找…", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "f")
+        find.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+        editing.addItem(find)
+        let findNext = NSMenuItem(title: "查找下一个", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "g")
+        findNext.tag = Int(NSTextFinder.Action.nextMatch.rawValue)
+        editing.addItem(findNext)
+        let findPrevious = NSMenuItem(title: "查找上一个", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "g")
+        findPrevious.keyEquivalentModifierMask = [.command, .shift]
+        findPrevious.tag = Int(NSTextFinder.Action.previousMatch.rawValue)
+        editing.addItem(findPrevious)
+        edit.submenu = editing
+        main.addItem(edit)
+
+        let viewItem = NSMenuItem(title: "视图", action: nil, keyEquivalent: "")
+        let viewMenu = NSMenu(title: "视图")
+        let toggleSFTPItem = NSMenuItem(title: "显示 / 隐藏 SFTP 文件栏", action: #selector(toggleWorkspaceSFTPColumn(_:)), keyEquivalent: "e")
+        toggleSFTPItem.keyEquivalentModifierMask = [.command, .shift]
+        toggleSFTPItem.target = self
+        viewMenu.addItem(toggleSFTPItem)
+        let toggleMonitorItem = NSMenuItem(title: "显示 / 隐藏左侧监控栏", action: #selector(toggleWorkspaceMonitorColumn(_:)), keyEquivalent: "s")
+        toggleMonitorItem.keyEquivalentModifierMask = [.command, .control]
+        toggleMonitorItem.target = self
+        viewMenu.addItem(toggleMonitorItem)
+        viewMenu.addItem(.separator())
+        let zoomIn = NSMenuItem(title: "放大终端字体", action: #selector(SSHShellView.sshmonZoomIn(_:)), keyEquivalent: "=")
+        zoomIn.target = nil
+        viewMenu.addItem(zoomIn)
+        let zoomOut = NSMenuItem(title: "缩小终端字体", action: #selector(SSHShellView.sshmonZoomOut(_:)), keyEquivalent: "-")
+        zoomOut.target = nil
+        viewMenu.addItem(zoomOut)
+        let zoomReset = NSMenuItem(title: "实际字体大小", action: #selector(SSHShellView.sshmonZoomReset(_:)), keyEquivalent: "0")
+        zoomReset.target = nil
+        viewMenu.addItem(zoomReset)
+        viewItem.submenu = viewMenu
+        main.addItem(viewItem)
+
+        let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
+        let windowMenu = NSMenu(title: "窗口")
+        let closeWindowDirectly = NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        closeWindowDirectly.keyEquivalentModifierMask = [.command, .shift]
+        windowMenu.addItem(closeWindowDirectly)
+        windowMenu.addItem(NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowMenu.addItem(.separator())
+        let prevTab = NSMenuItem(title: "上一个标签页", action: #selector(selectPreviousWorkspaceTab(_:)), keyEquivalent: "[")
+        prevTab.keyEquivalentModifierMask = [.command, .shift]
+        prevTab.target = self
+        windowMenu.addItem(prevTab)
+        let nextTab = NSMenuItem(title: "下一个标签页", action: #selector(selectNextWorkspaceTab(_:)), keyEquivalent: "]")
+        nextTab.keyEquivalentModifierMask = [.command, .shift]
+        nextTab.target = self
+        windowMenu.addItem(nextTab)
+        for idx in 1...9 {
+            let tabTitle = idx == 9 ? "切换至最后一个标签页" : "切换标签页 \(idx)"
+            let selectTabItem = NSMenuItem(title: tabTitle, action: #selector(selectWorkspaceTabByNumber(_:)), keyEquivalent: "\(idx)")
+            selectTabItem.keyEquivalentModifierMask = [.command]
+            selectTabItem.tag = idx
+            selectTabItem.target = self
+            windowMenu.addItem(selectTabItem)
+        }
+        windowMenu.addItem(.separator())
+        for (idx, label) in [(1, "服务器"), (2, "组网与协作"), (3, "跳板通道"), (4, "悬浮外观"), (5, "告警与历史"), (6, "通用与跨端")] {
+            let nav = NSMenuItem(title: label, action: #selector(navigateSidebar(_:)), keyEquivalent: "\(idx)")
+            nav.keyEquivalentModifierMask = [.command, .control]
+            nav.tag = idx
+            nav.target = self
+            windowMenu.addItem(nav)
+        }
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+        NSApp.mainMenu = main
+    }
+}

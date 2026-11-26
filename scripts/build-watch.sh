@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-python3 scripts/generate-xcode-project.py
+python3 scripts/sync-signing-config.py
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/watch-module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/watch-module-cache"
 export CFFIXED_USER_HOME="$PWD/.build/watch-user"

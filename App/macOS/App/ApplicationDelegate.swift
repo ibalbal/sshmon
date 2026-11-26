@@ -1,0 +1,272 @@
+import AppKit
+import CoreServices
+import Network
+import SSHMonCore
+import SSHMonSSHMac
+import SSHMonShared
+import SwiftUI
+
+@MainActor
+final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, NSMenuItemValidation {
+    static let mainMenuIdentifier = NSUserInterfaceItemIdentifier("com.sshmon.mainMenu")
+
+    var model: AppModel?
+    private var pendingHostURLs: [URL] = []
+    private(set) var settingsWindow: NSWindow?
+    var testingKeyWindow: NSWindow?
+    var statusItem: NSStatusItem?
+    var terminationPending = false
+    private var terminationReplied = false
+    private var sleeping = false
+    private var pathAvailable: Bool?
+    private var activeInterfaceNames: [String]?
+    private let pathMonitor = NWPathMonitor()
+    var statusBarObservationActive = false
+    var statusBarDebounceWorkItem: DispatchWorkItem?
+    var statusBarStaleTimer: Timer?
+
+    func configureForTesting(model: AppModel, observeStatusBar: Bool = false) {
+        self.model = model
+        installMainMenu()
+        if observeStatusBar {
+            observeStatusBarUpdates()
+        }
+    }
+
+    func installPreferencesAppleEventHandler() {
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleShowPreferencesAppleEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kCoreEventClass),
+            andEventID: AEEventID(kAEShowPreferences)
+        )
+    }
+
+    @objc func handleShowPreferencesAppleEvent(
+        _ event: NSAppleEventDescriptor,
+        withReplyEvent replyEvent: NSAppleEventDescriptor
+    ) {
+        guard model != nil else { return }
+        openGlobalSettings()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestBundlePath"] != nil || env["XCTestConfigurationFilePath"] != nil {
+            return
+        }
+        installPreferencesAppleEventHandler()
+        installMainMenu()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.model != nil else { return }
+            self.installPreferencesAppleEventHandler()
+            if NSApp.mainMenu?.identifier != Self.mainMenuIdentifier {
+                self.installMainMenu()
+            }
+        }
+        var sharedDirectory: URL?
+        if let index = CommandLine.arguments.firstIndex(of: "--shared-snapshot-directory"), index + 1 < CommandLine.arguments.count {
+            sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+        }
+        let appModel = AppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
+        model = appModel
+        AppAppearanceStore.shared.apply()
+        appModel.appearanceDidChange = { [weak self] appearance in
+            self?.settingsWindow?.appearance = appearance.nativeAppearance
+        }
+        if !appModel.isDemo {
+            DispatchQueue.global(qos: .utility).async { SSHOrphanSweeper.sweep() }
+            LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
+        }
+        appModel.openSettings = { [weak self] in self?.openSettings() }
+        appModel.standardWindowsDidChange = { [weak self] activate in
+            self?.reconcileActivationPolicy(activateIfRegular: activate)
+        }
+        createStatusItem()
+        observeStatusBarUpdates()
+        appModel.showInitialPanels()
+        if appModel.isDemo && CommandLine.arguments.contains("--terminal-preview") { appModel.showTerminalPreview() }
+        for url in pendingHostURLs { openHostURL(url) }
+        pendingHostURLs = []
+        if CommandLine.arguments.contains("--settings") { openSettings() }
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            let interfaces = path.availableInterfaces.map(\.name).sorted()
+            Task { @MainActor [weak self] in self?.networkChanged(available, interfaces: interfaces) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "sshmon.network-path"))
+        if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
+            let output = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                try? self?.model?.writeSelectedSnapshot(to: output)
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard model != nil else { return }
+        if NSApp.mainMenu?.identifier != Self.mainMenuIdentifier {
+            installMainMenu()
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if model == nil {
+            pendingHostURLs = Array((pendingHostURLs + urls).suffix(16))
+            return
+        }
+        for url in urls.prefix(16) { openHostURL(url) }
+    }
+
+    private func openHostURL(_ url: URL) {
+        guard let model else { return }
+        if let share = MeshShareLinkParser.parse(url) {
+            model.handleMeshShareLink(share)
+            openSettings()
+            return
+        }
+        guard let id = WidgetSnapshotContract.hostID(from: url), model.states[id] != nil else { return }
+        // Showing a configured panel never starts or changes a connection.
+        model.showPanel(for: id)
+    }
+
+    @objc private func willSleep() { sleeping = true; model?.suspendAll() }
+    @objc private func didWake() { sleeping = false; if pathAvailable != false { model?.resumeAll() } }
+
+    private func networkChanged(_ available: Bool, interfaces: [String] = []) {
+        let previous = pathAvailable
+        let previousInterfaces = activeInterfaceNames
+        pathAvailable = available
+        activeInterfaceNames = interfaces
+        if previous != available {
+            if !available {
+                // Suspend metrics polling immediately, but let interactive terminals ride out
+                // transient network drops (resumable PEER_PTY / SSH ServerAlive / auto-reconnect).
+                model?.suspendAll()
+            } else if !sleeping, previous == false {
+                model?.resumeAll()
+                model?.triggerTerminalAutoReconnectAfterNetworkRecovery()
+            }
+        } else if available, !sleeping, let previousInterfaces, previousInterfaces != interfaces {
+            model?.handleNetworkRouteChanged()
+            model?.triggerTerminalAutoReconnectAfterNetworkRecovery()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let workspace = model?.workspaceWindows.last(where: { $0.window.isMiniaturized })
+            ?? model?.workspaceWindows.last(where: { $0.window.isVisible }) {
+            workspace.bringToFront()
+            return true
+        }
+        if let settingsWindow, settingsWindow.isMiniaturized || settingsWindow.isVisible {
+            if settingsWindow.isMiniaturized { settingsWindow.deminiaturize(nil) }
+            settingsWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return true
+        }
+        return false
+    }
+
+    func reconcileActivationPolicy(excluding closingWindow: NSWindow? = nil, activateIfRegular: Bool = false) {
+        let hasWorkspace = model?.workspaceWindows.contains {
+            $0.window !== closingWindow && ($0.window.isVisible || $0.window.isMiniaturized)
+        } ?? false
+        let hasSettings = settingsWindow != nil
+            && settingsWindow !== closingWindow
+            && (settingsWindow?.isVisible == true || settingsWindow?.isMiniaturized == true)
+        let hasStandardWindow = hasWorkspace || hasSettings
+        let desiredPolicy: NSApplication.ActivationPolicy = hasStandardWindow ? .regular : .accessory
+        if NSApp.activationPolicy() != desiredPolicy {
+            NSApp.setActivationPolicy(desiredPolicy)
+        }
+        if hasStandardWindow && activateIfRegular {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        let closing = notification.object as? NSWindow
+        if closing === settingsWindow {
+            model?.meshController.setSettingsVisible(false)
+        }
+        reconcileActivationPolicy(excluding: closing, activateIfRegular: false)
+        DispatchQueue.main.async { [weak self] in
+            self?.reconcileActivationPolicy(activateIfRegular: false)
+        }
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        reconcileActivationPolicy(activateIfRegular: false)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        reconcileActivationPolicy(activateIfRegular: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model else { return .terminateNow }
+        if terminationPending { return .terminateLater }
+        terminationPending = true
+        statusBarStaleTimer?.invalidate()
+        statusBarStaleTimer = nil
+        statusBarObservationActive = false
+        statusBarDebounceWorkItem?.cancel()
+        statusBarDebounceWorkItem = nil
+        pathMonitor.cancel()
+        Task { [weak self] in
+            await model.shutdown()
+            self?.finishTermination()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishTermination() }
+        return .terminateLater
+    }
+
+    private func finishTermination() {
+        guard terminationPending, !terminationReplied else { return }
+        terminationReplied = true
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.presenter.cancelAll()
+    }
+
+    @objc func openSettings() {
+        guard let model else { return }
+        if settingsWindow == nil {
+            let hosting = NSHostingController(rootView: SettingsView(model: model).ignoresSafeArea(.container, edges: .top))
+            hosting.safeAreaRegions = []
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "SSH Mon"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
+            window.isMovableByWindowBackground = false
+            window.appearance = model.appAppearance.nativeAppearance
+            let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
+            window.setContentSize(NSSize(width: 860, height: min(680, max(580, availableHeight - 80))))
+            window.contentMinSize = NSSize(width: 780, height: 560)
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            settingsWindow = window
+        }
+        if model.settingsRoute == .mesh {
+            model.meshController.setSettingsVisible(true)
+        }
+        settingsWindow?.appearance = model.appAppearance.nativeAppearance
+        if settingsWindow?.isMiniaturized == true { settingsWindow?.deminiaturize(nil) }
+        reconcileActivationPolicy(activateIfRegular: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        reconcileActivationPolicy(activateIfRegular: true)
+    }
+}

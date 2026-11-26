@@ -1,0 +1,157 @@
+import SwiftUI
+import SSHMonCore
+
+extension MeshNetworkView {
+    // MARK: - On-Demand Share Code Creator Sheet
+
+    var shareCreatorSheet: some View {
+        SettingsModalSheet(
+            title: "生成对外共享码",
+            width: 500,
+            onClose: { shareCreatorPresented = false }
+        ) {
+            EmptyView()
+        } content: {
+            if shareAllowPTY {
+                SettingsCallout(
+                    text: "高危风险提示：包含「本机直连终端」将允许兑换方获取你当前系统的交互式 Shell 与文件读写权限，请仅向完全可信对象签发单次限时共享码。",
+                    icon: "exclamationmark.triangle.fill",
+                    tint: MonitorColor.copper
+                )
+            }
+
+            SettingsInspectorGroup("开放能力") {
+                SettingsInspectorRow("包含本机实时监控") {
+                    Toggle("包含本机实时监控", isOn: $shareAllowMetrics)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                SettingsCardDivider()
+                SettingsInspectorRow("包含本机直连终端", subtitle: "高权限 · 授予交互式 Shell") {
+                    Toggle("包含本机直连终端", isOn: $shareAllowPTY)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                SettingsCardDivider()
+                SettingsInspectorRow("共享内网范围") {
+                    Picker("共享内网范围", selection: $shareSubnetMode) {
+                        Text("不允许内网穿透").tag(MeshSubnetMode.none)
+                        Text("本机所在局域网段").tag(MeshSubnetMode.lanAuto)
+                        Text("指定网段或 IP(:端口)").tag(MeshSubnetMode.customList)
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 190)
+                }
+                if shareSubnetMode == .customList {
+                    SettingsCardDivider()
+                    SettingsTextInput(title: "192.168.1.50:22, 10.0.0.0/24:22", text: $shareSubnetRulesText, monospaced: true)
+                }
+            }
+
+            SettingsInspectorGroup("次数与有效期") {
+                SettingsInspectorRow("可兑换次数") {
+                    Picker("可兑换次数", selection: $shareMaxUses) {
+                        Text("1 次").tag(1)
+                        Text("5 次").tag(5)
+                        Text("10 次").tag(10)
+                        Text("不限次数").tag(0)
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 120)
+                }
+                SettingsCardDivider()
+                SettingsInspectorRow("授权有效期") {
+                    Picker("授权有效期", selection: $shareExpiresInSeconds) {
+                        Text("1 小时").tag(Int64(3_600))
+                        Text("24 小时").tag(Int64(86_400))
+                        Text("7 天").tag(Int64(604_800))
+                        Text("永久有效").tag(Int64(0))
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 120)
+                }
+                SettingsCardDivider()
+                SettingsInspectorRow("备注说明") {
+                    SettingsTextInput(title: "选填，如 驻场排障授权", text: $shareNote)
+                        .frame(width: 210)
+                }
+            }
+        } footer: {
+            SettingsFooterBar {
+                Button("取消") { shareCreatorPresented = false }
+                    .controlSize(.regular)
+                Spacer()
+                Button("签发共享码") {
+                    let policy = MeshSubnetPolicy(
+                        mode: shareSubnetMode,
+                        allowedRules: shareSubnetMode == .customList ? MeshSubnetPolicy.parseRules(shareSubnetRulesText) : []
+                    )
+                    Task {
+                        await mesh.createShare(
+                            note: shareNote,
+                            allowHostMetrics: shareAllowMetrics,
+                            allowHostPTY: shareAllowPTY,
+                            subnetPolicy: policy,
+                            maxUses: shareMaxUses,
+                            expiresInSeconds: shareExpiresInSeconds
+                        )
+                        shareNote = ""
+                        shareCreatorPresented = false
+                        tab = .shares
+                    }
+                }
+                .buttonStyle(SettingsPrimaryButtonStyle())
+                .disabled(mesh.isBusy || !mesh.status.loggedIn)
+            }
+        }
+    }
+
+    func generatedShareCallout(_ share: MeshShareCodeInfo) -> some View {
+        let resolvedLink = share.shareUrl.isEmpty
+            ? "sshmon://share/\(share.code)?server=\(mesh.status.serverUrl)"
+            : share.shareUrl
+
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("已签发共享码 \(share.code)")
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(MonitorColor.text)
+                    .textSelection(.enabled)
+                Text(resolvedLink)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(SettingsPalette.tertiaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            Spacer()
+            Button(copiedToken == "code-\(share.id)" ? "已复制" : "复制共享码") {
+                copyToClipboard(share.code, token: "code-\(share.id)")
+            }
+            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+            Button(copiedToken == "url-\(share.id)" ? "已复制" : "复制链接") {
+                copyToClipboard(resolvedLink, token: "url-\(share.id)")
+            }
+            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+        }
+        .padding(14)
+        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(MonitorColor.mint.opacity(0.32), lineWidth: 1)
+        }
+    }
+
+    func shareSummaryText(_ item: MeshShareCodeInfo) -> String {
+        let perms = [
+            item.allowHostMetrics ? "本机监控" : nil,
+            item.allowHostPTY ? "直连终端" : nil,
+            item.subnetPolicy.mode != .none ? "内网穿透" : nil
+        ].compactMap { $0 }.joined(separator: " / ")
+        let notePart = item.note.isEmpty ? "" : " · \(cleanLabel(item.note))"
+        return "\(perms.isEmpty ? "基础连接" : perms)\(notePart)"
+    }
+
+    func grantSummaryText(_ grant: MeshShareGrantInfo) -> String {
+        [
+            grant.allowHostMetrics ? "监控" : nil,
+            grant.allowHostPTY ? "终端" : nil,
+            grant.subnetPolicy.mode != .none ? "内网通道" : nil
+        ].compactMap { $0 }.joined(separator: " / ")
+    }
+}

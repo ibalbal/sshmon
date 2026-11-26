@@ -1,0 +1,39 @@
+import SwiftUI
+
+struct SettingsSearchInput: View {
+    @Binding var text: String
+    var placeholder: String
+    @FocusState private var focused: Bool
+
+    init(text: Binding<String>, placeholder: String = "搜索名称或地址") {
+        self._text = text
+        self.placeholder = placeholder
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(MonitorColor.secondary)
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(MonitorColor.secondary.opacity(0.78)))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($focused)
+                .onExitCommand { text = "" }
+            if !text.isEmpty {
+                Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .accessibilityLabel("清除搜索")
+                    .help("清除搜索（Esc）")
+            }
+        }
+        .padding(.horizontal, 8.5)
+        .frame(height: SettingsMetrics.fieldHeight)
+        .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: SettingsMetrics.fieldRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsMetrics.fieldRadius, style: .continuous)
+                .strokeBorder(focused ? MonitorColor.mint : SettingsPalette.fieldBorder, lineWidth: focused ? 1.5 : 1)
+        }
+    }
+}

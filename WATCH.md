@@ -41,39 +41,41 @@
 
 ## 构建与验证
 
-需要 Xcode 与 watchOS 10+ SDK。生成工程并编译验证（无签名编译 + SwiftPM 协议测试）：
+需要 Xcode 16+ 与 watchOS 10+ SDK。无签名编译验证与模块化 `SSHMonKit` 协议测试：
 
 ```sh
 bash scripts/build-watch.sh
 WATCH_DESTINATION='generic/platform=watchOS' bash scripts/build-watch.sh
-CLANG_MODULE_CACHE_PATH="/tmp/sm-clang-watch" SWIFTPM_MODULECACHE_OVERRIDE="/tmp/sm-clang-watch" swift test --disable-sandbox --scratch-path "/tmp/sm-spm-watch"
+CLANG_MODULE_CACHE_PATH="$PWD/.build/spm-module-cache" SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/spm-module-cache" swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path "$PWD/.build/spm-sshmonkit"
 ```
 
-真机联调或打包前，在 `Xcode/Local.xcconfig`（参考 `Xcode/Local.xcconfig.example`）配置开发团队、自定义 Bundle ID 与可选内嵌构建：
+也可直接运行 `./scripts/test-all.sh` 一次执行代码规范门禁、`SSHMonKit` 单测、macOS 宿主单测及 iOS / watchOS 构建。
+
+真机联调或打包前，在 `Config/Local.xcconfig`（参考 `Config/Local.xcconfig.example`）配置开发团队、自定义 Bundle ID 与可选内嵌构建：
 
 ```xcconfig
 DEVELOPMENT_TEAM = YOURTEAMID
 SSHMON_IOS_BUNDLE_ID = com.yourcompany.sshmon.ios
 SSHMON_IOS_GROUP = group.com.yourcompany.sshmon.ios
 SSHMON_WATCH_GROUP = group.com.yourcompany.sshmon.watch
-// 真机联调一键连带安装手表 App 或 Archive 上架时开启（修改后重跑 python3 scripts/generate-xcode-project.py）：
+// 真机联调一键连带安装手表 App 或 Archive 上架时开启：
 SSHMON_EMBED_WATCH = YES
 ```
 
-- **一行对齐全套 Bundle ID**：修改 `SSHMON_IOS_BUNDLE_ID` 后，`SSHMonIOS`、`SSHMonIOSWidget`（`.widgets`）、`SSHMonWatch`（`.watchkitapp`）、`SSHMonWatchWidget`（`.watchkitapp.widgets`）以及 `Watch-Info.plist` 中的 `WKCompanionAppBundleIdentifier` 全部自动严格对齐，避免真机自定义包名导致 `WCSession` 配对失联。
-- **按需内嵌 Watch Target（`SSHMON_EMBED_WATCH`）**：默认 `NO` 保持 `SSHMonIOS` 与 `SSHMonWatch` 独立构建，确保 `./scripts/build-ios.sh` 纯 iOS Simulator 无签名校验零额外开销；设为 `YES` 并重新运行 `python3 scripts/generate-xcode-project.py` 后，会自动为 `SSHMonIOS` 挂载 `SSHMonWatch` 依赖、`Embed Watch Content` 阶段并将 `SSHMonWatch` 的 `SKIP_INSTALL` 设为 `YES`。
-- **免费个人 Apple ID 兼容**：若使用不支持 App Groups / APNs / Time-Sensitive Notifications 的个人免费账号真机运行主 App，可在 `Xcode/Local.xcconfig` 中将 `SSHMON_IOS_GROUP =`、`SSHMON_WATCH_GROUP =` 置空并设 `SSHMON_IOS_PUSH = NO` 后重新运行 `python3 scripts/generate-xcode-project.py`，生成器会自动在 `.build/XcodeConfig/` 下剔除受限权限项（避免产生无效空串 `[""]`），自动降级使用应用沙盒本地目录与 `WCSession` 直连同步。
+- **一行对齐全套 Bundle ID 与版本号**：修改 `SSHMON_IOS_BUNDLE_ID` 后，`SSHMonIOS`、`SSHMonIOSWidget`（`.widgets`）、`SSHMonWatch`（`.watchkitapp`）、`SSHMonWatchWidget`（`.watchkitapp.widgets`）以及 `Config/watchOS-Info.plist` 中的 `WKCompanionAppBundleIdentifier` 全部自动严格对齐，避免真机自定义包名导致 `WCSession` 配对失联；版本号由 `Config/Base.xcconfig` 中的 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` 全平台统一注入。
+- **按需内嵌 Watch Target（`SSHMON_EMBED_WATCH`）**：默认 `NO` 保持 `SSHMonIOS` 与 `SSHMonWatch` 独立构建；设为 `YES` 后，在面向物理 iPhone（`iphoneos`）真机运行或 Archive 归档 `SSHMonIOS` 时，`scripts/xcode/embed-watch.sh` 会自动构建并将 `SSHMonWatch.app` 嵌入 `SSHMonIOS.app/Watch/`，同时通过 `SSHMON_WATCH_SKIP_INSTALL` 将 `SSHMonWatch` 的 `SKIP_INSTALL` 切换为 `YES`；而 `./scripts/build-ios.sh`（`iOS Simulator`）会自动跳过内嵌，无需手表真机构建。
+- **免费个人 Apple ID 兼容**：若使用不支持 App Groups / APNs / Time-Sensitive Notifications 的个人免费账号真机运行主 App，可在 `Config/Local.xcconfig` 中将 `SSHMON_IOS_GROUP =`、`SSHMON_WATCH_GROUP =` 置空并设 `SSHMON_IOS_PUSH = NO`（Xcode Scheme Pre-Action 与构建脚本会自动运行 `python3 scripts/sync-signing-config.py`），在 `.build/XcodeConfig/` 下剔除受限权限项（避免产生无效空串 `[""]`），自动降级使用应用沙盒本地目录与 `WCSession` 直连同步。
 
 确保付费团队签名下 `SSHMonWatch` 与 `SSHMonWatchWidget` 使用同一团队、相同 App Group 与共同的 Keychain Sharing 权限（`WatchKeychainGroup`），以使主 App 与表盘组件共享脱敏快照缓存及只读 `watchToken`。
 
 ## 文件结构
 
-- `Watch/Shared/WatchPhoneSync.swift`：`WCSession` 生命周期激活、iPhone 推送接收、6s 主动拉取与组件刷新联动。
-- `Watch/Shared/WatchConnection.swift`：统一快照缓存（`watch-unified-snapshots-v2.json`）、旧版平滑迁移、共享 Keychain 令牌存储与 HTTPS 多机拉取。
-- `Watch/Shared/WatchDesign.swift`：App、表盘组件与原生排版预览共用的精密仪表绘制组件。
-- `Watch/SSHMonWatch/`：零输入蓝牙配对引导、「跨端同步状态」面板、异常优先多机列表、单机详情与组件样式预览。
-- `Watch/SSHMonWatchWidget/`：六款 WidgetKit 表盘复杂功能 / 智能叠放组件、纯 UUID `ComplicationHost`（兼容旧版前缀）及 12 分钟省电缓存回退策略。
-- `Sources/SSHMonShared/WatchSnapshotContract.swift`：`WatchCatalog` 快照契约、`WatchSyncContract` 跨端同步载荷解析与安全端点校验。
+- `App/Shared/watchOS/WatchPhoneSync.swift`：`WCSession` 生命周期激活、iPhone 推送接收、6s 主动拉取与组件刷新联动。
+- `App/Shared/watchOS/WatchConnection.swift` & `WatchCredential.swift` & `WatchFetcher.swift`：统一快照缓存（`watch-unified-snapshots-v2.json`）、旧版平滑迁移、共享 Keychain 令牌存储与 HTTPS 多机拉取。
+- `App/Shared/watchOS/Design/` & `WatchRings.swift`：App、表盘组件与原生排版预览共用的精密仪表绘制组件。
+- `App/watchOS/`：零输入蓝牙配对引导、「跨端同步状态」面板、异常优先多机列表、单机详情、组件样式预览与 `Resources/Assets.xcassets/AppIcon.appiconset`。
+- `App/Widgets/watchOS/`：六款 WidgetKit 表盘复杂功能 / 智能叠放组件、纯 UUID `ComplicationHost`（兼容旧版前缀）及 12 分钟省电缓存回退策略。
+- `Packages/SSHMonKit/Sources/SSHMonShared/WatchCatalog.swift` & `WatchSyncContract.swift`：`WatchCatalog` 快照契约、`WatchSyncContract` 跨端同步载荷解析与安全端点校验。
 
 ## 原生视图排版检查
 

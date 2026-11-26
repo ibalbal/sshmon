@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-python3 scripts/generate-xcode-project.py
+python3 scripts/sync-signing-config.py
 
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ios-module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ios-module-cache"
@@ -13,7 +13,7 @@ fi
 
 arguments=("CLANG_MODULE_CACHE_PATH=$PWD/.build/ios-module-cache")
 if [[ "$signing" == "NO" ]]; then
-  arguments+=("OTHER_SWIFT_FLAGS=-disable-sandbox")
+  arguments+=("OTHER_SWIFT_FLAGS=\$(inherited) -disable-sandbox")
 fi
 if [[ -n "${DEVELOPMENT_TEAM:-}" ]]; then arguments+=("DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM"); fi
 if [[ -n "${SSHMON_IOS_GROUP:-}" ]]; then arguments+=("SSHMON_IOS_GROUP=$SSHMON_IOS_GROUP"); fi

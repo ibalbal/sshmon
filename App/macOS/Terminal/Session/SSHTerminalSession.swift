@@ -1,0 +1,382 @@
+import AppKit
+import Foundation
+import Observation
+import SwiftTerm
+import SSHMonCore
+import SSHMonSSHMac
+
+/// Owns one interactive shell session, coordinating `SSHShellView`, `TerminalTabState`,
+/// `TerminalActivityStateMachine`, `TerminalTitleResolver`, `TerminalDirectoryTracker`, and `TerminalConnectionDriver`.
+@MainActor
+@Observable
+final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTerminalViewDelegate {
+    let id: UUID
+    let instanceNumber: Int
+    let server: ServerDefinition
+    let isDemo: Bool
+    let terminal: SSHShellView
+    let canvasState: CanvasViewState
+    let dimensionsState = ViewportDimensionsState()
+    let tabState = TerminalTabState()
+
+    var status: Status {
+        get { tabState.status }
+        set {
+            let oldValue = tabState.status
+            tabState.status = newValue
+            if newValue != oldValue {
+                TerminalActivityAssertion.shared.setActive(id, active: !isDemo && (newValue == .connecting || newValue == .connected))
+                reconcileActivityTransition()
+            }
+        }
+    }
+    var message: String {
+        get { tabState.message }
+        set { if tabState.message != newValue { tabState.message = newValue } }
+    }
+    var columns: Int {
+        get { dimensionsState.columns }
+        set { if dimensionsState.columns != newValue { dimensionsState.columns = newValue } }
+    }
+    var rows: Int {
+        get { dimensionsState.rows }
+        set { if dimensionsState.rows != newValue { dimensionsState.rows = newValue } }
+    }
+    var fontSize: CGFloat
+    var historyOffset = 0
+    var hasNewOutput = false
+    var canCopy = false
+    var hasStarted = false {
+        didSet {
+            if canvasState.hasStarted != hasStarted {
+                canvasState.hasStarted = hasStarted
+            }
+        }
+    }
+    var inputFocused = false
+    var isPinned = true
+    var optionAsMeta = false
+    var confirmMultilinePaste = true
+    var copyOnSelect = true
+    var allowOSC52Clipboard = true
+    var allowMouseReporting = true
+    var allowRightClickMouseReporting = false
+    var autoReconnectEnabled = true
+    var antiIdleEnabled = false
+    var copiedBannerVisible = false
+    var isAutoReconnecting = false
+    var autoReconnectAttempt = 0
+    var pendingMultilinePaste: PendingMultilinePaste?
+    var colorTheme: TerminalColorTheme {
+        didSet {
+            if canvasState.colorTheme != colorTheme {
+                canvasState.colorTheme = colorTheme
+            }
+        }
+    }
+    var metalRendererEnabled: Bool {
+        didSet {
+            if canvasState.metalRendererEnabled != metalRendererEnabled {
+                canvasState.metalRendererEnabled = metalRendererEnabled
+            }
+        }
+    }
+    var fontFamily: String
+    var remoteDirectory: String {
+        get { tabState.remoteDirectory }
+        set { if tabState.remoteDirectory != newValue { tabState.remoteDirectory = newValue } }
+    }
+    var fullRemoteDirectory: String {
+        get { tabState.fullRemoteDirectory }
+        set { if tabState.fullRemoteDirectory != newValue { tabState.fullRemoteDirectory = newValue } }
+    }
+    var bellActive: Bool {
+        get { tabState.bellActive }
+        set { if tabState.bellActive != newValue { tabState.bellActive = newValue } }
+    }
+    var activeCommand: String {
+        get { tabState.activeCommand }
+        set { if tabState.activeCommand != newValue { tabState.activeCommand = newValue } }
+    }
+    var isStreamingOutput: Bool {
+        get { tabState.isStreamingOutput }
+        set {
+            activityMachine.isStreamingOutput = newValue
+            if tabState.isStreamingOutput != newValue { tabState.isStreamingOutput = newValue }
+        }
+    }
+    var inAlternateScreen: Bool {
+        get { tabState.inAlternateScreen }
+        set {
+            activityMachine.inAlternateScreen = newValue
+            if tabState.inAlternateScreen != newValue { tabState.inAlternateScreen = newValue }
+        }
+    }
+    var hasUnreadOutput: Bool {
+        get { tabState.hasUnreadOutput }
+        set { if tabState.hasUnreadOutput != newValue { tabState.hasUnreadOutput = newValue } }
+    }
+    var hasCompletedUnreadTask: Bool {
+        get { tabState.hasCompletedUnreadTask }
+        set { if tabState.hasCompletedUnreadTask != newValue { tabState.hasCompletedUnreadTask = newValue } }
+    }
+    var foregroundMode: ForegroundContextMode {
+        get { tabState.foregroundMode }
+        set {
+            activityMachine.foregroundMode = newValue
+            if tabState.foregroundMode != newValue { tabState.foregroundMode = newValue }
+        }
+    }
+    var oscTitleHint: OSCTitleActivityHint {
+        get { tabState.oscTitleHint }
+        set {
+            activityMachine.oscTitleHint = newValue
+            if tabState.oscTitleHint != newValue { tabState.oscTitleHint = newValue }
+        }
+    }
+    var oscProgressBusy: Bool {
+        get { tabState.oscProgressBusy }
+        set {
+            activityMachine.oscProgressBusy = newValue
+            if tabState.oscProgressBusy != newValue { tabState.oscProgressBusy = newValue }
+        }
+    }
+    var latencyMilliseconds: Int? {
+        get { tabState.latencyMilliseconds }
+        set { if tabState.latencyMilliseconds != newValue { tabState.latencyMilliseconds = newValue } }
+    }
+    var meshLinkType: MeshLinkType {
+        get { tabState.meshLinkType }
+        set { if tabState.meshLinkType != newValue { tabState.meshLinkType = newValue } }
+    }
+
+    @ObservationIgnored let connectionDriver: TerminalConnectionDriver
+    @ObservationIgnored let presenter: AuthenticationPresenter
+    @ObservationIgnored let storedJumpHost: SSHJumpChannel?
+    @ObservationIgnored let useSavedCredentialsProvider: () -> Bool
+    @ObservationIgnored let netdURLProvider: () -> URL?
+    @ObservationIgnored let meshControlSocketProvider: () -> String?
+    @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
+    @ObservationIgnored var _splitContainer: TerminalSplitContainer?
+    var splitContainer: TerminalSplitContainer {
+        if let existing = _splitContainer {
+            return existing
+        }
+        let created = TerminalSplitContainer(primarySession: self)
+        _splitContainer = created
+        return created
+    }
+    @ObservationIgnored let directoryTracker = TerminalDirectoryTracker()
+    @ObservationIgnored var activityMachine = TerminalActivityStateMachine()
+
+    @ObservationIgnored var streamQuietTask: Task<Void, Never>?
+    @ObservationIgnored var streamQuietToken = UUID()
+    @ObservationIgnored var busyTitleLeaseTask: Task<Void, Never>?
+    var hasActiveBusyTitleLeaseForTesting: Bool { busyTitleLeaseTask != nil }
+    @ObservationIgnored var busyTitleLeaseToken = UUID()
+    @ObservationIgnored var progressTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored var progressTimeoutToken = UUID()
+    @ObservationIgnored var bellTask: Task<Void, Never>?
+    @ObservationIgnored var bellToken = UUID()
+    @ObservationIgnored var copiedBannerTask: Task<Void, Never>?
+    @ObservationIgnored var copiedBannerToken = UUID()
+    @ObservationIgnored var autoReconnectTask: Task<Void, Never>?
+    @ObservationIgnored var autoReconnectToken = UUID()
+    @ObservationIgnored var antiIdleTask: Task<Void, Never>?
+    @ObservationIgnored var antiIdleToken = UUID()
+    @ObservationIgnored var userInitiatedStop = false
+    @ObservationIgnored var lastConnectedDirectory: String?
+    @ObservationIgnored var queuedCommandAfterConnect: (command: String, execute: Bool)?
+    @ObservationIgnored private var preferencesObservation: NotificationObserverToken?
+    @ObservationIgnored var previewShown = false
+
+    @ObservationIgnored var isPresented = false {
+        didSet {
+            if isPresented {
+                if hasUnreadOutput { hasUnreadOutput = false }
+                if hasCompletedUnreadTask { hasCompletedUnreadTask = false }
+                if !isDemo && status == .connected && latencyMilliseconds == nil {
+                    startLatencyMonitoring()
+                }
+            }
+            _splitContainer?.setPresented(isPresented)
+        }
+    }
+    @ObservationIgnored var didConnect: (() -> Void)?
+    @ObservationIgnored var onRemoteDirectoryChanged: ((String) -> Void)?
+    @ObservationIgnored var onHeuristicDirectoryChanged: ((String) -> Void)?
+    @ObservationIgnored var shouldLiveSyncDirectory: (() -> Bool)?
+    @ObservationIgnored var onTabShortcut: ((TabShortcutAction) -> Void)?
+    @ObservationIgnored var onOpenTabInCurrentDirectory: (() -> Void)? {
+        didSet {
+            terminal.newTabInCurrentDirectoryRequested = onOpenTabInCurrentDirectory
+        }
+    }
+    @ObservationIgnored var onOpenSFTP: (() -> Void)? {
+        didSet {
+            terminal.openSFTPRequested = onOpenSFTP
+        }
+    }
+    @ObservationIgnored var onUpgradePeerDirect: (() -> Void)? {
+        didSet {
+            terminal.upgradePeerDirectRequested = onUpgradePeerDirect
+            _splitContainer?.companions.forEach { $0.onUpgradePeerDirect = onUpgradePeerDirect }
+        }
+    }
+
+    var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
+    var connectionModeLabel: String {
+        if server.peerNodeID != nil {
+            return meshLinkType == .relay ? "加密中继" : "加密直连"
+        }
+        if server.jumpChannelID != nil || connectionDriver.jumpHost != nil {
+            return "跳板 SSH"
+        }
+        return "SSH 直连"
+    }
+    var isRelayFallback: Bool {
+        server.peerNodeID != nil && meshLinkType == .relay
+    }
+    var activeInteractiveConnection: SSHInteractiveConnection? {
+        status == .connected ? connectionDriver.connection : nil
+    }
+
+    init(
+        id: UUID = UUID(),
+        instanceNumber: Int = 1,
+        server: ServerDefinition,
+        isDemo: Bool,
+        presenter: AuthenticationPresenter,
+        jumpHost: SSHJumpChannel? = nil,
+        useSavedCredentials: @escaping () -> Bool = { true },
+        netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
+        meshControlSocketProvider: @escaping () -> String? = { nil },
+        ensureMeshDaemonReady: @escaping () async -> Bool = { true }
+    ) {
+        self.id = id
+        self.instanceNumber = max(1, instanceNumber)
+        self.server = server
+        self.isDemo = isDemo
+        self.presenter = presenter
+        self.storedJumpHost = jumpHost
+        self.useSavedCredentialsProvider = useSavedCredentials
+        self.netdURLProvider = netdURLProvider
+        self.meshControlSocketProvider = meshControlSocketProvider
+        self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady
+        self.connectionDriver = TerminalConnectionDriver(
+            server: server,
+            jumpHost: jumpHost,
+            presenter: presenter,
+            useSavedCredentials: useSavedCredentials,
+            netdURLProvider: netdURLProvider,
+            meshControlSocketProvider: meshControlSocketProvider,
+            ensureMeshDaemonReady: ensureMeshDaemonReady
+        )
+        let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
+        let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
+        let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
+        let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect()
+        let initialAllowOSC52 = isDemo ? true : SSHTerminalAppearance.preferredAllowOSC52Clipboard()
+        let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting()
+        let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting()
+        let initialAutoReconnect = isDemo ? false : SSHTerminalAppearance.preferredAutoReconnect()
+        let initialAntiIdle = isDemo ? false : SSHTerminalAppearance.preferredAntiIdleEnabled()
+        let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
+        let initialMetal = isDemo ? false : Self.preferredMetalRendererEnabled()
+        let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
+        fontSize = initialFontSize
+        optionAsMeta = initialOptionAsMeta
+        confirmMultilinePaste = initialConfirmPaste
+        copyOnSelect = initialCopyOnSelect
+        allowOSC52Clipboard = initialAllowOSC52
+        allowMouseReporting = initialAllowMouseReporting
+        allowRightClickMouseReporting = initialRightClickMouseReporting
+        autoReconnectEnabled = initialAutoReconnect
+        antiIdleEnabled = initialAntiIdle
+        colorTheme = initialTheme
+        metalRendererEnabled = initialMetal
+        canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme, metalRendererEnabled: initialMetal)
+        fontFamily = initialFontFamily
+        tabState.status = .idle
+        if isDemo, server.peerNodeID != nil {
+            tabState.meshLinkType = .direct
+            tabState.latencyMilliseconds = server.isPeerSelfHost ? 5 : 12
+        }
+        terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))
+        terminal.processDelegate = self
+        terminal.acceptsShellInput = false
+        terminal.optionAsMetaKey = initialOptionAsMeta
+        terminal.confirmMultilinePasteEnabled = initialConfirmPaste
+        terminal.copyOnSelectEnabled = initialCopyOnSelect
+        terminal.allowOSC52ClipboardEnabled = initialAllowOSC52
+        terminal.allowMouseReporting = initialAllowMouseReporting
+        terminal.allowRightClickMouseReporting = initialRightClickMouseReporting
+        terminal.metalRendererEnabled = initialMetal
+        SSHTerminalAppearance.apply(
+            to: terminal,
+            fontSize: initialFontSize,
+            fontFamily: initialFontFamily,
+            theme: initialTheme,
+            isDark: AppAppearanceStore.shared.resolvedIsDark(for: terminal)
+        )
+        terminal.appearanceChanged = { [weak self] in self?.refreshAppearance() }
+        terminal.windowAttachmentChanged = { [weak self] attached in
+            if attached { self?.applyMetalRendererPreference() }
+        }
+        terminal.didBecomeFirstResponder = { [weak self] in
+            guard let self else { return }
+            self.splitContainer.focus(self.id, makeFirstResponder: false)
+        }
+        preferencesObservation = NotificationObserverToken(name: Self.preferencesDidChangeNotification) { [weak self] notification in
+            let senderID = (notification.object as? SSHTerminalSession).map(ObjectIdentifier.init)
+            Task { @MainActor [weak self] in
+                guard let self, let senderID, ObjectIdentifier(self) != senderID, !self.isDemo else { return }
+                self.syncSharedPreferences()
+            }
+        }
+        configureTerminalCallbacks()
+        terminal.changeScrollback(10_000)
+        terminal.getTerminal().setCursorStyle(.blinkBar)
+        terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
+        refreshDimensions()
+        _ = self.splitContainer
+    }
+
+    deinit {
+        let sessionID = id
+        Task { @MainActor in
+            TerminalActivityAssertion.shared.setActive(sessionID, active: false)
+        }
+    }
+
+    // MARK: - Basic State & Tab Accessors
+
+    var statusText: String {
+        switch status {
+        case .idle: return "尚未连接"
+        case .preview: return "DEMO · 仅预览"
+        case .connecting: return "正在连接"
+        case .connected: return isPeerDirect ? "直连终端" : "SSH"
+        case .ended: return "会话已结束"
+        case .failed: return "连接失败"
+        }
+    }
+    var userLabel: String {
+        if isPeerDirect { return "组网直连" }
+        return server.username.isEmpty ? (isDemo ? "deploy" : "SSH 配置") : cleanLabel(server.username)
+    }
+    var tabServerTitle: String { cleanLabel(server.displayName) }
+
+    var tabActivityState: TabActivityState {
+        var machine = activityMachine
+        machine.foregroundMode = foregroundMode
+        machine.oscTitleHint = oscTitleHint
+        machine.oscProgressBusy = oscProgressBusy
+        machine.isStreamingOutput = isStreamingOutput
+        machine.inAlternateScreen = inAlternateScreen
+        return machine.resolveActivityState(status: status, hasStarted: hasStarted)
+    }
+
+    func setSimulatedLatencyForTesting(_ ms: Int?) { latencyMilliseconds = ms }
+    func setSimulatedMeshLinkTypeForTesting(_ linkType: MeshLinkType) { meshLinkType = linkType }
+}

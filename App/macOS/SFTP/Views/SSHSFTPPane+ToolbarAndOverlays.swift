@@ -1,0 +1,344 @@
+import AppKit
+import SwiftUI
+import SSHMonCore
+import SSHMonSSHMac
+
+extension SSHSFTPPane {
+    // MARK: - Top Toolbar (38 pt)
+
+    var toolbar: some View {
+        HStack(spacing: 4) {
+            if showsTrafficLightInset {
+                Color.clear.frame(width: 66, height: 1)
+            }
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: 6, height: 6)
+                Text("SFTP")
+                    .font(.system(size: 11.5, weight: .semibold))
+                if !visibleColumns.contains(.monitor) {
+                    Text("· \(cleanLabel(session.server.displayName))")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(MonitorColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 2) {
+                Button {
+                    session.toggleAutoFollowTerminal()
+                } label: {
+                    Image(systemName: session.autoFollowTerminal ? "location.fill.viewfinder" : "location.viewfinder")
+                        .font(.system(size: 11, weight: session.autoFollowTerminal ? .semibold : .medium))
+                        .foregroundStyle(session.autoFollowTerminal ? MonitorColor.mint : MonitorColor.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            session.autoFollowTerminal ? MonitorColor.mint.opacity(0.16) : .clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .overlay {
+                            if session.autoFollowTerminal {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(MonitorColor.mint.opacity(0.45), lineWidth: 0.75)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(session.autoFollowTerminal ? "已开启跟随终端目录：SSH 终端进入或切换目录时自动同步（点击关闭）" : "开启跟随终端目录：开启后 SSH 终端进入目录自动同步")
+                .accessibilityLabel(session.autoFollowTerminal ? "关闭跟随终端目录" : "开启跟随终端目录")
+
+                Button {
+                    session.promptUploadPicker(in: NSApp.keyWindow)
+                } label: {
+                    Image(systemName: "arrow.up.to.line")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .disabled(!canOperateFiles)
+                .help("上传本地文件或文件夹（也支持从访达直接拖入）")
+                .accessibilityLabel("上传文件或文件夹")
+
+                if !selectedEntries.isEmpty {
+                    Button {
+                        session.promptAndDownload(entries: selectedEntries, in: NSApp.keyWindow)
+                    } label: {
+                        Image(systemName: "arrow.down.to.line")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(MonitorColor.mint)
+                    }
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .disabled(!canOperateFiles)
+                    .help("下载所选的 \(selectedEntries.count) 项（默认保存至「下载」文件夹，可修改路径）")
+                    .accessibilityLabel("下载所选文件")
+                }
+
+                Button {
+                    beginCreateFolder()
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .disabled(!canOperateFiles)
+                .help("在当前目录新建文件夹")
+                .accessibilityLabel("新建文件夹")
+
+                Button {
+                    session.refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("刷新当前目录（⌘R）")
+                .accessibilityLabel("刷新目录")
+
+                moreOptionsMenu
+
+                Button(action: collapse) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("关闭 SFTP 面板（保留其他已开面板）")
+                .accessibilityLabel("关闭 SFTP 面板")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 38)
+    }
+
+    var moreOptionsMenu: some View {
+        Menu {
+            Button("立即同步一次终端当前路径") {
+                session.followTerminalPath()
+            }
+            if !terminalOpen {
+                Button("打开 SSH 终端") { openTerminal() }
+            }
+            Divider()
+            Toggle("显示隐藏文件 (.开头)", isOn: $session.showHiddenFiles)
+            Menu("排序方式") {
+                ForEach(SSHSFTPSession.SortField.allCases, id: \.self) { item in
+                    Button {
+                        if session.sortField == item {
+                            session.sortAscending.toggle()
+                        } else {
+                            session.sortField = item
+                            session.sortAscending = (item == .name)
+                        }
+                    } label: {
+                        HStack {
+                            Text(item.rawValue)
+                            if session.sortField == item {
+                                Image(systemName: session.sortAscending ? "chevron.up" : "chevron.down")
+                            }
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("复制当前目录路径") {
+                copyString(session.currentPath)
+            }
+            if !session.activeExternalEdits.isEmpty {
+                Divider()
+                Menu("外部编辑自动回传 (\(session.activeExternalEdits.count))") {
+                    ForEach(session.activeExternalEdits) { item in
+                        Button {
+                            session.stopExternalEdit(item.id)
+                        } label: {
+                            if let error = item.lastError {
+                                Label("停止监听「\(item.fileName)」· 回传失败：\(error)", systemImage: "exclamationmark.triangle.fill")
+                            } else {
+                                Text("停止监听「\(item.fileName)」· 已回传 \(item.syncedCount) 次")
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("全部停止监听") {
+                        session.stopAllExternalEdits()
+                    }
+                }
+            }
+            if !session.isDemo {
+                Divider()
+                if session.status == .connected || session.status == .connecting {
+                    Button("断开 SFTP 连接") { session.stop() }
+                } else {
+                    Button("重新连接 SFTP") { session.start() }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(MonitorColor.secondary)
+                .frame(width: 18, height: 22)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更多 SFTP 选项")
+        .accessibilityLabel("更多 SFTP 选项")
+    }
+
+    // MARK: - Path Navigation Bar & Error Banner
+
+    var navigationBar: some View {
+        HStack(spacing: 4) {
+            Button {
+                session.goBack()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 20)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .disabled(!session.canGoBack)
+            .help("返回上一个浏览目录")
+            .accessibilityLabel("后退")
+
+            Button {
+                session.goUp()
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 20)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .disabled(!session.canGoUp)
+            .help("返回上级目录（⌘↑）")
+            .accessibilityLabel("上级目录")
+
+            if ui.editingPath {
+                HStack(spacing: 4) {
+                    TextField("输入远端绝对路径，回车跳转", text: Bindable(ui).pathDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .focused(activeFocusedFieldBinding, equals: .path)
+                        .onSubmit {
+                            let target = ui.pathDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            ui.editingPath = false
+                            if !target.isEmpty {
+                                session.navigate(to: target)
+                            }
+                        }
+                        .onExitCommand {
+                            ui.editingPath = false
+                        }
+                    Button {
+                        ui.editingPath = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(MonitorColor.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 22)
+                .background(MonitorColor.line.opacity(0.55), in: RoundedRectangle(cornerRadius: 5))
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        let crumbs = SFTPPath.breadcrumbs(for: session.currentPath)
+                        HStack(spacing: 2) {
+                            ForEach(Array(crumbs.enumerated()), id: \.element.path) { index, crumb in
+                                if index > 0 {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 7.5, weight: .semibold))
+                                        .foregroundStyle(MonitorColor.secondary.opacity(0.6))
+                                }
+                                Button {
+                                    session.navigate(to: crumb.path)
+                                } label: {
+                                    Text(crumb.title)
+                                        .font(.system(size: 10.5, weight: index == crumbs.count - 1 ? .semibold : .regular, design: .monospaced))
+                                        .foregroundStyle(index == crumbs.count - 1 ? MonitorColor.text : MonitorColor.secondary)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            index == crumbs.count - 1 ? MonitorColor.line.opacity(0.65) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 4)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .id(crumb.path)
+                            }
+                            Color.clear
+                                .frame(minWidth: 24)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    beginEditPath()
+                                }
+                        }
+                    }
+                    .onChange(of: session.currentPath) { _, nextPath in
+                        proxy.scrollTo(SFTPPath.normalize(nextPath), anchor: .trailing)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    beginEditPath()
+                }
+                .help("当前路径：\(session.currentPath)（点击路径空白处可手动输入跳转）")
+            }
+
+            Button {
+                ui.showSearch.toggle()
+                if ui.showSearch {
+                    activeFocusedField = .search
+                } else {
+                    session.searchQuery = ""
+                }
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(ui.showSearch || !session.searchQuery.isEmpty ? MonitorColor.mint : MonitorColor.secondary)
+                    .frame(width: 18, height: 20)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true))
+            .help("过滤当前目录文件")
+            .accessibilityLabel("搜索过滤当前目录")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 29)
+    }
+
+    func beginEditPath() {
+        ui.pathDraft = session.currentPath
+        ui.editingPath = true
+        activeFocusedField = .path
+    }
+
+    var errorBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(MonitorColor.copper)
+            Text(session.errorMessage)
+                .font(.system(size: 10))
+                .foregroundStyle(MonitorColor.copper)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                session.errorMessage = ""
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 8.5))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(MonitorColor.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(MonitorColor.copper.opacity(0.10))
+    }
+}

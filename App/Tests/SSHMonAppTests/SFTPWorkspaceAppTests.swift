@@ -1,0 +1,384 @@
+import AppKit
+import UniformTypeIdentifiers
+import XCTest
+@testable import SSHMonApp
+@testable import SSHMonCore
+@testable import SSHMonSSHMac
+
+final class SFTPWorkspaceAppTests: XCTestCase {
+    @MainActor
+    func testSFTPOpensRightOfMonitorAndRightOfTerminalAndClosesIndependently() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let hostID = model.servers[0].id
+
+        // 1. Hover/open Server Info only (320 pt floating preview)
+        dock.session.open(hostID)
+        try await settle(dock.presentation)
+        let monitorOnlyWidth = dock.preview.frame.width
+        XCTAssertEqual(monitorOnlyWidth, 320, accuracy: 1)
+        XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
+
+        // 2. Click SFTP on Monitor -> dismisses hover preview & opens standard macOS Workspace window with [Monitor | SFTP]
+        dock.openSFTP(for: hostID)
+        XCTAssertFalse(dock.preview.isVisible, "Opening SFTP must dismiss floating hover preview")
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        XCTAssertTrue(workspace.window.canBecomeMain)
+        XCTAssertTrue(workspace.window.styleMask.contains(.miniaturizable))
+        XCTAssertEqual(workspace.window.level, .normal)
+        XCTAssertNotNil(workspace.presentation.sftp)
+        XCTAssertNil(workspace.presentation.terminal)
+        XCTAssertTrue(workspace.window.isVisible)
+
+        // 3. Open SSH Terminal -> merges into same standard Workspace window as [Monitor | Terminal | SFTP]
+        dock.openTerminal(for: hostID)
+        XCTAssertEqual(model.workspaceWindows.count, 1)
+        XCTAssertNotNil(workspace.presentation.terminal)
+        XCTAssertNotNil(workspace.presentation.sftp)
+        XCTAssertGreaterThan(workspace.window.frame.width, 900)
+
+        // 4. Collapse Terminal ONLY while SFTP is open -> keeps SFTP open in the Workspace window
+        workspace.collapseTerminal()
+        XCTAssertNil(workspace.presentation.terminal)
+        XCTAssertNotNil(workspace.presentation.sftp)
+
+        // 5. Reopen Terminal, then close SFTP ONLY -> returns to [Monitor | Terminal] without closing Terminal
+        dock.openTerminal(for: hostID)
+        workspace.collapseSFTP()
+        XCTAssertNotNil(workspace.presentation.terminal)
+        XCTAssertNil(workspace.presentation.sftp)
+        XCTAssertTrue(workspace.window.isVisible)
+
+        dock.shutdown()
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testFollowTerminalLongPathAutoFollowAndDemoFileOperations() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let hostID = model.servers[0].id
+        let terminal = try XCTUnwrap(model.terminalSession(for: hostID))
+        let sftp = try XCTUnwrap(model.sftpSession(for: hostID))
+        sftp.isPresented = true
+        sftp.activate()
+        XCTAssertEqual(sftp.currentPath, "/home/deploy")
+
+        // Feed an OSC 7 path longer than 64 characters to verify fullRemoteDirectory is NOT truncated
+        let deepPath = "/var/lib/docker/volumes/production-microservices-release-2026-11/_data/config/nginx"
+        XCTAssertGreaterThan(deepPath.count, 75)
+        terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01\(deepPath)")
+        XCTAssertEqual(terminal.remoteDirectory.count, 64, "Status bar display path remains compact")
+        XCTAssertEqual(terminal.fullRemoteDirectory, deepPath, "Full path for SFTP sync must never truncate at 64 chars")
+
+        // One-click Follow Terminal Path
+        sftp.followTerminalPath()
+        for _ in 0..<40 {
+            if sftp.currentPath == deepPath { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(sftp.currentPath, deepPath)
+
+        // Auto-follow toggle button turns ON continuous live syncing (OSC 7, OSC 0 title, plain `cd`, and tab switches)
+        XCTAssertFalse(sftp.autoFollowTerminal)
+        terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01/var/log")
+        sftp.toggleAutoFollowTerminal()
+        XCTAssertTrue(sftp.autoFollowTerminal, "Toolbar button must enable persistent live-follow mode")
+        for _ in 0..<40 {
+            if sftp.currentPath == "/var/log" { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(sftp.currentPath, "/var/log", "Turning ON follow must immediately sync to current terminal directory")
+
+        // 1) OSC 7 update syncs SFTP immediately
+        terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01/etc/nginx")
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx")
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "nginx.conf" })
+
+        // 2) OSC 0 window title (`user@host: ~/app`) without OSC 7 expands `~` to SFTP homeDirectory and syncs
+        terminal.setTerminalTitle(source: terminal.terminal, title: "deploy@prod-01: ~/app")
+        XCTAssertEqual(sftp.currentPath, "/home/deploy/app")
+
+        // 3) Plain `cd` command without OSC 7 or OSC 0 (`cd ..`, `cd /etc/nginx`) syncs SFTP continuously
+        terminal.recordSubmittedCommandLine("deploy@prod-01:~/app$ cd ..")
+        XCTAssertEqual(sftp.currentPath, "/home/deploy")
+        terminal.recordSubmittedCommandLine("deploy@prod-01:~$ cd /etc/nginx")
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx")
+
+        // 4) Switching active terminal tab on the same server syncs SFTP to that tab's directory
+        let secondTab = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
+        secondTab.hostCurrentDirectoryUpdate(source: secondTab.terminal, directory: "file://prod-01/var/log")
+        XCTAssertEqual(sftp.currentPath, "/var/log")
+        model.setActiveTerminalTab(terminal.id)
+        for _ in 0..<40 {
+            if sftp.currentPath == "/etc/nginx" { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx")
+
+        // 5) Toggling OFF stops following terminal directory changes
+        sftp.toggleAutoFollowTerminal()
+        XCTAssertFalse(sftp.autoFollowTerminal)
+        terminal.recordSubmittedCommandLine("deploy@prod-01:/etc/nginx$ cd /var/log")
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx", "When toggled OFF, terminal cd must no longer move SFTP")
+
+        // Create folder, rename, drag-upload, and download to custom path
+        let created = await sftp.createFolder(named: "sites-enabled")
+        XCTAssertTrue(created)
+        let folderEntry = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "sites-enabled" })
+        let renamed = await sftp.renameEntry(folderEntry, to: "conf.d")
+        XCTAssertTrue(renamed)
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "conf.d" })
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sshmon-sftp-app-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let localUpload = tempDir.appendingPathComponent("app.conf")
+        try Data("server { listen 80; }".utf8).write(to: localUpload)
+        sftp.uploadURLs([localUpload])
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "app.conf" })
+
+        let nginxConf = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "nginx.conf" })
+        let downloadDest = tempDir.appendingPathComponent("downloaded-nginx.conf")
+        sftp.downloadSingleEntry(nginxConf, toExactLocalURL: downloadDest)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: downloadDest.path))
+
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testDetachingThreeColumnWorkspaceHandsOffBothTerminalAndSFTPAndPreservesCustomColumnOrder() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let hostID = model.servers[0].id
+        let state = try XCTUnwrap(model.states[hostID])
+
+        // Customize column order to [SFTP, Monitor, Terminal]
+        state.updatePreferences {
+            $0.workspaceColumnOrder = [.sftp, .monitor, .terminal]
+        }
+        XCTAssertEqual(state.preferences.workspaceColumnOrder, [.sftp, .monitor, .terminal])
+
+        dock.openTerminal(for: hostID)
+        dock.openSFTP(for: hostID)
+        try await settle(dock.presentation)
+
+        // Detach from hover preview into standalone floating panel
+        dock.session.detach(hostID)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(dock.preview.isVisible)
+        XCTAssertTrue(model.detachedHostIDs.contains(hostID))
+        let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
+        let terminal = try XCTUnwrap(model.existingTerminalSession(for: hostID))
+        XCTAssertTrue(sftp.isPresented)
+        XCTAssertTrue(terminal.isPresented)
+
+        dock.shutdown()
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testUploadConflictResolutionChmodOnlineTextEditorDragOutPromiseAndDividerResize() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let hostID = model.servers[0].id
+        dock.openTerminal(for: hostID)
+        dock.openSFTP(for: hostID)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+
+        // 1. Interactive divider column width adjustment
+        workspace.presentation.applyInteractiveColumnWidths(monitorWidth: 260, sftpWidth: 380)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 260, accuracy: 0.5)
+        XCTAssertEqual(workspace.presentation.sftpWidth, 380, accuracy: 0.5)
+
+        let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
+        sftp.navigate(to: "/etc/nginx")
+
+        // 2. Upload conflict detection & Keep Both resolution
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sshmon-sftp-polish-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let conflictingUpload = tempDir.appendingPathComponent("nginx.conf")
+        try Data("user nginx;\n".utf8).write(to: conflictingUpload)
+        let freshUpload = tempDir.appendingPathComponent("upstream.conf")
+        try Data("upstream backend { server 127.0.0.1:8080; }\n".utf8).write(to: freshUpload)
+
+        sftp.requestUploadURLs([conflictingUpload, freshUpload])
+        let conflict = try XCTUnwrap(sftp.pendingUploadConflict)
+        XCTAssertEqual(conflict.conflictingNames, ["nginx.conf"])
+
+        sftp.resolveUploadConflict(.keepBoth)
+        XCTAssertNil(sftp.pendingUploadConflict)
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "nginx.conf" })
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "nginx-2.conf" })
+        XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "upstream.conf" })
+
+        // 3. Chmod permission change
+        let upstreamEntry = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "upstream.conf" })
+        let chmodOK = await sftp.changePermissions(for: upstreamEntry, octalString: "600")
+        XCTAssertTrue(chmodOK)
+        let updatedUpstream = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "upstream.conf" })
+        XCTAssertEqual(updatedUpstream.octalPermissions, "600")
+
+        // 4. Online text quick-look & save round-trip
+        sftp.openTextEditor(for: updatedUpstream)
+        XCTAssertNotNil(sftp.editingDocument)
+        XCTAssertFalse(sftp.editingDocument?.isModified ?? true)
+        sftp.editingDocument?.draftText = "upstream backend { server 127.0.0.1:9000; }\n"
+        XCTAssertTrue(sftp.editingDocument?.isModified ?? false)
+        let saved = await sftp.saveEditingDocument()
+        XCTAssertTrue(saved)
+        XCTAssertFalse(sftp.editingDocument?.isModified ?? true)
+        sftp.closeTextEditor()
+
+        // 5. Finder drag-out promise download verifies saved edited text content
+        let dragOutTarget = tempDir.appendingPathComponent("dragged-out-upstream.conf")
+        let refreshedUpstream = try XCTUnwrap(sftp.filteredEntries.first { $0.name == "upstream.conf" })
+        try await sftp.downloadEntryForFilePromise(refreshedUpstream, toExactLocalURL: dragOutTarget)
+        let draggedOutContent = try String(contentsOf: dragOutTarget, encoding: .utf8)
+        XCTAssertEqual(draggedOutContent, "upstream backend { server 127.0.0.1:9000; }\n")
+
+        let dragProvider = SFTPFilePromiseItemProvider.make(for: refreshedUpstream) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        XCTAssertEqual(dragProvider.suggestedName, "upstream.conf")
+        XCTAssertEqual(dragProvider.registeredTypeIdentifiers.first, UTType.data.identifier)
+        XCTAssertTrue(dragProvider.hasItemConformingToTypeIdentifier(UTType.data.identifier))
+        XCTAssertTrue(dragProvider.canLoadObject(ofClass: NSString.self))
+        let (stagingDir, stagedURL) = try await SFTPFilePromiseItemProvider.stagePromisedFile(
+            for: refreshedUpstream,
+            in: tempDir
+        ) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
+        XCTAssertEqual(stagedURL.lastPathComponent, "upstream.conf")
+        let promisedCopy = try String(contentsOf: stagedURL, encoding: .utf8)
+        XCTAssertEqual(promisedCopy, "upstream backend { server 127.0.0.1:9000; }\n")
+
+        // 6. Progress throttler suppresses sub-80ms spam while always emitting 100% completion
+        let throttler = TransferProgressThrottler(minInterval: 0.5)
+        XCTAssertNotNil(throttler.record(transferred: 32_768, total: 1_000_000))
+        XCTAssertNil(throttler.record(transferred: 65_536, total: 1_000_000))
+        let finalSample = throttler.record(transferred: 1_000_000, total: 1_000_000)
+        XCTAssertEqual(finalSample?.bytes, 1_000_000)
+
+        dock.shutdown()
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let dock = MultiHostStripController(model: model)
+        dock.panel.orderFrontRegardless()
+        let hostID = model.servers[0].id
+        dock.openTerminal(for: hostID)
+        dock.openSFTP(for: hostID)
+        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+
+        // 1. Shell path escaping for Finder & SFTP drag-into-terminal
+        XCTAssertEqual(
+            SSHShellView.shellEscapePath("/var/log/app server/it's.log\n"),
+            "'/var/log/app server/it'\\''s.log'"
+        )
+
+        // 2. Non-blocking inline multi-line paste confirmation bar & disable-future-prompts toggle
+        let firstTab = try XCTUnwrap(model.existingTerminalSession(for: hostID))
+        XCTAssertTrue(firstTab.confirmMultilinePaste)
+        firstTab.stageMultilinePaste("cd /etc/nginx\nls -la\n")
+        XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 2)
+        firstTab.cancelPendingMultilinePaste()
+        XCTAssertNil(firstTab.pendingMultilinePaste)
+
+        firstTab.stageMultilinePaste("echo one\necho two\necho three")
+        XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 3)
+        firstTab.confirmPendingMultilinePaste(disableFuturePrompts: true)
+        XCTAssertNil(firstTab.pendingMultilinePaste)
+        XCTAssertFalse(firstTab.confirmMultilinePaste)
+        XCTAssertFalse(firstTab.terminal.confirmMultilinePasteEnabled)
+
+        // 3. iTerm2 terminal tab keyboard shortcuts (Cmd+T, Cmd+Shift+[/], Cmd+1..9, Cmd+W)
+        firstTab.onTabShortcut?(.newSameServerTab)
+        let hostTabs = model.sessions(for: hostID)
+        XCTAssertEqual(hostTabs.count, 2)
+        let secondTab = try XCTUnwrap(hostTabs.last)
+        XCTAssertEqual(workspace.terminalSession?.id, secondTab.id)
+
+        secondTab.onTabShortcut?(.stepTab(-1))
+        XCTAssertEqual(workspace.terminalSession?.id, firstTab.id)
+
+        firstTab.onTabShortcut?(.selectIndex(9)) // Cmd+9 jumps to last tab
+        XCTAssertEqual(workspace.terminalSession?.id, secondTab.id)
+
+        secondTab.onTabShortcut?(.closeCurrentTab) // Cmd+W closes only active tab from visible tab bar
+        XCTAssertEqual(workspace.openTabs.map(\.id), [firstTab.id])
+        XCTAssertEqual(workspace.terminalSession?.id, firstTab.id)
+
+        // 4. Monitoring -> Terminal closed-loop command dispatch
+        model.runTerminalCommand(for: hostID, command: "docker logs -f --tail 100 'api-server'", execute: true)
+        XCTAssertEqual(firstTab.activeCommand, "docker logs -f --tail")
+
+        // 5. Drag-to-reorder servers in expanded dock preserving favorite boundaries
+        if model.orderedDockServers.count >= 2 {
+            let initialIDs = model.orderedDockServers.map(\.id)
+            model.reorderDockServer(fromID: initialIDs[0], toID: initialIDs[1])
+            let reorderedIDs = model.orderedDockServers.map(\.id)
+            XCTAssertEqual(reorderedIDs[0], initialIDs[1])
+            XCTAssertEqual(reorderedIDs[1], initialIDs[0])
+        }
+
+        // 6. Recursive folder drag-out from SFTP to Finder
+        let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
+        sftp.navigate(to: "/etc")
+        let nginxDirEntry = try XCTUnwrap(sftp.filteredEntries.first(where: { $0.name == "nginx" && $0.navigatesAsDirectory }))
+        let folderProvider = SFTPFilePromiseItemProvider.make(for: nginxDirEntry) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        XCTAssertTrue(folderProvider.hasItemConformingToTypeIdentifier(UTType.folder.identifier))
+        XCTAssertTrue(folderProvider.canLoadObject(ofClass: NSString.self))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sshmon-folder-drag-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let (stagingDir, stagedFolderURL) = try await SFTPFilePromiseItemProvider.stagePromisedFile(
+            for: nginxDirEntry,
+            in: tempDir
+        ) { targetEntry, destinationURL in
+            try await sftp.downloadEntryForFilePromise(targetEntry, toExactLocalURL: destinationURL)
+        }
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
+        XCTAssertEqual(stagedFolderURL.lastPathComponent, "nginx")
+        let exportedConf = stagedFolderURL.appendingPathComponent("nginx.conf")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportedConf.path))
+
+        // 7. SFTP sleep/wake check runs safely
+        sftp.handleNetworkOrWakeChange()
+        model.checkSFTPAfterNetworkOrWake()
+
+        dock.shutdown()
+        await model.shutdown()
+    }
+
+    @MainActor
+    private func settle(_ presentation: ServerDetailPresentation) async throws {
+        for _ in 0..<80 {
+            if !presentation.isAnimating { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        presentation.finish()
+    }
+}

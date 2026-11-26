@@ -1,0 +1,334 @@
+import AppKit
+import Foundation
+import SSHMonCore
+
+extension AppModel {
+    // MARK: - Selected Host Facade & Panel / Appearance Controls
+
+    func setDemoMaximum(_ value: Bool) {
+        guard isDemo else { return }
+        demoMaximum = value
+        for state in states.values { state.demoMaximum = value }
+    }
+
+    var selectedServer: ServerDefinition? { servers.first { $0.id == selectedID } }
+    var selectedState: HostState? { selectedID.flatMap { states[$0] } }
+    var hasPendingPassword: Bool {
+        _ = pendingPasswordsRevision
+        return selectedID.map { pendingPasswords.contains($0) } ?? false
+    }
+    var preferences: PanelPreferences { selectedState?.preferences ?? defaultPanelPreferences }
+    var connecting: Bool { selectedState?.connecting ?? false }
+    var isMonitoring: Bool { selectedState?.isMonitoring ?? false }
+    var isManagingCredentials: Bool { isUpdatingServers || (selectedState?.isManagingCredentials ?? false) }
+    var hostKeyChanged: Bool { selectedState?.hostKeyChanged ?? false }
+    var diagnostic: String { selectedState?.diagnostic ?? "" }
+    var lastChecked: Date? { selectedState?.lastChecked }
+    var connectionMessage: String { selectedState?.connectionMessage ?? "尚未连接" }
+    var useSavedCredentials: Bool {
+        get { selectedState?.useSavedCredentials ?? true }
+        set { selectedState?.useSavedCredentials = newValue }
+    }
+    var connectSelected: (() -> Void)? { { [weak self] in self?.startSelected() } }
+    var resetPosition: (() -> Void)? { { [weak self] in
+        guard let self, let id = selectedID else { return }
+        panels[id]?.resetPosition(show: false)
+        showPanel(for: id)
+    } }
+    var forgetCredentials: ((ServerDefinition) -> Void)? { { [weak self] in self?.forget(for: $0) } }
+
+    func showInitialPanels() {
+        for id in detachedHostIDs { panels[id]?.show() }
+        if servers.isEmpty { openSettings?() }
+        if stripVisible { showStrip() }
+        refreshDetailVisibility()
+        if !isDemo {
+            GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
+            GlobalHotKeyCenter.shared.setEnabled(globalHotKeyEnabled)
+            meshController.bootstrapIfAvailable()
+            for id in restoreHostIDs { start(id, automatic: true) }
+        }
+    }
+
+    func refreshDetailVisibility() {
+        let previewID = strip?.session.previewID
+        for id in servers.map(\.id) {
+            let visibleInWorkspace = workspaceWindows.contains { $0.isOpenInDock && $0.containsHost(id) }
+            let visible = (previewID == id) || (panels[id]?.panel.isVisible == true) || visibleInWorkspace
+            connections[id]?.setDetailActive(visible)
+        }
+    }
+
+    func setGlobalHotKeyEnabled(_ enabled: Bool) {
+        guard !isDemo else { return }
+        globalHotKeyEnabled = enabled
+        defaults.set(enabled, forKey: "shortcut.toggle-workspace.enabled.v1")
+        GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
+        GlobalHotKeyCenter.shared.setEnabled(enabled)
+    }
+
+    func toggleWorkspaceVisibility() {
+        let anyDetachedVisible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
+        if stripVisible || anyDetachedVisible {
+            if stripVisible {
+                stripVisible = false
+                if !isDemo { defaults.set(false, forKey: "strip.visible.v1") }
+                strip?.hide()
+            }
+            for id in detachedHostIDs { panels[id]?.hide() }
+            refreshDetailVisibility()
+        } else {
+            showDock()
+            for id in detachedHostIDs { panels[id]?.show() }
+            refreshDetailVisibility()
+        }
+    }
+
+    func selectServer(_ id: UUID?) {
+        pendingPeerNodeIDForNewServer = nil
+        selectedID = id
+        settingsRoute = .connection
+    }
+
+    func addOrSelectPeerSelfServer(_ node: MeshNodeInfo) {
+        if let existing = servers.first(where: { $0.peerNodeID == node.id && $0.isPeerSelfHost }) {
+            selectedID = existing.id
+            showDock(focus: existing.id)
+            if states[existing.id]?.isMonitoring != true && states[existing.id]?.connecting != true {
+                start(existing.id)
+            }
+            return
+        }
+        let server = ServerDefinition(
+            name: node.displayName,
+            host: "peer.local",
+            port: 22,
+            username: "",
+            authentication: .agent,
+            usesSSHConfig: false,
+            peerNodeID: node.id,
+            isPeerSelfHost: true
+        )
+        save(server: server, connect: true)
+    }
+
+    func beginAddingServerViaPeer(_ peerNodeID: String) {
+        pendingPeerNodeIDForNewServer = peerNodeID
+        selectedID = nil
+        settingsRoute = .connection
+    }
+
+    func handleMeshShareLink(_ share: MeshParsedShareLink) {
+        settingsRoute = .mesh
+        meshController.receiveShareLink(share)
+    }
+
+    func showGlobalSettings(page: GlobalSettingsPage? = nil) {
+        if let page { globalSettingsPage = page }
+        settingsRoute = .global
+    }
+
+    func showPanelSettings(for id: UUID) {
+        guard states[id] != nil else { return }
+        selectedID = id
+        settingsRoute = .hostPanel
+    }
+
+    var selectedPanelUsesDefaults: Bool {
+        _ = panelPreferencesRevision
+        return selectedID.map { panelPreferences.usesDefaults(hostID: $0) } ?? true
+    }
+
+    func setSelectedPanelUsesDefaults(_ enabled: Bool) {
+        guard let id = selectedID, let state = states[id] else { return }
+        if enabled {
+            panelPreferences.useDefaults(hostID: id)
+            state.applyPreferences(panelPreferences.preferences(hostID: id))
+        } else {
+            panelPreferences.setOverride(state.preferences, hostID: id)
+        }
+        panelPreferencesRevision &+= 1
+        notifyLowFrequencyStateChanged()
+    }
+
+    func updateDefaultPanelPreferences(_ update: (inout PanelPreferences) -> Void) {
+        let previousAppearance = defaultPanelPreferences.appearance
+        panelPreferences.updateDefaults(update)
+        defaultPanelPreferences = panelPreferences.defaultPreferences
+        panelPreferencesRevision &+= 1
+        for (id, state) in states where panelPreferences.usesDefaults(hostID: id) {
+            state.applyPreferences(panelPreferences.preferences(hostID: id))
+        }
+        if defaultPanelPreferences.appearance != previousAppearance {
+            updateAppAppearance(defaultPanelPreferences.appearance)
+        }
+    }
+
+    func showPanel(for id: UUID) {
+        guard let panel = panels[id] else { return }
+        detachedHostIDs.insert(id)
+        panel.show()
+        panel.panel.makeKeyAndOrderFront(nil)
+        persistDetachedPanels()
+        refreshDetailVisibility()
+    }
+
+    func hidePanel(for id: UUID) {
+        panels[id]?.hide()
+        detachedHostIDs.remove(id)
+        persistDetachedPanels()
+        refreshDetailVisibility()
+    }
+
+    func updatePreferences(_ update: (inout PanelPreferences) -> Void) {
+        let previousAppearance = selectedState?.preferences.appearance
+        selectedState?.updatePreferences(update)
+        if let nextAppearance = selectedState?.preferences.appearance, nextAppearance != previousAppearance {
+            updateAppAppearance(nextAppearance)
+        }
+    }
+
+    func toggleAllPanels() {
+        guard !detachedHostIDs.isEmpty else { showDock(); return }
+        let visible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
+        for id in detachedHostIDs {
+            if visible { panels[id]?.hide() } else { panels[id]?.show() }
+        }
+    }
+
+    func restoreInteraction() {
+        for state in states.values where state.preferences.clickThrough {
+            state.updatePreferences { $0.clickThrough = false }
+        }
+        strip?.restoreInteraction()
+    }
+
+    func resetAllPositions() {
+        restoreInteraction()
+        for panel in panels.values { panel.resetPosition(show: false) }
+        showDock()
+        strip?.resetPreviewPosition()
+        strip?.resetPosition()
+    }
+
+    func toggleStrip() {
+        stripVisible.toggle()
+        if !isDemo { defaults.set(stripVisible, forKey: "strip.visible.v1") }
+        if stripVisible { showStrip() } else { strip?.hide() }
+    }
+
+    func updateStripOpacity(_ value: Double) {
+        stripOpacity = min(1, max(0.5, value))
+        strip?.setOpacity(stripOpacity)
+        if !isDemo { defaults.set(stripOpacity, forKey: "strip.opacity.v1") }
+    }
+
+    func updateStripAppearance(_ value: PanelAppearance) {
+        updateAppAppearance(value)
+    }
+
+    func updateAppAppearance(_ value: PanelAppearance) {
+        appAppearance = value
+        stripAppearance = value
+        if defaults === UserDefaults.standard {
+            AppAppearanceStore.shared.set(value)
+        }
+        var didMutatePreferences = false
+        if defaultPanelPreferences.appearance != value {
+            panelPreferences.updateDefaults { $0.appearance = value }
+            defaultPanelPreferences = panelPreferences.defaultPreferences
+            didMutatePreferences = true
+        }
+        for (id, state) in states where state.preferences.appearance != value {
+            if !panelPreferences.usesDefaults(hostID: id) {
+                var overridden = state.preferences
+                overridden.appearance = value
+                panelPreferences.setOverride(overridden, hostID: id)
+                didMutatePreferences = true
+            }
+            state.applyPreferences(panelPreferences.preferences(hostID: id))
+        }
+        if didMutatePreferences {
+            panelPreferencesRevision &+= 1
+        }
+        strip?.setAppearance(value)
+        for panel in panels.values { panel.applyPreferences() }
+        for workspace in workspaceWindows { workspace.applyAppearance(value) }
+        let isDark: Bool
+        switch value {
+        case .dark: isDark = true
+        case .light: isDark = false
+        case .system: isDark = AppAppearanceStore.shared.resolvedIsDark()
+        }
+        for session in terminalSessions { session.refreshAppearance(isDark: isDark) }
+        appearanceDidChange?(value)
+        if !isDemo {
+            defaults.set(value.rawValue, forKey: "app.appearance.v1")
+            defaults.set(value.rawValue, forKey: "strip.appearance.v1")
+        }
+    }
+
+    func writeSelectedSnapshot(to url: URL) throws {
+        if let id = selectedID { try panels[id]?.writeSnapshot(to: url) }
+    }
+
+    func showStrip() {
+        if strip == nil { strip = MultiHostStripController(model: self) }
+        strip?.show()
+    }
+
+    func persistDetachedPanels() {
+        if !isDemo { defaults.set(detachedHostIDs.map(\.uuidString).sorted(), forKey: "panel.detached.v2") }
+    }
+
+    var orderedDockServers: [ServerDefinition] {
+        let indexed = Dictionary(servers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return dockPreferences.orderedIDs(servers.map(\.id)).compactMap { indexed[$0] }
+    }
+
+    func updateDockPreferences(_ update: (inout MonitorDockPreferences) -> Void) {
+        var value = dockPreferences
+        update(&value)
+        value.sanitize()
+        guard value != dockPreferences else { return }
+        dockPreferences = value
+        if !isDemo, let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: "dock.preferences.v1")
+        }
+    }
+
+    func showDock(focus id: UUID? = nil) {
+        if let id { updateDockPreferences { $0.selectedHostID = id } }
+        stripVisible = true
+        if !isDemo { defaults.set(true, forKey: "strip.visible.v1") }
+        showStrip()
+    }
+
+    func collectPanels() {
+        strip?.closePreview()
+        for panel in panels.values { panel.hide() }
+        detachedHostIDs.removeAll()
+        persistDetachedPanels()
+        showDock()
+        refreshDetailVisibility()
+    }
+
+    func moveDockServer(_ id: UUID, by offset: Int) {
+        var ids = orderedDockServers.map(\.id)
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
+        guard dockPreferences.favorites.contains(id) == dockPreferences.favorites.contains(ids[index + offset]) else { return }
+        ids.swapAt(index, index + offset)
+        updateDockPreferences { $0.order = ids }
+    }
+
+    func reorderDockServer(fromID: UUID, toID: UUID) {
+        guard fromID != toID else { return }
+        var ids = orderedDockServers.map(\.id)
+        guard let fromIdx = ids.firstIndex(of: fromID),
+              let toIdx = ids.firstIndex(of: toID),
+              dockPreferences.favorites.contains(fromID) == dockPreferences.favorites.contains(toID) else { return }
+        let moved = ids.remove(at: fromIdx)
+        ids.insert(moved, at: toIdx)
+        updateDockPreferences { $0.order = ids }
+    }
+}
