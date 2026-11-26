@@ -189,6 +189,87 @@ final class TerminalSplitContainer {
         focusedSession ?? fallback
     }
 
+    var displaySession: SSHTerminalSession {
+        if let resolved = focusedSession ?? ownedCompanions.values.first ?? primarySession {
+            return resolved
+        }
+        preconditionFailure("TerminalSplitContainer has no live sessions")
+    }
+
+    var activeConnectionCount: Int {
+        panes.filter { !$0.isDemo && ($0.status == .connected || $0.status == .connecting) }.count
+    }
+
+    var hasActiveConnections: Bool {
+        activeConnectionCount > 0
+    }
+
+    var ownsInputResponder: Bool {
+        panes.contains { $0.terminal.ownsInputResponder }
+    }
+
+    var anyBellActive: Bool {
+        panes.contains { $0.bellActive }
+    }
+
+    var anyUnreadOutput: Bool {
+        panes.contains { $0.hasUnreadOutput }
+    }
+
+    var anyCompletedUnreadTask: Bool {
+        panes.contains { $0.hasCompletedUnreadTask }
+    }
+
+    func markAllRead() {
+        for pane in panes {
+            pane.markRead()
+        }
+        primarySession?.markRead()
+    }
+
+    func reconnectDisconnectedPanes(focusOnPrimaryTarget: Bool = true) {
+        let target = displaySession
+        if !target.isDemo && target.status != .connected && target.status != .connecting {
+            target.start(focusOnConnect: focusOnPrimaryTarget)
+        }
+        for pane in panes where pane.id != target.id {
+            if !pane.isDemo && (pane.status == .ended || pane.status == .failed || pane.status == .idle) {
+                pane.start(focusOnConnect: false)
+            }
+        }
+    }
+
+    func syncInputFocus(windowIsKey: Bool) {
+        for pane in panes {
+            let paneFocused = windowIsKey && pane.terminal.ownsInputResponder
+            if pane.inputFocused != paneFocused {
+                pane.inputFocused = paneFocused
+            }
+        }
+        if let primarySession {
+            let anyFocused = windowIsKey && ownsInputResponder
+            if primarySession.inputFocused != anyFocused {
+                primarySession.inputFocused = anyFocused
+            }
+        }
+    }
+
+    func refreshAllPaneDimensions() {
+        for pane in panes {
+            pane.refreshDimensions()
+        }
+    }
+
+    func refreshAllPaneAppearances(isDark: Bool? = nil) {
+        let currentPanes = panes
+        for pane in currentPanes {
+            pane.refreshAppearance(isDark: isDark)
+        }
+        if let primarySession, !currentPanes.contains(where: { $0.id == primarySession.id }) {
+            primarySession.refreshAppearance(isDark: isDark)
+        }
+    }
+
     var rootNode: SplitNode? {
         buildSplitNode(from: layoutRoot)
     }
@@ -384,11 +465,7 @@ final class TerminalSplitContainer {
     }
 
     func syncFocusFlags() {
-        for pane in panes {
-            let isFocusedPane = (pane.id == focusedSessionID) && pane.terminal.ownsInputResponder
-            if pane.inputFocused != isFocusedPane {
-                pane.inputFocused = isFocusedPane
-            }
-        }
+        let hostWindow = panes.compactMap { $0.terminal.window }.first ?? primarySession?.terminal.window
+        syncInputFocus(windowIsKey: hostWindow?.isKeyWindow ?? false)
     }
 }

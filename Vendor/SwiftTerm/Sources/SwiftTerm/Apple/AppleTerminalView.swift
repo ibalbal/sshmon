@@ -170,6 +170,7 @@ extension TerminalView {
         resetCaches()
         self.cellDimension = computeFontDimensions ()
         #if os(macOS)
+        subRowPixelOffset = 0
         // Font/spacing changes are a resize, not a soft reset of the remote TUI.
         _ = processSizeChange(newSize: bounds.size)
         updateCursorPosition()
@@ -181,7 +182,16 @@ extension TerminalView {
         updateCaretView()
         
         #if os(macOS)
+        #if canImport(MetalKit)
+        if metalView != nil {
+            markMetalDirtyRange(nil)
+            requestMetalDisplay()
+        } else {
+            needsDisplay = true
+        }
+        #else
         needsDisplay = true
+        #endif
         #else
         setNeedsDisplay(frame)
         #endif
@@ -263,6 +273,7 @@ extension TerminalView {
             selection.active = false
             terminal.resize (cols: newCols, rows: newRows)
             #if os(macOS)
+            subRowPixelOffset = 0
             pendingFrameHasErase = false
             captureCommittedViewport()
             #endif
@@ -1287,6 +1298,7 @@ extension TerminalView {
            let prev = committedViewport,
            prev.yDisp == startRow,
            prev.yBase == displayBuffer.yBase,
+           prev.linesTop == displayBuffer.linesTop,
            prev.cols == displayBuffer.cols,
            prev.rows == displayBuffer.rows,
            prev.totalLines == displayBuffer.lines.count,
@@ -1306,6 +1318,7 @@ extension TerminalView {
                 lines: snapshotLines,
                 yDisp: startRow,
                 yBase: displayBuffer.yBase,
+                linesTop: displayBuffer.linesTop,
                 cols: displayBuffer.cols,
                 rows: displayBuffer.rows,
                 totalLines: displayBuffer.lines.count
@@ -1377,6 +1390,7 @@ extension TerminalView {
             lines: snapshotLines,
             yDisp: startRow,
             yBase: displayBuffer.yBase,
+            linesTop: displayBuffer.linesTop,
             cols: displayBuffer.cols,
             rows: displayBuffer.rows,
             totalLines: displayBuffer.lines.count
@@ -1537,8 +1551,10 @@ extension TerminalView {
         if !terminal.isSynchronizedOutputActive,
            pendingFrameHasErase,
            displayWorkItem != nil,
+           subRowPixelOffset <= 0.01,
            let snap = committedViewport,
            snap.yDisp == bufferOffset,
+           snap.linesTop == displayBuffer.linesTop,
            bufferOffset + displayBuffer.rows > displayBuffer.yBase,
            snap.cols == displayBuffer.cols,
            snap.rows == displayBuffer.rows {
@@ -1550,15 +1566,17 @@ extension TerminalView {
         let effectiveCols = activeCommitted?.cols ?? displayBuffer.cols
         let effectiveRows = activeCommitted?.rows ?? displayBuffer.rows
         let effectiveTotalLines = activeCommitted?.totalLines ?? displayBuffer.lines.count
+        let subRowOffset: CGFloat = terminal.isDisplayBufferAlternate ? 0 : subRowPixelOffset
         #else
         let effectiveBufferOffset = bufferOffset
         let effectiveCols = displayBuffer.cols
         let effectiveRows = displayBuffer.rows
         let effectiveTotalLines = displayBuffer.lines.count
+        let subRowOffset: CGFloat = 0
         #endif
 
         func calcLineOffset (forRow: Int) -> CGFloat {
-            cellDimension.height * CGFloat (forRow - effectiveBufferOffset + 1)
+            cellDimension.height * CGFloat (forRow - effectiveBufferOffset + 1) - subRowOffset
         }
         // draw lines
         #if os(iOS) || os(visionOS)
@@ -1574,14 +1592,15 @@ extension TerminalView {
         #else
         // On Mac, include ±1 neighboring row inside the active viewport so cross-row CJK/NerdFont
         // ascenders & descenders redraw cleanly within partial dirtyRects, while strictly clamping
-        // to the visible viewport `[effectiveBufferOffset, effectiveBufferOffset + effectiveRows)`
+        // to the visible viewport `[effectiveBufferOffset, effectiveBufferOffset + effectiveRows + extraSubRow)`
         // so scrolled-up history never draws half-clipped out-of-viewport rows at the top/bottom edges.
         let cellHeight = cellDimension.height
         let boundsHeight = bounds.height
+        let extraSubRow = subRowOffset > 0.01 ? 1 : 0
         let viewportStart = max(0, effectiveBufferOffset)
-        let viewportEnd = min(max(0, effectiveTotalLines - 1), effectiveBufferOffset + max(1, effectiveRows) - 1)
-        let firstRow = max(viewportStart, effectiveBufferOffset + Int(floor((boundsHeight - dirtyRect.maxY) / cellHeight)) - 1)
-        let lastRow = min(viewportEnd, effectiveBufferOffset + Int(ceil((boundsHeight - dirtyRect.minY) / cellHeight)) + 1)
+        let viewportEnd = min(max(0, effectiveTotalLines - 1), effectiveBufferOffset + max(1, effectiveRows) - 1 + extraSubRow)
+        let firstRow = max(viewportStart, effectiveBufferOffset + Int(floor((boundsHeight - dirtyRect.maxY + subRowOffset) / cellHeight)) - 1)
+        let lastRow = min(viewportEnd, effectiveBufferOffset + Int(ceil((boundsHeight - dirtyRect.minY + subRowOffset) / cellHeight)) + 1)
         #endif
 
         let isAltBuffer = terminal.isDisplayBufferAlternate
@@ -1922,11 +1941,21 @@ extension TerminalView {
         }
         
 #if os(macOS)
-        // Fills gaps at the end with the default terminal background
-        let box = CGRect (x: 0, y: 0, width: bounds.width, height: bounds.height.truncatingRemainder(dividingBy: cellHeight))
-        if !clearsDefaultBackground && dirtyRect.intersects(box) {
-            nativeBackgroundColor.setFill()
-            context.fill ([box])
+        // Fills gaps below the last drawn row with the default terminal background without painting over sub-row peeking text
+        let gapHeight: CGFloat
+        if subRowOffset <= 0.01 {
+            gapHeight = bounds.height.truncatingRemainder(dividingBy: cellHeight)
+        } else if effectiveTotalLines > 0 {
+            gapHeight = max(0, boundsHeight - calcLineOffset(forRow: viewportEnd))
+        } else {
+            gapHeight = bounds.height
+        }
+        if gapHeight > 0 {
+            let box = CGRect(x: 0, y: 0, width: bounds.width, height: gapHeight)
+            if !clearsDefaultBackground && dirtyRect.intersects(box) {
+                nativeBackgroundColor.setFill()
+                context.fill([box])
+            }
         }
 #elseif false
         // Currently the caller on iOS is clearing the entire dirty region due to the ordering of
@@ -2010,6 +2039,9 @@ extension TerminalView {
         coalesceWindowStartNs = 0
         pendingFrameHasErase = false
         completedSyncFrameInFeed = false
+        if !terminal.userScrolling && terminal.displayBuffer.yDisp == terminal.displayBuffer.yBase {
+            subRowPixelOffset = 0
+        }
         #endif
         updateCursorPosition()
         guard let (rowStart, rowEnd) = terminal.getUpdateRange () else {
@@ -2037,6 +2069,7 @@ extension TerminalView {
         let displayBuffer = terminal.displayBuffer
         let region: CGRect
         if displayBuffer.yDisp == displayBuffer.yBase,
+           subRowPixelOffset <= 0.01,
            cellDimension != nil,
            cellDimension.height > 0,
            rowStart >= 0,
@@ -2073,28 +2106,26 @@ extension TerminalView {
         if metalView != nil {
             let buffer = terminal.displayBuffer
             if buffer.lines.count == 0 {
-                metalDirtyRange = nil
+                markMetalDirtyRange(nil)
             } else {
                 let maxRow = buffer.lines.count - 1
+                let extraSubRow = subRowPixelOffset > 0.01 ? 1 : 0
                 let visibleStart = buffer.yDisp
-                let visibleEnd = min(maxRow, buffer.yDisp + buffer.rows - 1)
+                let visibleEnd = min(maxRow, buffer.yDisp + buffer.rows - 1 + extraSubRow)
                 if buffer.yDisp == buffer.yBase,
+                   subRowPixelOffset <= 0.01,
                    rowStart >= 0 && rowEnd >= rowStart && rowEnd < terminal.rows {
                     let absStart = buffer.yBase + rowStart
                     let absEnd = buffer.yBase + rowEnd
                     let clampedStart = max(0, min(absStart, maxRow))
                     let clampedEnd = max(0, min(absEnd, maxRow))
                     if clampedStart <= clampedEnd {
-                        metalDirtyRange = clampedStart...clampedEnd
+                        markMetalDirtyRange(clampedStart...clampedEnd)
                     } else if visibleStart <= visibleEnd {
-                        metalDirtyRange = visibleStart...visibleEnd
-                    } else {
-                        metalDirtyRange = nil
+                        markMetalDirtyRange(visibleStart...visibleEnd)
                     }
                 } else if visibleStart <= visibleEnd {
-                    metalDirtyRange = visibleStart...visibleEnd
-                } else {
-                    metalDirtyRange = nil
+                    markMetalDirtyRange(visibleStart...visibleEnd)
                 }
             }
             requestMetalDisplay()
@@ -2150,13 +2181,14 @@ extension TerminalView {
         #else
         let metalActive = false
         #endif
-        let inViewport = vy >= buffer.yDisp && vy < buffer.yDisp + buffer.rows
+        let subRowOffset: CGFloat = terminal.isDisplayBufferAlternate ? 0 : subRowPixelOffset
+        let inViewport = vy >= buffer.yDisp && (subRowOffset > 0.01 ? vy <= buffer.yDisp + buffer.rows : vy < buffer.yDisp + buffer.rows)
         let validLine = vy >= 0 && vy < buffer.lines.count
         let shouldHide = metalActive || terminal.displayCursorHidden || !inViewport || !validLine
         let lineRenderMode: BufferLine.RenderLineMode = validLine ? buffer.lines[vy].renderMode : .single
         let doublePosition: CGFloat = lineRenderMode == .single ? 1.0 : 2.0
         let clampedX = max(0, min(buffer.x, max(0, buffer.cols - 1)))
-        let offset = cellDimension.height * CGFloat(buffer.y - (buffer.yDisp - buffer.yBase) + 1)
+        let offset = cellDimension.height * CGFloat(buffer.y - (buffer.yDisp - buffer.yBase) + 1) - subRowOffset
         let lineOrigin = CGPoint(x: 0, y: bounds.height - offset)
         let newOrigin = CGPoint(x: lineOrigin.x + (cellDimension.width * doublePosition * CGFloat(clampedX)), y: lineOrigin.y)
 
@@ -2481,11 +2513,24 @@ extension TerminalView {
     public var scrollPosition: Double {
         get {
             let displayBuffer = terminal.displayBuffer
-            if terminal.isDisplayBufferAlternate || displayBuffer.yDisp <= 0 {
+            if terminal.isDisplayBufferAlternate {
                 return 0
             }
-            
             let maxScrollback = displayBuffer.lines.count - displayBuffer.rows
+            if maxScrollback <= 0 {
+                return 0
+            }
+            #if os(macOS)
+            if cellDimension != nil && cellDimension.height > 0 {
+                let H = Double(cellDimension.height)
+                let totalPx = Double(displayBuffer.yDisp) * H + Double(subRowPixelOffset)
+                let maxPx = Double(maxScrollback) * H
+                return min(1.0, max(0.0, totalPx / maxPx))
+            }
+            #endif
+            if displayBuffer.yDisp <= 0 {
+                return 0
+            }
             if displayBuffer.yDisp >= maxScrollback {
                 return 1
             }
@@ -2531,7 +2576,13 @@ extension TerminalView {
     public func scrollTo (row: Int, notifyAccessibility: Bool = true)
     {
         let displayBuffer = terminal.displayBuffer
-        if row != displayBuffer.yDisp {
+        #if os(macOS)
+        let hadSubRowOffset = subRowPixelOffset != 0
+        subRowPixelOffset = 0
+        #else
+        let hadSubRowOffset = false
+        #endif
+        if row != displayBuffer.yDisp || hadSubRowOffset {
             terminal.setViewYDisp (row)
             terminal.clearUpdateRange ()
             #if os(macOS)
@@ -2548,10 +2599,14 @@ extension TerminalView {
             updateCursorPosition()
             #if canImport(MetalKit)
             if metalView != nil {
-                let maxRow = max(0, displayBuffer.lines.count - 1)
-                let start = max(0, min(displayBuffer.yDisp, maxRow))
-                let end = max(start, min(displayBuffer.yDisp + displayBuffer.rows - 1, maxRow))
-                metalDirtyRange = displayBuffer.lines.isEmpty ? nil : (start...end)
+                if displayBuffer.lines.isEmpty {
+                    markMetalDirtyRange(nil)
+                } else {
+                    let maxRow = max(0, displayBuffer.lines.count - 1)
+                    let start = max(0, min(displayBuffer.yDisp, maxRow))
+                    let end = max(start, min(displayBuffer.yDisp + displayBuffer.rows - 1, maxRow))
+                    markMetalDirtyRange(start...end)
+                }
                 requestMetalDisplay()
             } else {
                 setNeedsDisplay(bounds)
@@ -2647,6 +2702,7 @@ extension TerminalView {
         sizeChanged (source: terminal)
         terminal.softReset()
         #if os(macOS)
+        subRowPixelOffset = 0
         pendingFrameHasErase = false
         captureCommittedViewport()
         #endif
@@ -2661,6 +2717,7 @@ extension TerminalView {
     {
         terminal.changeScrollback(newScrollback)
         #if os(macOS)
+        subRowPixelOffset = 0
         pendingFrameHasErase = false
         captureCommittedViewport()
         #endif

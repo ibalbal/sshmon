@@ -82,55 +82,174 @@ public enum SSHKnownHostsStore {
 /// Cleans up orphaned temporary auth/mux directories and detached ControlMaster processes
 /// left behind if the app was previously Force Quit or crashed.
 public enum SSHOrphanSweeper {
-    struct OwnerRecord: Codable {
-        var appPID: Int32
-        var sshPID: Int32
-        var createdAt: Double
+    public static let ownerFileName = "owner.json"
+
+    public struct OwnerRecord: Codable, Equatable, Sendable {
+        public var appPID: Int32
+        public var sshPID: Int32
+        public var createdAt: Double
+
+        public init(appPID: Int32, sshPID: Int32 = 0, createdAt: Double = Date().timeIntervalSince1970) {
+            self.appPID = appPID
+            self.sshPID = sshPID
+            self.createdAt = createdAt
+        }
+    }
+
+    public static func writeOwnerRecord(
+        in directory: URL,
+        appPID: pid_t = getpid(),
+        sshPID: pid_t = 0
+    ) {
+        let myUID = getuid()
+        var dirStat = stat()
+        guard lstat(directory.path, &dirStat) == 0,
+              (dirStat.st_mode & S_IFMT) == S_IFDIR,
+              dirStat.st_uid == myUID else {
+            return
+        }
+
+        let record = OwnerRecord(appPID: appPID, sshPID: sshPID, createdAt: Date().timeIntervalSince1970)
+        guard let data = try? JSONEncoder().encode(record) else { return }
+
+        let targetURL = directory.appendingPathComponent(ownerFileName, isDirectory: false)
+        let tempURL = directory.appendingPathComponent(".\(ownerFileName).tmp.\(UUID().uuidString)", isDirectory: false)
+        let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else { return }
+
+        var wroteAll = true
+        _ = Darwin.fchmod(fd, mode_t(0o600))
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    wroteAll = false
+                    break
+                }
+                offset += written
+            }
+        }
+        Darwin.close(fd)
+
+        guard wroteAll, Darwin.rename(tempURL.path, targetURL.path) == 0 else {
+            _ = Darwin.unlink(tempURL.path)
+            return
+        }
     }
 
     static func recordOwner(directory: URL, sshPID: pid_t) {
-        let record = OwnerRecord(appPID: getpid(), sshPID: sshPID, createdAt: Date().timeIntervalSince1970)
-        guard let data = try? JSONEncoder().encode(record) else { return }
-        let file = directory.appendingPathComponent("owner.json")
-        try? data.write(to: file, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        writeOwnerRecord(in: directory, appPID: getpid(), sshPID: sshPID)
     }
 
-    public static func sweep(in tempDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
-                             currentPID: pid_t = getpid()) {
+    public static func sweep(
+        in tempDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+        currentPID: pid_t = getpid(),
+        stagingRootDirectory: URL? = nil
+    ) {
         let fm = FileManager.default
         let myUID = getuid()
-        guard let items = try? fm.contentsOfDirectory(
+        if let items = try? fm.contentsOfDirectory(
             at: tempDirectory,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
-        ) else { return }
+        ) {
+            let now = Date()
+            for item in items where item.lastPathComponent.hasPrefix("sm-")
+                && !item.lastPathComponent.hasPrefix("sm-mesh-")
+                && !item.lastPathComponent.hasPrefix("sm-ql-")
+                && !item.lastPathComponent.hasPrefix("sm-edit-") {
+                guard let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                      values.isSymbolicLink != true, values.isDirectory == true else { continue }
+                var statInfo = stat()
+                guard lstat(item.path, &statInfo) == 0, statInfo.st_uid == myUID else { continue }
 
+                let ownerURL = item.appendingPathComponent(ownerFileName)
+                if let data = try? Data(contentsOf: ownerURL),
+                   let record = try? JSONDecoder().decode(OwnerRecord.self, from: data) {
+                    if record.appPID == currentPID { continue }
+                    if isProcessAlive(record.appPID) { continue }
+                    // Previous app instance is gone; close any mux sockets and terminate orphaned ssh master.
+                    for socketName in ["mux", "terminal"] {
+                        let socketPath = item.appendingPathComponent(socketName).path
+                        if fm.fileExists(atPath: socketPath) {
+                            requestMuxExit(controlPath: socketPath)
+                        }
+                    }
+                    terminateOrphanedSSHMaster(pid: record.sshPID, uid: myUID)
+                    try? fm.removeItem(at: item)
+                } else if let modified = values.contentModificationDate, now.timeIntervalSince(modified) > 12 * 3_600 {
+                    // Stale unowned sm-* folder from >12h ago.
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+
+        let defaultTempPath = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL.path
+        if let stagingRootDirectory {
+            sweepStagingDirectories(in: stagingRootDirectory, currentPID: currentPID)
+        } else if tempDirectory.standardizedFileURL.path == defaultTempPath {
+            sweepStagingDirectories(in: URL(fileURLWithPath: "/tmp", isDirectory: true), currentPID: currentPID)
+        } else {
+            sweepStagingDirectories(in: tempDirectory, currentPID: currentPID)
+        }
+    }
+
+    public static func sweepStagingDirectories(
+        in stagingRoot: URL = URL(fileURLWithPath: "/tmp", isDirectory: true),
+        currentPID: pid_t = getpid()
+    ) {
+        let fm = FileManager.default
+        let myUID = getuid()
         let now = Date()
-        for item in items where item.lastPathComponent.hasPrefix("sm-") && !item.lastPathComponent.hasPrefix("sm-mesh-") {
-            guard let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]),
-                  values.isSymbolicLink != true, values.isDirectory == true else { continue }
-            var statInfo = stat()
-            guard lstat(item.path, &statInfo) == 0, statInfo.st_uid == myUID else { continue }
+        let parentNames = ["sm-ql-\(myUID)", "sm-edit-\(myUID)"]
 
-            let ownerURL = item.appendingPathComponent("owner.json")
-            if let data = try? Data(contentsOf: ownerURL),
-               let record = try? JSONDecoder().decode(OwnerRecord.self, from: data) {
-                if record.appPID == currentPID { continue }
-                if isProcessAlive(record.appPID) { continue }
-                // Previous app instance is gone; close any mux sockets and terminate orphaned ssh master.
-                for socketName in ["mux", "terminal"] {
-                    let socketPath = item.appendingPathComponent(socketName).path
-                    if fm.fileExists(atPath: socketPath) {
-                        requestMuxExit(controlPath: socketPath)
+        for parentName in parentNames {
+            let parentURL = stagingRoot.appendingPathComponent(parentName, isDirectory: true)
+            var parentStat = stat()
+            guard lstat(parentURL.path, &parentStat) == 0,
+                  (parentStat.st_mode & S_IFMT) == S_IFDIR,
+                  parentStat.st_uid == myUID else {
+                continue
+            }
+
+            if let children = try? fm.contentsOfDirectory(
+                at: parentURL,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: []
+            ) {
+                for child in children {
+                    var childStat = stat()
+                    guard lstat(child.path, &childStat) == 0,
+                          (childStat.st_mode & S_IFMT) == S_IFDIR,
+                          childStat.st_uid == myUID else {
+                        continue
+                    }
+
+                    let ownerURL = child.appendingPathComponent(ownerFileName, isDirectory: false)
+                    var ownerStat = stat()
+                    if lstat(ownerURL.path, &ownerStat) == 0,
+                       (ownerStat.st_mode & S_IFMT) == S_IFREG,
+                       ownerStat.st_uid == myUID,
+                       let data = try? Data(contentsOf: ownerURL),
+                       let record = try? JSONDecoder().decode(OwnerRecord.self, from: data) {
+                        if record.appPID == currentPID || isProcessAlive(record.appPID) {
+                            continue
+                        }
+                        try? fm.removeItem(at: child)
+                    } else {
+                        let modified = (try? child.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                            ?? Date(timeIntervalSince1970: TimeInterval(childStat.st_mtimespec.tv_sec))
+                        if now.timeIntervalSince(modified) > 12 * 3_600 {
+                            try? fm.removeItem(at: child)
+                        }
                     }
                 }
-                terminateOrphanedSSHMaster(pid: record.sshPID, uid: myUID)
-                try? fm.removeItem(at: item)
-            } else if let modified = values.contentModificationDate, now.timeIntervalSince(modified) > 12 * 3_600 {
-                // Stale unowned sm-* folder from >12h ago.
-                try? fm.removeItem(at: item)
             }
+
+            _ = Darwin.rmdir(parentURL.path)
         }
     }
 

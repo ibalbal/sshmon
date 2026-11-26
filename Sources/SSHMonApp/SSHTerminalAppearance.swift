@@ -406,9 +406,14 @@ enum SSHTerminalAppearance {
     ) {
         terminal.lineHeightMultiplier = lineHeight
         terminal.font = resolvedFont(family: fontFamily, size: fontSize)
-        terminal.clearsDefaultBackground = true
-        terminal.disableFullRedrawOnAnyChanges = false
+        terminal.clearsDefaultBackground = false
+        terminal.disableFullRedrawOnAnyChanges = true
+        terminal.layerContentsPlacement = .topLeft
+        terminal.layerContentsRedrawPolicy = .duringViewResize
         terminal.useBrightColors = true
+        if terminal.getTerminal().options.scrollback < 10_000 {
+            terminal.changeScrollback(10_000)
+        }
         applyColors(to: terminal, theme: theme, isDark: isDark)
         terminal.configureScrollIndicator()
     }
@@ -418,6 +423,7 @@ enum SSHTerminalAppearance {
         let desiredName: NSAppearance.Name = palette.isDark ? .darkAqua : .aqua
         let nextKey = SSHShellView.AppliedColorKey(theme: theme, paletteIsDark: palette.isDark)
         if terminal.appliedColorKey == nextKey, terminal.appearance?.name == desiredName {
+            (terminal.superview as? TerminalContainer)?.syncBackgroundColor()
             return
         }
         terminal.appliedColorKey = nextKey
@@ -430,6 +436,7 @@ enum SSHTerminalAppearance {
         terminal.caretTextColor = terminal.nativeBackgroundColor
         terminal.selectedTextBackgroundColor = nsColor(palette.selection, alpha: palette.selectionAlpha)
         terminal.installColors(palette.ansi.map(ansiColor))
+        (terminal.superview as? TerminalContainer)?.syncBackgroundColor()
         terminal.setNeedsDisplay(terminal.bounds)
     }
 

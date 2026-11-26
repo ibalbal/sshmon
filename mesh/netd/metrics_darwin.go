@@ -6,8 +6,10 @@ package netd
 #cgo LDFLAGS: -framework IOKit -framework CoreFoundation
 
 #include <stdlib.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <errno.h>
 #include <math.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -130,38 +132,16 @@ typedef struct {
 	uint64_t oerrors;
 } darwin_ifstat_t;
 
-static void darwin_upgrade_ifstat64(
-	const uint8_t *rtbuf,
-	size_t rtsz,
-	uint16_t if_index,
-	darwin_ifstat_t *dst
-) {
-	if (rtbuf == NULL || rtsz < sizeof(struct if_msghdr) || if_index == 0) {
-		return;
-	}
-	size_t off = 0;
-	while (off + sizeof(struct if_msghdr) <= rtsz) {
-		const struct if_msghdr *ifm = (const struct if_msghdr *)(rtbuf + off);
-		if (ifm->ifm_msglen == 0 || off + ifm->ifm_msglen > rtsz) {
-			break;
+static int darwin_ifstat_seen(const darwin_ifstat_t *arr, int cnt, const char *name) {
+	for (int i = 0; i < cnt; i++) {
+		if (strcmp(arr[i].name, name) == 0) {
+			return 1;
 		}
-		if (ifm->ifm_type == RTM_IFINFO2 &&
-		    ifm->ifm_msglen >= sizeof(struct if_msghdr2) &&
-		    ifm->ifm_index == if_index) {
-			const struct if_msghdr2 *ifm2 = (const struct if_msghdr2 *)(rtbuf + off);
-			dst->ibytes = (uint64_t)ifm2->ifm_data.ifi_ibytes;
-			dst->ipackets = (uint64_t)ifm2->ifm_data.ifi_ipackets;
-			dst->ierrors = (uint64_t)ifm2->ifm_data.ifi_ierrors;
-			dst->obytes = (uint64_t)ifm2->ifm_data.ifi_obytes;
-			dst->opackets = (uint64_t)ifm2->ifm_data.ifi_opackets;
-			dst->oerrors = (uint64_t)ifm2->ifm_data.ifi_oerrors;
-			return;
-		}
-		off += ifm->ifm_msglen;
 	}
+	return 0;
 }
 
-static int darwin_collect_ifstats(darwin_ifstat_t **out_arr, int *out_count) {
+static int darwin_collect_ifstats_fallback(darwin_ifstat_t **out_arr, int *out_count) {
 	*out_arr = NULL;
 	*out_count = 0;
 
@@ -175,7 +155,10 @@ static int darwin_collect_ifstats(darwin_ifstat_t **out_arr, int *out_count) {
 		if (ifa->ifa_name != NULL &&
 		    ifa->ifa_addr != NULL &&
 		    ifa->ifa_addr->sa_family == AF_LINK &&
-		    ifa->ifa_data != NULL) {
+		    ifa->ifa_data != NULL &&
+		    (ifa->ifa_flags & IFF_UP) != 0 &&
+		    (ifa->ifa_flags & IFF_LOOPBACK) == 0 &&
+		    strncmp(ifa->ifa_name, "lo", 2) != 0) {
 			cap++;
 		}
 	}
@@ -190,54 +173,186 @@ static int darwin_collect_ifstats(darwin_ifstat_t **out_arr, int *out_count) {
 		return -1;
 	}
 
-	// Optional 64-bit counter upgrade via NET_RT_IFLIST2 so interfaces exceeding 4 GiB never wrap.
-	uint8_t *rtbuf = NULL;
-	size_t rtsz = 0;
-	int mib[6] = { CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0 };
-	if (sysctl(mib, 6, NULL, &rtsz, NULL, 0) == 0 && rtsz > 0) {
-		size_t alloc_sz = rtsz + (rtsz / 4) + 4096;
-		rtbuf = (uint8_t *)malloc(alloc_sz);
-		if (rtbuf != NULL) {
-			rtsz = alloc_sz;
-			if (sysctl(mib, 6, rtbuf, &rtsz, NULL, 0) != 0) {
-				free(rtbuf);
-				rtbuf = NULL;
-				rtsz = 0;
-			}
-		}
-	}
-
 	int idx = 0;
 	for (struct ifaddrs *ifa = ifap; ifa != NULL && idx < cap; ifa = ifa->ifa_next) {
 		if (ifa->ifa_name == NULL ||
 		    ifa->ifa_addr == NULL ||
 		    ifa->ifa_addr->sa_family != AF_LINK ||
-		    ifa->ifa_data == NULL) {
+		    ifa->ifa_data == NULL ||
+		    (ifa->ifa_flags & IFF_UP) == 0 ||
+		    (ifa->ifa_flags & IFF_LOOPBACK) != 0 ||
+		    strncmp(ifa->ifa_name, "lo", 2) == 0) {
 			continue;
 		}
-		const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)ifa->ifa_addr;
-		const struct if_data *ifd = (const struct if_data *)ifa->ifa_data;
 
-		strncpy(arr[idx].name, ifa->ifa_name, sizeof(arr[idx].name) - 1);
-		arr[idx].name[sizeof(arr[idx].name) - 1] = '\0';
+		char name[32];
+		strncpy(name, ifa->ifa_name, sizeof(name) - 1);
+		name[sizeof(name) - 1] = '\0';
+		if (name[0] == '\0' || darwin_ifstat_seen(arr, idx, name)) {
+			continue;
+		}
+
+		const struct if_data *ifd = (const struct if_data *)ifa->ifa_data;
+		memcpy(arr[idx].name, name, sizeof(name));
 		arr[idx].ibytes = (uint64_t)ifd->ifi_ibytes;
 		arr[idx].ipackets = (uint64_t)ifd->ifi_ipackets;
 		arr[idx].ierrors = (uint64_t)ifd->ifi_ierrors;
 		arr[idx].obytes = (uint64_t)ifd->ifi_obytes;
 		arr[idx].opackets = (uint64_t)ifd->ifi_opackets;
 		arr[idx].oerrors = (uint64_t)ifd->ifi_oerrors;
-
-		darwin_upgrade_ifstat64(rtbuf, rtsz, sdl->sdl_index, &arr[idx]);
 		idx++;
 	}
 
-	if (rtbuf != NULL) {
-		free(rtbuf);
-	}
 	freeifaddrs(ifap);
 
+	if (idx == 0) {
+		free(arr);
+		return 0;
+	}
 	*out_arr = arr;
 	*out_count = idx;
+	return 0;
+}
+
+static int darwin_collect_ifstats(darwin_ifstat_t **out_arr, int *out_count) {
+	*out_arr = NULL;
+	*out_count = 0;
+
+	int mib[6] = { CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0 };
+	size_t needed = 0;
+	if (sysctl(mib, 6, NULL, &needed, NULL, 0) < 0) {
+		return darwin_collect_ifstats_fallback(out_arr, out_count);
+	}
+	if (needed == 0) {
+		return 0;
+	}
+
+	uint8_t *rtbuf = NULL;
+	int fetched = 0;
+	for (int attempt = 0; attempt < 2; attempt++) {
+		size_t alloc_sz = needed + (needed >> 2) + 4096;
+		rtbuf = (uint8_t *)malloc(alloc_sz);
+		if (rtbuf == NULL) {
+			return -1;
+		}
+		size_t actual = alloc_sz;
+		errno = 0;
+		if (sysctl(mib, 6, rtbuf, &actual, NULL, 0) == 0) {
+			needed = actual;
+			fetched = 1;
+			break;
+		}
+		int saved_err = errno;
+		free(rtbuf);
+		rtbuf = NULL;
+		if (saved_err == ENOMEM && attempt == 0) {
+			needed = 0;
+			if (sysctl(mib, 6, NULL, &needed, NULL, 0) < 0) {
+				return darwin_collect_ifstats_fallback(out_arr, out_count);
+			}
+			if (needed == 0) {
+				return 0;
+			}
+			continue;
+		}
+		return darwin_collect_ifstats_fallback(out_arr, out_count);
+	}
+	if (!fetched || rtbuf == NULL) {
+		if (rtbuf != NULL) {
+			free(rtbuf);
+		}
+		return darwin_collect_ifstats_fallback(out_arr, out_count);
+	}
+
+	int cap = 16;
+	int cnt = 0;
+	darwin_ifstat_t *arr = (darwin_ifstat_t *)calloc((size_t)cap, sizeof(darwin_ifstat_t));
+	if (arr == NULL) {
+		free(rtbuf);
+		return -1;
+	}
+
+	const size_t min_hdr_sz = offsetof(struct if_msghdr, ifm_addrs);
+	size_t offset = 0;
+	while (offset + min_hdr_sz <= needed) {
+		const struct if_msghdr *ifm = (const struct if_msghdr *)(rtbuf + offset);
+		size_t msglen = (size_t)ifm->ifm_msglen;
+		if (msglen < min_hdr_sz || offset + msglen > needed) {
+			break;
+		}
+		offset += msglen;
+
+		if (ifm->ifm_version != RTM_VERSION ||
+		    ifm->ifm_type != RTM_IFINFO2 ||
+		    msglen < sizeof(struct if_msghdr2)) {
+			continue;
+		}
+
+		const struct if_msghdr2 *ifm2 = (const struct if_msghdr2 *)ifm;
+		if ((ifm2->ifm_flags & IFF_UP) == 0 || (ifm2->ifm_flags & IFF_LOOPBACK) != 0) {
+			continue;
+		}
+		if ((ifm2->ifm_addrs & RTA_IFP) == 0) {
+			continue;
+		}
+		if (sizeof(struct if_msghdr2) + offsetof(struct sockaddr_dl, sdl_data) > msglen) {
+			continue;
+		}
+
+		const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)((const char *)ifm2 + sizeof(struct if_msghdr2));
+		if (sdl->sdl_family != AF_LINK || sdl->sdl_nlen == 0) {
+			continue;
+		}
+		size_t raw_nlen = (size_t)sdl->sdl_nlen;
+		if (sizeof(struct if_msghdr2) + offsetof(struct sockaddr_dl, sdl_data) + raw_nlen > msglen) {
+			continue;
+		}
+
+		darwin_ifstat_t tmp;
+		memset(&tmp, 0, sizeof(tmp));
+		size_t name_len = raw_nlen;
+		if (name_len > sizeof(tmp.name) - 1) {
+			name_len = sizeof(tmp.name) - 1;
+		}
+		memcpy(tmp.name, sdl->sdl_data, name_len);
+		tmp.name[name_len] = '\0';
+
+		if (tmp.name[0] == '\0' ||
+		    strncmp(tmp.name, "lo", 2) == 0 ||
+		    darwin_ifstat_seen(arr, cnt, tmp.name)) {
+			continue;
+		}
+
+		if (cnt >= cap) {
+			int next_cap = cap * 2;
+			darwin_ifstat_t *grown = (darwin_ifstat_t *)realloc(arr, (size_t)next_cap * sizeof(darwin_ifstat_t));
+			if (grown == NULL) {
+				break;
+			}
+			memset(grown + cap, 0, (size_t)(next_cap - cap) * sizeof(darwin_ifstat_t));
+			arr = grown;
+			cap = next_cap;
+		}
+
+		darwin_ifstat_t *st = &arr[cnt];
+		memcpy(st->name, tmp.name, name_len + 1);
+		st->ibytes = (uint64_t)ifm2->ifm_data.ifi_ibytes;
+		st->ipackets = (uint64_t)ifm2->ifm_data.ifi_ipackets;
+		st->ierrors = (uint64_t)ifm2->ifm_data.ifi_ierrors;
+		st->obytes = (uint64_t)ifm2->ifm_data.ifi_obytes;
+		st->opackets = (uint64_t)ifm2->ifm_data.ifi_opackets;
+		st->oerrors = (uint64_t)ifm2->ifm_data.ifi_oerrors;
+		cnt++;
+	}
+
+	free(rtbuf);
+
+	if (cnt == 0) {
+		free(arr);
+		return 0;
+	}
+	*out_arr = arr;
+	*out_count = cnt;
 	return 0;
 }
 
@@ -478,7 +593,9 @@ typedef CFTypeRef (*hid_copy_property_fn)(CFTypeRef, CFStringRef);
 typedef CFTypeRef (*hid_copy_event_fn)(CFTypeRef, int64_t, int32_t, int64_t);
 typedef double (*hid_get_float_fn)(CFTypeRef, int32_t);
 
-static pthread_once_t g_hid_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_hid_mu = PTHREAD_MUTEX_INITIALIZER;
+static CFTypeRef g_hid_client = NULL;
+static int g_hid_init_attempted = 0;
 static int g_hid_ready = 0;
 static hid_create_fn g_hid_create = NULL;
 static hid_set_matching_fn g_hid_set_matching = NULL;
@@ -487,10 +604,16 @@ static hid_copy_property_fn g_hid_copy_property = NULL;
 static hid_copy_event_fn g_hid_copy_event = NULL;
 static hid_get_float_fn g_hid_get_float = NULL;
 
-static void darwin_init_hid_syms(void) {
+// Must be called with g_hid_mu held.
+static int darwin_ensure_hid_loaded(void) {
+	if (g_hid_init_attempted) {
+		return g_hid_ready;
+	}
+	g_hid_init_attempted = 1;
+
 	void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
 	if (h == NULL) {
-		return;
+		return 0;
 	}
 	g_hid_create = (hid_create_fn)dlsym(h, "IOHIDEventSystemClientCreate");
 	if (g_hid_create == NULL) {
@@ -510,25 +633,18 @@ static void darwin_init_hid_syms(void) {
 	    g_hid_get_float != NULL) {
 		g_hid_ready = 1;
 	}
+	return g_hid_ready;
 }
 
-typedef struct {
-	char   product[96];
-	double celsius;
-} darwin_hid_temp_t;
-
-static int darwin_collect_hid_temperatures(darwin_hid_temp_t **out_arr, int *out_count) {
-	*out_arr = NULL;
-	*out_count = 0;
-
-	pthread_once(&g_hid_once, darwin_init_hid_syms);
-	if (!g_hid_ready) {
-		return -1;
+// Must be called with g_hid_mu held.
+static CFTypeRef darwin_ensure_hid_client(void) {
+	if (g_hid_client != NULL) {
+		return g_hid_client;
 	}
 
 	CFTypeRef client = g_hid_create(kCFAllocatorDefault);
 	if (client == NULL) {
-		return -1;
+		return NULL;
 	}
 
 	int32_t pageVal = 0xff00;
@@ -539,7 +655,7 @@ static int darwin_collect_hid_temperatures(darwin_hid_temp_t **out_arr, int *out
 		if (pageNum != NULL) CFRelease(pageNum);
 		if (usageNum != NULL) CFRelease(usageNum);
 		CFRelease(client);
-		return -1;
+		return NULL;
 	}
 
 	const void *keys[2] = { (const void *)CFSTR("PrimaryUsagePage"), (const void *)CFSTR("PrimaryUsage") };
@@ -556,29 +672,57 @@ static int darwin_collect_hid_temperatures(darwin_hid_temp_t **out_arr, int *out
 	CFRelease(usageNum);
 	if (matchDict == NULL) {
 		CFRelease(client);
-		return -1;
+		return NULL;
 	}
 
 	g_hid_set_matching(client, matchDict);
 	CFRelease(matchDict);
 
+	g_hid_client = client;
+	return g_hid_client;
+}
+
+typedef struct {
+	char   product[96];
+	double celsius;
+} darwin_hid_temp_t;
+
+static int darwin_collect_hid_temperatures(darwin_hid_temp_t **out_arr, int *out_count) {
+	*out_arr = NULL;
+	*out_count = 0;
+
+	pthread_mutex_lock(&g_hid_mu);
+
+	if (!darwin_ensure_hid_loaded()) {
+		pthread_mutex_unlock(&g_hid_mu);
+		return -1;
+	}
+
+	CFTypeRef client = darwin_ensure_hid_client();
+	if (client == NULL) {
+		pthread_mutex_unlock(&g_hid_mu);
+		return -1;
+	}
+
 	CFArrayRef services = g_hid_copy_services(client);
 	if (services == NULL) {
-		CFRelease(client);
+		CFRelease(g_hid_client);
+		g_hid_client = NULL;
+		pthread_mutex_unlock(&g_hid_mu);
 		return 0;
 	}
 
 	CFIndex total = CFArrayGetCount(services);
 	if (total <= 0) {
 		CFRelease(services);
-		CFRelease(client);
+		pthread_mutex_unlock(&g_hid_mu);
 		return 0;
 	}
 
 	darwin_hid_temp_t *arr = (darwin_hid_temp_t *)calloc((size_t)total, sizeof(darwin_hid_temp_t));
 	if (arr == NULL) {
 		CFRelease(services);
-		CFRelease(client);
+		pthread_mutex_unlock(&g_hid_mu);
 		return -1;
 	}
 
@@ -619,7 +763,7 @@ static int darwin_collect_hid_temperatures(darwin_hid_temp_t **out_arr, int *out
 	}
 
 	CFRelease(services);
-	CFRelease(client);
+	pthread_mutex_unlock(&g_hid_mu);
 
 	if (valid == 0) {
 		free(arr);
@@ -860,7 +1004,7 @@ func readDarwinNetworkLines() ([]string, bool) {
 	result := make([]string, 0, n)
 	for _, e := range entries {
 		name := strings.TrimSuffix(sanitizeInterfaceToken(C.GoString(&e.name[0])), "*")
-		if name == "" || seen[name] {
+		if name == "" || strings.HasPrefix(name, "lo") || seen[name] {
 			continue
 		}
 		seen[name] = true

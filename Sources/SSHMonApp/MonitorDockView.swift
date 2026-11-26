@@ -25,6 +25,31 @@ struct MonitorDockView: View {
             .preferredColorScheme(model.appAppearance.colorScheme)
             .onHover { session.pointer(dock: $0) }
             .contextMenu { dockMenu }
+            .task(id: anyLiveMonitoring) {
+                let initial = computeStaleHostIDs()
+                if staleHostIDs != initial {
+                    staleHostIDs = initial
+                    if session.alertsOnly {
+                        session.objectWillChange.send()
+                    }
+                }
+                guard anyLiveMonitoring else { return }
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(3))
+                    } catch {
+                        break
+                    }
+                    guard !Task.isCancelled else { break }
+                    let next = computeStaleHostIDs()
+                    if staleHostIDs != next {
+                        staleHostIDs = next
+                        if session.alertsOnly {
+                            session.objectWillChange.send()
+                        }
+                    }
+                }
+            }
     }
 
     private var anyLiveMonitoring: Bool {
@@ -32,23 +57,23 @@ struct MonitorDockView: View {
     }
 
     private func computeStaleHostIDs(at date: Date = Date()) -> Set<UUID> {
-        guard !model.isDemo else { return [] }
-        var ids = Set<UUID>()
-        for server in model.servers {
-            if let state = model.states[server.id], state.isMonitoring, state.isStale(at: date) {
-                ids.insert(server.id)
-            }
-        }
-        return ids
+        MonitorDockAlertEvaluator.staleHostIDs(
+            servers: model.servers,
+            states: model.states,
+            isDemo: model.isDemo,
+            at: date
+        )
     }
 
     private var expanded: some View {
+        let _ = staleHostIDs
         let evalDate = Date()
-        let alertCount = model.servers.filter { server in
-            guard let state = model.states[server.id] else { return false }
-            let stale = !state.isDemo && state.isMonitoring && (staleHostIDs.contains(server.id) && state.isStale(at: evalDate))
-            return !state.alertMessage.isEmpty || stale
-        }.count
+        let alertCount = MonitorDockAlertEvaluator.alertCount(
+            servers: model.servers,
+            states: model.states,
+            isDemo: model.isDemo,
+            at: evalDate
+        )
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("服务器").font(.system(size: 14, weight: .semibold))
@@ -179,33 +204,11 @@ struct MonitorDockView: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("监控坞更多操作")
             }.padding(.horizontal, 12).frame(height: 40)
         }
-        .task(id: anyLiveMonitoring) {
-            let initial = computeStaleHostIDs()
-            if staleHostIDs != initial {
-                staleHostIDs = initial
-            }
-            guard anyLiveMonitoring else { return }
-            while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .seconds(3))
-                } catch {
-                    break
-                }
-                guard !Task.isCancelled else { break }
-                let next = computeStaleHostIDs()
-                if staleHostIDs != next {
-                    staleHostIDs = next
-                    if session.alertsOnly {
-                        session.objectWillChange.send()
-                    }
-                }
-            }
-        }
     }
     private var collapsed: some View {
         Group {
             if let id = session.currentID, let state = model.states[id] {
-                DockMiniCard(model: model, session: session, state: state).id(id).transition(.opacity)
+                DockMiniCard(model: model, session: session, state: state, staleHostIDs: staleHostIDs).id(id).transition(.opacity)
             } else {
                 HStack {
                     FloatingDragHandle().frame(width: 12, height: 25)
@@ -430,21 +433,52 @@ private struct DockServerRow: View {
         Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(MonitorColor.mint)
     }
 }
+@MainActor
+struct MonitorDockAlertEvaluator {
+    static func isHostAlert(state: HostState, isDemo: Bool = false, at date: Date) -> Bool {
+        let stale = !isDemo && !state.isDemo && state.isMonitoring && state.isStale(at: date)
+        return !state.alertMessage.isEmpty || stale
+    }
+
+    static func staleHostIDs(
+        servers: [ServerDefinition],
+        states: [UUID: HostState],
+        isDemo: Bool,
+        at date: Date
+    ) -> Set<UUID> {
+        guard !isDemo else { return [] }
+        var ids = Set<UUID>()
+        for server in servers {
+            if let state = states[server.id], !state.isDemo, state.isMonitoring, state.isStale(at: date) {
+                ids.insert(server.id)
+            }
+        }
+        return ids
+    }
+
+    static func alertCount(
+        servers: [ServerDefinition],
+        states: [UUID: HostState],
+        isDemo: Bool,
+        at date: Date
+    ) -> Int {
+        servers.reduce(into: 0) { count, server in
+            guard let state = states[server.id] else { return }
+            if isHostAlert(state: state, isDemo: isDemo, at: date) {
+                count += 1
+            }
+        }
+    }
+}
+
 private struct DockMiniCard: View {
     @ObservedObject var model: AppModel
     @ObservedObject var session: MonitorDockSession
     var state: HostState
-    private var anyLiveMonitoring: Bool {
-        !model.isDemo && model.servers.contains { model.states[$0.id]?.isMonitoring == true }
-    }
+    let staleHostIDs: Set<UUID>
     var body: some View {
-        if anyLiveMonitoring {
-            TimelineView(.periodic(from: .now, by: 3.0)) { context in
-                cardBody(at: context.date)
-            }
-        } else {
-            cardBody(at: Date())
-        }
+        let _ = staleHostIDs
+        cardBody(at: Date())
     }
     private func cardBody(at date: Date) -> some View {
         let readings = DockReadings(state: state, at: date)

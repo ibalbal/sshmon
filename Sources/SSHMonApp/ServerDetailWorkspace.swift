@@ -126,6 +126,11 @@ private struct ServerDetailColumnsStage: View {
                                 activeDividerIndex = index
                                 dragStartMonitorWidth = widths.monitor
                                 dragStartSFTPWidth = widths.sftp
+                                if let panes = presentation.terminal?.splitContainer.panes {
+                                    for pane in panes {
+                                        pane.terminal.isInteractiveDividerResizing = true
+                                    }
+                                }
                             },
                             onDragDelta: { deltaX in
                                 handleDividerDrag(
@@ -140,6 +145,12 @@ private struct ServerDetailColumnsStage: View {
                             },
                             onDragEnd: {
                                 activeDividerIndex = nil
+                                if let panes = presentation.terminal?.splitContainer.panes {
+                                    for pane in panes {
+                                        pane.terminal.isInteractiveDividerResizing = false
+                                        pane.terminal.flushPendingWindowSizeIfNeeded()
+                                    }
+                                }
                                 presentation.terminal?.refreshDimensions()
                                 onColumnWidthsAdjusted?(
                                     showMonitor ? presentation.monitorWidth : nil,
@@ -147,6 +158,11 @@ private struct ServerDetailColumnsStage: View {
                                 )
                             },
                             onDoubleClickReset: {
+                                if let panes = presentation.terminal?.splitContainer.panes {
+                                    for pane in panes {
+                                        pane.terminal.isInteractiveDividerResizing = false
+                                    }
+                                }
                                 let defaultMon = ServerDetailLayout.monitorColumnWidth(
                                     activeState.preferences.width,
                                     terminalExpanded: hasTerminal,
@@ -158,6 +174,11 @@ private struct ServerDetailColumnsStage: View {
                                     monitorWidth: showMonitor ? defaultMon : nil,
                                     sftpWidth: hasSFTP ? defaultSFTP : nil
                                 )
+                                if let panes = presentation.terminal?.splitContainer.panes {
+                                    for pane in panes {
+                                        pane.terminal.flushPendingWindowSizeIfNeeded()
+                                    }
+                                }
                                 presentation.terminal?.refreshDimensions()
                                 onColumnWidthsAdjusted?(
                                     showMonitor ? defaultMon : nil,
@@ -540,7 +561,7 @@ private struct DividerDragHandleRepresentable: NSViewRepresentable {
     }
 }
 
-private final class DividerGrabNSView: NSView, FloatingDragExcluding {
+final class DividerGrabNSView: NSView, FloatingDragExcluding {
     var onHoverChanged: ((Bool) -> Void)?
     var onDragStart: (() -> Void)?
     var onDragDelta: ((CGFloat) -> Void)?
@@ -549,6 +570,8 @@ private final class DividerGrabNSView: NSView, FloatingDragExcluding {
 
     private var tracking: NSTrackingArea?
     private var startScreenX: CGFloat?
+
+    var isDragging: Bool { startScreenX != nil }
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -575,14 +598,14 @@ private final class DividerGrabNSView: NSView, FloatingDragExcluding {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         onHoverChanged?(true)
-        NSCursor.resizeLeftRight.push()
+        NSCursor.resizeLeftRight.set()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         if startScreenX == nil {
             onHoverChanged?(false)
-            NSCursor.pop()
+            NSCursor.arrow.set()
         }
     }
 
@@ -593,12 +616,14 @@ private final class DividerGrabNSView: NSView, FloatingDragExcluding {
             return
         }
         startScreenX = NSEvent.mouseLocation.x
+        NSCursor.resizeLeftRight.set()
         onDragStart?()
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let startX = startScreenX else { return }
         let delta = NSEvent.mouseLocation.x - startX
+        NSCursor.resizeLeftRight.set()
         onDragDelta?(delta)
     }
 
@@ -609,7 +634,19 @@ private final class DividerGrabNSView: NSView, FloatingDragExcluding {
         let local = convert(event.locationInWindow, from: nil)
         if !bounds.contains(local) {
             onHoverChanged?(false)
-            NSCursor.pop()
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            if startScreenX != nil {
+                startScreenX = nil
+                onDragEnd?()
+            }
+            onHoverChanged?(false)
+            NSCursor.arrow.set()
         }
     }
 }

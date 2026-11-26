@@ -24,12 +24,13 @@ public final class Buffer {
     
     // this keeps incrementing even as we run out of space in _lines and trim out
     // old lines.
-    var linesTop: Int 
+    public internal(set) var linesTop: Int 
+    var hasPendingWrap: Bool = false
     
     /// This is the index into the `lines` array that corresponds to the top row of displayed
     /// content in the terminal when the scroll is zero.   So the terminal contents that the application
     /// has access to are `lines [yBase..(yBase+rows)]`
-    var yBase: Int {
+    public internal(set) var yBase: Int {
         get { _yBase }
         set {
             if newValue > _lines.count {
@@ -67,6 +68,7 @@ public final class Buffer {
                 #endif
             }
             _x = newValue
+            hasPendingWrap = false
         }
     }
     
@@ -449,57 +451,68 @@ public final class Buffer {
     
     public func resize (newCols : Int, newRows : Int)
     {
-        if marginRight > newCols - 1 {
+        let newCols = max(2, newCols)
+        let newRows = max(1, newRows)
+        let rawCursorX = _x
+        hasPendingWrap = false
+
+        if !marginMode || marginRight >= cols - 1 {
+            marginRight = newCols - 1
+            if !marginMode {
+                marginLeft = 0
+            }
+        } else if marginRight > newCols - 1 {
             marginRight = newCols - 1
         }
-        if marginLeft >= marginRight {
+        if marginLeft > marginRight {
             marginLeft = marginRight
         }
+
+        let wasAtBottom = (_yDisp >= _yBase)
         let newMaxLength = getCorrectBufferLength(newRows)
         if newMaxLength > lines.maxLength {
             lines.maxLength = newMaxLength
         }
+
         if lines.count > 0 {
-            // Deal with columns increasing (reducing needs to happen after reflow)
-            
+            // Deal with columns increasing before reflow so destination rows can hold unwrapped cells
             if cols < newCols {
                 for i in 0..<lines.count {
                     lines [i].resize (cols: newCols, fillData: CharData.Null)
                 }
-
             }
 
-            // Resize rows in both directions as needed
-            var addToY = 0
+            var cursorAbsY = _yBase + _y
             if rows < newRows {
-                for y in rows..<newRows {
+                for _ in rows..<newRows {
                     if lines.count < newRows + yBase {
-                        if yBase > 0 && lines.count <= yBase + y + addToY + 1 {
-                            // There is room above the buffer and there are no empty elements below the line,
-                            // scroll up
+                        if hasScrollback && yBase > 0 {
+                            // Pull scrollback history smoothly down into view (iTerm2 behavior)
                             yBase -= 1
-                            addToY += 1
-                            if yDisp > 0 {
-                                // Viewport is at the top of the buffer, must increase downwards
-                                yDisp -= 1
+                            if wasAtBottom || yDisp > yBase {
+                                yDisp = yBase
                             }
                         } else {
-                            // Add a blank line if there is no buffer left at the top to scroll to, or if there
-                            // are blank lines after the cursor
-                            lines.push (BufferLine (cols: newCols, fillData: CharData.Null))
+                            lines.push (BufferLine (cols: max(cols, newCols), fillData: CharData.Null))
                         }
                     }
                 }
-            } else { // (this._rows >= newRows)
+            } else if rows > newRows {
                 for _ in (newRows..<rows).reversed () {
                     if lines.count > newRows + yBase {
-                        if lines.count > yBase + self.y + 1 {
-                            // The line is a blank line below the cursor, remove it
+                        let lastIdx = lines.count - 1
+                        let lastLine = lines [lastIdx]
+                        let isTrailingBlankBelowCursor = lastIdx > cursorAbsY
+                            && !lastLine.hasAnyContent()
+                            && (lastLine.images?.isEmpty ?? true)
+                        if isTrailingBlankBelowCursor {
                             lines.pop ()
                         } else {
-                            // The line is the cursor, scroll down
+                            // Never drop non-blank TUI / subagent status lines below the cursor
                             yBase += 1
-                            yDisp += 1
+                            if wasAtBottom {
+                                yDisp = yBase
+                            }
                         }
                     }
                 }
@@ -512,43 +525,50 @@ public final class Buffer {
                 let amountToTrim = lines.count - newMaxLength
                 if amountToTrim > 0 {
                     lines.trimStart(count: amountToTrim)
+                    if hasScrollback {
+                        linesTop += amountToTrim
+                    }
                     yBase = max (yBase - amountToTrim, 0)
                     yDisp = max (yDisp - amountToTrim, 0)
+                    cursorAbsY = max (cursorAbsY - amountToTrim, 0)
                     savedY = max (savedY - amountToTrim, 0)
                 }
 
                 lines.maxLength = newMaxLength
             }
 
-            // Make sure that the cursor stays on screen
-            x = min (x, newCols - 1)
-            y = min (y, newRows - 1)
-            if addToY != 0 {
-                y += addToY
+            if wasAtBottom {
+                yDisp = yBase
+            } else {
+                yDisp = min(max(0, yDisp), yBase)
             }
 
+            y = min(max(0, cursorAbsY - yBase), newRows - 1)
             savedX = min (savedX, newCols - 1)
-
             scrollTop = 0
         }
+
         scrollBottom = newRows - 1
         if tabStops.count > newCols {
-            tabStops.removeSubrange (newCols..<tabStops.count-1)
-        } else {
-            let n = newCols - tabStops.count
-            for _ in 0..<n {
-                tabStops.append (false)
-            }
+            tabStops.removeSubrange (newCols..<tabStops.count)
+        } else if tabStops.count < newCols {
+            tabStops.append(contentsOf: repeatElement(false, count: newCols - tabStops.count))
         }
         
-        if isReflowEnabled {
-            reflow (newCols, newRows)
-            // Trim the end of the line off if cols shrunk
+        if lines.count > 0 && isReflowEnabled && cols != newCols {
+            reflow (newCols, newRows, rawCursorX: rawCursorX, wasAtBottom: wasAtBottom)
             if cols > newCols {
                 for i in 0..<lines.count {
                     lines [i].resize (cols: newCols, fillData: CharData.Null)
                 }
             }
+        } else {
+            if lines.count > 0 && cols > newCols {
+                for i in 0..<lines.count {
+                    lines [i].resize (cols: newCols, fillData: CharData.Null)
+                }
+            }
+            x = min(max(0, rawCursorX), newCols - 1)
         }
         
         // DEBUG: Post-condition
@@ -703,37 +723,48 @@ public final class Buffer {
         return cols
     }
 
-    func getLinesToRemove (oldCols: Int, newCols: Int, bufferAbsoluteY: Int, nullChar: CharData) -> [Int]
+    private struct WiderReflowPlan {
+        var toRemove: [Int]
+        var removedAboveCursor: Int
+        var removedBeforeYDisp: Int
+        var cursorDeltaInsideBlock: Int
+        var mappedCursorX: Int?
+    }
+
+    private func planWiderReflow (oldCols: Int, newCols: Int, bufferAbsoluteY: Int, rawCursorX: Int, oldYDisp: Int, nullChar: CharData) -> WiderReflowPlan
     {
-        // Gather all BufferLines that need to be removed from the Buffer here so that they can be
-        // batched up and only committed once
         var toRemove : [Int] = []
+        var removedAboveCursor = 0
+        var removedBeforeYDisp = 0
+        var cursorDeltaInsideBlock = 0
+        var mappedCursorX: Int? = nil
 
         var y = 0
         while y < lines.count-1 {
-            defer { y = y + 1}
-            // Check if this row is wrapped
-            var i = y
-            i = i + 1
+            defer { y = y + 1 }
+            var i = y + 1
             var nextLine = lines [i]
             if !nextLine.isWrapped {
                 continue
             }
 
-            // Check how many lines it's wrapped for
-            var wrappedLines : [BufferLine] = []
-            wrappedLines.append (lines [y])
+            var wrappedLines : [BufferLine] = [lines [y]]
             while i < lines.count && nextLine.isWrapped {
                 wrappedLines.append (nextLine)
                 i += 1
-                nextLine = lines [i]
+                if i < lines.count {
+                    nextLine = lines [i]
+                }
             }
 
-            // If these lines contain the cursor don't touch them, the program will handle fixing up wrapped
-            // lines with the cursor
-            if bufferAbsoluteY >= y && bufferAbsoluteY < i {
-                y += wrappedLines.count - 1
-                continue
+            let cursorInBlock = bufferAbsoluteY >= y && bufferAbsoluteY < i
+            var logicalCursorOffset = 0
+            let oldCursorRowInBlock = bufferAbsoluteY - y
+            if cursorInBlock {
+                for r in 0..<oldCursorRowInBlock {
+                    logicalCursorOffset += getWrappedLineTrimmedLength (wrappedLines, r, oldCols)
+                }
+                logicalCursorOffset += min(max(0, rawCursorX), oldCols)
             }
 
             // Copy buffer data to new locations
@@ -742,46 +773,45 @@ public final class Buffer {
             var srcLineIndex = 1
             var srcCol = 0
             while srcLineIndex < wrappedLines.count {
-                let srcTrimmedTineLength = getWrappedLineTrimmedLength (wrappedLines, srcLineIndex, oldCols)
-                let srcRemainingCells = srcTrimmedTineLength - srcCol
+                let srcTrimmedLineLength = getWrappedLineTrimmedLength (wrappedLines, srcLineIndex, oldCols)
+                let srcRemainingCells = srcTrimmedLineLength - srcCol
                 let destRemainingCells = newCols - destCol
                 let cellsToCopy = min (srcRemainingCells, destRemainingCells)
 
-                if destLineIndex < wrappedLines.count {
+                if cellsToCopy > 0 && destLineIndex < wrappedLines.count {
                     wrappedLines [destLineIndex].copyFrom (wrappedLines [srcLineIndex], srcCol: srcCol,
-                                                           dstCol: destCol, len: cellsToCopy)
+                                                           dstCol: destCol, len: cellsToCopy, sanitizeWideBoundaries: false)
                 }
 
-                destCol += cellsToCopy;
+                destCol += cellsToCopy
                 if destCol == newCols {
                     destLineIndex += 1
-                    destCol = 0;
+                    destCol = 0
                 }
 
-                srcCol += cellsToCopy;
-                if srcCol == srcTrimmedTineLength {
+                srcCol += cellsToCopy
+                if srcCol == srcTrimmedLineLength {
                     srcLineIndex += 1
-                    srcCol = 0;
+                    srcCol = 0
                 }
 
                 // Make sure the last cell isn't wide, if it is copy it to the current dest
-                if destCol == 0 && destLineIndex != 0 {
+                if destCol == 0 && destLineIndex != 0 && destLineIndex < wrappedLines.count {
                     if wrappedLines [destLineIndex - 1].getWidth(index: newCols - 1) == 2 {
-                        wrappedLines [destLineIndex].copyFrom (wrappedLines [destLineIndex - 1], srcCol: newCols - 1, dstCol: destCol, len: 1)
+                        wrappedLines [destLineIndex].copyFrom (wrappedLines [destLineIndex - 1], srcCol: newCols - 1, dstCol: destCol, len: 1, sanitizeWideBoundaries: false)
                         destCol += 1
-                        // Null out the end of the last row
                         wrappedLines [destLineIndex - 1].replaceCells (start: newCols - 1, end: newCols, fillData: nullChar)
                     }
                 }
             }
 
-            // Clear out remaining cells or fragments could remain;
-            wrappedLines [destLineIndex].replaceCells (start: destCol, end: newCols, fillData: nullChar)
+            if destLineIndex < wrappedLines.count {
+                wrappedLines [destLineIndex].replaceCells (start: destCol, end: newCols, fillData: nullChar)
+            }
 
             // Work backwards and remove any rows at the end that only contain null cells
             var countToRemove = 0
-            var ix = wrappedLines.count-1
-            
+            var ix = wrappedLines.count - 1
             while ix > 0 {
                 defer { ix = ix - 1 }
                 if ix > destLineIndex || wrappedLines [ix].getTrimmedLength () == 0 {
@@ -791,28 +821,81 @@ public final class Buffer {
                 }
             }
 
+            if cursorInBlock {
+                var keptCount = wrappedLines.count - countToRemove
+                var rem = logicalCursorOffset
+                var newRowInBlock = 0
+                while newRowInBlock < keptCount - 1 {
+                    let rowLen = getWrappedLineTrimmedLength (wrappedLines, newRowInBlock, newCols)
+                    if rem < rowLen {
+                        break
+                    }
+                    rem -= rowLen
+                    newRowInBlock += 1
+                }
+                if rem >= newCols && countToRemove > 0 {
+                    countToRemove -= 1
+                    keptCount += 1
+                    wrappedLines [keptCount - 1].replaceCells (start: 0, end: newCols, fillData: nullChar)
+                    wrappedLines [keptCount - 1].isWrapped = true
+                    rem -= getWrappedLineTrimmedLength (wrappedLines, newRowInBlock, newCols)
+                    newRowInBlock = keptCount - 1
+                }
+                cursorDeltaInsideBlock = oldCursorRowInBlock - newRowInBlock
+                mappedCursorX = min(max(0, rem), newCols - 1)
+            }
+
+            let keptCount = wrappedLines.count - countToRemove
+            if keptCount > 0 {
+                for r in 1..<keptCount {
+                    wrappedLines [r].isWrapped = true
+                }
+            }
+
             if countToRemove > 0 {
-                toRemove.append (y + wrappedLines.count - countToRemove) // index
+                let removeStart = y + wrappedLines.count - countToRemove
+                toRemove.append (removeStart)
                 toRemove.append (countToRemove)
+                if i <= bufferAbsoluteY {
+                    removedAboveCursor += countToRemove
+                }
+                if i <= oldYDisp {
+                    removedBeforeYDisp += countToRemove
+                } else if y < oldYDisp {
+                    removedBeforeYDisp += max(0, oldYDisp - removeStart)
+                }
             }
 
             y += wrappedLines.count - 1
         }
 
-        return toRemove
+        return WiderReflowPlan(
+            toRemove: toRemove,
+            removedAboveCursor: removedAboveCursor,
+            removedBeforeYDisp: removedBeforeYDisp,
+            cursorDeltaInsideBlock: cursorDeltaInsideBlock,
+            mappedCursorX: mappedCursorX
+        )
     }
     
-    func reflowWider (_ oldCols: Int, _ oldRows: Int, _ newCols: Int, _ newRows: Int)
+    func reflowWider (_ oldCols: Int, _ oldRows: Int, _ newCols: Int, _ newRows: Int, rawCursorX: Int, wasAtBottom: Bool)
     {
-        let toRemove = getLinesToRemove(oldCols: oldCols, newCols: newCols, bufferAbsoluteY: yBase + y, nullChar: CharData.Null)
-        
-        //print ("Lines to remove: \(toRemove) \(toRemove.count)")
+        let oldCursorAbsY = yBase + y
+        let oldYDisp = yDisp
+        let plan = planWiderReflow(
+            oldCols: oldCols,
+            newCols: newCols,
+            bufferAbsoluteY: oldCursorAbsY,
+            rawCursorX: rawCursorX,
+            oldYDisp: oldYDisp,
+            nullChar: CharData.Null
+        )
+        let toRemove = plan.toRemove
+
         if toRemove.count > 0 {
-            // Create new layout
             let layout = CircularList<Int> (maxLength: lines.count)
             layout.makeEmpty = { line in 0 }
 
-            // First iterate through the list and get the actual indexes to use for rows
             var nextToRemoveIndex = 0
             var nextToRemoveStart = toRemove [nextToRemoveIndex]
             var countRemovedSoFar = 0
@@ -837,40 +920,37 @@ public final class Buffer {
                 i += 1
             }
 
-            // Apply the new layout
-            let newLayoutLines = CircularBufferLineList (maxLength: lines.count)
+            let newLayoutLines = CircularBufferLineList (maxLength: lines.maxLength)
             newLayoutLines.makeEmpty = { [unowned self] line in getBlankLine(attribute: CharData.defaultAttr, isWrapped: false) }
             for i in 0..<layout.count {
-                  newLayoutLines.push (lines [layout [i]])
+                newLayoutLines.push (lines [layout [i]])
             }
-                  
-            // Rearrange the list
+
             for i in 0..<newLayoutLines.count {
-                  lines [i] = newLayoutLines [i]
+                lines [i] = newLayoutLines [i]
             }
             lines.count = layout.count
-            
-            // adjust viewport
-            var viewportAdjustments = countRemovedSoFar
-            while viewportAdjustments > 0 {
-                viewportAdjustments -= 1
-                if yBase == 0 {
-                    if y > 0 {
-                        y -= 1
-                    }
-    
-                    if lines.count < newRows {
-                        // Add an extra row at the bottom of the viewport
-                        lines.push (BufferLine (cols: newCols, fillData: CharData.Null))
-                    }
-                } else {
-                    if yDisp == yBase {
-                        yDisp -= 1
-                    }
-                    yBase -= 1
-                }
+
+            while lines.count < newRows {
+                lines.push (BufferLine (cols: newCols, fillData: CharData.Null))
             }
+
+            let newCursorAbsY = max(0, min(lines.count - 1, oldCursorAbsY - plan.removedAboveCursor - plan.cursorDeltaInsideBlock))
+            let maxValidYBase = max(0, lines.count - newRows)
+            yBase = maxValidYBase
+            if wasAtBottom {
+                yDisp = yBase
+            } else {
+                yDisp = min(max(0, oldYDisp - plan.removedBeforeYDisp), yBase)
+            }
+            y = min(max(0, newCursorAbsY - yBase), newRows - 1)
             savedY = max (savedY - countRemovedSoFar, 0)
+        }
+
+        if let mappedX = plan.mappedCursorX {
+            x = mappedX
+        } else {
+            x = min(max(0, rawCursorX), newCols - 1)
         }
     }
     
@@ -903,13 +983,18 @@ public final class Buffer {
                }
 
                srcCol += newCols
-               let oldTrimmedLength = getWrappedLineTrimmedLength (wrappedLines, srcLine, oldCols)
-               if srcCol > oldTrimmedLength {
-                       srcCol -= oldTrimmedLength
-                       srcLine += 1
+               while srcLine < wrappedLines.count {
+                       let oldTrimmedLength = getWrappedLineTrimmedLength (wrappedLines, srcLine, oldCols)
+                       if srcCol > oldTrimmedLength {
+                               srcCol -= oldTrimmedLength
+                               srcLine += 1
+                       } else {
+                               break
+                       }
                }
 
                let endsWithWide = srcLine < wrappedLines.count &&
+                                  srcCol > 0 &&
                                   wrappedLines [srcLine].getWidth(index: srcCol - 1) == 2
                if endsWithWide {
                        srcCol -= 1
@@ -930,57 +1015,59 @@ public final class Buffer {
         public static func Null () -> InsertionSet { InsertionSet (lines: [], start: 0, isNull: true) }
     }
     
-    func reflowNarrower (_ oldCols: Int, _ oldRows: Int, _ newCols: Int, _ newRows: Int)
+    func reflowNarrower (_ oldCols: Int, _ oldRows: Int, _ newCols: Int, _ newRows: Int, rawCursorX: Int, wasAtBottom: Bool)
     {
-        // Gather all BufferLines that need to be inserted into the Buffer here so that they can be
-        // batched up and only committed once
         var toInsert : [InsertionSet] = []
         var countToInsert = 0
 
-        // Go backwards as many lines may be trimmed and this will avoid considering them
-        var y = lines.count-1
+        let origLinesCount = lines.count
+        let origCursorAbsY = yBase + self.y
+        let origYDisp = yDisp
+        var addedAboveCursor = 0
+        var addedAboveYDisp = 0
+        var cursorDeltaInsideBlock = 0
+        var mappedCursorX = min(max(0, rawCursorX), newCols - 1)
+
+        // Go backwards across paragraphs so insertion offsets accumulate cleanly
+        var y = lines.count - 1
         while y >= 0 {
             defer { y -= 1 }
-            // Check whether this line is a problem or not, if not skip it
             var nextLine = lines [y]
             let lineLength = nextLine.getTrimmedLength ()
             if !nextLine.isWrapped && lineLength <= newCols {
                 continue
             }
 
-            // Gather wrapped lines and adjust y to be the starting line
-            var wrappedLines : [BufferLine] = []
-            wrappedLines.append (nextLine)
+            // Gather wrapped lines and adjust y to be the starting line of this logical paragraph
+            var wrappedLines : [BufferLine] = [nextLine]
             while nextLine.isWrapped && y > 0 {
                 y -= 1
                 nextLine = lines [y]
                 wrappedLines.insert (nextLine, at: 0)
             }
 
-            // If these lines contain the cursor don't touch them, the program will handle fixing up
-            // wrapped lines with the cursor
-            let absoluteY = yBase + self.y
-
-            if absoluteY >= y && absoluteY < y + wrappedLines.count {
-                continue
+            let oldWrappedCount = wrappedLines.count
+            let cursorInBlock = origCursorAbsY >= y && origCursorAbsY < y + oldWrappedCount
+            var logicalCursorOffset = 0
+            if cursorInBlock {
+                let cursorRowInBlock = origCursorAbsY - y
+                for r in 0..<cursorRowInBlock {
+                    logicalCursorOffset += getWrappedLineTrimmedLength (wrappedLines, r, oldCols)
+                }
+                logicalCursorOffset += min(max(0, rawCursorX), oldCols)
             }
 
-            let lastLineLength = wrappedLines [wrappedLines.count - 1].getTrimmedLength ()
+            let lastLineLength = wrappedLines [oldWrappedCount - 1].getTrimmedLength ()
             let destLineLengths = getNewLineLengths (wrappedLines: wrappedLines, oldCols: oldCols, newCols: newCols)
             if destLineLengths.count == 0 {
+                if cursorInBlock {
+                    cursorDeltaInsideBlock = 0 - (origCursorAbsY - y)
+                    mappedCursorX = min(max(0, logicalCursorOffset), newCols - 1)
+                }
                 continue
             }
-            let linesToAdd = destLineLengths.count - wrappedLines.count
+            let linesToAdd = destLineLengths.count - oldWrappedCount
 
-            var trimmedLines: Int
-            if yBase == 0 && self.y != lines.count - 1 {
-                // If the top section of the buffer is not yet filled
-                trimmedLines = max (0, self.y - lines.maxLength + linesToAdd)
-            } else {
-                trimmedLines = max (0, lines.count - lines.maxLength + linesToAdd)
-            }
-
-            // Add the new lines
             var newLines : [BufferLine] = []
             if linesToAdd > 0 {
                 for _ in 0..<linesToAdd {
@@ -990,27 +1077,41 @@ public final class Buffer {
             }
 
             if newLines.count > 0 {
-                toInsert.append (InsertionSet (lines: newLines, start: y + wrappedLines.count + countToInsert, isNull: false))
-                
+                toInsert.append (InsertionSet (lines: newLines, start: y + oldWrappedCount + countToInsert, isNull: false))
                 countToInsert += newLines.count
             }
             for l in newLines {
                 wrappedLines.append (l)
             }
 
-            // Copy buffer data to new locations, this needs to happen backwards to do in-place
-            var destLineIndex = destLineLengths.count - 1 // Math.floor(cellsNeeded / newCols)
-            var destCol = destLineLengths [destLineIndex] // cellsNeeded % newCols;
-            if destCol == 0 {
+            // Copy buffer data to new locations backwards to allow safe in-place expansion
+            var destLineIndex = destLineLengths.count - 1
+            var destCol = destLineLengths [destLineIndex]
+            if destCol == 0 && destLineIndex > 0 {
                 destLineIndex -= 1
                 destCol = destLineLengths [destLineIndex]
             }
 
-            var srcLineIndex = wrappedLines.count - linesToAdd - 1
+            var srcLineIndex = oldWrappedCount - 1
             var srcCol = lastLineLength
-            while srcLineIndex >= 0 {
+            while srcLineIndex >= 0 && srcCol == 0 {
+                srcLineIndex -= 1
+                if srcLineIndex >= 0 {
+                    srcCol = getWrappedLineTrimmedLength (wrappedLines, srcLineIndex, oldCols)
+                }
+            }
+
+            while srcLineIndex >= 0 && destLineIndex >= 0 {
                 let cellsToCopy = min (srcCol, destCol)
-                wrappedLines [destLineIndex].copyFrom (wrappedLines [srcLineIndex], srcCol: srcCol - cellsToCopy, dstCol: destCol - cellsToCopy, len: cellsToCopy)
+                if cellsToCopy > 0 {
+                    wrappedLines [destLineIndex].copyFrom (
+                        wrappedLines [srcLineIndex],
+                        srcCol: srcCol - cellsToCopy,
+                        dstCol: destCol - cellsToCopy,
+                        len: cellsToCopy,
+                        sanitizeWideBoundaries: false
+                    )
+                }
                 destCol -= cellsToCopy
                 if destCol == 0 {
                     destLineIndex -= 1
@@ -1020,48 +1121,81 @@ public final class Buffer {
                 }
 
                 srcCol -= cellsToCopy
-                if srcCol == 0 {
+                while srcCol == 0 && srcLineIndex >= 0 {
                     srcLineIndex -= 1
-                    let wrappedLinesIndex = max (srcLineIndex, 0)
-                    srcCol = getWrappedLineTrimmedLength (wrappedLines, wrappedLinesIndex, oldCols)
+                    if srcLineIndex >= 0 {
+                        srcCol = getWrappedLineTrimmedLength (wrappedLines, srcLineIndex, oldCols)
+                    }
                 }
             }
 
-            // Null out the end of the line ends if a wide character wrapped to the following line
+            // Clear remaining cells beyond destLineLengths[i] on all rows of this paragraph
+            let clearEnd = max(oldCols, newCols)
             for i in 0..<wrappedLines.count {
-                if destLineLengths [i] < newCols {
-                    wrappedLines [i] [destLineLengths [i]] = CharData.Null
+                if i > 0 {
+                    wrappedLines [i].isWrapped = true
+                }
+                if destLineLengths [i] < clearEnd {
+                    wrappedLines [i].replaceCells (start: destLineLengths [i], end: clearEnd, fillData: CharData.Null)
                 }
             }
 
-            // Adjust viewport as needed
-            var viewportAdjustments = linesToAdd - trimmedLines
-            while viewportAdjustments > 0 {
-                viewportAdjustments -= 1
-                if yBase == 0 {
-                    if self.y < newRows - 1 {
-                        self.y += 1
-                        lines.pop ()
-                    } else {
-                        yBase += 1
-                        yDisp += 1
+            if cursorInBlock {
+                var rem = logicalCursorOffset
+                var newRowInBlock = 0
+                while newRowInBlock < destLineLengths.count - 1 {
+                    let rowLen = destLineLengths [newRowInBlock]
+                    if rem < rowLen {
+                        break
                     }
-                } else {
-                    // Ensure ybase does not exceed its maximum value
-                    if yBase < min (lines.maxLength, lines.count + countToInsert) - newRows {
-                        if yBase == yDisp {
-                            yDisp += 1
-                        }
-
-                        yBase += 1
-                    }
+                    rem -= rowLen
+                    newRowInBlock += 1
                 }
+                cursorDeltaInsideBlock = newRowInBlock - (origCursorAbsY - y)
+                mappedCursorX = min(max(0, rem), newCols - 1)
+            } else if y + oldWrappedCount <= origCursorAbsY {
+                addedAboveCursor += max(0, linesToAdd)
             }
 
-            savedY = min (savedY + linesToAdd, yBase + newRows - 1)
+            if y + oldWrappedCount <= origYDisp {
+                addedAboveYDisp += max(0, linesToAdd)
+            }
         }
 
-        rearrange (toInsert, countToInsert)
+        if countToInsert > 0 {
+            let trimmedFromTop = max(0, origLinesCount + countToInsert - lines.maxLength)
+            rearrange (toInsert, countToInsert)
+            if hasScrollback && trimmedFromTop > 0 {
+                linesTop += trimmedFromTop
+            }
+
+            let finalCursorAbsY = max(0, min(lines.count - 1, origCursorAbsY + addedAboveCursor + cursorDeltaInsideBlock - trimmedFromTop))
+
+            // Consume trailing blank padding rows below cursor & content first so wrapping near the top
+            // expands downward into empty viewport space instead of prematurely scrolling line 0 off-screen.
+            var removablePadding = countToInsert
+            while removablePadding > 0 && lines.count > newRows {
+                let lastIdx = lines.count - 1
+                let lastLine = lines [lastIdx]
+                if lastIdx > finalCursorAbsY && !lastLine.hasAnyContent() && (lastLine.images?.isEmpty ?? true) {
+                    lines.pop ()
+                    removablePadding -= 1
+                } else {
+                    break
+                }
+            }
+
+            yBase = max(0, lines.count - newRows)
+            if wasAtBottom {
+                yDisp = yBase
+            } else {
+                yDisp = min(max(0, origYDisp + addedAboveYDisp - trimmedFromTop), yBase)
+            }
+            self.y = min(max(0, finalCursorAbsY - yBase), newRows - 1)
+            savedY = min(max(0, savedY + countToInsert - trimmedFromTop), yBase + newRows - 1)
+        }
+
+        self.x = mappedCursorX
     }
 
     func rearrange (_ toInsert: [InsertionSet], _ countToInsert: Int)
@@ -1120,17 +1254,16 @@ public final class Buffer {
         }
     }
     
-    func reflow (_ newCols: Int, _ newRows: Int)
+    func reflow (_ newCols: Int, _ newRows: Int, rawCursorX: Int, wasAtBottom: Bool)
     {
         if cols == newCols {
             return
         }
-        // iterate through rows, ignore the last one as it cannot be wrapped
 
         if newCols > cols {
-            reflowWider (cols, rows, newCols, newRows)
+            reflowWider (cols, rows, newCols, newRows, rawCursorX: rawCursorX, wasAtBottom: wasAtBottom)
         } else {
-            reflowNarrower (cols, rows, newCols, newRows)
+            reflowNarrower (cols, rows, newCols, newRows, rawCursorX: rawCursorX, wasAtBottom: wasAtBottom)
         }
         recalculateLinesWithImagesCount()
     }
@@ -1193,10 +1326,18 @@ public final class Buffer {
             let available = right - _x + 1
             let runLen = min(available, bytes.endIndex - idx)
             let row = _lines[_y + _yBase]
+            if _x > 0 && _x < _cols && row[_x].width == 0 && row[_x - 1].width == 2 {
+                row[_x - 1] = CharData(attribute: row[_x - 1].attribute)
+            }
+            let runEnd = _x + runLen
+            if runEnd > 0 && runEnd < _cols && row[runEnd].width == 0 && row[runEnd - 1].width == 2 {
+                row[runEnd] = CharData(attribute: row[runEnd].attribute)
+            }
             for i in 0..<runLen {
                 row[_x + i] = CharData(attribute: attribute, code: Int32(bytes[idx + i]), size: 1)
             }
             _x += runLen
+            hasPendingWrap = (_x > right)
             consumed += runLen
             idx += runLen
         }
@@ -1262,6 +1403,15 @@ public final class Buffer {
         if _x >= _cols {
             _x = _cols-1
         }
+        if !insertMode {
+            let writeEnd = min(_cols, _x + max(1, chWidth))
+            if _x > 0 && _x < _cols && bufferRow[_x].width == 0 && bufferRow[_x - 1].width == 2 {
+                bufferRow[_x - 1] = CharData(attribute: bufferRow[_x - 1].attribute)
+            }
+            if writeEnd > 0 && writeEnd < _cols && bufferRow[writeEnd].width == 0 && bufferRow[writeEnd - 1].width == 2 {
+                bufferRow[writeEnd] = CharData(attribute: bufferRow[writeEnd].attribute)
+            }
+        }
         bufferRow[_x] = charData
         _x += 1
 
@@ -1277,6 +1427,7 @@ public final class Buffer {
                 chWidth -= 1
             }
         }
+        hasPendingWrap = (_x > right)
         
     }
     

@@ -1,6 +1,23 @@
 import AppKit
+import QuartzCore
 import SwiftTerm
 import SSHMonCore
+
+private final class LiveResizeOverlayPillView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class ResizeWorkItemBox: @unchecked Sendable {
+    var pendingWinSize: DispatchWorkItem?
+    var hudAutoHide: DispatchWorkItem?
+
+    func cancelAll() {
+        pendingWinSize?.cancel()
+        pendingWinSize = nil
+        hudAutoHide?.cancel()
+        hudAutoHide = nil
+    }
+}
 
 /// The emulator owns keyboard input, selection, bracketed paste and terminal
 /// resizing. It is deliberately excluded from the monitor's drag recognizer.
@@ -73,6 +90,34 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         return false
     }
 
+    private static let winSizeCoalesceIntervalNs: UInt64 = 45_000_000
+    private static let liveResizeHUDAutoHideDelay: DispatchTimeInterval = .milliseconds(450)
+
+    private let resizeWorkItems = ResizeWorkItemBox()
+    private var lastWinSizeSentNs: UInt64 = 0
+    private var liveResizeHUDView: NSView?
+    private var liveResizeHUDLabel: NSTextField?
+    var onLiveResizeDimensionsChanged: (((cols: Int, rows: Int)?) -> Void)?
+    var isInteractiveDividerResizing = false {
+        didSet {
+            if oldValue && !isInteractiveDividerResizing {
+                scheduleLiveResizeHUDAutoHide()
+            }
+        }
+    }
+    var simulateRunningProcessForWinSizeTesting = false
+    private(set) var winSizeApplyCountForTesting = 0
+    var onPtyWindowSizeAppliedForTesting: ((winsize) -> Void)?
+    var hasPendingWinSizeForTesting: Bool { resizeWorkItems.pendingWinSize != nil }
+    var isLiveResizeHUDVisible: Bool {
+        guard let pill = liveResizeHUDView else { return false }
+        return !pill.isHidden && pill.alphaValue > 0.01
+    }
+    var liveResizeHUDText: String? {
+        guard isLiveResizeHUDVisible else { return nil }
+        return liveResizeHUDLabel?.stringValue
+    }
+
     private var scrollAccumulator = TerminalScrollAccumulator()
     private var tracking: NSTrackingArea?
     private var fadeTask: Task<Void, Never>?
@@ -87,23 +132,213 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        installSelectionAutoCopyHandler()
+        configureBackingStoreAndSelectionHandler()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        installSelectionAutoCopyHandler()
+        configureBackingStoreAndSelectionHandler()
     }
 
-    private func installSelectionAutoCopyHandler() {
+    deinit {
+        resizeWorkItems.cancelAll()
+    }
+
+    private func configureBackingStoreAndSelectionHandler() {
+        wantsLayer = true
+        layerContentsPlacement = .topLeft
+        layerContentsRedrawPolicy = .duringViewResize
+        clearsDefaultBackground = false
+        disableFullRedrawOnAnyChanges = true
         selectionCompleted = { [weak self] in
             guard let self, self.copyOnSelectEnabled else { return }
             self.copy(self)
         }
     }
 
-    override var isOpaque: Bool { false }
+    override var isOpaque: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+
+    private var isPtyRunningForWinSize: Bool {
+        process.running || simulateRunningProcessForWinSizeTesting
+    }
+
+    func applyPtyWindowSizeNow() {
+        resizeWorkItems.pendingWinSize?.cancel()
+        resizeWorkItems.pendingWinSize = nil
+        guard isPtyRunningForWinSize else { return }
+        lastWinSizeSentNs = DispatchTime.now().uptimeNanoseconds
+        var size = getWindowSize()
+        if process.running {
+            _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: process.childfd, windowSize: &size)
+        }
+        winSizeApplyCountForTesting &+= 1
+        onPtyWindowSizeAppliedForTesting?(size)
+    }
+
+    func flushPendingWindowSizeIfNeeded() {
+        guard resizeWorkItems.pendingWinSize != nil else { return }
+        applyPtyWindowSizeNow()
+    }
+
+    func cancelPendingResizeWork() {
+        let wasHUDVisible = isLiveResizeHUDVisible
+        resizeWorkItems.cancelAll()
+        if let pill = liveResizeHUDView {
+            pill.isHidden = true
+            pill.alphaValue = 0
+        }
+        if wasHUDVisible {
+            onLiveResizeDimensionsChanged?(nil)
+        }
+    }
+
+    override func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        processDelegate?.sizeChanged(source: self, newCols: newCols, newRows: newRows)
+        if inLiveResize || isInteractiveDividerResizing {
+            showLiveResizeHUD(cols: newCols, rows: newRows)
+        }
+        guard isPtyRunningForWinSize else { return }
+        let nowNs = DispatchTime.now().uptimeNanoseconds
+        let elapsedNs = nowNs >= lastWinSizeSentNs ? (nowNs - lastWinSizeSentNs) : Self.winSizeCoalesceIntervalNs
+        if !inLiveResize
+            && !isInteractiveDividerResizing
+            && elapsedNs >= Self.winSizeCoalesceIntervalNs
+            && resizeWorkItems.pendingWinSize == nil {
+            applyPtyWindowSizeNow()
+            return
+        }
+        if resizeWorkItems.pendingWinSize == nil {
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.resizeWorkItems.pendingWinSize = nil
+                self.applyPtyWindowSizeNow()
+            }
+            resizeWorkItems.pendingWinSize = item
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + .nanoseconds(Int(Self.winSizeCoalesceIntervalNs)),
+                execute: item
+            )
+        }
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        flushPendingWindowSizeIfNeeded()
+        scheduleLiveResizeHUDAutoHide()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutLiveResizeHUDIfNeeded()
+    }
+
+    private func showLiveResizeHUD(cols: Int, rows: Int) {
+        let (container, label) = ensureLiveResizeHUDView()
+        let text = "\(cols) × \(rows)"
+        if label.stringValue != text {
+            label.stringValue = text
+        }
+        let paletteIsDark = appliedColorKey?.paletteIsDark ?? true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if paletteIsDark {
+            container.layer?.backgroundColor = NSColor(srgbRed: 0.14, green: 0.17, blue: 0.21, alpha: 0.90).cgColor
+            container.layer?.borderColor = NSColor(white: 1.0, alpha: 0.16).cgColor
+            label.textColor = NSColor(white: 0.96, alpha: 1.0)
+        } else {
+            container.layer?.backgroundColor = NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 0.92).cgColor
+            container.layer?.borderColor = NSColor(white: 0.0, alpha: 0.14).cgColor
+            label.textColor = NSColor(srgbRed: 0.12, green: 0.15, blue: 0.18, alpha: 1.0)
+        }
+        container.isHidden = false
+        container.alphaValue = 1
+        CATransaction.commit()
+        layoutLiveResizeHUDIfNeeded()
+        onLiveResizeDimensionsChanged?((cols: cols, rows: rows))
+        scheduleLiveResizeHUDAutoHide()
+    }
+
+    private func scheduleLiveResizeHUDAutoHide() {
+        resizeWorkItems.hudAutoHide?.cancel()
+        resizeWorkItems.hudAutoHide = nil
+        guard isLiveResizeHUDVisible else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.resizeWorkItems.hudAutoHide = nil
+            guard let pill = self.liveResizeHUDView else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pill.isHidden = true
+            pill.alphaValue = 0
+            CATransaction.commit()
+            self.onLiveResizeDimensionsChanged?(nil)
+        }
+        resizeWorkItems.hudAutoHide = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.liveResizeHUDAutoHideDelay, execute: item)
+    }
+
+    private func ensureLiveResizeHUDView() -> (container: NSView, label: NSTextField) {
+        if let container = liveResizeHUDView, let label = liveResizeHUDLabel {
+            return (container, label)
+        }
+        let container = LiveResizeOverlayPillView(frame: .zero)
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 11
+        container.layer?.cornerCurve = .continuous
+        container.layer?.masksToBounds = true
+        container.layer?.borderWidth = 0.75
+        container.layer?.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "frame": NSNull(),
+            "hidden": NSNull(),
+            "opacity": NSNull(),
+            "backgroundColor": NSNull()
+        ]
+
+        let label = NSTextField(labelWithString: "")
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        label.alignment = .center
+        label.lineBreakMode = .byClipping
+        label.drawsBackground = false
+        label.isBordered = false
+        label.isEditable = false
+        label.isSelectable = false
+        container.addSubview(label)
+        container.isHidden = true
+        addSubview(container)
+
+        liveResizeHUDView = container
+        liveResizeHUDLabel = label
+        return (container, label)
+    }
+
+    private func layoutLiveResizeHUDIfNeeded() {
+        guard let container = liveResizeHUDView, !container.isHidden, let label = liveResizeHUDLabel else { return }
+        label.sizeToFit()
+        let labelSize = label.frame.size
+        let padX: CGFloat = 10
+        let padY: CGFloat = 4
+        let pillWidth = ceil(labelSize.width + padX * 2)
+        let pillHeight = max(22, ceil(labelSize.height + padY * 2))
+        let marginX: CGFloat = 12
+        let marginY: CGFloat = 10
+        let originX = max(marginX, bounds.width - pillWidth - marginX)
+        let originY = isFlipped
+            ? marginY
+            : max(marginY, bounds.height - pillHeight - marginY)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container.frame = NSRect(x: originX, y: originY, width: pillWidth, height: pillHeight)
+        label.frame = NSRect(
+            x: floor((pillWidth - labelSize.width) * 0.5),
+            y: floor((pillHeight - labelSize.height) * 0.5),
+            width: ceil(labelSize.width),
+            height: ceil(labelSize.height)
+        )
+        CATransaction.commit()
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -199,8 +434,23 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             super.scrollWheel(with: event)
             return
         }
-        let lines = scrollAccumulator.consume(delta: event.scrollingDeltaY,
-            precise: event.hasPreciseScrollingDeltas, rowHeight: Double(rowHeight), began: event.phase == .began)
+        if event.hasPreciseScrollingDeltas {
+            smoothScroll(
+                pixelDeltaY: event.scrollingDeltaY,
+                began: event.phase == .began,
+                ended: event.phase == .ended || event.momentumPhase == .ended
+            )
+            showScrollIndicator()
+            fadeScrollIndicator()
+            notifyViewport()
+            return
+        }
+        let lines = scrollAccumulator.consume(
+            delta: event.scrollingDeltaY,
+            precise: false,
+            rowHeight: Double(rowHeight),
+            began: event.phase == .began
+        )
         if lines > 0 { scrollUp(lines: lines) }
         else if lines < 0 { scrollDown(lines: -lines) }
         showScrollIndicator(); fadeScrollIndicator()
@@ -269,6 +519,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     func returnToLatest() {
         scrollAccumulator.reset()
         scroll(toPosition: 1)
+        subRowPixelOffset = 0
         notifyViewport()
     }
 
@@ -360,6 +611,39 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let isEditingTextField = (window?.firstResponder is NSTextView)
         let isDirectTerminalResponder = (window?.firstResponder === self) || (!isEditingTextField && ownsInputResponder)
+        if isDirectTerminalResponder && !isAlternateScreen {
+            switch event.keyCode {
+            case 126: // Cmd+Up Arrow: jump to top of scrollback
+                scrollAccumulator.reset()
+                scroll(toPosition: 0)
+                subRowPixelOffset = 0
+                showScrollIndicator()
+                fadeScrollIndicator()
+                notifyViewport()
+                return true
+            case 125: // Cmd+Down Arrow: jump to latest bottom
+                returnToLatest()
+                return true
+            case 116: // Cmd+PageUp
+                scrollAccumulator.reset()
+                pageUp()
+                subRowPixelOffset = 0
+                showScrollIndicator()
+                fadeScrollIndicator()
+                notifyViewport()
+                return true
+            case 121: // Cmd+PageDown
+                scrollAccumulator.reset()
+                pageDown()
+                subRowPixelOffset = 0
+                showScrollIndicator()
+                fadeScrollIndicator()
+                notifyViewport()
+                return true
+            default:
+                break
+            }
+        }
         if isDirectTerminalResponder {
             switch key {
             case "c":

@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -572,19 +574,17 @@ func TestDarwinZeroSubprocessCgoBasicMetrics(t *testing.T) {
 
 	netLines, ok := readDarwinNetworkLines()
 	if !ok || len(netLines) == 0 {
-		t.Fatalf("expected non-empty AF_LINK network lines from getifaddrs, got ok=%v lines=%v", ok, netLines)
+		t.Fatalf("expected non-empty active network lines from NET_RT_IFLIST2, got ok=%v lines=%v", ok, netLines)
 	}
-	hasLo0 := false
 	for _, nl := range netLines {
-		if strings.HasPrefix(nl, "lo0: ") {
-			hasLo0 = true
-			if len(strings.Fields(nl)) != 17 {
-				t.Fatalf("expected 17 tokens (iface: + 16 counters), got %q", nl)
-			}
+		fields := strings.Fields(nl)
+		if len(fields) != 17 {
+			t.Fatalf("expected 17 tokens (iface: + 16 counters), got %q", nl)
 		}
-	}
-	if !hasLo0 {
-		t.Fatalf("expected lo0 in getifaddrs network lines, got %v", netLines)
+		iface := strings.TrimSuffix(fields[0], ":")
+		if strings.HasPrefix(iface, "lo") {
+			t.Fatalf("expected loopback interface %q to be excluded, got %v", iface, netLines)
+		}
 	}
 
 	// Optional IOKit checks (gracefully tolerate Seatbelt/VM environments where IOKit properties are masked)
@@ -599,5 +599,150 @@ func TestDarwinZeroSubprocessCgoBasicMetrics(t *testing.T) {
 		if gpuPct < 0 || gpuPct > 100 {
 			t.Fatalf("expected GPU utilization in 0..100, got %v", gpuPct)
 		}
+	}
+}
+
+type parsedDarwinNetStat struct {
+	rxBytes   uint64
+	rxPackets uint64
+	rxErrors  uint64
+	txBytes   uint64
+	txPackets uint64
+	txErrors  uint64
+}
+
+func parseDarwinTestNetworkLines(t *testing.T, lines []string) map[string]parsedDarwinNetStat {
+	t.Helper()
+	out := make(map[string]parsedDarwinNetStat, len(lines))
+	for _, nl := range lines {
+		fields := strings.Fields(nl)
+		if len(fields) != 17 || !strings.HasSuffix(fields[0], ":") {
+			t.Fatalf("malformed network counter line: %q", nl)
+		}
+		name := strings.TrimSuffix(fields[0], ":")
+		if name == "" {
+			t.Fatalf("empty interface name in %q", nl)
+		}
+		if strings.HasPrefix(name, "lo") {
+			t.Fatalf("loopback interface %q must be excluded from Darwin network lines: %v", name, lines)
+		}
+		if _, dup := out[name]; dup {
+			t.Fatalf("duplicate interface %q in Darwin network lines: %v", name, lines)
+		}
+		vals := make([]uint64, 16)
+		for i := 0; i < 16; i++ {
+			v, err := strconv.ParseUint(fields[i+1], 10, 64)
+			if err != nil {
+				t.Fatalf("invalid uint64 counter %q in %q: %v", fields[i+1], nl, err)
+			}
+			vals[i] = v
+		}
+		out[name] = parsedDarwinNetStat{
+			rxBytes:   vals[0],
+			rxPackets: vals[1],
+			rxErrors:  vals[2],
+			txBytes:   vals[8],
+			txPackets: vals[9],
+			txErrors:  vals[10],
+		}
+	}
+	return out
+}
+
+func TestDarwinSinglePassNetRTIfList2CountersAndExcludesLoopback(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin-only NET_RT_IFLIST2 counter verification")
+	}
+	if _, _, cgoActive := readDarwinMachCPUTicks(); !cgoActive {
+		t.Skip("CGO_ENABLED=0; skipping cgo NET_RT_IFLIST2 verification")
+	}
+
+	lines1, ok1 := readDarwinNetworkLines()
+	if !ok1 || len(lines1) == 0 {
+		t.Fatalf("expected non-empty active interfaces from readDarwinNetworkLines, got ok=%v lines=%v", ok1, lines1)
+	}
+	snap1 := parseDarwinTestNetworkLines(t, lines1)
+	if _, hasLo0 := snap1["lo0"]; hasLo0 {
+		t.Fatalf("expected lo0 to be excluded, got %v", lines1)
+	}
+
+	time.Sleep(25 * time.Millisecond)
+
+	lines2, ok2 := readDarwinNetworkLines()
+	if !ok2 || len(lines2) == 0 {
+		t.Fatalf("expected non-empty second sample from readDarwinNetworkLines, got ok=%v lines=%v", ok2, lines2)
+	}
+	snap2 := parseDarwinTestNetworkLines(t, lines2)
+
+	shared := 0
+	nonZeroTraffic := false
+	for name, s1 := range snap1 {
+		if s1.rxBytes > 0 || s1.txBytes > 0 || s1.rxPackets > 0 || s1.txPackets > 0 {
+			nonZeroTraffic = true
+		}
+		s2, exists := snap2[name]
+		if !exists {
+			continue
+		}
+		shared++
+		if s2.rxBytes < s1.rxBytes || s2.txBytes < s1.txBytes ||
+			s2.rxPackets < s1.rxPackets || s2.txPackets < s1.txPackets {
+			t.Fatalf("expected monotonic 64-bit counters on %s: s1=%+v s2=%+v", name, s1, s2)
+		}
+	}
+	if shared == 0 {
+		t.Fatalf("expected overlapping active interfaces across samples, snap1=%v snap2=%v", lines1, lines2)
+	}
+	if !nonZeroTraffic {
+		t.Logf("note: all active interfaces currently report 0 traffic counters: %v", lines1)
+	}
+}
+
+func TestDarwinConcurrentNetworkAndHIDThermalCollection(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin-only concurrent cgo collector verification")
+	}
+	if _, _, cgoActive := readDarwinMachCPUTicks(); !cgoActive {
+		t.Skip("CGO_ENABLED=0; skipping concurrent cgo collector verification")
+	}
+
+	const workers = 8
+	const iters = 6
+	errCh := make(chan error, workers*iters*2)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for g := 0; g < workers; g++ {
+		go func(workerID int) {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				netLines, netOK := readDarwinNetworkLines()
+				if !netOK || len(netLines) == 0 {
+					errCh <- fmt.Errorf("worker %d iter %d: empty network lines (ok=%v)", workerID, i, netOK)
+					return
+				}
+				for _, nl := range netLines {
+					if strings.HasPrefix(nl, "lo") {
+						errCh <- fmt.Errorf("worker %d iter %d: unexpected loopback line %q", workerID, i, nl)
+						return
+					}
+				}
+
+				if temps, tempOK := readDarwinTemperatures(); tempOK {
+					for _, temp := range temps {
+						if temp.ID == "" || temp.Label == "" || temp.Value == "" {
+							errCh <- fmt.Errorf("worker %d iter %d: malformed temperature %+v", workerID, i, temp)
+							return
+						}
+					}
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatal(err)
 	}
 }

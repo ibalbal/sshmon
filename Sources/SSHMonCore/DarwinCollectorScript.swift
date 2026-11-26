@@ -79,19 +79,31 @@ enum DarwinCollectorScript {
         exit "$_rc"
       )
     }
+    sysctl_legacy_basic() {
+      for _oid in vm.loadavg vm.swapusage kern.memorystatus_vm_pressure_level; do
+        _v=$(sysctl -n "$_oid" 2>/dev/null)
+        [ -n "$_v" ] && printf '%s: %s\n' "$_oid" "$_v"
+      done
+    }
     """#
 
     static var basic: String { preamble + "\n" + #"""
     seq=0
+    gpu_cache=""
     while :; do
       # -F -R skips shared-library and Mach VM region walks so sampling stays lightweight (<1% CPU).
       top_out=$(top -l 2 -n 0 -F -R -s 1 2>/dev/null)
-      load_raw=$(sysctl -n vm.loadavg 2>/dev/null)
+      sys_raw=$(sysctl vm.loadavg vm.swapusage kern.memorystatus_vm_pressure_level 2>/dev/null)
+      case "$sys_raw" in
+        *vm.loadavg:*|*vm.swapusage:*|*kern.memorystatus_vm_pressure_level:*) ;;
+        *) sys_raw=$(sysctl_legacy_basic) ;;
+      esac
       vm_out=$(vm_stat 2>/dev/null)
-      swap_raw=$(sysctl -n vm.swapusage 2>/dev/null)
-      press_raw=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)
       net_out=$(netstat -ibn 2>/dev/null)
-      gpu_out=$(ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null)
+      if [ "$seq" -le 1 ] || [ $((seq % 3)) -eq 0 ]; then
+        gpu_cache=$(ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null)
+      fi
+      gpu_out="$gpu_cache"
       sample_disk=0
       ioreg_out=""
       if [ "$seq" -le 1 ] || [ $((seq % 5)) -eq 0 ]; then
@@ -99,8 +111,8 @@ enum DarwinCollectorScript {
         ioreg_out=$(ioreg -c IOBlockStorageDriver -r -l -w0 2>/dev/null)
       fi
       up=$(now_uptime)
-      printf '@TOP\n%s\n@LOAD\n%s\n@VMSTAT\n%s\n@SWAP\n%s\n@PRESS\n%s\n@NETSTAT\n%s\n@GPU\n%s\n@IOREG\n%s\n' \
-        "$top_out" "$load_raw" "$vm_out" "$swap_raw" "$press_raw" "$net_out" "$gpu_out" "$ioreg_out" |
+      printf '@TOP\n%s\n@SYSCTL\n%s\n@VMSTAT\n%s\n@NETSTAT\n%s\n@GPU\n%s\n@IOREG\n%s\n' \
+        "$top_out" "$sys_raw" "$vm_out" "$net_out" "$gpu_out" "$ioreg_out" |
       awk -v seq="$seq" -v up="$up" -v boot="$boot" -v host="$host" -v os="$os" -v kernel="$kernel" \
           -v cores="$cores" -v total="$total" -v page="$page" -v sample_disk="$sample_disk" '
     """# + LinuxCollectorScript.awkFunctions + #"""
@@ -139,6 +151,7 @@ enum DarwinCollectorScript {
           drv = 0; inStats = 0;
         }
         /^@TOP$/     { sec = "top"; next }
+        /^@SYSCTL$/  { sec = "sys"; next }
         /^@LOAD$/    { sec = "load"; next }
         /^@VMSTAT$/  { sec = "vm"; next }
         /^@SWAP$/    { sec = "swap"; next }
@@ -146,6 +159,31 @@ enum DarwinCollectorScript {
         /^@NETSTAT$/ { sec = "net"; next }
         /^@GPU$/     { sec = "gpu"; next }
         /^@IOREG$/   { sec = "io"; next }
+
+        sec == "sys" {
+          if (/^vm\.loadavg:/) {
+            line = $0;
+            sub(/^vm\.loadavg:[[:space:]]*/, "", line);
+            gsub(/[{}]/, "", line);
+            sub(/^[[:space:]]+/, "", line); sub(/[[:space:]]+$/, "", line);
+            if (line != "") load = line;
+          } else if (/^vm\.swapusage:/) {
+            sub(/^vm\.swapusage:[[:space:]]*/, "");
+            if (NF >= 9) {
+              swap_total = kb($3);
+              swap_free = kb($9);
+            }
+          } else if (/^kern\.memorystatus_vm_pressure_level:/) {
+            line = $0;
+            sub(/^kern\.memorystatus_vm_pressure_level:[[:space:]]*/, "", line);
+            sub(/[[:space:]]+$/, "", line);
+            if (line ~ /^[0-9]+$/) {
+              pv = line + 0;
+              if (pv > 0) { mem_press = pv; has_press = 1; }
+            }
+          }
+          next
+        }
 
         sec == "top" && /^CPU usage:/ {
           for (i = 1; i <= NF; i++) {

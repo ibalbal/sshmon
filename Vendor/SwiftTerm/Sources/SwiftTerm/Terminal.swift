@@ -860,7 +860,7 @@ open class Terminal {
         // correct the savedY cursor to follow changes to y
         let dy = normalBuffer.savedY - normalBuffer.y
         normalBuffer.resize (newCols: newColumns, newRows: newRows)
-        normalBuffer.savedY = normalBuffer.y + dy
+        normalBuffer.savedY = max(0, min(normalBuffer.y + dy, newRows - 1))
         
         altBuffer.resize (newCols: newColumns, newRows: newRows)
 
@@ -1567,12 +1567,33 @@ open class Terminal {
         cmdLineFeedBasic ()
     }
     
+    private func clearPendingWrapForVerticalMotion ()
+    {
+        if marginMode {
+            if buffer.hasPendingWrap && buffer.x == buffer.marginRight + 1 {
+                buffer.x = buffer.marginRight
+            }
+        } else if buffer.x >= cols {
+            buffer.x = cols - 1
+        }
+        buffer.hasPendingWrap = false
+    }
+
+    private func canScrollAtCurrentColumn () -> Bool
+    {
+        guard marginMode else {
+            return true
+        }
+        return buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight
+    }
+
     func cmdLineFeedBasic ()
     {
         let buffer = self.buffer
         let by = buffer.y
-        
-        let canScroll = buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight
+
+        clearPendingWrapForVerticalMotion ()
+        let canScroll = canScrollAtCurrentColumn ()
         
         if by == buffer.scrollBottom {
             if canScroll {
@@ -1581,11 +1602,6 @@ open class Terminal {
         } else if by == rows - 1 {
         } else {
                 buffer.y = by + 1
-        }
-        
-        // If the end of the line is hit, prevent this action from wrapping around to the next line.
-        if buffer.x >= cols {
-            buffer.x -= 1
         }
         
         // This event is emitted whenever the terminal outputs a LF or NL.
@@ -5291,13 +5307,14 @@ open class Terminal {
     // ESC D Index (Index is 0x84) - IND
     func cmdIndex ()
     {
+        clearPendingWrapForVerticalMotion ()
         restrictCursor()
 
         let buffer = self.buffer
         let newY = buffer.y + 1
 
         // When left/right margins are active, only scroll if cursor is within margins
-        let canScroll = buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight
+        let canScroll = canScrollAtCurrentColumn ()
 
         if newY > buffer.scrollBottom {
             if canScroll {
@@ -5305,10 +5322,6 @@ open class Terminal {
             }
         } else {
             buffer.y = newY
-        }
-        // If the end of the line is hit, prevent this action from wrapping around to the next line
-        if buffer.x > cols {
-            buffer.x -= 1
         }
     }
     
@@ -5914,10 +5927,11 @@ open class Terminal {
     func reverseIndex ()
     {
         let buffer = self.buffer
+        clearPendingWrapForVerticalMotion ()
         restrictCursor()
 
         // When left/right margins are active, only scroll if cursor is within margins
-        let canScroll = buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight
+        let canScroll = canScrollAtCurrentColumn ()
 
         if buffer.y == buffer.scrollTop {
             if canScroll {

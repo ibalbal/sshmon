@@ -194,6 +194,12 @@ final class TerminalRowCacheIdentityTests: XCTestCase {
         view.feed(text: "\u{1b}[?2026l")
 
         // Verify bottom remainder gap below `exactRows` has NO out-of-viewport row (`yDisp + rows`) drawn into it
+        let outOfViewportRow = targetYDisp + exactRows
+        if outOfViewportRow < term.buffer.lines.count {
+            let brightCell = CharData(attribute: Attribute(fg: .defaultInvertedColor, bg: .trueColor(red: 245, green: 245, blue: 245), style: .inverse), scalar: UnicodeScalar(0x2588)!, size: 1)
+            term.buffer.lines[outOfViewportRow].fill(with: brightCell)
+        }
+        view.needsDisplay = true
         view.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -201,10 +207,14 @@ final class TerminalRowCacheIdentityTests: XCTestCase {
         let gapY = Int(view.bounds.height) - 2
         if gapY >= Int(CGFloat(exactRows) * cellH) + 2 {
             let pixel = try XCTUnwrap(rep.colorAt(x: 20, y: gapY)?.usingColorSpace(.sRGB))
+            let expectedBg = try XCTUnwrap(view.nativeBackgroundColor.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(pixel.alphaComponent, 0.95)
             XCTAssertLessThan(
-                pixel.alphaComponent,
-                0.05,
-                "Scrolled-up terminal must not draw out-of-viewport row (yDisp + rows) into the bottom remainder strip"
+                abs(pixel.redComponent - expectedBg.redComponent)
+                    + abs(pixel.greenComponent - expectedBg.greenComponent)
+                    + abs(pixel.blueComponent - expectedBg.blueComponent),
+                0.08,
+                "Scrolled-up terminal must fill bottom remainder strip with solid background, never out-of-viewport row (yDisp + rows)"
             )
         }
 

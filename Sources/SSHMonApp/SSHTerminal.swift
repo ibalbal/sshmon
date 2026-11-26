@@ -43,6 +43,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             self.metalRendererEnabled = metalRendererEnabled
         }
     }
+    @MainActor
+    @Observable
+    final class ViewportDimensionsState {
+        var columns = 80
+        var rows = 24
+    }
+    static let busyTitleLeaseDurationMilliseconds = 15_000
     nonisolated static let metalRendererDefaultsKey = "terminal.metalRenderer.v1"
 
     nonisolated static func preferredMetalRendererEnabled(defaults: UserDefaults? = .standard) -> Bool {
@@ -70,6 +77,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     let isDemo: Bool
     let terminal: SSHShellView
     let canvasState: CanvasViewState
+    let dimensionsState = ViewportDimensionsState()
     let tabState = TerminalTabState()
 
     private(set) var status: Status {
@@ -87,8 +95,14 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         get { tabState.message }
         set { if tabState.message != newValue { tabState.message = newValue } }
     }
-    private(set) var columns = 80
-    private(set) var rows = 24
+    private(set) var columns: Int {
+        get { dimensionsState.columns }
+        set { if dimensionsState.columns != newValue { dimensionsState.columns = newValue } }
+    }
+    private(set) var rows: Int {
+        get { dimensionsState.rows }
+        set { if dimensionsState.rows != newValue { dimensionsState.rows = newValue } }
+    }
     private(set) var fontSize: CGFloat
     private(set) var historyOffset = 0
     private(set) var hasNewOutput = false
@@ -219,6 +233,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored private(set) var streamQuietTask: Task<Void, Never>?
     @ObservationIgnored private var streamQuietToken = UUID()
     @ObservationIgnored private var busyTitleLeaseTask: Task<Void, Never>?
+    var hasActiveBusyTitleLeaseForTesting: Bool { busyTitleLeaseTask != nil }
     @ObservationIgnored private var busyTitleLeaseToken = UUID()
     @ObservationIgnored private var progressTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var progressTimeoutToken = UUID()
@@ -298,7 +313,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
                       let currentIdx = list.firstIndex(where: { $0.id == sessionID }) else { return }
                 let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
                 let target = list[nextIdx]
-                target.markRead()
+                target.splitContainer.markAllRead()
                 selectTab(target.id)
             case .selectIndex(let oneBased):
                 let list = tabsProvider()
@@ -306,7 +321,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
                 let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
                 guard list.indices.contains(targetIdx) else { return }
                 let target = list[targetIdx]
-                target.markRead()
+                target.splitContainer.markAllRead()
                 selectTab(target.id)
             }
         }
@@ -716,6 +731,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             companion.metalRendererEnabled = metalRendererEnabled
             companion.terminal.metalRendererEnabled = metalRendererEnabled
         }
+        if companion.autoReconnectEnabled != autoReconnectEnabled {
+            companion.autoReconnectEnabled = autoReconnectEnabled
+        }
+        if companion.antiIdleEnabled != antiIdleEnabled {
+            companion.antiIdleEnabled = antiIdleEnabled
+        }
         companion.refreshDimensions()
         return companion
     }
@@ -776,6 +797,34 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         companion.terminal.upgradePeerDirectRequested = { [weak self] in
             self?.onUpgradePeerDirect?()
         }
+        companion.terminal.fontAdjustment = { [weak self, weak companion] amount in
+            guard let self else { companion?.changeFont(by: amount); return }
+            self.changeFont(by: amount)
+        }
+        companion.terminal.resetFontRequested = { [weak self, weak companion] in
+            guard let self else { companion?.resetFont(); return }
+            self.resetFont()
+        }
+        companion.terminal.toggleOptionAsMetaRequested = { [weak self, weak companion] in
+            guard let self else { companion?.toggleOptionAsMeta(); return }
+            self.toggleOptionAsMeta()
+        }
+        companion.terminal.toggleCopyOnSelectRequested = { [weak self, weak companion] in
+            guard let self else { companion?.toggleCopyOnSelect(); return }
+            self.toggleCopyOnSelect()
+        }
+        companion.terminal.toggleAllowOSC52Requested = { [weak self, weak companion] in
+            guard let self else { companion?.toggleAllowOSC52Clipboard(); return }
+            self.toggleAllowOSC52Clipboard()
+        }
+        companion.terminal.toggleAllowMouseReportingRequested = { [weak self, weak companion] in
+            guard let self else { companion?.toggleAllowMouseReporting(); return }
+            self.toggleAllowMouseReporting()
+        }
+        companion.terminal.toggleRightClickMouseReportingRequested = { [weak self, weak companion] in
+            guard let self else { companion?.toggleAllowRightClickMouseReporting(); return }
+            self.toggleAllowRightClickMouseReporting()
+        }
         companion.terminal.toggleMetalRendererRequested = { [weak self, weak companion] in
             guard let self else {
                 companion?.toggleMetalRenderer()
@@ -783,8 +832,24 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             }
             self.toggleMetalRenderer()
         }
-        companion.onRemoteDirectoryChanged = { [weak self] path in
-            self?.onRemoteDirectoryChanged?(path)
+        companion.didConnect = { [weak self] in
+            self?.didConnect?()
+        }
+        companion.onHeuristicDirectoryChanged = { [weak self] dir in
+            self?.onHeuristicDirectoryChanged?(dir)
+        }
+        companion.shouldLiveSyncDirectory = { [weak self, weak companion] in
+            guard let self, let companion else { return false }
+            return self.splitContainer.focusedSessionID == companion.id && (self.shouldLiveSyncDirectory?() ?? false)
+        }
+        companion.onRemoteDirectoryChanged = { [weak self, weak companion] path in
+            guard let self, let companion else { return }
+            let isActivePane = !self.splitContainer.hasSplits
+                || self.splitContainer.focusedSessionID == companion.id
+                || self.splitContainer.displaySession.id == companion.id
+            if isActivePane {
+                self.onRemoteDirectoryChanged?(path)
+            }
         }
     }
 
@@ -845,6 +910,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     // MARK: - Connection & Viewport Lifecycle
 
     func prepareViewport(windowSize: CGSize, monitorWidth: CGFloat, sftpWidth: CGFloat = 0) {
+        guard _splitContainer?.hasSplits != true else { return }
         let monitorDivider: CGFloat = monitorWidth > 0.5 ? 1 : 0
         let sftpDivider: CGFloat = sftpWidth > 0.5 ? 1 : 0
         let paneWidth = windowSize.width - monitorWidth - sftpWidth - monitorDivider - sftpDivider
@@ -854,6 +920,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         if terminal.frame.size != targetFrame.size {
             terminal.frame = targetFrame
             refreshDimensions()
+        }
+        let display = splitContainer.displaySession
+        if display !== self, display.terminal.superview == nil, display.terminal.frame.size != targetFrame.size {
+            display.terminal.frame = targetFrame
+            display.refreshDimensions()
         }
     }
 
@@ -1011,6 +1082,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         activityMachine.resetForLifecycle()
         syncActivityMachineToTabState()
         pendingMultilinePaste = nil
+        terminal.cancelPendingResizeWork()
         connectionDriver.cancelAll(terminateTerminal: terminal)
         if !isDemo { status = hasStarted ? .ended : .idle }
         reconcileActivityTransition()
@@ -1166,6 +1238,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func toggleOptionAsMeta() {
         optionAsMeta.toggle()
         terminal.optionAsMetaKey = optionAsMeta
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.optionAsMeta != optionAsMeta {
+                companion.optionAsMeta = optionAsMeta
+                companion.terminal.optionAsMetaKey = optionAsMeta
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1176,6 +1254,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         confirmMultilinePaste.toggle()
         terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
         if !confirmMultilinePaste { pendingMultilinePaste = nil }
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.confirmMultilinePaste != confirmMultilinePaste {
+                companion.confirmMultilinePaste = confirmMultilinePaste
+                companion.terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
+                if !confirmMultilinePaste { companion.pendingMultilinePaste = nil }
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredConfirmMultilinePaste(confirmMultilinePaste)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1185,6 +1270,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func toggleCopyOnSelect() {
         copyOnSelect.toggle()
         terminal.copyOnSelectEnabled = copyOnSelect
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.copyOnSelect != copyOnSelect {
+                companion.copyOnSelect = copyOnSelect
+                companion.terminal.copyOnSelectEnabled = copyOnSelect
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredCopyOnSelect(copyOnSelect)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1194,6 +1285,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func toggleAllowOSC52Clipboard() {
         allowOSC52Clipboard.toggle()
         terminal.allowOSC52ClipboardEnabled = allowOSC52Clipboard
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.allowOSC52Clipboard != allowOSC52Clipboard {
+                companion.allowOSC52Clipboard = allowOSC52Clipboard
+                companion.terminal.allowOSC52ClipboardEnabled = allowOSC52Clipboard
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredAllowOSC52Clipboard(allowOSC52Clipboard)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1203,6 +1300,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func toggleAllowMouseReporting() {
         allowMouseReporting.toggle()
         terminal.allowMouseReporting = allowMouseReporting
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.allowMouseReporting != allowMouseReporting {
+                companion.allowMouseReporting = allowMouseReporting
+                companion.terminal.allowMouseReporting = allowMouseReporting
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredAllowMouseReporting(allowMouseReporting)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1212,6 +1315,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func toggleAllowRightClickMouseReporting() {
         allowRightClickMouseReporting.toggle()
         terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.allowRightClickMouseReporting != allowRightClickMouseReporting {
+                companion.allowRightClickMouseReporting = allowRightClickMouseReporting
+                companion.terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredRightClickMouseReporting(allowRightClickMouseReporting)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1228,6 +1337,14 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         if !autoReconnectEnabled {
             cancelAutoReconnectState()
         }
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.autoReconnectEnabled != autoReconnectEnabled {
+                companion.autoReconnectEnabled = autoReconnectEnabled
+                if !autoReconnectEnabled {
+                    companion.cancelAutoReconnectState()
+                }
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredAutoReconnect(autoReconnectEnabled)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1240,6 +1357,16 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             startAntiIdleIfNeeded()
         } else {
             stopAntiIdle()
+        }
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.antiIdleEnabled != antiIdleEnabled {
+                companion.antiIdleEnabled = antiIdleEnabled
+                if antiIdleEnabled {
+                    companion.startAntiIdleIfNeeded()
+                } else {
+                    companion.stopAntiIdle()
+                }
+            }
         }
         if !isDemo {
             SSHTerminalAppearance.savePreferredAntiIdleEnabled(antiIdleEnabled)
@@ -1284,7 +1411,17 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         if disableFuturePrompts && confirmMultilinePaste {
             confirmMultilinePaste = false
             terminal.confirmMultilinePasteEnabled = false
-            if !isDemo { SSHTerminalAppearance.savePreferredConfirmMultilinePaste(false) }
+            if let companions = _splitContainer?.companions {
+                for companion in companions where companion.confirmMultilinePaste {
+                    companion.confirmMultilinePaste = false
+                    companion.terminal.confirmMultilinePasteEnabled = false
+                    companion.pendingMultilinePaste = nil
+                }
+            }
+            if !isDemo {
+                SSHTerminalAppearance.savePreferredConfirmMultilinePaste(false)
+                NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+            }
         }
         terminal.sendPasteTextDirectly(staged.text)
     }
@@ -1745,7 +1882,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
                 defer {
                     if let self, self.busyTitleLeaseToken == token { self.busyTitleLeaseTask = nil }
                 }
-                do { try await Task.sleep(for: .milliseconds(2_200)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(Self.busyTitleLeaseDurationMilliseconds)) } catch { return }
                 guard let self, !Task.isCancelled, self.busyTitleLeaseToken == token else { return }
                 if self.oscTitleHint == .busy {
                     self.oscTitleHint = .none
@@ -1855,7 +1992,15 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             fullRemoteDirectory = fullNext
             if !fullNext.isEmpty { lastConnectedDirectory = fullNext }
             directoryTracker.recordDirectorySequenceIncrement()
-            if !fullNext.isEmpty { onRemoteDirectoryChanged?(fullNext) }
+            let canDriveDirectorySync: Bool
+            if let container = _splitContainer, container.hasSplits {
+                canDriveDirectorySync = container.focusedSessionID == id || container.displaySession.id == id
+            } else if let container = _splitContainer {
+                canDriveDirectorySync = container.displaySession.id == id
+            } else {
+                canDriveDirectorySync = true
+            }
+            if !fullNext.isEmpty && canDriveDirectorySync { onRemoteDirectoryChanged?(fullNext) }
         }
     }
 
@@ -1897,6 +2042,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     func resolveCurrentRemoteDirectory() async -> String? {
+        if let container = _splitContainer {
+            let active = container.displaySession
+            if active !== self {
+                return await active.resolveCurrentRemoteDirectory()
+            }
+        }
         if isDemo {
             if !fullRemoteDirectory.isEmpty { return fullRemoteDirectory }
             if !directoryTracker.oscPromptDirectory.isEmpty { return directoryTracker.oscPromptDirectory }
@@ -1917,6 +2068,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     func insertEscapedPath(_ path: String) {
+        if let container = _splitContainer {
+            let active = container.displaySession
+            if active !== self {
+                active.insertEscapedPath(path)
+                return
+            }
+        }
         guard status == .connected && terminal.acceptsShellInput else { return }
         let escaped = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' "
         terminal.send(source: terminal, data: Array(escaped.utf8)[...])
@@ -2189,6 +2347,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         status = exitCode == 0 ? .ended : .failed
         message = exitCode == 0 ? "" : "SSH 会话已中断，输出已保留。"
         terminal.acceptsShellInput = false
+        terminal.cancelPendingResizeWork()
         connectionDriver.disconnectActiveConnection()
         terminal.feed(text: "\r\n\u{1b}[90m会话已结束。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
         reconcileActivityTransition()

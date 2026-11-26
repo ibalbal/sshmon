@@ -512,10 +512,18 @@ final class SSHTerminalTests: XCTestCase {
         XCTAssertGreaterThan(invertedColor.alphaComponent, 0.95, "SGR 7 inverse background must be opaque")
         XCTAssertGreaterThan(invertedColor.redComponent, 0.75, "SGR 7 inverse background must swap to foreground light tone")
 
-        // Row 2 (default un-inverted empty space) must stay transparent for HUD vibrance.
+        // Row 2 (default un-inverted empty space) must render the solid opaque terminal background without flicker.
         let emptyY = Int(terminal.rowHeight * 2.5)
         let defaultColor = try XCTUnwrap(rep.colorAt(x: max(2, invX), y: emptyY)?.usingColorSpace(.sRGB))
-        XCTAssertLessThan(defaultColor.alphaComponent, 0.05, "Un-inverted default background must remain transparent")
+        let expectedBg = try XCTUnwrap(terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(defaultColor.alphaComponent, 0.95, "Opaque terminal backing must fill default cells solidly")
+        XCTAssertLessThan(
+            abs(defaultColor.redComponent - expectedBg.redComponent)
+                + abs(defaultColor.greenComponent - expectedBg.greenComponent)
+                + abs(defaultColor.blueComponent - expectedBg.blueComponent),
+            0.08,
+            "Un-inverted default cell must match nativeBackgroundColor"
+        )
         XCTAssertEqual(terminal.appearance?.name, .darkAqua)
     }
 
@@ -696,9 +704,9 @@ final class SSHTerminalTests: XCTestCase {
             isDemo: true,
             presenter: AuthenticationPresenter()
         )
-        XCTAssertTrue(session.terminal.clearsDefaultBackground)
-        XCTAssertFalse(session.terminal.disableFullRedrawOnAnyChanges,
-                       "Transparent terminal backing must composite full bounds via cached shaped glyph runs to avoid RGBA8Uint partial-tile artifacts")
+        XCTAssertFalse(session.terminal.clearsDefaultBackground)
+        XCTAssertTrue(session.terminal.disableFullRedrawOnAnyChanges,
+                      "Opaque terminal backing must keep partial dirty-rect fast path enabled for flicker-free iTerm2-grade rendering")
 
         // Verify no proportional 2-cell Nerd Font families leak into options or cascade list
         let proportionalBlacklist: Set<String> = [
@@ -1011,8 +1019,8 @@ final class SSHTerminalTests: XCTestCase {
         session.refreshDimensions()
         let cols = session.columns
         XCTAssertGreaterThan(cols, 40)
-        XCTAssertTrue(session.terminal.clearsDefaultBackground)
-        XCTAssertFalse(session.terminal.disableFullRedrawOnAnyChanges)
+        XCTAssertFalse(session.terminal.clearsDefaultBackground)
+        XCTAssertTrue(session.terminal.disableFullRedrawOnAnyChanges)
 
         let spy = TerminalOutputSpy(forwardTo: session.terminal.terminalDelegate)
         session.terminal.terminalDelegate = spy
@@ -1932,6 +1940,7 @@ final class SSHTerminalTests: XCTestCase {
 
         let scaleX = CGFloat(rep.pixelsWide) / max(1, tab1.terminal.bounds.width)
         let scaleY = CGFloat(rep.pixelsHigh) / max(1, tab1.terminal.bounds.height)
+        let expectedBg = try XCTUnwrap(tab1.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
         func rowHasGlyphInk(_ row: Int) -> Bool {
             let minY = max(0, Int(floor(CGFloat(row) * tab1.terminal.rowHeight * scaleY)) + 1)
             let maxY = min(rep.pixelsHigh, Int(ceil(CGFloat(row + 1) * tab1.terminal.rowHeight * scaleY)) - 1)
@@ -1939,9 +1948,13 @@ final class SSHTerminalTests: XCTestCase {
             guard minY < maxY, maxX > 2 else { return false }
             for y in minY..<maxY {
                 for x in 2..<maxX {
-                    if let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                       pixel.alphaComponent > 0.25 {
-                        return true
+                    if let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
+                        let delta = abs(pixel.redComponent - expectedBg.redComponent)
+                            + abs(pixel.greenComponent - expectedBg.greenComponent)
+                            + abs(pixel.blueComponent - expectedBg.blueComponent)
+                        if delta > 0.18 {
+                            return true
+                        }
                     }
                 }
             }
@@ -1950,7 +1963,7 @@ final class SSHTerminalTests: XCTestCase {
 
         XCTAssertTrue(rowHasGlyphInk(0), "Row 0 glyph ink must stay intact after partial dirty-rect update on row 9")
         XCTAssertTrue(rowHasGlyphInk(9), "Row 9 glyph ink must render cleanly after single-character update")
-        XCTAssertFalse(rowHasGlyphInk(12), "Blank row 12 on transparent terminal must remain uncorrupted")
+        XCTAssertFalse(rowHasGlyphInk(12), "Blank row 12 on opaque terminal must remain uncorrupted")
 
         await model.shutdown()
     }

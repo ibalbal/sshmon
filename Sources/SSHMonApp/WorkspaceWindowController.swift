@@ -65,7 +65,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         return []
     }
     var hasActiveConnections: Bool {
-        openTabs.contains { !$0.isDemo && ($0.status == .connected || $0.status == .connecting) }
+        openTabs.reduce(0) { $0 + $1.splitContainer.activeConnectionCount } > 0
     }
 
     init(model: AppModel, initialHostID: UUID, cascadeOffset: CGFloat = 0) {
@@ -121,11 +121,8 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         window.minSize = NSSize(width: 580, height: 360)
         window.delegate = self
         window.onInputFocusChanged = { [weak self] _ in
-            guard let self, let terminal = self.terminalSession else { return }
-            let focused = self.window.isKeyWindow && terminal.terminal.ownsInputResponder
-            if terminal.inputFocused != focused {
-                terminal.inputFocused = focused
-            }
+            guard let self, let terminalSession = self.terminalSession else { return }
+            terminalSession.splitContainer.syncInputFocus(windowIsKey: self.window.isKeyWindow)
         }
         updateWindowTitle()
     }
@@ -143,7 +140,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     func applyAppearance(_ appearance: PanelAppearance) {
         window.appearance = appearance.nativeAppearance
         for tab in openTabs {
-            tab.refreshAppearance()
+            tab.splitContainer.refreshAllPaneAppearances()
         }
     }
 
@@ -174,7 +171,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
 
         currentHostID = hostID
         terminalSession?.isPresented = false
-        terminalSession?.inputFocused = false
+        terminalSession?.splitContainer.syncInputFocus(windowIsKey: false)
         terminalSession = target
         target.isPresented = true
         model.setActiveTerminalTab(target.id)
@@ -191,7 +188,8 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         target.activate(in: window, focus: focus)
         window.contentView?.layoutSubtreeIfNeeded()
         if focus {
-            window.makeFirstResponder(target.terminal)
+            let focusTarget = target.splitContainer.displaySession
+            window.makeFirstResponder(focusTarget.terminal)
         }
     }
 
@@ -209,7 +207,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         if let hostTab = openTabs.first(where: { $0.id == model.activeTerminalByHost[hostID] && $0.server.id == hostID })
             ?? openTabs.first(where: { $0.server.id == hostID }) {
             terminalSession?.isPresented = false
-            terminalSession?.inputFocused = false
+            terminalSession?.splitContainer.syncInputFocus(windowIsKey: false)
             terminalSession = hostTab
             hostTab.isPresented = true
             model.setActiveTerminalTab(hostTab.id)
@@ -223,7 +221,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         guard let target = openTabs.first(where: { $0.id == tabID }) else { return }
         currentHostID = target.server.id
         terminalSession?.isPresented = false
-        terminalSession?.inputFocused = false
+        terminalSession?.splitContainer.syncInputFocus(windowIsKey: false)
         terminalSession = target
         target.isPresented = true
         model.setActiveTerminalTab(target.id)
@@ -280,7 +278,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         let currentIdx = terminalSession.flatMap { active in openTabs.firstIndex(where: { $0.id == active.id }) } ?? 0
         let nextIdx = (currentIdx + delta % openTabs.count + openTabs.count) % openTabs.count
         let target = openTabs[nextIdx]
-        target.markRead()
+        target.splitContainer.markAllRead()
         selectTab(target.id)
     }
 
@@ -289,7 +287,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         let targetIdx = oneBased == 9 ? (openTabs.count - 1) : (oneBased - 1)
         guard openTabs.indices.contains(targetIdx) else { return }
         let target = openTabs[targetIdx]
-        target.markRead()
+        target.splitContainer.markAllRead()
         selectTab(target.id)
     }
 
@@ -370,7 +368,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             // SFTP remains active: disconnect/hide terminal tabs or keep SFTP open
             for tab in openTabs {
                 tab.isPresented = false
-                tab.inputFocused = false
+                tab.splitContainer.syncInputFocus(windowIsKey: false)
             }
             terminalSession = nil
             window.makeFirstResponder(nil)
@@ -397,7 +395,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         openTabs.removeAll { $0.server.id == hostID }
         for tab in removedTabs {
             tab.isPresented = false
-            tab.inputFocused = false
+            tab.splitContainer.syncInputFocus(windowIsKey: false)
         }
         if terminalSession?.server.id == hostID {
             terminalSession = openTabs.last
@@ -424,7 +422,8 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         onWindowStateChanged?(true)
         if let terminalSession {
-            window.makeFirstResponder(terminalSession.terminal)
+            let focusTarget = terminalSession.splitContainer.displaySession
+            window.makeFirstResponder(focusTarget.terminal)
         }
     }
 
@@ -471,7 +470,8 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         onWindowStateChanged?(true)
         window.makeKeyAndOrderFront(nil)
         if focusTerminal, let terminalSession {
-            window.makeFirstResponder(terminalSession.terminal)
+            let focusTarget = terminalSession.splitContainer.displaySession
+            window.makeFirstResponder(focusTarget.terminal)
         }
     }
 
@@ -621,7 +621,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         if isForceClosing {
             return true
         }
-        let activeCount = openTabs.filter { !$0.isDemo && ($0.status == .connected || $0.status == .connecting) }.count
+        let activeCount = openTabs.reduce(0) { $0 + $1.splitContainer.activeConnectionCount }
         guard activeCount > 0 else {
             cleanupOwnedSessions()
             return true
@@ -656,14 +656,11 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        if let terminalSession {
-            let focused = terminalSession.terminal.ownsInputResponder
-            if terminalSession.inputFocused != focused { terminalSession.inputFocused = focused }
-        }
+        terminalSession?.splitContainer.syncInputFocus(windowIsKey: true)
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        terminalSession?.inputFocused = false
+        terminalSession?.splitContainer.syncInputFocus(windowIsKey: false)
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -681,7 +678,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
                 sftpExpanded: sftpSession != nil,
                 sftpWidth: sftpWidth
             )
-            terminalSession.refreshDimensions()
+            terminalSession.splitContainer.refreshAllPaneDimensions()
         } else if sftpSession != nil {
             sftpWidth = ServerDetailLayout.sftpWidthBudget(
                 windowWidth: window.frame.width,

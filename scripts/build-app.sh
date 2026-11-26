@@ -98,31 +98,55 @@ PLIST
   /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" "$widget_entitlements"
   /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups:0 string $app_group" "$widget_entitlements"
 
-  widget_candidates=()
-  if [[ "$configuration" == "release" ]]; then
-    widget_candidates+=(
-      "$PWD/.build/XcodeDerivedData/Build/Products/Release/SSHMonWidget.appex"
-      "$PWD/.build/XcodeDerivedData/Build/Products/Debug/SSHMonWidget.appex"
-    )
-  else
-    widget_candidates+=(
-      "$PWD/.build/XcodeDerivedData/Build/Products/Debug/SSHMonWidget.appex"
-      "$PWD/.build/XcodeDerivedData/Build/Products/Release/SSHMonWidget.appex"
-    )
-  fi
-  for extra_cand in "$PWD"/.build/XcodeDerivedData/Build/Products/*/SSHMonWidget.appex; do
-    if [[ -d "$extra_cand" ]]; then
-      widget_candidates+=("$extra_cand")
+  find_widget_bundle() {
+    local candidates=()
+    if [[ "$configuration" == "release" ]]; then
+      candidates+=(
+        "$PWD/.build/XcodeDerivedData/Build/Products/Release/SSHMonWidget.appex"
+        "$PWD/.build/XcodeDerivedData/Build/Products/Debug/SSHMonWidget.appex"
+      )
+    else
+      candidates+=(
+        "$PWD/.build/XcodeDerivedData/Build/Products/Debug/SSHMonWidget.appex"
+        "$PWD/.build/XcodeDerivedData/Build/Products/Release/SSHMonWidget.appex"
+      )
     fi
-  done
+    local extra_cand
+    for extra_cand in "$PWD"/.build/XcodeDerivedData/Build/Products/*/SSHMonWidget.appex; do
+      if [[ -d "$extra_cand" ]]; then
+        candidates+=("$extra_cand")
+      fi
+    done
+    local cand
+    for cand in "${candidates[@]}"; do
+      if [[ -d "$cand" ]]; then
+        printf '%s' "$cand"
+        return 0
+      fi
+    done
+    return 0
+  }
 
-  found_widget_src=""
-  for cand in "${widget_candidates[@]}"; do
-    if [[ -d "$cand" ]]; then
-      found_widget_src="$cand"
-      break
+  found_widget_src="$(find_widget_bundle)"
+  if [[ -z "$found_widget_src" ]] && command -v xcodebuild >/dev/null 2>&1 && [[ -f "$PWD/scripts/generate-xcode-project.py" ]]; then
+    xcode_cfg="Debug"
+    if [[ "$configuration" == "release" ]]; then
+      xcode_cfg="Release"
     fi
-  done
+    if [[ ! -d "$PWD/SSHMon.xcodeproj" ]] && command -v python3 >/dev/null 2>&1; then
+      python3 ./scripts/generate-xcode-project.py >/dev/null 2>&1 || true
+    fi
+    if [[ -d "$PWD/SSHMon.xcodeproj" ]]; then
+      xcodebuild \
+        -project "$PWD/SSHMon.xcodeproj" \
+        -target SSHMonWidget \
+        -configuration "$xcode_cfg" \
+        -derivedDataPath "$PWD/.build/XcodeDerivedData" \
+        CODE_SIGNING_ALLOWED=NO \
+        build >/dev/null 2>&1 || true
+      found_widget_src="$(find_widget_bundle)"
+    fi
+  fi
 
   if [[ -n "$found_widget_src" ]]; then
     mkdir -p "$app_dir/Contents/PlugIns"

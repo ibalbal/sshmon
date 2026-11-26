@@ -201,6 +201,17 @@ public final class BufferLine: CustomDebugStringConvertible {
         return false
     }
 
+    /// Cleans up orphaned half-cells when mutating `[start..<end]` would cleave a 2-cell wide character.
+    private func sanitizeWideBoundariesBeforeMutation(start: Int, end: Int) {
+        guard start < end, dataSize > 0 else { return }
+        if start > 0 && start < dataSize && data[start].width == 0 && data[start - 1].width == 2 {
+            data[start - 1] = CharData(attribute: data[start - 1].attribute)
+        }
+        if end > 0 && end < dataSize && data[end].width == 0 && data[end - 1].width == 2 {
+            data[end] = CharData(attribute: data[end].attribute)
+        }
+    }
+
     /// Repeatedly inserts a CharData elements into the buffer line.
     /// - Parameters:
     ///  - pos: position where to insert the data
@@ -208,8 +219,10 @@ public final class BufferLine: CustomDebugStringConvertible {
     ///  - fillData: the data that will be filled into the line
     public func insertCells (pos: Int, n: Int, rightMargin: Int, fillData: CharData)
     {
-        let len = rightMargin + 1
+        let len = min(dataSize, rightMargin + 1)
+        guard len > 0, n > 0 else { return }
         let pos = pos % len
+        sanitizeWideBoundariesBeforeMutation(start: pos, end: len)
         if n < len - pos {
             for i in (0..<len-pos-n).reversed() {
                 data [pos+n+i] = data [pos+i]
@@ -222,23 +235,32 @@ public final class BufferLine: CustomDebugStringConvertible {
                 data [i] = fillData
             }
         }
+        if data[len - 1].width == 2 {
+            data[len - 1] = CharData(attribute: data[len - 1].attribute)
+        }
         renderVersion &+= 1
     }
 
     /// Removes the cells at the specified position, shifting data leftwards
     public func deleteCells (pos: Int, n: Int, rightMargin: Int, fillData: CharData)
     {
-        let len = rightMargin + 1
+        let len = min(dataSize, rightMargin + 1)
+        guard len > 0, n > 0 else { return }
         let p = pos % len
+        sanitizeWideBoundariesBeforeMutation(start: p, end: len)
+        let shiftEnd = min(len, p + n)
+        if shiftEnd < len && data[shiftEnd].width == 0 && shiftEnd > 0 && data[shiftEnd - 1].width == 2 {
+            data[shiftEnd] = CharData(attribute: data[shiftEnd].attribute)
+        }
         if n < len - p {
-            for i in 0..<len-pos-n {
-                data [pos+i] = data [pos+n+i]
+            for i in 0..<len-p-n {
+                data [p+i] = data [p+n+i]
             }
             for i in len-n..<len {
                 data [i] = fillData
             }
         } else {
-            for i in pos..<len {
+            for i in p..<len {
                 data [i] = fillData
             }
         }
@@ -249,8 +271,12 @@ public final class BufferLine: CustomDebugStringConvertible {
     public func replaceCells (start: Int, end: Int, fillData : CharData)
     {
         let length = dataSize
-        var idx = max(0, start)
-        while idx < end && idx < length {
+        let clampedStart = max(0, start)
+        let clampedEnd = min(length, end)
+        guard clampedStart < clampedEnd else { return }
+        sanitizeWideBoundariesBeforeMutation(start: clampedStart, end: clampedEnd)
+        var idx = clampedStart
+        while idx < clampedEnd {
             data [idx] = fillData
             idx += 1
         }
@@ -330,6 +356,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         let start = max(0, atCol)
         let end = min(dataSize, atCol + max(0, len))
         if start < end {
+            sanitizeWideBoundariesBeforeMutation(start: start, end: end)
             for col in start..<end {
                 data [col] = with
             }
@@ -383,21 +410,50 @@ public final class BufferLine: CustomDebugStringConvertible {
     ///  - srcCol: the column index in the other buffer line
     ///  - dstCol: the destination in this buffer line
     ///  - len: the number of elements to copy
-    public func copyFrom (_ src: BufferLine, srcCol: Int, dstCol: Int, len: Int)
+    public func copyFrom (_ src: BufferLine, srcCol: Int, dstCol: Int, len: Int, sanitizeWideBoundaries: Bool = true)
     {
-        if src === self && srcCol > dstCol {
+        guard len > 0, dataSize > 0, src.dataSize > 0 else { return }
+        let safeSrcCol = max(0, srcCol)
+        let safeDstCol = max(0, dstCol)
+        let effectiveLen = min(len, min(src.dataSize - safeSrcCol, dataSize - safeDstCol))
+        guard effectiveLen > 0 else { return }
+
+        let dstEnd = safeDstCol + effectiveLen
+        let leftBrokenAttr: Attribute? = (sanitizeWideBoundaries && safeDstCol > 0 && data[safeDstCol].width == 0 && data[safeDstCol - 1].width == 2)
+            ? data[safeDstCol - 1].attribute
+            : nil
+        let rightBrokenAttr: Attribute? = (sanitizeWideBoundaries && dstEnd < dataSize && data[dstEnd].width == 0 && data[dstEnd - 1].width == 2)
+            ? data[dstEnd].attribute
+            : nil
+
+        if src === self && safeSrcCol > safeDstCol {
             // Overlapping forward copy: go left-to-right (already safe)
-            for i in 0..<len {
-                data[dstCol + i] = data[srcCol + i]
+            for i in 0..<effectiveLen {
+                data[safeDstCol + i] = data[safeSrcCol + i]
             }
-        } else if src === self && srcCol < dstCol {
+        } else if src === self && safeSrcCol < safeDstCol {
             // Overlapping backward copy: go right-to-left to avoid clobbering
-            for i in stride(from: len - 1, through: 0, by: -1) {
-                data[dstCol + i] = data[srcCol + i]
+            for i in stride(from: effectiveLen - 1, through: 0, by: -1) {
+                data[safeDstCol + i] = data[safeSrcCol + i]
             }
-        } else {
-            for i in 0..<len {
-                data[dstCol + i] = src.data[srcCol + i]
+        } else if !(src === self && safeSrcCol == safeDstCol) {
+            for i in 0..<effectiveLen {
+                data[safeDstCol + i] = src.data[safeSrcCol + i]
+            }
+        }
+
+        if sanitizeWideBoundaries {
+            if let attr = leftBrokenAttr {
+                data[safeDstCol - 1] = CharData(attribute: attr)
+            }
+            if let attr = rightBrokenAttr {
+                data[dstEnd] = CharData(attribute: attr)
+            }
+            if data[safeDstCol].width == 0 {
+                data[safeDstCol] = CharData(attribute: data[safeDstCol].attribute)
+            }
+            if data[dstEnd - 1].width == 2 {
+                data[dstEnd - 1] = CharData(attribute: data[dstEnd - 1].attribute)
             }
         }
         renderVersion &+= 1

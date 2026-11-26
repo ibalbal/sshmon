@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import SwiftTerm
 import SSHMonCore
@@ -111,7 +112,7 @@ struct SSHTerminalPane: View {
         if target.isDemo {
             target.showPreview()
             target.terminal.window?.makeFirstResponder(target.terminal)
-        } else if let window = target.terminal.window ?? session.terminal.window {
+        } else if target.isPresented, let window = target.terminal.window ?? session.terminal.window, window.isVisible {
             target.activate(in: window, focus: true)
         } else {
             target.start(focusOnConnect: true)
@@ -120,10 +121,11 @@ struct SSHTerminalPane: View {
 
     var body: some View {
         let focusedPane = activePaneSession
+        let singlePaneStarted = (focusedPane === session) ? canvasState.hasStarted : focusedPane.hasStarted
         ZStack {
             TerminalGlass(isDark: isDark)
                 .equatable()
-            canvasColor.opacity(reduceTransparency ? 1 : (isDark ? 0.93 : 0.96))
+            canvasColor
             VStack(spacing: 0) {
                 TerminalTopToolbar(
                     session: session,
@@ -178,7 +180,7 @@ struct SSHTerminalPane: View {
                             connectPane: connectPane
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if focusedPane.hasStarted || canvasState.hasStarted {
+                    } else if singlePaneStarted {
                         TerminalEmulatorSurface(sessionID: focusedPane.id, view: focusedPane.terminal)
                             .equatable()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -194,17 +196,17 @@ struct SSHTerminalPane: View {
                             connect: { connectPane(focusedPane) }
                         )
                     } else {
-                        emptyState
+                        emptyState(for: focusedPane)
 
                         TerminalFloatingOverlayPills(
-                            session: session,
+                            session: focusedPane,
                             isDark: isDark,
                             primaryText: primaryText,
                             mint: mint,
                             pillBackground: pillBackground,
                             lineSeparator: lineSeparator,
                             reduceMotion: reduceMotion,
-                            connect: connect
+                            connect: { connectPane(focusedPane) }
                         )
                     }
                 }
@@ -227,17 +229,17 @@ struct SSHTerminalPane: View {
         .foregroundStyle(primaryText)
         .ignoresSafeArea()
         .onChange(of: colorScheme) { _, next in
-            session.refreshAppearance(isDark: next == .dark)
+            splitContainer.refreshAllPaneAppearances(isDark: next == .dark)
         }
         .onChange(of: session.id) { _, _ in
-            session.refreshAppearance(isDark: colorScheme == .dark)
+            splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
             bindTabShortcuts()
         }
         .onChange(of: tabs.map(\.id)) { _, _ in
             bindTabShortcuts()
         }
         .onAppear {
-            session.refreshAppearance(isDark: colorScheme == .dark)
+            splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
             bindTabShortcuts()
         }
     }
@@ -262,7 +264,7 @@ struct SSHTerminalPane: View {
                       let currentIdx = list.firstIndex(where: { $0.id == session.id }) else { return }
                 let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
                 let target = list[nextIdx]
-                target.markRead()
+                target.splitContainer.markAllRead()
                 selectTab(target.id)
             case .selectIndex(let oneBased):
                 let list = effectiveTabs
@@ -270,20 +272,22 @@ struct SSHTerminalPane: View {
                 let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
                 guard list.indices.contains(targetIdx) else { return }
                 let target = list[targetIdx]
-                target.markRead()
+                target.splitContainer.markAllRead()
                 selectTab(target.id)
             }
         }
     }
 
-    private var emptyState: some View {
+    private func emptyState(for target: SSHTerminalSession) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "terminal").font(.system(size: 24, weight: .light)).foregroundStyle(secondary)
-            Text("连接到 " + cleanLabel(session.server.displayName)).font(.system(size: 13, weight: .medium))
-            Text(session.isDemo ? "演示终端不会连接服务器" : (session.isPeerDirect ? "通过加密直连通道接入对端终端（无需配置 SSHD）" : "使用此服务器已保存的 SSH 配置"))
+            Text("连接到 " + cleanLabel(target.server.displayName)).font(.system(size: 13, weight: .medium))
+            Text(target.isDemo ? "演示终端不会连接服务器" : (target.isPeerDirect ? "通过加密直连通道接入对端终端（无需配置 SSHD）" : "使用此服务器已保存的 SSH 配置"))
                 .font(.system(size: 11)).foregroundStyle(secondary)
-            Button(session.isDemo ? "预览终端" : (session.isPeerDirect ? "打开直连终端" : "连接 SSH"), action: connect)
-                .buttonStyle(.bordered).tint(mint).controlSize(.regular)
+            Button(target.isDemo ? "预览终端" : (target.isPeerDirect ? "打开直连终端" : "连接 SSH")) {
+                connectPane(target)
+            }
+            .buttonStyle(.bordered).tint(mint).controlSize(.regular)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -404,26 +408,26 @@ private struct TerminalTopToolbar: View {
                                     secondary: secondary,
                                     reduceMotion: reduceMotion,
                                     select: {
-                                        tab.markRead()
+                                        tab.splitContainer.markAllRead()
                                         selectTab(tab.id)
                                     },
                                     openTabInCurrentDirectory: { openTabInCurrentDirectory(tab.id) },
                                     addSameServerTab: {
                                         if tab.id != session.id {
-                                            tab.markRead()
+                                            tab.splitContainer.markAllRead()
                                             selectTab(tab.id)
                                         }
                                         addSameServerTab()
                                     },
                                     reconnectTab: {
-                                        tab.markRead()
+                                        tab.splitContainer.markAllRead()
                                         selectTab(tab.id)
-                                        tab.start(focusOnConnect: true)
+                                        tab.splitContainer.reconnectDisconnectedPanes(focusOnPrimaryTarget: true)
                                     },
                                     closeOtherTabs: {
                                         let otherIDs = effectiveTabs.filter { $0.id != tab.id }.map(\.id)
                                         if tab.id != session.id {
-                                            tab.markRead()
+                                            tab.splitContainer.markAllRead()
                                             selectTab(tab.id)
                                         }
                                         for otherID in otherIDs {
@@ -439,7 +443,7 @@ private struct TerminalTopToolbar: View {
                     }
                     .frame(maxWidth: tabsContentWidth, alignment: .leading)
                     .onChange(of: session.id) { _, activeID in
-                        session.markRead()
+                        session.splitContainer.markAllRead()
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
                             proxy.scrollTo(activeID, anchor: .center)
                         }
@@ -606,11 +610,7 @@ private struct TerminalTopToolbar: View {
                     Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
                 }
                 Button(role: .destructive) {
-                    if splitContainer.hasSplits {
-                        activeSession.stopSinglePane()
-                    } else {
-                        session.stop()
-                    }
+                    activeSession.stopSinglePane()
                 } label: {
                     Label(activeSession.isPeerDirect ? "断开当前直连连接" : "断开当前 SSH 连接", systemImage: "bolt.slash")
                 }
@@ -737,10 +737,10 @@ private struct TerminalTopToolbar: View {
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(session.colorTheme == .adaptive ? secondary : mint)
+                .foregroundStyle(activeSession.colorTheme == .adaptive ? secondary : mint)
                 .frame(width: 24, height: 24)
                 .overlay(alignment: .bottomTrailing) {
-                    if session.status == .connected {
+                    if activeSession.status == .connected {
                         Circle()
                             .fill(mint)
                             .frame(width: 5, height: 5)
@@ -994,9 +994,7 @@ private struct TerminalBottomStatusBar: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 if session.hasStarted {
-                    Text("\(session.columns) × \(session.rows)")
-                        .monospacedDigit()
-                        .fixedSize(horizontal: true, vertical: false)
+                    TerminalDimensionsReadout(dimensionsState: session.dimensionsState)
                 }
             }
         }
@@ -1055,6 +1053,16 @@ private struct TerminalBottomStatusBar: View {
         case .unstarted, .connecting, .abnormal:
             EmptyView()
         }
+    }
+}
+
+private struct TerminalDimensionsReadout: View {
+    let dimensionsState: SSHTerminalSession.ViewportDimensionsState
+
+    var body: some View {
+        Text("\(dimensionsState.columns) × \(dimensionsState.rows)")
+            .monospacedDigit()
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -1207,8 +1215,11 @@ private struct TerminalTabChip: View {
     @State private var hovered = false
     @State private var closeHovered = false
 
+    private var displayPane: SSHTerminalSession {
+        tab.splitContainer.displaySession
+    }
     private var activityState: SSHTerminalSession.TabActivityState {
-        tab.tabActivityState
+        displayPane.tabActivityState
     }
     private var isAbnormal: Bool {
         activityState == .abnormal
@@ -1224,7 +1235,7 @@ private struct TerminalTabChip: View {
     }
     private var showsUnreadCompletionHighlight: Bool {
         !isSelected
-            && tab.hasCompletedUnreadTask
+            && tab.splitContainer.anyCompletedUnreadTask
             && (activityState == .interactiveIdle || activityState == .idlePrompt)
     }
     private var tooltipServerTitle: String {
@@ -1233,7 +1244,7 @@ private struct TerminalTabChip: View {
         return "\(tab.tabServerTitle) #\(badgeIndex)"
     }
     private func isPathLabel(_ primary: String) -> Bool {
-        guard tab.activeCommand.isEmpty else { return false }
+        guard displayPane.activeCommand.isEmpty else { return false }
         return primary.hasPrefix("~/") || primary.hasPrefix("/") || primary.contains("\\")
     }
     private var surfaceFill: Color {
@@ -1274,7 +1285,8 @@ private struct TerminalTabChip: View {
     }
 
     var body: some View {
-        let label = tab.tabDisplayLabel(
+        let pane = displayPane
+        let label = pane.tabDisplayLabel(
             ordinal: sameServerOrdinal,
             sameServerCount: sameServerTabCount,
             isWorkspaceServer: isWorkspaceServer,
@@ -1379,6 +1391,7 @@ private struct TerminalTabChip: View {
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }
+            .disabled(!pane.hasStarted)
             Button {
                 addSameServerTab()
             } label: {
@@ -1394,12 +1407,12 @@ private struct TerminalTabChip: View {
                 }
             }
             Button {
-                tab.clearScreen()
+                pane.clearScreen()
             } label: {
                 Label("清屏并清空回滚", systemImage: "eraser")
             }
-            .disabled(!tab.hasStarted)
-            if !tab.isDemo && (tab.status == .ended || tab.status == .failed || tab.status == .idle) {
+            .disabled(!pane.hasStarted)
+            if !pane.isDemo && (pane.status == .ended || pane.status == .failed || pane.status == .idle) {
                 Button {
                     reconnectTab()
                 } label: {
@@ -1424,7 +1437,7 @@ private struct TerminalTabChip: View {
 
     @ViewBuilder
     private var statusIndicator: some View {
-        if tab.bellActive {
+        if tab.splitContainer.anyBellActive {
             Image(systemName: "bell.fill")
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(warmAmber)
@@ -1437,7 +1450,7 @@ private struct TerminalTabChip: View {
                 ITermMicroSpinner(tint: warmAmber, paused: reduceMotion)
 
             case .interactiveIdle:
-                if !isSelected && tab.hasCompletedUnreadTask {
+                if !isSelected && tab.splitContainer.anyCompletedUnreadTask {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(mint)
@@ -1455,12 +1468,12 @@ private struct TerminalTabChip: View {
                     .foregroundStyle(MonitorColor.blue)
 
             case .idlePrompt:
-                if !isSelected && tab.hasCompletedUnreadTask {
+                if !isSelected && tab.splitContainer.anyCompletedUnreadTask {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(mint)
                         .help("后台命令已执行完成")
-                } else if !isSelected && tab.hasUnreadOutput {
+                } else if !isSelected && tab.splitContainer.anyUnreadOutput {
                     Circle()
                         .fill(skyBlue)
                         .frame(width: 6, height: 6)
@@ -1486,9 +1499,10 @@ private struct TerminalTabChip: View {
     }
 
     private var tooltipText: String {
-        var parts = [tooltipServerTitle, tab.tabActivitySubtitle]
-        if !tab.remoteDirectory.isEmpty && !tab.tabActivitySubtitle.contains(tab.remoteDirectory) {
-            parts.append(tab.remoteDirectory)
+        let pane = displayPane
+        var parts = [tooltipServerTitle, pane.tabActivitySubtitle]
+        if !pane.remoteDirectory.isEmpty && !pane.tabActivitySubtitle.contains(pane.remoteDirectory) {
+            parts.append(pane.remoteDirectory)
         }
         return parts.joined(separator: " · ")
     }
@@ -1546,7 +1560,7 @@ private struct TerminalConnectionActionButton: View {
     var body: some View {
         switch session.status {
         case .connecting:
-            Button { session.stop() } label: {
+            Button { session.stopSinglePane() } label: {
                 if hovered {
                     Image(systemName: "nosign")
                         .foregroundStyle(.red)
@@ -1560,7 +1574,7 @@ private struct TerminalConnectionActionButton: View {
             .accessibilityLabel("取消正在进行的 SSH 连接")
 
         case .connected:
-            Button { session.stop() } label: {
+            Button { session.stopSinglePane() } label: {
                 Image(systemName: hovered ? "nosign" : "powerplug.fill")
                     .foregroundStyle(hovered ? .red : mint)
             }
@@ -1750,6 +1764,34 @@ private struct TerminalSplitTreeView: View {
 
     @State private var dragStartRatio: CGFloat?
 
+    private func beginInteractiveSplitResize(initialRatio: CGFloat) {
+        dragStartRatio = initialRatio
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = true
+        }
+    }
+
+    private func endInteractiveSplitResize() {
+        dragStartRatio = nil
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = false
+            pane.terminal.flushPendingWindowSizeIfNeeded()
+            pane.refreshDimensions()
+        }
+    }
+
+    private func resetSplitRatio(splitID: UUID) {
+        dragStartRatio = nil
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = false
+        }
+        splitContainer.resetRatio(splitID: splitID)
+        for pane in splitContainer.panes {
+            pane.terminal.flushPendingWindowSizeIfNeeded()
+            pane.refreshDimensions()
+        }
+    }
+
     var body: some View {
         switch node {
         case .leaf(let paneSession):
@@ -1831,18 +1873,16 @@ private struct TerminalSplitTreeView: View {
                             axis: .horizontal,
                             mint: mint,
                             lineSeparator: lineSeparator,
-                            onDragStart: { dragStartRatio = ratio },
+                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
                             onDragDelta: { delta in
                                 let base = dragStartRatio ?? ratio
                                 splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
                             },
                             onDragEnd: {
-                                dragStartRatio = nil
-                                for pane in splitContainer.panes { pane.refreshDimensions() }
+                                endInteractiveSplitResize()
                             },
                             onDoubleClickReset: {
-                                dragStartRatio = nil
-                                splitContainer.resetRatio(splitID: splitID)
+                                resetSplitRatio(splitID: splitID)
                             }
                         )
                         .zIndex(4)
@@ -1881,18 +1921,16 @@ private struct TerminalSplitTreeView: View {
                             axis: .vertical,
                             mint: mint,
                             lineSeparator: lineSeparator,
-                            onDragStart: { dragStartRatio = ratio },
+                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
                             onDragDelta: { delta in
                                 let base = dragStartRatio ?? ratio
                                 splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
                             },
                             onDragEnd: {
-                                dragStartRatio = nil
-                                for pane in splitContainer.panes { pane.refreshDimensions() }
+                                endInteractiveSplitResize()
                             },
                             onDoubleClickReset: {
-                                dragStartRatio = nil
-                                splitContainer.resetRatio(splitID: splitID)
+                                resetSplitRatio(splitID: splitID)
                             }
                         )
                         .zIndex(4)
@@ -1987,7 +2025,7 @@ private struct SplitDividerHandleRepresentable: NSViewRepresentable {
     }
 }
 
-private final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
+final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
     var axis: SplitAxis = .horizontal
     var onHoverChanged: ((Bool) -> Void)?
     var onDragStart: (() -> Void)?
@@ -1997,6 +2035,8 @@ private final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
 
     private var tracking: NSTrackingArea?
     private var startScreenPoint: NSPoint?
+
+    var isDragging: Bool { startScreenPoint != nil }
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -2027,14 +2067,14 @@ private final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         onHoverChanged?(true)
-        targetCursor.push()
+        targetCursor.set()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         if startScreenPoint == nil {
             onHoverChanged?(false)
-            NSCursor.pop()
+            NSCursor.arrow.set()
         }
     }
 
@@ -2045,6 +2085,7 @@ private final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
             return
         }
         startScreenPoint = NSEvent.mouseLocation
+        targetCursor.set()
         onDragStart?()
     }
 
@@ -2053,6 +2094,7 @@ private final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
         let current = NSEvent.mouseLocation
         // Screen Y increases upward while SwiftUI VStack Y increases downward.
         let delta = axis == .horizontal ? (current.x - start.x) : (start.y - current.y)
+        targetCursor.set()
         onDragDelta?(delta)
     }
 
@@ -2063,7 +2105,19 @@ private final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
         let local = convert(event.locationInWindow, from: nil)
         if !bounds.contains(local) {
             onHoverChanged?(false)
-            NSCursor.pop()
+            NSCursor.arrow.set()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            if startScreenPoint != nil {
+                startScreenPoint = nil
+                onDragEnd?()
+            }
+            onHoverChanged?(false)
+            NSCursor.arrow.set()
         }
     }
 }
@@ -2093,45 +2147,80 @@ private struct TerminalEmulator: NSViewRepresentable {
     }
 }
 
-private final class TerminalContainer: NSView, FloatingDragExcluding {
+final class TerminalContainer: NSView, FloatingDragExcluding {
     private static let horizontalInset: CGFloat = 12
     private static let compactHorizontalInset: CGFloat = 6
     private static let verticalInset: CGFloat = 4
     private var terminal: SSHShellView
+
     init(terminal: SSHShellView) {
         self.terminal = terminal
         super.init(frame: terminal.frame)
-        wantsLayer = true; layer?.masksToBounds = true
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        layerContentsPlacement = .topLeft
+        layer?.masksToBounds = true
+        syncBackgroundColor()
         addSubview(terminal)
     }
+
     required init?(coder: NSCoder) { nil }
     override var mouseDownCanMoveWindow: Bool { false }
+
+    func syncBackgroundColor() {
+        layer?.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "backgroundColor": NSNull(),
+            "sublayers": NSNull()
+        ]
+        layer?.backgroundColor = terminal.nativeBackgroundColor.cgColor
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncBackgroundColor()
+    }
+
     func install(terminal next: SSHShellView) {
+        syncBackgroundColor()
         guard terminal !== next else { return }
         terminal.removeFromSuperview()
         terminal = next
+        syncBackgroundColor()
         addSubview(next)
         needsLayout = true
     }
+
     override func layout() {
         super.layout()
+        syncBackgroundColor()
         guard !terminal.geometrySuspended else { return }
         let dx = bounds.width >= 224 ? Self.horizontalInset : Self.compactHorizontalInset
         let insetBounds = bounds.insetBy(dx: dx, dy: Self.verticalInset)
         let targetFrame = (insetBounds.width >= 60 && insetBounds.height >= 36) ? insetBounds : bounds
         if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             terminal.frame = targetFrame
+            CATransaction.commit()
+            if inLiveResize || terminal.inLiveResize || terminal.isInteractiveDividerResizing {
+                terminal.displayIfNeeded()
+            }
         }
     }
+
     override func mouseDown(with event: NSEvent) {
         if window?.firstResponder !== terminal {
             window?.makeFirstResponder(terminal)
         }
         terminal.mouseDown(with: event)
     }
+
     override func rightMouseDown(with event: NSEvent) {
         terminal.rightMouseDown(with: event)
     }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         terminal.menu(for: event)
     }

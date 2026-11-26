@@ -94,6 +94,8 @@ struct RowDrawBuffers {
 }
 
 struct RowCacheEntry {
+    let lineID: UInt64
+    let renderVersion: UInt64
     var data: RowDrawData?
     var buffers: RowDrawBuffers?
 }
@@ -166,6 +168,8 @@ struct CacheSignature: Hashable {
     let viewWidth: Double
     let viewHeight: Double
     let yDisp: Int
+    let linesTop: Int
+    let subRowPixelOffset: Double
     let rows: Int
     let cols: Int
     let fontName: String
@@ -324,7 +328,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         let scale = terminalView.backingScaleFactor()
         view.drawableSize = CGSize(width: view.bounds.width * scale, height: view.bounds.height * scale)
         let cursorStyle = terminalView.terminal.options.cursorStyle
-        let shouldBlink = isBlinkStyle(cursorStyle) && !terminalView.terminal.cursorHidden
+        let shouldBlink = isBlinkStyle(cursorStyle) && !terminalView.terminal.displayCursorHidden
         updateCursorBlinkTimer(shouldBlink: shouldBlink)
 
 #if canImport(os)
@@ -558,6 +562,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         atlasResetDuringBuild = false
         pruneKittyTextureCache()
         let buffer = terminalView.terminal.displayBuffer
+        let isAltBuffer = terminalView.terminal.isDisplayBufferAlternate
+        let subRowOffset: CGFloat = isAltBuffer ? 0 : terminalView.subRowPixelOffset
         let cellWidth = terminalView.cellDimension.width
         let cellHeight = terminalView.cellDimension.height
         let lineDescent = CTFontGetDescent(terminalView.fontSet.normal)
@@ -565,7 +571,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         let yOffset = ceil(lineDescent + lineLeading)
         let viewWidthPx = terminalView.bounds.width * scale
 
-        let rowInfo = visibleRowRange(buffer: buffer, cellHeight: cellHeight, terminalView: terminalView)
+        let rowInfo = visibleRowRange(buffer: buffer, cellHeight: cellHeight, subRowOffset: subRowOffset, terminalView: terminalView)
         guard let (firstRow, lastRow, visibleDisp) = rowInfo else {
 #if DEBUG
             debugRowsRebuilt = 0
@@ -598,11 +604,13 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                        viewWidth: Double(terminalView.bounds.width),
                                        viewHeight: Double(terminalView.bounds.height),
                                        yDisp: visibleDisp,
+                                       linesTop: buffer.linesTop,
+                                       subRowPixelOffset: Double(subRowOffset),
                                        rows: buffer.rows,
                                        cols: buffer.cols,
                                        fontName: terminalView.fontSet.normal.fontName,
                                        fontSize: Double(terminalView.fontSet.normal.pointSize),
-                                       isAltBuffer: terminalView.terminal.isCurrentBufferAlternate,
+                                       isAltBuffer: isAltBuffer,
                                        kittyStamp: kittyStamp)
         let signatureChanged = signature != cacheSignature
         if signatureChanged {
@@ -632,7 +640,6 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                       overImageDraws: [],
                                       otherImageDraws: [])
         }
-        let isAltBuffer = terminalView.terminal.isCurrentBufferAlternate
         var virtualPlacementsByImageId: [UInt32: [KittyPlacementRecord]] = [:]
         if !terminalView.terminal.kittyGraphicsState.placementsByKey.isEmpty {
             for record in terminalView.terminal.kittyGraphicsState.placementsByKey.values
@@ -645,9 +652,14 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         var cachedRows = 0
         for row in visibleRange {
             var entry = rowCache[row]
+            let currentLine = (row >= 0 && row < buffer.lines.count) ? buffer.lines[row] : nil
+            let currentLineID = currentLine?.cacheIdentity ?? 0
+            let currentRenderVersion = currentLine?.renderVersion ?? 0
             let needsRebuild = needsFullRebuild ||
                 (rebuildRange?.contains(row) ?? false) ||
                 entry == nil ||
+                entry?.lineID != currentLineID ||
+                entry?.renderVersion != currentRenderVersion ||
                 (bufferingMode == .perFrameAggregated && entry?.data == nil)
             let rowBuffers: RowDrawBuffers?
             let rowData: RowDrawData
@@ -655,6 +667,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 rowData = buildRowDrawData(row: row,
                                            buffer: buffer,
                                            yDisp: visibleDisp,
+                                           subRowOffset: subRowOffset,
                                            cellWidth: cellWidth,
                                            cellHeight: cellHeight,
                                            yOffset: yOffset,
@@ -662,7 +675,10 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                            scale: scale,
                                            virtualPlacementsByImageId: virtualPlacementsByImageId)
                 let buffers = bufferingMode == .perRowPersistent ? makeRowBuffers(from: rowData) : nil
-                entry = RowCacheEntry(data: rowData, buffers: buffers)
+                entry = RowCacheEntry(lineID: currentLineID,
+                                      renderVersion: currentRenderVersion,
+                                      data: rowData,
+                                      buffers: buffers)
                 rowCache[row] = entry
                 rowBuffers = buffers
                 rebuiltRows += 1
@@ -670,6 +686,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 rowData = cached.data ?? buildRowDrawData(row: row,
                                                           buffer: buffer,
                                                           yDisp: visibleDisp,
+                                                          subRowOffset: subRowOffset,
                                                           cellWidth: cellWidth,
                                                           cellHeight: cellHeight,
                                                           yOffset: yOffset,
@@ -677,7 +694,10 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                                           scale: scale,
                                                           virtualPlacementsByImageId: virtualPlacementsByImageId)
                 if cached.data == nil {
-                    entry = RowCacheEntry(data: rowData, buffers: cached.buffers)
+                    entry = RowCacheEntry(lineID: currentLineID,
+                                          renderVersion: currentRenderVersion,
+                                          data: rowData,
+                                          buffers: cached.buffers)
                     rowCache[row] = entry
                 }
                 if bufferingMode == .perRowPersistent {
@@ -697,6 +717,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 rowData = buildRowDrawData(row: row,
                                            buffer: buffer,
                                            yDisp: visibleDisp,
+                                           subRowOffset: subRowOffset,
                                            cellWidth: cellWidth,
                                            cellHeight: cellHeight,
                                            yOffset: yOffset,
@@ -704,7 +725,10 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                            scale: scale,
                                            virtualPlacementsByImageId: virtualPlacementsByImageId)
                 let buffers = bufferingMode == .perRowPersistent ? makeRowBuffers(from: rowData) : nil
-                entry = RowCacheEntry(data: rowData, buffers: buffers)
+                entry = RowCacheEntry(lineID: currentLineID,
+                                      renderVersion: currentRenderVersion,
+                                      data: rowData,
+                                      buffers: buffers)
                 rowCache[row] = entry
                 rowBuffers = buffers
                 rebuiltRows += 1
@@ -737,6 +761,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                              lineDescent: lineDescent,
                                              lineLeading: lineLeading,
                                              yDisp: visibleDisp,
+                                             subRowOffset: subRowOffset,
                                              firstRow: firstRow,
                                              lastRow: lastRow)
 
@@ -768,6 +793,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
 
     private func visibleRowRange(buffer: Buffer,
                                  cellHeight: CGFloat,
+                                 subRowOffset: CGFloat,
                                  terminalView: TerminalView) -> (Int, Int, Int)? {
         guard buffer.lines.count > 0 else {
             return nil
@@ -788,8 +814,9 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         }
         return (firstRow, lastRow, firstRow)
         #else
+        let extraSubRow = subRowOffset > 0.01 ? 1 : 0
         let firstRow = buffer.yDisp
-        let lastRow = min(buffer.lines.count - 1, buffer.yDisp + buffer.rows - 1)
+        let lastRow = min(buffer.lines.count - 1, buffer.yDisp + buffer.rows - 1 + extraSubRow)
         if firstRow > lastRow {
             return nil
         }
@@ -800,6 +827,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     private func buildRowDrawData(row: Int,
                                   buffer: Buffer,
                                   yDisp: Int,
+                                  subRowOffset: CGFloat,
                                   cellWidth: CGFloat,
                                   cellHeight: CGFloat,
                                   yOffset: CGFloat,
@@ -838,7 +866,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
 
         let line = buffer.lines[row]
         let renderMode = line.renderMode
-        let lineOffset = cellHeight * CGFloat(row - yDisp + 1)
+        let lineOffset = cellHeight * CGFloat(row - yDisp + 1) - subRowOffset
         let lineOrigin = CGPoint(x: 0, y: terminalView.bounds.height - lineOffset)
         let rowBase = lineOrigin.y + cellHeight
         let lineInfo = terminalView.buildAttributedString(row: row, line: line, cols: buffer.cols)
@@ -2040,6 +2068,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                      lineDescent: CGFloat,
                                      lineLeading: CGFloat,
                                      yDisp: Int,
+                                     subRowOffset: CGFloat,
                                      firstRow: Int,
                                      lastRow: Int) -> (colorVertices: [ColorVertex],
                                                        glyphVerticesGray: [GlyphVertex],
@@ -2048,7 +2077,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             return ([], [], [])
         }
         let buffer = terminalView.terminal.displayBuffer
-        if terminalView.terminal.cursorHidden {
+        if terminalView.terminal.displayCursorHidden {
             return ([], [], [])
         }
         let cursorRow = buffer.yBase + buffer.y
@@ -2062,7 +2091,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         if isBlinkStyle(cursorStyle) && !cursorBlinkOn {
             return ([], [], [])
         }
-        let lineOffset = cellHeight * CGFloat(cursorRow - yDisp + 1)
+        let lineOffset = cellHeight * CGFloat(cursorRow - yDisp + 1) - subRowOffset
         let lineOrigin = CGPoint(x: 0, y: terminalView.bounds.height - lineOffset)
         let lineOriginPx = CGPoint(x: lineOrigin.x * scale, y: lineOrigin.y * scale)
         let cellWidthPx = cellWidth * scale

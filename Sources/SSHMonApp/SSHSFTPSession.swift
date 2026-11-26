@@ -33,6 +33,46 @@ private final class SystemSleepAssertionHolder: @unchecked Sendable {
 }
 
 @MainActor
+protocol SFTPExternalSyncTransport: AnyObject {
+    var isConnected: Bool { get }
+    func downloadExternallyEdited(remotePath: String, expectedSize: UInt64?, localURL: URL) async throws
+    func uploadExternallyEdited(localURL: URL, remotePath: String) async throws
+    func applyPermissions(_ permissions: UInt32, remotePath: String) async throws
+    func close()
+}
+
+extension SFTPExternalSyncTransport {
+    func downloadExternallyEdited(remotePath: String, expectedSize: UInt64?, localURL: URL) async throws {
+        throw SFTPError.disconnected
+    }
+}
+
+@MainActor
+private final class LiveSFTPExternalSyncTransport: SFTPExternalSyncTransport {
+    let client: SSHSFTPClient
+
+    init(client: SSHSFTPClient) {
+        self.client = client
+    }
+
+    var isConnected: Bool {
+        client.isConnected
+    }
+
+    func uploadExternallyEdited(localURL: URL, remotePath: String) async throws {
+        try await client.uploadFile(localURL: localURL, remotePath: remotePath)
+    }
+
+    func applyPermissions(_ permissions: UInt32, remotePath: String) async throws {
+        try await client.setPermissions(remotePath, permissions: permissions)
+    }
+
+    func close() {
+        client.close()
+    }
+}
+
+@MainActor
 final class SSHSFTPSession: ObservableObject, Identifiable {
     enum Status: Equatable {
         case idle
@@ -178,6 +218,8 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     private let authenticationScope = UUID()
     private let sleepAssertion = SystemSleepAssertionHolder()
     private var client: SSHSFTPClient?
+    var externalSyncTransportConnectOverride: (@MainActor () async throws -> any SFTPExternalSyncTransport)?
+    private var activeTestingExternalSyncTransport: (any SFTPExternalSyncTransport)?
     private(set) var usesSharedTerminalMux = false
     private var connectTask: Task<Void, Never>?
     private var directoryTask: Task<Void, Never>?
@@ -529,6 +571,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         directoryTask?.cancel(); directoryTask = nil
         presenter.cancel(hostID: authenticationScope)
         client?.close(); client = nil
+        activeTestingExternalSyncTransport?.close(); activeTestingExternalSyncTransport = nil
         usesSharedTerminalMux = false
         isLoadingDirectory = false
         releaseSystemSleepAssertion()
@@ -1555,7 +1598,8 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     // MARK: - System Sleep Prevention, Quick Look & External Local Editor
 
     private func syncSystemSleepAssertion() {
-        let shouldPrevent = !isDemo && client != nil && (
+        let hasTransport = (client != nil) || (activeTestingExternalSyncTransport != nil)
+        let shouldPrevent = !isDemo && hasTransport && (
             !runningTransferTasks.isEmpty
             || !queuedTransferJobs.isEmpty
             || transfers.contains(where: \.isActive)
@@ -1574,6 +1618,17 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         status = .connected
         hasInitializedPath = true
         await loadDirectoryInternal(path: currentDirectory, recordHistory: false)
+    }
+
+    func attachTestingExternalSyncTransport(
+        _ testTransport: any SFTPExternalSyncTransport,
+        currentDirectory: String = "/"
+    ) {
+        stopClientOnly()
+        activeTestingExternalSyncTransport = testTransport
+        status = testTransport.isConnected ? .connected : .idle
+        currentPath = SFTPPath.normalize(currentDirectory)
+        hasInitializedPath = true
     }
 
     var isQuickLookVisible: Bool {
@@ -1696,7 +1751,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             return nil
         }
         if !isDemo {
-            guard status == .connected, client != nil else {
+            guard status == .connected, (client != nil || activeTestingExternalSyncTransport != nil) else {
                 errorMessage = "SFTP 尚未连接。"
                 return nil
             }
@@ -1704,7 +1759,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         errorMessage = ""
         statusMessage = "正在拉取文件至本机编辑器：\(entry.name)…"
         do {
-            let item = try await externalEditManager.startExternalEdit(
+            let item = try await externalEditManager.startStreamingExternalEdit(
                 for: entry,
                 applicationURL: applicationURL,
                 launchApplication: launchApplication,
@@ -1717,9 +1772,9 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                         oversizeError: SFTPStagingSecurityError.fileTooLargeForExternalEdit(SFTPExternalEditManager.maxExternalEditBytes)
                     )
                 },
-                uploader: { [weak self] target, localURL, data in
+                fileUploader: { [weak self] target, localURL, byteCount in
                     guard let self else { throw SFTPError.cancelled }
-                    try await self.uploadExternallyEditedFile(target, localURL: localURL, data: data)
+                    try await self.uploadExternallyEditedFile(target, localURL: localURL, byteCount: byteCount)
                 }
             )
             statusMessage = "已用本机应用打开（保存自动回传）：\(entry.name)"
@@ -1785,6 +1840,27 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             return
         }
 
+        if let testTransport = activeTestingExternalSyncTransport {
+            guard status == .connected, testTransport.isConnected else {
+                throw SFTPError.disconnected
+            }
+            if let knownSize = entry.size, knownSize > maxBytes {
+                throw oversizeError
+            }
+            activeExternalUploadCount += 1
+            syncSystemSleepAssertion()
+            defer {
+                activeExternalUploadCount = max(0, activeExternalUploadCount - 1)
+                syncSystemSleepAssertion()
+            }
+            try await testTransport.downloadExternallyEdited(
+                remotePath: entry.path,
+                expectedSize: entry.size,
+                localURL: destinationURL
+            )
+            return
+        }
+
         guard status == .connected, let activeClient = client, activeClient.isConnected else {
             throw SFTPError.disconnected
         }
@@ -1823,15 +1899,79 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         }
     }
 
-    private func uploadExternallyEditedFile(
+    private func ensureConnectedClientForExternalSync() async throws -> SSHSFTPClient {
+        if status == .connected, let activeClient = client, activeClient.isConnected {
+            return activeClient
+        }
+        guard !isDemo, status != .unsupported else {
+            throw SFTPError.disconnected
+        }
+        if status != .connecting {
+            start()
+        }
+        await connectTask?.value
+        try Task.checkCancellation()
+        guard status == .connected, let activeClient = client, activeClient.isConnected else {
+            throw SFTPError.disconnected
+        }
+        return activeClient
+    }
+
+    private func ensureExternalSyncTransport() async throws -> any SFTPExternalSyncTransport {
+        if let overrideConnect = externalSyncTransportConnectOverride {
+            if status == .connected,
+               let active = activeTestingExternalSyncTransport,
+               active.isConnected {
+                return active
+            }
+            guard !isDemo, status != .unsupported else {
+                throw SFTPError.disconnected
+            }
+            stopClientOnly()
+            status = .connecting
+            do {
+                let connected = try await overrideConnect()
+                try Task.checkCancellation()
+                guard connected.isConnected else {
+                    status = .failed
+                    throw SFTPError.disconnected
+                }
+                activeTestingExternalSyncTransport = connected
+                status = .connected
+                return connected
+            } catch {
+                activeTestingExternalSyncTransport?.close()
+                activeTestingExternalSyncTransport = nil
+                status = .failed
+                throw error
+            }
+        }
+        let activeClient = try await ensureConnectedClientForExternalSync()
+        return LiveSFTPExternalSyncTransport(client: activeClient)
+    }
+
+    private static func isDisconnectedUploadFailure(_ error: Error, transportIsConnected: Bool) -> Bool {
+        if error is CancellationError { return false }
+        if case SFTPError.cancelled = error { return false }
+        if !transportIsConnected { return true }
+        if case SFTPError.disconnected = error { return true }
+        return false
+    }
+
+    func uploadExternallyEditedFile(
         _ entry: SFTPDirectoryEntry,
         localURL: URL,
-        data: Data
+        byteCount: UInt64
     ) async throws {
         let parentDir = SFTPPath.parent(of: entry.path)
-        let byteCount = UInt64(data.count)
 
         if isDemo {
+            let localPath = localURL.path
+            let maxBytes = SFTPExternalEditManager.maxExternalEditBytes
+            let data = try await Task.detached(priority: .utility) {
+                try SFTPExternalEditFileInspector.readVerifiedData(at: localPath, maxBytes: maxBytes)
+            }.value
+            let actualByteCount = UInt64(data.count)
             demoBinaryContents[entry.path] = data
             if let decoded = String(data: data, encoding: .utf8) {
                 demoTextContents[entry.path] = decoded
@@ -1845,7 +1985,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                     path: entry.path,
                     kind: entry.kind,
                     targetIsDirectory: entry.targetIsDirectory,
-                    size: byteCount,
+                    size: actualByteCount,
                     permissions: entry.permissions,
                     modifiedAt: Date()
                 )
@@ -1859,10 +1999,6 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             return
         }
 
-        guard status == .connected, let activeClient = client, activeClient.isConnected else {
-            throw SFTPError.disconnected
-        }
-
         activeExternalUploadCount += 1
         syncSystemSleepAssertion()
         defer {
@@ -1870,11 +2006,27 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             syncSystemSleepAssertion()
         }
 
-        try await activeClient.uploadFile(localURL: localURL, remotePath: entry.path)
-        if let perms = entry.permissions {
-            try? await activeClient.setPermissions(entry.path, permissions: perms & 0o7777)
+        var transport = try await ensureExternalSyncTransport()
+        syncSystemSleepAssertion()
+        do {
+            try await transport.uploadExternallyEdited(localURL: localURL, remotePath: entry.path)
+        } catch {
+            guard Self.isDisconnectedUploadFailure(error, transportIsConnected: transport.isConnected) else {
+                throw error
+            }
+            stopClientOnly()
+            if status == .connected {
+                status = .idle
+            }
+            transport = try await ensureExternalSyncTransport()
+            syncSystemSleepAssertion()
+            try await transport.uploadExternallyEdited(localURL: localURL, remotePath: entry.path)
         }
-        if SFTPPath.normalize(currentPath) == parentDir {
+
+        if let perms = entry.permissions {
+            try? await transport.applyPermissions(perms & 0o7777, remotePath: entry.path)
+        }
+        if SFTPPath.normalize(currentPath) == parentDir, client != nil {
             await loadDirectoryInternal(path: currentPath, recordHistory: false)
         }
         errorMessage = ""

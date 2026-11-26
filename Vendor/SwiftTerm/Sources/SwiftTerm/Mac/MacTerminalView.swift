@@ -13,6 +13,7 @@ import Foundation
 import AppKit
 import CoreText
 import CoreGraphics
+import QuartzCore
 import Carbon.HIToolbox
 #if canImport(MetalKit)
 import MetalKit
@@ -39,16 +40,6 @@ import MetalKit
  * defaults, otherwise, this uses its own set of defaults colors.
  */
 open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, TerminalDelegate {
-#if canImport(MetalKit)
-    // Default to throttling Metal redraws during live-resize; set SWIFTTERM_METAL_LIVE_RESIZE_THROTTLE=0 to disable.
-    private static let metalLiveResizeThrottleEnabled: Bool = {
-        let value = ProcessInfo.processInfo.environment["SWIFTTERM_METAL_LIVE_RESIZE_THROTTLE"]
-        if value == "0" || value == "false" || value == "FALSE" {
-            return false
-        }
-        return true
-    }()
-#endif
     private static let regularArrowKeyCodes: Set<UInt16> = [
         UInt16(kVK_LeftArrow),
         UInt16(kVK_RightArrow),
@@ -121,6 +112,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         let lines: [BufferLine]
         let yDisp: Int
         let yBase: Int
+        let linesTop: Int
         let cols: Int
         let rows: Int
         let totalLines: Int
@@ -147,6 +139,30 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     var metalDirtyRange: ClosedRange<Int>?
     var pendingMetalDisplay: Bool = false
     var lastMetalDisplayNanoseconds: UInt64 = 0
+
+    func markMetalDirtyRange(_ range: ClosedRange<Int>?) {
+        guard let range else {
+            let buffer = terminal.displayBuffer
+            if buffer.lines.isEmpty {
+                metalDirtyRange = nil
+            } else {
+                let maxRow = buffer.lines.count - 1
+                let start = max(0, min(buffer.yDisp, maxRow))
+                let end = max(start, min(buffer.yDisp + buffer.rows, maxRow))
+                if let existing = metalDirtyRange {
+                    metalDirtyRange = min(existing.lowerBound, start)...max(existing.upperBound, end)
+                } else {
+                    metalDirtyRange = start...end
+                }
+            }
+            return
+        }
+        if let existing = metalDirtyRange {
+            metalDirtyRange = min(existing.lowerBound, range.lowerBound)...max(existing.upperBound, range.upperBound)
+        } else {
+            metalDirtyRange = range
+        }
+    }
     /// Controls how the Metal renderer builds GPU buffers each frame.
     ///
     /// The default is ``MetalBufferingMode/perRowPersistent``, which caches
@@ -208,11 +224,109 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
     }
     public var rowHeight: CGFloat { cellDimension.height }
+    public var subRowPixelOffset: CGFloat = 0
     public var scrollbackDistance: Int {
         terminal.isDisplayBufferAlternate ? 0 : max(0, terminal.displayBuffer.yBase - terminal.displayBuffer.yDisp)
     }
     public var isAlternateScreen: Bool { terminal.isDisplayBufferAlternate }
     public var hasSelection: Bool { selection.active }
+
+    /// Smoothly scrolls the terminal viewport pixel-by-pixel using continuous sub-row offsets in `[0, cellHeight)`.
+    public func smoothScroll(pixelDeltaY: CGFloat, began: Bool = false, ended: Bool = false) {
+        guard cellDimension != nil,
+              cellDimension.height > 0,
+              terminal != nil,
+              !terminal.isDisplayBufferAlternate,
+              canScroll else {
+            if subRowPixelOffset != 0 {
+                subRowPixelOffset = 0
+                updateCursorPosition()
+                #if canImport(MetalKit)
+                if metalView != nil {
+                    markMetalDirtyRange(nil)
+                    requestMetalDisplay()
+                } else {
+                    setNeedsDisplay(bounds)
+                }
+                #else
+                setNeedsDisplay(bounds)
+                #endif
+            }
+            return
+        }
+
+        if pixelDeltaY == 0 && !began && !ended {
+            return
+        }
+
+        let H = cellDimension.height
+        let displayBuffer = terminal.displayBuffer
+        let maxYDisp = max(0, displayBuffer.lines.count - displayBuffer.rows)
+        let maxTotalPx = CGFloat(maxYDisp) * H
+        let currentTotalPx = CGFloat(displayBuffer.yDisp) * H + subRowPixelOffset
+        let nextTotalPx = min(maxTotalPx, max(0, currentTotalPx - pixelDeltaY))
+
+        var newYDisp = min(maxYDisp, max(0, Int(floor(nextTotalPx / H))))
+        var newFrac: CGFloat = (newYDisp >= maxYDisp) ? 0 : max(0, nextTotalPx - CGFloat(newYDisp) * H)
+        if newFrac >= H - 1e-4 {
+            if newYDisp < maxYDisp {
+                newYDisp += 1
+            }
+            newFrac = 0
+        } else if newFrac < 1e-4 {
+            newFrac = 0
+        }
+
+        let oldYDisp = displayBuffer.yDisp
+        let oldFrac = subRowPixelOffset
+        guard newYDisp != oldYDisp || abs(newFrac - oldFrac) > 1e-4 else {
+            if ended {
+                accessibility.invalidate()
+            }
+            return
+        }
+
+        subRowPixelOffset = newFrac
+        if newYDisp != oldYDisp {
+            terminal.setViewYDisp(newYDisp)
+        }
+        terminal.userScrolling = (newYDisp < displayBuffer.yBase) || (newFrac > 0.01)
+        terminal.clearUpdateRange()
+
+        displayWorkItem?.cancel()
+        displayWorkItem = nil
+        pendingDisplay = false
+        coalesceWindowStartNs = 0
+        pendingFrameHasErase = false
+        completedSyncFrameInFeed = false
+
+        if newYDisp != oldYDisp && newYDisp + displayBuffer.rows > displayBuffer.yBase {
+            captureCommittedViewport()
+        }
+
+        updateCursorPosition()
+        #if canImport(MetalKit)
+        if metalView != nil {
+            if !displayBuffer.lines.isEmpty {
+                let maxRow = max(0, displayBuffer.lines.count - 1)
+                let start = max(0, min(newYDisp, maxRow))
+                let end = max(start, min(newYDisp + displayBuffer.rows, maxRow))
+                markMetalDirtyRange(start...end)
+            }
+            requestMetalDisplay()
+        } else {
+            setNeedsDisplay(bounds)
+        }
+        #else
+        setNeedsDisplay(bounds)
+        #endif
+
+        updateScroller()
+        terminalDelegate?.scrolled(source: self, position: scrollPosition)
+        if ended {
+            accessibility.invalidate()
+        }
+    }
 
     /// The font to use to render the terminal
     public var font: NSFont {
@@ -250,6 +364,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     private func setup()
     {
         wantsLayer = true
+        layerContentsPlacement = .topLeft
+        layerContentsRedrawPolicy = .duringViewResize
+        self.layer?.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "contents": NSNull(),
+            "backgroundColor": NSNull(),
+            "sublayers": NSNull()
+        ]
         isBigSur = ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 11, minorVersion: 0, patchVersion: 0))
         if isBigSur {
             disableFullRedrawOnAnyChanges = true
@@ -306,6 +429,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
                 throw MetalError.deviceUnavailable
             }
             let mtkView = MTKView(frame: bounds, device: device)
+            mtkView.wantsLayer = true
+            mtkView.layerContentsPlacement = .topLeft
+            mtkView.layerContentsRedrawPolicy = .duringViewResize
+            mtkView.layer?.actions = [
+                "bounds": NSNull(),
+                "position": NSNull(),
+                "contents": NSNull()
+            ]
             mtkView.autoresizingMask = [.width, .height]
             mtkView.isPaused = true
             mtkView.enableSetNeedsDisplay = true
@@ -625,6 +756,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open func bufferActivated(source: Terminal) {
+        subRowPixelOffset = 0
         updateScroller ()
     }
 
@@ -666,6 +798,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     open func scrolled(source terminal: Terminal, yDisp: Int) {
         //selectionView.notifyScrolled(source: terminal)
+        if !terminal.userScrolling && terminal.displayBuffer.yDisp == terminal.displayBuffer.yBase {
+            subRowPixelOffset = 0
+        }
         updateScroller()
         terminalDelegate?.scrolled(source: self, position: scrollPosition)
     }
@@ -781,18 +916,32 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
 
     open override func setFrameSize(_ newSize: NSSize) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        subRowPixelOffset = 0
+        displayWorkItem?.cancel()
+        displayWorkItem = nil
+        pendingDisplay = false
+        coalesceWindowStartNs = 0
+        pendingFrameHasErase = false
+        completedSyncFrameInFeed = false
+
         super.setFrameSize(newSize)
         updateScrollerFrame()
         updateProgressBarFrame()
         guard cellDimension != nil else { return }
-        _ = processSizeChange(newSize: bounds.size)
+        let gridChanged = processSizeChange(newSize: bounds.size)
 #if canImport(MetalKit)
         if useMetalRenderer {
-            if inLiveResize && TerminalView.metalLiveResizeThrottleEnabled {
-                queueMetalDisplay()
-            } else {
-                requestMetalDisplay()
+            if let mtkView = metalView {
+                mtkView.frame = bounds
             }
+            if gridChanged {
+                markMetalDirtyRange(nil)
+            }
+            requestMetalDisplay()
         } else {
             needsDisplay = true
         }
@@ -2452,14 +2601,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         if metalView != nil {
             let buffer = terminal.displayBuffer
             if buffer.lines.count == 0 {
-                metalDirtyRange = nil
+                markMetalDirtyRange(nil)
             } else {
+                let extraSubRow = subRowPixelOffset > 0.01 ? 1 : 0
                 let startRow = buffer.yDisp
-                let endRow = min(buffer.lines.count - 1, buffer.yDisp + buffer.rows - 1)
+                let endRow = min(buffer.lines.count - 1, buffer.yDisp + buffer.rows - 1 + extraSubRow)
                 if startRow <= endRow {
-                    metalDirtyRange = startRow...endRow
+                    markMetalDirtyRange(startRow...endRow)
                 } else {
-                    metalDirtyRange = nil
+                    markMetalDirtyRange(nil)
                 }
             }
             queueMetalDisplay()
@@ -2527,7 +2677,8 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         let displayBuffer = terminal.displayBuffer
         let col = Int (point.x / cellDimension.width)
-        let row = Int ((bounds.height-point.y) / cellDimension.height)
+        let subOffset = terminal.isDisplayBufferAlternate ? 0 : subRowPixelOffset
+        let row = Int (floor(((bounds.height - point.y) + subOffset) / cellDimension.height))
         let colValue = min (max (0, col), terminal.cols-1)
         let bufferRow = row + displayBuffer.yDisp
         let maxRow = max (0, displayBuffer.lines.count - 1)
@@ -2871,6 +3022,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
 
     open override func scrollWheel(with event: NSEvent) {
+        if event.hasPreciseScrollingDeltas,
+           !terminal.isDisplayBufferAlternate,
+           !(allowMouseReporting && terminal.mouseMode != .off && !event.modifierFlags.contains(.option)) {
+            let began = event.phase == .began || event.momentumPhase == .began
+            let ended = event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled
+            smoothScroll(pixelDeltaY: event.scrollingDeltaY, began: began, ended: ended)
+            return
+        }
         if event.deltaY == 0 {
             return
         }
@@ -3039,7 +3198,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         let realCaret = displayBuffer.y + displayBuffer.yBase
         let viewportEnd = displayBuffer.yDisp + displayBuffer.rows
         
-        if realCaret >= viewportEnd || realCaret < displayBuffer.yDisp {
+        if realCaret >= viewportEnd || realCaret < displayBuffer.yDisp || subRowPixelOffset > 0.01 {
             scrollTo (row: displayBuffer.yBase)
         }
     }

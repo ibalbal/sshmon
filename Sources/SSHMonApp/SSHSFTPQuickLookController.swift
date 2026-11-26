@@ -105,11 +105,151 @@ enum SFTPSecureStaging {
 
     static func sha256Hex(of data: Data) -> String {
         let digest = SHA256.hash(data: data)
-        var result = ""
-        result.reserveCapacity(64)
+        return hexString(of: digest)
+    }
+
+    static func hexString(of digest: SHA256.Digest) -> String {
+        let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+        var hexBytes: [UInt8] = []
+        hexBytes.reserveCapacity(64)
         for byte in digest {
-            result.append(String(format: "%02x", byte))
+            hexBytes.append(hexDigits[Int(byte >> 4)])
+            hexBytes.append(hexDigits[Int(byte & 0x0f)])
         }
+        return String(decoding: hexBytes, as: UTF8.self)
+    }
+}
+
+enum SFTPExternalEditFileInspector {
+    static let streamChunkBytes = 256 * 1_024
+
+    static func inspectFile(
+        at path: String,
+        maxBytes: UInt64,
+        expectedUID: uid_t = getuid()
+    ) throws -> (byteCount: UInt64, sha256Hex: String) {
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            let err = errno
+            if err == ELOOP {
+                throw SFTPStagingSecurityError.insecureStagedFile("暂存路径不是普通文件（拒绝符号链接）")
+            }
+            if err == ENOENT {
+                throw POSIXError(.ENOENT)
+            }
+            throw SFTPStagingSecurityError.insecureStagedFile("无法打开暂存文件：\(String(cString: strerror(err)))")
+        }
+        defer { Darwin.close(fd) }
+
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0 else {
+            throw SFTPStagingSecurityError.insecureStagedFile("无法读取暂存文件状态")
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw SFTPStagingSecurityError.insecureStagedFile("暂存路径不是普通文件（拒绝符号链接）")
+        }
+        guard st.st_uid == expectedUID else {
+            throw SFTPStagingSecurityError.insecureStagedFile("暂存文件所有者不匹配")
+        }
+        let statBytes = UInt64(max(0, st.st_size))
+        if statBytes > maxBytes {
+            throw SFTPError.fileTooLargeForEditor(maxBytes)
+        }
+
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: streamChunkBytes, alignment: 16)
+        defer { buffer.deallocate() }
+
+        var hasher = SHA256()
+        var totalBytes: UInt64 = 0
+        while true {
+            try Task.checkCancellation()
+            var bytesRead = 0
+            while true {
+                bytesRead = Darwin.read(fd, buffer, streamChunkBytes)
+                if bytesRead < 0 && errno == EINTR {
+                    continue
+                }
+                break
+            }
+            if bytesRead < 0 {
+                throw SFTPStagingSecurityError.insecureStagedFile("读取暂存文件失败：\(String(cString: strerror(errno)))")
+            }
+            if bytesRead == 0 {
+                break
+            }
+            totalBytes += UInt64(bytesRead)
+            if totalBytes > maxBytes {
+                throw SFTPError.fileTooLargeForEditor(maxBytes)
+            }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: bytesRead))
+        }
+
+        let sha256Hex = SFTPSecureStaging.hexString(of: hasher.finalize())
+        return (byteCount: totalBytes, sha256Hex: sha256Hex)
+    }
+
+    static func readVerifiedData(
+        at path: String,
+        maxBytes: UInt64,
+        expectedUID: uid_t = getuid()
+    ) throws -> Data {
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            let err = errno
+            if err == ELOOP {
+                throw SFTPStagingSecurityError.insecureStagedFile("暂存路径不是普通文件（拒绝符号链接）")
+            }
+            if err == ENOENT {
+                throw POSIXError(.ENOENT)
+            }
+            throw SFTPStagingSecurityError.insecureStagedFile("无法打开暂存文件：\(String(cString: strerror(err)))")
+        }
+        defer { Darwin.close(fd) }
+
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0 else {
+            throw SFTPStagingSecurityError.insecureStagedFile("无法读取暂存文件状态")
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw SFTPStagingSecurityError.insecureStagedFile("暂存路径不是普通文件（拒绝符号链接）")
+        }
+        guard st.st_uid == expectedUID else {
+            throw SFTPStagingSecurityError.insecureStagedFile("暂存文件所有者不匹配")
+        }
+        let statBytes = UInt64(max(0, st.st_size))
+        if statBytes > maxBytes {
+            throw SFTPError.fileTooLargeForEditor(maxBytes)
+        }
+
+        var result = Data()
+        result.reserveCapacity(Int(min(statBytes, maxBytes)))
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: streamChunkBytes, alignment: 16)
+        defer { buffer.deallocate() }
+
+        var totalBytes: UInt64 = 0
+        while true {
+            try Task.checkCancellation()
+            var bytesRead = 0
+            while true {
+                bytesRead = Darwin.read(fd, buffer, streamChunkBytes)
+                if bytesRead < 0 && errno == EINTR {
+                    continue
+                }
+                break
+            }
+            if bytesRead < 0 {
+                throw SFTPStagingSecurityError.insecureStagedFile("读取暂存文件失败：\(String(cString: strerror(errno)))")
+            }
+            if bytesRead == 0 {
+                break
+            }
+            totalBytes += UInt64(bytesRead)
+            if totalBytes > maxBytes {
+                throw SFTPError.fileTooLargeForEditor(maxBytes)
+            }
+            result.append(buffer.assumingMemoryBound(to: UInt8.self), count: bytesRead)
+        }
+
         return result
     }
 }
@@ -193,10 +333,12 @@ final class SFTPQuickLookController: NSObject, QLPreviewPanelDataSource, QLPrevi
 
     @discardableResult
     func prepareSessionStagingDirectory() throws -> URL {
-        try SFTPSecureStaging.ensureSecureDirectoryChain(
+        let sessionDir = try SFTPSecureStaging.ensureSecureDirectoryChain(
             root: rootBaseDirectoryURL,
             components: [sessionID.uuidString]
         )
+        SSHOrphanSweeper.writeOwnerRecord(in: sessionDir)
+        return sessionDir
     }
 
     func stagePreviewFile(
@@ -217,6 +359,7 @@ final class SFTPQuickLookController: NSObject, QLPreviewPanelDataSource, QLPrevi
             root: rootBaseDirectoryURL,
             components: [sessionID.uuidString, slotName]
         )
+        SSHOrphanSweeper.writeOwnerRecord(in: sessionStagingDirectoryURL)
         let stagedURL = itemDirectory.appendingPathComponent(safeName, isDirectory: false)
 
         do {
@@ -336,7 +479,9 @@ final class SFTPQuickLookController: NSObject, QLPreviewPanelDataSource, QLPrevi
         ) else {
             return
         }
-        for child in children where child.lastPathComponent != activeSlot {
+        for child in children {
+            let name = child.lastPathComponent
+            guard name != activeSlot, name != SSHOrphanSweeper.ownerFileName else { continue }
             try? FileManager.default.removeItem(at: child)
         }
     }
@@ -377,6 +522,9 @@ struct ExternalEditItem: Identifiable, Equatable, Sendable {
 
 @MainActor
 final class SFTPExternalEditManager {
+    typealias UploadHandler = @MainActor (SFTPDirectoryEntry, URL, Data) async throws -> Void
+    typealias FileUploadHandler = @MainActor (SFTPDirectoryEntry, URL, UInt64) async throws -> Void
+
     nonisolated static let maxExternalEditBytes: UInt64 = 32 * 1_024 * 1_024
     nonisolated static let fileTooLargeMessage = "文件较大（超过 32 MB），请直接下载到本地后编辑。"
 
@@ -409,7 +557,7 @@ final class SFTPExternalEditManager {
         var isUploading = false
         var pendingRecheckAfterUpload = false
         var isStopped = false
-        let uploader: @MainActor (SFTPDirectoryEntry, URL, Data) async throws -> Void
+        let fileUploader: FileUploadHandler
 
         init(
             id: UUID,
@@ -418,7 +566,7 @@ final class SFTPExternalEditManager {
             localURL: URL,
             lastSyncedHash: String,
             trackedInode: ino_t,
-            uploader: @escaping @MainActor (SFTPDirectoryEntry, URL, Data) async throws -> Void
+            fileUploader: @escaping FileUploadHandler
         ) {
             self.id = id
             self.entry = entry
@@ -426,7 +574,7 @@ final class SFTPExternalEditManager {
             self.localURL = localURL
             self.lastSyncedHash = lastSyncedHash
             self.trackedInode = trackedInode
-            self.uploader = uploader
+            self.fileUploader = fileUploader
         }
     }
 
@@ -446,6 +594,16 @@ final class SFTPExternalEditManager {
 
     var sessionStagingDirectoryURL: URL {
         rootBaseDirectoryURL.appendingPathComponent(sessionID.uuidString, isDirectory: true)
+    }
+
+    @discardableResult
+    func prepareSessionStagingDirectory() throws -> URL {
+        let sessionDir = try SFTPSecureStaging.ensureSecureDirectoryChain(
+            root: rootBaseDirectoryURL,
+            components: [sessionID.uuidString]
+        )
+        SSHOrphanSweeper.writeOwnerRecord(in: sessionDir)
+        return sessionDir
     }
 
     static func defaultOpenInApplication(fileURL: URL, applicationURL: URL?) async throws {
@@ -474,7 +632,31 @@ final class SFTPExternalEditManager {
         applicationURL: URL? = nil,
         launchApplication: Bool = true,
         downloader: @escaping @MainActor (SFTPDirectoryEntry, URL) async throws -> Void,
-        uploader: @escaping @MainActor (SFTPDirectoryEntry, URL, Data) async throws -> Void
+        uploader: @escaping UploadHandler
+    ) async throws -> ExternalEditItem {
+        try await startStreamingExternalEdit(
+            for: entry,
+            applicationURL: applicationURL,
+            launchApplication: launchApplication,
+            downloader: downloader,
+            fileUploader: { targetEntry, localURL, _ in
+                let localPath = localURL.path
+                let maxBytes = Self.maxExternalEditBytes
+                let data = try await Task.detached(priority: .utility) {
+                    try SFTPExternalEditFileInspector.readVerifiedData(at: localPath, maxBytes: maxBytes)
+                }.value
+                try await uploader(targetEntry, localURL, data)
+            }
+        )
+    }
+
+    @discardableResult
+    func startStreamingExternalEdit(
+        for entry: SFTPDirectoryEntry,
+        applicationURL: URL? = nil,
+        launchApplication: Bool = true,
+        downloader: @escaping @MainActor (SFTPDirectoryEntry, URL) async throws -> Void,
+        fileUploader: @escaping FileUploadHandler
     ) async throws -> ExternalEditItem {
         guard !entry.navigatesAsDirectory,
               entry.kind == .regularFile || (entry.kind == .symlink && !entry.targetIsDirectory) else {
@@ -495,6 +677,7 @@ final class SFTPExternalEditManager {
             root: rootBaseDirectoryURL,
             components: [sessionID.uuidString, watchID.uuidString.lowercased()]
         )
+        SSHOrphanSweeper.writeOwnerRecord(in: sessionStagingDirectoryURL)
         let localURL = watchDir.appendingPathComponent(safeName, isDirectory: false)
 
         let initialHash: String
@@ -511,8 +694,18 @@ final class SFTPExternalEditManager {
             guard Darwin.chmod(localURL.path, mode_t(0o600)) == 0 else {
                 throw SFTPStagingSecurityError.insecureStagedFile("无法设置 0600 文件权限")
             }
-            let initialData = try Data(contentsOf: localURL)
-            initialHash = SFTPSecureStaging.sha256Hex(of: initialData)
+            let localPath = localURL.path
+            let maxBytes = Self.maxExternalEditBytes
+            let inspection: (byteCount: UInt64, sha256Hex: String)
+            do {
+                inspection = try await Task.detached(priority: .utility) {
+                    try SFTPExternalEditFileInspector.inspectFile(at: localPath, maxBytes: maxBytes)
+                }.value
+            } catch SFTPError.fileTooLargeForEditor {
+                throw SFTPStagingSecurityError.fileTooLargeForExternalEdit(Self.maxExternalEditBytes)
+            }
+            try Task.checkCancellation()
+            initialHash = inspection.sha256Hex
             initialInode = st.st_ino
         } catch {
             try? FileManager.default.removeItem(at: watchDir)
@@ -526,7 +719,7 @@ final class SFTPExternalEditManager {
             localURL: localURL,
             lastSyncedHash: initialHash,
             trackedInode: initialInode,
-            uploader: uploader
+            fileUploader: fileUploader
         )
         watches[watchID] = context
         armDirectoryWatcher(for: context)
@@ -692,11 +885,36 @@ final class SFTPExternalEditManager {
             armFileWatcher(for: context)
         }
 
-        guard let currentData = try? Data(contentsOf: context.localURL) else {
+        if context.isUploading {
+            context.pendingRecheckAfterUpload = true
             return
         }
-        let candidateHash = SFTPSecureStaging.sha256Hex(of: currentData)
-        guard candidateHash != context.lastSyncedHash else {
+
+        let localPath = context.localURL.path
+        let maxBytes = Self.maxExternalEditBytes
+        let inspection: (byteCount: UInt64, sha256Hex: String)
+        do {
+            inspection = try await Task.detached(priority: .utility) {
+                try SFTPExternalEditFileInspector.inspectFile(at: localPath, maxBytes: maxBytes)
+            }.value
+        } catch SFTPError.fileTooLargeForEditor {
+            guard watches[watchID] === context, !context.isStopped else { return }
+            updateItemState(id: watchID) {
+                $0.lastError = Self.fileTooLargeMessage
+            }
+            return
+        } catch SFTPStagingSecurityError.insecureStagedFile {
+            guard watches[watchID] === context, !context.isStopped else { return }
+            updateItemState(id: watchID) {
+                $0.lastError = "本地暂存文件安全校验未通过，已跳过回传。"
+            }
+            return
+        } catch {
+            return
+        }
+
+        guard watches[watchID] === context, !context.isStopped else { return }
+        guard inspection.sha256Hex != context.lastSyncedHash else {
             // File was merely opened, touched, or saved with identical bytes — never spuriously upload.
             return
         }
@@ -706,6 +924,7 @@ final class SFTPExternalEditManager {
             return
         }
 
+        let candidateHash = inspection.sha256Hex
         context.isUploading = true
         updateItemState(id: watchID) {
             $0.isSyncing = true
@@ -713,7 +932,7 @@ final class SFTPExternalEditManager {
         }
 
         do {
-            try await context.uploader(context.entry, context.localURL, currentData)
+            try await context.fileUploader(context.entry, context.localURL, inspection.byteCount)
             guard watches[watchID] != nil, !context.isStopped else { return }
             context.lastSyncedHash = candidateHash
             context.isUploading = false
