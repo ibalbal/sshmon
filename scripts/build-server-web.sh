@@ -4,6 +4,12 @@ cd "$(dirname "$0")/.."
 
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
+raw_api_base_url="${1:-${VITE_API_BASE_URL:-https://api.sshmon.com}}"
+while [[ "$raw_api_base_url" == */ ]]; do
+  raw_api_base_url="${raw_api_base_url%/}"
+done
+export VITE_API_BASE_URL="$raw_api_base_url"
+
 out_dir="$PWD/build/sshmon-web-dist"
 archive="$PWD/build/sshmon-web-dist.tar.gz"
 npm_cache="$PWD/.build/npm-cache"
@@ -12,11 +18,7 @@ rm -rf "$out_dir"
 mkdir -p "$out_dir/nginx" "$npm_cache"
 
 echo "==> [1/2] Building Vue 3 + Vite production bundle (mesh/web)..."
-if [[ -n "${VITE_API_BASE_URL:-}" ]]; then
-  echo "    API Origin : ${VITE_API_BASE_URL} (split-domain mode)"
-else
-  echo "    API Origin : same-origin (/api/v1 via Nginx reverse proxy)"
-fi
+echo "    API Origin : ${VITE_API_BASE_URL} (direct subdomain API mode, no Nginx /api proxy needed)"
 if [[ ! -d "$PWD/mesh/web/node_modules" ]]; then
   npm --prefix "$PWD/mesh/web" --cache "$npm_cache" ci
 fi
@@ -27,15 +29,11 @@ fi
 )
 cp -R "$PWD/mesh/web/dist" "$out_dir/dist"
 
-echo "==> [2/2] Generating Nginx HTTPS reverse-proxy template & deploy script..."
+echo "==> [2/2] Generating Nginx static SPA HTTPS template & deploy script..."
 cat > "$out_dir/nginx/sshmon-web.conf.template" <<'EOF'
-# SSH Mon Mesh Web Portal + Reverse Proxy (HTTPS + WebSocket Signal/Relay)
-# 将 __DOMAIN__、__SSL_CERT__、__SSL_KEY__、__BACKEND_ADDR__、__WEB_ROOT__ 替换为实际值（或直接运行 install-web-nginx.sh 自动生成）
-
-map $http_upgrade $sshmon_connection_upgrade {
-    default upgrade;
-    ''      close;
-}
+# SSH Mon Web Portal — Pure Static Vue SPA Hosting (Split-Domain API Mode)
+# 前端静态站点独立托管配置（API 与 WebSocket 直连独立子域名如 https://api.sshmon.com，无需 Nginx 反代 /api 或 /ws）
+# 将 __DOMAIN__、__SSL_CERT__、__SSL_KEY__、__WEB_ROOT__ 替换为实际值（或直接运行 install-web-nginx.sh 自动生成）
 
 server {
     listen 80;
@@ -69,110 +67,56 @@ server {
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
-    add_header Referrer-Policy "no-referrer" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     root  __WEB_ROOT__;
     index index.html;
 
-    client_max_body_size 16m;
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
 
-    # 1. REST API & 健康检查 & 跨端快照
-    location /api/ {
-        proxy_pass http://__BACKEND_ADDR__;
-        proxy_http_version 1.1;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 60s;
-        proxy_buffering off;
-    }
-
-    location = /v1/snapshots {
-        proxy_pass http://__BACKEND_ADDR__;
-        proxy_http_version 1.1;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_buffering off;
-    }
-
-    location = /healthz {
-        proxy_pass http://__BACKEND_ADDR__;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-    }
-
-    # 2. 长连接 WebSocket 信令通道 (/ws/signal)
-    location /ws/ {
-        proxy_pass http://__BACKEND_ADDR__;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade           $http_upgrade;
-        proxy_set_header Connection        $sshmon_connection_upgrade;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout  3600s;
-        proxy_send_timeout  3600s;
-        proxy_buffering     off;
-        tcp_nodelay         on;
-    }
-
-    # 3. 零知识 WSS 兜底中继通道 (/relay)
-    location = /relay {
-        proxy_pass http://__BACKEND_ADDR__;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade           $http_upgrade;
-        proxy_set_header Connection        $sshmon_connection_upgrade;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout  3600s;
-        proxy_send_timeout  3600s;
-        proxy_buffering     off;
-        tcp_nodelay         on;
-    }
-
-    # 4. 前端静态资源缓存与 Vue History SPA 回退
+    # 静态构建产物长效强缓存（Vite 带内容哈希）
     location /assets/ {
         expires 30d;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
         add_header Cache-Control "public, immutable";
         try_files $uri =404;
     }
 
+    # 入口 HTML 协商缓存，确保发版后即时拉取最新哈希资源
     location = /index.html {
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-Frame-Options "DENY" always;
-        add_header Referrer-Policy "no-referrer" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header Cache-Control "no-cache";
     }
 
+    # Vue Router History 模式 SPA 回退
     location / {
         try_files $uri $uri/ /index.html;
     }
 }
 EOF
 
-cat > "$out_dir/install-web-nginx.sh" <<'EOF'
+sed "s|__API_ORIGIN__|${VITE_API_BASE_URL}|g" > "$out_dir/install-web-nginx.sh" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 
 DOMAIN="${1:-}"
 SSL_CERT="${2:-}"
 SSL_KEY="${3:-}"
-BACKEND_ADDR="${4:-127.0.0.1:8090}"
 WEB_ROOT="${WEB_ROOT:-/var/www/sshmon-web}"
 
 if [[ -z "$DOMAIN" ]]; then
   echo "用法:"
-  echo "  仅更新静态文件:   $0 <域名>"
-  echo "  同时生成Nginx配置: $0 <域名> <证书fullchain.pem路径> <私钥privkey.pem路径> [后端地址，默认 127.0.0.1:8090]"
+  echo "  仅更新静态文件:   $0 <前端域名>"
+  echo "  同时生成Nginx配置: $0 <前端域名> <证书fullchain.pem路径> <私钥privkey.pem路径>"
   echo "示例:"
-  echo "  $0 mesh.example.com /etc/letsencrypt/live/mesh.example.com/fullchain.pem /etc/letsencrypt/live/mesh.example.com/privkey.pem"
+  echo "  $0 sshmon.com /etc/letsencrypt/live/sshmon.com/fullchain.pem /etc/letsencrypt/live/sshmon.com/privkey.pem"
   exit 1
 fi
 
@@ -194,7 +138,6 @@ if [[ -n "$SSL_CERT" && -n "$SSL_KEY" ]]; then
     -e "s|__DOMAIN__|${DOMAIN}|g" \
     -e "s|__SSL_CERT__|${SSL_CERT}|g" \
     -e "s|__SSL_KEY__|${SSL_KEY}|g" \
-    -e "s|__BACKEND_ADDR__|${BACKEND_ADDR}|g" \
     -e "s|__WEB_ROOT__|${WEB_ROOT}|g" \
     ./nginx/sshmon-web.conf.template > "$CONF_PATH"
 
@@ -214,8 +157,9 @@ else
 fi
 
 echo ""
-echo "🌐 访问地址: https://${DOMAIN}"
-echo "📱 macOS / iOS 客户端组网服务器填写: https://${DOMAIN}"
+echo "🌐 Web 前端访问地址: https://${DOMAIN}"
+echo "🔗 API / 信令直连域名: __API_ORIGIN__ (无需 Nginx /api 反向代理)"
+echo "📱 macOS / iOS 客户端组网服务器填写: __API_ORIGIN__"
 EOF
 chmod +x "$out_dir/install-web-nginx.sh"
 
