@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { RotateCcw, Save, Upload, X } from 'lucide-vue-next'
+import {
+  AlertTriangle,
+  Globe,
+  Radio,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Upload,
+  X,
+} from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import type { ServerSettings } from '@/types/api'
 import { formatBandwidthKbps } from '@/lib/utils'
@@ -20,6 +29,20 @@ import {
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
+
+interface SettingsSnapshot {
+  openSignup: boolean
+  initNodeLimit: number
+  initRelayKbps: number
+  publicUrl: string
+  stunPrimaryPort: number
+  stunSecondaryPort: number
+  pushActive: boolean
+  teamId: string
+  keyId: string
+  bundleId: string
+  environment: 'production' | 'sandbox'
+}
 
 const { toast } = useToast()
 
@@ -46,6 +69,24 @@ const draft = reactive({
   keyStoredOnServer: false,
 })
 
+function normalizeCurrentDraft(): SettingsSnapshot {
+  return {
+    openSignup: Boolean(draft.openSignup),
+    initNodeLimit: Math.max(0, Math.floor(Number(draft.initNodeLimit) || 0)),
+    initRelayKbps: Math.max(0, Math.floor(Number(draft.initRelayKbps) || 0)),
+    publicUrl: draft.publicUrl.trim(),
+    stunPrimaryPort: Math.floor(Number(draft.stunPrimaryPort) || 0),
+    stunSecondaryPort: Math.floor(Number(draft.stunSecondaryPort) || 0),
+    pushActive: Boolean(draft.pushActive),
+    teamId: draft.teamId.trim(),
+    keyId: draft.keyId.trim(),
+    bundleId: draft.bundleId.trim(),
+    environment: draft.environment === 'sandbox' ? 'sandbox' : 'production',
+  }
+}
+
+const savedSnapshot = ref<SettingsSnapshot>(normalizeCurrentDraft())
+
 const loading = ref(false)
 const saving = ref(false)
 const errorMsg = ref('')
@@ -66,7 +107,49 @@ function applyFromServer(res: ServerSettings) {
   draft.environment = res.apnsEnvironment === 'sandbox' ? 'sandbox' : 'production'
   draft.pemInput = ''
   draft.keyStoredOnServer = Boolean(res.apnsKeyConfigured)
+  savedSnapshot.value = normalizeCurrentDraft()
 }
+
+function discardChanges() {
+  const snap = savedSnapshot.value
+  draft.openSignup = snap.openSignup
+  draft.initNodeLimit = snap.initNodeLimit
+  draft.initRelayKbps = snap.initRelayKbps
+  draft.publicUrl = snap.publicUrl
+  draft.stunPrimaryPort = snap.stunPrimaryPort
+  draft.stunSecondaryPort = snap.stunSecondaryPort
+  draft.pushActive = snap.pushActive
+  draft.teamId = snap.teamId
+  draft.keyId = snap.keyId
+  draft.bundleId = snap.bundleId
+  draft.environment = snap.environment
+  draft.pemInput = ''
+  selectedP8FileName.value = ''
+  errorMsg.value = ''
+}
+
+const dirtyFields = computed<string[]>(() => {
+  const cur = normalizeCurrentDraft()
+  const snap = savedSnapshot.value
+  const changed: string[] = []
+
+  if (cur.openSignup !== snap.openSignup) changed.push('开放注册策略')
+  if (cur.initNodeLimit !== snap.initNodeLimit) changed.push('默认节点上限')
+  if (cur.initRelayKbps !== snap.initRelayKbps) changed.push('默认中继限速')
+  if (cur.publicUrl !== snap.publicUrl) changed.push('公网服务地址')
+  if (cur.stunPrimaryPort !== snap.stunPrimaryPort) changed.push('STUN 主端口')
+  if (cur.stunSecondaryPort !== snap.stunSecondaryPort) changed.push('STUN 辅助端口')
+  if (cur.pushActive !== snap.pushActive) changed.push('APNs 推送开关')
+  if (cur.environment !== snap.environment) changed.push('APNs 环境')
+  if (cur.teamId !== snap.teamId) changed.push('Team ID')
+  if (cur.keyId !== snap.keyId) changed.push('Key ID')
+  if (cur.bundleId !== snap.bundleId) changed.push('Bundle ID')
+  if (draft.pemInput.trim().length > 0) changed.push('.p8 签名私钥')
+
+  return changed
+})
+
+const isDirty = computed(() => dirtyFields.value.length > 0)
 
 async function loadSettings() {
   loading.value = true
@@ -87,6 +170,90 @@ onMounted(loadSettings)
 const liveRelayPreview = computed(() => {
   const kbps = Math.max(0, Math.floor(Number(draft.initRelayKbps) || 0))
   return formatBandwidthKbps(kbps)
+})
+
+// Public Signaling URL Health Pill analysis
+const publicUrlHealth = computed(() => {
+  const raw = draft.publicUrl.trim()
+  if (!raw) {
+    return {
+      tone: 'muted' as const,
+      label: '自动推断访问源 · 生产部署建议固定 https:// 域名',
+      hostname:
+        typeof window !== 'undefined' && window.location.hostname
+          ? window.location.hostname
+          : 'mesh.example.com',
+    }
+  }
+
+  try {
+    const parsed = new URL(raw)
+    const host = parsed.hostname || 'mesh.example.com'
+    const isLoopback =
+      host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1'
+
+    if (parsed.protocol === 'https:') {
+      return {
+        tone: 'emerald' as const,
+        label: 'HTTPS 安全域 · 支持 Passkey 与 iOS ATS',
+        hostname: host,
+      }
+    }
+
+    if (parsed.protocol === 'http:' && isLoopback) {
+      return {
+        tone: 'sky' as const,
+        label: '本地回环开发域 · 支持本地 Passkey 调试 (iOS 真机需 HTTPS)',
+        hostname: host,
+      }
+    }
+
+    if (parsed.protocol === 'http:') {
+      return {
+        tone: 'amber' as const,
+        label: '非加密 HTTP 域 · 浏览器将拦截 Passkey 通行密钥且不满足 iOS ATS',
+        hostname: host,
+      }
+    }
+
+    return {
+      tone: 'amber' as const,
+      label: '协议需为 https:// 或 http://',
+      hostname: host,
+    }
+  } catch {
+    return {
+      tone: 'amber' as const,
+      label: '地址格式不完整 · 请输入如 https://mesh.example.com',
+      hostname: 'mesh.example.com',
+    }
+  }
+})
+
+// UDP STUN Port Pair Health & Endpoint Preview
+const stunPortPreview = computed(() => {
+  const p1 = Math.floor(Number(draft.stunPrimaryPort) || 0)
+  const p2 = Math.floor(Number(draft.stunSecondaryPort) || 0)
+  const validRange = p1 >= 1 && p1 <= 65535 && p2 >= 1 && p2 <= 65535
+  const distinct = p1 !== p2
+  const valid = validRange && distinct
+  const host = publicUrlHealth.value.hostname
+
+  let statusLabel = '双端口独立采样就绪'
+  if (!validRange) {
+    statusLabel = '端口号越界 (需 1–65535)'
+  } else if (!distinct) {
+    statusLabel = '主辅端口冲突 · 步长预测需两个不同 UDP 端口'
+  }
+
+  return {
+    p1: p1 || 3478,
+    p2: p2 || 3479,
+    valid,
+    statusLabel,
+    primaryEndpoint: `stun:${host}:${p1 || 3478}`,
+    secondaryEndpoint: `stun:${host}:${p2 || 3479}`,
+  }
 })
 
 const p8KeyStatusLabel = computed(() => {
@@ -133,7 +300,8 @@ async function handleSave() {
     return
   }
   if (port1 === port2) {
-    errorMsg.value = 'STUN 主探测端口与辅助探测端口不能相同（对称型 NAT 步长采样需要两个独立 UDP 端口）'
+    errorMsg.value =
+      'STUN 主探测端口与辅助探测端口不能相同（对称型 NAT 步长采样需要两个独立 UDP 端口）'
     return
   }
 
@@ -192,13 +360,22 @@ async function handleSave() {
 </script>
 
 <template>
-  <form @submit.prevent="handleSave" class="space-y-6">
+  <form @submit.prevent="handleSave" class="space-y-6 pb-4">
     <!-- Page Header -->
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="space-y-1">
-        <h1 class="text-2xl font-semibold tracking-tight text-foreground">
-          网关与 APNs 配置
-        </h1>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-2xl font-semibold tracking-tight text-foreground">
+            网关与 APNs 配置
+          </h1>
+          <Badge
+            v-if="isDirty"
+            variant="outline"
+            class="border-amber-500/40 bg-amber-500/10 text-[11px] font-normal text-amber-700 dark:text-amber-300 tabular-nums"
+          >
+            {{ dirtyFields.length }} 项未保存更改
+          </Badge>
+        </div>
         <p class="text-sm text-muted-foreground">
           统一管理平台租户准入策略、公网信令与双端口 STUN 穿透地址，以及 Apple APNs 7×24 实时告警推送密钥。
         </p>
@@ -302,22 +479,45 @@ async function handleSave() {
           公网信令与 STUN 穿透网关
         </h2>
         <p class="text-sm leading-relaxed text-muted-foreground">
-          用于签发跨号共享深链接并供组网守护进程执行双端口 RFC 5389 映射采样，自动识别锥型 NAT 与顺序对称 NAT 步长。
+          用于签发跨号共享深链接、校验 WebAuthn 通行密钥安全源，并供组网守护进程执行双端口 RFC 5389 映射采样识别 NAT 步长。
         </p>
       </div>
 
       <Card class="lg:col-span-2 py-0 pb-6">
         <CardContent class="space-y-4 pt-6">
-          <div class="space-y-2">
-            <Label for="cfg-public-url">公网服务地址</Label>
+          <div class="space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <Label for="cfg-public-url">公网服务地址</Label>
+
+              <!-- Visual Health Pill for Public Signaling URL -->
+              <Badge
+                variant="outline"
+                class="gap-1.5 text-[11px] font-normal"
+                :class="
+                  publicUrlHealth.tone === 'emerald'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : publicUrlHealth.tone === 'amber'
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      : publicUrlHealth.tone === 'sky'
+                        ? 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                        : 'text-muted-foreground'
+                "
+              >
+                <ShieldCheck v-if="publicUrlHealth.tone === 'emerald'" class="size-3" />
+                <AlertTriangle v-else-if="publicUrlHealth.tone === 'amber'" class="size-3" />
+                <Globe v-else class="size-3" />
+                {{ publicUrlHealth.label }}
+              </Badge>
+            </div>
+
             <Input
               id="cfg-public-url"
               v-model="draft.publicUrl"
-              placeholder="例如: https://mesh.example.com 或 http://203.0.113.10:8090"
+              placeholder="例如: https://mesh.example.com 或 http://localhost:8090"
               class="font-mono text-sm"
             />
             <p class="text-xs text-muted-foreground">
-              生成跨号共享链接与节点接入引导时使用；留空则按当前访问主机名自动推断。
+              生成跨号共享链接与节点接入引导时使用；留空则按当前访问主机名自动推断。推荐配置 HTTPS 域名以同时满足 iOS 通行密钥 (Passkey) 与 ATS 安全传输要求。
             </p>
           </div>
 
@@ -349,17 +549,48 @@ async function handleSave() {
             </div>
           </div>
 
-          <p class="text-xs text-muted-foreground tabular-nums">
-            安全组放行提示：请在宿主机防火墙同时开放 UDP
-            <span class="font-mono font-medium text-foreground">
-              :{{ draft.stunPrimaryPort || 3478 }}
-            </span>
-            与
-            <span class="font-mono font-medium text-foreground">
-              :{{ draft.stunSecondaryPort || 3479 }}
-            </span>
-            双端口，确保客户端完成独立映射对比以提升直连打洞率。
-          </p>
+          <!-- UDP STUN Port Pair Visual Preview -->
+          <div class="space-y-2 rounded-lg border bg-muted/25 p-3 tabular-nums">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Radio class="size-3.5 text-emerald-500" />
+                双端口 UDP STUN 探测端点预览
+              </span>
+              <Badge
+                variant="outline"
+                class="text-[11px] font-normal"
+                :class="
+                  stunPortPreview.valid
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                "
+              >
+                {{ stunPortPreview.statusLabel }}
+              </Badge>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
+              <span class="rounded border bg-background px-2 py-1 text-foreground">
+                UDP #1 · {{ stunPortPreview.primaryEndpoint }}
+              </span>
+              <span class="text-muted-foreground">↔</span>
+              <span class="rounded border bg-background px-2 py-1 text-foreground">
+                UDP #2 · {{ stunPortPreview.secondaryEndpoint }}
+              </span>
+            </div>
+
+            <p class="text-xs text-muted-foreground">
+              安全组放行提示：请在宿主机防火墙同时开放 UDP
+              <span class="font-mono font-medium text-foreground">
+                :{{ stunPortPreview.p1 }}
+              </span>
+              与
+              <span class="font-mono font-medium text-foreground">
+                :{{ stunPortPreview.p2 }}
+              </span>
+              双端口，确保客户端完成独立映射对比以提升直连打洞率。
+            </p>
+          </div>
         </CardContent>
       </Card>
     </section>
@@ -561,5 +792,54 @@ async function handleSave() {
         </Button>
       </div>
     </div>
+
+    <!-- Sticky Floating Unsaved-Changes Bar -->
+    <Transition
+      enter-active-class="transition duration-200 ease-out"
+      enter-from-class="translate-y-3 opacity-0"
+      enter-to-class="translate-y-0 opacity-100"
+      leave-active-class="transition duration-150 ease-in"
+      leave-from-class="translate-y-0 opacity-100"
+      leave-to-class="translate-y-3 opacity-0"
+    >
+      <div
+        v-if="isDirty"
+        class="sticky bottom-4 z-30 flex flex-col gap-3 rounded-xl border border-amber-500/35 bg-card/95 px-4 py-3 shadow-lg backdrop-blur-md sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+          <span class="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" />
+          <span class="font-medium text-foreground">
+            存在未保存的网关配置更改
+          </span>
+          <Badge variant="secondary" class="font-mono text-[11px] tabular-nums">
+            {{ dirtyFields.length }} 项
+          </Badge>
+          <span class="hidden truncate text-xs text-muted-foreground md:inline">
+            （{{ dirtyFields.join('、') }}）
+          </span>
+        </div>
+
+        <div class="flex shrink-0 items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="saving"
+            @click="discardChanges"
+          >
+            <X class="size-3.5" />
+            放弃修改
+          </Button>
+          <Button
+            type="submit"
+            size="sm"
+            :disabled="saving || loading"
+          >
+            <Save class="size-3.5" />
+            {{ saving ? '正在保存...' : '保存系统配置' }}
+          </Button>
+        </div>
+      </div>
+    </Transition>
   </form>
 </template>

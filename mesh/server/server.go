@@ -38,6 +38,7 @@ type Server struct {
 	alerts         *AlertEngine
 	apns           *APNsNotifier
 	authLimiter    *AuthRateLimiter
+	webauthn       *WebAuthnChallengeStore
 	trustedProxies []netip.Prefix
 
 	httpHandler http.Handler
@@ -94,6 +95,7 @@ func New(cfg Config) (*Server, error) {
 		snapshots:      NewSnapshotPool(),
 		alerts:         NewAlertEngine(db, true),
 		authLimiter:    newAuthRateLimiter(),
+		webauthn:       NewWebAuthnChallengeStore(),
 		trustedProxies: parseTrustedProxies(cfg.TrustedProxies),
 	}
 	s.apns = NewAPNsNotifier(s)
@@ -127,6 +129,16 @@ func (s *Server) APNsNotifier() *APNsNotifier {
 
 func (s *Server) clientIP(r *http.Request) string {
 	return extractClientIP(r, s.trustedProxies)
+}
+
+func (s *Server) userToProto(u *UserModel) proto.UserInfo {
+	info := u.ToProto()
+	if s.db != nil && u.ID != "" {
+		var cnt int64
+		_ = s.db.Model(&PasskeyCredentialModel{}).Where("user_id = ?", u.ID).Count(&cnt).Error
+		info.PasskeyCount = int(cnt)
+	}
+	return info
 }
 
 // Handler returns the root http.Handler (useful for httptest.Server or custom listeners).
@@ -247,6 +259,13 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/totp/enable", s.withAuth(s.handleAuthTOTPEnable))
 	mux.HandleFunc("POST /api/v1/auth/totp/disable", s.withAuth(s.handleAuthTOTPDisable))
 	mux.HandleFunc("PUT /api/v1/auth/security", s.withAuth(s.handleAuthUpdateSecurity))
+	mux.HandleFunc("GET /api/v1/auth/passkeys", s.withAuth(s.handleAuthListPasskeys))
+	mux.HandleFunc("POST /api/v1/auth/passkeys/register/begin", s.withAuth(s.handleAuthPasskeyRegisterBegin))
+	mux.HandleFunc("POST /api/v1/auth/passkeys/register/finish", s.withAuth(s.handleAuthPasskeyRegisterFinish))
+	mux.HandleFunc("PATCH /api/v1/auth/passkeys/{id}", s.withAuth(s.handleAuthRenamePasskey))
+	mux.HandleFunc("DELETE /api/v1/auth/passkeys/{id}", s.withAuth(s.handleAuthDeletePasskey))
+	mux.HandleFunc("POST /api/v1/auth/passkeys/login/begin", s.handleAuthPasskeyLoginBegin)
+	mux.HandleFunc("POST /api/v1/auth/passkeys/login/finish", s.handleAuthPasskeyLoginFinish)
 
 	// 2.3 User & Node Endpoints
 	mux.HandleFunc("GET /api/v1/nodes", s.withAuth(s.handleListNodes))
@@ -280,6 +299,7 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/users", s.withAdmin(s.handleAdminListUsers))
 	mux.HandleFunc("POST /api/v1/admin/users", s.withAdmin(s.handleAdminCreateUser))
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", s.withAdmin(s.handleAdminPatchUser))
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/reset-totp", s.withAdmin(s.handleAdminResetUserTOTP))
 	mux.HandleFunc("DELETE /api/v1/admin/users/{id}", s.withAdmin(s.handleAdminDeleteUser))
 	mux.HandleFunc("GET /api/v1/admin/nodes", s.withAdmin(s.handleAdminListNodes))
 	mux.HandleFunc("DELETE /api/v1/admin/nodes/{id}", s.withAdmin(s.handleAdminDeleteNode))

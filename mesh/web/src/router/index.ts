@@ -5,6 +5,12 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     {
+      path: '/',
+      name: 'landing',
+      component: () => import('@/views/LandingView.vue'),
+      meta: { public: true },
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('@/views/LoginView.vue'),
@@ -15,10 +21,6 @@ const router = createRouter({
       component: () => import('@/layouts/AppShell.vue'),
       meta: { requiresAuth: true },
       children: [
-        {
-          path: '',
-          redirect: '/my-nodes',
-        },
         {
           path: 'my-nodes',
           alias: 'dashboard',
@@ -34,6 +36,11 @@ const router = createRouter({
           path: 'alerts',
           name: 'alerts',
           component: () => import('@/views/AlertsTokensView.vue'),
+        },
+        {
+          path: 'security',
+          name: 'security',
+          component: () => import('@/views/SecurityView.vue'),
         },
         {
           path: 'admin/overview',
@@ -63,7 +70,7 @@ const router = createRouter({
     },
     {
       path: '/:pathMatch(.*)*',
-      redirect: '/my-nodes',
+      redirect: '/',
     },
   ],
 })
@@ -76,6 +83,10 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.guestOnly && auth.isAuthenticated) {
+    const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : ''
+    if (redirect && redirect.startsWith('/') && redirect !== '/login') {
+      return redirect
+    }
     return '/my-nodes'
   }
 

@@ -2,9 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   Ban,
+  Check,
+  Copy,
+  KeyRound,
+  Link2,
   MoreHorizontal,
+  Network,
   RefreshCw,
   Search,
+  Server,
+  Share2,
+  Ticket,
   Trash2,
 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
@@ -36,6 +44,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
@@ -85,6 +94,49 @@ const forceRevokeOpen = ref(false)
 
 const actionBusyId = ref<string | null>(null)
 
+// 1-Click Copy feedback state
+const copiedKey = ref<string | null>(null)
+let copiedResetTimer: number | null = null
+
+async function copyIdentifier(value: string, key: string, label: string) {
+  if (!value) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+    } else {
+      const el = document.createElement('textarea')
+      el.value = value
+      el.style.position = 'fixed'
+      el.style.opacity = '0'
+      document.body.appendChild(el)
+      el.select()
+      document.execCommand('copy')
+      document.body.removeChild(el)
+    }
+    copiedKey.value = key
+    if (copiedResetTimer !== null) {
+      window.clearTimeout(copiedResetTimer)
+    }
+    copiedResetTimer = window.setTimeout(() => {
+      if (copiedKey.value === key) copiedKey.value = null
+    }, 1800)
+    toast(
+      {
+        title: `已复制${label}`,
+        description: value.length > 52 ? `${value.slice(0, 48)}...` : value,
+        variant: 'success',
+      },
+      2200,
+    )
+  } catch {
+    toast({
+      title: `复制${label}失败`,
+      description: '当前浏览器环境限制剪贴板写入，请手动选中复制',
+      variant: 'destructive',
+    })
+  }
+}
+
 async function loadAuditData() {
   loading.value = true
   errorMsg.value = ''
@@ -113,6 +165,42 @@ function isGrantActive(g: ShareGrantInfo): boolean {
   return !g.revokedAt && !isExpired(g.expiresAt)
 }
 
+function hasSubnetAccess(policy?: SubnetPolicy | null, actAsConnector = true): boolean {
+  return Boolean(actAsConnector && policy && policy.mode !== 'none')
+}
+
+// 4-Stat Summary Strip Metrics
+const auditSummary = computed(() => {
+  const totalNodes = allNodes.value.length
+  const onlineNodes = allNodes.value.filter((n) => n.online).length
+  const onlinePct = totalNodes > 0 ? Math.round((onlineNodes / totalNodes) * 100) : 0
+
+  const connectorNodes = allNodes.value.filter((n) =>
+    hasSubnetAccess(n.subnetPolicy, n.actAsConnector),
+  )
+  const onlineConnectors = connectorNodes.filter((n) => n.online).length
+
+  const activeShares = allShares.value.filter((s) => isShareActive(s)).length
+  const activeGrantsList = allGrants.value.filter((g) => isGrantActive(g))
+  const activeGrantSessions = activeGrantsList.reduce(
+    (sum, g) => sum + (g.usedSessions ?? 0),
+    0,
+  )
+
+  return {
+    totalNodes,
+    onlineNodes,
+    onlinePct,
+    connectorCount: connectorNodes.length,
+    onlineConnectors,
+    activeShares,
+    totalShares: allShares.value.length,
+    activeGrants: activeGrantsList.length,
+    activeGrantSessions,
+    totalGrants: allGrants.value.length,
+  }
+})
+
 function getPrimaryEndpoint(node: NodeInfo): string {
   const first = node.endpoints?.[0]?.addr
   if (first) return first
@@ -121,16 +209,48 @@ function getPrimaryEndpoint(node: NodeInfo): string {
   return '无上报端点'
 }
 
+function getCopyableEndpoint(node: NodeInfo): string | null {
+  return node.endpoints?.[0]?.addr || node.lanSubnets?.[0] || null
+}
+
+function getNodeFingerprintMeta(node: NodeInfo): {
+  value: string
+  short: string
+  label: string
+} {
+  const fp = node.keyFingerprint?.trim()
+  if (fp) {
+    const short = fp.length > 18 ? `${fp.slice(0, 10)}…${fp.slice(-6)}` : fp
+    return { value: fp, short, label: '密钥指纹' }
+  }
+  const pk = node.publicKey?.trim()
+  if (pk) {
+    return {
+      value: pk,
+      short: `pk:${pk.slice(0, 10)}…`,
+      label: '节点公钥',
+    }
+  }
+  return {
+    value: node.id,
+    short: `id:${node.id.slice(0, 10)}`,
+    label: '设备 ID',
+  }
+}
+
 function matchesNodeQuery(node: NodeInfo, q: string): boolean {
   if (!q) return true
   const endpointHit = (node.endpoints ?? []).some((ep) => ep.addr.toLowerCase().includes(q))
   const subnetHit = (node.lanSubnets ?? []).some((sn) => sn.toLowerCase().includes(q))
   const ruleHit = (node.subnetPolicy?.allowedRules ?? []).some((r) => r.toLowerCase().includes(q))
+  const fpHit = (node.keyFingerprint ?? '').toLowerCase().includes(q)
   return (
     node.name.toLowerCase().includes(q) ||
+    node.id.toLowerCase().includes(q) ||
     node.hostname.toLowerCase().includes(q) ||
     node.ownerUsername.toLowerCase().includes(q) ||
     node.osType.toLowerCase().includes(q) ||
+    fpHit ||
     endpointHit ||
     subnetHit ||
     ruleHit
@@ -179,10 +299,6 @@ const filteredGrants = computed(() => {
     })
     .sort((a, b) => Number(isGrantActive(b)) - Number(isGrantActive(a)))
 })
-
-function hasSubnetAccess(policy?: SubnetPolicy | null, actAsConnector = true): boolean {
-  return Boolean(actAsConnector && policy && policy.mode !== 'none')
-}
 
 function getSubnetTagDetail(policy?: SubnetPolicy | null, actAsConnector = true): string {
   const info = formatSubnetPolicyLabel(policy, actAsConnector)
@@ -288,19 +404,98 @@ async function confirmForceRevokeShare() {
           安全审计日志
         </h1>
         <p class="text-sm text-muted-foreground">
-          跨租户审阅全网注册设备、子网与终端暴露边界、跨号共享码及已签发的 Ed25519 授权票据。
+          跨租户审阅全网注册设备、Ed25519 密钥指纹、子网暴露边界、跨号共享码及已签发授权票据。
         </p>
       </div>
 
       <Button variant="outline" size="sm" :disabled="loading" @click="loadAuditData">
         <RefreshCw class="size-3.5" :class="loading ? 'animate-spin' : ''" />
-        刷新
+        刷新审计快照
       </Button>
     </div>
 
     <Alert v-if="errorMsg" variant="destructive">
       <AlertDescription>{{ errorMsg }}</AlertDescription>
     </Alert>
+
+    <!-- Compact 4-Stat Summary Strip -->
+    <section class="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+      <!-- 1. Registered Nodes & Online Count -->
+      <Card
+        class="cursor-pointer gap-1.5 border-t-2 border-t-emerald-500/70 px-4 py-3.5 transition-colors hover:bg-muted/25"
+        @click="activeTab = 'nodes'"
+      >
+        <div class="flex items-center justify-between text-xs text-muted-foreground">
+          <span class="font-medium">全网注册设备</span>
+          <Server class="size-3.5 text-emerald-500" />
+        </div>
+        <div class="flex items-baseline gap-2 tabular-nums">
+          <span class="text-xl font-semibold tracking-tight text-foreground">
+            {{ auditSummary.totalNodes }}
+          </span>
+          <span class="font-mono text-xs text-emerald-600 dark:text-emerald-400">
+            在线 {{ auditSummary.onlineNodes }} 台 ({{ auditSummary.onlinePct }}%)
+          </span>
+        </div>
+      </Card>
+
+      <!-- 2. Subnet Connector Gateways -->
+      <Card
+        class="cursor-pointer gap-1.5 border-t-2 border-t-sky-500/70 px-4 py-3.5 transition-colors hover:bg-muted/25"
+        @click="activeTab = 'nodes'"
+      >
+        <div class="flex items-center justify-between text-xs text-muted-foreground">
+          <span class="font-medium">子网路由网关 (Connector)</span>
+          <Network class="size-3.5 text-sky-500" />
+        </div>
+        <div class="flex items-baseline gap-2 tabular-nums">
+          <span class="text-xl font-semibold tracking-tight text-foreground">
+            {{ auditSummary.connectorCount }}
+          </span>
+          <span class="font-mono text-xs text-muted-foreground">
+            当前在线 {{ auditSummary.onlineConnectors }} 台 · CIDR 转发
+          </span>
+        </div>
+      </Card>
+
+      <!-- 3. Active Share Codes -->
+      <Card
+        class="cursor-pointer gap-1.5 border-t-2 border-t-amber-500/70 px-4 py-3.5 transition-colors hover:bg-muted/25"
+        @click="activeTab = 'shares'"
+      >
+        <div class="flex items-center justify-between text-xs text-muted-foreground">
+          <span class="font-medium">生效跨号共享码</span>
+          <Share2 class="size-3.5 text-amber-500" />
+        </div>
+        <div class="flex items-baseline gap-2 tabular-nums">
+          <span class="text-xl font-semibold tracking-tight text-foreground">
+            {{ auditSummary.activeShares }}
+          </span>
+          <span class="font-mono text-xs text-muted-foreground">
+            累计签发 {{ auditSummary.totalShares }} 个
+          </span>
+        </div>
+      </Card>
+
+      <!-- 4. Active Cross-Account Grants -->
+      <Card
+        class="cursor-pointer gap-1.5 border-t-2 border-t-indigo-500/70 px-4 py-3.5 transition-colors hover:bg-muted/25"
+        @click="activeTab = 'grants'"
+      >
+        <div class="flex items-center justify-between text-xs text-muted-foreground">
+          <span class="font-medium">生效跨号授权票据</span>
+          <Ticket class="size-3.5 text-indigo-500" />
+        </div>
+        <div class="flex items-baseline gap-2 tabular-nums">
+          <span class="text-xl font-semibold tracking-tight text-foreground">
+            {{ auditSummary.activeGrants }}
+          </span>
+          <span class="font-mono text-xs text-muted-foreground">
+            活跃会话 {{ auditSummary.activeGrantSessions }} 路 / 共 {{ auditSummary.totalGrants }} 张
+          </span>
+        </div>
+      </Card>
+    </section>
 
     <!-- Unified Audit Card -->
     <Card class="gap-0 overflow-hidden py-0">
@@ -330,13 +525,13 @@ async function confirmForceRevokeShare() {
             </TabsTrigger>
           </TabsList>
 
-          <div class="relative w-full lg:w-72">
+          <div class="relative w-full lg:w-80">
             <Search
               class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
             />
             <Input
               v-model="searchQuery"
-              placeholder="检索租户、节点、共享码或网段..."
+              placeholder="检索租户、节点、密钥指纹、共享码或网段..."
               class="h-8 pl-8 text-sm"
             />
           </div>
@@ -349,7 +544,7 @@ async function confirmForceRevokeShare() {
               <TableHeader>
                 <TableRow class="hover:bg-transparent">
                   <TableHead class="pl-6 text-xs text-muted-foreground">
-                    设备标识与候选端点
+                    设备标识、密钥指纹与候选端点
                   </TableHead>
                   <TableHead class="text-xs text-muted-foreground">归属租户</TableHead>
                   <TableHead class="text-xs text-muted-foreground">系统与 NAT</TableHead>
@@ -364,7 +559,7 @@ async function confirmForceRevokeShare() {
               <TableBody>
                 <template v-if="loading && allNodes.length === 0">
                   <TableRow v-for="idx in 4" :key="idx">
-                    <TableCell class="pl-6 py-4"><Skeleton class="h-4 w-40" /></TableCell>
+                    <TableCell class="pl-6 py-4"><Skeleton class="h-4 w-44" /></TableCell>
                     <TableCell class="py-4"><Skeleton class="h-4 w-20" /></TableCell>
                     <TableCell class="py-4"><Skeleton class="h-4 w-28" /></TableCell>
                     <TableCell class="py-4"><Skeleton class="h-4 w-32" /></TableCell>
@@ -388,20 +583,93 @@ async function confirmForceRevokeShare() {
                   v-else
                   v-for="node in filteredNodes"
                   :key="node.id"
-                  class="h-14"
+                  class="h-16"
                 >
-                  <TableCell class="pl-6">
-                    <div class="flex items-center gap-2.5">
+                  <TableCell class="pl-6 py-2.5">
+                    <div class="flex items-start gap-2.5">
                       <span
-                        class="size-2 shrink-0 rounded-full"
+                        class="mt-1.5 size-2 shrink-0 rounded-full"
                         :class="node.online ? 'bg-emerald-500' : 'bg-muted-foreground/35'"
                       />
-                      <div class="min-w-0">
-                        <div class="truncate font-medium text-foreground">
-                          {{ node.name }}
+                      <div class="min-w-0 space-y-1">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span class="truncate font-medium text-foreground">
+                            {{ node.name }}
+                          </span>
+                          <span
+                            v-if="node.hostname && node.hostname !== node.name"
+                            class="font-mono text-xs text-muted-foreground"
+                          >
+                            ({{ node.hostname }})
+                          </span>
+                          <Badge
+                            v-if="node.pendingApproval"
+                            variant="outline"
+                            class="border-amber-500/35 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-700 dark:text-amber-400"
+                          >
+                            待审批隔离
+                          </Badge>
                         </div>
-                        <div class="truncate font-mono text-xs text-muted-foreground">
-                          {{ node.hostname || node.id.slice(0, 10) }} · {{ getPrimaryEndpoint(node) }}
+
+                        <!-- Key Fingerprint & Endpoint with 1-Click Copy Tooltips -->
+                        <div class="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
+                          <Tooltip>
+                            <TooltipTrigger as-child>
+                              <button
+                                type="button"
+                                class="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+                                @click="
+                                  copyIdentifier(
+                                    getNodeFingerprintMeta(node).value,
+                                    `fp-${node.id}`,
+                                    getNodeFingerprintMeta(node).label,
+                                  )
+                                "
+                              >
+                                <KeyRound class="size-2.5 shrink-0 opacity-70" />
+                                <span>{{ getNodeFingerprintMeta(node).short }}</span>
+                                <Check
+                                  v-if="copiedKey === `fp-${node.id}`"
+                                  class="size-2.5 shrink-0 text-emerald-500"
+                                />
+                                <Copy v-else class="size-2.5 shrink-0 opacity-65" />
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent class="font-mono text-xs">
+                              点击复制{{ getNodeFingerprintMeta(node).label }}：{{ getNodeFingerprintMeta(node).value }}
+                            </TooltipContent>
+                          </Tooltip>
+
+                          <template v-if="getCopyableEndpoint(node)">
+                            <Tooltip>
+                              <TooltipTrigger as-child>
+                                <button
+                                  type="button"
+                                  class="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                                  @click="
+                                    copyIdentifier(
+                                      getCopyableEndpoint(node)!,
+                                      `ep-${node.id}`,
+                                      '候选端点地址',
+                                    )
+                                  "
+                                >
+                                  <span class="max-w-44 truncate">{{ getPrimaryEndpoint(node) }}</span>
+                                  <Check
+                                    v-if="copiedKey === `ep-${node.id}`"
+                                    class="size-2.5 shrink-0 text-emerald-500"
+                                  />
+                                  <Copy v-else class="size-2.5 shrink-0 opacity-65" />
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent class="font-mono text-xs">
+                                点击复制候选端点：{{ getCopyableEndpoint(node) }}
+                              </TooltipContent>
+                            </Tooltip>
+                          </template>
+                          <span v-else class="text-[11px] text-muted-foreground/75">
+                            {{ getPrimaryEndpoint(node) }}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -492,7 +760,20 @@ async function confirmForceRevokeShare() {
                           <span class="sr-only">设备管控菜单</span>
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" class="w-40">
+                      <DropdownMenuContent align="end" class="w-44">
+                        <DropdownMenuItem
+                          @select="
+                            copyIdentifier(
+                              getNodeFingerprintMeta(node).value,
+                              `fp-menu-${node.id}`,
+                              getNodeFingerprintMeta(node).label,
+                            )
+                          "
+                        >
+                          <Copy class="size-4" />
+                          复制{{ getNodeFingerprintMeta(node).label }}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem
                           variant="destructive"
                           @select="openForceDeleteNode(node)"
@@ -551,9 +832,55 @@ async function confirmForceRevokeShare() {
                   :class="!isShareActive(s) ? 'opacity-60' : ''"
                 >
                   <TableCell class="pl-6">
-                    <Badge variant="outline" class="font-mono text-xs">
-                      {{ s.code }}
-                    </Badge>
+                    <div class="flex items-center gap-1.5">
+                      <Badge variant="outline" class="font-mono text-xs">
+                        {{ s.code }}
+                      </Badge>
+
+                      <Tooltip>
+                        <TooltipTrigger as-child>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            class="size-6 text-muted-foreground hover:text-foreground"
+                            @click="copyIdentifier(s.code, `share-code-${s.id}`, '共享码')"
+                          >
+                            <Check
+                              v-if="copiedKey === `share-code-${s.id}`"
+                              class="size-3 text-emerald-500"
+                            />
+                            <Copy v-else class="size-3" />
+                            <span class="sr-only">复制共享码</span>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent class="font-mono text-xs">
+                          复制共享码 {{ s.code }}
+                        </TooltipContent>
+                      </Tooltip>
+
+                      <Tooltip v-if="s.shareUrl">
+                        <TooltipTrigger as-child>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            class="size-6 text-muted-foreground hover:text-foreground"
+                            @click="copyIdentifier(s.shareUrl, `share-url-${s.id}`, '共享深链接')"
+                          >
+                            <Check
+                              v-if="copiedKey === `share-url-${s.id}`"
+                              class="size-3 text-emerald-500"
+                            />
+                            <Link2 v-else class="size-3" />
+                            <span class="sr-only">复制共享深链接</span>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent class="text-xs">
+                          复制 sshmon:// 共享深链接
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
                     <div
                       v-if="s.note"
                       class="mt-1 max-w-52 truncate text-xs text-muted-foreground"
@@ -641,6 +968,13 @@ async function confirmForceRevokeShare() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" class="w-44">
                         <DropdownMenuItem
+                          @select="copyIdentifier(s.code, `share-menu-${s.id}`, '共享码')"
+                        >
+                          <Copy class="size-4" />
+                          复制共享码
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
                           variant="destructive"
                           :disabled="Boolean(s.revokedAt)"
                           @select="openForceRevokeShare(s)"
@@ -710,7 +1044,30 @@ async function confirmForceRevokeShare() {
 
                   <TableCell>
                     <div class="font-medium text-foreground">{{ g.nodeName }}</div>
-                    <div class="font-mono text-xs text-muted-foreground">{{ g.code }}</div>
+                    <div class="mt-0.5 flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                      <span>{{ g.code }}</span>
+                      <Tooltip v-if="g.code">
+                        <TooltipTrigger as-child>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            class="size-5 text-muted-foreground hover:text-foreground"
+                            @click="copyIdentifier(g.code, `grant-code-${g.id}`, '来源共享码')"
+                          >
+                            <Check
+                              v-if="copiedKey === `grant-code-${g.id}`"
+                              class="size-2.5 text-emerald-500"
+                            />
+                            <Copy v-else class="size-2.5" />
+                            <span class="sr-only">复制来源共享码</span>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent class="font-mono text-xs">
+                          复制来源共享码 {{ g.code }}
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
                   </TableCell>
 
                   <TableCell>
@@ -783,6 +1140,14 @@ async function confirmForceRevokeShare() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" class="w-48">
                         <DropdownMenuItem
+                          v-if="g.code"
+                          @select="copyIdentifier(g.code, `grant-menu-${g.id}`, '来源共享码')"
+                        >
+                          <Copy class="size-4" />
+                          复制来源共享码
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator v-if="g.code" />
+                        <DropdownMenuItem
                           variant="destructive"
                           :disabled="Boolean(g.revokedAt) || !g.shareCodeId"
                           @select="openForceRevokeFromGrant(g)"
@@ -805,7 +1170,7 @@ async function confirmForceRevokeShare() {
           class="flex flex-wrap items-center justify-between gap-2 border-t px-6 py-3 text-xs text-muted-foreground tabular-nums"
         >
           <span>
-            全网共计 {{ allNodes.length }} 台设备 · {{ allShares.length }} 个共享码 · {{ allGrants.length }} 张授权票据
+            全网共计 {{ allNodes.length }} 台设备 · {{ auditSummary.activeShares }}/{{ allShares.length }} 个生效共享码 · {{ auditSummary.activeGrants }}/{{ allGrants.length }} 张生效票据
           </span>
           <span>强制清退或吊销将由控制面即时下发阻断通知</span>
         </div>

@@ -9,6 +9,7 @@ import {
   Link2,
   MoreHorizontal,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Share2,
@@ -44,6 +45,14 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -89,6 +98,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import SubnetRulesEditor from '@/components/SubnetRulesEditor.vue'
+import QrCodeCard from '@/components/QrCodeCard.vue'
 
 type ShareTab = 'created' | 'given' | 'received'
 type MaxUsesPreset = '1' | '5' | '10' | '0' | 'custom'
@@ -151,11 +161,22 @@ const expiresPreset = ref<number>(86400)
 const creating = ref(false)
 const newlyCreatedShare = ref<ShareCodeInfo | null>(null)
 
-// Copy & Revoke AlertDialog State
+// Copy, QR Business Card & Revoke AlertDialog State
 const copiedKey = ref<string | null>(null)
+const qrCardOpen = ref(false)
+const qrCardItem = ref<ShareCodeInfo | null>(null)
 const revokeDialogOpen = ref(false)
 const revokeState = ref<RevokeConfirmState | null>(null)
 const revoking = ref(false)
+
+function openQrCard(item: ShareCodeInfo) {
+  qrCardItem.value = item
+  qrCardOpen.value = true
+}
+
+function resolveShareUrl(item: ShareCodeInfo): string {
+  return item.shareUrl || `sshmon://share/${item.code}`
+}
 
 const selectedNodeObj = computed(
   () => ownedNodes.value.find((n) => n.id === selectedNodeId.value) ?? null,
@@ -727,7 +748,7 @@ const filteredGrantsReceived = computed(() => {
                     <TableHead class="w-[14%] text-xs text-muted-foreground">
                       状态与倒计时
                     </TableHead>
-                    <TableHead class="w-12 pr-5 text-right text-xs text-muted-foreground">
+                    <TableHead class="w-24 pr-5 text-right text-xs text-muted-foreground">
                       操作
                     </TableHead>
                   </TableRow>
@@ -879,38 +900,63 @@ const filteredGrantsReceived = computed(() => {
                       </div>
                     </TableCell>
 
-                    <TableCell class="w-12 pr-5 text-right">
-                      <DropdownMenu :modal="false">
-                        <DropdownMenuTrigger as-child>
-                          <Button variant="ghost" size="icon" class="size-8">
-                            <MoreHorizontal class="size-4" />
-                            <span class="sr-only">打开共享码操作菜单</span>
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" class="w-44">
-                          <DropdownMenuItem @select="copyText(item.code, `code-${item.id}`, '共享码')">
-                            <Copy class="size-4" />
-                            复制共享码
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            v-if="item.shareUrl"
-                            @select="copyText(item.shareUrl, `url-${item.id}`, '唤醒链接')"
-                          >
-                            <Link2 class="size-4" />
-                            复制唤醒链接
-                          </DropdownMenuItem>
-                          <template v-if="!item.revokedAt">
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant="destructive"
-                              @select="askRevokeCode(item)"
+                    <TableCell class="w-24 pr-5 text-right">
+                      <div class="inline-flex items-center justify-end gap-1">
+                        <Tooltip v-if="getShareStatus(item).active">
+                          <TooltipTrigger as-child>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              class="size-8 text-muted-foreground hover:text-foreground"
+                              @click="openQrCard(item)"
                             >
-                              <Ban class="size-4" />
-                              吊销共享码
+                              <QrCode class="size-4" />
+                              <span class="sr-only">展示二维码名片</span>
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>展示二维码分享名片</TooltipContent>
+                        </Tooltip>
+
+                        <DropdownMenu :modal="false">
+                          <DropdownMenuTrigger as-child>
+                            <Button variant="ghost" size="icon" class="size-8">
+                              <MoreHorizontal class="size-4" />
+                              <span class="sr-only">打开共享码操作菜单</span>
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" class="w-48">
+                            <DropdownMenuItem
+                              v-if="getShareStatus(item).active"
+                              @select="openQrCard(item)"
+                            >
+                              <QrCode class="size-4" />
+                              展示二维码名片
                             </DropdownMenuItem>
-                          </template>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                            <DropdownMenuItem @select="copyText(item.code, `code-${item.id}`, '共享码')">
+                              <Copy class="size-4" />
+                              复制共享码
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              v-if="item.shareUrl"
+                              @select="copyText(item.shareUrl, `url-${item.id}`, '唤醒链接')"
+                            >
+                              <Link2 class="size-4" />
+                              复制唤醒链接
+                            </DropdownMenuItem>
+                            <template v-if="!item.revokedAt">
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
+                                @select="askRevokeCode(item)"
+                              >
+                                <Ban class="size-4" />
+                                吊销共享码
+                              </DropdownMenuItem>
+                            </template>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
                     </TableCell>
                   </TableRow>
                 </TableBody>
@@ -1257,9 +1303,36 @@ const filteredGrantsReceived = computed(() => {
                 <ShieldCheck class="size-4" />
                 <AlertTitle>共享票据已签发成功</AlertTitle>
                 <AlertDescription>
-                  协作方可在 Web 控制台或客户端粘贴下方共享码或一键唤醒链接完成接入。
+                  协作方可直接扫码唤醒客户端，或在控制台粘贴共享码完成最小权限接入。
                 </AlertDescription>
               </Alert>
+
+              <div class="flex flex-col items-center gap-3 rounded-xl border bg-muted/25 p-4">
+                <QrCodeCard
+                  :value="resolveShareUrl(newlyCreatedShare)"
+                  :size="168"
+                  :title="newlyCreatedShare.code"
+                  :subtitle="newlyCreatedShare.nodeName"
+                  badge-text="扫码唤醒 SSH Mon 兑换"
+                />
+                <div class="flex flex-wrap items-center justify-center gap-1.5">
+                  <Badge
+                    v-for="(badgeText, idx) in getScopeBadges(
+                      newlyCreatedShare.allowHostMetrics,
+                      newlyCreatedShare.allowHostPTY,
+                      newlyCreatedShare.subnetPolicy,
+                    )"
+                    :key="idx"
+                    variant="outline"
+                    class="text-[11px] font-normal"
+                  >
+                    {{ badgeText }}
+                  </Badge>
+                  <Badge variant="secondary" class="font-mono text-[11px] font-normal tabular-nums">
+                    {{ formatExpiryCountdown(newlyCreatedShare.expiresAt, newlyCreatedShare.revokedAt) }}
+                  </Badge>
+                </div>
+              </div>
 
               <div class="space-y-4">
                 <div class="space-y-1.5">
@@ -1508,6 +1581,108 @@ const filteredGrantsReceived = computed(() => {
           </SheetFooter>
         </SheetContent>
       </Sheet>
+
+      <!-- Share Code QR Business Card Modal -->
+      <Dialog v-model:open="qrCardOpen">
+        <DialogContent class="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>二维码分享名片</DialogTitle>
+            <DialogDescription>
+              使用 iPhone 相机或客户端扫码即可自动唤醒并兑换此最小权限组网共享码。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div v-if="qrCardItem" class="space-y-4">
+            <div class="flex justify-center">
+              <QrCodeCard
+                :value="resolveShareUrl(qrCardItem)"
+                :size="200"
+                :title="qrCardItem.code"
+                :subtitle="qrCardItem.nodeName"
+                badge-text="iPhone / 客户端扫码兑换"
+              />
+            </div>
+
+            <div class="space-y-2.5 rounded-lg border bg-muted/25 p-3.5 text-xs tabular-nums">
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <span class="size-2 rounded-full" :class="getShareStatus(qrCardItem).dotClass" />
+                  {{ getShareStatus(qrCardItem).label }}
+                </span>
+                <span class="font-mono text-muted-foreground">
+                  {{ formatExpiryCountdown(qrCardItem.expiresAt, qrCardItem.revokedAt) }}
+                </span>
+              </div>
+
+              <div class="flex items-center justify-between gap-2 text-muted-foreground">
+                <span>兑换进度</span>
+                <span class="font-mono text-foreground">
+                  {{ qrCardItem.usedCount }} / {{ qrCardItem.maxUses === 0 ? '不限' : `${qrCardItem.maxUses} 人` }}
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <Badge
+                  v-for="(badgeText, idx) in getScopeBadges(
+                    qrCardItem.allowHostMetrics,
+                    qrCardItem.allowHostPTY,
+                    qrCardItem.subnetPolicy,
+                  )"
+                  :key="idx"
+                  variant="outline"
+                  class="text-[11px] font-normal"
+                >
+                  {{ badgeText }}
+                </Badge>
+              </div>
+
+              <p
+                v-if="qrCardItem.note"
+                class="border-border/70 truncate border-t pt-2 text-muted-foreground"
+              >
+                备注：{{ qrCardItem.note }}
+              </p>
+            </div>
+
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="w-full font-mono text-xs"
+                @click="copyText(qrCardItem.code, `qr-card-code-${qrCardItem.id}`, '共享码')"
+              >
+                <Check v-if="copiedKey === `qr-card-code-${qrCardItem.id}`" class="size-3.5" />
+                <Copy v-else class="size-3.5" />
+                {{ copiedKey === `qr-card-code-${qrCardItem.id}` ? '已复制共享码' : `复制 ${qrCardItem.code}` }}
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                class="w-full text-xs"
+                @click="
+                  copyText(
+                    resolveShareUrl(qrCardItem),
+                    `qr-card-url-${qrCardItem.id}`,
+                    '唤醒链接',
+                  )
+                "
+              >
+                <Check v-if="copiedKey === `qr-card-url-${qrCardItem.id}`" class="size-3.5" />
+                <Link2 v-else class="size-3.5" />
+                {{ copiedKey === `qr-card-url-${qrCardItem.id}` ? '已复制链接' : '复制 sshmon:// 链接' }}
+              </Button>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="ghost" size="sm" @click="qrCardOpen = false">
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <!-- Destructive Confirmation: Official AlertDialog -->
       <AlertDialog v-model:open="revokeDialogOpen">

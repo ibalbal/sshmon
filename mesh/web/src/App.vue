@@ -11,7 +11,7 @@ const route = useRoute()
 watch(
   () => auth.isAuthenticated,
   (loggedIn) => {
-    if (!loggedIn && route.path !== '/login') {
+    if (!loggedIn && route.matched.some((r) => r.meta.requiresAuth)) {
       router.replace('/login')
     }
   },

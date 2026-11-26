@@ -377,8 +377,64 @@ func (e *AlertEventModel) ToProto() proto.AlertEventInfo {
 	}
 }
 
+type PasskeyCredentialModel struct {
+	ID             string     `gorm:"primaryKey;type:varchar(64)"`
+	UserID         string     `gorm:"type:varchar(64);not null;index"`
+	CredentialID   string     `gorm:"type:varchar(512);uniqueIndex;not null"`
+	Name           string     `gorm:"type:varchar(128);not null"`
+	Algorithm      int        `gorm:"not null"`
+	PublicKeyB64   string     `gorm:"type:text;not null"`
+	SignCount      uint32     `gorm:"not null;default:0"`
+	AAGUID         string     `gorm:"type:varchar(64)"`
+	TransportsJSON string     `gorm:"type:text"`
+	BackupEligible bool       `gorm:"not null;default:false"`
+	BackupState    bool       `gorm:"not null;default:false"`
+	LastUsedAt     *time.Time
+	LastUsedIP     string    `gorm:"type:varchar(64)"`
+	CreatedAt      time.Time `gorm:"not null"`
+	UpdatedAt      time.Time `gorm:"not null"`
+}
+
+func (PasskeyCredentialModel) TableName() string { return "passkey_credentials" }
+
+func (p *PasskeyCredentialModel) Transports() []string {
+	if strings.TrimSpace(p.TransportsJSON) == "" {
+		return nil
+	}
+	var out []string
+	_ = json.Unmarshal([]byte(p.TransportsJSON), &out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (p *PasskeyCredentialModel) SetTransports(ts []string) {
+	if len(ts) == 0 {
+		p.TransportsJSON = "[]"
+		return
+	}
+	b, _ := json.Marshal(ts)
+	p.TransportsJSON = string(b)
+}
+
+func (p *PasskeyCredentialModel) ToProto() proto.PasskeyInfo {
+	return proto.PasskeyInfo{
+		ID:             p.ID,
+		Name:           p.Name,
+		CredentialID:   p.CredentialID,
+		AAGUID:         p.AAGUID,
+		Transports:     p.Transports(),
+		BackupEligible: p.BackupEligible,
+		BackupState:    p.BackupState,
+		LastUsedAt:     p.LastUsedAt,
+		LastUsedIP:     p.LastUsedIP,
+		CreatedAt:      p.CreatedAt,
+	}
+}
+
 // OpenDB opens SQLite (with WAL + busy_timeout) or MySQL based strictly on dbDriver,
-// runs AutoMigrate on all 7 GORM models, and resets stale Online flags.
+// runs AutoMigrate on all GORM models, and resets stale Online flags.
 func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 	driver := strings.ToLower(strings.TrimSpace(dbDriver))
 	if driver == "" {
@@ -461,6 +517,7 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 
 	if err := db.AutoMigrate(
 		&UserModel{},
+		&PasskeyCredentialModel{},
 		&NodeModel{},
 		&ShareCodeModel{},
 		&ShareGrantModel{},

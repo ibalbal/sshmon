@@ -19,8 +19,31 @@ export interface UserInfo {
   maxNodes: number
   relayKbpsCap: number
   totpEnabled?: boolean
+  passkeyCount?: number
   requireNodeApproval?: boolean
   createdAt: string
+}
+
+export interface PasskeyInfo {
+  id: string
+  name: string
+  credentialId: string
+  aaguid?: string
+  transports?: string[]
+  backupEligible?: boolean
+  backupState?: boolean
+  lastUsedAt?: string | null
+  lastUsedIP?: string
+  createdAt: string
+}
+
+export interface PasskeysListResponse {
+  passkeys: PasskeyInfo[] | null
+}
+
+export interface PasskeyChallengeResponse {
+  challengeId: string
+  publicKey: Record<string, unknown>
 }
 
 export interface AuthRequest {

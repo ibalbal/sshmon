@@ -77,7 +77,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Progress } from '@/components/ui/progress'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import {
@@ -106,6 +105,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import SubnetRulesEditor from '@/components/SubnetRulesEditor.vue'
+import QrCodeCard from '@/components/QrCodeCard.vue'
 
 interface UnifiedHostRow {
   rowKey: string
@@ -140,6 +140,7 @@ const initialLoading = ref(true)
 const refreshing = ref(false)
 const errorMsg = ref('')
 const copiedKey = ref<string | null>(null)
+const lastSyncedAt = ref<Date | null>(null)
 
 const searchQuery = ref('')
 const scopeFilter = ref<ScopeTab>('all')
@@ -214,6 +215,10 @@ async function fetchWorkspaceData(silent = false) {
 
     if (alertsRes.status === 'fulfilled') {
       alertEvents.value = alertsRes.value
+    }
+
+    if (nodesRes.status === 'fulfilled' || snapRes.status === 'fulfilled') {
+      lastSyncedAt.value = new Date()
     }
   } finally {
     initialLoading.value = false
@@ -534,6 +539,41 @@ const relayCount = computed(() => natKpi.value.relayCount)
 const recentTriggeredCount = computed(
   () => alertEvents.value.filter((ev) => ev.kind !== 'recovered').length,
 )
+
+const KPI_RING_RADIUS = 17
+const KPI_RING_CIRCUMFERENCE = Number((2 * Math.PI * KPI_RING_RADIUS).toFixed(2))
+
+function calcRingOffset(percent: number): number {
+  const clamped = Math.max(0, Math.min(100, percent))
+  return Number((KPI_RING_CIRCUMFERENCE * (1 - clamped / 100)).toFixed(2))
+}
+
+const onlineRatio = computed(() =>
+  totalCount.value > 0 ? Math.round((onlineCount.value / totalCount.value) * 100) : 0,
+)
+
+const clusterPeakLoad = computed(() => Math.max(avgCpu.value, avgMem.value))
+
+const lastSyncedTimeText = computed(() => {
+  if (!lastSyncedAt.value) return '等待首次遥测快照...'
+  const d = lastSyncedAt.value
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+})
+
+function getMetricBarClass(val: number | null): string {
+  if (val === null) return 'bg-muted-foreground/25'
+  if (val >= 85) return 'bg-rose-500 dark:bg-rose-400'
+  if (val >= 70) return 'bg-amber-500 dark:bg-amber-400'
+  return 'bg-emerald-500 dark:bg-emerald-400'
+}
+
+function getMetricValueClass(val: number | null): string {
+  if (val === null) return 'text-muted-foreground'
+  if (val >= 85) return 'font-semibold text-rose-600 dark:text-rose-400'
+  if (val >= 70) return 'font-semibold text-amber-600 dark:text-amber-400'
+  return 'font-medium text-foreground'
+}
 
 // Smooth 30s SVG Area Curve Builder for Right Slide-Over Sheet
 function buildSmoothCurve(
@@ -958,7 +998,10 @@ async function rotateWatchToken() {
 
       <!-- Tier 2: Uniform 4-Column SectionCards KPI Row -->
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card class="justify-between gap-2 py-4">
+        <Card class="relative justify-between gap-2 overflow-hidden py-4">
+          <div
+            class="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-emerald-500/85 via-emerald-400/45 to-transparent"
+          />
           <CardHeader class="gap-1 px-5 pb-0">
             <CardDescription class="text-xs font-medium text-muted-foreground">
               在线受管主机
@@ -966,6 +1009,50 @@ async function rotateWatchToken() {
             <CardTitle class="text-2xl font-semibold tracking-tight tabular-nums">
               {{ onlineCount }} / {{ totalCount }}
             </CardTitle>
+            <CardAction>
+              <svg
+                width="44"
+                height="44"
+                viewBox="0 0 44 44"
+                class="shrink-0"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="22"
+                  cy="22"
+                  :r="KPI_RING_RADIUS"
+                  fill="none"
+                  class="stroke-muted"
+                  stroke-width="3.5"
+                />
+                <circle
+                  cx="22"
+                  cy="22"
+                  :r="KPI_RING_RADIUS"
+                  fill="none"
+                  :class="
+                    onlineCount > 0
+                      ? 'stroke-emerald-500 dark:stroke-emerald-400'
+                      : 'stroke-muted-foreground/30'
+                  "
+                  stroke-width="3.5"
+                  stroke-linecap="round"
+                  :stroke-dasharray="KPI_RING_CIRCUMFERENCE"
+                  :stroke-dashoffset="calcRingOffset(onlineRatio)"
+                  transform="rotate(-90 22 22)"
+                  class="transition-[stroke-dashoffset] duration-500 ease-out"
+                />
+                <text
+                  x="22"
+                  y="22"
+                  text-anchor="middle"
+                  dominant-baseline="central"
+                  class="fill-foreground font-mono text-[10px] font-semibold tabular-nums"
+                >
+                  {{ onlineRatio }}%
+                </text>
+              </svg>
+            </CardAction>
           </CardHeader>
           <CardFooter class="px-5 pt-1 text-xs tabular-nums text-muted-foreground">
             自有 {{ tabCounts.owned }} 台 · 共享接入 {{ tabCounts.shared }} 台
@@ -975,7 +1062,17 @@ async function rotateWatchToken() {
           </CardFooter>
         </Card>
 
-        <Card class="justify-between gap-2 py-4">
+        <Card class="relative justify-between gap-2 overflow-hidden py-4">
+          <div
+            :class="[
+              'pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r to-transparent',
+              clusterPeakLoad >= 85
+                ? 'from-rose-500/85 via-rose-400/45'
+                : clusterPeakLoad >= 70
+                  ? 'from-amber-500/85 via-amber-400/45'
+                  : 'from-sky-500/80 via-cyan-400/40',
+            ]"
+          />
           <CardHeader class="gap-1 px-5 pb-0">
             <CardDescription class="text-xs font-medium text-muted-foreground">
               集群平均负载
@@ -983,13 +1080,45 @@ async function rotateWatchToken() {
             <CardTitle class="text-2xl font-semibold tracking-tight tabular-nums">
               {{ avgCpu }}%
             </CardTitle>
+            <CardAction>
+              <div class="flex flex-col items-end gap-1.5 pt-1">
+                <div class="flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                  <span>CPU</span>
+                  <div class="bg-muted h-1.5 w-10 overflow-hidden rounded-full">
+                    <div
+                      class="h-full rounded-full transition-[width,background-color] duration-300"
+                      :class="getMetricBarClass(avgCpu)"
+                      :style="{ width: `${Math.max(avgCpu > 0 ? 6 : 0, avgCpu)}%` }"
+                    />
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                  <span>MEM</span>
+                  <div class="bg-muted h-1.5 w-10 overflow-hidden rounded-full">
+                    <div
+                      class="h-full rounded-full transition-[width,background-color] duration-300"
+                      :class="getMetricBarClass(avgMem)"
+                      :style="{ width: `${Math.max(avgMem > 0 ? 6 : 0, avgMem)}%` }"
+                    />
+                  </div>
+                </div>
+              </div>
+            </CardAction>
           </CardHeader>
           <CardFooter class="px-5 pt-1 text-xs tabular-nums text-muted-foreground">
             均值内存 {{ avgMem }}% · 实时总吞吐 ↓{{ formatByteRate(clusterLoadStats.totalRx) }}
           </CardFooter>
         </Card>
 
-        <Card class="justify-between gap-2 py-4">
+        <Card class="relative justify-between gap-2 overflow-hidden py-4">
+          <div
+            :class="[
+              'pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r to-transparent',
+              directRatio >= 75
+                ? 'from-emerald-500/85 via-teal-400/45'
+                : 'from-amber-500/85 via-amber-400/45',
+            ]"
+          />
           <CardHeader class="gap-1 px-5 pb-0">
             <CardDescription class="text-xs font-medium text-muted-foreground">
               P2P 免中继直连率
@@ -997,13 +1126,67 @@ async function rotateWatchToken() {
             <CardTitle class="text-2xl font-semibold tracking-tight tabular-nums">
               {{ directRatio }}%
             </CardTitle>
+            <CardAction>
+              <svg
+                width="44"
+                height="44"
+                viewBox="0 0 44 44"
+                class="shrink-0"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="22"
+                  cy="22"
+                  :r="KPI_RING_RADIUS"
+                  fill="none"
+                  class="stroke-muted"
+                  stroke-width="3.5"
+                />
+                <circle
+                  cx="22"
+                  cy="22"
+                  :r="KPI_RING_RADIUS"
+                  fill="none"
+                  :class="
+                    directRatio >= 75
+                      ? 'stroke-emerald-500 dark:stroke-emerald-400'
+                      : directRatio >= 40
+                        ? 'stroke-amber-500 dark:stroke-amber-400'
+                        : 'stroke-rose-500 dark:stroke-rose-400'
+                  "
+                  stroke-width="3.5"
+                  stroke-linecap="round"
+                  :stroke-dasharray="KPI_RING_CIRCUMFERENCE"
+                  :stroke-dashoffset="calcRingOffset(directRatio)"
+                  transform="rotate(-90 22 22)"
+                  class="transition-[stroke-dashoffset] duration-500 ease-out"
+                />
+                <text
+                  x="22"
+                  y="22"
+                  text-anchor="middle"
+                  dominant-baseline="central"
+                  class="fill-foreground font-mono text-[10px] font-semibold tabular-nums"
+                >
+                  P2P
+                </text>
+              </svg>
+            </CardAction>
           </CardHeader>
           <CardFooter class="px-5 pt-1 text-xs tabular-nums text-muted-foreground">
             已宣告 {{ cidrCount }} 条子网路由 · {{ relayCount }} 台中继
           </CardFooter>
         </Card>
 
-        <Card class="justify-between gap-2 py-4">
+        <Card class="relative justify-between gap-2 overflow-hidden py-4">
+          <div
+            :class="[
+              'pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r to-transparent',
+              recentTriggeredCount === 0
+                ? 'from-emerald-500/80 via-emerald-400/40'
+                : 'from-amber-500/85 via-rose-500/45',
+            ]"
+          />
           <CardHeader class="gap-1 px-5 pb-0">
             <CardDescription class="text-xs font-medium text-muted-foreground">
               7×24 云端告警守护
@@ -1070,6 +1253,25 @@ async function rotateWatchToken() {
           </Tabs>
 
           <div class="flex items-center gap-2">
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <div
+                  class="bg-muted/35 text-muted-foreground hidden h-8 items-center gap-2 rounded-md border px-2.5 text-xs tabular-nums sm:inline-flex"
+                >
+                  <span class="relative flex size-2 shrink-0">
+                    <span
+                      class="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping"
+                    />
+                    <span class="relative inline-flex size-2 rounded-full bg-emerald-500" />
+                  </span>
+                  <span class="font-mono text-[11px]">3s 实时遥测</span>
+                </div>
+              </TooltipTrigger>
+              <TooltipContent class="font-mono text-xs tabular-nums">
+                最近同步 {{ lastSyncedTimeText }} · 3 秒实时快照轮询
+              </TooltipContent>
+            </Tooltip>
+
             <div class="relative flex-1 sm:w-64 sm:flex-initial">
               <Search
                 class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -1379,28 +1581,38 @@ async function rotateWatchToken() {
                     class="space-y-1.5"
                   >
                     <div class="flex items-center gap-2.5 text-xs tabular-nums">
-                      <span class="w-16 font-mono text-muted-foreground">
-                        CPU
-                        <strong class="font-medium text-foreground">
+                      <div class="flex w-[4.5rem] shrink-0 items-center justify-between font-mono">
+                        <span class="text-[11px] text-muted-foreground">CPU</span>
+                        <span :class="getMetricValueClass(row.cpuPercent)">
                           {{ row.cpuPercent !== null ? `${Math.round(row.cpuPercent)}%` : '—' }}
-                        </strong>
-                      </span>
-                      <Progress
-                        :model-value="Math.round(row.cpuPercent ?? 0)"
-                        class="h-1.5 w-20"
-                      />
+                        </span>
+                      </div>
+                      <div class="bg-muted h-1.5 w-20 shrink-0 overflow-hidden rounded-full">
+                        <div
+                          class="h-full rounded-full transition-[width,background-color] duration-300 ease-out"
+                          :class="getMetricBarClass(row.cpuPercent)"
+                          :style="{
+                            width: `${Math.max(row.cpuPercent !== null ? 4 : 0, Math.round(row.cpuPercent ?? 0))}%`,
+                          }"
+                        />
+                      </div>
                     </div>
                     <div class="flex items-center gap-2.5 text-xs tabular-nums">
-                      <span class="w-16 font-mono text-muted-foreground">
-                        MEM
-                        <strong class="font-medium text-foreground">
+                      <div class="flex w-[4.5rem] shrink-0 items-center justify-between font-mono">
+                        <span class="text-[11px] text-muted-foreground">MEM</span>
+                        <span :class="getMetricValueClass(row.memoryPercent)">
                           {{ row.memoryPercent !== null ? `${Math.round(row.memoryPercent)}%` : '—' }}
-                        </strong>
-                      </span>
-                      <Progress
-                        :model-value="Math.round(row.memoryPercent ?? 0)"
-                        class="h-1.5 w-20"
-                      />
+                        </span>
+                      </div>
+                      <div class="bg-muted h-1.5 w-20 shrink-0 overflow-hidden rounded-full">
+                        <div
+                          class="h-full rounded-full transition-[width,background-color] duration-300 ease-out"
+                          :class="getMetricBarClass(row.memoryPercent)"
+                          :style="{
+                            width: `${Math.max(row.memoryPercent !== null ? 4 : 0, Math.round(row.memoryPercent ?? 0))}%`,
+                          }"
+                        />
+                      </div>
                     </div>
                   </div>
                   <span v-else class="text-xs text-muted-foreground">—</span>
@@ -1986,11 +2198,11 @@ async function rotateWatchToken() {
 
       <!-- Short Modal 3: Watch Read-Only Token Dialog -->
       <Dialog v-model:open="watchDialogOpen">
-        <DialogContent class="sm:max-w-md">
+        <DialogContent class="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Apple Watch 只读快照令牌</DialogTitle>
             <DialogDescription>
-              此令牌仅授予拉取内存遥测快照（<code class="font-mono">/v1/snapshots</code>）的只读权限。
+              此令牌仅授予拉取内存遥测快照（<code class="font-mono">/v1/snapshots</code>）的只读权限，支持手机相机扫码或一键复制配置。
             </DialogDescription>
           </DialogHeader>
 
@@ -2000,29 +2212,45 @@ async function rotateWatchToken() {
               <Skeleton class="h-9 w-full" />
             </div>
 
-            <div v-else-if="issuedWatchToken" class="space-y-2">
-              <div class="flex items-center justify-between text-xs text-muted-foreground">
-                <span>新签发令牌（仅本次明文展示）</span>
-                <span class="font-mono tabular-nums">
-                  {{ formatDateTime(issuedWatchToken.createdAt) }}
-                </span>
-              </div>
-              <div class="flex items-center gap-2">
-                <Input
-                  :model-value="issuedWatchToken.token"
-                  readonly
-                  class="font-mono text-xs"
+            <div
+              v-else-if="issuedWatchToken"
+              class="flex flex-col items-center gap-4 sm:flex-row sm:items-center"
+            >
+              <div class="shrink-0">
+                <QrCodeCard
+                  :value="issuedWatchToken.token"
+                  :size="152"
+                  badge-text="Apple Watch 只读令牌"
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  class="shrink-0"
-                  @click="copyText(issuedWatchToken.token, 'watch-modal-token', 'Watch 令牌')"
-                >
-                  <KeyRound v-if="copiedKey !== 'watch-modal-token'" class="size-3.5" />
-                  <Check v-else class="size-3.5" />
-                  复制
-                </Button>
+              </div>
+
+              <div class="min-w-0 flex-1 space-y-2.5 self-stretch sm:self-auto">
+                <div class="space-y-0.5 text-xs text-muted-foreground">
+                  <div class="font-medium text-foreground">新签发令牌（仅本次明文展示）</div>
+                  <div class="font-mono tabular-nums">
+                    签发于 {{ formatDateTime(issuedWatchToken.createdAt) }}
+                  </div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <Input
+                    :model-value="issuedWatchToken.token"
+                    readonly
+                    class="font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="shrink-0"
+                    @click="copyText(issuedWatchToken.token, 'watch-modal-token', 'Watch 令牌')"
+                  >
+                    <KeyRound v-if="copiedKey !== 'watch-modal-token'" class="size-3.5" />
+                    <Check v-else class="size-3.5" />
+                    复制
+                  </Button>
+                </div>
+                <p class="text-[11px] leading-relaxed text-muted-foreground">
+                  使用 iPhone 相机扫码可直接提取 <code class="font-mono">smw_</code> 凭证文本，同步至 Apple Watch 表盘组件。
+                </p>
               </div>
             </div>
           </div>

@@ -16,6 +16,9 @@ import type {
   NodeSelfPolicy,
   NodesListResponse,
   OkResponse,
+  PasskeyChallengeResponse,
+  PasskeyInfo,
+  PasskeysListResponse,
   RedeemShareRequest,
   ServerSettings,
   ShareCodeInfo,
@@ -225,6 +228,45 @@ export const api = {
       apiRequest<OkResponse>('/auth/totp/disable', { method: 'POST', body: payload }),
     updateSecurity: (payload: { requireNodeApproval: boolean }) =>
       apiRequest<UserInfo>('/auth/security', { method: 'PUT', body: payload }),
+    listPasskeys: async (): Promise<PasskeyInfo[]> => {
+      const res = await apiRequest<PasskeysListResponse>('/auth/passkeys')
+      return res.passkeys ?? []
+    },
+    beginPasskeyRegistration: (name?: string) =>
+      apiRequest<PasskeyChallengeResponse>('/auth/passkeys/register/begin', {
+        method: 'POST',
+        body: { name },
+      }),
+    finishPasskeyRegistration: (payload: {
+      challengeId: string
+      name: string
+      credential: unknown
+    }) =>
+      apiRequest<PasskeyInfo>('/auth/passkeys/register/finish', {
+        method: 'POST',
+        body: payload,
+      }),
+    renamePasskey: (id: string, name: string) =>
+      apiRequest<PasskeyInfo>(`/auth/passkeys/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: { name },
+      }),
+    deletePasskey: (id: string) =>
+      apiRequest<OkResponse>(`/auth/passkeys/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+    beginPasskeyLogin: (username?: string) =>
+      apiRequest<PasskeyChallengeResponse>('/auth/passkeys/login/begin', {
+        method: 'POST',
+        body: username ? { username } : {},
+        skipAuth: true,
+      }),
+    finishPasskeyLogin: (payload: { challengeId: string; credential: unknown }) =>
+      apiRequest<AuthResponse>('/auth/passkeys/login/finish', {
+        method: 'POST',
+        body: payload,
+        skipAuth: true,
+      }),
   },
 
   nodes: {
@@ -310,6 +352,10 @@ export const api = {
     deleteUser: (id: string) =>
       apiRequest<OkResponse>(`/admin/users/${encodeURIComponent(id)}`, {
         method: 'DELETE',
+      }),
+    resetUserTotp: (id: string) =>
+      apiRequest<UserInfo>(`/admin/users/${encodeURIComponent(id)}/reset-totp`, {
+        method: 'POST',
       }),
     listNodes: async (): Promise<NodeInfo[]> => {
       const res = await apiRequest<NodesListResponse>('/admin/nodes')

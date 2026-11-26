@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import {
+  Fingerprint,
+  KeyRound,
   MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
+  ShieldOff,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-vue-next'
@@ -79,6 +83,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
+type UserWithSecurity = UserInfo & {
+  passkeyCount?: number
+}
+
 const auth = useAuthStore()
 const { toast } = useToast()
 
@@ -89,7 +97,7 @@ const bandwidthPresets = [
   { label: '不限速', kbps: 0 },
 ] as const
 
-const users = ref<UserInfo[]>([])
+const users = ref<UserWithSecurity[]>([])
 const nodes = ref<NodeInfo[]>([])
 const nodesLoaded = ref(false)
 const defaultSettings = ref<ServerSettings | null>(null)
@@ -110,7 +118,7 @@ const creating = ref(false)
 
 // Edit Tenant Quota Sheet
 const editOpen = ref(false)
-const editTarget = ref<UserInfo | null>(null)
+const editTarget = ref<UserWithSecurity | null>(null)
 const editRole = ref<string>('user')
 const editDisabled = ref(false)
 const editMaxNodes = ref<number | string>(20)
@@ -118,9 +126,14 @@ const editRelayKbps = ref<number | string>(51200)
 const editNewPassword = ref('')
 const updating = ref(false)
 
+// Admin 2FA Emergency Reset AlertDialog
+const resetTotpOpen = ref(false)
+const resetTotpTarget = ref<UserWithSecurity | null>(null)
+const resettingTotp = ref(false)
+
 // Delete Tenant AlertDialog
 const deleteOpen = ref(false)
-const deleteTarget = ref<UserInfo | null>(null)
+const deleteTarget = ref<UserWithSecurity | null>(null)
 const deleting = ref(false)
 
 async function loadUsers() {
@@ -153,6 +166,15 @@ async function loadUsers() {
 
 onMounted(loadUsers)
 
+function getPasskeyCount(u: UserWithSecurity | null | undefined): number {
+  return u?.passkeyCount ?? 0
+}
+
+function hasStrongAuth(u: UserWithSecurity | null | undefined): boolean {
+  if (!u) return false
+  return Boolean(u.totpEnabled) || getPasskeyCount(u) > 0
+}
+
 const nodeCountByUser = computed(() => {
   const counts: Record<string, number> = {}
   for (const n of nodes.value) {
@@ -164,16 +186,19 @@ const nodeCountByUser = computed(() => {
 const tabCounts = computed(() => {
   let admins = 0
   let tenants = 0
+  let strongAuth = 0
   let disabled = 0
   for (const u of users.value) {
     if (u.role === 'admin') admins += 1
     else tenants += 1
+    if (hasStrongAuth(u)) strongAuth += 1
     if (u.disabled) disabled += 1
   }
   return {
     all: users.value.length,
     admin: admins,
     tenant: tenants,
+    strongAuth,
     disabled,
   }
 })
@@ -183,14 +208,23 @@ const filteredUsers = computed(() => {
   return users.value.filter((u) => {
     if (activeFilter.value === 'admin' && u.role !== 'admin') return false
     if (activeFilter.value === 'tenant' && u.role === 'admin') return false
+    if (activeFilter.value === 'strong' && !hasStrongAuth(u)) return false
     if (activeFilter.value === 'disabled' && !u.disabled) return false
 
     if (!q) return true
     const roleText = u.role === 'admin' ? '管理员' : '普通租户'
+    const securityTokens = [
+      getPasskeyCount(u) > 0 ? 'passkey 通行密钥 强认证' : '',
+      u.totpEnabled ? '2fa totp 两步验证 强认证' : '',
+      !hasStrongAuth(u) ? '仅密码' : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
     return (
       u.username.toLowerCase().includes(q) ||
       u.id.toLowerCase().includes(q) ||
-      roleText.includes(q)
+      roleText.includes(q) ||
+      securityTokens.includes(q)
     )
   })
 })
@@ -199,20 +233,24 @@ const fleetMaxQuota = computed(() => {
   return Math.max(...users.value.map((u) => (u.maxNodes > 0 ? u.maxNodes : 20)), 20)
 })
 
-function isSelfAccount(user: UserInfo | null | undefined): boolean {
+function isSelfAccount(user: UserWithSecurity | null | undefined): boolean {
   if (!user || !auth.user) return false
   return auth.user.id === user.id
 }
 
-function getQuotaVisual(u: UserInfo) {
-  const hasLive = nodesLoaded.value && nodes.value.length > 0
+function getQuotaVisual(u: UserWithSecurity) {
+  const hasLive = nodesLoaded.value
   const used = nodeCountByUser.value[u.id] ?? 0
 
   if (u.maxNodes === 0) {
     return {
       hasLive,
       used,
-      percent: hasLive ? Math.min(100, Math.round((used / fleetMaxQuota.value) * 100)) : 100,
+      percent: hasLive
+        ? used > 0
+          ? Math.min(100, Math.round((used / fleetMaxQuota.value) * 100))
+          : 0
+        : 100,
       nearLimit: false,
     }
   }
@@ -290,7 +328,7 @@ async function submitCreateUser() {
   }
 }
 
-function openEditSheet(user: UserInfo) {
+function openEditSheet(user: UserWithSecurity) {
   editTarget.value = user
   editRole.value = user.role === 'admin' ? 'admin' : 'user'
   editDisabled.value = user.disabled
@@ -321,6 +359,9 @@ async function submitEditUser() {
     }
     const updated = await api.admin.updateUser(target.id, payload)
     users.value = users.value.map((u) => (u.id === updated.id ? updated : u))
+    if (editTarget.value?.id === updated.id) {
+      editTarget.value = updated
+    }
     if (auth.user?.id === updated.id) {
       await auth.refreshProfile()
     }
@@ -341,7 +382,43 @@ async function submitEditUser() {
   }
 }
 
-function openDeleteDialog(user: UserInfo) {
+function openResetTotpDialog(user: UserWithSecurity | null | undefined) {
+  if (!user || !user.totpEnabled) return
+  resetTotpTarget.value = user
+  resetTotpOpen.value = true
+}
+
+async function confirmResetUserTotp() {
+  if (!resetTotpTarget.value) return
+  const target = resetTotpTarget.value
+  resettingTotp.value = true
+  try {
+    const updated = await api.admin.resetUserTotp(target.id)
+    users.value = users.value.map((u) => (u.id === updated.id ? updated : u))
+    if (editTarget.value?.id === updated.id) {
+      editTarget.value = updated
+    }
+    if (auth.user?.id === updated.id) {
+      await auth.refreshProfile()
+    }
+    toast({
+      title: '两步验证 2FA 已紧急重置',
+      description: `@${updated.username} 遗失的 2FA 验证器与恢复码已清除，该租户现可重新登录并重新绑定验证器`,
+      variant: 'success',
+    })
+    resetTotpOpen.value = false
+  } catch (err) {
+    toast({
+      title: '重置两步验证失败',
+      description: err instanceof Error ? err.message : '请稍后重试',
+      variant: 'destructive',
+    })
+  } finally {
+    resettingTotp.value = false
+  }
+}
+
+function openDeleteDialog(user: UserWithSecurity) {
   if (isSelfAccount(user)) return
   deleteTarget.value = user
   deleteOpen.value = true
@@ -381,7 +458,7 @@ async function confirmDeleteUser() {
           租户与带宽配额
         </h1>
         <p class="text-sm text-muted-foreground">
-          按租户分配注册节点容量上限、密文中继令牌桶速率与账号启停权限，变更即时生效。
+          按租户治理注册节点容量上限、密文中继令牌桶限速、Passkey / 2FA 安全水位与应急解锁。
         </p>
       </div>
 
@@ -400,43 +477,51 @@ async function confirmDeleteUser() {
       <Tabs v-model="activeFilter" class="gap-0">
         <!-- Toolbar -->
         <div
-          class="flex flex-col gap-3 border-b px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
+          class="flex flex-col gap-3 border-b px-6 py-4 lg:flex-row lg:items-center lg:justify-between"
         >
-          <TabsList class="h-9">
-            <TabsTrigger value="all" class="gap-1.5 text-xs">
-              全部租户
-              <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {{ tabCounts.all }}
-              </span>
-            </TabsTrigger>
-            <TabsTrigger value="admin" class="gap-1.5 text-xs">
-              管理员
-              <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {{ tabCounts.admin }}
-              </span>
-            </TabsTrigger>
-            <TabsTrigger value="tenant" class="gap-1.5 text-xs">
-              普通租户
-              <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {{ tabCounts.tenant }}
-              </span>
-            </TabsTrigger>
-            <TabsTrigger value="disabled" class="gap-1.5 text-xs">
-              已禁用
-              <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {{ tabCounts.disabled }}
-              </span>
-            </TabsTrigger>
-          </TabsList>
+          <div class="overflow-x-auto">
+            <TabsList class="h-9">
+              <TabsTrigger value="all" class="gap-1.5 text-xs">
+                全部租户
+                <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {{ tabCounts.all }}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="admin" class="gap-1.5 text-xs">
+                管理员
+                <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {{ tabCounts.admin }}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="tenant" class="gap-1.5 text-xs">
+                普通租户
+                <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {{ tabCounts.tenant }}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="strong" class="gap-1.5 text-xs">
+                强认证
+                <span class="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {{ tabCounts.strongAuth }}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="disabled" class="gap-1.5 text-xs">
+                已禁用
+                <span class="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {{ tabCounts.disabled }}
+                </span>
+              </TabsTrigger>
+            </TabsList>
+          </div>
 
           <div class="flex items-center gap-2">
-            <div class="relative w-full sm:w-64">
+            <div class="relative w-full lg:w-64">
               <Search
                 class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
               />
               <Input
                 v-model="searchQuery"
-                placeholder="搜索租户账号或角色..."
+                placeholder="搜索账号、角色或 Passkey/2FA..."
                 class="h-8 pl-8 text-sm"
               />
             </div>
@@ -458,12 +543,13 @@ async function confirmDeleteUser() {
           </div>
         </div>
 
-        <!-- 5-Column Data Table -->
+        <!-- 6-Column Data Table -->
         <ScrollArea class="w-full">
           <Table class="tabular-nums">
             <TableHeader>
               <TableRow class="hover:bg-transparent">
                 <TableHead class="pl-6 text-xs text-muted-foreground">租户账号</TableHead>
+                <TableHead class="text-xs text-muted-foreground">安全水位</TableHead>
                 <TableHead class="text-xs text-muted-foreground">节点配额</TableHead>
                 <TableHead class="text-xs text-muted-foreground">中继带宽上限</TableHead>
                 <TableHead class="text-xs text-muted-foreground">状态</TableHead>
@@ -476,6 +562,9 @@ async function confirmDeleteUser() {
                 <TableRow v-for="idx in 4" :key="idx">
                   <TableCell class="pl-6 py-4">
                     <Skeleton class="h-4 w-32" />
+                  </TableCell>
+                  <TableCell class="py-4">
+                    <Skeleton class="h-4 w-24" />
                   </TableCell>
                   <TableCell class="py-4">
                     <Skeleton class="h-3 w-36" />
@@ -494,7 +583,7 @@ async function confirmDeleteUser() {
 
               <TableRow v-else-if="filteredUsers.length === 0">
                 <TableCell
-                  colspan="5"
+                  colspan="6"
                   class="h-32 text-center text-sm text-muted-foreground"
                 >
                   暂无符合筛选条件的租户账号
@@ -535,7 +624,38 @@ async function confirmDeleteUser() {
                   </div>
                 </TableCell>
 
-                <!-- 2. Node Quota -->
+                <!-- 2. Security Posture (安全水位) -->
+                <TableCell>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <Badge
+                      v-if="getPasskeyCount(u) > 0"
+                      variant="outline"
+                      class="border-emerald-500/35 bg-emerald-500/10 font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums"
+                    >
+                      <Fingerprint class="size-3" />
+                      Passkey ×{{ getPasskeyCount(u) }}
+                    </Badge>
+
+                    <Badge
+                      v-if="u.totpEnabled"
+                      variant="secondary"
+                      class="border-emerald-500/25 bg-emerald-500/10 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                    >
+                      <ShieldCheck class="size-3" />
+                      2FA 已开
+                    </Badge>
+
+                    <span
+                      v-if="!hasStrongAuth(u)"
+                      class="inline-flex items-center gap-1 text-xs text-muted-foreground"
+                    >
+                      <KeyRound class="size-3 opacity-60" />
+                      仅密码
+                    </span>
+                  </div>
+                </TableCell>
+
+                <!-- 3. Node Quota -->
                 <TableCell>
                   <div class="flex items-center gap-2.5">
                     <Progress :model-value="getQuotaVisual(u).percent" class="h-1.5 w-20" />
@@ -557,7 +677,7 @@ async function confirmDeleteUser() {
                   </div>
                 </TableCell>
 
-                <!-- 3. Relay Bandwidth Cap -->
+                <!-- 4. Relay Bandwidth Cap -->
                 <TableCell>
                   <div class="font-mono text-sm font-medium text-foreground tabular-nums">
                     {{ formatPrimaryRelayRate(u.relayKbpsCap) }}
@@ -571,7 +691,7 @@ async function confirmDeleteUser() {
                   </div>
                 </TableCell>
 
-                <!-- 4. Status -->
+                <!-- 5. Status -->
                 <TableCell>
                   <div class="inline-flex items-center gap-2 text-sm">
                     <span
@@ -590,7 +710,7 @@ async function confirmDeleteUser() {
                   </div>
                 </TableCell>
 
-                <!-- 5. Single DropdownMenu Action -->
+                <!-- 6. Single DropdownMenu Action -->
                 <TableCell class="pr-6 text-right">
                   <DropdownMenu :modal="false">
                     <DropdownMenuTrigger as-child>
@@ -599,10 +719,17 @@ async function confirmDeleteUser() {
                         <span class="sr-only">租户操作菜单</span>
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" class="w-44">
+                    <DropdownMenuContent align="end" class="w-48">
                       <DropdownMenuItem @select="openEditSheet(u)">
                         <SlidersHorizontal class="size-4" />
                         调整配额与权限
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        :disabled="!u.totpEnabled"
+                        @select="openResetTotpDialog(u)"
+                      >
+                        <ShieldOff class="size-4" />
+                        重置两步验证 2FA
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
@@ -627,7 +754,7 @@ async function confirmDeleteUser() {
           class="flex flex-wrap items-center justify-between gap-2 border-t px-6 py-3 text-xs text-muted-foreground tabular-nums"
         >
           <span>
-            显示 {{ filteredUsers.length }} / {{ users.length }} 个租户账号 · P2P 直连流量不计入中继带宽限速配额
+            显示 {{ filteredUsers.length }} / {{ users.length }} 个租户账号 · 已启用强认证 {{ tabCounts.strongAuth }} 户
           </span>
           <span class="font-mono">Token-Bucket 实时整形</span>
         </div>
@@ -663,7 +790,7 @@ async function confirmDeleteUser() {
                 v-model="createPassword"
                 type="password"
                 autocomplete="new-password"
-                placeholder="设置至少 6 位登录密码"
+                placeholder="设置至少 8 位登录密码"
               />
             </div>
           </div>
@@ -751,7 +878,7 @@ async function confirmDeleteUser() {
             调整配额与权限 · @{{ editTarget?.username }}
           </SheetTitle>
           <SheetDescription>
-            配置角色权限、注册设备容量上限、密文中继令牌桶限速、启停状态或重置密码。
+            配置角色权限、注册设备容量上限、密文中继令牌桶限速、安全应急救援或重置密码。
           </SheetDescription>
         </SheetHeader>
 
@@ -761,6 +888,63 @@ async function confirmDeleteUser() {
             @submit.prevent="submitEditUser"
             class="space-y-5 px-6 py-5"
           >
+            <!-- Security Posture & Emergency 2FA Rescue Card -->
+            <div class="space-y-3 rounded-lg border bg-muted/25 p-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-medium text-foreground">当前账号安全水位</span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <Badge
+                    v-if="getPasskeyCount(editTarget) > 0"
+                    variant="outline"
+                    class="border-emerald-500/35 bg-emerald-500/10 font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums"
+                  >
+                    <Fingerprint class="size-3" />
+                    Passkey ×{{ getPasskeyCount(editTarget) }}
+                  </Badge>
+                  <Badge
+                    v-if="editTarget?.totpEnabled"
+                    variant="secondary"
+                    class="border-emerald-500/25 bg-emerald-500/10 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                  >
+                    <ShieldCheck class="size-3" />
+                    2FA 已开
+                  </Badge>
+                  <span
+                    v-if="!hasStrongAuth(editTarget)"
+                    class="inline-flex items-center gap-1 text-xs text-muted-foreground"
+                  >
+                    <KeyRound class="size-3 opacity-60" />
+                    仅密码
+                  </span>
+                </div>
+              </div>
+
+              <div
+                v-if="editTarget?.totpEnabled"
+                class="flex flex-col gap-2.5 rounded-md border border-amber-500/30 bg-amber-500/8 p-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div class="space-y-0.5">
+                  <div class="text-xs font-medium text-foreground">
+                    应急解锁两步验证 (2FA)
+                  </div>
+                  <p class="text-[11px] leading-relaxed text-muted-foreground">
+                    若租户遗失手机或验证器导致无法登录，可清除其旧 TOTP 密钥供其重新绑定。
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  class="shrink-0 border-amber-500/40 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                  :disabled="resettingTotp"
+                  @click="openResetTotpDialog(editTarget)"
+                >
+                  <ShieldOff class="size-3" />
+                  重置两步验证 2FA
+                </Button>
+              </div>
+            </div>
+
             <div class="space-y-2">
               <Label for="edit-role-select">账号权限角色</Label>
               <Select v-model="editRole" :disabled="isSelfAccount(editTarget)">
@@ -859,7 +1043,7 @@ async function confirmDeleteUser() {
                 v-model="editNewPassword"
                 type="password"
                 autocomplete="new-password"
-                placeholder="留空保持原密码不变；填写则立即重置"
+                placeholder="留空保持原密码不变；填写则立即重置 (至少 8 位)"
               />
             </div>
           </form>
@@ -876,6 +1060,30 @@ async function confirmDeleteUser() {
       </SheetContent>
     </Sheet>
 
+    <!-- Admin 2FA Emergency Reset Confirmation AlertDialog -->
+    <AlertDialog v-model:open="resetTotpOpen">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            确认重置租户 @{{ resetTotpTarget?.username }} 的两步验证 2FA？
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            此应急救援操作将立即清除该账号绑定的 TOTP 动态口令密钥与全部一次性恢复码（已绑定的 Passkey 通行密钥保留不变），以便遗失手机或验证器的租户重新登录并重新设置两步验证。系统将同步记录安全审计事件。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel :disabled="resettingTotp">取消</AlertDialogCancel>
+          <AlertDialogAction
+            class="bg-destructive text-white hover:bg-destructive/90"
+            :disabled="resettingTotp"
+            @click.prevent="confirmResetUserTotp"
+          >
+            {{ resettingTotp ? '正在重置...' : '确认清除 2FA 绑定' }}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
     <!-- Delete Tenant AlertDialog -->
     <AlertDialog v-model:open="deleteOpen">
       <AlertDialogContent>
@@ -884,7 +1092,7 @@ async function confirmDeleteUser() {
             确认永久删除租户 @{{ deleteTarget?.username }}？
           </AlertDialogTitle>
           <AlertDialogDescription>
-            删除该账号将同步注销其名下所有注册节点、签发的跨号共享码及关联授权票据。此操作不可撤销。
+            删除该账号将同步注销其名下所有注册节点、通行密钥、签发的跨号共享码及关联授权票据。此操作不可撤销。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

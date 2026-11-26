@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -40,7 +41,7 @@ func (s *Server) issueAuthTokens(user *UserModel) (proto.AuthResponse, error) {
 		RefreshToken:    rawRefresh,
 		ExpiresAt:       accessExp.Unix(),
 		ServerPublicKey: s.serverPubB64,
-		User:            user.ToProto(),
+		User:            s.userToProto(user),
 	}, nil
 }
 
@@ -317,7 +318,7 @@ func (s *Server) handleAuthRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request, user *UserModel) {
-	writeJSON(w, http.StatusOK, user.ToProto())
+	writeJSON(w, http.StatusOK, s.userToProto(user))
 }
 
 func (s *Server) handleAuthPassword(w http.ResponseWriter, r *http.Request, user *UserModel) {
@@ -540,5 +541,504 @@ func (s *Server) handleAuthUpdateSecurity(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, user.ToProto())
+	writeJSON(w, http.StatusOK, s.userToProto(user))
+}
+
+func (s *Server) handleAuthListPasskeys(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	var models []PasskeyCredentialModel
+	_ = s.db.Where("user_id = ?", user.ID).Order("created_at DESC").Find(&models).Error
+	out := make([]proto.PasskeyInfo, 0, len(models))
+	for i := range models {
+		out = append(out, models[i].ToProto())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"passkeys": out})
+}
+
+func (s *Server) handleAuthPasskeyRegisterBegin(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	pubURL := s.getSettings().PublicServerURL
+	rpID, err := deriveWebAuthnRPID(r, pubURL, s.cfg.AllowedOrigins...)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "当前浏览器访问来源未被允许进行通行密钥注册")
+		return
+	}
+
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeOptionalJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	now := time.Now().UTC()
+	challengeID, challengeB64, err := s.webauthn.Issue(webAuthnCeremonyRegister, rpID, user.ID, req.Name, now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create WebAuthn challenge")
+		return
+	}
+
+	var existing []PasskeyCredentialModel
+	_ = s.db.Where("user_id = ?", user.ID).Order("created_at ASC").Find(&existing).Error
+	exclude := make([]PasskeyCredentialDescriptor, 0, len(existing))
+	for i := range existing {
+		exclude = append(exclude, PasskeyCredentialDescriptor{
+			Type:       "public-key",
+			ID:         existing[i].CredentialID,
+			Transports: existing[i].Transports(),
+		})
+	}
+
+	resp := PasskeyRegisterBeginResponse{
+		ChallengeID: challengeID,
+		PublicKey: PasskeyCreationPublicKeyOptions{
+			RP: PasskeyRPInfo{
+				Name: "SSH Mon",
+				ID:   rpID,
+			},
+			User: PasskeyUserEntity{
+				ID:          base64.RawURLEncoding.EncodeToString([]byte(user.ID)),
+				Name:        user.Username,
+				DisplayName: user.Username,
+			},
+			Challenge: challengeB64,
+			PubKeyCredParams: []PasskeyCredParam{
+				{Type: "public-key", Alg: COSEAlgES256},
+				{Type: "public-key", Alg: COSEAlgEdDSA},
+				{Type: "public-key", Alg: COSEAlgRS256},
+			},
+			Timeout:     60000,
+			Attestation: "none",
+			AuthenticatorSelection: PasskeyAuthenticatorSelection{
+				ResidentKey:        "required",
+				RequireResidentKey: true,
+				UserVerification:   "preferred",
+			},
+			ExcludeCredentials: exclude,
+		},
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleAuthPasskeyRegisterFinish(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	var req struct {
+		ChallengeID string `json:"challengeId"`
+		Name        string `json:"name"`
+		Credential  struct {
+			ID         string   `json:"id"`
+			RawID      string   `json:"rawId"`
+			Type       string   `json:"type"`
+			Transports []string `json:"transports"`
+			Response   struct {
+				ClientDataJSON    string   `json:"clientDataJSON"`
+				AttestationObject string   `json:"attestationObject"`
+				Transports        []string `json:"transports"`
+			} `json:"response"`
+		} `json:"credential"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	now := time.Now().UTC()
+	ch, err := s.webauthn.Consume(req.ChallengeID, webAuthnCeremonyRegister, now)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "通行密钥注册挑战已失效或已使用，请重试")
+		return
+	}
+	if ch.UserID != user.ID {
+		writeError(w, http.StatusForbidden, "WebAuthn challenge user mismatch")
+		return
+	}
+
+	name, err := normalizePasskeyName(req.Name, ch.SuggestedName)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	pubURL := s.getSettings().PublicServerURL
+	verified, err := verifyRegistrationCeremony(
+		ch,
+		req.Credential.ID,
+		req.Credential.RawID,
+		req.Credential.Type,
+		req.Credential.Response.ClientDataJSON,
+		req.Credential.Response.AttestationObject,
+		r,
+		pubURL,
+		s.cfg.AllowedOrigins...,
+	)
+	if err != nil {
+		if errors.Is(err, errWebAuthnOriginNotAllowed) {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("通行密钥验证失败: %v", err))
+		return
+	}
+
+	var dup PasskeyCredentialModel
+	if err := s.db.Where("credential_id = ?", verified.CredentialID).First(&dup).Error; err == nil {
+		writeError(w, http.StatusConflict, "该通行密钥已绑定，请勿重复注册")
+		return
+	}
+
+	rawTransports := req.Credential.Response.Transports
+	if len(rawTransports) == 0 {
+		rawTransports = req.Credential.Transports
+	}
+	transports := sanitizeTransports(rawTransports)
+
+	rec := PasskeyCredentialModel{
+		ID:             uuid.NewString(),
+		UserID:         user.ID,
+		CredentialID:   verified.CredentialID,
+		Name:           name,
+		Algorithm:      verified.Algorithm,
+		PublicKeyB64:   verified.PublicKeyB64,
+		SignCount:      verified.SignCount,
+		AAGUID:         verified.AAGUID,
+		BackupEligible: verified.BackupEligible,
+		BackupState:    verified.BackupState,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	rec.SetTransports(transports)
+
+	if err := s.db.Create(&rec).Error; err != nil {
+		writeError(w, http.StatusConflict, "保存通行密钥失败，可能已被绑定")
+		return
+	}
+
+	if s.alerts != nil {
+		s.alerts.EmitSecurityEvent(
+			user.ID,
+			"",
+			"账号安全中心",
+			"已绑定新的通行密钥（Passkey）",
+			fmt.Sprintf("账号 @%s 新增通行密钥「%s」（来源 %s）。", user.Username, rec.Name, s.clientIP(r)),
+			now,
+		)
+	}
+
+	writeJSON(w, http.StatusOK, rec.ToProto())
+}
+
+func (s *Server) handleAuthRenamePasskey(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	passkeyID := strings.TrimSpace(r.PathValue("id"))
+	if passkeyID == "" {
+		writeError(w, http.StatusBadRequest, "missing passkey id")
+		return
+	}
+
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	trimmed := strings.TrimSpace(req.Name)
+	if trimmed == "" {
+		writeError(w, http.StatusBadRequest, "通行密钥名称不能为空")
+		return
+	}
+	name, err := normalizePasskeyName(trimmed, "")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var rec PasskeyCredentialModel
+	if err := s.db.Where("id = ? AND user_id = ?", passkeyID, user.ID).First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(w, http.StatusNotFound, "passkey not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+
+	rec.Name = name
+	rec.UpdatedAt = time.Now().UTC()
+	if err := s.db.Save(&rec).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update passkey")
+		return
+	}
+	writeJSON(w, http.StatusOK, rec.ToProto())
+}
+
+func (s *Server) handleAuthDeletePasskey(w http.ResponseWriter, r *http.Request, user *UserModel) {
+	passkeyID := strings.TrimSpace(r.PathValue("id"))
+	if passkeyID == "" {
+		writeError(w, http.StatusBadRequest, "missing passkey id")
+		return
+	}
+
+	var rec PasskeyCredentialModel
+	if err := s.db.Where("id = ? AND user_id = ?", passkeyID, user.ID).First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(w, http.StatusNotFound, "passkey not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+
+	if err := s.db.Delete(&rec).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete passkey")
+		return
+	}
+
+	now := time.Now().UTC()
+	if s.alerts != nil {
+		s.alerts.EmitSecurityEvent(
+			user.ID,
+			"",
+			"账号安全中心",
+			"通行密钥（Passkey）已移除",
+			fmt.Sprintf("账号 @%s 已移除通行密钥「%s」（来源 %s）。", user.Username, rec.Name, s.clientIP(r)),
+			now,
+		)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAuthPasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	clientIP := s.clientIP(r)
+
+	var req struct {
+		Username string `json:"username"`
+	}
+	if err := decodeOptionalJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	username := strings.TrimSpace(req.Username)
+
+	if s.authLimiter != nil && !s.authLimiter.CheckLoginAllowed(clientIP, username, now) {
+		writeError(w, http.StatusTooManyRequests, "登录尝试过于频繁，已触发防爆破保护，请 5 分钟后再试")
+		return
+	}
+	if s.webauthn != nil && !s.webauthn.AllowBegin(clientIP, now) {
+		writeError(w, http.StatusTooManyRequests, "通行密钥请求过于频繁，请稍后再试")
+		return
+	}
+
+	pubURL := s.getSettings().PublicServerURL
+	rpID, err := deriveWebAuthnRPID(r, pubURL, s.cfg.AllowedOrigins...)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "当前浏览器访问来源未被允许进行通行密钥登录")
+		return
+	}
+
+	scopedUserID := ""
+	var allowCreds []PasskeyCredentialDescriptor
+	if username != "" {
+		var user UserModel
+		if err := s.db.Where("username = ?", username).First(&user).Error; err == nil && !user.Disabled {
+			var creds []PasskeyCredentialModel
+			_ = s.db.Where("user_id = ?", user.ID).Order("created_at ASC").Find(&creds).Error
+			if len(creds) > 0 {
+				scopedUserID = user.ID
+				allowCreds = make([]PasskeyCredentialDescriptor, 0, len(creds))
+				for i := range creds {
+					allowCreds = append(allowCreds, PasskeyCredentialDescriptor{
+						Type:       "public-key",
+						ID:         creds[i].CredentialID,
+						Transports: creds[i].Transports(),
+					})
+				}
+			}
+		}
+	}
+
+	challengeID, challengeB64, err := s.webauthn.Issue(webAuthnCeremonyLogin, rpID, scopedUserID, "", now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create WebAuthn challenge")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, PasskeyLoginBeginResponse{
+		ChallengeID: challengeID,
+		PublicKey: PasskeyRequestPublicKeyOptions{
+			Challenge:        challengeB64,
+			RPID:             rpID,
+			Timeout:          60000,
+			UserVerification: "preferred",
+			AllowCredentials: allowCreds,
+		},
+	})
+}
+
+func (s *Server) handleAuthPasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	clientIP := s.clientIP(r)
+
+	if s.authLimiter != nil && !s.authLimiter.CheckLoginAllowed(clientIP, "", now) {
+		writeError(w, http.StatusTooManyRequests, "登录尝试过于频繁，已触发防爆破保护，请 5 分钟后再试")
+		return
+	}
+
+	var req struct {
+		ChallengeID string `json:"challengeId"`
+		Credential  struct {
+			ID       string `json:"id"`
+			RawID    string `json:"rawId"`
+			Type     string `json:"type"`
+			Response struct {
+				ClientDataJSON    string `json:"clientDataJSON"`
+				AuthenticatorData string `json:"authenticatorData"`
+				Signature         string `json:"signature"`
+				UserHandle        string `json:"userHandle"`
+			} `json:"response"`
+		} `json:"credential"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	ch, err := s.webauthn.Consume(req.ChallengeID, webAuthnCeremonyLogin, now)
+	if err != nil {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, "", now)
+		}
+		writeError(w, http.StatusUnauthorized, "通行密钥登录挑战无效或已过期，请重试")
+		return
+	}
+
+	if req.Credential.Type != "" && req.Credential.Type != "public-key" {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, "", now)
+		}
+		writeError(w, http.StatusBadRequest, "unsupported credential type")
+		return
+	}
+
+	rawCredIDStr := strings.TrimSpace(req.Credential.RawID)
+	if rawCredIDStr == "" {
+		rawCredIDStr = strings.TrimSpace(req.Credential.ID)
+	}
+	rawCredIDBytes, err := decodeWebAuthnB64(rawCredIDStr)
+	if err != nil || len(rawCredIDBytes) == 0 || len(rawCredIDBytes) > 1023 {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, "", now)
+		}
+		writeError(w, http.StatusUnauthorized, "invalid passkey credential id")
+		return
+	}
+	if idStr := strings.TrimSpace(req.Credential.ID); idStr != "" && strings.TrimSpace(req.Credential.RawID) != "" {
+		idBytes, derr := decodeWebAuthnB64(idStr)
+		if derr != nil || string(idBytes) != string(rawCredIDBytes) {
+			if s.authLimiter != nil {
+				s.authLimiter.RecordLoginFailure(clientIP, "", now)
+			}
+			writeError(w, http.StatusUnauthorized, "credential id mismatch")
+			return
+		}
+	}
+	canonicalCredID := base64.RawURLEncoding.EncodeToString(rawCredIDBytes)
+
+	var cred PasskeyCredentialModel
+	if err := s.db.Where("credential_id = ?", canonicalCredID).First(&cred).Error; err != nil {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, "", now)
+		}
+		writeError(w, http.StatusUnauthorized, "未找到匹配的通行密钥，请先登录账号并在安全中心绑定")
+		return
+	}
+
+	var user UserModel
+	if err := s.db.First(&user, "id = ?", cred.UserID).Error; err != nil {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, "", now)
+		}
+		writeError(w, http.StatusUnauthorized, "account not found")
+		return
+	}
+
+	if s.authLimiter != nil && !s.authLimiter.CheckLoginAllowed(clientIP, user.Username, now) {
+		writeError(w, http.StatusTooManyRequests, "登录尝试过于频繁，已触发防爆破保护，请 5 分钟后再试")
+		return
+	}
+
+	if ch.UserID != "" && ch.UserID != user.ID {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, user.Username, now)
+		}
+		writeError(w, http.StatusUnauthorized, "通行密钥与当前指定登录账号不匹配")
+		return
+	}
+
+	if !matchesWebAuthnUserHandle(req.Credential.Response.UserHandle, user.ID) {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, user.Username, now)
+		}
+		writeError(w, http.StatusUnauthorized, "passkey userHandle mismatch")
+		return
+	}
+
+	if user.Disabled {
+		writeError(w, http.StatusForbidden, "account is disabled")
+		return
+	}
+
+	pubURL := s.getSettings().PublicServerURL
+	assertion, err := verifyAssertionCeremony(
+		ch,
+		cred.Algorithm,
+		cred.PublicKeyB64,
+		cred.SignCount,
+		req.Credential.Response.ClientDataJSON,
+		req.Credential.Response.AuthenticatorData,
+		req.Credential.Response.Signature,
+		r,
+		pubURL,
+		s.cfg.AllowedOrigins...,
+	)
+	if err != nil {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordLoginFailure(clientIP, user.Username, now)
+		}
+		if errors.Is(err, errWebAuthnClonedCredential) && s.alerts != nil {
+			s.alerts.EmitSecurityEvent(
+				user.ID,
+				"",
+				"账号安全中心",
+				"拦截疑似克隆的通行密钥登录",
+				fmt.Sprintf("通行密钥「%s」签名计数器异常回退（来源 %s），登录已被拒绝。", cred.Name, clientIP),
+				now,
+			)
+		}
+		if errors.Is(err, errWebAuthnOriginNotAllowed) {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeError(w, http.StatusUnauthorized, fmt.Sprintf("通行密钥签名校验失败: %v", err))
+		return
+	}
+
+	_ = s.db.Model(&PasskeyCredentialModel{}).Where("id = ?", cred.ID).Updates(map[string]any{
+		"sign_count":      assertion.NewSignCount,
+		"backup_eligible": assertion.BackupEligible,
+		"backup_state":    assertion.BackupState,
+		"last_used_at":    &now,
+		"last_used_ip":    clientIP,
+		"updated_at":      now,
+	}).Error
+
+	if s.authLimiter != nil {
+		s.authLimiter.ClearLoginFailures(clientIP, user.Username)
+	}
+
+	resp, err := s.issueAuthTokens(&user)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue tokens")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

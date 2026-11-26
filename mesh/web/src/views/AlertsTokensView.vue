@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   Copy,
+  Fingerprint,
   KeyRound,
   Link2,
   RefreshCw,
@@ -18,7 +21,6 @@ import type {
   AlertEventInfo,
   AlertRuleItem,
   AlertRulesConfig,
-  TOTPSetupResponse,
   WatchTokenResponse,
 } from '@/types/api'
 import { useToast } from '@/composables/useToast'
@@ -65,6 +67,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import QrCodeCard from '@/components/QrCodeCard.vue'
 
 type EventFilterTab = 'all' | 'triggered' | 'recovered' | 'offline' | 'security'
 
@@ -86,16 +89,15 @@ interface RuleFormState {
 
 const PAGE_SIZE = 15
 
+const router = useRouter()
 const { toast } = useToast()
 const authStore = useAuthStore()
 
-// Account 2FA & Node Quarantine Security State
-const totpSetupData = ref<TOTPSetupResponse | null>(null)
-const totpPassword = ref('')
-const totpCodeInput = ref('')
-const totpRecoveryCodes = ref<string[]>([])
-const totpBusy = ref(false)
+// Account Zero-Trust Security Posture & Node Quarantine State
 const approvalBusy = ref(false)
+const passkeyCount = computed(() => authStore.user?.passkeyCount ?? 0)
+const totpEnabled = computed(() => Boolean(authStore.user?.totpEnabled))
+const hasStrongAuth = computed(() => totpEnabled.value || passkeyCount.value > 0)
 
 async function handleToggleNodeApproval(nextVal: boolean) {
   approvalBusy.value = true
@@ -117,86 +119,6 @@ async function handleToggleNodeApproval(nextVal: boolean) {
     })
   } finally {
     approvalBusy.value = false
-  }
-}
-
-async function startTotpSetup() {
-  totpBusy.value = true
-  totpRecoveryCodes.value = []
-  try {
-    totpSetupData.value = await api.auth.totpSetup()
-  } catch (err) {
-    toast({
-      title: '生成两步验证密钥失败',
-      description: err instanceof Error ? err.message : '请稍后重试',
-      variant: 'destructive',
-    })
-  } finally {
-    totpBusy.value = false
-  }
-}
-
-async function confirmEnableTotp() {
-  if (!totpPassword.value || !totpCodeInput.value.trim()) {
-    toast({ title: '请输入当前密码与 6 位动态码', variant: 'destructive' })
-    return
-  }
-  totpBusy.value = true
-  try {
-    const res = await api.auth.totpEnable({
-      password: totpPassword.value,
-      code: totpCodeInput.value.trim(),
-    })
-    totpRecoveryCodes.value = res.recoveryCodes ?? []
-    totpSetupData.value = null
-    totpPassword.value = ''
-    totpCodeInput.value = ''
-    await authStore.refreshProfile()
-    await loadEvents()
-    toast({
-      title: '两步验证（2FA）已开启',
-      description: '请妥善备份下方展示的 8 组一次性恢复码',
-      variant: 'success',
-    })
-  } catch (err) {
-    toast({
-      title: '绑定两步验证失败',
-      description: err instanceof Error ? err.message : '请核对密码与验证码',
-      variant: 'destructive',
-    })
-  } finally {
-    totpBusy.value = false
-  }
-}
-
-async function confirmDisableTotp() {
-  if (!totpPassword.value || !totpCodeInput.value.trim()) {
-    toast({ title: '请输入当前密码与动态码（或恢复码）以关闭 2FA', variant: 'destructive' })
-    return
-  }
-  totpBusy.value = true
-  try {
-    await api.auth.totpDisable({
-      password: totpPassword.value,
-      code: totpCodeInput.value.trim(),
-    })
-    totpPassword.value = ''
-    totpCodeInput.value = ''
-    totpRecoveryCodes.value = []
-    await authStore.refreshProfile()
-    await loadEvents()
-    toast({
-      title: '两步验证（2FA）已关闭',
-      variant: 'default',
-    })
-  } catch (err) {
-    toast({
-      title: '关闭两步验证失败',
-      description: err instanceof Error ? err.message : '验证未通过',
-      variant: 'destructive',
-    })
-  } finally {
-    totpBusy.value = false
   }
 }
 
@@ -1081,28 +1003,67 @@ onUnmounted(() => {
                 </Badge>
               </div>
 
-              <div v-if="issuedToken" class="space-y-2">
-                <p class="text-xs text-muted-foreground">
-                  明文令牌仅在本次签发时展示一次，请立即复制保存（签发于
-                  <span class="font-mono tabular-nums">{{ formatDateTimeExact(issuedToken.createdAt) }}</span>）。
-                </p>
-                <div class="flex items-center gap-2">
-                  <Input
-                    readonly
-                    :model-value="issuedToken.token"
-                    aria-label="新签发的只读令牌"
-                    class="h-8 font-mono text-xs"
+              <div
+                v-if="issuedToken"
+                class="flex flex-col items-center gap-4 rounded-xl border bg-muted/20 p-3.5 sm:flex-row sm:items-start"
+              >
+                <div class="shrink-0">
+                  <QrCodeCard
+                    :value="issuedToken.token"
+                    :size="156"
+                    badge-text="扫码复制 smw_ 凭证"
                   />
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    class="shrink-0"
-                    @click="copyToClipboard(issuedToken.token, 'token', '只读令牌')"
-                  >
-                    <Check v-if="copiedTarget === 'token'" class="size-3.5" />
-                    <Copy v-else class="size-3.5" />
-                    {{ copiedTarget === 'token' ? '已复制' : '复制' }}
-                  </Button>
+                </div>
+
+                <div class="min-w-0 flex-1 space-y-2.5 self-stretch">
+                  <p class="text-xs leading-relaxed text-muted-foreground">
+                    明文令牌仅在本次签发时展示一次，请扫码或复制保存（签发于
+                    <span class="font-mono tabular-nums">{{ formatDateTimeExact(issuedToken.createdAt) }}</span>）。
+                  </p>
+
+                  <div class="space-y-1">
+                    <Label class="text-[11px] text-muted-foreground">只读快照凭证 (smw_)</Label>
+                    <div class="flex items-center gap-2">
+                      <Input
+                        readonly
+                        :model-value="issuedToken.token"
+                        aria-label="新签发的只读令牌"
+                        class="h-8 font-mono text-xs"
+                      />
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        class="shrink-0"
+                        @click="copyToClipboard(issuedToken.token, 'token', '只读令牌')"
+                      >
+                        <Check v-if="copiedTarget === 'token'" class="size-3.5" />
+                        <Copy v-else class="size-3.5" />
+                        {{ copiedTarget === 'token' ? '已复制' : '复制' }}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div class="space-y-1">
+                    <Label class="text-[11px] text-muted-foreground">快照轮询接口地址</Label>
+                    <div class="flex items-center gap-2">
+                      <Input
+                        readonly
+                        :model-value="snapshotsEndpointUrl"
+                        aria-label="快照轮询接口地址"
+                        class="h-8 font-mono text-xs text-muted-foreground"
+                      />
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="shrink-0"
+                        @click="copyToClipboard(snapshotsEndpointUrl, 'endpoint', '快照接口地址')"
+                      >
+                        <Check v-if="copiedTarget === 'endpoint'" class="size-3.5" />
+                        <Link2 v-else class="size-3.5" />
+                        复制地址
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <p v-else class="text-xs leading-relaxed text-muted-foreground">
@@ -1147,134 +1108,83 @@ onUnmounted(() => {
         </Card>
       </section>
 
-      <!-- Account Zero-Trust Security Card: 2FA TOTP & New Device Quarantine -->
+      <!-- Compact Account Zero-Trust Security Overview Card -->
       <Card>
         <CardHeader>
           <CardTitle class="flex items-center gap-2 text-base">
             <ShieldCheck class="size-4 text-emerald-500" />
-            <span>账号登录安全与新设备准入防护</span>
+            <span>账号零信任安全概览</span>
           </CardTitle>
           <CardDescription>
-            防止账号密码泄露后被陌生设备直接接入组网；所有异常登录、新设备接入与越权操作均实时推送安全告警。
+            结合 iOS「密码」通行密钥（Passkey）、动态口令两步验证与陌生设备入网隔离，阻断凭据泄露后的横向接入；所有认证事件均实时写入下方审计流。
           </CardDescription>
           <CardAction>
-            <Badge :variant="authStore.user?.totpEnabled ? 'default' : 'outline'" class="font-mono">
-              {{ authStore.user?.totpEnabled ? '2FA 已开启' : '2FA 未开启' }}
-            </Badge>
+            <Button size="sm" class="gap-1.5" @click="router.push('/security')">
+              <Fingerprint class="size-3.5" />
+              <span>管理通行密钥与 2FA 二维码</span>
+              <ArrowRight class="size-3.5" />
+            </Button>
           </CardAction>
         </CardHeader>
 
-        <CardContent class="grid gap-6 lg:grid-cols-2">
-          <!-- Left: New Device Approval Quarantine -->
-          <div class="space-y-3 rounded-lg border p-4">
-            <div class="flex items-center justify-between gap-4">
-              <div class="space-y-1">
-                <div class="text-sm font-medium text-foreground">新设备登录待审批隔离</div>
-                <p class="text-xs leading-relaxed text-muted-foreground">
-                  开启后，即使他人知道您的账号密码甚至通过登录验证，新注册设备也会默认处于「待审批隔离」状态，无法与您名下任何主机建立打洞或中继连接，直到您手动批准放行。
-                </p>
-              </div>
-              <Switch
-                :model-value="Boolean(authStore.user?.requireNodeApproval)"
-                :disabled="approvalBusy"
-                @update:model-value="handleToggleNodeApproval"
-              />
+        <CardContent class="grid gap-4 lg:grid-cols-12 lg:items-center">
+          <!-- Left: Live Passkey & 2FA Strength Badges -->
+          <div class="space-y-3 rounded-lg border bg-muted/20 p-4 lg:col-span-7">
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge
+                variant="outline"
+                :class="[
+                  'gap-1.5 px-2.5 py-1 text-xs font-medium tabular-nums',
+                  passkeyCount > 0
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300'
+                    : 'text-muted-foreground',
+                ]"
+              >
+                <Fingerprint class="size-3.5" />
+                <span>通行密钥 ({{ passkeyCount }} 把)</span>
+              </Badge>
+
+              <Badge
+                variant="outline"
+                :class="[
+                  'gap-1.5 px-2.5 py-1 text-xs font-medium',
+                  totpEnabled
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-300'
+                    : 'text-muted-foreground',
+                ]"
+              >
+                <KeyRound class="size-3.5" />
+                <span>两步验证 ({{ totpEnabled ? '已启用' : '未启用' }})</span>
+              </Badge>
+
+              <Badge
+                v-if="hasStrongAuth"
+                variant="secondary"
+                class="text-[11px] font-normal text-emerald-700 dark:text-emerald-300"
+              >
+                强认证保护已生效
+              </Badge>
             </div>
+
+            <p class="text-xs leading-relaxed text-muted-foreground">
+              前往安全中心可一键绑定 Face ID / Touch ID 通行密钥（支持 iCloud 钥匙串跨端同步），或使用二维码向导配置动态口令与 8 组应急恢复码。
+            </p>
           </div>
 
-          <!-- Right: RFC 6238 TOTP Two-Factor Authentication -->
-          <div class="space-y-3 rounded-lg border p-4">
-            <div class="flex items-center justify-between gap-2">
-              <div class="space-y-0.5">
-                <div class="text-sm font-medium text-foreground">动态口令两步验证（TOTP 2FA）</div>
-                <p class="text-xs text-muted-foreground">
-                  支持 Apple 密码、1Password、Google Authenticator 等标准验证器。
-                </p>
-              </div>
-              <Button
-                v-if="!authStore.user?.totpEnabled && !totpSetupData"
-                size="sm"
-                :disabled="totpBusy"
-                @click="startTotpSetup"
-              >
-                配置两步验证
-              </Button>
+          <!-- Right: New Device Login Quarantine Switch -->
+          <div class="flex items-center justify-between gap-4 rounded-lg border p-4 lg:col-span-5">
+            <div class="space-y-1">
+              <div class="text-sm font-medium text-foreground">新设备登录待审批隔离</div>
+              <p class="text-xs leading-relaxed text-muted-foreground">
+                开启后，新注册登录的陌生设备默认进入「待审批隔离」态，未经手动放行无法建立打洞或中继连接。
+              </p>
             </div>
-
-            <div v-if="totpSetupData && !authStore.user?.totpEnabled" class="space-y-3 pt-1">
-              <div class="space-y-1">
-                <Label class="text-xs text-muted-foreground">1. 在手机验证器中添加此 Base32 密钥（或复制 URI）</Label>
-                <div class="flex items-center gap-2">
-                  <Input :model-value="totpSetupData.secret" readonly class="h-8 font-mono text-xs" />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    @click="copyToClipboard(totpSetupData.otpauthUrl, 'token', '2FA 绑定链接')"
-                  >
-                    复制 URI
-                  </Button>
-                </div>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <Input
-                  v-model="totpPassword"
-                  type="password"
-                  placeholder="当前账号密码"
-                  class="h-8 text-xs"
-                />
-                <Input
-                  v-model="totpCodeInput"
-                  placeholder="6 位动态验证码"
-                  class="h-8 font-mono text-xs"
-                />
-              </div>
-              <div class="flex justify-end gap-2">
-                <Button type="button" variant="ghost" size="sm" @click="totpSetupData = null">
-                  取消
-                </Button>
-                <Button type="button" size="sm" :disabled="totpBusy" @click="confirmEnableTotp">
-                  验证并启用 2FA
-                </Button>
-              </div>
-            </div>
-
-            <div v-else-if="authStore.user?.totpEnabled" class="space-y-2.5 pt-1">
-              <div class="grid grid-cols-2 gap-2">
-                <Input
-                  v-model="totpPassword"
-                  type="password"
-                  placeholder="当前密码（用于关闭）"
-                  class="h-8 text-xs"
-                />
-                <Input
-                  v-model="totpCodeInput"
-                  placeholder="6 位验证码或恢复码"
-                  class="h-8 font-mono text-xs"
-                />
-              </div>
-              <div class="flex justify-end">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  :disabled="totpBusy"
-                  @click="confirmDisableTotp"
-                >
-                  关闭两步验证
-                </Button>
-              </div>
-            </div>
-
-            <Alert v-if="totpRecoveryCodes.length > 0" class="py-2.5">
-              <KeyRound class="size-4" />
-              <AlertTitle class="text-xs font-semibold">
-                请立即离线保存以下 8 组一次性应急恢复码（仅展示一次）
-              </AlertTitle>
-              <AlertDescription class="pt-1 font-mono text-xs">
-                {{ totpRecoveryCodes.join('   ') }}
-              </AlertDescription>
-            </Alert>
+            <Switch
+              :model-value="Boolean(authStore.user?.requireNodeApproval)"
+              :disabled="approvalBusy"
+              aria-label="开启新设备登录待审批隔离"
+              @update:model-value="handleToggleNodeApproval"
+            />
           </div>
         </CardContent>
       </Card>

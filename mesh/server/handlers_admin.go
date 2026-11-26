@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -60,9 +61,26 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request, _ *Use
 func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request, _ *UserModel) {
 	var models []UserModel
 	_ = s.db.Order("created_at ASC").Find(&models).Error
+
+	type passkeyCountRow struct {
+		UserID string `gorm:"column:user_id"`
+		Count  int    `gorm:"column:cnt"`
+	}
+	var countRows []passkeyCountRow
+	_ = s.db.Model(&PasskeyCredentialModel{}).
+		Select("user_id, COUNT(*) as cnt").
+		Group("user_id").
+		Scan(&countRows).Error
+	countByUser := make(map[string]int, len(countRows))
+	for _, row := range countRows {
+		countByUser[row.UserID] = row.Count
+	}
+
 	users := make([]proto.UserInfo, 0, len(models))
 	for i := range models {
-		users = append(users, models[i].ToProto())
+		info := models[i].ToProto()
+		info.PasskeyCount = countByUser[models[i].ID]
+		users = append(users, info)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
@@ -143,7 +161,7 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request, _
 		writeError(w, http.StatusConflict, "failed to create user")
 		return
 	}
-	writeJSON(w, http.StatusOK, u.ToProto())
+	writeJSON(w, http.StatusOK, s.userToProto(&u))
 }
 
 func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, _ *UserModel) {
@@ -236,7 +254,54 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request, _ 
 		}
 	}
 
-	writeJSON(w, http.StatusOK, target.ToProto())
+	writeJSON(w, http.StatusOK, s.userToProto(&target))
+}
+
+func (s *Server) handleAdminResetUserTOTP(w http.ResponseWriter, r *http.Request, adminUser *UserModel) {
+	if r.Body != nil {
+		_ = r.Body.Close()
+	}
+	userID := strings.TrimSpace(r.PathValue("id"))
+	var target UserModel
+	if err := s.db.First(&target, "id = ?", userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+
+	now := time.Now().UTC()
+	if err := s.db.Model(&UserModel{}).Where("id = ?", target.ID).Updates(map[string]any{
+		"totp_enabled":              false,
+		"totp_secret":               "",
+		"totp_pending_secret":       "",
+		"totp_recovery_hashes_json": "",
+		"updated_at":                now,
+	}).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reset user TOTP")
+		return
+	}
+
+	target.TOTPEnabled = false
+	target.TOTPSecret = ""
+	target.TOTPPendingSecret = ""
+	target.TOTPRecoveryHashesJSON = ""
+	target.UpdatedAt = now
+
+	if s.alerts != nil {
+		s.alerts.EmitSecurityEvent(
+			target.ID,
+			"",
+			"账号安全中心",
+			"管理员已重置两步验证（2FA）",
+			fmt.Sprintf("平台管理员 @%s 已为账号 @%s 紧急重置两步验证（2FA），请登录后尽快重新绑定验证器或通行密钥。", adminUser.Username, target.Username),
+			now,
+		)
+	}
+
+	writeJSON(w, http.StatusOK, s.userToProto(&target))
 }
 
 func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, _ *UserModel) {
@@ -255,6 +320,7 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, _
 		Find(&activeGrants).Error
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		_ = tx.Where("user_id = ?", target.ID).Delete(&PasskeyCredentialModel{}).Error
 		_ = tx.Where("user_id = ?", target.ID).Delete(&RefreshTokenModel{}).Error
 		_ = tx.Where("user_id = ?", target.ID).Delete(&WatchTokenModel{}).Error
 		_ = tx.Where("user_id = ?", target.ID).Delete(&PushDeviceTokenModel{}).Error

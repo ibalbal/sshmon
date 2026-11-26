@@ -6,6 +6,8 @@ import {
   Bell,
   Check,
   ChevronsUpDown,
+  Fingerprint,
+  Globe,
   KeyRound,
   LogOut,
   Moon,
@@ -83,6 +85,7 @@ interface NavItem {
   matchPaths: string[]
   icon: typeof Server
   group: 'workspace' | 'admin'
+  keywords?: string
 }
 
 const auth = useAuthStore()
@@ -102,6 +105,7 @@ const workspaceNavItems: NavItem[] = [
     matchPaths: ['/my-nodes', '/dashboard'],
     icon: Server,
     group: 'workspace',
+    keywords: 'nodes dashboard mesh telemetry',
   },
   {
     label: '跨号共享票据',
@@ -110,6 +114,7 @@ const workspaceNavItems: NavItem[] = [
     matchPaths: ['/shares'],
     icon: Share2,
     group: 'workspace',
+    keywords: 'shares ticket qr code',
   },
   {
     label: '7×24 告警与令牌',
@@ -118,6 +123,16 @@ const workspaceNavItems: NavItem[] = [
     matchPaths: ['/alerts'],
     icon: Bell,
     group: 'workspace',
+    keywords: 'alerts watch token apns',
+  },
+  {
+    label: '安全与通行密钥',
+    description: '管理 iOS 通行密钥、2FA 二维码与设备准入隔离',
+    to: '/security',
+    matchPaths: ['/security'],
+    icon: Fingerprint,
+    group: 'workspace',
+    keywords: 'security passkey webauthn 2fa totp FaceID TouchID 通行密钥 二维码',
   },
 ]
 
@@ -175,6 +190,22 @@ const currentPageTitle = computed(() => {
 const userInitial = computed(() => {
   const name = auth.user?.username?.trim()
   return name ? name.slice(0, 1).toUpperCase() : 'U'
+})
+
+const passkeyCount = computed(() => auth.user?.passkeyCount ?? 0)
+const totpEnabled = computed(() => Boolean(auth.user?.totpEnabled))
+const hasStrongAuth = computed(() => totpEnabled.value || passkeyCount.value > 0)
+const strongAuthDetail = computed(() => {
+  if (passkeyCount.value > 0 && totpEnabled.value) {
+    return `强认证保护中 · 通行密钥 ×${passkeyCount.value} + 2FA 动态码`
+  }
+  if (passkeyCount.value > 0) {
+    return `强认证保护中 · 已绑定 ${passkeyCount.value} 把通行密钥`
+  }
+  if (totpEnabled.value) {
+    return '强认证保护中 · 已启用 2FA 两步验证'
+  }
+  return '当前仅密码保护 · 点击配置 iOS 通行密钥或 2FA 二维码'
 })
 
 function formatShortRelayCap(kbps: number | null | undefined): string {
@@ -311,7 +342,7 @@ onUnmounted(() => {
                     <div class="min-w-0 flex-1">
                       <div class="truncate text-xs font-medium">个人云工作台</div>
                       <div class="text-muted-foreground truncate text-[11px]">
-                        节点组网 · 共享票据 · 告警
+                        节点组网 · 共享票据 · 通行密钥
                       </div>
                     </div>
                     <Check v-if="!isAdminRoute" class="text-foreground size-3.5 shrink-0" />
@@ -364,6 +395,12 @@ onUnmounted(() => {
                   >
                     {{ ownNodeCount }}
                   </SidebarMenuBadge>
+                  <SidebarMenuBadge
+                    v-else-if="item.to === '/security' && passkeyCount > 0"
+                    class="mono text-emerald-600 dark:text-emerald-400"
+                  >
+                    {{ passkeyCount }}
+                  </SidebarMenuBadge>
                 </SidebarMenuItem>
               </SidebarMenu>
             </SidebarGroupContent>
@@ -407,6 +444,26 @@ onUnmounted(() => {
               <span>中继带宽上限</span>
               <span class="mono">{{ formatShortRelayCap(auth.user.relayKbpsCap) }}</span>
             </div>
+            <RouterLink
+              to="/security"
+              class="border-sidebar-border/70 mt-1.5 flex items-center justify-between border-t pt-1.5 text-[11px] transition-colors hover:text-foreground"
+            >
+              <span class="text-muted-foreground">安全认证</span>
+              <span
+                v-if="hasStrongAuth"
+                class="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400"
+              >
+                <ShieldCheck class="size-3" />
+                已开启强认证
+              </span>
+              <span
+                v-else
+                class="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400"
+              >
+                <Fingerprint class="size-3" />
+                开启 Passkey / 2FA
+              </span>
+            </RouterLink>
           </div>
 
           <SidebarMenu>
@@ -465,9 +522,17 @@ onUnmounted(() => {
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
+                    <DropdownMenuItem @select="router.push('/security')">
+                      <Fingerprint />
+                      <span>安全与通行密钥</span>
+                    </DropdownMenuItem>
                     <DropdownMenuItem @select="passwordDialogOpen = true">
                       <KeyRound />
                       <span>修改登录密码</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem @select="router.push('/')">
+                      <Globe />
+                      <span>访问官网首页</span>
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
@@ -516,6 +581,46 @@ onUnmounted(() => {
           </div>
 
           <div class="flex shrink-0 items-center gap-2">
+            <Tooltip v-if="auth.user">
+              <TooltipTrigger as-child>
+                <RouterLink
+                  to="/security"
+                  :class="[
+                    'hidden h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors sm:inline-flex',
+                    hasStrongAuth
+                      ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300 dark:hover:bg-emerald-400/15'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/15',
+                  ]"
+                >
+                  <ShieldCheck v-if="hasStrongAuth" class="size-3.5 shrink-0" />
+                  <Fingerprint v-else class="size-3.5 shrink-0" />
+                  <span>{{ hasStrongAuth ? '已开启强认证' : '开启 Passkey / 2FA' }}</span>
+                </RouterLink>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {{ strongAuthDetail }}
+              </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  as-child
+                  class="text-muted-foreground hover:text-foreground h-8 gap-1.5 px-2.5 text-xs font-normal"
+                >
+                  <RouterLink to="/">
+                    <Globe class="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span class="hidden md:inline">访问官网首页</span>
+                  </RouterLink>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                返回 SSH Mon 产品官网首页
+              </TooltipContent>
+            </Tooltip>
+
             <Button
               type="button"
               variant="outline"
@@ -556,7 +661,13 @@ onUnmounted(() => {
         <!-- Single Clean Page Scroll Main Body -->
         <div class="flex flex-1 flex-col p-5 lg:p-7">
           <div class="mx-auto w-full max-w-[1360px]">
-            <RouterView />
+            <RouterView v-slot="{ Component, route: viewRoute }">
+              <Transition name="workspace-route" mode="out-in">
+                <div v-if="Component" :key="viewRoute.path" class="w-full">
+                  <component :is="Component" />
+                </div>
+              </Transition>
+            </RouterView>
           </div>
         </div>
       </SidebarInset>
@@ -575,7 +686,7 @@ onUnmounted(() => {
             <CommandItem
               v-for="item in workspaceNavItems"
               :key="item.to"
-              :value="`${item.label} ${item.description} ${item.to}`"
+              :value="`${item.label} ${item.description} ${item.to} ${item.keywords ?? ''}`"
               @select="runCommand(() => router.push(item.to))"
             >
               <component :is="item.icon" />
@@ -606,6 +717,15 @@ onUnmounted(() => {
 
           <CommandSeparator />
           <CommandGroup heading="账户与外观">
+            <CommandItem
+              value="访问官网首页 返回产品官网 首页 landing home website /"
+              @select="runCommand(() => router.push('/'))"
+            >
+              <Globe />
+              <span>访问官网首页</span>
+              <CommandShortcut class="mono tracking-normal">/</CommandShortcut>
+            </CommandItem>
+
             <CommandItem
               value="切换外观主题 浅色模式 深色模式 theme dark light"
               @select="runCommand(() => toggleTheme())"
@@ -638,3 +758,40 @@ onUnmounted(() => {
     </SidebarProvider>
   </TooltipProvider>
 </template>
+
+<style scoped>
+.workspace-route-enter-active {
+  transition:
+    opacity 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.workspace-route-leave-active {
+  transition:
+    opacity 110ms cubic-bezier(0.4, 0, 1, 1),
+    transform 110ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.workspace-route-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.workspace-route-leave-to {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-route-enter-active,
+  .workspace-route-leave-active {
+    transition: none;
+  }
+
+  .workspace-route-enter-from,
+  .workspace-route-leave-to {
+    opacity: 1;
+    transform: none;
+  }
+}
+</style>

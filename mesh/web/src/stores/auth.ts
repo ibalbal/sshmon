@@ -7,6 +7,7 @@ import {
   saveStoredSession,
   type StoredAuthSession,
 } from '@/lib/api'
+import { getPasskeyAssertion } from '@/lib/webauthn'
 import type { AuthRequest, AuthResponse, ChangePasswordRequest } from '@/types/api'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -33,6 +34,25 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(payload: AuthRequest) {
     const res = await api.auth.login(payload)
+    applyAuthResponse(res)
+    return res
+  }
+
+  async function loginWithPasskey(
+    username?: string,
+    mediation: 'optional' | 'conditional' = 'optional',
+    signal?: AbortSignal,
+  ) {
+    const trimmed = username?.trim()
+    const begin = await api.auth.beginPasskeyLogin(trimmed || undefined)
+    const credential = await getPasskeyAssertion(begin.publicKey, {
+      mediation,
+      signal,
+    })
+    const res = await api.auth.finishPasskeyLogin({
+      challengeId: begin.challengeId,
+      credential,
+    })
     applyAuthResponse(res)
     return res
   }
@@ -93,6 +113,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     isAdmin,
     login,
+    loginWithPasskey,
     register,
     refreshProfile,
     changePassword,

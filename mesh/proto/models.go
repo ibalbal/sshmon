@@ -68,8 +68,22 @@ type UserInfo struct {
 	MaxNodes            int       `json:"maxNodes"`
 	RelayKbpsCap        int       `json:"relayKbpsCap"`
 	TOTPEnabled         bool      `json:"totpEnabled,omitempty"`
+	PasskeyCount        int       `json:"passkeyCount"`
 	RequireNodeApproval bool      `json:"requireNodeApproval,omitempty"`
 	CreatedAt           time.Time `json:"createdAt"`
+}
+
+type PasskeyInfo struct {
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	CredentialID   string     `json:"credentialId"`
+	AAGUID         string     `json:"aaguid,omitempty"`
+	Transports     []string   `json:"transports,omitempty"`
+	BackupEligible bool       `json:"backupEligible"`
+	BackupState    bool       `json:"backupState"`
+	LastUsedAt     *time.Time `json:"lastUsedAt,omitempty"`
+	LastUsedIP     string     `json:"lastUsedIP,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
 }
 
 type AuthRequest struct {
