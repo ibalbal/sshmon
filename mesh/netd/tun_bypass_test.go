@@ -279,3 +279,109 @@ default            192.168.1.1        UGScg                 en0
 		t.Fatal("split-tunnel VPNs (10/8, 100.64/10) are not proxy TUNs")
 	}
 }
+
+func TestMulticastAndReservedRoutesDoNotTriggerProxyTUN(t *testing.T) {
+	// Verify broad-unicast classifier directly.
+	for _, broad := range []string{"0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1", "2.0.0.0/7", "64.0.0.0/2", "::/0", "::/1", "2000::/3"} {
+		if !isBroadUnicastPrefix(netip.MustParsePrefix(broad)) {
+			t.Fatalf("expected %s to be classified as broad unicast", broad)
+		}
+	}
+	for _, nonBroad := range []string{"224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32", "ff00::/8", "fe80::/10", "10.0.0.0/8", "100.64.0.0/10", "203.0.113.0/24"} {
+		if isBroadUnicastPrefix(netip.MustParsePrefix(nonBroad)) {
+			t.Fatalf("expected %s NOT to be classified as broad unicast", nonBroad)
+		}
+	}
+
+	// Case 1: Windows machine with WSL/Hyper-V virtual switch (only multicast 224.0.0.0/4 + private subnet) and no proxy.
+	wslOnly := []routeEntry{
+		{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "WLAN", virtual: false},
+		{prefix: netip.MustParsePrefix("172.24.0.0/20"), iface: "vEthernet (WSL)", virtual: true},
+		{prefix: netip.MustParsePrefix("224.0.0.0/4"), iface: "vEthernet (WSL)", virtual: true},
+		{prefix: netip.MustParsePrefix("255.255.255.255/32"), iface: "vEthernet (WSL)", virtual: true},
+	}
+	if hasProxyTUN(wslOnly) {
+		t.Fatal("WSL/Hyper-V multicast route 224.0.0.0/4 must NOT trigger hasProxyTUN")
+	}
+	if decideBypassForRoute(wslOnly, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("normal WAN traffic over physical WLAN must not be bypassed")
+	}
+
+	// Case 2: Corporate split-tunnel VPN routing a public block (203.0.113.0/24) plus standard multicast 224.0.0.0/4.
+	corpVPN := []routeEntry{
+		{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "WLAN", virtual: false},
+		{prefix: netip.MustParsePrefix("203.0.113.0/24"), iface: "utun3", virtual: true},
+		{prefix: netip.MustParsePrefix("224.0.0.0/4"), iface: "utun3", virtual: true},
+	}
+	if hasProxyTUN(corpVPN) {
+		t.Fatal("corporate split VPN with 224.0.0.0/4 must NOT be classified as proxy TUN")
+	}
+	if decideBypassForRoute(corpVPN, netip.MustParseAddr("203.0.113.50")) {
+		t.Fatal("corporate VPN public route must NOT be bypassed")
+	}
+}
+
+func TestVirtualRouteFlagOverridesUserRenamedInterface(t *testing.T) {
+	// A TUN/TAP adapter renamed to "以太网 2" or "Meta" is marked virtual:true by the OS adapter layer.
+	entries := []routeEntry{
+		{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "以太网 2", virtual: true},
+		{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "以太网", virtual: false},
+	}
+	if !hasProxyTUN(entries) {
+		t.Fatal("renamed virtual adapter owning 0.0.0.0/0 must be detected as proxy TUN via virtual flag")
+	}
+	if !decideBypassForRoute(entries, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("public IP routed into renamed virtual adapter must be bypassed")
+	}
+}
+
+func TestUDPBypassGuardBlackholeAndRecovery(t *testing.T) {
+	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	g := udpBypassGuard{now: func() time.Time { return now }}
+
+	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
+	loopback := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 3480}
+
+	g.OnBindStateChanged(true)
+	// Loopback receive must not count as external reachability.
+	g.OnReceive(loopback)
+
+	for i := 0; i < bypassMinProbesForHole; i++ {
+		if trip, _ := g.OnSendResult(wan, nil, true); trip {
+			t.Fatal("successful sends must not trip immediately")
+		}
+	}
+
+	// Before blackhole window elapses -> must not trip yet.
+	now = now.Add(bypassBlackholeWindow - time.Second)
+	if trip, _ := g.CheckBlackhole(); trip {
+		t.Fatal("must not trip before blackhole window elapses")
+	}
+
+	// After blackhole window with 0 external responses -> trips and suppresses for bypassSuppressDuration.
+	now = now.Add(2 * time.Second)
+	trip, reason := g.CheckBlackhole()
+	if !trip || reason == "" {
+		t.Fatalf("expected blackhole circuit breaker to trip, got trip=%v reason=%q", trip, reason)
+	}
+	if !g.IsSuppressed() {
+		t.Fatal("expected guard to be suppressed after trip")
+	}
+
+	// Network change reset immediately clears suppression.
+	g.Reset()
+	if g.IsSuppressed() {
+		t.Fatal("expected Reset() to clear suppression immediately")
+	}
+
+	// External receive while bound prevents blackhole trip even after long duration.
+	g.OnBindStateChanged(true)
+	for i := 0; i < bypassMinProbesForHole; i++ {
+		g.OnSendResult(wan, nil, true)
+	}
+	g.OnReceive(wan)
+	now = now.Add(time.Minute)
+	if trip, _ := g.CheckBlackhole(); trip {
+		t.Fatal("external UDP receive proves binding is healthy; must not trip blackhole")
+	}
+}

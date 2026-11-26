@@ -6,7 +6,9 @@
 package netd
 
 import (
+	"errors"
 	"net"
+	"net/netip"
 	"syscall"
 )
 
@@ -26,4 +28,21 @@ func readRoutingSnapshot() routingSnapshot {
 
 func discoverLocalNonFakeDNSServers() []string {
 	return nil
+}
+
+func invalidatePlatformTUNCache() {}
+
+func isPlatformVirtualInterface(iface net.Interface) bool {
+	return isVirtualInterfaceName(iface.Name)
+}
+
+func lookupPlatformBestRoute(_ netip.Addr) (routeEntry, bool) {
+	return routeEntry{}, false
+}
+
+func isSocketBypassBlockedError(err error) bool {
+	return errors.Is(err, syscall.EACCES) ||
+		errors.Is(err, syscall.EPERM) ||
+		errors.Is(err, syscall.ENETUNREACH) ||
+		errors.Is(err, syscall.EHOSTUNREACH)
 }

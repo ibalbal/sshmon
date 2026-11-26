@@ -1940,6 +1940,7 @@ func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
 	d.stateMu.RUnlock()
 
 	if d.magicsock != nil {
+		d.magicsock.ResetBypassSuppression()
 		d.magicsock.SetBypassTUN(prefs.BypassTUN && serverURL != "" && !isLoopbackServerURL(serverURL))
 	}
 

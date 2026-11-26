@@ -27,6 +27,128 @@ var (
 	}
 )
 
+const (
+	bypassSendErrThreshold = 3
+	bypassBlackholeWindow  = 12 * time.Second
+	bypassMinProbesForHole = 3
+	bypassSuppressDuration = 5 * time.Minute
+)
+
+// udpBypassGuard monitors per-socket UDP interface binding health so that when a firewall
+// (e.g. Windows WFP under sing-box/v2rayN/Hiddify strict_route, or macOS includeAllNetworks)
+// rejects or silently blackholes outbound UDP pinned to a physical NIC, MagicSock automatically
+// unbinds and falls back to normal OS routing instead of breaking P2P and UDP relay.
+type udpBypassGuard struct {
+	mu              sync.Mutex
+	now             func() time.Time
+	bound           bool
+	boundSince      time.Time
+	consecSendErrs  int
+	probesSinceBind int
+	rxSinceBind     int
+	suppressedUntil time.Time
+	suppressReason  string
+}
+
+func (g *udpBypassGuard) nowTime() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+func (g *udpBypassGuard) IsSuppressed() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.suppressedUntil.IsZero() && g.nowTime().Before(g.suppressedUntil)
+}
+
+func (g *udpBypassGuard) Reset() {
+	g.mu.Lock()
+	g.suppressedUntil = time.Time{}
+	g.suppressReason = ""
+	g.consecSendErrs = 0
+	g.probesSinceBind = 0
+	g.rxSinceBind = 0
+	if g.bound {
+		g.boundSince = g.nowTime()
+	}
+	g.mu.Unlock()
+}
+
+func (g *udpBypassGuard) OnBindStateChanged(bound bool) {
+	g.mu.Lock()
+	if bound && !g.bound {
+		g.bound = true
+		g.boundSince = g.nowTime()
+		g.consecSendErrs = 0
+		g.probesSinceBind = 0
+		g.rxSinceBind = 0
+	} else if !bound {
+		g.bound = false
+		g.consecSendErrs = 0
+	}
+	g.mu.Unlock()
+}
+
+func (g *udpBypassGuard) OnSendResult(dst *net.UDPAddr, err error, isProbe bool) (trip bool, reason string) {
+	if dst == nil || dst.IP == nil || dst.IP.IsLoopback() {
+		return false, ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.bound {
+		return false, ""
+	}
+	if err == nil {
+		g.consecSendErrs = 0
+		if isProbe {
+			g.probesSinceBind++
+		}
+		return false, ""
+	}
+	if !isSocketBypassBlockedError(err) {
+		return false, ""
+	}
+	g.consecSendErrs++
+	if g.consecSendErrs >= bypassSendErrThreshold {
+		g.bound = false
+		g.consecSendErrs = 0
+		g.suppressedUntil = g.nowTime().Add(bypassSuppressDuration)
+		g.suppressReason = fmt.Sprintf("udp send blocked %d times (%v)", bypassSendErrThreshold, err)
+		return true, g.suppressReason
+	}
+	return false, ""
+}
+
+func (g *udpBypassGuard) OnReceive(src *net.UDPAddr) {
+	if src == nil || src.IP == nil || src.IP.IsLoopback() {
+		return
+	}
+	g.mu.Lock()
+	if g.bound {
+		g.consecSendErrs = 0
+		g.rxSinceBind++
+	}
+	g.mu.Unlock()
+}
+
+func (g *udpBypassGuard) CheckBlackhole() (trip bool, reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.bound || g.rxSinceBind > 0 || g.probesSinceBind < bypassMinProbesForHole {
+		return false, ""
+	}
+	elapsed := g.nowTime().Sub(g.boundSince)
+	if elapsed < bypassBlackholeWindow {
+		return false, ""
+	}
+	g.bound = false
+	g.suppressedUntil = g.nowTime().Add(bypassSuppressDuration)
+	g.suppressReason = fmt.Sprintf("no external UDP responses after %d probes in %s (possible strict_route/firewall drop)", g.probesSinceBind, elapsed.Round(time.Second))
+	return true, g.suppressReason
+}
+
 // isFakeIP reports whether addr falls inside the RFC 2544 benchmark range (198.18.0.0/15)
 // commonly used by Shadowrocket, Clash, Surge, and sing-box TUN Fake-IP resolvers.
 func isFakeIP(addr netip.Addr) bool {
@@ -80,9 +202,35 @@ var (
 )
 
 // routeEntry is one non-scoped, non-cloned entry of the kernel routing table.
+// virtual carries the platform-authoritative virtual/TUN classification when available
+// (e.g. Windows IfType + driver Description); callers check isVirtual() which also
+// falls back to name-based matching for macOS netstat routes and unit-test fixtures.
 type routeEntry struct {
-	prefix netip.Prefix
-	iface  string
+	prefix  netip.Prefix
+	iface   string
+	virtual bool
+}
+
+func (e routeEntry) isVirtual() bool {
+	return e.virtual || isVirtualInterfaceName(e.iface)
+}
+
+// isBroadUnicastPrefix reports whether p is a default or very broad unicast route (< /8)
+// characteristic of a proxy-style TUN (0/0, 0/1, 128/1, 2/7, 64/2, ::/0, ::/1, ...).
+// Multicast (224.0.0.0/4, ff00::/8), Class E reserved (240.0.0.0/4), link-local, and
+// broadcast routes present on ordinary virtual NICs (WSL/Hyper-V/VMware/VPN) are excluded.
+func isBroadUnicastPrefix(p netip.Prefix) bool {
+	if !p.IsValid() || p.Bits() >= 8 {
+		return false
+	}
+	addr := p.Addr().Unmap()
+	if addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		return false
+	}
+	if addr.Is4() && addr.As4()[0] >= 224 {
+		return false
+	}
+	return true
 }
 
 type routingSnapshot struct {
@@ -128,6 +276,8 @@ func InvalidateTUNBypassCache() {
 	routeSnap = routingSnapshot{}
 	routeSnapExpires = time.Time{}
 	routeSnapMu.Unlock()
+
+	invalidatePlatformTUNCache()
 }
 
 func getPhysicalInterfacesCached() []physicalIfaceInfo {
@@ -175,7 +325,7 @@ func discoverPhysicalInterfaces() []physicalIfaceInfo {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if isVirtualInterfaceName(iface.Name) {
+		if isPlatformVirtualInterface(iface) {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -442,7 +592,7 @@ func parseNetstatRoutes(output string, v6 bool) []routeEntry {
 		if !ok {
 			continue
 		}
-		out = append(out, routeEntry{prefix: pfx, iface: iface})
+		out = append(out, routeEntry{prefix: pfx, iface: iface, virtual: isVirtualInterfaceName(iface)})
 	}
 	return out
 }
@@ -462,23 +612,17 @@ func isPrivateTarget(ip netip.Addr) bool {
 	return ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
 }
 
-// decideBypassForRoute decides whether a socket to ip should be pinned to the physical NIC.
-// We only step around *proxy-style* TUNs (Clash/Surge/sing-box/Shadowrocket): those own a default
-// route or a set of very broad split routes (0/1, 128/1, 1/8, 2/7, 4/6 ...). Real VPNs that route
-// specific private networks (corporate split tunnels, Tailscale 100.64/10, WireGuard 10.x) are left
-// alone so the user's connectivity to those networks is never broken. Physical routes are untouched.
-func decideBypassForRoute(entries []routeEntry, ip netip.Addr) bool {
+func decideBypassForChosenRoute(entries []routeEntry, r routeEntry, ip netip.Addr) bool {
 	u := ip.Unmap()
 	if !u.IsValid() || u.IsLoopback() || u.IsUnspecified() || u.IsMulticast() || u.IsLinkLocalUnicast() || isFakeIP(u) {
 		return false
 	}
-	r, ok := lookupRoute(entries, u)
-	if !ok || !isVirtualInterfaceName(r.iface) {
+	if !r.isVirtual() {
 		return false
 	}
 	proxyLike := false
 	for _, e := range entries {
-		if e.iface == r.iface && e.prefix.Bits() < 8 {
+		if e.iface == r.iface && isBroadUnicastPrefix(e.prefix) {
 			proxyLike = true
 			break
 		}
@@ -492,6 +636,23 @@ func decideBypassForRoute(entries []routeEntry, ip netip.Addr) bool {
 	return true
 }
 
+// decideBypassForRoute decides whether a socket to ip should be pinned to the physical NIC.
+// We only step around *proxy-style* TUNs (Clash/Surge/sing-box/Shadowrocket): those own a default
+// route or a set of very broad unicast split routes (0/1, 128/1, 1/8, 2/7, 4/6 ...). Multicast
+// routes (224.0.0.0/4, ff00::/8) and real VPNs that route specific networks (corporate split
+// tunnels, Tailscale 100.64/10, WireGuard 10.x) are left alone so connectivity is never broken.
+func decideBypassForRoute(entries []routeEntry, ip netip.Addr) bool {
+	u := ip.Unmap()
+	if !u.IsValid() || u.IsLoopback() || u.IsUnspecified() || u.IsMulticast() || u.IsLinkLocalUnicast() || isFakeIP(u) {
+		return false
+	}
+	r, ok := lookupRoute(entries, u)
+	if !ok {
+		return false
+	}
+	return decideBypassForChosenRoute(entries, r, u)
+}
+
 // shouldBypassTUNFor reports whether the system would send traffic for ip into a proxy TUN.
 func shouldBypassTUNFor(ip netip.Addr) bool {
 	if !supportsPhysicalInterfaceBind() || !ip.IsValid() {
@@ -499,17 +660,21 @@ func shouldBypassTUNFor(ip netip.Addr) bool {
 	}
 	u := ip.Unmap()
 	snap := getRoutingSnapshot()
-	if u.Is4() {
-		return decideBypassForRoute(snap.v4, u)
+	entries := snap.v4
+	if u.Is6() {
+		entries = snap.v6
 	}
-	return decideBypassForRoute(snap.v6, u)
+	if best, ok := lookupPlatformBestRoute(u); ok {
+		return decideBypassForChosenRoute(entries, best, u)
+	}
+	return decideBypassForRoute(entries, u)
 }
 
 // hasProxyTUN reports whether a proxy-style TUN (a virtual interface owning a default route or
-// very broad split routes) is present in the given routing table.
+// very broad unicast split routes) is present in the given routing table.
 func hasProxyTUN(entries []routeEntry) bool {
 	for _, e := range entries {
-		if e.prefix.Bits() < 8 && isVirtualInterfaceName(e.iface) {
+		if isBroadUnicastPrefix(e.prefix) && e.isVirtual() {
 			return true
 		}
 	}
