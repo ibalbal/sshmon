@@ -35,6 +35,7 @@ public partial class SettingsView : UserControl
         {
             _suppressEvents = false;
         }
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
@@ -210,6 +211,8 @@ public partial class SettingsView : UserControl
             Osc52Toggle.IsChecked = _bridge.AllowOsc52Clipboard;
             AutoReconnectToggle.IsChecked = _bridge.AutoReconnect;
             AntiIdleToggle.IsChecked = _bridge.AntiIdleEnabled;
+            TaskbarCompanionToggle.IsChecked = _bridge.TaskbarCompanionEnabled;
+            EdgeDrawerToggle.IsChecked = _bridge.EdgeDrawerEnabled;
             GlobalHotKeyToggle.IsChecked = _bridge.GlobalHotKeyEnabled;
             LaunchAtStartupToggle.IsChecked = _bridge.LaunchAtStartup;
             CloudSyncToggle.IsChecked = _bridge.CloudSyncEnabled;
@@ -270,6 +273,8 @@ public partial class SettingsView : UserControl
         _bridge.AllowOsc52Clipboard = Osc52Toggle.IsChecked == true;
         _bridge.AutoReconnect = AutoReconnectToggle.IsChecked == true;
         _bridge.AntiIdleEnabled = AntiIdleToggle.IsChecked == true;
+        _bridge.TaskbarCompanionEnabled = TaskbarCompanionToggle.IsChecked == true;
+        _bridge.EdgeDrawerEnabled = EdgeDrawerToggle.IsChecked == true;
         _bridge.GlobalHotKeyEnabled = GlobalHotKeyToggle.IsChecked == true;
         _bridge.LaunchAtStartup = LaunchAtStartupToggle.IsChecked == true;
         _bridge.CloudSyncEnabled = CloudSyncToggle.IsChecked == true;
@@ -277,6 +282,11 @@ public partial class SettingsView : UserControl
         CloudSyncBadgeText.Text = _bridge.CloudSyncEnabled ? "已开启" : "已暂停";
         CloudSyncBadge.SetResourceReference(Border.BackgroundProperty, _bridge.CloudSyncEnabled ? "MintSoftBrush" : "CardElevatedBrush");
         CloudSyncBadgeText.SetResourceReference(TextBlock.ForegroundProperty, _bridge.CloudSyncEnabled ? "MintBrush" : "TextMutedBrush");
+    }
+
+    private void OnResetPositionsClick(object sender, RoutedEventArgs e)
+    {
+        _bridge?.ResetAllWindowPositions();
     }
 
     private void OnExportConfigClick(object sender, RoutedEventArgs e)
@@ -287,6 +297,16 @@ public partial class SettingsView : UserControl
     private void OnImportConfigClick(object sender, RoutedEventArgs e)
     {
         _bridge?.ImportConfigurationInteractive();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_bridge is not null)
+        {
+            _bridge.PropertyChanged -= OnBridgePropertyChanged;
+            _bridge.PropertyChanged += OnBridgePropertyChanged;
+            SyncFromBridge();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)

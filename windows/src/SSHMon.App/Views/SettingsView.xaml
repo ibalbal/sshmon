@@ -184,6 +184,41 @@
 
       <Border Style="{StaticResource SettingsCardStyle}" Padding="18,4" Margin="0,0,0,18">
         <StackPanel>
+          <!-- Bottom-right Desktop Floating Capsule -->
+          <Grid Margin="0,11">
+            <StackPanel Margin="0,0,16,0">
+              <TextBlock Text="右下角桌面悬浮微条" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <TextBlock Text="在右下角任务栏上方常驻显示实时主机监控胶囊（滚轮切主机、左键呼出飞出中心、Shift+拖动调整位置）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <CheckBox x:Name="TaskbarCompanionToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Right-edge Auto-Hide Monitoring Drawer -->
+          <Grid Margin="0,11">
+            <StackPanel Margin="0,0,16,0">
+              <TextBlock Text="右侧边缘自动隐藏监控抽屉" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <TextBlock Text="在屏幕右边缘贴边驻留微光指示条，鼠标悬停即滑出全部主机实时监控抽屉，移开自动收回。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <CheckBox x:Name="EdgeDrawerToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Reset Floating Window Positions -->
+          <Grid Margin="0,11">
+            <StackPanel Margin="0,0,16,0">
+              <TextBlock Text="重置悬浮窗口位置" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <TextBlock Text="将右下角悬浮微条、侧边抽屉与全部独立浮窗恢复到默认贴边位置（任务栏上方）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Button HorizontalAlignment="Right" VerticalAlignment="Center"
+                    Style="{StaticResource OutlineButtonStyle}" Content="重置位置"
+                    Click="OnResetPositionsClick"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
           <Grid Margin="0,11">
             <StackPanel>
               <StackPanel Orientation="Horizontal">
@@ -202,7 +237,7 @@
           <Grid Margin="0,11">
             <StackPanel>
               <TextBlock Text="随 Windows 登录自动启动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="写入 HKCU Run 启动项，登录后静默驻留系统托盘与任务栏微条。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+              <TextBlock Text="写入 HKCU Run 启动项，登录后静默驻留系统托盘与桌面悬浮微条。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
             </StackPanel>
             <CheckBox x:Name="LaunchAtStartupToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>

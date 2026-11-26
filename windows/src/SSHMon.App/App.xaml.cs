@@ -236,15 +236,29 @@ public partial class App : Application
         vm.OnTaskbarCompanionChanged += enabled => Dispatcher.BeginInvoke(() =>
         {
             if (_taskbarCompanion == null) return;
-            if (enabled) _taskbarCompanion.Show();
-            else _taskbarCompanion.Hide();
+            if (enabled)
+            {
+                _taskbarCompanion.Show();
+                _taskbarCompanion.PositionNearTaskbar();
+            }
+            else
+            {
+                _taskbarCompanion.Hide();
+            }
         });
 
         vm.OnEdgeDrawerChanged += enabled => Dispatcher.BeginInvoke(() =>
         {
             if (_edgeDrawer == null) return;
-            if (enabled) _edgeDrawer.Show();
-            else _edgeDrawer.Hide();
+            if (enabled)
+            {
+                _edgeDrawer.Show();
+                _edgeDrawer.PositionOnRightEdge();
+            }
+            else
+            {
+                _edgeDrawer.Hide();
+            }
         });
 
         vm.OnGlobalHotKeyChanged += enabled => Dispatcher.BeginInvoke(() =>

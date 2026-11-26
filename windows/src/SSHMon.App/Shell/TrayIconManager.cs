@@ -19,6 +19,8 @@ public sealed class TrayIconManager : IDisposable
     private readonly IAppShellBridge _bridge;
     private readonly WinForms.NotifyIcon _notifyIcon;
     private readonly WinForms.ContextMenuStrip _menu;
+    private readonly WinForms.ToolStripMenuItem _taskbarCompanionItem;
+    private readonly WinForms.ToolStripMenuItem _edgeDrawerItem;
     private readonly WinForms.ToolStripMenuItem _collectDetachedItem;
     private readonly WinForms.ToolStripMenuItem _launchAtStartupItem;
 
@@ -44,6 +46,28 @@ public sealed class TrayIconManager : IDisposable
 
         var toggleFlyoutItem = new WinForms.ToolStripMenuItem("显示 / 隐藏飞出中心");
         toggleFlyoutItem.Click += (_, _) => Dispatch(() => _bridge.ToggleFlyoutCenter());
+
+        _taskbarCompanionItem = new WinForms.ToolStripMenuItem("显示右下角悬浮微条")
+        {
+            CheckOnClick = true,
+            Checked = _bridge.TaskbarCompanionEnabled
+        };
+        _taskbarCompanionItem.Click += (_, _) =>
+        {
+            bool target = _taskbarCompanionItem.Checked;
+            Dispatch(() => _bridge.TaskbarCompanionEnabled = target);
+        };
+
+        _edgeDrawerItem = new WinForms.ToolStripMenuItem("显示右侧边缘抽屉")
+        {
+            CheckOnClick = true,
+            Checked = _bridge.EdgeDrawerEnabled
+        };
+        _edgeDrawerItem.Click += (_, _) =>
+        {
+            bool target = _edgeDrawerItem.Checked;
+            Dispatch(() => _bridge.EdgeDrawerEnabled = target);
+        };
 
         _collectDetachedItem = new WinForms.ToolStripMenuItem("收纳全部独立浮窗");
         _collectDetachedItem.Click += (_, _) => Dispatch(() => _bridge.CollectAllDetachedWidgets());
@@ -77,6 +101,8 @@ public sealed class TrayIconManager : IDisposable
         _menu.Items.Add(openWorkspaceItem);
         _menu.Items.Add(toggleFlyoutItem);
         _menu.Items.Add(new WinForms.ToolStripSeparator());
+        _menu.Items.Add(_taskbarCompanionItem);
+        _menu.Items.Add(_edgeDrawerItem);
         _menu.Items.Add(_collectDetachedItem);
         _menu.Items.Add(restoreClickThroughItem);
         _menu.Items.Add(resetPositionsItem);
@@ -156,6 +182,8 @@ public sealed class TrayIconManager : IDisposable
     {
         if (_disposed) return;
 
+        _taskbarCompanionItem.Checked = _bridge.TaskbarCompanionEnabled;
+        _edgeDrawerItem.Checked = _bridge.EdgeDrawerEnabled;
         _launchAtStartupItem.Checked = _bridge.LaunchAtStartup;
         _collectDetachedItem.Text = _bridge.DetachedCount > 0
             ? $"收纳全部独立浮窗 ({_bridge.DetachedCount})"

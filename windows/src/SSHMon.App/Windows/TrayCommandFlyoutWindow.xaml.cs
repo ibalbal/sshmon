@@ -113,8 +113,9 @@ public partial class TrayCommandFlyoutWindow : Window
     {
         var workArea = SystemParameters.WorkArea;
         double h = ActualHeight > 0 ? ActualHeight : 460;
-        Left = Math.Max(workArea.Left + 12, workArea.Right - Width - 12);
-        Top = Math.Max(workArea.Top + 12, workArea.Bottom - h - 12);
+        double bottomOffset = _bridge.TaskbarCompanionEnabled ? 50 : 12;
+        Left = Math.Max(workArea.Left + 12, workArea.Right - Width - 16);
+        Top = Math.Max(workArea.Top + 12, workArea.Bottom - h - bottomOffset);
     }
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)

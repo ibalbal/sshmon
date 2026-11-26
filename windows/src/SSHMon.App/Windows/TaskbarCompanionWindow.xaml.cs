@@ -90,25 +90,12 @@ public partial class TaskbarCompanionWindow : Window
     {
         _hasManualPosition = false;
         var workArea = SystemParameters.WorkArea;
-        double screenW = SystemParameters.PrimaryScreenWidth;
-        double screenH = SystemParameters.PrimaryScreenHeight;
         double w = ActualWidth > 0 ? ActualWidth : MinWidth;
-        double h = Height;
+        double h = ActualHeight > 0 ? ActualHeight : Height;
 
-        double bottomTaskbarHeight = screenH - workArea.Bottom;
-        if (bottomTaskbarHeight >= 32)
-        {
-            // Sit cleanly inside the Windows 11 taskbar strip to the left of the system tray / clock cluster
-            const double trayClusterReserved = 236;
-            Left = Math.Max(workArea.Left + 12, screenW - trayClusterReserved - w);
-            Top = workArea.Bottom + Math.Max(0, (bottomTaskbarHeight - h) / 2.0);
-        }
-        else
-        {
-            // Fallback when taskbar is auto-hidden or docked on another screen edge
-            Left = Math.Max(workArea.Left + 12, workArea.Right - w - 14);
-            Top = Math.Max(workArea.Top + 12, workArea.Bottom - h - 6);
-        }
+        // Dock cleanly in the bottom-right corner ABOVE the Windows taskbar so it never covers taskbar icons.
+        Left = Math.Max(workArea.Left + 12, workArea.Right - w - 16);
+        Top = Math.Max(workArea.Top + 12, workArea.Bottom - h - 12);
     }
 
     public void SetCarouselIntervalSeconds(int seconds)

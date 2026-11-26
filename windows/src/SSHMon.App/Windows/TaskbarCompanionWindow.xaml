@@ -44,8 +44,8 @@
           <MenuItem Header="60 秒" Tag="60" Click="OnMenuSetInterval"/>
         </MenuItem>
         <Separator/>
-        <MenuItem Header="重置任务栏贴合位置" Click="OnMenuResetPosition"/>
-        <MenuItem Header="隐藏任务栏微条" Click="OnMenuHideCompanion"/>
+        <MenuItem Header="重置右下角默认位置" Click="OnMenuResetPosition"/>
+        <MenuItem Header="隐藏悬浮微条（可在设置/托盘重开）" Click="OnMenuHideCompanion"/>
       </ContextMenu>
     </Border.ContextMenu>
 
