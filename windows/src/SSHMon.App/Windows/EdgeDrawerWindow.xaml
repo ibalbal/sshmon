@@ -16,12 +16,26 @@
         MouseEnter="OnWindowMouseEnter"
         MouseLeave="OnWindowMouseLeave">
   <Grid ClipToBounds="True">
-    <!-- Collapsed 3px right-edge glowing rail -->
+    <Grid.ContextMenu>
+      <ContextMenu x:Name="DrawerContextMenu">
+        <MenuItem x:Name="MenuDockOuterRight" Header="停靠：最右侧屏幕外缘（多屏防误触 · 推荐）" IsCheckable="True" Click="OnMenuDockOuterRight"/>
+        <MenuItem x:Name="MenuDockOuterLeft" Header="停靠：最左侧屏幕外缘（主屏左边缘）" IsCheckable="True" Click="OnMenuDockOuterLeft"/>
+        <MenuItem x:Name="MenuDockPrimaryRight" Header="停靠：主屏右侧边缘" IsCheckable="True" Click="OnMenuDockPrimaryRight"/>
+        <Separator/>
+        <MenuItem x:Name="MenuPinDrawer" Header="固定展开（不自动收回）" IsCheckable="True" Click="OnMenuTogglePin"/>
+        <Separator/>
+        <MenuItem Header="隐藏侧边抽屉（可在设置/托盘重开）" Click="OnDisableDrawerClick"/>
+      </ContextMenu>
+    </Grid.ContextMenu>
+
+    <!-- Collapsed 3px edge glowing rail (hover 260ms or click to expand; right-click to switch side) -->
     <Grid x:Name="CollapsedRailHitZone"
           Width="8"
           HorizontalAlignment="Right"
           Background="#01000000"
-          Cursor="Hand">
+          Cursor="Hand"
+          ToolTip="悬停片刻或点击展开 SSH Mon 边缘抽屉（右键可切换停靠边缘）"
+          MouseLeftButtonUp="OnCollapsedRailClick">
       <Border x:Name="GlowStrip"
               Width="3"
               Height="96"
@@ -84,13 +98,21 @@
                          Margin="13,2,0,0"/>
             </StackPanel>
 
-            <Button HorizontalAlignment="Right"
-                    VerticalAlignment="Center"
-                    Style="{StaticResource OutlineButtonStyle}"
-                    Content="工作台"
-                    Padding="8,3"
-                    FontSize="11"
-                    Click="OnOpenWorkspaceClick"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <Button x:Name="PinDrawerBtn"
+                      Style="{StaticResource SubtleButtonStyle}"
+                      Content="固定"
+                      Padding="6,3"
+                      FontSize="10.5"
+                      Margin="0,0,4,0"
+                      ToolTip="固定展开，移开鼠标不自动收回"
+                      Click="OnTogglePinClick"/>
+              <Button Style="{StaticResource OutlineButtonStyle}"
+                      Content="工作台"
+                      Padding="8,3"
+                      FontSize="11"
+                      Click="OnOpenWorkspaceClick"/>
+            </StackPanel>
           </Grid>
         </Border>
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,12 +13,14 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using SSHMon.App.Shell;
 using SSHMon.App.ViewModels;
+using WinForms = System.Windows.Forms;
 
 namespace SSHMon.App.Windows;
 
 /// <summary>
-/// Right-edge auto-hide 3px glowing rail (zero desktop obstruction when collapsed).
-/// Smoothly slides out a 248px real-time fleet drawer on hover and retracts 350ms after mouse leave.
+/// Multi-monitor-aware auto-hide 3px glowing rail (zero desktop obstruction when collapsed).
+/// Defaults to the outermost right screen edge (avoiding inter-monitor seams) with a 260ms hover dwell
+/// delay, instant click-to-expand, optional pin lock, and selectable OuterRight / OuterLeft / PrimaryRight dock modes.
 /// </summary>
 public partial class EdgeDrawerWindow : Window
 {
@@ -26,19 +29,29 @@ public partial class EdgeDrawerWindow : Window
     private const double ExpandedWidth = 256; // 248px card + 8px shadow margin
 
     private readonly IAppShellBridge _bridge;
+    private readonly DispatcherTimer _expandDelayTimer;
     private readonly DispatcherTimer _collapseDelayTimer;
     private readonly List<IHostCardState> _subscribedHosts = [];
+    private string _dockMode = "OuterRight";
     private bool _isExpanded;
+    private bool _isPinned;
     private bool _rebuildPending;
 
     public EdgeDrawerWindow(IAppShellBridge bridge)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
+        _dockMode = _bridge.EdgeDrawerDockMode;
         InitializeComponent();
+
+        _expandDelayTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(260)
+        };
+        _expandDelayTimer.Tick += OnExpandDelayTick;
 
         _collapseDelayTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(350)
+            Interval = TimeSpan.FromMilliseconds(500)
         };
         _collapseDelayTimer.Tick += OnCollapseDelayTick;
 
@@ -50,8 +63,43 @@ public partial class EdgeDrawerWindow : Window
         _bridge.Hosts.CollectionChanged += OnHostsCollectionChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
+        ApplyDockOrientationVisuals();
         ResubscribeHosts();
         UpdateGlowAndSummary();
+    }
+
+    private bool IsLeftDocked => string.Equals(_dockMode, "OuterLeft", StringComparison.OrdinalIgnoreCase);
+
+    public void SetDockMode(string mode)
+    {
+        _dockMode = mode is "OuterLeft" or "PrimaryRight" ? mode : "OuterRight";
+        ApplyDockOrientationVisuals();
+        PositionOnRightEdge();
+    }
+
+    private void ApplyDockOrientationVisuals()
+    {
+        bool left = IsLeftDocked;
+        CollapsedRailHitZone.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        GlowStrip.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        GlowStrip.CornerRadius = left ? new CornerRadius(0, 2, 2, 0) : new CornerRadius(2, 0, 0, 2);
+
+        ExpandedDrawerShell.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        ExpandedDrawerShell.Margin = left ? new Thickness(0, 6, 8, 6) : new Thickness(8, 6, 0, 6);
+        ExpandedDrawerShell.CornerRadius = left ? new CornerRadius(0, 12, 12, 0) : new CornerRadius(12, 0, 0, 12);
+        ExpandedDrawerShell.BorderThickness = left ? new Thickness(0, 1, 1, 1) : new Thickness(1, 1, 0, 1);
+
+        if (!_isExpanded)
+        {
+            DrawerTranslate.X = left ? -248 : 248;
+        }
+
+        MenuDockOuterRight.IsChecked = _dockMode == "OuterRight";
+        MenuDockOuterLeft.IsChecked = _dockMode == "OuterLeft";
+        MenuDockPrimaryRight.IsChecked = _dockMode == "PrimaryRight";
+        MenuPinDrawer.IsChecked = _isPinned;
+        PinDrawerBtn.Content = _isPinned ? "已固定" : "固定";
+        PinDrawerBtn.SetResourceReference(ForegroundProperty, _isPinned ? "MintBrush" : "TextSecondaryBrush");
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -69,28 +117,54 @@ public partial class EdgeDrawerWindow : Window
         Dispatcher.BeginInvoke(PositionOnRightEdge);
     }
 
+    private WinForms.Screen ResolveTargetScreen()
+    {
+        var screens = WinForms.Screen.AllScreens;
+        if (screens.Length == 0)
+        {
+            return WinForms.Screen.PrimaryScreen!;
+        }
+
+        return _dockMode switch
+        {
+            "OuterLeft" => screens.OrderBy(s => s.Bounds.Left).First(),
+            "PrimaryRight" => WinForms.Screen.PrimaryScreen ?? screens[0],
+            _ => screens.OrderByDescending(s => s.Bounds.Right).First()
+        };
+    }
+
     public void PositionOnRightEdge()
     {
-        var workArea = SystemParameters.WorkArea;
-        if (_isExpanded)
+        var screen = ResolveTargetScreen();
+        var work = screen.WorkingArea;
+        double dpiScale = Win32WindowInterop.GetDpiScaleForPhysicalPoint(
+            work.Left + work.Width / 2,
+            work.Top + work.Height / 2);
+
+        double dipW = _isExpanded ? ExpandedWidth : CollapsedWidth;
+        double dipH = _isExpanded
+            ? Math.Clamp((work.Height / dpiScale) - 96, 320, 560)
+            : CollapsedHeight;
+
+        int physW = (int)Math.Round(dipW * dpiScale);
+        int physH = (int)Math.Round(dipH * dpiScale);
+        int physX = IsLeftDocked ? work.Left : work.Right - physW;
+        int physY = work.Top + Math.Max(0, (work.Height - physH) / 2);
+
+        Width = dipW;
+        Height = dipH;
+
+        if (!Win32WindowInterop.MoveTopmostWindowPhysical(this, physX, physY, physW, physH))
         {
-            double targetHeight = Math.Clamp(workArea.Height - 96, 320, 560);
-            Width = ExpandedWidth;
-            Height = targetHeight;
-            Left = workArea.Right - ExpandedWidth;
-            Top = workArea.Top + (workArea.Height - targetHeight) / 2.0;
-        }
-        else
-        {
-            Width = CollapsedWidth;
-            Height = CollapsedHeight;
-            Left = workArea.Right - CollapsedWidth;
-            Top = workArea.Top + (workArea.Height - CollapsedHeight) / 2.0;
+            var primaryWork = SystemParameters.WorkArea;
+            Left = IsLeftDocked ? primaryWork.Left : primaryWork.Right - dipW;
+            Top = primaryWork.Top + Math.Max(0, (primaryWork.Height - dipH) / 2.0);
         }
     }
 
     public void ExpandDrawer()
     {
+        _expandDelayTimer.Stop();
         _collapseDelayTimer.Stop();
         if (_isExpanded)
         {
@@ -104,31 +178,34 @@ public partial class EdgeDrawerWindow : Window
         CollapsedRailHitZone.Visibility = Visibility.Collapsed;
         ExpandedDrawerShell.Visibility = Visibility.Visible;
 
+        double hiddenX = IsLeftDocked ? -248 : 248;
         DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
-        DrawerTranslate.X = 248;
+        DrawerTranslate.X = hiddenX;
 
-        var slideIn = new DoubleAnimation(248, 0, TimeSpan.FromMilliseconds(180))
+        var slideIn = new DoubleAnimation(hiddenX, 0, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, slideIn);
     }
 
-    public void CollapseDrawer()
+    public void CollapseDrawer(bool force = false)
     {
+        _expandDelayTimer.Stop();
         _collapseDelayTimer.Stop();
-        if (!_isExpanded)
+        if (!_isExpanded || (_isPinned && !force))
         {
             return;
         }
 
-        var slideOut = new DoubleAnimation(DrawerTranslate.X, 248, TimeSpan.FromMilliseconds(155))
+        double hiddenX = IsLeftDocked ? -248 : 248;
+        var slideOut = new DoubleAnimation(DrawerTranslate.X, hiddenX, TimeSpan.FromMilliseconds(155))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
         slideOut.Completed += (_, _) =>
         {
-            if (IsMouseOver)
+            if ((IsMouseOver || _isPinned) && !force)
             {
                 return;
             }
@@ -144,26 +221,67 @@ public partial class EdgeDrawerWindow : Window
     private void OnWindowMouseEnter(object sender, MouseEventArgs e)
     {
         _collapseDelayTimer.Stop();
-        ExpandDrawer();
+        if (!_isExpanded)
+        {
+            // 260ms dwell prevents accidental expansion when cursor sweeps across or nears the edge
+            _expandDelayTimer.Stop();
+            _expandDelayTimer.Start();
+        }
     }
 
     private void OnWindowMouseLeave(object sender, MouseEventArgs e)
     {
-        if (_isExpanded)
+        _expandDelayTimer.Stop();
+        if (_isExpanded && !_isPinned && !DrawerContextMenu.IsOpen)
         {
             _collapseDelayTimer.Stop();
             _collapseDelayTimer.Start();
         }
     }
 
+    private void OnExpandDelayTick(object? sender, EventArgs e)
+    {
+        _expandDelayTimer.Stop();
+        if (IsMouseOver && !_isExpanded)
+        {
+            ExpandDrawer();
+        }
+    }
+
     private void OnCollapseDelayTick(object? sender, EventArgs e)
     {
         _collapseDelayTimer.Stop();
-        if (!IsMouseOver)
+        if (!IsMouseOver && !_isPinned && !DrawerContextMenu.IsOpen)
         {
             CollapseDrawer();
         }
     }
+
+    private void OnCollapsedRailClick(object sender, MouseButtonEventArgs e)
+    {
+        ExpandDrawer();
+        e.Handled = true;
+    }
+
+    private void OnTogglePinClick(object sender, RoutedEventArgs e)
+    {
+        _isPinned = !_isPinned;
+        ApplyDockOrientationVisuals();
+    }
+
+    private void OnMenuTogglePin(object sender, RoutedEventArgs e)
+    {
+        _isPinned = MenuPinDrawer.IsChecked;
+        ApplyDockOrientationVisuals();
+        if (_isPinned && !_isExpanded)
+        {
+            ExpandDrawer();
+        }
+    }
+
+    private void OnMenuDockOuterRight(object sender, RoutedEventArgs e) => _bridge.EdgeDrawerDockMode = "OuterRight";
+    private void OnMenuDockOuterLeft(object sender, RoutedEventArgs e) => _bridge.EdgeDrawerDockMode = "OuterLeft";
+    private void OnMenuDockPrimaryRight(object sender, RoutedEventArgs e) => _bridge.EdgeDrawerDockMode = "PrimaryRight";
 
     private void OnBridgePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -458,6 +576,8 @@ public partial class EdgeDrawerWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _expandDelayTimer.Stop();
+        _expandDelayTimer.Tick -= OnExpandDelayTick;
         _collapseDelayTimer.Stop();
         _collapseDelayTimer.Tick -= OnCollapseDelayTick;
         _bridge.PropertyChanged -= OnBridgePropertyChanged;

@@ -213,6 +213,9 @@ public partial class SettingsView : UserControl
             AntiIdleToggle.IsChecked = _bridge.AntiIdleEnabled;
             TaskbarCompanionToggle.IsChecked = _bridge.TaskbarCompanionEnabled;
             EdgeDrawerToggle.IsChecked = _bridge.EdgeDrawerEnabled;
+            DockOuterRightRadio.IsChecked = _bridge.EdgeDrawerDockMode == "OuterRight";
+            DockOuterLeftRadio.IsChecked = _bridge.EdgeDrawerDockMode == "OuterLeft";
+            DockPrimaryRightRadio.IsChecked = _bridge.EdgeDrawerDockMode == "PrimaryRight";
             GlobalHotKeyToggle.IsChecked = _bridge.GlobalHotKeyEnabled;
             LaunchAtStartupToggle.IsChecked = _bridge.LaunchAtStartup;
             CloudSyncToggle.IsChecked = _bridge.CloudSyncEnabled;
@@ -287,6 +290,19 @@ public partial class SettingsView : UserControl
     private void OnResetPositionsClick(object sender, RoutedEventArgs e)
     {
         _bridge?.ResetAllWindowPositions();
+    }
+
+    private void OnEdgeDockModeClick(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents || _bridge is null) return;
+
+        string mode = DockOuterLeftRadio.IsChecked == true
+            ? "OuterLeft"
+            : DockPrimaryRightRadio.IsChecked == true
+                ? "PrimaryRight"
+                : "OuterRight";
+
+        _bridge.EdgeDrawerDockMode = mode;
     }
 
     private void OnExportConfigClick(object sender, RoutedEventArgs e)

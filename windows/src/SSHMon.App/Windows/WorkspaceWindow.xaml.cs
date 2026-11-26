@@ -46,19 +46,24 @@ public partial class WorkspaceWindow : Window
 
     public ContentControl AdminHostSlot => AdminViewHost;
 
+    private readonly Action<AppThemeMode, bool> _themeAppliedHandler;
+
     public WorkspaceWindow(AppViewModel viewModel)
     {
         InitializeComponent();
         _vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         DataContext = _vm;
 
+        _themeAppliedHandler = (_, _) => ApplyWindowChromeTheme();
+
         SourceInitialized += (_, _) => ApplyWindowChromeTheme();
         Loaded += OnWindowLoaded;
+        Closed += OnWindowClosed;
 
         _vm.PropertyChanged += OnAppViewModelPropertyChanged;
         _vm.Tabs.CollectionChanged += OnTabsCollectionChanged;
         _vm.HostItems.CollectionChanged += OnHostItemsCollectionChanged;
-        _vm.OnThemeApplied += (_, _) => ApplyWindowChromeTheme();
+        _vm.OnThemeApplied += _themeAppliedHandler;
 
         // Register native Fluent dialogs on AppViewModel
         _vm.InteractiveAuthPromptHandler = req => AuthPromptDialog.ShowPromptAsync(this, req, _vm.IsDarkTheme);
@@ -188,6 +193,22 @@ public partial class WorkspaceWindow : Window
             e.Cancel = true;
             CloseConfirmOverlay.Visibility = Visibility.Visible;
         }
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        _vm.PropertyChanged -= OnAppViewModelPropertyChanged;
+        _vm.Tabs.CollectionChanged -= OnTabsCollectionChanged;
+        _vm.HostItems.CollectionChanged -= OnHostItemsCollectionChanged;
+        _vm.OnThemeApplied -= _themeAppliedHandler;
+
+        // Detach all persistent NativeTerminalControl instances so a newly opened WorkspaceWindow can cleanly re-host them.
+        foreach (var container in _terminalDeckContainers.Values)
+        {
+            container.Child = null;
+        }
+        _terminalDeckContainers.Clear();
+        TerminalDeckGrid.Children.Clear();
     }
 
     private void OnCloseConfirmCancelClick(object sender, RoutedEventArgs e) =>
@@ -358,6 +379,9 @@ public partial class WorkspaceWindow : Window
         {
             if (!_terminalDeckContainers.ContainsKey(tab.TabId))
             {
+                // Defensively detach from any previous logical parent (e.g., closed or secondary window)
+                DetachFromLogicalParent(tab.TerminalControl);
+
                 var wrapper = new Border
                 {
                     Child = tab.TerminalControl,
@@ -380,6 +404,23 @@ public partial class WorkspaceWindow : Window
         }
 
         UpdateTerminalDeckLayout();
+    }
+
+    private static void DetachFromLogicalParent(UIElement element)
+    {
+        if (element is not FrameworkElement fe) return;
+        switch (fe.Parent)
+        {
+            case Decorator decorator:
+                decorator.Child = null;
+                break;
+            case Panel panel:
+                panel.Children.Remove(element);
+                break;
+            case ContentControl contentControl:
+                contentControl.Content = null;
+                break;
+        }
     }
 
     private void UpdateTerminalDeckLayout()

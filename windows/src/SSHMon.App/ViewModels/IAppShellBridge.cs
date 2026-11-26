@@ -73,6 +73,7 @@ public interface IAppShellBridge : INotifyPropertyChanged
     bool GlobalHotKeyEnabled { get; set; }
     bool TaskbarCompanionEnabled { get; set; }
     bool EdgeDrawerEnabled { get; set; }
+    string EdgeDrawerDockMode { get; set; } // "OuterRight" | "OuterLeft" | "PrimaryRight"
     bool ClickThroughEnabled { get; set; }
     bool PreventSleepEnabled { get; set; }
     bool CloudSyncEnabled { get; set; }

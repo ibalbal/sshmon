@@ -198,10 +198,33 @@
           <!-- Right-edge Auto-Hide Monitoring Drawer -->
           <Grid Margin="0,11">
             <StackPanel Margin="0,0,16,0">
-              <TextBlock Text="右侧边缘自动隐藏监控抽屉" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="在屏幕右边缘贴边驻留微光指示条，鼠标悬停即滑出全部主机实时监控抽屉，移开自动收回。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              <TextBlock Text="屏幕边缘自动隐藏监控抽屉" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <TextBlock Text="在屏幕最外缘贴边驻留微光指示条，悬停片刻或点击滑出监控抽屉（默认停靠多屏最右侧外缘，防止跨屏误触）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
             <CheckBox x:Name="EdgeDrawerToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Edge Drawer Multi-Monitor Dock Position -->
+          <Grid Margin="0,11">
+            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="边缘抽屉停靠位置（多屏适配）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <TextBlock Text="如果右侧接了扩展屏，建议选择「最右侧外缘」或「最左侧外缘」，避免鼠标跨屏时滑过触发。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Border HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Padding="3"
+                    CornerRadius="8"
+                    Background="{DynamicResource CanvasBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="1">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="DockOuterRightRadio" GroupName="EdgeDockMode" Style="{StaticResource ThemeSegmentStyle}" Padding="10,5" Content="最右侧外缘" Click="OnEdgeDockModeClick"/>
+                <RadioButton x:Name="DockOuterLeftRadio" GroupName="EdgeDockMode" Style="{StaticResource ThemeSegmentStyle}" Padding="10,5" Content="最左侧外缘" Margin="2,0" Click="OnEdgeDockModeClick"/>
+                <RadioButton x:Name="DockPrimaryRightRadio" GroupName="EdgeDockMode" Style="{StaticResource ThemeSegmentStyle}" Padding="10,5" Content="主屏右侧" Click="OnEdgeDockModeClick"/>
+              </StackPanel>
+            </Border>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>

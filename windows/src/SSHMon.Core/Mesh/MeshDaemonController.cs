@@ -450,11 +450,13 @@ public sealed class MeshDaemonController : IAsyncDisposable
         }
 
         CancellationTokenSource nextDebounce;
+        CancellationToken token;
         lock (_stateLock)
         {
             _debounceCts?.Cancel();
             _debounceCts?.Dispose();
             nextDebounce = new CancellationTokenSource();
+            token = nextDebounce.Token;
             _debounceCts = nextDebounce;
         }
 
@@ -462,13 +464,16 @@ public sealed class MeshDaemonController : IAsyncDisposable
         {
             try
             {
-                await Task.Delay(_snapshotDebounceDelay, nextDebounce.Token).ConfigureAwait(false);
-                if (!nextDebounce.IsCancellationRequested && IsSnapshotSyncActive)
+                await Task.Delay(_snapshotDebounceDelay, token).ConfigureAwait(false);
+                if (!token.IsCancellationRequested && IsSnapshotSyncActive)
                 {
                     TriggerImmediateSnapshotSync();
                 }
             }
             catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
             {
             }
         });

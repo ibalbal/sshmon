@@ -68,6 +68,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     private bool _globalHotKeyEnabled = true;
     private bool _taskbarCompanionEnabled = true;
     private bool _edgeDrawerEnabled = true;
+    private string _edgeDrawerDockMode = "OuterRight";
     private bool _clickThroughEnabled;
     private bool _preventSleepEnabled;
     private bool _cloudSyncEnabled = true;
@@ -99,6 +100,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     public event Action<bool>? OnGlobalHotKeyChanged;
     public event Action<bool>? OnTaskbarCompanionChanged;
     public event Action<bool>? OnEdgeDrawerChanged;
+    public event Action<string>? OnEdgeDrawerDockModeChanged;
     public event Action<bool>? OnClickThroughChanged;
 
     // Dialog hooks set by WorkspaceWindow
@@ -360,6 +362,19 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             if (SetField(ref _edgeDrawerEnabled, value))
             {
                 OnEdgeDrawerChanged?.Invoke(value);
+            }
+        }
+    }
+
+    public string EdgeDrawerDockMode
+    {
+        get => _edgeDrawerDockMode;
+        set
+        {
+            string normalized = value is "OuterLeft" or "PrimaryRight" ? value : "OuterRight";
+            if (SetField(ref _edgeDrawerDockMode, normalized))
+            {
+                OnEdgeDrawerDockModeChanged?.Invoke(normalized);
             }
         }
     }
@@ -894,10 +909,6 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             if (host is not null)
             {
                 Dispatch(() => SelectedHost = host);
-                if (!openSftp && !newWindow)
-                {
-                    _ = OpenTerminalTabAsync(hostId.Value, focus: true);
-                }
             }
         }
         OnOpenWorkspace?.Invoke(hostId, openSftp, newWindow);

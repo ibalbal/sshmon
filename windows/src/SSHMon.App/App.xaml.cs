@@ -172,14 +172,15 @@ public partial class App : Application
                     target = _primaryWorkspace;
                 }
 
-                if (hostId.HasValue)
-                {
-                    _ = vm.OpenTerminalTabAsync(hostId.Value, focus: true, forceNewTab: false);
-                }
                 target.ShowWorkspaceSection(openSftp);
                 if (!target.IsVisible) target.Show();
                 if (target.WindowState == WindowState.Minimized) target.WindowState = WindowState.Normal;
                 target.Activate();
+
+                if (hostId.HasValue && !openSftp)
+                {
+                    _ = vm.OpenTerminalTabAsync(hostId.Value, focus: true, forceNewTab: false);
+                }
             });
         };
 
@@ -259,6 +260,11 @@ public partial class App : Application
             {
                 _edgeDrawer.Hide();
             }
+        });
+
+        vm.OnEdgeDrawerDockModeChanged += mode => Dispatcher.BeginInvoke(() =>
+        {
+            _edgeDrawer?.SetDockMode(mode);
         });
 
         vm.OnGlobalHotKeyChanged += enabled => Dispatcher.BeginInvoke(() =>
