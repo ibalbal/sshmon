@@ -41,6 +41,9 @@ public sealed record AppSettings
     [JsonPropertyName("preventSleepWhenConnector")]
     public bool PreventSleepWhenConnector { get; init; }
 
+    [JsonPropertyName("sshDirectBypassTun")]
+    public bool SshDirectBypassTun { get; init; } = true;
+
     [JsonPropertyName("detachedHostIds")]
     public List<Guid> DetachedHostIds { get; init; } = [];
 

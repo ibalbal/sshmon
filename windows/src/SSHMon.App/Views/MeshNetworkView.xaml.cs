@@ -19,6 +19,7 @@ public partial class MeshNetworkView : UserControl
 {
     private IAppShellBridge? _bridge;
     private bool _policyUnlocked;
+    private bool _suppressNetPrefClicks;
     private string? _latestGeneratedCode;
     private string? _latestGeneratedDeepLink;
 
@@ -26,6 +27,7 @@ public partial class MeshNetworkView : UserControl
     {
         InitializeComponent();
         AuthDeviceNameBox.Text = Environment.MachineName;
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
@@ -84,6 +86,17 @@ public partial class MeshNetworkView : UserControl
             HeroUserText.Text = status.User?.Username ?? "-";
             HeroNodeIdText.Text = string.IsNullOrWhiteSpace(status.SelfNodeId) ? "-" : status.SelfNodeId;
             HeroVersionText.Text = string.IsNullOrWhiteSpace(status.Version) ? "sshmon-netd" : $"v{status.Version}";
+            HeroUdpRelayBadge.Visibility = status.UdpRelayActive ? Visibility.Visible : Visibility.Collapsed;
+
+            if (!string.IsNullOrWhiteSpace(status.PortMapStatus))
+            {
+                HeroPortMapText.Text = status.PortMapStatus;
+                HeroPortMapPill.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                HeroPortMapPill.Visibility = Visibility.Collapsed;
+            }
         }
         else if (status is not null && !string.IsNullOrWhiteSpace(status.ServerUrl))
         {
@@ -112,6 +125,20 @@ public partial class MeshNetworkView : UserControl
         };
         SubnetModeCombo.SelectedIndex = modeIndex;
         SubnetRulesBox.Text = MeshSubnetPolicy.FormatRules(policy.SubnetPolicy.AllowedRules);
+
+        var netPrefs = status?.NetPrefs ?? new MeshNetPreferences();
+        _suppressNetPrefClicks = true;
+        try
+        {
+            NetPrefBypassTunToggle.IsChecked = netPrefs.BypassTun;
+            NetPrefPortMapToggle.IsChecked = netPrefs.EnablePortMap;
+            NetPrefPublicStunToggle.IsChecked = netPrefs.EnablePublicStun;
+            NetPrefDirectOnlyToggle.IsChecked = netPrefs.DirectOnly;
+        }
+        finally
+        {
+            _suppressNetPrefClicks = false;
+        }
 
         ApplyPolicyLockVisuals();
     }
@@ -239,6 +266,31 @@ public partial class MeshNetworkView : UserControl
 
         // Right action buttons
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+        if (peer.LinkType == MeshLinkType.Relay && peer.Node.Online)
+        {
+            var btnUpgrade = new Button { Content = "升级直连", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
+            btnUpgrade.SetResourceReference(StyleProperty, "OutlineButtonStyle");
+            btnUpgrade.SetResourceReference(ForegroundProperty, "MintBrush");
+            btnUpgrade.ToolTip = "立即触发 P2P 并发打洞，成功后 0ms 无感热切至直连";
+            btnUpgrade.Click += async (_, _) =>
+            {
+                if (_bridge is null) return;
+                btnUpgrade.IsEnabled = false;
+                btnUpgrade.Content = "打洞中...";
+                try
+                {
+                    var (ok, msg) = await _bridge.UpgradeMeshPeerDirectAsync(peer.Id);
+                    ShowFeedback(msg, ok);
+                }
+                finally
+                {
+                    btnUpgrade.Content = "升级直连";
+                    btnUpgrade.IsEnabled = true;
+                }
+            };
+            actions.Children.Add(btnUpgrade);
+        }
 
         var btnPing = new Button { Content = "测速", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
         btnPing.SetResourceReference(StyleProperty, "OutlineButtonStyle");
@@ -610,6 +662,23 @@ public partial class MeshNetworkView : UserControl
         _bridge.PreventSleepEnabled = PolicyPreventSleepToggle.IsChecked == true;
     }
 
+    private async void OnNetPrefsToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (_suppressNetPrefClicks || _bridge is null) return;
+
+        var current = _bridge.MeshStatus?.NetPrefs ?? new MeshNetPreferences();
+        var updated = current with
+        {
+            BypassTun = NetPrefBypassTunToggle.IsChecked == true,
+            EnablePortMap = NetPrefPortMapToggle.IsChecked == true,
+            EnablePublicStun = NetPrefPublicStunToggle.IsChecked == true,
+            DirectOnly = NetPrefDirectOnlyToggle.IsChecked == true
+        };
+
+        var (ok, msg) = await _bridge.UpdateMeshNetPreferencesAsync(updated);
+        ShowFeedback(msg, ok);
+    }
+
     private async void OnSavePolicyClick(object sender, RoutedEventArgs e)
     {
         if (_bridge is null || !_policyUnlocked) return;
@@ -699,6 +768,16 @@ public partial class MeshNetworkView : UserControl
         if (ok)
         {
             RedeemInputBox.Clear();
+        }
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_bridge is not null)
+        {
+            _bridge.PropertyChanged -= OnBridgePropertyChanged;
+            _bridge.PropertyChanged += OnBridgePropertyChanged;
+            RefreshAll();
         }
     }
 

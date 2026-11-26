@@ -34,6 +34,7 @@ final class HostState {
     @ObservationIgnored var netdURLProvider: (() -> URL?)?
     @ObservationIgnored var meshControlSocketProvider: (() -> String?)?
     @ObservationIgnored var ensureMeshDaemonReady: (() async -> Bool)?
+    @ObservationIgnored var sshBypassTUNProvider: (() -> Bool)?
     @ObservationIgnored var showHost: ((UUID) -> Void)?
     @ObservationIgnored var isDetailVisible = false
     @ObservationIgnored var resetHostTrust: (() -> Void)?

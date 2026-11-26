@@ -57,6 +57,12 @@ public interface IMeshIpcClient
     Task RevokeGrantAsync(string grantId, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
     Task<MeshShareGrantInfo> RedeemShareAsync(string serverUrl, string code, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
     Task<MeshPeerRuntimeStatus> PingPeerAsync(string nodeId, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
+    Task<MeshPeerRuntimeStatus> UpgradePeerDirectAsync(string nodeId, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        PingPeerAsync(nodeId, timeout, cancellationToken);
+    Task<MeshDaemonStatus> UpdateNetPreferencesAsync(MeshNetPreferences prefs, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        GetStatusAsync(timeout, cancellationToken);
+    Task NotifyNetworkChangedAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
     Task<MeshDaemonStatus> RefreshPeersAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default);
     Task<MeshDaemonStatus> ApproveNodeAsync(string nodeId, bool approved, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
     Task<MeshDaemonStatus> TrustPeerKeyAsync(string nodeId, TimeSpan? timeout = null, CancellationToken cancellationToken = default);
@@ -262,6 +268,15 @@ public sealed class MeshIpcClient : IMeshIpcClient, IDisposable
 
     public Task<MeshPeerRuntimeStatus> PingPeerAsync(string nodeId, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
         SendAsync<MeshPingPeerRequest, MeshPeerRuntimeStatus>(HttpMethod.Post, "/v1/peers/ping", new MeshPingPeerRequest(nodeId), timeout ?? TimeSpan.FromSeconds(15), cancellationToken);
+
+    public Task<MeshPeerRuntimeStatus> UpgradePeerDirectAsync(string nodeId, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        SendAsync<MeshPingPeerRequest, MeshPeerRuntimeStatus>(HttpMethod.Post, "/v1/peers/upgrade", new MeshPingPeerRequest(nodeId), timeout ?? TimeSpan.FromSeconds(12), cancellationToken);
+
+    public Task<MeshDaemonStatus> UpdateNetPreferencesAsync(MeshNetPreferences prefs, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        SendAsync<MeshNetPreferences, MeshDaemonStatus>(HttpMethod.Put, "/v1/net-prefs", prefs, timeout ?? TimeSpan.FromSeconds(10), cancellationToken);
+
+    public async Task NotifyNetworkChangedAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        _ = await SendAsync<object, MeshOkResponse>(HttpMethod.Post, "/v1/network-changed", new { }, timeout ?? TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
 
     public Task<MeshDaemonStatus> RefreshPeersAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
         SendAsync<object, MeshDaemonStatus>(HttpMethod.Post, "/v1/peers/refresh", new { }, timeout ?? TimeSpan.FromSeconds(15), cancellationToken);

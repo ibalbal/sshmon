@@ -19,6 +19,7 @@ public static class MeshPtyFrameCodec
     public const byte FrameClose = 4;
     public const byte FramePing = 5;
     public const byte FramePong = 6;
+    public const byte FrameMigrate = 7;
     public const int MaxFrameBytes = 1024 * 1024;
 
     public static byte[] EncodeFrame(byte frameType, ReadOnlySpan<byte> payload)
@@ -296,6 +297,7 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
                 prefetched = Array.Empty<byte>();
 
                 bool exitedCleanly = false;
+                bool migratedToDirect = false;
                 int exitCode = 0;
                 Exception? readError = null;
 
@@ -335,13 +337,18 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
                                     attemptCts.Token);
                                 break;
 
+                            case MeshPtyFrameCodec.FrameMigrate:
+                                // Peer upgraded from LinkRelay -> LinkDirect; reattach immediately (0ms) onto LinkDirect!
+                                migratedToDirect = true;
+                                break;
+
                             case MeshPtyFrameCodec.FrameExit:
                                 exitCode = MeshPtyFrameCodec.ParseExitCode(payload);
                                 exitedCleanly = true;
                                 break;
                         }
 
-                        if (exitedCleanly)
+                        if (exitedCleanly || migratedToDirect)
                         {
                             break;
                         }
@@ -380,10 +387,14 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
                     return;
                 }
 
-                // Seamless reattach with `sessionId` + `resumeOffset`!
+                // Seamless reattach with `sessionId` + `resumeOffset`! (0ms delay on Relay -> Direct hot migration)
                 DateTimeOffset disconnectStart = disconnectedSince ?? DateTimeOffset.UtcNow;
                 disconnectedSince = disconnectStart;
-                RaiseStatus(TerminalTransportStatus.Reconnecting, $"Reattaching session {SessionId} at offset {ResumeOffset}...");
+                bool skipFirstDelay = migratedToDirect;
+                if (!migratedToDirect)
+                {
+                    RaiseStatus(TerminalTransportStatus.Reconnecting, $"Reattaching session {SessionId} at offset {ResumeOffset}...");
+                }
 
                 while (!ct.IsCancellationRequested)
                 {
@@ -393,7 +404,14 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
                         return;
                     }
 
-                    await Task.Delay(backoff, ct).ConfigureAwait(false);
+                    if (skipFirstDelay)
+                    {
+                        skipFirstDelay = false;
+                    }
+                    else
+                    {
+                        await Task.Delay(backoff, ct).ConfigureAwait(false);
+                    }
 
                     try
                     {

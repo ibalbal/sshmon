@@ -32,6 +32,7 @@ type Server struct {
 
 	signal      *SignalHub
 	relay       *RelayHub
+	udpRelay    *UDPRelayServer
 	stun        *STUNServer
 	snapshots   *SnapshotPool
 	alerts         *AlertEngine
@@ -99,6 +100,12 @@ func New(cfg Config) (*Server, error) {
 	s.alerts.RegisterNotifier(s.apns)
 	s.signal = newSignalHub(s)
 	s.relay = newRelayHub(s)
+	if udpRelay, uerr := StartUDPRelay(s, "", cfg.UDPRelayPort); uerr == nil {
+		s.udpRelay = udpRelay
+	} else {
+		_ = stunSrv.Close()
+		return nil, uerr
+	}
 	s.httpHandler = s.buildHandler()
 	return s, nil
 }
@@ -148,6 +155,14 @@ func (s *Server) STUNPort2() int {
 	return s.stun.Port2()
 }
 
+// UDPRelayPort returns the active stateless UDP Relay port (0 if disabled).
+func (s *Server) UDPRelayPort() int {
+	if s.udpRelay == nil {
+		return 0
+	}
+	return s.udpRelay.Port()
+}
+
 // ListenAndServe starts the HTTP (or HTTPS if TLS cert/key configured) listener and blocks until closed.
 func (s *Server) ListenAndServe() error {
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
@@ -185,6 +200,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	if s.relay != nil {
 		s.relay.CloseAll()
+	}
+	if s.udpRelay != nil {
+		_ = s.udpRelay.Close()
 	}
 	if s.stun != nil {
 		_ = s.stun.Close()
@@ -315,7 +333,7 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if origin != "" {
-			if IsAllowedBrowserOrigin(r, s.getSettings().PublicServerURL) {
+			if IsAllowedBrowserOrigin(r, s.getSettings().PublicServerURL, s.cfg.AllowedOrigins...) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
 				w.Header().Set("Access-Control-Allow-Credentials", "true")

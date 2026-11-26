@@ -52,6 +52,17 @@ public enum SshAuthenticationMethod
     PrivateKey
 }
 
+/// <summary>
+/// Per-server proxy-TUN bypass override for direct SSH connections, JSON-compatible with macOS <c>SSHTUNBypassPolicy</c>.
+/// </summary>
+[JsonConverter(typeof(CamelCaseEnumJsonConverter<SshTunBypassPolicy>))]
+public enum SshTunBypassPolicy
+{
+    Inherit,
+    Bypass,
+    FollowSystem
+}
+
 [JsonConverter(typeof(CamelCaseEnumJsonConverter<PanelModule>))]
 public enum PanelModule
 {
@@ -346,6 +357,23 @@ public sealed record ServerDefinition
 
     [JsonPropertyName("isPeerSelfHost")]
     public bool IsPeerSelfHost { get; init; }
+
+    [JsonPropertyName("tunBypassPolicy")]
+    public SshTunBypassPolicy TunBypassPolicy { get; init; } = SshTunBypassPolicy.Inherit;
+
+    public bool ShouldBypassTun(bool globalSshDirectBypassTun)
+    {
+        if (JumpChannelId.HasValue || !string.IsNullOrWhiteSpace(PeerNodeId))
+        {
+            return false;
+        }
+        return TunBypassPolicy switch
+        {
+            SshTunBypassPolicy.Bypass => true,
+            SshTunBypassPolicy.FollowSystem => false,
+            _ => globalSshDirectBypassTun
+        };
+    }
 
     [JsonIgnore]
     public string DisplayName

@@ -77,6 +77,7 @@ public interface IAppShellBridge : INotifyPropertyChanged
     bool ClickThroughEnabled { get; set; }
     bool PreventSleepEnabled { get; set; }
     bool CloudSyncEnabled { get; set; }
+    bool SshDirectBypassTun { get; set; }
 
     AlertRulesConfig AlertRules { get; }
     ObservableCollection<IHostCardState> Hosts { get; }
@@ -124,6 +125,8 @@ public interface IAppShellBridge : INotifyPropertyChanged
     Task<(bool Ok, string Message)> RedeemMeshShareAsync(string serverUrl, string code);
     Task<(bool Ok, string Message)> RevokeMeshShareOrGrantAsync(string id, bool isGrant);
     Task<(bool Ok, string Message)> PingMeshPeerAsync(string nodeId);
+    Task<(bool Ok, string Message)> UpgradeMeshPeerDirectAsync(string nodeId);
+    Task<(bool Ok, string Message)> UpdateMeshNetPreferencesAsync(MeshNetPreferences prefs);
     void AddPeerSelfAsServer(MeshPeerRuntimeStatus peer);
     void BeginAddServerViaPeer(string peerNodeId);
 

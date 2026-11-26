@@ -179,6 +179,8 @@ enum SSHTerminalAppearance {
     private static let confirmMultilinePasteKey = "terminal.confirmMultilinePaste.v1"
     private static let copyOnSelectKey = "terminal.copyOnSelect.v1"
     private static let allowOSC52ClipboardKey = "terminal.allowOSC52Clipboard.v1"
+    private static let allowMouseReportingKey = "terminal.allowMouseReporting.v1"
+    private static let rightClickMouseReportingKey = "terminal.rightClickMouseReporting.v1"
     private static let autoReconnectKey = "terminal.autoReconnect.v1"
     private static let antiIdleEnabledKey = "terminal.antiIdle.v1"
     private static let themeKey = "terminal.colorTheme.v1"
@@ -277,6 +279,22 @@ enum SSHTerminalAppearance {
 
     static func savePreferredAllowOSC52Clipboard(_ enabled: Bool, defaults: UserDefaults? = .standard) {
         defaults?.set(enabled, forKey: allowOSC52ClipboardKey)
+    }
+
+    static func preferredAllowMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: allowMouseReportingKey) as? Bool ?? true
+    }
+
+    static func savePreferredAllowMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: allowMouseReportingKey)
+    }
+
+    static func preferredRightClickMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: rightClickMouseReportingKey) as? Bool ?? false
+    }
+
+    static func savePreferredRightClickMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: rightClickMouseReportingKey)
     }
 
     static func preferredAutoReconnect(defaults: UserDefaults? = .standard) -> Bool {

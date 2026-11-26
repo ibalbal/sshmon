@@ -1776,22 +1776,59 @@ open class Terminal {
         }
     }
     
-    // Copy to clipboard with sequence on the form:
-    //    ESC ] 52 ; c ; [base64 data] \a
-    // where c is for copy and the only thing supported.
+    // Copy to clipboard with sequence of the form:
+    //    ESC ] 52 ; [Pc] ; [Pd] (\a | ESC \)
+    // Supports common targets: "" (default), "c", "p", "cp", "s", "0" (write-only; "?" queries are rejected).
     func oscClipboard (_ data: ArraySlice<UInt8>) {
-        // we require data to start with c; followed by base64 content
-        guard data.count >= 2,
-              data[data.startIndex] == UInt8(ascii: "c"),
-              data[data.startIndex+1] == UInt8(ascii: ";") else {
+        guard let sepIdx = data.firstIndex(of: UInt8(ascii: ";")) else {
             return
         }
-        
-        let base64 = Data(data[(data.startIndex+2)...])
-        guard let content = Data(base64Encoded: base64) else {
+        let targetBytes = data[data.startIndex..<sepIdx]
+        let payloadStart = data.index(after: sepIdx)
+        guard payloadStart < data.endIndex else {
             return
         }
-        
+        let payloadBytes = data[payloadStart...]
+        // Reject OSC 52 clipboard read queries ("?") for security.
+        if payloadBytes.count == 1, payloadBytes[payloadBytes.startIndex] == UInt8(ascii: "?") {
+            return
+        }
+        // Accept empty target (xterm default) or any clipboard/primary/selection target.
+        if !targetBytes.isEmpty {
+            let allowedTargets: Set<UInt8> = [
+                UInt8(ascii: "c"), UInt8(ascii: "p"), UInt8(ascii: "s"), UInt8(ascii: "0"),
+                UInt8(ascii: "C"), UInt8(ascii: "P"), UInt8(ascii: "S")
+            ]
+            guard targetBytes.contains(where: { allowedTargets.contains($0) }) else {
+                return
+            }
+        }
+
+        // Strip ASCII whitespace/newlines and pad missing '=' before base64 decoding.
+        var cleaned = [UInt8]()
+        cleaned.reserveCapacity(payloadBytes.count + 3)
+        for byte in payloadBytes {
+            if byte == 0x20 || byte == 0x09 || byte == 0x0a || byte == 0x0d {
+                continue
+            }
+            cleaned.append(byte)
+        }
+        guard !cleaned.isEmpty else {
+            return
+        }
+        let rem = cleaned.count % 4
+        if rem == 2 {
+            cleaned.append(UInt8(ascii: "="))
+            cleaned.append(UInt8(ascii: "="))
+        } else if rem == 3 {
+            cleaned.append(UInt8(ascii: "="))
+        } else if rem == 1 {
+            return
+        }
+        guard let content = Data(base64Encoded: Data(cleaned)) else {
+            return
+        }
+
         tdel?.clipboardCopy(source: self, content: content)
     }
     

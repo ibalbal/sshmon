@@ -575,18 +575,20 @@ func (d *Daemon) serveInboundSubnetTCP(
 		}
 	}()
 
-	// QUIC -> Target TCP
+	// QUIC -> Target TCP (64KB buffer for high SFTP/SSH throughput)
 	go func() {
-		_, _ = io.Copy(tcpConn, bs)
+		buf := make([]byte, 64*1024)
+		_, _ = io.CopyBuffer(tcpConn, bs, buf)
 		if tc, ok := tcpConn.(*net.TCPConn); ok {
 			_ = tc.CloseWrite()
 		}
 		done <- struct{}{}
 	}()
 
-	// Target TCP -> QUIC
+	// Target TCP -> QUIC (64KB buffer)
 	go func() {
-		_, _ = io.Copy(bs, tcpConn)
+		buf := make([]byte, 64*1024)
+		_, _ = io.CopyBuffer(bs, tcpConn, buf)
 		_ = bs.Close() // Sends QUIC STREAM FIN (half-close write)
 		done <- struct{}{}
 	}()

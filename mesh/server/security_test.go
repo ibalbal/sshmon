@@ -488,3 +488,64 @@ func TestExtractClientIP_TrustedProxiesAndXFF(t *testing.T) {
 		}
 	})
 }
+
+func TestIsAllowedBrowserOrigin_SplitDomainAllowedOrigins(t *testing.T) {
+	allowed := []string{"https://sshmon.com", "https://www.sshmon.com"}
+
+	makeReq := func(host, origin string) *http.Request {
+		req := httptest.NewRequest(http.MethodOptions, "https://"+host+"/api/v1/auth/login", nil)
+		req.Host = host
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		return req
+	}
+
+	if !IsAllowedBrowserOrigin(makeReq("api.sshmon.com", "https://sshmon.com"), "https://api.sshmon.com", allowed...) {
+		t.Fatal("expected https://sshmon.com to be allowed via AllowedOrigins")
+	}
+	if !IsAllowedBrowserOrigin(makeReq("api.sshmon.com", "https://www.sshmon.com"), "https://api.sshmon.com", allowed...) {
+		t.Fatal("expected https://www.sshmon.com to be allowed via AllowedOrigins")
+	}
+	if IsAllowedBrowserOrigin(makeReq("api.sshmon.com", "http://sshmon.com"), "https://api.sshmon.com", allowed...) {
+		t.Fatal("expected scheme mismatch http://sshmon.com to be rejected")
+	}
+	if IsAllowedBrowserOrigin(makeReq("api.sshmon.com", "https://evil-sshmon.com"), "https://api.sshmon.com", allowed...) {
+		t.Fatal("expected untrusted lookalike origin to be rejected")
+	}
+	if IsAllowedBrowserOrigin(makeReq("api.sshmon.com", "https://anything.example"), "https://api.sshmon.com", "*") {
+		t.Fatal("expected wildcard * in AllowedOrigins to be ignored")
+	}
+
+	t.Setenv("SSHMON_ALLOWED_ORIGINS", "https://sshmon.com, https://www.sshmon.com")
+	parsedCfg := DefaultConfig()
+	if len(parsedCfg.AllowedOrigins) != 2 || parsedCfg.AllowedOrigins[0] != "https://sshmon.com" || parsedCfg.AllowedOrigins[1] != "https://www.sshmon.com" {
+		t.Fatalf("unexpected AllowedOrigins parsed from env: %+v", parsedCfg.AllowedOrigins)
+	}
+
+	// End-to-end middleware preflight verification
+	env := newTestEnv(t)
+	env.srv.cfg.PublicServerURL = "https://api.sshmon.com"
+	env.srv.cfg.AllowedOrigins = []string{"https://sshmon.com", "https://www.sshmon.com"}
+
+	req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
+	req.Host = "api.sshmon.com"
+	req.Header.Set("Origin", "https://sshmon.com")
+	rec := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 preflight for allowed split-domain origin, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://sshmon.com" {
+		t.Fatalf("expected Access-Control-Allow-Origin https://sshmon.com, got %q", got)
+	}
+
+	evilReq := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
+	evilReq.Host = "api.sshmon.com"
+	evilReq.Header.Set("Origin", "https://sshmon.com.evil.example")
+	evilRec := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(evilRec, evilReq)
+	if evilRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 preflight for evil origin, got %d", evilRec.Code)
+	}
+}

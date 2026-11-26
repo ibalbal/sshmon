@@ -359,6 +359,13 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                             throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
                         }
                     }
+                    var directBypassTUN = false
+                    if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
+                        for: self.server, globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled(),
+                        netdProvider: { self.netdURLProvider() }) {
+                        resolvedNetdURL = candidateNetd
+                        directBypassTUN = true
+                    }
                     let presenter = self.presenter
                     let scope = self.authenticationScope
                     let allowSaved = self.useSavedCredentials()
@@ -366,7 +373,8 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                         useSavedCredentials: allowSaved,
                         jumpHost: self.jumpHost,
                         netdURL: resolvedNetdURL,
-                        meshControlSocket: resolvedControlSocket
+                        meshControlSocket: resolvedControlSocket,
+                        bypassTUN: directBypassTUN
                     )
                     configuration.jumpUsesSavedCredentials = allowSaved
 

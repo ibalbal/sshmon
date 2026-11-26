@@ -417,6 +417,34 @@ public sealed class MeshDaemonController : IAsyncDisposable
     public Task<MeshPeerRuntimeStatus> PingPeerAsync(string nodeId, CancellationToken cancellationToken = default) =>
         _client.PingPeerAsync(nodeId, cancellationToken: cancellationToken);
 
+    public async Task<MeshPeerRuntimeStatus> UpgradePeerDirectAsync(string nodeId, CancellationToken cancellationToken = default)
+    {
+        var peer = await _client.UpgradePeerDirectAsync(nodeId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var refreshed = await _client.GetStatusAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            ApplyStatus(refreshed);
+        }
+        catch { }
+        return peer;
+    }
+
+    public async Task<MeshDaemonStatus> UpdateNetPreferencesAsync(MeshNetPreferences prefs, CancellationToken cancellationToken = default)
+    {
+        var next = await _client.UpdateNetPreferencesAsync(prefs, cancellationToken: cancellationToken).ConfigureAwait(false);
+        ApplyStatus(next);
+        return next;
+    }
+
+    public async Task NotifyNetworkChangedAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await _client.NotifyNetworkChangedAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
     public async Task<MeshDaemonStatus> RefreshPeersAsync(CancellationToken cancellationToken = default)
     {
         var next = await _client.RefreshPeersAsync(cancellationToken: cancellationToken).ConfigureAwait(false);

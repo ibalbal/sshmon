@@ -114,8 +114,17 @@ type NodeSelfPolicy struct {
 
 type CandidateEndpoint struct {
 	Addr   string `json:"addr"`   // ip:port
-	Kind   string `json:"kind"`   // "lan", "ipv6", "stun4"
+	Kind   string `json:"kind"`   // "lan", "ipv6", "upnp", "stun4", "stun6"
 	Stride int    `json:"stride"` // port delta if sequential symmetric
+}
+
+// NetPreferences configures client-side NAT traversal and relay behavior.
+type NetPreferences struct {
+	EnablePortMap     bool     `json:"enablePortMap"`
+	EnablePublicSTUN  bool     `json:"enablePublicStun"`
+	DirectOnly        bool     `json:"directOnly"`
+	BypassTUN         bool     `json:"bypassTun"`
+	PublicSTUNServers []string `json:"publicStunServers,omitempty"`
 }
 
 type NodeInfo struct {
@@ -475,6 +484,8 @@ type SignalEnvelope struct {
 	ShareID         string              `json:"shareId,omitempty"`
 	Metrics         *NodeMetricsPayload `json:"metrics,omitempty"`
 	IntervalSeconds int                 `json:"intervalSeconds,omitempty"`
+	UDPRelayPort    int                 `json:"udpRelayPort,omitempty"`
+	UDPRelayToken   string              `json:"udpRelayToken,omitempty"`
 	Timestamp       int64               `json:"timestamp,omitempty"`
 }
 
@@ -503,12 +514,13 @@ type StreamOpenResponse struct {
 
 // PTYFrameHeader frames PEER_PTY stream messages: 1 byte type + 4 byte big-endian length.
 const (
-	PTYFrameData   byte = 1 // raw terminal bytes
-	PTYFrameResize byte = 2 // JSON {"cols":120,"rows":36}
-	PTYFrameExit   byte = 3 // JSON {"exitCode":0}
-	PTYFrameClose  byte = 4 // explicit client disconnect -> terminate remote PTY
-	PTYFramePing   byte = 5 // application-level keepalive probe
-	PTYFramePong   byte = 6 // application-level keepalive ack
+	PTYFrameData    byte = 1 // raw terminal bytes
+	PTYFrameResize  byte = 2 // JSON {"cols":120,"rows":36}
+	PTYFrameExit    byte = 3 // JSON {"exitCode":0}
+	PTYFrameClose   byte = 4 // explicit client disconnect -> terminate remote PTY
+	PTYFramePing    byte = 5 // application-level keepalive probe
+	PTYFramePong    byte = 6 // application-level keepalive ack
+	PTYFrameMigrate byte = 7 // seamless Relay -> Direct path upgrade hint (0ms reattach)
 )
 
 type PTYResizePayload struct {
@@ -565,6 +577,9 @@ type DaemonStatus struct {
 	SelfPublicKey   string              `json:"selfPublicKey"`
 	SelfNATType     NATType             `json:"selfNatType"`
 	SelfPolicy      NodeSelfPolicy      `json:"selfPolicy"`
+	NetPrefs        NetPreferences      `json:"netPrefs"`
+	PortMapStatus   string              `json:"portMapStatus,omitempty"`
+	UDPRelayActive  bool                `json:"udpRelayActive,omitempty"`
 	User            *UserInfo           `json:"user,omitempty"`
 	Peers           []PeerRuntimeStatus `json:"peers"`
 	MyShares        []ShareCodeInfo     `json:"myShares"`

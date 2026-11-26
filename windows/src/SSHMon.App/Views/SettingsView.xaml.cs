@@ -211,6 +211,7 @@ public partial class SettingsView : UserControl
             Osc52Toggle.IsChecked = _bridge.AllowOsc52Clipboard;
             AutoReconnectToggle.IsChecked = _bridge.AutoReconnect;
             AntiIdleToggle.IsChecked = _bridge.AntiIdleEnabled;
+            SshDirectBypassTunToggle.IsChecked = _bridge.SshDirectBypassTun;
             TaskbarCompanionToggle.IsChecked = _bridge.TaskbarCompanionEnabled;
             EdgeDrawerToggle.IsChecked = _bridge.EdgeDrawerEnabled;
             DockOuterRightRadio.IsChecked = _bridge.EdgeDrawerDockMode == "OuterRight";
@@ -276,6 +277,7 @@ public partial class SettingsView : UserControl
         _bridge.AllowOsc52Clipboard = Osc52Toggle.IsChecked == true;
         _bridge.AutoReconnect = AutoReconnectToggle.IsChecked == true;
         _bridge.AntiIdleEnabled = AntiIdleToggle.IsChecked == true;
+        _bridge.SshDirectBypassTun = SshDirectBypassTunToggle.IsChecked == true;
         _bridge.TaskbarCompanionEnabled = TaskbarCompanionToggle.IsChecked == true;
         _bridge.EdgeDrawerEnabled = EdgeDrawerToggle.IsChecked == true;
         _bridge.GlobalHotKeyEnabled = GlobalHotKeyToggle.IsChecked == true;

@@ -40,6 +40,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "sshmon-netd dial-tcp: %v\n", err)
 			os.Exit(1)
 		}
+	case "direct-dial":
+		if err := runDirectDialCmd(args); err != nil {
+			fmt.Fprintf(os.Stderr, "sshmon-netd direct-dial: %v\n", err)
+			os.Exit(1)
+		}
 	case "stream-metrics":
 		if err := runStreamMetricsCmd(args); err != nil {
 			fmt.Fprintf(os.Stderr, "sshmon-netd stream-metrics: %v\n", err)
@@ -74,6 +79,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, `Usage:
   sshmon-netd daemon --state-dir <dir> --control-socket <sock> [--udp-port 0]
   sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>
+  sshmon-netd direct-dial --target <host:port> [--timeout 30]
   sshmon-netd stream-metrics (--control-socket <sock> --peer <nodeID> | --local [--mode all|basic|slow])
   sshmon-netd attach-pty --control-socket <sock> --peer <nodeID> [--session-id <id>]
   sshmon-netd attach-sftp --control-socket <sock> --peer <nodeID>`)
@@ -141,6 +147,21 @@ func runDialTCPCmd(args []string) error {
 	defer stop()
 
 	return netd.RunDialTCP(ctx, *controlSocket, *peerID, *target, os.Stdin, os.Stdout)
+}
+
+func runDirectDialCmd(args []string) error {
+	fs := flag.NewFlagSet("direct-dial", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	target := fs.String("target", "", "Destination host:port to dial directly bypassing TUN")
+	timeout := fs.Int("timeout", 30, "TCP dial timeout in seconds")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return netd.RunDirectDial(ctx, *target, *timeout, os.Stdin, os.Stdout)
 }
 
 func runStreamMetricsCmd(args []string) error {

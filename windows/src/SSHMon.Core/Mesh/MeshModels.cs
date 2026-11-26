@@ -442,6 +442,15 @@ public sealed record MeshDaemonStatus
     [JsonPropertyName("selfPolicy")]
     public MeshNodeSelfPolicy SelfPolicy { get; init; } = new();
 
+    [JsonPropertyName("netPrefs")]
+    public MeshNetPreferences NetPrefs { get; init; } = new();
+
+    [JsonPropertyName("portMapStatus")]
+    public string PortMapStatus { get; init; } = string.Empty;
+
+    [JsonPropertyName("udpRelayActive")]
+    public bool UdpRelayActive { get; init; }
+
     [JsonPropertyName("user")]
     public MeshUserInfo? User { get; init; }
 
@@ -543,6 +552,24 @@ public sealed record MeshRedeemShareRequest(
 
 public sealed record MeshPingPeerRequest(
     [property: JsonPropertyName("nodeId")] string NodeId);
+
+public sealed record MeshNetPreferences
+{
+    [JsonPropertyName("enablePortMap")]
+    public bool EnablePortMap { get; init; } = true;
+
+    [JsonPropertyName("enablePublicStun")]
+    public bool EnablePublicStun { get; init; } = true;
+
+    [JsonPropertyName("directOnly")]
+    public bool DirectOnly { get; init; }
+
+    [JsonPropertyName("bypassTun")]
+    public bool BypassTun { get; init; } = true;
+
+    [JsonPropertyName("publicStunServers")]
+    public List<string>? PublicStunServers { get; init; }
+}
 
 public sealed record MeshOkResponse(
     [property: JsonPropertyName("ok")] bool Ok);

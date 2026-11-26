@@ -164,7 +164,8 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.3"))
         XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.4"))
         XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.5"))
-        XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("0.7.6"))
+        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.8"))
+        XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("0.7.9"))
         XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("1.0.0"))
     }
 

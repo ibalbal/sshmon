@@ -95,6 +95,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     private(set) var confirmMultilinePaste = true
     private(set) var copyOnSelect = true
     private(set) var allowOSC52Clipboard = true
+    private(set) var allowMouseReporting = true
+    private(set) var allowRightClickMouseReporting = false
     private(set) var autoReconnectEnabled = true
     private(set) var antiIdleEnabled = false
     private(set) var copiedBannerVisible = false
@@ -223,6 +225,16 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             terminal.newTabInCurrentDirectoryRequested = onOpenTabInCurrentDirectory
         }
     }
+    @ObservationIgnored var onOpenSFTP: (() -> Void)? {
+        didSet {
+            terminal.openSFTPRequested = onOpenSFTP
+        }
+    }
+    @ObservationIgnored var onUpgradePeerDirect: (() -> Void)? {
+        didSet {
+            terminal.upgradePeerDirectRequested = onUpgradePeerDirect
+        }
+    }
 
     static let maxActiveCommandLength = TerminalTitleResolver.maxActiveCommandLength
 
@@ -313,6 +325,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
         let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect()
         let initialAllowOSC52 = isDemo ? true : SSHTerminalAppearance.preferredAllowOSC52Clipboard()
+        let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting()
+        let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting()
         let initialAutoReconnect = isDemo ? false : SSHTerminalAppearance.preferredAutoReconnect()
         let initialAntiIdle = isDemo ? false : SSHTerminalAppearance.preferredAntiIdleEnabled()
         let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
@@ -322,6 +336,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         confirmMultilinePaste = initialConfirmPaste
         copyOnSelect = initialCopyOnSelect
         allowOSC52Clipboard = initialAllowOSC52
+        allowMouseReporting = initialAllowMouseReporting
+        allowRightClickMouseReporting = initialRightClickMouseReporting
         autoReconnectEnabled = initialAutoReconnect
         antiIdleEnabled = initialAntiIdle
         colorTheme = initialTheme
@@ -339,6 +355,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.confirmMultilinePasteEnabled = initialConfirmPaste
         terminal.copyOnSelectEnabled = initialCopyOnSelect
         terminal.allowOSC52ClipboardEnabled = initialAllowOSC52
+        terminal.allowMouseReporting = initialAllowMouseReporting
+        terminal.allowRightClickMouseReporting = initialRightClickMouseReporting
         SSHTerminalAppearance.apply(
             to: terminal,
             fontSize: initialFontSize,
@@ -362,6 +380,10 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.toggleOptionAsMetaRequested = { [weak self] in self?.toggleOptionAsMeta() }
         terminal.toggleCopyOnSelectRequested = { [weak self] in self?.toggleCopyOnSelect() }
+        terminal.toggleAllowOSC52Requested = { [weak self] in self?.toggleAllowOSC52Clipboard() }
+        terminal.toggleAllowMouseReportingRequested = { [weak self] in self?.toggleAllowMouseReporting() }
+        terminal.toggleRightClickMouseReportingRequested = { [weak self] in self?.toggleAllowRightClickMouseReporting() }
+        terminal.resetTerminalStateRequested = { [weak self] in self?.resetTerminalState() }
         terminal.clipboardCopiedFeedback = { [weak self] in self?.flashCopiedBanner() }
         terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
         terminal.closeTabRequested = { [weak self] in self?.onTabShortcut?(.closeCurrentTab) }
@@ -415,6 +437,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             }
         }
         if !isDemo {
+            terminal.linkStatusSummaryProvider = { [weak self] in
+                guard let self, self.status == .connected || self.status == .connecting else { return nil }
+                let rtt = self.latencyMilliseconds.map { " · \($0) ms" } ?? ""
+                return ("当前链路：\(self.connectionModeLabel)\(rtt)", self.isRelayFallback)
+            }
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
                 if self.status == .connected || self.status == .connecting {
@@ -913,6 +940,29 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             SSHTerminalAppearance.savePreferredAllowOSC52Clipboard(allowOSC52Clipboard)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
+    }
+
+    func toggleAllowMouseReporting() {
+        allowMouseReporting.toggle()
+        terminal.allowMouseReporting = allowMouseReporting
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredAllowMouseReporting(allowMouseReporting)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    func toggleAllowRightClickMouseReporting() {
+        allowRightClickMouseReporting.toggle()
+        terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
+        if !isDemo {
+            SSHTerminalAppearance.savePreferredRightClickMouseReporting(allowRightClickMouseReporting)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    func resetTerminalState() {
+        terminal.resetLocalTerminalState()
+        terminal.window?.makeFirstResponder(terminal)
     }
 
     func toggleAutoReconnect() {
@@ -1687,6 +1737,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let savedConfirmPaste = SSHTerminalAppearance.preferredConfirmMultilinePaste()
         let savedCopyOnSelect = SSHTerminalAppearance.preferredCopyOnSelect()
         let savedAllowOSC52 = SSHTerminalAppearance.preferredAllowOSC52Clipboard()
+        let savedAllowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting()
+        let savedRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting()
         let savedAutoReconnect = SSHTerminalAppearance.preferredAutoReconnect()
         let savedAntiIdle = SSHTerminalAppearance.preferredAntiIdleEnabled()
         var fontChanged = false
@@ -1711,6 +1763,14 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         if allowOSC52Clipboard != savedAllowOSC52 {
             allowOSC52Clipboard = savedAllowOSC52
             terminal.allowOSC52ClipboardEnabled = savedAllowOSC52
+        }
+        if allowMouseReporting != savedAllowMouseReporting {
+            allowMouseReporting = savedAllowMouseReporting
+            terminal.allowMouseReporting = savedAllowMouseReporting
+        }
+        if allowRightClickMouseReporting != savedRightClickMouseReporting {
+            allowRightClickMouseReporting = savedRightClickMouseReporting
+            terminal.allowRightClickMouseReporting = savedRightClickMouseReporting
         }
         if autoReconnectEnabled != savedAutoReconnect {
             autoReconnectEnabled = savedAutoReconnect

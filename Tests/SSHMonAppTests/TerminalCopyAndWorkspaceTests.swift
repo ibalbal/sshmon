@@ -13,6 +13,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "copy-host", host: "demo.invalid"),
             isDemo: true,
@@ -64,6 +65,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "autosel", host: "demo.invalid"),
             isDemo: true,
@@ -146,6 +148,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "claude-copy", host: "demo.invalid"),
             isDemo: true,
@@ -320,5 +323,140 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         XCTAssertTrue(model.terminalSessions.isEmpty)
 
         await model.shutdown()
+    }
+
+    @MainActor
+    func testSelectionSurvivesStreamingOutputInMouseModeAndResizeSubviews() {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "stream-sel", host: "demo.invalid"),
+            isDemo: true,
+            presenter: AuthenticationPresenter()
+        )
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
+        session.refreshDimensions()
+
+        // Simulate interactive CLI enabling SGR mouse reporting (?1000h + ?1006h)
+        session.terminal.feed(text: "\u{1b}[?1000h\u{1b}[?1006hSTREAMING_KEEP_SELECTION_LINE\r\n")
+        session.terminal.selectAll(self)
+        XCTAssertTrue(session.terminal.hasSelection)
+
+        // Incoming spinner/clock bytes MUST NOT clear manual selection!
+        session.terminal.feed(text: "⠋ Working...\r\n")
+        XCTAssertTrue(session.terminal.hasSelection, "Streaming output while mouseMode != .off must preserve active selection")
+
+        // Non-grid subview relayout MUST NOT clear manual selection!
+        session.terminal.resizeSubviews(withOldSize: session.terminal.bounds.size)
+        XCTAssertTrue(session.terminal.hasSelection, "resizeSubviews without grid resize must preserve active selection")
+    }
+
+    @MainActor
+    func testOSC52EndToEndEscapeSequencesWritePasteboardAndRejectReadQuery() {
+        _ = NSApplication.shared
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "osc52-e2e", host: "demo.invalid"),
+            isDemo: true,
+            presenter: AuthenticationPresenter()
+        )
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
+
+        // 1. Standard OSC 52 ; c ; <base64> BEL
+        let b64One = Data("HELLO_OSC52_STANDARD".utf8).base64EncodedString()
+        NSPasteboard.general.clearContents()
+        session.terminal.feed(text: "\u{1b}]52;c;\(b64One)\u{07}")
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "HELLO_OSC52_STANDARD")
+
+        // 2. Empty target OSC 52 ; ; <base64> ST (used by tmux / modern CLIs)
+        let b64Two = Data("HELLO_OSC52_EMPTY_TARGET".utf8).base64EncodedString()
+        session.terminal.feed(text: "\u{1b}]52;;\(b64Two)\u{1b}\\")
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "HELLO_OSC52_EMPTY_TARGET")
+
+        // 3. Primary target "p;" with unpadded base64
+        let unpadded = Data("OSC52_P".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        session.terminal.feed(text: "\u{1b}]52;p;\(unpadded)\u{07}")
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "OSC52_P")
+
+        // 4. Read query "?" must never overwrite or leak pasteboard
+        session.terminal.feed(text: "\u{1b}]52;c;?\u{07}")
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "OSC52_P")
+    }
+
+    @MainActor
+    func testRightClickContextMenuAlwaysAvailableInMouseModeWithITermActions() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 360),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let server = ServerDefinition(name: "relay-box", host: "10.0.0.2", peerNodeID: "peer-1", isPeerSelfHost: true)
+        let session = SSHTerminalSession(
+            server: server,
+            isDemo: false,
+            presenter: AuthenticationPresenter()
+        )
+        session.setSimulatedMeshLinkTypeForTesting(.relay)
+        session.onUpgradePeerDirect = {}
+        session.onOpenSFTP = {}
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
+        window.contentView = session.terminal
+        session.refreshDimensions()
+
+        // Enable mouse mode & feed a URL with NO active selection
+        session.terminal.feed(text: "\u{1b}[?1000h\u{1b}[?1006hhttps://example.com/docs\r\n")
+        XCTAssertFalse(session.terminal.hasSelection)
+
+        let rowY = session.terminal.bounds.height - 10
+        let rightClick = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown,
+            location: NSPoint(x: 40, y: rowY),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 99,
+            clickCount: 1,
+            pressure: 1
+        ))
+
+        let menu = try XCTUnwrap(session.terminal.menu(for: rightClick), "Right-click menu must open even when mouseMode != .off and nothing is selected")
+        let titles = menu.items.map(\.title)
+        XCTAssertTrue(titles.contains("打开链接"), "Expected link open item in menu, got: \(titles)")
+        XCTAssertTrue(titles.contains("复制链接地址"), "Expected link copy item in menu, got: \(titles)")
+        XCTAssertTrue(titles.contains("复制"))
+        XCTAssertTrue(titles.contains("粘贴"))
+        XCTAssertTrue(titles.contains("全选"))
+        XCTAssertTrue(titles.contains("重置终端状态（修复卡死/鼠标乱码）"))
+        XCTAssertTrue(titles.contains("打开 SFTP 文件管理"))
+        XCTAssertTrue(titles.contains("向远程上报鼠标事件（关闭可在 tmux/vim 直接划选）"))
+        XCTAssertTrue(titles.contains("右键透传给远程应用（Shift+右键仍弹菜单）"))
+
+        window.close()
+    }
+
+    func testSSHRemoteLocaleProbeCacheStoresAndSeparatesByHost() {
+        SSHInteractiveConnection.clearRemoteLocaleCacheForTesting()
+        let hostA = SSHConnectionConfiguration(host: "10.0.0.1", username: "root", port: 22)
+        let hostB = SSHConnectionConfiguration(host: "10.0.0.2", username: "root", port: 22)
+
+        XCTAssertFalse(SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostA).hit)
+
+        SSHInteractiveConnection.seedRemoteLocaleCacheForTesting(for: hostA, locale: "en_US.UTF-8", requiresBootstrap: true)
+        SSHInteractiveConnection.seedRemoteLocaleCacheForTesting(for: hostB, locale: nil)
+
+        let cachedA = SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostA)
+        XCTAssertTrue(cachedA.hit)
+        XCTAssertEqual(cachedA.locale, "en_US.UTF-8")
+        XCTAssertTrue(cachedA.requiresBootstrap)
+
+        let cachedB = SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostB)
+        XCTAssertTrue(cachedB.hit)
+        XCTAssertNil(cachedB.locale)
+        XCTAssertFalse(cachedB.requiresBootstrap)
+
+        SSHInteractiveConnection.clearRemoteLocaleCacheForTesting()
+        XCTAssertFalse(SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostA).hit)
     }
 }

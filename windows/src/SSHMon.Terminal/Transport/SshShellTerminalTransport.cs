@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using Renci.SshNet;
@@ -19,6 +21,8 @@ public sealed record SshConnectionOptions
     public string TermType { get; init; } = "xterm-256color";
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
     public SshConnectionOptions? JumpHost { get; init; }
+    public bool BypassTun { get; init; }
+    public string? DirectDialNetdPath { get; init; }
 }
 
 /// <summary>
@@ -33,6 +37,7 @@ public sealed class SshShellTerminalTransport : ITerminalTransport
 
     private SshClient? _jumpClient;
     private ForwardedPortLocal? _jumpForward;
+    private DirectDialBridge? _directDialBridge;
     private SshClient? _client;
     private ShellStream? _shellStream;
     private CancellationTokenSource? _sessionCts;
@@ -75,6 +80,15 @@ public sealed class SshShellTerminalTransport : ITerminalTransport
 
                 targetHost = "127.0.0.1";
                 targetPort = (int)_jumpForward.BoundPort;
+            }
+            else if (_options.BypassTun
+                     && !string.IsNullOrWhiteSpace(_options.DirectDialNetdPath)
+                     && File.Exists(_options.DirectDialNetdPath))
+            {
+                int timeoutSec = Math.Clamp((int)Math.Ceiling(_options.ConnectTimeout.TotalSeconds), 5, 300);
+                _directDialBridge = new DirectDialBridge(_options.DirectDialNetdPath, _options.Host, _options.Port, timeoutSec);
+                targetHost = "127.0.0.1";
+                targetPort = _directDialBridge.LocalPort;
             }
 
             var targetInfo = BuildConnectionInfo(_options, targetHost, targetPort);
@@ -270,6 +284,12 @@ public sealed class SshShellTerminalTransport : ITerminalTransport
         try { _jumpClient?.Disconnect(); } catch { }
         try { _jumpClient?.Dispose(); } catch { }
         _jumpClient = null;
+
+        if (_directDialBridge is not null)
+        {
+            await _directDialBridge.DisposeAsync().ConfigureAwait(false);
+            _directDialBridge = null;
+        }
     }
 
     private void RaiseStatus(TerminalTransportStatus status, string? message = null)
@@ -343,5 +363,120 @@ public sealed class SshShellTerminalTransport : ITerminalTransport
             new[] { typeof(uint), typeof(uint), typeof(uint), typeof(uint) });
 
         sendWinChange?.Invoke(channel, new object[] { cols, rows, 0u, 0u });
+    }
+
+    private sealed class DirectDialBridge : IAsyncDisposable
+    {
+        private readonly string _netdPath;
+        private readonly string _targetHost;
+        private readonly int _targetPort;
+        private readonly int _timeoutSeconds;
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly List<Process> _procs = [];
+        private readonly object _lock = new();
+        private readonly Task _acceptLoop;
+
+        public int LocalPort => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public DirectDialBridge(string netdPath, string targetHost, int targetPort, int timeoutSeconds)
+        {
+            _netdPath = netdPath;
+            _targetHost = targetHost;
+            _targetPort = targetPort;
+            _timeoutSeconds = timeoutSeconds;
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            _acceptLoop = Task.Run(AcceptAsync);
+        }
+
+        private async Task AcceptAsync()
+        {
+            try
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    var tcp = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false);
+                    _ = Task.Run(() => PumpAsync(tcp), CancellationToken.None);
+                }
+            }
+            catch { }
+        }
+
+        private async Task PumpAsync(TcpClient tcp)
+        {
+            using var client = tcp;
+            client.NoDelay = true;
+            Process? proc = null;
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = _netdPath,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                psi.ArgumentList.Add("direct-dial");
+                psi.ArgumentList.Add("--target");
+                psi.ArgumentList.Add($"{_targetHost}:{_targetPort}");
+                psi.ArgumentList.Add("--timeout");
+                psi.ArgumentList.Add(_timeoutSeconds.ToString());
+
+                proc = Process.Start(psi);
+                if (proc is null) return;
+                lock (_lock) _procs.Add(proc);
+
+                using var ns = client.GetStream();
+                var up = CopySafeAsync(ns, proc.StandardInput.BaseStream, _cts.Token);
+                var down = CopySafeAsync(proc.StandardOutput.BaseStream, ns, _cts.Token);
+                await Task.WhenAny(up, down).ConfigureAwait(false);
+                try { proc.StandardInput.Close(); } catch { }
+                await Task.WhenAll(Task.WhenAny(up, Task.Delay(200)), Task.WhenAny(down, Task.Delay(200))).ConfigureAwait(false);
+            }
+            catch { }
+            finally
+            {
+                if (proc is not null)
+                {
+                    lock (_lock) _procs.Remove(proc);
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                    proc.Dispose();
+                }
+            }
+        }
+
+        private static async Task CopySafeAsync(Stream src, Stream dst, CancellationToken ct)
+        {
+            byte[] buf = new byte[16 * 1024];
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    int n = await src.ReadAsync(buf, ct).ConfigureAwait(false);
+                    if (n <= 0) break;
+                    await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                    await dst.FlushAsync(ct).ConfigureAwait(false);
+                }
+            }
+            catch { }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try { await _cts.CancelAsync().ConfigureAwait(false); } catch { }
+            try { _listener.Stop(); } catch { }
+            List<Process> snap;
+            lock (_lock) { snap = [.. _procs]; _procs.Clear(); }
+            foreach (var p in snap)
+            {
+                try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                p.Dispose();
+            }
+            try { await _acceptLoop.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch { }
+            _cts.Dispose();
+        }
     }
 }

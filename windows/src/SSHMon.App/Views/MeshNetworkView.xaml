@@ -126,6 +126,18 @@
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource BlueBrush}"/>
               </Border>
+              <Border x:Name="HeroUdpRelayBadge"
+                      Visibility="Collapsed"
+                      Margin="6,0,0,0"
+                      Padding="8,2"
+                      CornerRadius="10"
+                      Background="{DynamicResource MintSoftBrush}"
+                      VerticalAlignment="Center">
+                <TextBlock Text="UDP 3480 极速中继"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource MintBrush}"/>
+              </Border>
             </StackPanel>
 
             <WrapPanel Margin="23,10,0,0">
@@ -133,6 +145,13 @@
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Text="NAT 类型  " FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
                   <TextBlock x:Name="HeroNatText" Text="锥形 NAT（易穿透）" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                </StackPanel>
+              </Border>
+
+              <Border x:Name="HeroPortMapPill" Visibility="Collapsed" Padding="8,3" Margin="0,0,8,4" CornerRadius="5" Background="{DynamicResource CardElevatedBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="端口映射  " FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                  <TextBlock x:Name="HeroPortMapText" Text="-" FontSize="11" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource MintBrush}"/>
                 </StackPanel>
               </Border>
 
@@ -425,13 +444,67 @@
           </Grid>
         </Border>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,18">
           <Button x:Name="BtnSavePolicy"
                   Style="{StaticResource AccentButtonStyle}"
                   Content="保存本机授信策略"
                   Padding="18,7"
                   Click="OnSavePolicyClick"/>
         </StackPanel>
+
+        <!-- NAT Traversal & Proxy-TUN Bypass Preferences (instant apply, no Hello lock needed) -->
+        <TextBlock Text="NAT 穿透与代理 TUN 绕过（实时生效）"
+                   FontSize="13.5"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   Margin="0,0,0,10"/>
+
+        <Border Style="{StaticResource SettingsCardStyle}" Padding="18,4">
+          <StackPanel>
+            <Grid Margin="0,11">
+              <StackPanel Margin="0,0,16,0">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Mesh 组网绕过本机代理 TUN" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                  <Border Margin="8,0,0,0" Padding="6,1" CornerRadius="6" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
+                    <TextBlock Text="推荐开启" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
+                  </Border>
+                </StackPanel>
+                <TextBlock Text="当 Clash / Mihomo / v2rayN 等代理 TUN 接管全局路由时，将 Mesh UDP 打洞与信令绑定到物理网卡直出，避免 P2P 失效。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+              <CheckBox x:Name="NetPrefBypassTunToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+            <Grid Margin="0,11">
+              <StackPanel Margin="0,0,16,0">
+                <TextBlock Text="自动端口映射 (UPnP / NAT-PMP / PCP)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="向家庭或企业路由器自动申请 UDP 映射端口，显著提升跨网 P2P 直连成功率。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+              <CheckBox x:Name="NetPrefPortMapToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+            <Grid Margin="0,11">
+              <StackPanel Margin="0,0,16,0">
+                <TextBlock Text="启用公共 STUN 并发探测" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="联合多路 STUN 精准识别对称型 NAT 端口步长，加速 128-socket 极速打洞。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+              <CheckBox x:Name="NetPrefPublicStunToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+            <Grid Margin="0,11">
+              <StackPanel Margin="0,0,16,0">
+                <TextBlock Text="仅允许 P2P 直连（禁用中继）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="开启后若无法打洞直连则不降级到服务器中继转发，适合严格内网合规场景。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+              <CheckBox x:Name="NetPrefDirectOnlyToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+            </Grid>
+          </StackPanel>
+        </Border>
       </StackPanel>
 
       <!-- TAB 3: Share Codes & Grants -->

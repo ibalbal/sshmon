@@ -29,6 +29,13 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var copyOnSelectEnabled = true
     var allowOSC52ClipboardEnabled = true
     var toggleCopyOnSelectRequested: (() -> Void)?
+    var toggleAllowOSC52Requested: (() -> Void)?
+    var toggleAllowMouseReportingRequested: (() -> Void)?
+    var toggleRightClickMouseReportingRequested: (() -> Void)?
+    var resetTerminalStateRequested: (() -> Void)?
+    var openSFTPRequested: (() -> Void)?
+    var upgradePeerDirectRequested: (() -> Void)?
+    var linkStatusSummaryProvider: (() -> (summary: String, isRelay: Bool)?)?
     var clipboardCopiedFeedback: (() -> Void)?
     var bellTriggered: (() -> Void)?
     var outputActivityReceived: ((Int, Bool) -> Void)?
@@ -304,7 +311,8 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             return super.performKeyEquivalent(with: event)
         }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        let isDirectTerminalResponder = (window?.firstResponder === self)
+        let isEditingTextField = (window?.firstResponder is NSTextView)
+        let isDirectTerminalResponder = (window?.firstResponder === self) || (!isEditingTextField && ownsInputResponder)
         if isDirectTerminalResponder {
             switch key {
             case "c":
@@ -527,27 +535,96 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         return raw
     }
 
+    private func shouldForwardRightClickToRemote(with event: NSEvent) -> Bool {
+        allowRightClickMouseReporting
+            && isAlternateScreen
+            && allowMouseReporting
+            && getTerminal().mouseMode != .off
+            && !event.modifierFlags.contains(.shift)
+            && !event.modifierFlags.contains(.option)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.control, .option, .command])
+        if mods == [.control] && !shouldForwardRightClickToRemote(with: event) {
+            if let contextMenu = menu(for: event) {
+                NSMenu.popUpContextMenu(contextMenu, with: event, for: self)
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if shouldForwardRightClickToRemote(with: event) {
+            super.rightMouseDown(with: event)
+            return
+        }
+        if let contextMenu = menu(for: event) {
+            NSMenu.popUpContextMenu(contextMenu, with: event, for: self)
+            return
+        }
+        super.rightMouseDown(with: event)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
-        if !hasSelection && allowMouseReporting && getTerminal().mouseMode != .off && !event.modifierFlags.contains(.option) {
+        if shouldForwardRightClickToRemote(with: event) {
             return nil
         }
         let menu = NSMenu(title: "终端")
         menu.autoenablesItems = false
 
+        let selectedText = hasSelection ? (getSelection() ?? "") : ""
+        let canCopySelection = !selectedText.isEmpty
+        let clipboardText = NSPasteboard.general.string(forType: .string) ?? ""
+        let hasClipboardText = !clipboardText.isEmpty
+
+        if bounds.width > 0 && bounds.height > 0,
+           let rawLink = linkText(at: event),
+           let validURL = Self.validatedWebURL(rawLink) {
+            let openLinkItem = NSMenuItem(title: "打开链接", action: #selector(contextOpenLink(_:)), keyEquivalent: "")
+            openLinkItem.target = self
+            openLinkItem.representedObject = validURL
+            openLinkItem.isEnabled = true
+            menu.addItem(openLinkItem)
+
+            let copyLinkItem = NSMenuItem(title: "复制链接地址", action: #selector(contextCopyLink(_:)), keyEquivalent: "")
+            copyLinkItem.target = self
+            copyLinkItem.representedObject = validURL.absoluteString
+            copyLinkItem.isEnabled = true
+            menu.addItem(copyLinkItem)
+
+            menu.addItem(.separator())
+        }
+
         let copyItem = NSMenuItem(title: "复制", action: #selector(copy(_:)), keyEquivalent: "c")
         copyItem.target = self
-        copyItem.isEnabled = hasSelection && !(getSelection()?.isEmpty ?? true)
+        copyItem.isEnabled = canCopySelection
         menu.addItem(copyItem)
 
-        let pasteItem = NSMenuItem(title: "粘贴…", action: #selector(paste(_:)), keyEquivalent: "v")
+        let pasteItem = NSMenuItem(title: "粘贴", action: #selector(paste(_:)), keyEquivalent: "v")
         pasteItem.target = self
-        pasteItem.isEnabled = acceptsShellInput
+        pasteItem.isEnabled = acceptsShellInput && hasClipboardText
         menu.addItem(pasteItem)
+
+        if acceptsShellInput && hasClipboardText && (clipboardText.contains("\n") || clipboardText.contains("\r")) {
+            let directPasteItem = NSMenuItem(title: "直接粘贴（跳过多行确认）", action: #selector(contextPasteDirectly(_:)), keyEquivalent: "")
+            directPasteItem.target = self
+            directPasteItem.isEnabled = true
+            menu.addItem(directPasteItem)
+        }
 
         let selectAllItem = NSMenuItem(title: "全选", action: #selector(selectAll(_:)), keyEquivalent: "a")
         selectAllItem.target = self
         selectAllItem.isEnabled = true
         menu.addItem(selectAllItem)
+
+        if canCopySelection {
+            let clearSelectionItem = NSMenuItem(title: "清除选区", action: #selector(contextClearSelection(_:)), keyEquivalent: "")
+            clearSelectionItem.target = self
+            clearSelectionItem.isEnabled = true
+            menu.addItem(clearSelectionItem)
+        }
 
         menu.addItem(.separator())
 
@@ -561,25 +638,14 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         clearItem.isEnabled = true
         menu.addItem(clearItem)
 
-        menu.addItem(.separator())
+        let resetItem = NSMenuItem(title: "重置终端状态（修复卡死/鼠标乱码）", action: #selector(contextResetTerminalState(_:)), keyEquivalent: "")
+        resetItem.target = self
+        resetItem.isEnabled = true
+        menu.addItem(resetItem)
 
-        let optionMetaItem = NSMenuItem(title: "将 Option 作为 Meta 键", action: #selector(contextToggleOptionAsMeta(_:)), keyEquivalent: "")
-        optionMetaItem.target = self
-        optionMetaItem.state = optionAsMetaKey ? .on : .off
-        optionMetaItem.isEnabled = true
-        menu.addItem(optionMetaItem)
-
-        let copyOnSelectItem = NSMenuItem(title: "划选松手自动复制", action: #selector(contextToggleCopyOnSelect(_:)), keyEquivalent: "")
-        copyOnSelectItem.target = self
-        copyOnSelectItem.state = copyOnSelectEnabled ? .on : .off
-        copyOnSelectItem.isEnabled = true
-        menu.addItem(copyOnSelectItem)
-
-        let hasNewTabInCurrentDir = (newTabInCurrentDirectoryRequested != nil)
-        let connectionItem = connectionMenuAction?()
-        if hasNewTabInCurrentDir || connectionItem != nil {
+        if newTabInCurrentDirectoryRequested != nil || newTabRequested != nil || openSFTPRequested != nil {
             menu.addItem(.separator())
-            if hasNewTabInCurrentDir {
+            if newTabInCurrentDirectoryRequested != nil {
                 let newTabInDirItem = NSMenuItem(
                     title: "在当前路径新开标签页",
                     action: #selector(contextOpenNewTabInCurrentDirectory(_:)),
@@ -588,6 +654,79 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
                 newTabInDirItem.target = self
                 newTabInDirItem.isEnabled = true
                 menu.addItem(newTabInDirItem)
+            }
+            if newTabRequested != nil {
+                let newTabItem = NSMenuItem(
+                    title: "新建同主机标签页",
+                    action: #selector(contextOpenNewTab(_:)),
+                    keyEquivalent: "t"
+                )
+                newTabItem.target = self
+                newTabItem.isEnabled = true
+                menu.addItem(newTabItem)
+            }
+            if openSFTPRequested != nil {
+                let sftpItem = NSMenuItem(
+                    title: "打开 SFTP 文件管理",
+                    action: #selector(contextOpenSFTP(_:)),
+                    keyEquivalent: ""
+                )
+                sftpItem.target = self
+                sftpItem.isEnabled = true
+                menu.addItem(sftpItem)
+            }
+        }
+
+        menu.addItem(.separator())
+
+        let copyOnSelectItem = NSMenuItem(title: "划选松手自动复制", action: #selector(contextToggleCopyOnSelect(_:)), keyEquivalent: "")
+        copyOnSelectItem.target = self
+        copyOnSelectItem.state = copyOnSelectEnabled ? .on : .off
+        copyOnSelectItem.isEnabled = true
+        menu.addItem(copyOnSelectItem)
+
+        let osc52Item = NSMenuItem(title: "允许远程写入剪贴板 (OSC 52)", action: #selector(contextToggleAllowOSC52(_:)), keyEquivalent: "")
+        osc52Item.target = self
+        osc52Item.state = allowOSC52ClipboardEnabled ? .on : .off
+        osc52Item.isEnabled = true
+        menu.addItem(osc52Item)
+
+        let mouseReportingItem = NSMenuItem(title: "向远程上报鼠标事件（关闭可在 tmux/vim 直接划选）", action: #selector(contextToggleMouseReporting(_:)), keyEquivalent: "")
+        mouseReportingItem.target = self
+        mouseReportingItem.state = allowMouseReporting ? .on : .off
+        mouseReportingItem.isEnabled = true
+        menu.addItem(mouseReportingItem)
+
+        let rightClickMouseItem = NSMenuItem(title: "右键透传给远程应用（Shift+右键仍弹菜单）", action: #selector(contextToggleRightClickMouseReporting(_:)), keyEquivalent: "")
+        rightClickMouseItem.target = self
+        rightClickMouseItem.state = allowRightClickMouseReporting ? .on : .off
+        rightClickMouseItem.isEnabled = true
+        menu.addItem(rightClickMouseItem)
+
+        let optionMetaItem = NSMenuItem(title: "将 Option 作为 Meta 键", action: #selector(contextToggleOptionAsMeta(_:)), keyEquivalent: "")
+        optionMetaItem.target = self
+        optionMetaItem.state = optionAsMetaKey ? .on : .off
+        optionMetaItem.isEnabled = true
+        menu.addItem(optionMetaItem)
+
+        let linkSummary = linkStatusSummaryProvider?()
+        let connectionItem = connectionMenuAction?()
+        if linkSummary != nil || connectionItem != nil {
+            menu.addItem(.separator())
+            if let linkSummary {
+                let statusItem = NSMenuItem(title: linkSummary.summary, action: nil, keyEquivalent: "")
+                statusItem.isEnabled = false
+                menu.addItem(statusItem)
+                if linkSummary.isRelay, upgradePeerDirectRequested != nil {
+                    let upgradeItem = NSMenuItem(
+                        title: "立即尝试切换 P2P 直连",
+                        action: #selector(contextUpgradePeerDirect(_:)),
+                        keyEquivalent: ""
+                    )
+                    upgradeItem.target = self
+                    upgradeItem.isEnabled = true
+                    menu.addItem(upgradeItem)
+                }
             }
             if let connectionItem {
                 let sshItem = NSMenuItem(title: connectionItem.title, action: #selector(contextPerformConnectionAction(_:)), keyEquivalent: "")
@@ -601,9 +740,44 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         return menu
     }
 
+    func resetLocalTerminalState() {
+        // Soft reset DECSTR + disable stuck mouse reporting / bracketed paste / kitty flags
+        feed(text: "\u{1b}[!p\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?2004l\u{1b}[?25h")
+        selectNone()
+    }
+
+    @objc private func contextOpenLink(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let url = item.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func contextCopyLink(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let urlText = item.representedObject as? String, !urlText.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(urlText, forType: .string)
+        clipboardCopiedFeedback?()
+    }
+
+    @objc private func contextPasteDirectly(_ sender: Any?) {
+        guard acceptsShellInput, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        sendPasteTextDirectly(text)
+    }
+
+    @objc private func contextClearSelection(_ sender: Any?) { selectNone() }
     @objc private func contextFindInOutput(_ sender: Any?) { findInOutput() }
     @objc private func contextClearScreen(_ sender: Any?) { clearRequested?() }
+    @objc private func contextResetTerminalState(_ sender: Any?) {
+        if let resetTerminalStateRequested {
+            resetTerminalStateRequested()
+        } else {
+            resetLocalTerminalState()
+        }
+    }
+    @objc private func contextOpenNewTab(_ sender: Any?) { newTabRequested?() }
     @objc private func contextOpenNewTabInCurrentDirectory(_ sender: Any?) { newTabInCurrentDirectoryRequested?() }
+    @objc private func contextOpenSFTP(_ sender: Any?) { openSFTPRequested?() }
+    @objc private func contextUpgradePeerDirect(_ sender: Any?) { upgradePeerDirectRequested?() }
 
     @objc private func contextToggleOptionAsMeta(_ sender: Any?) {
         if let toggleOptionAsMetaRequested {
@@ -621,6 +795,30 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         }
     }
 
+    @objc private func contextToggleAllowOSC52(_ sender: Any?) {
+        if let toggleAllowOSC52Requested {
+            toggleAllowOSC52Requested()
+        } else {
+            allowOSC52ClipboardEnabled.toggle()
+        }
+    }
+
+    @objc private func contextToggleMouseReporting(_ sender: Any?) {
+        if let toggleAllowMouseReportingRequested {
+            toggleAllowMouseReportingRequested()
+        } else {
+            allowMouseReporting.toggle()
+        }
+    }
+
+    @objc private func contextToggleRightClickMouseReporting(_ sender: Any?) {
+        if let toggleRightClickMouseReportingRequested {
+            toggleRightClickMouseReportingRequested()
+        } else {
+            allowRightClickMouseReporting.toggle()
+        }
+    }
+
     @objc private func contextPerformConnectionAction(_ sender: Any?) {
         if let item = sender as? NSMenuItem, let action = item.representedObject as? () -> Void {
             action()
@@ -633,18 +831,30 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         switch item.action {
         case #selector(copy(_:)):
             return hasSelection && !(getSelection()?.isEmpty ?? true)
-        case #selector(paste(_:)):
+        case #selector(paste(_:)), #selector(contextPasteDirectly(_:)):
             return acceptsShellInput
-        case #selector(selectAll(_:)):
-            return true
-        case #selector(contextOpenNewTabInCurrentDirectory(_:)):
-            return newTabInCurrentDirectoryRequested != nil
-        case #selector(contextFindInOutput(_:)),
+        case #selector(selectAll(_:)),
+             #selector(contextClearSelection(_:)),
+             #selector(contextOpenLink(_:)),
+             #selector(contextCopyLink(_:)),
+             #selector(contextFindInOutput(_:)),
              #selector(contextClearScreen(_:)),
+             #selector(contextResetTerminalState(_:)),
              #selector(contextToggleOptionAsMeta(_:)),
              #selector(contextToggleCopyOnSelect(_:)),
+             #selector(contextToggleAllowOSC52(_:)),
+             #selector(contextToggleMouseReporting(_:)),
+             #selector(contextToggleRightClickMouseReporting(_:)),
              #selector(contextPerformConnectionAction(_:)):
             return true
+        case #selector(contextOpenNewTab(_:)):
+            return newTabRequested != nil
+        case #selector(contextOpenNewTabInCurrentDirectory(_:)):
+            return newTabInCurrentDirectoryRequested != nil
+        case #selector(contextOpenSFTP(_:)):
+            return openSFTPRequested != nil
+        case #selector(contextUpgradePeerDirect(_:)):
+            return upgradePeerDirectRequested != nil
         default:
             return super.validateUserInterfaceItem(item)
         }

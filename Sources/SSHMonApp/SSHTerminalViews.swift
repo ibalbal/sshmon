@@ -14,12 +14,8 @@ struct SSHTerminalPane: View {
     var monitorCollapsed = false
     var sftpExpanded = false
     var visibleColumns: [WorkspaceColumn] = [.monitor, .terminal]
-    var columnOrder: [WorkspaceColumn] = WorkspaceColumn.defaultOrder
     var toggleMonitorCollapsed: () -> Void = {}
     var toggleSFTP: () -> Void = {}
-    var moveColumn: (Int) -> Void = { _ in }
-    var setColumnPlacement: (WorkspaceColumnPlacement) -> Void = { _ in }
-    var setColumnPreset: ([WorkspaceColumn]) -> Void = { _ in }
     var selectTab: (UUID) -> Void = { _ in }
     var closeTab: (UUID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
@@ -42,12 +38,8 @@ struct SSHTerminalPane: View {
         monitorCollapsed: Bool = false,
         sftpExpanded: Bool = false,
         visibleColumns: [WorkspaceColumn] = [.monitor, .terminal],
-        columnOrder: [WorkspaceColumn] = WorkspaceColumn.defaultOrder,
         toggleMonitorCollapsed: @escaping () -> Void = {},
         toggleSFTP: @escaping () -> Void = {},
-        moveColumn: @escaping (Int) -> Void = { _ in },
-        setColumnPlacement: @escaping (WorkspaceColumnPlacement) -> Void = { _ in },
-        setColumnPreset: @escaping ([WorkspaceColumn]) -> Void = { _ in },
         selectTab: @escaping (UUID) -> Void = { _ in },
         closeTab: @escaping (UUID) -> Void = { _ in },
         addSameServerTab: @escaping () -> Void = {},
@@ -67,12 +59,8 @@ struct SSHTerminalPane: View {
         self.monitorCollapsed = monitorCollapsed
         self.sftpExpanded = sftpExpanded
         self.visibleColumns = visibleColumns
-        self.columnOrder = columnOrder
         self.toggleMonitorCollapsed = toggleMonitorCollapsed
         self.toggleSFTP = toggleSFTP
-        self.moveColumn = moveColumn
-        self.setColumnPlacement = setColumnPlacement
-        self.setColumnPreset = setColumnPreset
         self.selectTab = selectTab
         self.closeTab = closeTab
         self.addSameServerTab = addSameServerTab
@@ -123,7 +111,6 @@ struct SSHTerminalPane: View {
                     monitorCollapsed: monitorCollapsed,
                     sftpExpanded: sftpExpanded,
                     visibleColumns: visibleColumns,
-                    columnOrder: columnOrder,
                     isDark: isDark,
                     primaryText: primaryText,
                     secondary: secondary,
@@ -132,9 +119,6 @@ struct SSHTerminalPane: View {
                     reduceMotion: reduceMotion,
                     toggleMonitorCollapsed: toggleMonitorCollapsed,
                     toggleSFTP: toggleSFTP,
-                    moveColumn: moveColumn,
-                    setColumnPlacement: setColumnPlacement,
-                    setColumnPreset: setColumnPreset,
                     selectTab: selectTab,
                     closeTab: closeTab,
                     addSameServerTab: addSameServerTab,
@@ -160,8 +144,6 @@ struct SSHTerminalPane: View {
                         TerminalEmulatorSurface(sessionID: session.id, view: session.terminal)
                             .equatable()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
                     } else {
                         emptyState
                     }
@@ -217,6 +199,7 @@ struct SSHTerminalPane: View {
                 openTabInCurrentDirectory(sessionID)
             }
         }
+        session.onOpenSFTP = toggleSFTP
         session.onTabShortcut = { action in
             switch action {
             case .newSameServerTab:
@@ -263,7 +246,6 @@ private struct TerminalTopToolbar: View {
     let monitorCollapsed: Bool
     let sftpExpanded: Bool
     let visibleColumns: [WorkspaceColumn]
-    let columnOrder: [WorkspaceColumn]
     let isDark: Bool
     let primaryText: Color
     let secondary: Color
@@ -272,9 +254,6 @@ private struct TerminalTopToolbar: View {
     let reduceMotion: Bool
     let toggleMonitorCollapsed: () -> Void
     let toggleSFTP: () -> Void
-    let moveColumn: (Int) -> Void
-    let setColumnPlacement: (WorkspaceColumnPlacement) -> Void
-    let setColumnPreset: ([WorkspaceColumn]) -> Void
     let selectTab: (UUID) -> Void
     let closeTab: (UUID) -> Void
     let addSameServerTab: () -> Void
@@ -335,13 +314,13 @@ private struct TerminalTopToolbar: View {
 
         HStack(spacing: 6) {
             Button(action: toggleMonitorCollapsed) {
-                Image(systemName: monitorCollapsed ? "arrow.right.to.line" : "arrow.left.to.line")
+                Image(systemName: "waveform.path.ecg")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(monitorCollapsed ? mint : secondary)
+                    .foregroundStyle(monitorCollapsed ? secondary : mint)
             }
             .buttonStyle(MonitorControlStyle(icon: true))
-            .help(monitorCollapsed ? "展开左侧服务器监控面板" : "收起左侧监控面板（推宽终端）")
-            .accessibilityLabel(monitorCollapsed ? "展开左侧监控" : "收起左侧监控")
+            .help(monitorCollapsed ? "显示服务器监控面板" : "隐藏服务器监控面板（推宽终端）")
+            .accessibilityLabel(monitorCollapsed ? "显示服务器监控" : "隐藏服务器监控")
 
             lineSeparator.frame(width: 1, height: 14)
 
@@ -494,26 +473,16 @@ private struct TerminalTopToolbar: View {
 
                 appearanceMenu
 
-                if visibleColumns.count >= 2 {
-                    WorkspaceColumnLayoutMenu(
-                        column: .terminal,
-                        currentOrder: columnOrder,
-                        visibleColumns: visibleColumns,
-                        tint: secondary,
-                        onMove: moveColumn,
-                        onSelectPlacement: setColumnPlacement,
-                        onSelectPreset: setColumnPreset
-                    )
+                if !isStandardWindow || sftpExpanded {
+                    Button(action: collapse) {
+                        Image(systemName: "chevron.right.2")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(secondary)
+                    }
+                    .buttonStyle(MonitorControlStyle(icon: true))
+                    .help("收起终端面板（后台保持连接）")
+                    .accessibilityLabel("收起终端面板")
                 }
-
-                Button(action: collapse) {
-                    Image(systemName: (isStandardWindow && !sftpExpanded) ? "minus" : "chevron.right.2")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .help((isStandardWindow && !sftpExpanded) ? "最小化到程序坞（后台保持连接）" : "收起终端面板（后台保持连接）")
-                .accessibilityLabel((isStandardWindow && !sftpExpanded) ? "最小化到程序坞" : "收起终端面板")
             }
         }
         .font(.system(size: 11))
@@ -553,7 +522,7 @@ private struct TerminalTopToolbar: View {
                 }
                 Divider()
             }
-            Section("终端配色方案") {
+            Menu("终端配色方案") {
                 ForEach(TerminalColorTheme.allCases) { item in
                     Button {
                         session.selectTheme(item)
@@ -567,7 +536,7 @@ private struct TerminalTopToolbar: View {
                     }
                 }
             }
-            Section("终端字体（适配 Oh My Zsh / p10k 图标）") {
+            Menu("终端字体") {
                 ForEach(SSHTerminalAppearance.availableFontOptions()) { option in
                     Button {
                         session.selectFontFamily(option.id)
@@ -581,60 +550,78 @@ private struct TerminalTopToolbar: View {
                     }
                 }
             }
-            Divider()
             Button("放大字号  ⌘+") { session.changeFont(by: 1) }
             Button("缩小字号  ⌘−") { session.changeFont(by: -1) }
             Button("恢复默认字号 (\(Int(SSHTerminalAppearance.defaultFontSize))pt)  ⌘0", action: session.resetFont)
             Divider()
-            Toggle("将 Option 作为 Meta 键", isOn: Binding(
-                get: { session.optionAsMeta },
-                set: { enabled in
-                    if session.optionAsMeta != enabled {
-                        session.toggleOptionAsMeta()
+            Menu("交互与剪贴板") {
+                Toggle("将 Option 作为 Meta 键", isOn: Binding(
+                    get: { session.optionAsMeta },
+                    set: { enabled in
+                        if session.optionAsMeta != enabled {
+                            session.toggleOptionAsMeta()
+                        }
                     }
-                }
-            ))
-            Toggle("划选松手自动复制", isOn: Binding(
-                get: { session.copyOnSelect },
-                set: { enabled in
-                    if session.copyOnSelect != enabled {
-                        session.toggleCopyOnSelect()
+                ))
+                Toggle("划选松手自动复制", isOn: Binding(
+                    get: { session.copyOnSelect },
+                    set: { enabled in
+                        if session.copyOnSelect != enabled {
+                            session.toggleCopyOnSelect()
+                        }
                     }
-                }
-            ))
-            Toggle("允许远程应用写入剪贴板 (OSC 52)", isOn: Binding(
-                get: { session.allowOSC52Clipboard },
-                set: { enabled in
-                    if session.allowOSC52Clipboard != enabled {
-                        session.toggleAllowOSC52Clipboard()
+                ))
+                Toggle("允许远程应用写入剪贴板 (OSC 52)", isOn: Binding(
+                    get: { session.allowOSC52Clipboard },
+                    set: { enabled in
+                        if session.allowOSC52Clipboard != enabled {
+                            session.toggleAllowOSC52Clipboard()
+                        }
                     }
-                }
-            ))
-            Toggle("粘贴多行命令前确认", isOn: Binding(
-                get: { session.confirmMultilinePaste },
-                set: { enabled in
-                    if session.confirmMultilinePaste != enabled {
-                        session.toggleConfirmMultilinePaste()
+                ))
+                Toggle("向远程上报鼠标事件（关闭可在 tmux/vim 直接划选）", isOn: Binding(
+                    get: { session.allowMouseReporting },
+                    set: { enabled in
+                        if session.allowMouseReporting != enabled {
+                            session.toggleAllowMouseReporting()
+                        }
                     }
-                }
-            ))
-            Divider()
-            Toggle("断线或恢复网络后自动重连", isOn: Binding(
-                get: { session.autoReconnectEnabled },
-                set: { enabled in
-                    if session.autoReconnectEnabled != enabled {
-                        session.toggleAutoReconnect()
+                ))
+                Toggle("右键透传给远程应用（Shift+右键仍弹菜单）", isOn: Binding(
+                    get: { session.allowRightClickMouseReporting },
+                    set: { enabled in
+                        if session.allowRightClickMouseReporting != enabled {
+                            session.toggleAllowRightClickMouseReporting()
+                        }
                     }
-                }
-            ))
-            Toggle("防空闲超时断开 (Anti-Idle)", isOn: Binding(
-                get: { session.antiIdleEnabled },
-                set: { enabled in
-                    if session.antiIdleEnabled != enabled {
-                        session.toggleAntiIdle()
+                ))
+                Toggle("粘贴多行命令前确认", isOn: Binding(
+                    get: { session.confirmMultilinePaste },
+                    set: { enabled in
+                        if session.confirmMultilinePaste != enabled {
+                            session.toggleConfirmMultilinePaste()
+                        }
                     }
-                }
-            ))
+                ))
+            }
+            Menu("连接保持与重连") {
+                Toggle("断线或恢复网络后自动重连", isOn: Binding(
+                    get: { session.autoReconnectEnabled },
+                    set: { enabled in
+                        if session.autoReconnectEnabled != enabled {
+                            session.toggleAutoReconnect()
+                        }
+                    }
+                ))
+                Toggle("防空闲超时断开 (Anti-Idle)", isOn: Binding(
+                    get: { session.antiIdleEnabled },
+                    set: { enabled in
+                        if session.antiIdleEnabled != enabled {
+                            session.toggleAntiIdle()
+                        }
+                    }
+                ))
+            }
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 11, weight: .medium))
@@ -1571,6 +1558,21 @@ private struct SSHLightningStatusIndicator: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .help(connectedEndpointLabel)
 
+                if session.isRelayFallback, let upgradeAction = session.onUpgradePeerDirect {
+                    Button {
+                        upgradeAction()
+                    } label: {
+                        Text("尝试直连")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.98, green: 0.62, blue: 0.22))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("立即发起 P2P 打洞并无缝切换直连")
+                }
+
                 if !session.remoteDirectory.isEmpty {
                     Text("·")
                         .foregroundStyle(secondary.opacity(0.55))
@@ -1635,7 +1637,9 @@ private struct TerminalEmulator: NSViewRepresentable {
     }
 }
 
-private final class TerminalContainer: NSView {
+private final class TerminalContainer: NSView, FloatingDragExcluding {
+    private static let horizontalInset: CGFloat = 12
+    private static let verticalInset: CGFloat = 4
     private var terminal: SSHShellView
     init(terminal: SSHShellView) {
         self.terminal = terminal
@@ -1644,6 +1648,7 @@ private final class TerminalContainer: NSView {
         addSubview(terminal)
     }
     required init?(coder: NSCoder) { nil }
+    override var mouseDownCanMoveWindow: Bool { false }
     func install(terminal next: SSHShellView) {
         guard terminal !== next else { return }
         terminal.removeFromSuperview()
@@ -1653,7 +1658,24 @@ private final class TerminalContainer: NSView {
     }
     override func layout() {
         super.layout()
-        if !terminal.geometrySuspended, bounds.width >= 200, bounds.height >= 80, terminal.frame != bounds { terminal.frame = bounds }
+        guard !terminal.geometrySuspended else { return }
+        let insetBounds = bounds.insetBy(dx: Self.horizontalInset, dy: Self.verticalInset)
+        let targetFrame = (insetBounds.width >= 200 && insetBounds.height >= 80) ? insetBounds : bounds
+        if targetFrame.width >= 200, targetFrame.height >= 80, terminal.frame != targetFrame {
+            terminal.frame = targetFrame
+        }
+    }
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== terminal {
+            window?.makeFirstResponder(terminal)
+        }
+        terminal.mouseDown(with: event)
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        terminal.rightMouseDown(with: event)
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        terminal.menu(for: event)
     }
 }
 

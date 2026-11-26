@@ -161,6 +161,7 @@ public sealed record SshConnectionOptions
     public SshSessionProfile Profile { get; init; } = SshSessionProfile.Monitor;
     public string? NetdExecutablePath { get; init; }
     public string? MeshControlSocketPath { get; init; }
+    public bool BypassTun { get; init; }
 }
 
 public sealed record SshCommandResult(

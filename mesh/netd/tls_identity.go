@@ -90,6 +90,11 @@ func ParseAndVerifyPeerLeaf(rawCerts [][]byte) (ed25519.PublicKey, *x509.Certifi
 
 // BuildClientTLSConfig builds a TLS 1.3 mTLS config that strictly pins the remote peer's Ed25519 public key.
 func BuildClientTLSConfig(selfCert tls.Certificate, peerNodeID string, expectedPeerPub ed25519.PublicKey) (*tls.Config, error) {
+	return BuildClientTLSConfigWithCache(selfCert, peerNodeID, expectedPeerPub, nil)
+}
+
+// BuildClientTLSConfigWithCache builds a TLS 1.3 mTLS config with optional ClientSessionCache for faster resumption.
+func BuildClientTLSConfigWithCache(selfCert tls.Certificate, peerNodeID string, expectedPeerPub ed25519.PublicKey, cache tls.ClientSessionCache) (*tls.Config, error) {
 	if len(expectedPeerPub) != ed25519.PublicKeySize {
 		return nil, errors.New("invalid expected peer Ed25519 public key")
 	}
@@ -107,6 +112,7 @@ func BuildClientTLSConfig(selfCert tls.Certificate, peerNodeID string, expectedP
 		MaxVersion:         tls.VersionTLS13,
 		NextProtos:         []string{MeshALPN},
 		ServerName:         serverName,
+		ClientSessionCache: cache,
 		InsecureSkipVerify: true, // Verified cryptographically in VerifyPeerCertificate below.
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			gotPub, _, err := ParseAndVerifyPeerLeaf(rawCerts)

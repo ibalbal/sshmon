@@ -172,6 +172,22 @@
             </StackPanel>
             <CheckBox x:Name="AntiIdleToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Direct SSH Proxy-TUN Bypass -->
+          <Grid Margin="0,11">
+            <StackPanel Margin="0,0,16,0">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="直连 SSH 自动绕过本机代理 TUN" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <Border Margin="8,0,0,0" Padding="6,1" CornerRadius="6" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="仅代理型 TUN" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
+                </Border>
+              </StackPanel>
+              <TextBlock Text="检测到 Clash / Mihomo / v2rayN 等全局代理 TUN 时，直连 SSH/SFTP/监控绑定物理网卡直出（不干扰企业 VPN，也不覆盖 ~/.ssh/config 的 ProxyCommand / ProxyJump）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <CheckBox x:Name="SshDirectBypassTunToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+          </Grid>
         </StackPanel>
       </Border>
 

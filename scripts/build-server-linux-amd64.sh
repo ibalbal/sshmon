@@ -47,6 +47,7 @@ ExecStart=/opt/sshmon-server/sshmon-server \
   --db-dsn /opt/sshmon-server/data/sshmon.db \
   --stun-port-1 3478 \
   --stun-port-2 3479 \
+  --udp-relay-port 3480 \
   --static-dir /opt/sshmon-server/web \
   --public-url __PUBLIC_URL__
 Restart=always
@@ -87,10 +88,11 @@ systemctl daemon-reload
 systemctl enable --now sshmon-server
 
 if systemctl is-active --quiet firewalld 2>/dev/null; then
-  echo "==> Opening TCP ${PORT} and UDP 3478-3479 in CentOS firewalld..."
+  echo "==> Opening TCP ${PORT} and UDP 3478-3480 in CentOS firewalld..."
   firewall-cmd --permanent --add-port="${PORT}/tcp" >/dev/null
   firewall-cmd --permanent --add-port=3478/udp >/dev/null
   firewall-cmd --permanent --add-port=3479/udp >/dev/null
+  firewall-cmd --permanent --add-port=3480/udp >/dev/null
   firewall-cmd --reload >/dev/null
 fi
 
@@ -99,7 +101,7 @@ echo "✅ sshmon-server started!"
 systemctl --no-pager --full status sshmon-server | head -n 12
 echo ""
 echo "👉 Web 管理后台与客户端填写地址: ${PUBLIC_URL}"
-echo "⚠️  请确保云服务器厂商控制台【安全组】已放行: TCP ${PORT} 以及 UDP 3478、3479"
+echo "⚠️  请确保云服务器厂商控制台【安全组】已放行: TCP ${PORT} 以及 UDP 3478、3479、3480"
 EOF
 chmod +x "$out_dir/install-centos.sh"
 

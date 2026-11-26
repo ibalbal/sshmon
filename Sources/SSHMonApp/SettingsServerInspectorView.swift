@@ -425,6 +425,32 @@ extension SettingsView {
                         .fixedSize()
                 }
             }
+
+            SettingsCardDivider()
+
+            if draft.peerNodeID == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("建立 SSH 连接 TUN 策略")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(MonitorColor.text)
+                    Text("仅作用于本机建立外层 SSH 通道（跳板机模式下仅影响第一跳），绝不干预连上后远端终端内部的网络与 TUN 配置")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MonitorColor.secondary)
+                    SettingsSegmentedBar(
+                        options: [
+                            (label: "跟随全局", value: SSHTUNBypassPolicy.inherit),
+                            (label: "绕过 TUN", value: SSHTUNBypassPolicy.bypass),
+                            (label: "允许走 TUN", value: SSHTUNBypassPolicy.allowTUN)
+                        ],
+                        selection: $draft.tunBypassPolicy
+                    )
+                }
+            } else {
+                SettingsNote(
+                    text: "组网节点外层链路遵循「组网与设备中心」中的 TUN 绕过开关；连上后对端终端网络按对端本机配置运行，不干预。",
+                    icon: "network"
+                )
+            }
         }
     }
 

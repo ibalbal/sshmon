@@ -16,10 +16,12 @@ namespace SSHMon.Core.Ssh;
 internal sealed class MeshTcpBridge : IAsyncDisposable
 {
     private readonly string _netdPath;
-    private readonly string _controlSocket;
-    private readonly string _peerNodeId;
+    private readonly string? _controlSocket;
+    private readonly string? _peerNodeId;
     private readonly string _targetHost;
     private readonly int _targetPort;
+    private readonly int _directDialTimeoutSeconds;
+    private readonly bool _isDirectDial;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly List<Process> _childProcesses = [];
@@ -50,11 +52,28 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
         _peerNodeId = peerNodeId;
         _targetHost = targetHost;
         _targetPort = targetPort;
+        _isDirectDial = false;
 
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         _acceptLoop = Task.Run(AcceptLoopAsync);
     }
+
+    private MeshTcpBridge(string netdPath, string targetHost, int targetPort, int timeoutSeconds)
+    {
+        _netdPath = netdPath;
+        _targetHost = targetHost;
+        _targetPort = targetPort;
+        _directDialTimeoutSeconds = Math.Clamp(timeoutSeconds, 5, 300);
+        _isDirectDial = true;
+
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start();
+        _acceptLoop = Task.Run(AcceptLoopAsync);
+    }
+
+    public static MeshTcpBridge CreateDirectDial(string netdPath, string targetHost, int targetPort, int timeoutSeconds) =>
+        new(netdPath, targetHost, targetPort, timeoutSeconds);
 
     private async Task AcceptLoopAsync()
     {
@@ -91,13 +110,24 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-            psi.ArgumentList.Add("dial-tcp");
-            psi.ArgumentList.Add("--control-socket");
-            psi.ArgumentList.Add(_controlSocket);
-            psi.ArgumentList.Add("--peer");
-            psi.ArgumentList.Add(_peerNodeId);
-            psi.ArgumentList.Add("--target");
-            psi.ArgumentList.Add($"{_targetHost}:{_targetPort}");
+            if (_isDirectDial)
+            {
+                psi.ArgumentList.Add("direct-dial");
+                psi.ArgumentList.Add("--target");
+                psi.ArgumentList.Add($"{_targetHost}:{_targetPort}");
+                psi.ArgumentList.Add("--timeout");
+                psi.ArgumentList.Add(_directDialTimeoutSeconds.ToString());
+            }
+            else
+            {
+                psi.ArgumentList.Add("dial-tcp");
+                psi.ArgumentList.Add("--control-socket");
+                psi.ArgumentList.Add(_controlSocket!);
+                psi.ArgumentList.Add("--peer");
+                psi.ArgumentList.Add(_peerNodeId!);
+                psi.ArgumentList.Add("--target");
+                psi.ArgumentList.Add($"{_targetHost}:{_targetPort}");
+            }
 
             proc = Process.Start(psi);
             if (proc is null)
@@ -439,6 +469,27 @@ public sealed class SshConnectionFactory
                     options.Server.Port);
                 connectHost = "127.0.0.1";
                 connectPort = meshBridge.LocalPort;
+            }
+            // 2b. Optional Proxy-TUN Bypass for Direct SSH (via sshmon-netd.exe direct-dial; never overrides user ~/.ssh/config ProxyCommand/ProxyJump)
+            else if (options.BypassTun
+                     && !string.IsNullOrWhiteSpace(options.NetdExecutablePath)
+                     && File.Exists(options.NetdExecutablePath))
+            {
+                bool userConfigHasProxy = options.Server.UsesSshConfig
+                    && await SshUserConfigProxyProbe.DefinesProxyAsync(
+                        options.Server.Host,
+                        options.Server.Username,
+                        cancellationToken).ConfigureAwait(false);
+                if (!userConfigHasProxy)
+                {
+                    meshBridge = MeshTcpBridge.CreateDirectDial(
+                        options.NetdExecutablePath,
+                        options.Server.Host.Trim(),
+                        options.Server.Port,
+                        options.Server.ConnectionTimeoutSeconds);
+                    connectHost = "127.0.0.1";
+                    connectPort = meshBridge.LocalPort;
+                }
             }
 
             // 3. Target SSH Connection (with HostKeyAlias isolation when routed through Jump or Mesh)

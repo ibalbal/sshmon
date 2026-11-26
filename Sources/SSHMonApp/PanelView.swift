@@ -18,9 +18,10 @@ struct PanelView: View {
     var sftpExpanded = false
     var terminalCompression: CGFloat = 0
     var visibleColumns: [WorkspaceColumn] = [.monitor]
-    var moveColumn: (Int) -> Void = { _ in }
-    var setColumnPlacement: (WorkspaceColumnPlacement) -> Void = { _ in }
+    var swapVisibleColumns: () -> Void = {}
     var setColumnPreset: ([WorkspaceColumn]) -> Void = { _ in }
+    var onToggleTerminal: (() -> Void)? = nil
+    var onToggleSFTP: (() -> Void)? = nil
     private var workspaceExpanded: Bool { terminalExpanded || sftpExpanded }
     private var horizontalInset: CGFloat { 15 - 3 * terminalCompression }
     @State private var cpuExpanded = false
@@ -105,7 +106,7 @@ struct PanelView: View {
                 Circle().fill(statusColor(at: date)).frame(width: 6, height: 6)
                     .help(terminalExpanded ? "\(cleanLabel(model.title)) · \(demo ? "演示数据" : model.connectionMessage)" : (demo ? "演示数据" : model.connectionMessage))
                     .accessibilityLabel(demo ? "演示数据" : model.connectionMessage)
-                if previewActions != nil {
+                if previewActions != nil || isStandardWindow {
                     Text(cleanLabel(model.title)).font(.system(size: terminalExpanded ? 13 : 15, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle).help(model.title)
                 } else {
@@ -119,44 +120,6 @@ struct PanelView: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: workspaceExpanded ? 1 : 3) {
-                    if !terminalExpanded {
-                        Button {
-                            if let previewActions { previewActions.openTerminal() }
-                            else { model.openTerminal?() }
-                        } label: {
-                            Image(systemName: "terminal").frame(width: 20, height: 22)
-                                .foregroundStyle(MonitorColor.secondary)
-                        }.help(model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端")
-                            .accessibilityLabel("打开 \(cleanLabel(model.title)) SSH 终端")
-                    }
-                    if !sftpExpanded {
-                        Button {
-                            if let previewActions { previewActions.openSFTP() }
-                            else { model.openSFTP?() }
-                        } label: {
-                            Image(systemName: "folder").frame(width: 20, height: 22)
-                                .foregroundStyle(MonitorColor.secondary)
-                        }.help(model.isDemo ? "预览 SFTP 文件管理" : "打开此服务器的 SFTP 文件管理")
-                            .accessibilityLabel("打开 \(cleanLabel(model.title)) SFTP 文件管理")
-                    }
-                    Button { showHistory() } label: {
-                        Image(systemName: "clock.arrow.circlepath").frame(width: 20, height: 22)
-                            .foregroundStyle(model.historyVisible ? MonitorColor.mint : MonitorColor.secondary)
-                    }.help(model.historyVisible ? "收起历史曲线" : "查看 CPU / 内存历史曲线")
-                        .accessibilityLabel("查看历史曲线")
-                    if !demo {
-                        Button {
-                            if model.isMonitoring { model.disconnect() } else { model.connectSelected?() }
-                        } label: {
-                            Image(systemName: model.isMonitoring ? "stop.fill" : "play.fill")
-                                .font(.system(size: 9.5))
-                                .frame(width: 20, height: 22)
-                                .foregroundStyle(model.isMonitoring ? MonitorColor.copper : MonitorColor.mint)
-                        }
-                        .disabled(model.connecting || model.isManagingCredentials || model.isShuttingDown)
-                        .help(model.isMonitoring ? "断开监控连接" : "开始实时监控")
-                        .accessibilityLabel(model.isMonitoring ? "断开监控连接" : "开始实时监控")
-                    }
                     if !isStandardWindow {
                         Button {
                             if let previewActions { previewActions.detach() }
@@ -168,39 +131,39 @@ struct PanelView: View {
                         }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
                             .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
                     }
-                    if visibleColumns.count >= 2 {
-                        WorkspaceColumnLayoutMenu(
-                            column: .monitor,
-                            currentOrder: model.preferences.workspaceColumnOrder,
-                            visibleColumns: visibleColumns,
-                            onMove: moveColumn,
-                            onSelectPlacement: setColumnPlacement,
-                            onSelectPreset: setColumnPreset
-                        )
-                    } else if !workspaceExpanded {
-                        Button { model.showSettings?() } label: {
-                            Image(systemName: "gearshape").frame(width: 20, height: 22)
-                                .foregroundStyle(MonitorColor.secondary)
-                        }.help("服务器设置…").accessibilityLabel("打开服务器设置")
-                    }
                     Menu {
-                        if workspaceExpanded {
-                            Button("服务器设置…") { model.showSettings?() }
-                        }
-                        if !terminalExpanded {
-                            Button("打开 SSH 终端") {
-                                if let previewActions { previewActions.openTerminal() }
-                                else { model.openTerminal?() }
+                        if visibleColumns.count >= 2 {
+                            Menu("工作台排列顺序") {
+                                let normalizedOrder = WorkspaceColumn.normalizedOrder(model.preferences.workspaceColumnOrder)
+                                if visibleColumns.count == 2 {
+                                    Button {
+                                        swapVisibleColumns()
+                                    } label: {
+                                        Label("左右互换当前两栏", systemImage: "arrow.left.arrow.right")
+                                    }
+                                    Divider()
+                                }
+                                ForEach(Array(WorkspaceColumn.presets.enumerated()), id: \.offset) { _, preset in
+                                    let isDefault = preset == WorkspaceColumn.defaultOrder
+                                    let title = WorkspaceColumn.presetTitle(preset) + (isDefault ? "（默认）" : "")
+                                    Button {
+                                        setColumnPreset(preset)
+                                    } label: {
+                                        HStack {
+                                            Text(title)
+                                            if normalizedOrder == preset {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                            Divider()
                         }
-                        if !sftpExpanded {
-                            Button("打开 SFTP 文件管理") {
-                                if let previewActions { previewActions.openSFTP() }
-                                else { model.openSFTP?() }
-                            }
+                        Button("服务器设置…") { model.showSettings?() }
+                        if !isStandardWindow {
+                            Button("复位窗口位置") { resetPosition() }
                         }
-                        if let previewActions { Button("独立显示", action: previewActions.detach) }
-                        Button("复位窗口位置") { resetPosition() }
                         if previewActions == nil && !isStandardWindow {
                             Button(model.preferences.clickThrough ? "恢复交互" : "启用鼠标穿透") { model.updatePreferences { $0.clickThrough.toggle() } }
                         }
@@ -630,42 +593,146 @@ struct PanelView: View {
     }
 
     private func footer(at date: Date) -> some View {
-        HStack(spacing: 5) {
-            if demo { Text("DEMO · 静态示例数据").foregroundStyle(MonitorColor.copper) }
-            else if let sampledAt = model.lastChecked {
-                let seconds = max(0, Int(date.timeIntervalSince(sampledAt)))
-                Text("\(model.isStale(at: date) ? "已过期 · " : "")\(seconds) 秒前采样").foregroundStyle(model.isStale(at: date) ? MonitorColor.copper : MonitorColor.secondary)
-            } else if model.isWaitingToRetry {
-                HStack(spacing: 4) {
-                    Text(model.connectionMessage).foregroundStyle(MonitorColor.copper)
-                    Button("立即重试") { model.connectSelected?() }
-                        .buttonStyle(.plain)
-                        .underline()
-                        .foregroundStyle(MonitorColor.mint)
+        HStack(spacing: 4) {
+            HStack(spacing: 2) {
+                if !demo {
+                    Button {
+                        if model.isMonitoring { model.disconnect() } else { model.connectSelected?() }
+                    } label: {
+                        Image(systemName: model.isMonitoring ? "stop.fill" : "play.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(model.isMonitoring ? MonitorColor.copper : MonitorColor.mint)
+                    }
+                    .buttonStyle(FooterIconButtonStyle())
+                    .disabled(model.connecting || model.isManagingCredentials || model.isShuttingDown)
+                    .help(model.isMonitoring ? "断开监控连接" : "开始实时监控")
+                    .accessibilityLabel(model.isMonitoring ? "断开监控连接" : "开始实时监控")
                 }
-            } else { Text(model.connecting ? "正在等待服务器数据" : "点击顶部开始监控").foregroundStyle(MonitorColor.secondary) }
-            Spacer(minLength: 2)
-            if !model.diagnostic.isEmpty {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(MonitorColor.copper).help(model.diagnostic).accessibilityLabel(model.diagnostic)
+
+                Button {
+                    if let onToggleTerminal { onToggleTerminal() }
+                    else if let previewActions { previewActions.openTerminal() }
+                    else { model.openTerminal?() }
+                } label: {
+                    Image(systemName: terminalExpanded ? "terminal.fill" : "terminal")
+                        .font(.system(size: 10.5, weight: terminalExpanded ? .semibold : .medium))
+                        .foregroundStyle(terminalExpanded ? MonitorColor.mint : MonitorColor.secondary)
+                }
+                .buttonStyle(FooterIconButtonStyle(active: terminalExpanded))
+                .help(
+                    terminalExpanded
+                        ? ((sftpExpanded || !isStandardWindow) ? "收起 SSH 终端面板" : "SSH 终端已打开")
+                        : (model.isDemo ? "预览 SSH 终端" : "打开此服务器的 SSH 终端")
+                )
+                .accessibilityLabel(terminalExpanded ? "SSH 终端（已打开）" : "打开 \(cleanLabel(model.title)) SSH 终端")
+
+                Button {
+                    if let onToggleSFTP { onToggleSFTP() }
+                    else if let previewActions { previewActions.openSFTP() }
+                    else { model.openSFTP?() }
+                } label: {
+                    Image(systemName: sftpExpanded ? "folder.fill" : "folder")
+                        .font(.system(size: 10.5, weight: sftpExpanded ? .semibold : .medium))
+                        .foregroundStyle(sftpExpanded ? MonitorColor.mint : MonitorColor.secondary)
+                }
+                .buttonStyle(FooterIconButtonStyle(active: sftpExpanded))
+                .help(
+                    sftpExpanded
+                        ? ((terminalExpanded || !isStandardWindow) ? "收起 SFTP 文件面板" : "SFTP 文件管理已打开")
+                        : (model.isDemo ? "预览 SFTP 文件管理" : "打开此服务器的 SFTP 文件管理")
+                )
+                .accessibilityLabel(sftpExpanded ? "SFTP 文件管理（已打开）" : "打开 \(cleanLabel(model.title)) SFTP 文件管理")
+
+                Button { toggleHistory() } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 10.5, weight: model.historyVisible ? .semibold : .medium))
+                        .foregroundStyle(model.historyVisible ? MonitorColor.mint : MonitorColor.secondary)
+                }
+                .buttonStyle(FooterIconButtonStyle(active: model.historyVisible))
+                .help(model.historyVisible ? "收起历史曲线" : "查看 CPU / 内存历史曲线")
+                .accessibilityLabel(model.historyVisible ? "收起历史曲线" : "查看历史曲线")
             }
-            if !model.persistenceWarning.isEmpty {
-                Image(systemName: "externaldrive.badge.exclamationmark").foregroundStyle(MonitorColor.copper)
-                    .help(model.persistenceWarning).accessibilityLabel(model.persistenceWarning)
+            .fixedSize()
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 5) {
+                if !model.diagnostic.isEmpty {
+                    Image(systemName: "exclamationmark.circle")
+                        .foregroundStyle(MonitorColor.copper)
+                        .help(model.diagnostic)
+                        .accessibilityLabel(model.diagnostic)
+                }
+                if !model.persistenceWarning.isEmpty {
+                    Image(systemName: "externaldrive.badge.exclamationmark")
+                        .foregroundStyle(MonitorColor.copper)
+                        .help(model.persistenceWarning)
+                        .accessibilityLabel(model.persistenceWarning)
+                }
+                if demo {
+                    Text("DEMO")
+                        .foregroundStyle(MonitorColor.copper)
+                        .help("DEMO · 静态示例数据")
+                } else if let sampledAt = model.lastChecked {
+                    let seconds = max(0, Int(date.timeIntervalSince(sampledAt)))
+                    let stale = model.isStale(at: date)
+                    let compactStatus = workspaceExpanded || previewActions == nil
+                    Text(
+                        compactStatus
+                            ? "\(stale ? "过期 · " : "")\(seconds)s 前"
+                            : "\(stale ? "已过期 · " : "")\(seconds) 秒前采样"
+                    )
+                    .monospacedDigit()
+                    .foregroundStyle(stale ? MonitorColor.copper : MonitorColor.secondary)
+                    .help(model.connectionMessage)
+                } else if model.isWaitingToRetry {
+                    HStack(spacing: 4) {
+                        Text(model.connectionMessage)
+                            .foregroundStyle(MonitorColor.copper)
+                            .truncationMode(.tail)
+                            .help(model.connectionMessage)
+                        Button("重试") { model.connectSelected?() }
+                            .buttonStyle(.plain)
+                            .underline()
+                            .foregroundStyle(MonitorColor.mint)
+                            .fixedSize()
+                            .help("立即重新连接")
+                    }
+                } else {
+                    Text(model.connecting ? "连接中…" : "未监控")
+                        .foregroundStyle(MonitorColor.secondary)
+                        .help(model.connectionMessage)
+                }
+                if previewActions == nil && !workspaceExpanded && !isStandardWindow {
+                    Button { model.updatePreferences { $0.compact.toggle() } } label: {
+                        HStack(spacing: 3) {
+                            Text(model.preferences.compact ? "展开" : "收起")
+                            chevron(!model.preferences.compact)
+                        }
+                    }
+                    .buttonStyle(MonitorControlStyle())
+                    .accessibilityLabel(model.preferences.compact ? "展开面板" : "收起面板")
+                }
             }
-            if previewActions != nil {
-                Image(systemName: "network").foregroundStyle(MonitorColor.secondary).help(model.connectionMessage)
-            } else {
-                Button { model.updatePreferences { $0.compact.toggle() } } label: { HStack(spacing: 3) { Text(model.preferences.compact ? "展开" : "收起"); chevron(!model.preferences.compact) } }
-                    .buttonStyle(MonitorControlStyle()).accessibilityLabel(model.preferences.compact ? "展开面板" : "收起面板")
-            }
-        }.font(.system(size: 9.5)).lineLimit(1).padding(.horizontal, horizontalInset).padding(.vertical, 6)
-            .overlay(alignment: .top) { separator.padding(.horizontal, horizontalInset) }
+        }
+        .font(.system(size: 9.5))
+        .lineLimit(1)
+        .padding(.horizontal, horizontalInset)
+        .padding(.vertical, 5)
+        .overlay(alignment: .top) { separator.padding(.horizontal, horizontalInset) }
     }
 
     private func resetPosition() {
         if let previewActions { previewActions.resetPosition?() } else { model.resetPosition?() }
     }
     private var separator: some View { Rectangle().fill(MonitorColor.line).frame(height: 0.5) }
+    private func toggleHistory() {
+        if model.historyVisible {
+            model.historyVisible = false
+        } else {
+            showHistory()
+        }
+    }
     private func showHistory() {
         if model.preferences.compact && previewActions == nil { model.updatePreferences { $0.compact = false } }
         model.historyVisible = true; model.refreshStoredHistory()
@@ -740,6 +807,37 @@ struct PanelView: View {
     }
     private func demoPoints(_ values: [Double]) -> [MetricPoint] {
         HostState.demoSparklinePoints(values, stepSeconds: 3)
+    }
+}
+
+private struct FooterIconButtonStyle: ButtonStyle {
+    var active = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+    @FocusState private var focused: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 22, height: 22)
+            .background(
+                configuration.isPressed
+                    ? (active ? MonitorColor.mint.opacity(0.24) : MonitorColor.secondary.opacity(0.22))
+                    : hovered && enabled
+                        ? (active ? MonitorColor.mint.opacity(0.20) : MonitorColor.secondary.opacity(0.11))
+                        : (active ? MonitorColor.mint.opacity(0.14) : .clear),
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(focused ? MonitorColor.mint : .clear, lineWidth: 1.5)
+            }
+            .focused($focused)
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .opacity(enabled ? 1 : 0.4)
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 

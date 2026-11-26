@@ -49,6 +49,9 @@ public protocol MeshIPCClientProtocol: Sendable {
     func revokeGrant(grantID: String, timeout: TimeInterval) async throws
     func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo
     func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
+    func upgradePeerDirect(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
+    func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func notifyNetworkChanged(timeout: TimeInterval) async throws
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus
     func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func trustPeerKey(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
@@ -110,6 +113,24 @@ public extension MeshIPCClientProtocol {
     func pingPeer(nodeID: String) async throws -> MeshPeerRuntimeStatus {
         try await pingPeer(nodeID: nodeID, timeout: 15)
     }
+
+    func upgradePeerDirect(nodeID: String, timeout: TimeInterval = 10) async throws -> MeshPeerRuntimeStatus {
+        try await pingPeer(nodeID: nodeID, timeout: timeout)
+    }
+
+    func upgradePeerDirect(nodeID: String) async throws -> MeshPeerRuntimeStatus {
+        try await upgradePeerDirect(nodeID: nodeID, timeout: 10)
+    }
+
+    func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval = 10) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
+    }
+
+    func updateNetPreferences(_ prefs: MeshNetPreferences) async throws -> MeshDaemonStatus {
+        try await updateNetPreferences(prefs, timeout: 10)
+    }
+
+    func notifyNetworkChanged(timeout: TimeInterval = 5) async throws {}
 
     func refreshPeers() async throws -> MeshDaemonStatus {
         try await refreshPeers(timeout: 15)
@@ -253,6 +274,18 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     public func pingPeer(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshPeerRuntimeStatus {
         try await request(method: "POST", path: "/v1/peers/ping", body: MeshPingPeerRequest(nodeId: nodeID), timeout: timeout)
+    }
+
+    public func upgradePeerDirect(nodeID: String, timeout: TimeInterval = 10) async throws -> MeshPeerRuntimeStatus {
+        try await request(method: "POST", path: "/v1/peers/upgrade", body: MeshPingPeerRequest(nodeId: nodeID), timeout: timeout)
+    }
+
+    public func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval = 10) async throws -> MeshDaemonStatus {
+        try await request(method: "PUT", path: "/v1/net-prefs", body: prefs, timeout: timeout)
+    }
+
+    public func notifyNetworkChanged(timeout: TimeInterval = 5) async throws {
+        let _: MeshOKResponse = try await request(method: "POST", path: "/v1/network-changed", body: EmptyBody(), timeout: timeout)
     }
 
     public func refreshPeers(timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {

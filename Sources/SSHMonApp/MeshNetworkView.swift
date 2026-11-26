@@ -330,6 +330,15 @@ struct MeshNetworkView: View {
                         .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                     }
 
+                    if node.online && peer.linkType == .relay {
+                        Button(pinging ? "打洞中…" : "尝试直连") {
+                            Task { await mesh.upgradePeerDirect(nodeID: node.id) }
+                        }
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                        .disabled(pinging)
+                        .help("立即发起 P2P 打洞并无缝切换直连")
+                    }
+
                     SettingsInlineIconButton(
                         symbol: pinging ? "hourglass" : "gauge.with.dots.needle.67percent",
                         tint: MonitorColor.mint,
@@ -580,8 +589,104 @@ struct MeshNetworkView: View {
                     }
                 }
             }
+
+            SettingsInspectorGroup("P2P 直连与加速策略") {
+                SettingsInspectorRow(
+                    "组网与服务端通信绕过系统 TUN",
+                    subtitle: "默认开启；仅软件与协调服务端、STUN 及 P2P/中继外层通信经物理网卡直连并跳过 Fake-IP，绝不干预本机或远端终端内部网络，也不改变 P2P/加密中继策略"
+                ) {
+                    Toggle("组网绕过系统 TUN", isOn: Binding(
+                        get: { mesh.status.netPrefs.bypassTun },
+                        set: { enabled in
+                            var next = mesh.status.netPrefs
+                            next.bypassTun = enabled
+                            Task { await mesh.updateNetPreferences(next) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(mesh.isBusy)
+                }
+
+                SettingsCardDivider()
+
+                SettingsInspectorRow(
+                    "路由器自动端口映射（UPnP / NAT-PMP / PCP）",
+                    subtitle: portMapSubtitle
+                ) {
+                    Toggle("自动端口映射", isOn: Binding(
+                        get: { mesh.status.netPrefs.enablePortMap },
+                        set: { enabled in
+                            var next = mesh.status.netPrefs
+                            next.enablePortMap = enabled
+                            Task { await mesh.updateNetPreferences(next) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(mesh.isBusy)
+                }
+
+                SettingsCardDivider()
+
+                SettingsInspectorRow(
+                    "辅助公共 STUN 穿透探测",
+                    subtitle: "跨 IP 识别对称型 NAT，并在自建服务器 UDP 3478/3479 未开放时自动兜底发现公网端口"
+                ) {
+                    Toggle("辅助公共 STUN 探测", isOn: Binding(
+                        get: { mesh.status.netPrefs.enablePublicStun },
+                        set: { enabled in
+                            var next = mesh.status.netPrefs
+                            next.enablePublicStun = enabled
+                            Task { await mesh.updateNetPreferences(next) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(mesh.isBusy)
+                }
+
+                SettingsCardDivider()
+
+                SettingsInspectorRow(
+                    "仅允许 P2P 直连（禁用服务器中继）",
+                    subtitle: mesh.status.udpRelayActive
+                        ? "当前高速 UDP 中继兜底就绪；开启本项后若打洞失败将直接报错，绝不占用服务器中继带宽"
+                        : "开启后若打洞失败将直接提示错误，绝不回落消耗协调服务器中继带宽"
+                ) {
+                    Toggle("仅允许 P2P 直连", isOn: Binding(
+                        get: { mesh.status.netPrefs.directOnly },
+                        set: { enabled in
+                            var next = mesh.status.netPrefs
+                            next.directOnly = enabled
+                            Task { await mesh.updateNetPreferences(next) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(mesh.isBusy)
+                }
+            }
         }
         .frame(maxWidth: 720)
+    }
+
+    private var portMapSubtitle: String {
+        let status = mesh.status.portMapStatus.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !mesh.status.netPrefs.enablePortMap || status == "disabled" {
+            return "已关闭；仅依赖 STUN 双向打洞建立直连"
+        }
+        if status.hasPrefix("upnp:") || status.hasPrefix("natpmp:") || status.hasPrefix("pcp:") {
+            return "已自动映射本机加密 UDP 端口（\(status)），显著提升跨网 P2P 直连率"
+        }
+        if status == "unavailable" {
+            return "当前路由器未开启 UPnP/NAT-PMP，已静默跳过并自动使用 STUN 打洞"
+        }
+        return "默认开启，仅映射本机单条加密 UDP 端口，不修改路由器管理密码或全局配置"
     }
 
     // MARK: - Tab 3: Calm Shares & Grants

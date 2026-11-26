@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-func TestDaemonVersionIs077(t *testing.T) {
-	if DaemonVersion != "0.7.7" {
-		t.Fatalf("expected DaemonVersion 0.7.7, got %q", DaemonVersion)
+func TestDaemonVersionIs079(t *testing.T) {
+	if DaemonVersion != "0.7.9" {
+		t.Fatalf("expected DaemonVersion 0.7.9, got %q", DaemonVersion)
 	}
 }
 

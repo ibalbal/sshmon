@@ -645,8 +645,41 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public struct MeshNetPreferences: Codable, Equatable, Sendable {
+    public var enablePortMap: Bool
+    public var enablePublicStun: Bool
+    public var directOnly: Bool
+    public var bypassTun: Bool
+    public var publicStunServers: [String]
+
+    public init(enablePortMap: Bool = true,
+                enablePublicStun: Bool = true,
+                directOnly: Bool = false,
+                bypassTun: Bool = true,
+                publicStunServers: [String] = []) {
+        self.enablePortMap = enablePortMap
+        self.enablePublicStun = enablePublicStun
+        self.directOnly = directOnly
+        self.bypassTun = bypassTun
+        self.publicStunServers = publicStunServers
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enablePortMap, enablePublicStun, directOnly, bypassTun, publicStunServers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enablePortMap = try c.decodeIfPresent(Bool.self, forKey: .enablePortMap) ?? true
+        enablePublicStun = try c.decodeIfPresent(Bool.self, forKey: .enablePublicStun) ?? true
+        directOnly = try c.decodeIfPresent(Bool.self, forKey: .directOnly) ?? false
+        bypassTun = try c.decodeIfPresent(Bool.self, forKey: .bypassTun) ?? true
+        publicStunServers = try c.decodeIfPresent([String].self, forKey: .publicStunServers) ?? []
+    }
+}
+
 public struct MeshDaemonStatus: Codable, Equatable, Sendable {
-    public static let minimumRequiredDaemonVersion = "0.7.6"
+    public static let minimumRequiredDaemonVersion = "0.7.9"
 
     public var running: Bool
     public var version: String
@@ -658,6 +691,9 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     public var selfPublicKey: String
     public var selfNatType: MeshNATType
     public var selfPolicy: MeshNodeSelfPolicy
+    public var netPrefs: MeshNetPreferences
+    public var portMapStatus: String
+    public var udpRelayActive: Bool
     public var user: MeshUserInfo?
     public var peers: [MeshPeerRuntimeStatus]
     public var myShares: [MeshShareCodeInfo]
@@ -673,6 +709,9 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
                 selfPublicKey: String = "",
                 selfNatType: MeshNATType = .unknown,
                 selfPolicy: MeshNodeSelfPolicy = MeshNodeSelfPolicy(),
+                netPrefs: MeshNetPreferences = MeshNetPreferences(),
+                portMapStatus: String = "",
+                udpRelayActive: Bool = false,
                 user: MeshUserInfo? = nil,
                 peers: [MeshPeerRuntimeStatus] = [],
                 myShares: [MeshShareCodeInfo] = [],
@@ -687,6 +726,9 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         self.selfPublicKey = selfPublicKey
         self.selfNatType = selfNatType
         self.selfPolicy = selfPolicy
+        self.netPrefs = netPrefs
+        self.portMapStatus = portMapStatus
+        self.udpRelayActive = udpRelayActive
         self.user = user
         self.peers = peers
         self.myShares = myShares
@@ -733,6 +775,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case running, version, pid, loggedIn, serverUrl, signalConnected
         case selfNodeId, selfPublicKey, selfNatType, selfPolicy
+        case netPrefs, portMapStatus, udpRelayActive
         case user, peers, myShares, receivedGrants
     }
 
@@ -748,6 +791,9 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         selfPublicKey = try c.decodeIfPresent(String.self, forKey: .selfPublicKey) ?? ""
         selfNatType = try c.decodeIfPresent(MeshNATType.self, forKey: .selfNatType) ?? .unknown
         selfPolicy = try c.decodeIfPresent(MeshNodeSelfPolicy.self, forKey: .selfPolicy) ?? MeshNodeSelfPolicy()
+        netPrefs = try c.decodeIfPresent(MeshNetPreferences.self, forKey: .netPrefs) ?? MeshNetPreferences()
+        portMapStatus = try c.decodeIfPresent(String.self, forKey: .portMapStatus) ?? ""
+        udpRelayActive = try c.decodeIfPresent(Bool.self, forKey: .udpRelayActive) ?? false
         user = try c.decodeIfPresent(MeshUserInfo.self, forKey: .user)
         peers = try c.decodeIfPresent([MeshPeerRuntimeStatus].self, forKey: .peers) ?? []
         myShares = try c.decodeIfPresent([MeshShareCodeInfo].self, forKey: .myShares) ?? []

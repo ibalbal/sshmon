@@ -53,6 +53,12 @@ public partial class ServerEditorDialog : Window
             PrivateKeyPathInput.Text = existing.PrivateKeyPath;
             TimeoutInput.Text = existing.ConnectionTimeoutSeconds.ToString();
             UsesSshConfigCheck.IsChecked = existing.UsesSshConfig;
+            TunBypassPolicyCombo.SelectedIndex = existing.TunBypassPolicy switch
+            {
+                SshTunBypassPolicy.Bypass => 1,
+                SshTunBypassPolicy.FollowSystem => 2,
+                _ => 0
+            };
 
             if (existing.JumpChannelId is Guid jid)
             {
@@ -118,6 +124,10 @@ public partial class ServerEditorDialog : Window
         EndpointGrid.IsEnabled = !isPeerSelf;
         EndpointGrid.Opacity = isPeerSelf ? 0.45 : 1.0;
         AuthCard.Visibility = isPeerSelf ? Visibility.Collapsed : Visibility.Visible;
+        if (TunBypassPolicyRow is not null)
+        {
+            TunBypassPolicyRow.Visibility = (!isJump && !isMesh) ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         bool isPwd = AuthPasswordRadio.IsChecked == true;
         bool isKey = AuthKeyRadio.IsChecked == true;
@@ -188,6 +198,13 @@ public partial class ServerEditorDialog : Window
                 ? AuthenticationMethod.PrivateKey
                 : AuthenticationMethod.Agent;
 
+        SshTunBypassPolicy tunPolicy = TunBypassPolicyCombo.SelectedIndex switch
+        {
+            1 => SshTunBypassPolicy.Bypass,
+            2 => SshTunBypassPolicy.FollowSystem,
+            _ => SshTunBypassPolicy.Inherit
+        };
+
         var candidate = new ServerDefinition
         {
             Id = _editingId,
@@ -201,7 +218,8 @@ public partial class ServerEditorDialog : Window
             ConnectionTimeoutSeconds = timeout,
             JumpChannelId = jumpId,
             PeerNodeId = peerId,
-            IsPeerSelfHost = isPeerSelf
+            IsPeerSelfHost = isPeerSelf,
+            TunBypassPolicy = tunPolicy
         };
 
         string? validation = candidate.Validate();

@@ -72,6 +72,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     private bool _clickThroughEnabled;
     private bool _preventSleepEnabled;
     private bool _cloudSyncEnabled = true;
+    private bool _sshDirectBypassTun = true;
 
     private MeshDaemonStatus? _meshStatus;
     private string _backupStatusMessage = string.Empty;
@@ -128,6 +129,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         _themeMode = _settings.DefaultPanelPreferences.Appearance;
         _cloudSyncEnabled = _settings.CloudSnapshotSyncEnabled;
         _preventSleepEnabled = _settings.PreventSleepWhenConnector;
+        _sshDirectBypassTun = _settings.SshDirectBypassTun;
 
         if (OperatingSystem.IsWindows())
         {
@@ -413,6 +415,18 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             {
                 _meshController.SetCloudSnapshotSyncEnabled(value);
                 PersistSettings(s => s with { CloudSnapshotSyncEnabled = value });
+            }
+        }
+    }
+
+    public bool SshDirectBypassTun
+    {
+        get => _sshDirectBypassTun;
+        set
+        {
+            if (SetField(ref _sshDirectBypassTun, value))
+            {
+                PersistSettings(s => s with { SshDirectBypassTun = value });
             }
         }
     }
@@ -1501,6 +1515,48 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         }
     }
 
+    public async Task<(bool Ok, string Message)> UpgradeMeshPeerDirectAsync(string nodeId)
+    {
+        if (IsDemoMode && !_meshController.Status.LoggedIn)
+        {
+            await Task.Delay(150).ConfigureAwait(false);
+            return (true, $"已尝试触发直连升级 ({nodeId})");
+        }
+
+        try
+        {
+            var peer = await _meshController.UpgradePeerDirectAsync(nodeId).ConfigureAwait(false);
+            Dispatch(() => MeshStatus = _meshController.Status);
+            return (true, peer.LinkType == MeshLinkType.Direct
+                ? $"已升级为 P2P 直连（{peer.RttMillis}ms）"
+                : $"已触发直连探测，当前：{MeshDaemonController.FormatLinkBadge(peer)}");
+        }
+        catch (Exception ex)
+        {
+            return (false, SshOutputSanitizer.CleanSingleLine(ex.Message));
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> UpdateMeshNetPreferencesAsync(MeshNetPreferences prefs)
+    {
+        if (IsDemoMode && !_meshController.Status.LoggedIn)
+        {
+            Dispatch(() => MeshStatus = (MeshStatus ?? _demoFleet.DemoMeshStatus) with { NetPrefs = prefs });
+            return (true, "Demo NAT 穿透与绕过偏好已更新。");
+        }
+
+        try
+        {
+            await _meshController.UpdateNetPreferencesAsync(prefs).ConfigureAwait(false);
+            Dispatch(() => MeshStatus = _meshController.Status);
+            return (true, "NAT 穿透与 TUN 绕过设置已即时生效。");
+        }
+        catch (Exception ex)
+        {
+            return (false, SshOutputSanitizer.CleanSingleLine(ex.Message));
+        }
+    }
+
     public void AddPeerSelfAsServer(MeshPeerRuntimeStatus peer)
     {
         var server = new ServerDefinition
@@ -1709,7 +1765,12 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
     private void RecoverAfterWakeOrNetworkChange()
     {
-        if (IsDemoMode || _disposed) return;
+        if (_disposed) return;
+
+        // Immediately notify sshmon-netd so it invalidates TUN bypass caches and re-punches P2P holes.
+        _ = _meshController.NotifyNetworkChangedAsync();
+
+        if (IsDemoMode) return;
 
         foreach (var host in HostItems.Where(h => h.IsMonitoringDesired && !h.IsOnline).ToList())
         {
@@ -1869,6 +1930,23 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             };
         }
 
+        bool bypassTun = false;
+        string? directDialNetdPath = null;
+        if (jump is null && server.ShouldBypassTun(_sshDirectBypassTun))
+        {
+            string resolvedNetd = MeshDaemonController.ResolveDefaultNetdPath();
+            if (!string.IsNullOrWhiteSpace(resolvedNetd) && File.Exists(resolvedNetd))
+            {
+                bool userHasProxy = server.UsesSshConfig
+                    && await SshUserConfigProxyProbe.DefinesProxyAsync(server.Host, server.Username).ConfigureAwait(false);
+                if (!userHasProxy)
+                {
+                    bypassTun = true;
+                    directDialNetdPath = resolvedNetd;
+                }
+            }
+        }
+
         return new TermSshOptions
         {
             Host = server.Host.Trim(),
@@ -1878,7 +1956,9 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             PrivateKeyPath = keyPath,
             PrivateKeyPassphrase = keyPassphrase,
             ConnectTimeout = TimeSpan.FromSeconds(server.ConnectionTimeoutSeconds),
-            JumpHost = jumpOptions
+            JumpHost = jumpOptions,
+            BypassTun = bypassTun,
+            DirectDialNetdPath = directDialNetdPath
         };
     }
 
@@ -1893,7 +1973,8 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             Profile = profile,
             AllowsAuthenticationInteraction = allowInteraction,
             NetdExecutablePath = MeshDaemonController.ResolveDefaultNetdPath(),
-            MeshControlSocketPath = _meshController.ControlSocketPath
+            MeshControlSocketPath = _meshController.ControlSocketPath,
+            BypassTun = server.ShouldBypassTun(_sshDirectBypassTun)
         };
 
     private IReadOnlyList<MeshScalarHostSnapshot> CollectMeshScalarSnapshots() =>

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"runtime"
@@ -141,6 +142,7 @@ type Daemon struct {
 	selfNAT         proto.NATType
 	selfEndpoints   []proto.CandidateEndpoint
 	selfLANSubnets  []string
+	netPrefs        proto.NetPreferences
 	peers           map[string]proto.NodeInfo
 	punchPeers      map[string]proto.NodeInfo // cross-account grantees introduced via server-verified punch_start
 	peerMeta        map[string]*peerRuntimeMeta
@@ -150,14 +152,17 @@ type Daemon struct {
 	myShares        []proto.ShareCodeInfo
 	receivedGrants  []proto.ShareGrantInfo
 
-	magicsock     *MagicSock
-	quicTransport *quic.Transport
-	quicListener  *quic.Listener
+	magicsock       *MagicSock
+	portMapper      *PortMapper
+	tlsSessionCache tls.ClientSessionCache
+	quicTransport   *quic.Transport
+	quicListener    *quic.Listener
 
-	connMu         sync.Mutex
-	activeConns    map[string]*peerConnEntry
-	dialLocks      map[string]*sync.Mutex
-	upgradingPeers map[string]chan struct{}
+	connMu            sync.Mutex
+	activeConns       map[string]*peerConnEntry
+	dialLocks         map[string]*sync.Mutex
+	upgradingPeers    map[string]chan struct{}
+	directUpgradeSubs map[string][]chan struct{}
 
 	aclMu         sync.Mutex
 	nextStreamSeq uint64
@@ -174,6 +179,7 @@ type Daemon struct {
 	signalMetricsNs     atomic.Int64
 	signalMetricsWakeCh chan struct{}
 
+	httpTransport       *http.Transport
 	httpClient          *http.Client
 	wsDialer            *websocket.Dialer
 	controlLn           net.Listener
@@ -212,6 +218,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	netPrefs := loadNetPreferences(cfg.StateDir)
 	d := &Daemon{
 		cfg:                 cfg,
 		metricsInterval:     cfg.MetricsInterval,
@@ -224,6 +231,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		tlsCert:             tlsCert,
 		session:             sess,
 		selfNAT:             proto.NATUnknown,
+		netPrefs:            netPrefs,
 		peers:               make(map[string]proto.NodeInfo),
 		punchPeers:          make(map[string]proto.NodeInfo),
 		peerMeta:            make(map[string]*peerRuntimeMeta),
@@ -232,16 +240,31 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		peerKeyConflict:     make(map[string]bool),
 		myShares:            []proto.ShareCodeInfo{},
 		receivedGrants:      []proto.ShareGrantInfo{},
+		tlsSessionCache:     tls.NewLRUClientSessionCache(64),
 		activeConns:         make(map[string]*peerConnEntry),
 		dialLocks:           make(map[string]*sync.Mutex),
 		upgradingPeers:      make(map[string]chan struct{}),
+		directUpgradeSubs:   make(map[string][]chan struct{}),
 		revokedGrants:       make(map[string]bool),
 		revokedShares:       make(map[string]bool),
 		grantStreams:        make(map[uint64]*activeGrantStream),
 		ptyManager:          newPTYSessionManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
-		httpClient:          &http.Client{Timeout: 12 * time.Second},
-		wsDialer:            &websocket.Dialer{HandshakeTimeout: 8 * time.Second},
+	}
+	d.httpTransport = &http.Transport{
+		DialContext:         d.dialServerContext,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        16,
+		IdleConnTimeout:     60 * time.Second,
+		TLSHandshakeTimeout: 8 * time.Second,
+	}
+	d.httpClient = &http.Client{
+		Timeout:   12 * time.Second,
+		Transport: d.httpTransport,
+	}
+	d.wsDialer = &websocket.Dialer{
+		HandshakeTimeout: 8 * time.Second,
+		NetDialContext:   d.dialServerContext,
 	}
 	d.signalMetricsNs.Store(int64(cfg.SignalMetricsInterval))
 
@@ -257,10 +280,12 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	ms.SetRelayAuthProvider(d.provideRelayAuth)
+	ms.SetBypassTUN(netPrefs.BypassTUN && sess.ServerURL != "" && !isLoopbackServerURL(sess.ServerURL))
 	d.magicsock = ms
+	d.portMapper = NewPortMapper(ms.UDPPort(), netPrefs.EnablePortMap)
 
-	// Discover initial local interface candidates and LAN subnets immediately
-	cands, subnets, hasIPv6 := DiscoverLocalInterfaces(ms.UDPPort())
+	// Discover initial local interface candidates and LAN subnets immediately (with accurate dual IPv4/IPv6 ports)
+	cands, subnets, hasIPv6 := DiscoverLocalInterfacesDualPort(ms.UDPPort(), ms.UDP6Port())
 	d.selfEndpoints = cands
 	d.selfLANSubnets = subnets
 	if hasIPv6 {
@@ -285,6 +310,26 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 }
 
 func defaultQUICConfig() *quic.Config {
+	return directQUICConfig()
+}
+
+func directQUICConfig() *quic.Config {
+	return &quic.Config{
+		HandshakeIdleTimeout:           6 * time.Second,
+		MaxIdleTimeout:                 180 * time.Second,
+		KeepAlivePeriod:                15 * time.Second,
+		InitialStreamReceiveWindow:     4 * 1024 * 1024,
+		MaxStreamReceiveWindow:         32 * 1024 * 1024,
+		InitialConnectionReceiveWindow: 8 * 1024 * 1024,
+		MaxConnectionReceiveWindow:     64 * 1024 * 1024,
+		MaxIncomingStreams:             256,
+		MaxIncomingUniStreams:          64,
+		InitialPacketSize:              1200,
+		DisablePathMTUDiscovery:        false,
+	}
+}
+
+func relayQUICConfig() *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout:           6 * time.Second,
 		MaxIdleTimeout:                 180 * time.Second,
@@ -305,6 +350,18 @@ func (d *Daemon) Start() error {
 	go func() {
 		defer d.wg.Done()
 		d.acceptQUICLoop()
+	}()
+
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.runRelayRecoveryLoop()
+	}()
+
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.runNATKeepaliveLoop()
 	}()
 
 	if d.cfg.ControlSocket != "" {
@@ -334,6 +391,10 @@ func (d *Daemon) Close() error {
 		d.RequestShutdown()
 		d.cancel()
 		d.stopSignalLoop()
+
+		if d.portMapper != nil {
+			d.portMapper.Close()
+		}
 
 		if d.controlSrv != nil {
 			ctx, c := context.WithTimeout(context.Background(), 2*time.Second)
@@ -850,7 +911,7 @@ func (d *Daemon) serveInboundConn(conn quic.Connection) {
 const (
 	syncDirectUpgradeTimeout = 2500 * time.Millisecond
 	bgDirectUpgradeTimeout   = 4 * time.Second
-	relayUpgradePunchWait    = 320 * time.Millisecond
+	relayUpgradePunchWait    = 900 * time.Millisecond
 )
 
 func streamPrefersDirect(kind proto.StreamKind) bool {
@@ -1087,19 +1148,19 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 	// (also wakes target node's /relay WebSocket via punch_start!)
 	d.triggerHolePunch(peer)
 
-	// Step 1.5: Fast P2P Direct Head-Start!
-	// Existing QUIC streams (such as SSH ControlMaster TCP streams or long-lived PEER_PTY shells)
-	// cannot migrate across quic.Connection instances once opened on RelayAddr. Whenever the peer
-	// advertises direct UDP candidate endpoints (LAN / IPv6 / STUN) or a learned direct address,
-	// give SMDC Disco hole-punching a 450ms head-start BEFORE dialing the WebSocket relay so both
-	// LAN (<3ms) and WAN Cone-NAT (cloud punch_request -> punch_start -> reverse PING/PONG ~120-350ms)
-	// sessions land on native LinkDirect from stream #1! (0-endpoint peers skip with 0ms delay.)
+	// Step 1.5: Adaptive P2P Direct Head-Start!
+	// LAN (<3ms), IPv6 (<40ms), and Cone-NAT (~120-450ms) return immediately upon the first SMDC PONG;
+	// allowing up to 1800ms before Relay fallback lets WAN symmetric/birthday/high-RTT hole-punching
+	// land directly on native LinkDirect from stream #1 instead of unnecessarily pinning streams on Relay.
+	directOnly := d.GetNetPreferences().DirectOnly
+	relayAllowed := !directOnly && d.magicsock.HasRelay()
+
 	var headStartElapsed time.Duration
 	hasDirectCandidates := len(peer.Endpoints) > 0 || d.magicsock.learnedCandidateAddr(peer.ID) != nil
-	if hasDirectCandidates && d.magicsock.HasRelay() {
-		headStart := 450 * time.Millisecond
+	if hasDirectCandidates && relayAllowed {
+		headStart := 1800 * time.Millisecond
 		if !d.signalConnected.Load() {
-			headStart = 180 * time.Millisecond
+			headStart = 350 * time.Millisecond
 		}
 		tHead := time.Now()
 		hsCtx, cancelHS := context.WithTimeout(ctx, headStart)
@@ -1120,10 +1181,10 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 		}
 	}
 
-	// Step 2: Relay fallback! If relay is configured and direct head-start did not yield a path yet,
-	// dial QUIC over RelayAddr immediately while punch continues in background for subsequent streams.
+	// Step 2: Relay fallback! If relay is allowed and direct head-start did not yield a path yet,
+	// dial QUIC over RelayAddr (stateless UDP relay preferred, WSS /relay fallback) while punch continues in background.
 	var lastRelayErr error
-	if d.magicsock.HasRelay() {
+	if relayAllowed {
 		relayDst := RelayAddr{NodeID: peer.ID}
 		for relayAttempt := 0; relayAttempt < 2; relayAttempt++ {
 			if relayAttempt == 1 {
@@ -1153,9 +1214,9 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 			cancel()
 			if rerr == nil {
 				entry := d.installActiveConn(peer.ID, rConn, proto.LinkRelay, relayDst.String(), -1)
-				// Also watch for direct P2P upgrade in background if hole-punch completes shortly after!
+				// Watch for direct P2P upgrade in background (continuous recovery loop also retries every 30s)
 				go func(pid string) {
-					waitCtx, cancelWait := context.WithTimeout(d.ctx, 10*time.Second)
+					waitCtx, cancelWait := context.WithTimeout(d.ctx, 20*time.Second)
 					defer cancelWait()
 					if addr, err := d.magicsock.WaitDirectAddr(waitCtx, pid); err == nil && addr != nil {
 						d.tryUpgradeToDirect(d.ctx, pid, addr)
@@ -1170,9 +1231,11 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 		}
 	}
 
-	// Step 3: Direct P2P wait (when no relay is configured or relay temporarily failed)
+	// Step 3: Direct P2P wait (when DirectOnly, no relay is configured, or relay temporarily failed)
 	waitDur := 6 * time.Second
-	if lastRelayErr != nil {
+	if directOnly {
+		waitDur = 4500 * time.Millisecond
+	} else if lastRelayErr != nil {
 		waitDur = 3500 * time.Millisecond
 	} else if !d.signalConnected.Load() && len(peer.Endpoints) > 0 {
 		waitDur = 300 * time.Millisecond
@@ -1207,6 +1270,9 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 	}
 
 	if len(candidateAddrs) == 0 && lastRelayErr == nil {
+		if directOnly {
+			return nil, fmt.Errorf("已开启「仅允许 P2P 直连」模式，未发现对端 %s 可直连候选地址", peer.ID)
+		}
 		return nil, fmt.Errorf("unreachable peer %s: no direct path and no relay available", peer.ID)
 	}
 
@@ -1232,7 +1298,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 	}
 
 	// Step 4: Final fast Relay retry in case target peer finished reconnecting /relay during Step 3
-	if d.magicsock.HasRelay() && ctx.Err() == nil {
+	if relayAllowed && ctx.Err() == nil {
 		relayDst := RelayAddr{NodeID: peer.ID}
 		relayCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		rConn, rerr := d.dialQUIC(relayCtx, peer.ID, relayDst, expectedPub)
@@ -1247,6 +1313,9 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 	}
 
 	if lastDirectErr != nil {
+		if directOnly {
+			return nil, fmt.Errorf("已开启「仅允许 P2P 直连」模式，未能打通直连路径 (%s): %v", lastDirectAddr, lastDirectErr)
+		}
 		msg := fmt.Sprintf("dial direct quic to %s (%s): %v", peer.ID, lastDirectAddr, lastDirectErr)
 		if lastRelayErr != nil {
 			msg += fmt.Sprintf(" (relay fallback also failed: %v)", lastRelayErr)
@@ -1263,14 +1332,18 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, preferD
 }
 
 func (d *Daemon) dialQUIC(ctx context.Context, peerID string, addr net.Addr, expectedPub ed25519.PublicKey) (quic.Connection, error) {
-	if ua, ok := addr.(*net.UDPAddr); ok {
-		addr = canonicalizeUDPAddr(ua)
+	qCfg := directQUICConfig()
+	switch a := addr.(type) {
+	case RelayAddr, *RelayAddr:
+		qCfg = relayQUICConfig()
+	case *net.UDPAddr:
+		addr = canonicalizeUDPAddr(a)
 	}
-	clientTLS, err := BuildClientTLSConfig(d.tlsCert, peerID, expectedPub)
+	clientTLS, err := BuildClientTLSConfigWithCache(d.tlsCert, peerID, expectedPub, d.tlsSessionCache)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := d.quicTransport.Dial(ctx, addr, clientTLS, defaultQUICConfig())
+	conn, err := d.quicTransport.Dial(ctx, addr, clientTLS, qCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -1283,6 +1356,35 @@ func (d *Daemon) dialQUIC(ctx context.Context, peerID string, addr net.Addr, exp
 	return conn, nil
 }
 
+// subscribeDirectUpgrade registers a one-shot channel closed as soon as peerID upgrades onto LinkDirect.
+func (d *Daemon) subscribeDirectUpgrade(peerID string) (<-chan struct{}, func()) {
+	ch := make(chan struct{})
+	d.connMu.Lock()
+	if cur := d.activeConns[peerID]; cur != nil && cur.linkType == proto.LinkDirect && cur.conn.Context().Err() == nil && !cur.draining.Load() {
+		close(ch)
+		d.connMu.Unlock()
+		return ch, func() {}
+	}
+	d.directUpgradeSubs[peerID] = append(d.directUpgradeSubs[peerID], ch)
+	d.connMu.Unlock()
+
+	unsub := func() {
+		d.connMu.Lock()
+		subs := d.directUpgradeSubs[peerID]
+		for i, s := range subs {
+			if s == ch {
+				d.directUpgradeSubs[peerID] = append(subs[:i], subs[i+1:]...)
+				break
+			}
+		}
+		if len(d.directUpgradeSubs[peerID]) == 0 {
+			delete(d.directUpgradeSubs, peerID)
+		}
+		d.connMu.Unlock()
+	}
+	return ch, unsub
+}
+
 func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType proto.LinkType, remoteAddr string, rtt time.Duration) *peerConnEntry {
 	entry := &peerConnEntry{
 		conn:       conn,
@@ -1290,6 +1392,7 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 		remoteAddr: remoteAddr,
 	}
 	var old *peerConnEntry
+	var notifySubs []chan struct{}
 	d.connMu.Lock()
 	old = d.activeConns[peerID]
 	// Never downgrade an already healthy LinkDirect connection to LinkRelay!
@@ -1299,10 +1402,17 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 		return old
 	}
 	d.activeConns[peerID] = entry
+	if linkType == proto.LinkDirect {
+		notifySubs = d.directUpgradeSubs[peerID]
+		delete(d.directUpgradeSubs, peerID)
+	}
 	d.connMu.Unlock()
 
 	if old != nil && old != entry {
 		old.startDrain()
+	}
+	for _, ch := range notifySubs {
+		close(ch)
 	}
 
 	rttMS := int64(-1)
@@ -1609,6 +1719,7 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 	selfPub := d.identity.PublicKey
 	selfPol := cloneSelfPolicy(d.identity.SelfPolicy)
 	selfNAT := d.selfNAT
+	netPrefs := d.netPrefs
 	loggedIn := d.session.LoggedIn
 	serverURL := d.session.ServerURL
 	var userCopy *proto.UserInfo
@@ -1630,6 +1741,12 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 		peerStatuses = append(peerStatuses, d.GetPeerStatus(pid))
 	}
 
+	portMapStatus := "disabled"
+	if d.portMapper != nil {
+		portMapStatus = d.portMapper.StatusString()
+	}
+	udpRelayActive := d.magicsock != nil && d.magicsock.IsUDPRelayActive()
+
 	return proto.DaemonStatus{
 		Running:         true,
 		Version:         DaemonVersion,
@@ -1641,6 +1758,9 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 		SelfPublicKey:   selfPub,
 		SelfNATType:     selfNAT,
 		SelfPolicy:      selfPol,
+		NetPrefs:        netPrefs,
+		PortMapStatus:   portMapStatus,
+		UDPRelayActive:  udpRelayActive,
 		User:            userCopy,
 		Peers:           peerStatuses,
 		MyShares:        myShares,
@@ -1702,10 +1822,312 @@ func defaultSTUNAddrsForServer(serverURL string, override1, override2 string) (s
 	return s1, s2
 }
 
+func isLoopbackServerURL(serverURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(serverURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	h := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	if h == "localhost" {
+		return true
+	}
+	if ip, perr := netip.ParseAddr(h); perr == nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+func (d *Daemon) GetNetPreferences() proto.NetPreferences {
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	out := d.netPrefs
+	if len(d.netPrefs.PublicSTUNServers) > 0 {
+		out.PublicSTUNServers = append([]string(nil), d.netPrefs.PublicSTUNServers...)
+	}
+	return out
+}
+
+func (d *Daemon) isBypassTUNEnabled() bool {
+	d.stateMu.RLock()
+	enabled := d.netPrefs.BypassTUN
+	d.stateMu.RUnlock()
+	return enabled
+}
+
+func (d *Daemon) dialServerContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return dialContextBypassTUN(ctx, network, addr, d.isBypassTUNEnabled())
+}
+
+func (d *Daemon) UpdateNetPreferences(ctx context.Context, prefs proto.NetPreferences) (proto.DaemonStatus, error) {
+	d.stateMu.Lock()
+	prevBypass := d.netPrefs.BypassTUN
+	d.netPrefs = prefs
+	serverURL := d.session.ServerURL
+	loggedIn := d.session.LoggedIn && serverURL != ""
+	d.stateMu.Unlock()
+
+	if err := saveNetPreferences(d.cfg.StateDir, prefs); err != nil {
+		return d.BuildStatus(), err
+	}
+	if prevBypass != prefs.BypassTUN {
+		InvalidateTUNBypassCache()
+		if d.httpTransport != nil {
+			d.httpTransport.CloseIdleConnections()
+		}
+		if d.magicsock != nil {
+			d.magicsock.SetBypassTUN(prefs.BypassTUN && serverURL != "" && !isLoopbackServerURL(serverURL))
+		}
+		if loggedIn {
+			// Reconnect signal and relay sockets cleanly under the new routing preference without touching peer shells.
+			d.stopSignalLoop()
+			d.ensureSignalLoop()
+			if d.magicsock != nil {
+				go func() {
+					d.magicsock.ForceReconnectRelay()
+					d.magicsock.sendUDPRelayRegister()
+				}()
+			}
+		}
+	}
+	if d.portMapper != nil {
+		d.portMapper.SetEnabled(prefs.EnablePortMap)
+		if prefs.EnablePortMap && !isLoopbackServerURL(serverURL) {
+			go func() {
+				pCtx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
+				_, _ = d.portMapper.ProbeAndMap(pCtx)
+				cancel()
+				d.refreshNATProbeAndBroadcast(d.ctx)
+			}()
+		} else {
+			go d.refreshNATProbeAndBroadcast(d.ctx)
+		}
+	}
+	return d.BuildStatus(), nil
+}
+
+// UpgradePeerToDirect actively triggers NAT refresh + hole punch + direct QUIC upgrade for a peer.
+func (d *Daemon) UpgradePeerToDirect(ctx context.Context, peerID string) (proto.PeerRuntimeStatus, error) {
+	d.stateMu.RLock()
+	peer, ok := d.peers[peerID]
+	d.stateMu.RUnlock()
+	if !ok {
+		return d.GetPeerStatus(peerID), fmt.Errorf("unknown peer %q", peerID)
+	}
+	d.triggerHolePunchForUpgrade(peer)
+	waitCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	addr, err := d.magicsock.WaitDirectAddr(waitCtx, peerID)
+	cancel()
+	if err == nil && addr != nil {
+		upCtx, cancelUp := context.WithTimeout(ctx, syncDirectUpgradeTimeout)
+		d.tryUpgradeToDirect(upCtx, peerID, addr)
+		cancelUp()
+	}
+	return d.GetPeerStatus(peerID), nil
+}
+
+// HandleNetworkChanged re-probes UPnP/STUN/local interfaces, sends updated hello, wakes relay,
+// and re-punches active/relay peers after Wi-Fi/VPN/sleep transitions.
+func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
+	InvalidateTUNBypassCache()
+	if d.httpTransport != nil {
+		d.httpTransport.CloseIdleConnections()
+	}
+
+	d.stateMu.RLock()
+	serverURL := d.session.ServerURL
+	loggedIn := d.session.LoggedIn && serverURL != ""
+	prefs := d.netPrefs
+	d.stateMu.RUnlock()
+
+	if d.magicsock != nil {
+		d.magicsock.SetBypassTUN(prefs.BypassTUN && serverURL != "" && !isLoopbackServerURL(serverURL))
+	}
+
+	if d.portMapper != nil && prefs.EnablePortMap && !isLoopbackServerURL(serverURL) {
+		pCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+		_, _ = d.portMapper.ProbeAndMap(pCtx)
+		cancel()
+	}
+	d.refreshNATProbeAndBroadcast(ctx)
+	if loggedIn {
+		d.magicsock.WakeRelay()
+		d.magicsock.sendUDPRelayRegister()
+	}
+
+	// Re-punch all peers that have active connections (especially Relay connections)
+	var toRepunch []proto.NodeInfo
+	d.connMu.Lock()
+	activeIDs := make([]string, 0, len(d.activeConns))
+	for pid, entry := range d.activeConns {
+		if entry != nil && entry.conn.Context().Err() == nil && !entry.draining.Load() {
+			activeIDs = append(activeIDs, pid)
+		}
+	}
+	d.connMu.Unlock()
+
+	d.stateMu.RLock()
+	for _, pid := range activeIDs {
+		if p, ok := d.peers[pid]; ok && p.Online {
+			toRepunch = append(toRepunch, p)
+		}
+	}
+	d.stateMu.RUnlock()
+
+	for _, p := range toRepunch {
+		d.triggerHolePunchForUpgrade(p)
+	}
+}
+
+func endpointsEqual(a, b []proto.CandidateEndpoint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Daemon) refreshNATProbeAndBroadcast(ctx context.Context) {
+	d.stateMu.RLock()
+	prevNAT := d.selfNAT
+	prevEPs := append([]proto.CandidateEndpoint(nil), d.selfEndpoints...)
+	serverURL := d.session.ServerURL
+	selfID := d.identity.NodeID
+	d.stateMu.RUnlock()
+
+	nat, cands, subnets := d.refreshNATProbe(ctx, serverURL)
+	if d.signalConnected.Load() && (nat != prevNAT || !endpointsEqual(prevEPs, cands)) {
+		_ = d.sendSignalEnvelope(proto.SignalEnvelope{
+			Type:       "hello",
+			FromNodeID: selfID,
+			NATType:    nat,
+			Endpoints:  cands,
+			LANSubnets: subnets,
+			Timestamp:  time.Now().Unix(),
+		})
+	}
+}
+
+// runRelayRecoveryLoop periodically attempts to upgrade any active LinkRelay peer to LinkDirect.
+func (d *Daemon) runRelayRecoveryLoop() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-d.ctx.Done():
+			return
+		case <-ticker.C:
+			if !d.signalConnected.Load() {
+				continue
+			}
+			var relayPeerIDs []string
+			d.connMu.Lock()
+			for pid, entry := range d.activeConns {
+				if entry != nil && entry.linkType == proto.LinkRelay && entry.conn.Context().Err() == nil && !entry.draining.Load() {
+					relayPeerIDs = append(relayPeerIDs, pid)
+				}
+			}
+			d.connMu.Unlock()
+			if len(relayPeerIDs) == 0 {
+				continue
+			}
+			for _, pid := range relayPeerIDs {
+				if addr, _, ok := d.magicsock.VerifiedUDPAddr(pid, directPathFreshDuration); ok {
+					go d.tryUpgradeToDirect(d.ctx, pid, addr)
+					continue
+				}
+				d.stateMu.RLock()
+				peer, exists := d.peers[pid]
+				d.stateMu.RUnlock()
+				if exists && peer.Online && !peer.PendingApproval {
+					d.triggerHolePunch(peer)
+				}
+			}
+		}
+	}
+}
+
+// runNATKeepaliveLoop maintains UPnP/NAT-PMP/PCP leases and periodically re-probes STUN to prevent
+// NAT mapping expiry and detect public IP/port drift automatically.
+func (d *Daemon) runNATKeepaliveLoop() {
+	// Initial async router port-mapping probe shortly after daemon startup
+	initTimer := time.NewTimer(150 * time.Millisecond)
+	select {
+	case <-d.ctx.Done():
+		initTimer.Stop()
+		return
+	case <-initTimer.C:
+	}
+
+	d.stateMu.RLock()
+	initServerURL := d.session.ServerURL
+	initPrefs := d.netPrefs
+	d.stateMu.RUnlock()
+	if d.portMapper != nil && initPrefs.EnablePortMap && !isLoopbackServerURL(initServerURL) {
+		pCtx, cancel := context.WithTimeout(d.ctx, 1800*time.Millisecond)
+		if _, err := d.portMapper.ProbeAndMap(pCtx); err == nil {
+			cancel()
+			d.refreshNATProbeAndBroadcast(d.ctx)
+		} else {
+			cancel()
+		}
+	}
+
+	stunTicker := time.NewTicker(45 * time.Second)
+	defer stunTicker.Stop()
+	pmTicker := time.NewTicker(portMapRenewInterval)
+	defer pmTicker.Stop()
+
+	for {
+		select {
+		case <-d.ctx.Done():
+			return
+		case <-pmTicker.C:
+			d.stateMu.RLock()
+			srvURL := d.session.ServerURL
+			prefs := d.netPrefs
+			d.stateMu.RUnlock()
+			if d.portMapper != nil && prefs.EnablePortMap && !isLoopbackServerURL(srvURL) {
+				pCtx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
+				_, _ = d.portMapper.ProbeAndMap(pCtx)
+				cancel()
+				d.refreshNATProbeAndBroadcast(d.ctx)
+			}
+		case <-stunTicker.C:
+			if !d.signalConnected.Load() {
+				continue
+			}
+			d.stateMu.RLock()
+			srvURL := d.session.ServerURL
+			d.stateMu.RUnlock()
+			if isLoopbackServerURL(srvURL) {
+				continue
+			}
+			d.refreshNATProbeAndBroadcast(d.ctx)
+		}
+	}
+}
+
 func (d *Daemon) refreshNATProbe(ctx context.Context, serverURL string) (proto.NATType, []proto.CandidateEndpoint, []string) {
 	s1, s2 := defaultSTUNAddrsForServer(serverURL, d.cfg.STUNAddr1, d.cfg.STUNAddr2)
+	prefs := d.GetNetPreferences()
+	opts := NATProbeOptions{
+		EnablePublicSTUN:  prefs.EnablePublicSTUN && !isLoopbackServerURL(serverURL),
+		PublicSTUNServers: prefs.PublicSTUNServers,
+	}
+	if d.portMapper != nil && prefs.EnablePortMap {
+		if m, ok := d.portMapper.CurrentMapping(); ok {
+			opts.MappedEndpoint = m.ExternalAddr
+			opts.MappedIsGlobal = m.IsGlobalIP
+			opts.MappedProtocol = m.Protocol
+		}
+	}
+
 	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	nat, cands, subnets := d.magicsock.ProbeNAT(probeCtx, s1, s2)
+	nat, cands, subnets := d.magicsock.ProbeNATWithOptions(probeCtx, s1, s2, opts)
 	cancel()
 
 	d.stateMu.Lock()
@@ -1753,8 +2175,13 @@ func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, u
 		User:            &u,
 	}
 	d.serverPubKey = srvPub
+	bypassMeshTUN := d.netPrefs.BypassTUN && !isLoopbackServerURL(normURL)
 	sessCopy := *d.session
 	d.stateMu.Unlock()
+
+	if d.magicsock != nil {
+		d.magicsock.SetBypassTUN(bypassMeshTUN)
+	}
 
 	if err := saveSession(d.cfg.StateDir, &sessCopy); err != nil {
 		return d.BuildStatus(), err
@@ -1783,6 +2210,7 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 
 	d.stopSignalLoop()
 	d.magicsock.DisconnectRelay()
+	d.magicsock.SetBypassTUN(false)
 
 	d.connMu.Lock()
 	for _, entry := range d.activeConns {
@@ -2329,6 +2757,12 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 
 	switch env.Type {
 	case "peers_snapshot":
+		if env.UDPRelayPort > 0 && env.UDPRelayToken != "" {
+			d.stateMu.RLock()
+			srvURL := d.session.ServerURL
+			d.stateMu.RUnlock()
+			d.magicsock.ConfigureUDPRelay(srvURL, env.UDPRelayPort, env.UDPRelayToken)
+		}
 		d.stateMu.Lock()
 		present := make(map[string]bool, len(env.Peers))
 		pinnedChanged := false
@@ -2368,7 +2802,10 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 		}
 
 	case "punch_start":
-		d.magicsock.WakeRelay()
+		if !d.GetNetPreferences().DirectOnly {
+			d.magicsock.WakeRelay()
+		}
+		d.magicsock.sendUDPRelayRegister()
 		if env.FromNodeID != "" && env.FromNodeID != selfID {
 			var punchTarget proto.NodeInfo
 			var allowPunch bool
@@ -2460,6 +2897,13 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 			FromNodeID: selfID,
 			Timestamp:  time.Now().Unix(),
 		})
+	case "pong":
+		if env.UDPRelayPort > 0 && env.UDPRelayToken != "" {
+			d.stateMu.RLock()
+			srvURL := d.session.ServerURL
+			d.stateMu.RUnlock()
+			d.magicsock.ConfigureUDPRelay(srvURL, env.UDPRelayPort, env.UDPRelayToken)
+		}
 	}
 }
 

@@ -179,9 +179,30 @@ private struct ServerDetailColumnsStage: View {
                             sftpExpanded: hasSFTP,
                             terminalCompression: compression,
                             visibleColumns: visibleColumns,
-                            moveColumn: { delta in moveColumn(.monitor, by: delta, visible: activeSet) },
-                            setColumnPlacement: { place in moveColumnToPlacement(.monitor, placement: place) },
-                            setColumnPreset: { preset in applyColumnPreset(preset) }
+                            swapVisibleColumns: { swapTwoVisibleColumns(visibleColumns) },
+                            setColumnPreset: { preset in applyColumnPreset(preset) },
+                            onToggleTerminal: {
+                                if hasTerminal {
+                                    if hasSFTP || !isStandardWindow {
+                                        collapseTerminal()
+                                    }
+                                } else if let previewActions {
+                                    previewActions.openTerminal()
+                                } else {
+                                    activeState.openTerminal?()
+                                }
+                            },
+                            onToggleSFTP: {
+                                if hasSFTP {
+                                    if hasTerminal || !isStandardWindow {
+                                        toggleSFTP()
+                                    }
+                                } else if let previewActions {
+                                    previewActions.openSFTP()
+                                } else {
+                                    toggleSFTP()
+                                }
+                            }
                         )
                         .frame(width: panelLayoutWidth)
                         .opacity(monitorCollapseOpacity)
@@ -198,15 +219,11 @@ private struct ServerDetailColumnsStage: View {
                                 monitorCollapsed: presentation.monitorCollapsed,
                                 sftpExpanded: hasSFTP,
                                 visibleColumns: visibleColumns,
-                                columnOrder: columnOrder,
                                 showsPin: previewActions != nil,
                                 isStandardWindow: isStandardWindow,
                                 showsTrafficLightInset: isStandardWindow && isLeftmostColumn,
                                 toggleMonitorCollapsed: toggleMonitorCollapsed,
                                 toggleSFTP: toggleSFTP,
-                                moveColumn: { delta in moveColumn(.terminal, by: delta, visible: activeSet) },
-                                setColumnPlacement: { place in moveColumnToPlacement(.terminal, placement: place) },
-                                setColumnPreset: { preset in applyColumnPreset(preset) },
                                 selectTab: selectTerminalTab,
                                 closeTab: closeTerminalTab,
                                 addSameServerTab: addSameServerTab,
@@ -228,7 +245,6 @@ private struct ServerDetailColumnsStage: View {
                                 session: sftp,
                                 hostState: activeState,
                                 visibleColumns: visibleColumns,
-                                columnOrder: columnOrder,
                                 terminalOpen: hasTerminal,
                                 showsTrafficLightInset: isStandardWindow && isLeftmostColumn,
                                 openTerminal: {
@@ -238,9 +254,6 @@ private struct ServerDetailColumnsStage: View {
                                 sendPathToTerminal: { path in
                                     presentation.terminal?.insertEscapedPath(path)
                                 },
-                                moveColumn: { delta in moveColumn(.sftp, by: delta, visible: activeSet) },
-                                setColumnPlacement: { place in moveColumnToPlacement(.sftp, placement: place) },
-                                setColumnPreset: { preset in applyColumnPreset(preset) },
                                 collapse: collapseSFTP
                             )
                             .frame(width: widths.sftp, height: geometry.size.height)
@@ -384,24 +397,16 @@ private struct ServerDetailColumnsStage: View {
         }
     }
 
-    private func moveColumn(_ column: WorkspaceColumn, by delta: Int, visible: Set<WorkspaceColumn>) {
+    private func swapTwoVisibleColumns(_ visible: [WorkspaceColumn]) {
+        guard visible.count == 2 else { return }
+        let first = visible[0]
+        let second = visible[1]
         activeState.updatePreferences { prefs in
-            prefs.workspaceColumnOrder = WorkspaceColumn.moving(
-                column,
-                by: delta,
-                in: prefs.workspaceColumnOrder,
-                visible: visible
-            )
-        }
-    }
-
-    private func moveColumnToPlacement(_ column: WorkspaceColumn, placement: WorkspaceColumnPlacement) {
-        activeState.updatePreferences { prefs in
-            prefs.workspaceColumnOrder = WorkspaceColumn.movingToPlacement(
-                column,
-                placement: placement,
-                in: prefs.workspaceColumnOrder
-            )
+            var order = WorkspaceColumn.normalizedOrder(prefs.workspaceColumnOrder)
+            if let i = order.firstIndex(of: first), let j = order.firstIndex(of: second) {
+                order.swapAt(i, j)
+                prefs.workspaceColumnOrder = order
+            }
         }
     }
 
@@ -423,15 +428,11 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
     let monitorCollapsed: Bool
     let sftpExpanded: Bool
     let visibleColumns: [WorkspaceColumn]
-    let columnOrder: [WorkspaceColumn]
     let showsPin: Bool
     let isStandardWindow: Bool
     let showsTrafficLightInset: Bool
     let toggleMonitorCollapsed: () -> Void
     let toggleSFTP: () -> Void
-    let moveColumn: (Int) -> Void
-    let setColumnPlacement: (WorkspaceColumnPlacement) -> Void
-    let setColumnPreset: ([WorkspaceColumn]) -> Void
     let selectTab: (UUID) -> Void
     let closeTab: (UUID) -> Void
     let addSameServerTab: () -> Void
@@ -448,7 +449,6 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
               lhs.monitorCollapsed == rhs.monitorCollapsed,
               lhs.sftpExpanded == rhs.sftpExpanded,
               lhs.visibleColumns == rhs.visibleColumns,
-              lhs.columnOrder == rhs.columnOrder,
               lhs.showsPin == rhs.showsPin,
               lhs.isStandardWindow == rhs.isStandardWindow,
               lhs.showsTrafficLightInset == rhs.showsTrafficLightInset else {
@@ -469,12 +469,8 @@ private struct WorkspaceTerminalColumnHost: View, Equatable {
             monitorCollapsed: monitorCollapsed,
             sftpExpanded: sftpExpanded,
             visibleColumns: visibleColumns,
-            columnOrder: columnOrder,
             toggleMonitorCollapsed: toggleMonitorCollapsed,
             toggleSFTP: toggleSFTP,
-            moveColumn: moveColumn,
-            setColumnPlacement: setColumnPlacement,
-            setColumnPreset: setColumnPreset,
             selectTab: selectTab,
             closeTab: closeTab,
             addSameServerTab: addSameServerTab,
