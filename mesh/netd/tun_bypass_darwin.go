@@ -113,8 +113,5 @@ func lookupPlatformBestRoute(_ netip.Addr) (routeEntry, bool) {
 }
 
 func isSocketBypassBlockedError(err error) bool {
-	return errors.Is(err, syscall.EACCES) ||
-		errors.Is(err, syscall.EPERM) ||
-		errors.Is(err, syscall.ENETUNREACH) ||
-		errors.Is(err, syscall.EHOSTUNREACH)
+	return errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)
 }

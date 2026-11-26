@@ -48,6 +48,8 @@ type udpBypassGuard struct {
 	rxSinceBind     int
 	suppressedUntil time.Time
 	suppressReason  string
+	activeRouteSig  string
+	suppressedSig   string
 }
 
 func (g *udpBypassGuard) nowTime() time.Time {
@@ -63,10 +65,17 @@ func (g *udpBypassGuard) IsSuppressed() bool {
 	return !g.suppressedUntil.IsZero() && g.nowTime().Before(g.suppressedUntil)
 }
 
+func (g *udpBypassGuard) SetActiveRouteSignature(sig string) {
+	g.mu.Lock()
+	g.activeRouteSig = sig
+	g.mu.Unlock()
+}
+
 func (g *udpBypassGuard) Reset() {
 	g.mu.Lock()
 	g.suppressedUntil = time.Time{}
 	g.suppressReason = ""
+	g.suppressedSig = ""
 	g.consecSendErrs = 0
 	g.probesSinceBind = 0
 	g.rxSinceBind = 0
@@ -74,6 +83,32 @@ func (g *udpBypassGuard) Reset() {
 		g.boundSince = g.nowTime()
 	}
 	g.mu.Unlock()
+}
+
+// ResetIfRouteChanged clears an active suppression only when the key routing topology signature
+// (physical default interface set + proxy TUN interface set) actually changed, avoiding repeated
+// strict_route P2P drops on spurious virtual NIC churn (e.g. Hyper-V / WSL adapter events).
+func (g *udpBypassGuard) ResetIfRouteChanged(newSig string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.suppressedUntil.IsZero() || !g.nowTime().Before(g.suppressedUntil) {
+		g.activeRouteSig = newSig
+		return false
+	}
+	if newSig == g.suppressedSig {
+		return false
+	}
+	g.suppressedUntil = time.Time{}
+	g.suppressReason = ""
+	g.suppressedSig = ""
+	g.consecSendErrs = 0
+	g.probesSinceBind = 0
+	g.rxSinceBind = 0
+	g.activeRouteSig = newSig
+	if g.bound {
+		g.boundSince = g.nowTime()
+	}
+	return true
 }
 
 func (g *udpBypassGuard) OnBindStateChanged(bound bool) {
@@ -115,6 +150,7 @@ func (g *udpBypassGuard) OnSendResult(dst *net.UDPAddr, err error, isProbe bool)
 		g.bound = false
 		g.consecSendErrs = 0
 		g.suppressedUntil = g.nowTime().Add(bypassSuppressDuration)
+		g.suppressedSig = g.activeRouteSig
 		g.suppressReason = fmt.Sprintf("udp send blocked %d times (%v)", bypassSendErrThreshold, err)
 		return true, g.suppressReason
 	}
@@ -145,6 +181,7 @@ func (g *udpBypassGuard) CheckBlackhole() (trip bool, reason string) {
 	}
 	g.bound = false
 	g.suppressedUntil = g.nowTime().Add(bypassSuppressDuration)
+	g.suppressedSig = g.activeRouteSig
 	g.suppressReason = fmt.Sprintf("no external UDP responses after %d probes in %s (possible strict_route/firewall drop)", g.probesSinceBind, elapsed.Round(time.Second))
 	return true, g.suppressReason
 }
@@ -202,16 +239,21 @@ var (
 )
 
 // routeEntry is one non-scoped, non-cloned entry of the kernel routing table.
-// virtual carries the platform-authoritative virtual/TUN classification when available
-// (e.g. Windows IfType + driver Description); callers check isVirtual() which also
-// falls back to name-based matching for macOS netstat routes and unit-test fixtures.
+// When classified is true (e.g. Windows IfType + driver Description from GetAdaptersAddresses),
+// virtual is authoritative so a user-named PPPoE adapter like "PPPoE" is never misclassified
+// back to virtual by name heuristics. When classified is false (e.g. macOS netstat routes or
+// unit-test fixtures), isVirtual() falls back to name-based matching.
 type routeEntry struct {
-	prefix  netip.Prefix
-	iface   string
-	virtual bool
+	prefix     netip.Prefix
+	iface      string
+	virtual    bool
+	classified bool
 }
 
 func (e routeEntry) isVirtual() bool {
+	if e.classified {
+		return e.virtual
+	}
 	return e.virtual || isVirtualInterfaceName(e.iface)
 }
 
@@ -236,6 +278,58 @@ func isBroadUnicastPrefix(p netip.Prefix) bool {
 type routingSnapshot struct {
 	v4, v6       []routeEntry
 	defV4, defV6 []string
+}
+
+func (s routingSnapshot) hasPhysicalDefault(v6 bool) bool {
+	if v6 {
+		return len(s.defV6) > 0
+	}
+	return len(s.defV4) > 0
+}
+
+func (s routingSnapshot) entriesForFamily(v6 bool) []routeEntry {
+	if v6 {
+		return s.v6
+	}
+	return s.v4
+}
+
+// routingBypassFamilySignature computes a canonical fingerprint of the bypass-relevant topology
+// for one address family: the sorted unique set of physical default-route interfaces plus the
+// sorted unique set of virtual interfaces holding broad unicast (proxy-TUN) routes.
+// Non-proxy virtual NIC churn (Hyper-V/WSL/VMware/Docker) leaves the signature unchanged.
+func routingBypassFamilySignature(snap routingSnapshot, v6 bool) string {
+	rawDef := snap.defV4
+	if v6 {
+		rawDef = snap.defV6
+	}
+	defSet := make(map[string]struct{}, len(rawDef))
+	defs := make([]string, 0, len(rawDef))
+	for _, name := range rawDef {
+		if name == "" {
+			continue
+		}
+		if _, ok := defSet[name]; !ok {
+			defSet[name] = struct{}{}
+			defs = append(defs, name)
+		}
+	}
+	sort.Strings(defs)
+
+	entries := snap.entriesForFamily(v6)
+	tunSet := make(map[string]struct{})
+	var tuns []string
+	for _, e := range entries {
+		if isBroadUnicastPrefix(e.prefix) && e.isVirtual() && e.iface != "" {
+			if _, ok := tunSet[e.iface]; !ok {
+				tunSet[e.iface] = struct{}{}
+				tuns = append(tuns, e.iface)
+			}
+		}
+	}
+	sort.Strings(tuns)
+
+	return "def=" + strings.Join(defs, ",") + "|tun=" + strings.Join(tuns, ",")
 }
 
 func getRoutingSnapshot() routingSnapshot {
@@ -394,10 +488,11 @@ func discoverPhysicalInterfaces() []physicalIfaceInfo {
 }
 
 // selectPhysicalInterfaceFromList chooses the best physical interface for targetIP:
-// 1. Loopback / unspecified -> (0, "") so loopback never binds to a physical NIC.
+// 1. Loopback / unspecified / link-local / Fake-IP -> (0, "") so these never bind to a physical NIC.
 // 2. Direct subnet match (longest prefix wins) -> preserves dual-NIC LAN routing.
 // 3. Primary default physical interface for target's address family.
-// 4. First active physical interface with a usable address of that family.
+// If no physical interface owns a default route for that family, return (0, "") instead of falling
+// back to an arbitrary NIC (e.g. an unrouted Ethernet carrier under PPPoE).
 func selectPhysicalInterfaceFromList(ifaces []physicalIfaceInfo, targetIP netip.Addr, wantV6 bool) (int, string) {
 	if targetIP.IsValid() {
 		u := targetIP.Unmap()
@@ -434,19 +529,6 @@ func selectPhysicalInterfaceFromList(ifaces []physicalIfaceInfo, targetIP netip.
 			}
 		} else {
 			if iface.IsDefaultV4 && len(iface.IPv4) > 0 {
-				return iface.Index, iface.Name
-			}
-		}
-	}
-
-	// Fallback: first active physical interface with an address in this family.
-	for _, iface := range ifaces {
-		if wantV6 {
-			if len(iface.IPv6) > 0 {
-				return iface.Index, iface.Name
-			}
-		} else {
-			if len(iface.IPv4) > 0 {
 				return iface.Index, iface.Name
 			}
 		}
@@ -653,6 +735,21 @@ func decideBypassForRoute(entries []routeEntry, ip netip.Addr) bool {
 	return decideBypassForChosenRoute(entries, r, u)
 }
 
+// shouldBypassForSnapshot is the pure decision function used by shouldBypassTUNFor and tests.
+// Bypassing is only permitted when at least one non-virtual interface holds a default route
+// for the target address family, guaranteeing we never divert traffic away from an uplink
+// (such as macOS ppp0 PPPoE) onto a gateway-less carrier NIC.
+func shouldBypassForSnapshot(snap routingSnapshot, ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return false
+	}
+	u := ip.Unmap()
+	if !snap.hasPhysicalDefault(u.Is6()) {
+		return false
+	}
+	return decideBypassForRoute(snap.entriesForFamily(u.Is6()), u)
+}
+
 // shouldBypassTUNFor reports whether the system would send traffic for ip into a proxy TUN.
 func shouldBypassTUNFor(ip netip.Addr) bool {
 	if !supportsPhysicalInterfaceBind() || !ip.IsValid() {
@@ -660,10 +757,10 @@ func shouldBypassTUNFor(ip netip.Addr) bool {
 	}
 	u := ip.Unmap()
 	snap := getRoutingSnapshot()
-	entries := snap.v4
-	if u.Is6() {
-		entries = snap.v6
+	if !snap.hasPhysicalDefault(u.Is6()) {
+		return false
 	}
+	entries := snap.entriesForFamily(u.Is6())
 	if best, ok := lookupPlatformBestRoute(u); ok {
 		return decideBypassForChosenRoute(entries, best, u)
 	}
@@ -681,23 +778,38 @@ func hasProxyTUN(entries []routeEntry) bool {
 	return false
 }
 
+// meshUDPBindInterfaceForSnapshot is the pure decision function for pinning MagicSock's main UDP
+// socket: requires both an active proxy-style TUN and a physical default-route uplink for the
+// target address family.
+func meshUDPBindInterfaceForSnapshot(snap routingSnapshot, ifaces []physicalIfaceInfo, v6 bool) int {
+	if !snap.hasPhysicalDefault(v6) {
+		return 0
+	}
+	if !hasProxyTUN(snap.entriesForFamily(v6)) {
+		return 0
+	}
+	idx, _ := selectPhysicalInterfaceFromList(ifaces, netip.Addr{}, v6)
+	return idx
+}
+
+func meshUDPBindInterfaceWithSnapshot(snap routingSnapshot, v6 bool) int {
+	if !supportsPhysicalInterfaceBind() {
+		return 0
+	}
+	if !snap.hasPhysicalDefault(v6) || !hasProxyTUN(snap.entriesForFamily(v6)) {
+		return 0
+	}
+	return meshUDPBindInterfaceForSnapshot(snap, getPhysicalInterfacesCached(), v6)
+}
+
 // meshUDPBindInterface returns the physical interface MagicSock's main UDP socket should be pinned
 // to, or 0 for normal routing. That socket talks to many peers, so the decision is global: pin while
-// a proxy TUN is capturing general traffic, regardless of how one particular IP happens to be routed.
+// a proxy TUN is capturing general traffic and a physical default uplink exists.
 func meshUDPBindInterface(v6 bool) int {
 	if !supportsPhysicalInterfaceBind() {
 		return 0
 	}
-	snap := getRoutingSnapshot()
-	entries := snap.v4
-	if v6 {
-		entries = snap.v6
-	}
-	if !hasProxyTUN(entries) {
-		return 0
-	}
-	idx, _ := selectPrimaryPhysicalInterface(v6)
-	return idx
+	return meshUDPBindInterfaceWithSnapshot(getRoutingSnapshot(), v6)
 }
 
 // bypassInterfaceFor returns the physical interface to pin a socket to for ip, or 0 when the

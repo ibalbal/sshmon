@@ -25,9 +25,12 @@ const (
 	winIPUnicastIF   = 31
 	winIPv6UnicastIF = 31
 
-	// Standard IANA interface types used to distinguish physical NICs from virtual/TUN adapters.
-	winIfTypeEthernetCsmacd = 6  // IF_TYPE_ETHERNET_CSMACD
-	winIfTypeIEEE80211      = 71 // IF_TYPE_IEEE80211
+	// Standard IANA interface types used to distinguish physical uplinks from virtual/TUN adapters.
+	winIfTypeEthernetCsmacd = 6   // IF_TYPE_ETHERNET_CSMACD
+	winIfTypePPP            = 23  // IF_TYPE_PPP
+	winIfTypeIEEE80211      = 71  // IF_TYPE_IEEE80211
+	winIfTypeWWANPP         = 243 // IF_TYPE_WWANPP
+	winIfTypeWWANPP2        = 244 // IF_TYPE_WWANPP2
 )
 
 var (
@@ -37,8 +40,11 @@ var (
 	tunProcFreeMibTable       = tunModIphlpapi.NewProc("FreeMibTable")
 
 	// Hardware/driver Description signatures for virtual adapters that masquerade as
-	// IF_TYPE_ETHERNET_CSMACD (e.g. OpenVPN TAP, Hyper-V vEthernet, VMware, VirtualBox).
+	// IF_TYPE_ETHERNET_CSMACD or IF_TYPE_IEEE80211 (e.g. OpenVPN TAP, Hyper-V vEthernet,
+	// VMware, VirtualBox, Wi-Fi Direct Virtual, VPN WAN Miniports).
 	// Driver Description cannot be renamed by end users unlike FriendlyName.
+	// Deliberately avoids overly broad substrings like "virtual" or "vbox" to prevent
+	// false-positive classification of physical NIC drivers.
 	winVirtualDescSubstrings = []string{
 		"wintun",
 		"tap-windows",
@@ -46,17 +52,21 @@ var (
 		"hyper-v",
 		"vmware",
 		"virtualbox",
-		"vbox",
-		"virtual",
 		"wireguard",
 		"tailscale",
 		"zerotier",
-		"loopback",
 		"npcap",
-		"wan miniport",
+		"loopback",
 		"bluetooth",
 		"pseudo-interface",
 		"km-test",
+		"wi-fi direct virtual",
+		"wan miniport (pptp",
+		"wan miniport (l2tp",
+		"wan miniport (sstp",
+		"wan miniport (ikev2",
+		"wan miniport (ip",
+		"wan miniport (network monitor",
 		"clash",
 		"mihomo",
 		"flclash",
@@ -73,14 +83,23 @@ var (
 	winAdapterCacheExpires time.Time
 )
 
+// winSockaddrInet matches the Windows SOCKADDR_INET union (28 bytes, 4-byte aligned).
+type winSockaddrInet struct {
+	Raw [7]uint32
+}
+
+func (s *winSockaddrInet) bytes() *[28]byte {
+	return (*[28]byte)(unsafe.Pointer(&s.Raw[0]))
+}
+
 // Exact binary layout of Windows MIB_IPFORWARD_ROW2 (104 bytes on x86/x64/arm64).
 type mibIPForwardRow2 struct {
 	InterfaceLuid        uint64
 	InterfaceIndex       uint32
-	DestinationPrefix    [28]byte // SOCKADDR_INET
+	DestinationPrefix    winSockaddrInet // SOCKADDR_INET
 	DestinationPrefixLen uint8
 	_pad1                [3]byte
-	NextHop              [28]byte // SOCKADDR_INET
+	NextHop              winSockaddrInet // SOCKADDR_INET
 	SitePrefixLength     uint8
 	_pad2                [3]byte
 	ValidLifetime        uint32
@@ -138,9 +157,7 @@ func invalidatePlatformTUNCache() {
 }
 
 func isSocketBypassBlockedError(err error) bool {
-	return errors.Is(err, windows.WSAEACCES) ||
-		errors.Is(err, windows.WSAENETUNREACH) ||
-		errors.Is(err, windows.WSAEHOSTUNREACH)
+	return errors.Is(err, windows.WSAEACCES)
 }
 
 func makeBindInterfaceControl(ifIndex int) func(network, address string, c syscall.RawConn) error {
@@ -188,16 +205,25 @@ func setUDPConnBoundInterface(conn *net.UDPConn, isV6 bool, ifIndex int) {
 
 // classifyWindowsAdapterVirtual classifies a Windows adapter as virtual/TUN using kernel IfType,
 // TunnelType, immutable driver Description, and FriendlyName fallback.
-// Physical adapters are Ethernet (6) or IEEE 802.11 Wi-Fi (71) with TunnelType == 0 and a
-// non-virtual driver Description.
+// Physical uplinks are Ethernet (6), IEEE 802.11 Wi-Fi (71), PPPoE broadband dial-up (23 with
+// "pppoe" in Description), and cellular WWAN (243/244) with TunnelType == 0.
 func classifyWindowsAdapterVirtual(ifType, tunnelType uint32, friendly, description string) bool {
 	if tunnelType != 0 {
 		return true
 	}
+	descLower := strings.ToLower(strings.TrimSpace(description))
+	// Explicit physical uplink allowlist before generic IfType/substring checks:
+	// - PPPoE (WAN Miniport (PPPOE)) is a physical ISP uplink, whereas PPTP/L2TP/SSTP/IKEv2 remain virtual.
+	// - Cellular broadband (IF_TYPE_WWANPP / IF_TYPE_WWANPP2) is a physical mobile uplink.
+	if ifType == winIfTypePPP && strings.Contains(descLower, "pppoe") {
+		return false
+	}
+	if ifType == winIfTypeWWANPP || ifType == winIfTypeWWANPP2 {
+		return false
+	}
 	if ifType != winIfTypeEthernetCsmacd && ifType != winIfTypeIEEE80211 {
 		return true
 	}
-	descLower := strings.ToLower(strings.TrimSpace(description))
 	for _, sub := range winVirtualDescSubstrings {
 		if strings.Contains(descLower, sub) {
 			return true
@@ -333,28 +359,30 @@ func isPlatformVirtualInterface(iface net.Interface) bool {
 	return isVirtualInterfaceName(iface.Name)
 }
 
-func encodeWinSockaddrInet(ip netip.Addr) ([28]byte, bool) {
-	var raw [28]byte
+func encodeWinSockaddrInet(ip netip.Addr) (winSockaddrInet, bool) {
+	var sa winSockaddrInet
+	raw := sa.bytes()
 	u := ip.Unmap()
 	if !u.IsValid() {
-		return raw, false
+		return sa, false
 	}
 	if u.Is4() {
 		binary.LittleEndian.PutUint16(raw[0:2], windows.AF_INET)
 		ip4 := u.As4()
 		copy(raw[4:8], ip4[:])
-		return raw, true
+		return sa, true
 	}
 	if u.Is6() {
 		binary.LittleEndian.PutUint16(raw[0:2], windows.AF_INET6)
 		ip6 := u.As16()
 		copy(raw[8:24], ip6[:])
-		return raw, true
+		return sa, true
 	}
-	return raw, false
+	return sa, false
 }
 
-func parseWinSockaddrInet(raw [28]byte) (netip.Addr, bool) {
+func parseWinSockaddrInet(sa winSockaddrInet) (netip.Addr, bool) {
+	raw := sa.bytes()
 	family := binary.LittleEndian.Uint16(raw[0:2])
 	switch family {
 	case windows.AF_INET:
@@ -400,7 +428,7 @@ func buildRoutingSnapshotFromWinRoutes(v4Routes, v6Routes []winMetricRoute) rout
 	return snap
 }
 
-func resolveWindowsRouteAdapter(ifIndex uint32, adapters winAdapterSnapshot, fallbackNames map[uint32]string) (name string, isVirtual bool, ok bool) {
+func resolveWindowsRouteAdapter(ifIndex uint32, adapters winAdapterSnapshot, fallbackNames map[uint32]string) (name string, isVirtual bool, classified bool, ok bool) {
 	if info, found := adapters.byIndex[ifIndex]; found {
 		n := info.Friendly
 		if n == "" {
@@ -409,12 +437,12 @@ func resolveWindowsRouteAdapter(ifIndex uint32, adapters winAdapterSnapshot, fal
 		if n == "" {
 			n = info.Description
 		}
-		return n, info.Virtual, n != ""
+		return n, info.Virtual, true, n != ""
 	}
 	if n := fallbackNames[ifIndex]; n != "" {
-		return n, isVirtualInterfaceName(n), true
+		return n, isVirtualInterfaceName(n), false, true
 	}
-	return "", false, false
+	return "", false, false, false
 }
 
 // readRoutingSnapshot reads the Windows IPv4 + IPv6 kernel routing tables in-process via
@@ -431,29 +459,29 @@ func readRoutingSnapshot() routingSnapshot {
 		}
 	}
 
-	var tablePtr uintptr
+	var tablePtr unsafe.Pointer
 	r1, _, _ := tunProcGetIpForwardTable2.Call(uintptr(windows.AF_UNSPEC), uintptr(unsafe.Pointer(&tablePtr)))
-	if r1 != 0 || tablePtr == 0 {
+	if r1 != 0 || tablePtr == nil {
 		return routingSnapshot{}
 	}
-	defer tunProcFreeMibTable.Call(tablePtr)
+	defer tunProcFreeMibTable.Call(uintptr(tablePtr))
 
-	hdr := (*mibIPForwardTable2Header)(unsafe.Pointer(tablePtr))
+	hdr := (*mibIPForwardTable2Header)(tablePtr)
 	count := int(hdr.NumEntries)
 	if count <= 0 || count > 65536 {
 		return routingSnapshot{}
 	}
 
-	rowSize := unsafe.Sizeof(mibIPForwardRow2{})
-	firstRow := tablePtr + unsafe.Sizeof(mibIPForwardTable2Header{})
+	firstRow := (*mibIPForwardRow2)(unsafe.Add(tablePtr, unsafe.Sizeof(mibIPForwardTable2Header{})))
+	rows := unsafe.Slice(firstRow, count)
 
 	var v4Routes, v6Routes []winMetricRoute
-	for i := 0; i < count; i++ {
-		row := (*mibIPForwardRow2)(unsafe.Pointer(firstRow + uintptr(i)*rowSize))
+	for i := range rows {
+		row := &rows[i]
 		if row.Loopback != 0 {
 			continue
 		}
-		ifaceName, isVirt, ok := resolveWindowsRouteAdapter(row.InterfaceIndex, adapters, fallbackNames)
+		ifaceName, isVirt, classified, ok := resolveWindowsRouteAdapter(row.InterfaceIndex, adapters, fallbackNames)
 		if !ok {
 			continue
 		}
@@ -471,7 +499,7 @@ func readRoutingSnapshot() routingSnapshot {
 			pfx := netip.PrefixFrom(destIP, bitsLen).Masked()
 			effMetric := uint64(row.Metric) + uint64(adapterInfo.IPv4Metric)
 			v4Routes = append(v4Routes, winMetricRoute{
-				entry:           routeEntry{prefix: pfx, iface: ifaceName, virtual: isVirt},
+				entry:           routeEntry{prefix: pfx, iface: ifaceName, virtual: isVirt, classified: classified},
 				effectiveMetric: effMetric,
 			})
 		} else if destIP.Is6() {
@@ -481,7 +509,7 @@ func readRoutingSnapshot() routingSnapshot {
 			pfx := netip.PrefixFrom(destIP, bitsLen).Masked()
 			effMetric := uint64(row.Metric) + uint64(adapterInfo.IPv6Metric)
 			v6Routes = append(v6Routes, winMetricRoute{
-				entry:           routeEntry{prefix: pfx, iface: ifaceName, virtual: isVirt},
+				entry:           routeEntry{prefix: pfx, iface: ifaceName, virtual: isVirt, classified: classified},
 				effectiveMetric: effMetric,
 			})
 		}
@@ -499,7 +527,7 @@ func lookupPlatformBestRoute(ip netip.Addr) (routeEntry, bool) {
 	}
 
 	var bestRow mibIPForwardRow2
-	var bestSrc [28]byte
+	var bestSrc winSockaddrInet
 	r1, _, _ := tunProcGetBestRoute2.Call(
 		0,
 		0,
@@ -529,16 +557,23 @@ func lookupPlatformBestRoute(ip netip.Addr) (routeEntry, bool) {
 	adapters := getWindowsAdapterSnapshotCached()
 	var ifaceName string
 	var isVirt bool
+	classified := false
 	if info, found := adapters.byIndex[bestRow.InterfaceIndex]; found {
 		ifaceName = info.Friendly
 		isVirt = info.Virtual
+		classified = true
 	}
 	if ifaceName == "" {
 		if iface, err := net.InterfaceByIndex(int(bestRow.InterfaceIndex)); err == nil {
 			ifaceName = iface.Name
-			if !isVirt {
+			if !classified {
 				isVirt = isVirtualInterfaceName(iface.Name)
 			}
+		}
+	}
+	if ifaceName == "" {
+		if info, found := adapters.byIndex[bestRow.InterfaceIndex]; found {
+			ifaceName = info.Description
 		}
 	}
 	if ifaceName == "" {
@@ -546,9 +581,10 @@ func lookupPlatformBestRoute(ip netip.Addr) (routeEntry, bool) {
 	}
 
 	return routeEntry{
-		prefix:  netip.PrefixFrom(destIP, bitsLen).Masked(),
-		iface:   ifaceName,
-		virtual: isVirt,
+		prefix:     netip.PrefixFrom(destIP, bitsLen).Masked(),
+		iface:      ifaceName,
+		virtual:    isVirt,
+		classified: classified,
 	}, true
 }
 

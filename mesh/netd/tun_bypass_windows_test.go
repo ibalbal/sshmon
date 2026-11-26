@@ -13,10 +13,23 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var (
+	testBypassBlockedErr     error = windows.WSAEACCES
+	testBypassUnreachableErr error = windows.WSAEHOSTUNREACH
+	testBypassNetUnreachErr  error = windows.WSAENETUNREACH
+)
+
 func TestWindowsMibIPForwardRow2Layout(t *testing.T) {
-	// Windows SDK MIB_IPFORWARD_ROW2 is strictly 104 bytes on x86/x64/arm64.
+	// Windows SDK MIB_IPFORWARD_ROW2 is strictly 104 bytes on x86/x64/arm64,
+	// and SOCKADDR_INET is 28 bytes with 4-byte alignment.
 	if got := unsafe.Sizeof(mibIPForwardRow2{}); got != 104 {
 		t.Fatalf("sizeof(mibIPForwardRow2) = %d, want 104", got)
+	}
+	if got := unsafe.Sizeof(winSockaddrInet{}); got != 28 {
+		t.Fatalf("sizeof(winSockaddrInet) = %d, want 28", got)
+	}
+	if got := unsafe.Alignof(winSockaddrInet{}); got != 4 {
+		t.Fatalf("alignof(winSockaddrInet) = %d, want 4", got)
 	}
 	if !supportsPhysicalInterfaceBind() {
 		t.Fatal("Windows must report supportsPhysicalInterfaceBind() == true")
@@ -35,13 +48,23 @@ func TestWindowsClassifyAdapterVirtualByIfTypeAndDescription(t *testing.T) {
 		desc       string
 		wantVirt   bool
 	}{
+		{"PPPoE_Broadband", 23, 0, "宽带连接", "WAN Miniport (PPPOE)", false},
+		{"PPPoE_NamedPPPoE", 23, 0, "PPPoE", "WAN Miniport (PPPOE)", false},
+		{"VPN_L2TP", 23, 0, "VPN", "WAN Miniport (L2TP)", true},
+		{"VPN_PPTP", 23, 0, "VPN", "WAN Miniport (PPTP)", true},
+		{"VPN_SSTP", 23, 0, "VPN", "WAN Miniport (SSTP)", true},
+		{"VPN_IKEv2", 23, 0, "VPN", "WAN Miniport (IKEv2)", true},
+		{"Cellular_WWANPP", 243, 0, "手机网络", "Generic Mobile Broadband Adapter", false},
+		{"Cellular_WWANPP2", 244, 0, "Cellular", "Qualcomm Snapdragon X55 5G", false},
 		{"ClashMetaWintun", 53, 0, "Meta", "Wintun Userspace Tunnel", true},
 		{"NekoRayWintun", 53, 0, "nekoray-tun", "Wintun Userspace Tunnel", true},
 		{"OpenVPNTAP_Renamed", 6, 0, "以太网 2", "TAP-Windows Adapter V9", true},
 		{"HyperVSwitch", 6, 0, "vEthernet (WSL)", "Hyper-V Virtual Ethernet Adapter", true},
+		{"WiFiDirectVirtual", 71, 0, "Local Area Connection* 10", "Microsoft Wi-Fi Direct Virtual Adapter", true},
 		{"TunnelInterface", 131, 0, "MyTunnel", "Generic Tunnel", true},
 		{"NonZeroTunnelType", 6, 1, "Ethernet 3", "Some NIC", true},
 		{"PhysicalEthernet", 6, 0, "以太网", "Realtek PCIe GbE Family Controller", false},
+		{"PhysicalNICWithVirtualWord", 6, 0, "以太网", "Vendor Virtualized PCIe Controller", false},
 		{"PhysicalWiFi", 71, 0, "WLAN", "Intel(R) Wi-Fi 6E AX211 160MHz", false},
 	}
 	for _, tc := range cases {
@@ -119,8 +142,11 @@ func TestWindowsStrictRouteBlockedErrorsTripBypassGuard(t *testing.T) {
 	if !isSocketBypassBlockedError(windows.WSAEACCES) {
 		t.Fatal("WSAEACCES must be classified as socket bypass blocked error")
 	}
-	if !isSocketBypassBlockedError(windows.WSAENETUNREACH) {
-		t.Fatal("WSAENETUNREACH must be classified as socket bypass blocked error")
+	if isSocketBypassBlockedError(windows.WSAENETUNREACH) {
+		t.Fatal("WSAENETUNREACH must NOT be classified as socket bypass blocked error")
+	}
+	if isSocketBypassBlockedError(windows.WSAEHOSTUNREACH) {
+		t.Fatal("WSAEHOSTUNREACH must NOT be classified as socket bypass blocked error")
 	}
 
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
@@ -128,7 +154,14 @@ func TestWindowsStrictRouteBlockedErrorsTripBypassGuard(t *testing.T) {
 	g.OnBindStateChanged(true)
 	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
 
-	// First two errors stay below threshold.
+	// Unreachable errors (e.g. IPv6 candidates on IPv4-only host) must never trip.
+	for i := 0; i < 10; i++ {
+		if trip, _ := g.OnSendResult(wan, windows.WSAEHOSTUNREACH, true); trip {
+			t.Fatalf("WSAEHOSTUNREACH #%d must not trip guard", i+1)
+		}
+	}
+
+	// First two WSAEACCES errors stay below threshold.
 	for i := 0; i < bypassSendErrThreshold-1; i++ {
 		if trip, _ := g.OnSendResult(wan, windows.WSAEACCES, true); trip {
 			t.Fatalf("unexpected trip on error #%d", i+1)
@@ -141,6 +174,43 @@ func TestWindowsStrictRouteBlockedErrorsTripBypassGuard(t *testing.T) {
 	}
 	if !g.IsSuppressed() {
 		t.Fatal("expected guard to enter suppression window after WSAEACCES trip")
+	}
+}
+
+func TestWindowsPPPoERoutingWithAndWithoutClashTUN(t *testing.T) {
+	// PPPoE dial-up without proxy TUN: 宽带连接 holds 0.0.0.0/0, carrier 以太网 has no default.
+	v4PPPoEOnly := []winMetricRoute{
+		{entry: routeEntry{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "宽带连接", virtual: false, classified: true}, effectiveMetric: 25},
+		{entry: routeEntry{prefix: netip.MustParsePrefix("192.168.1.0/24"), iface: "以太网", virtual: false, classified: true}, effectiveMetric: 25},
+		{entry: routeEntry{prefix: netip.MustParsePrefix("224.0.0.0/4"), iface: "宽带连接", virtual: false, classified: true}, effectiveMetric: 25},
+	}
+	snapOnly := buildRoutingSnapshotFromWinRoutes(v4PPPoEOnly, nil)
+	if hasProxyTUN(snapOnly.v4) {
+		t.Fatal("PPPoE without proxy TUN must NOT trigger hasProxyTUN")
+	}
+	if shouldBypassForSnapshot(snapOnly, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("PPPoE without proxy TUN must NOT bypass WAN target")
+	}
+
+	// PPPoE dial-up + Clash TUN (Meta): must bypass and select 宽带连接, NOT carrier 以太网.
+	v4PPPoEClash := []winMetricRoute{
+		{entry: routeEntry{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "Meta", virtual: true, classified: true}, effectiveMetric: 5},
+		{entry: routeEntry{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "宽带连接", virtual: false, classified: true}, effectiveMetric: 25},
+		{entry: routeEntry{prefix: netip.MustParsePrefix("192.168.1.0/24"), iface: "以太网", virtual: false, classified: true}, effectiveMetric: 25},
+	}
+	snapClash := buildRoutingSnapshotFromWinRoutes(v4PPPoEClash, nil)
+	if !reflect.DeepEqual(snapClash.defV4, []string{"宽带连接"}) {
+		t.Fatalf("defV4 = %v, want [宽带连接]", snapClash.defV4)
+	}
+	if !shouldBypassForSnapshot(snapClash, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("PPPoE + Clash TUN must bypass WAN target")
+	}
+	ifaces := []physicalIfaceInfo{
+		{Index: 30, Name: "宽带连接", IPv4: []netip.Prefix{netip.MustParsePrefix("114.222.10.5/32")}, IsDefaultV4: true, DefaultRank: 0},
+		{Index: 7, Name: "以太网", IPv4: []netip.Prefix{netip.MustParsePrefix("192.168.1.10/24")}, IsDefaultV4: false, DefaultRank: 1000},
+	}
+	if idx := meshUDPBindInterfaceForSnapshot(snapClash, ifaces, false); idx != 30 {
+		t.Fatalf("PPPoE + Clash TUN must bind UDP to 宽带连接(30), got %d", idx)
 	}
 }
 

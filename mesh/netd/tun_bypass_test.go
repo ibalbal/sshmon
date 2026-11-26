@@ -107,6 +107,27 @@ func TestSelectPhysicalInterfaceFromList(t *testing.T) {
 	if idx, name := selectPhysicalInterfaceFromList(ifaces, netip.MustParseAddr("139.224.194.32"), false); idx != 6 || name != "en0" {
 		t.Fatalf("expected primary default physical NIC en0(6), got (%d, %q)", idx, name)
 	}
+
+	// Physical NIC without a default route (e.g. Ethernet carrier under PPPoE):
+	// public WAN target and primary-default lookup must return (0, ""), while same-subnet target still matches.
+	noDefaultIfaces := []physicalIfaceInfo{
+		{
+			Index:       12,
+			Name:        "en5",
+			IPv4:        []netip.Prefix{netip.MustParsePrefix("10.10.3.20/24")},
+			IsDefaultV4: false,
+			DefaultRank: 1000,
+		},
+	}
+	if idx, name := selectPhysicalInterfaceFromList(noDefaultIfaces, netip.MustParseAddr("139.224.194.32"), false); idx != 0 || name != "" {
+		t.Fatalf("public WAN target with no physical default route must return (0, \"\"), got (%d, %q)", idx, name)
+	}
+	if idx, name := selectPhysicalInterfaceFromList(noDefaultIfaces, netip.Addr{}, false); idx != 0 || name != "" {
+		t.Fatalf("primary physical default with no default route must return (0, \"\"), got (%d, %q)", idx, name)
+	}
+	if idx, name := selectPhysicalInterfaceFromList(noDefaultIfaces, netip.MustParseAddr("10.10.3.99"), false); idx != 12 || name != "en5" {
+		t.Fatalf("same-subnet target on non-default physical NIC must still match en5(12), got (%d, %q)", idx, name)
+	}
 }
 
 func TestLoadNetPreferencesInheritsBypassTUNDefault(t *testing.T) {
@@ -383,5 +404,248 @@ func TestUDPBypassGuardBlackholeAndRecovery(t *testing.T) {
 	now = now.Add(time.Minute)
 	if trip, _ := g.CheckBlackhole(); trip {
 		t.Fatal("external UDP receive proves binding is healthy; must not trip blackhole")
+	}
+}
+
+func TestUDPBypassGuardSendErrorsAndReset(t *testing.T) {
+	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	g := udpBypassGuard{now: func() time.Time { return now }}
+	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
+
+	g.OnBindStateChanged(true)
+
+	// Unreachable errors (e.g. IPv6 candidates on IPv4-only network) must NEVER trip the guard.
+	for i := 0; i < 10; i++ {
+		if trip, _ := g.OnSendResult(wan, testBypassUnreachableErr, true); trip {
+			t.Fatalf("EHOSTUNREACH/WSAEHOSTUNREACH #%d must not trip bypass guard", i+1)
+		}
+		if trip, _ := g.OnSendResult(wan, testBypassNetUnreachErr, true); trip {
+			t.Fatalf("ENETUNREACH/WSAENETUNREACH #%d must not trip bypass guard", i+1)
+		}
+	}
+	if g.IsSuppressed() {
+		t.Fatal("unreachable errors must not put guard into suppression")
+	}
+
+	// Two blocked errors followed by one successful send must clear consecutive error counter.
+	for i := 0; i < bypassSendErrThreshold-1; i++ {
+		if trip, _ := g.OnSendResult(wan, testBypassBlockedErr, true); trip {
+			t.Fatalf("unexpected trip on blocked error #%d", i+1)
+		}
+	}
+	if trip, _ := g.OnSendResult(wan, nil, false); trip {
+		t.Fatal("successful send must not trip guard")
+	}
+	for i := 0; i < bypassSendErrThreshold-1; i++ {
+		if trip, _ := g.OnSendResult(wan, testBypassBlockedErr, true); trip {
+			t.Fatalf("counter should have been reset by success; unexpected trip on #%d", i+1)
+		}
+	}
+	// Third consecutive blocked error triggers suppression.
+	trip, reason := g.OnSendResult(wan, testBypassBlockedErr, true)
+	if !trip || reason == "" {
+		t.Fatalf("expected %d consecutive blocked errors to trip guard, got trip=%v reason=%q", bypassSendErrThreshold, trip, reason)
+	}
+	if !g.IsSuppressed() {
+		t.Fatal("expected guard to be suppressed after blocked error trip")
+	}
+
+	// Unbound guard ignores send errors.
+	g2 := udpBypassGuard{now: func() time.Time { return now }}
+	for i := 0; i < bypassSendErrThreshold+2; i++ {
+		if trip, _ := g2.OnSendResult(wan, testBypassBlockedErr, true); trip {
+			t.Fatal("unbound guard must not trip")
+		}
+	}
+}
+
+func TestPPPoEFallbackAndPhysicalDefaultGuard(t *testing.T) {
+	// Scenario 1 (macOS PPPoE / generic virtual default with no physical default):
+	// default -> ppp0, 192.168.1/24 -> en0 (no default route on en0).
+	pppoeMacTable := `Destination Gateway Flags Netif Expire
+default            link#20            UCSg                ppp0
+192.168.1          link#14            UCS                 en0
+`
+	pppoeSnap := routingSnapshot{
+		v4:    parseNetstatRoutes(pppoeMacTable, false),
+		defV4: parseNetstatDefaultPhysicalInterfaces(pppoeMacTable),
+	}
+	if len(pppoeSnap.defV4) != 0 {
+		t.Fatalf("expected empty defV4 for ppp0-only default, got %v", pppoeSnap.defV4)
+	}
+	en0Carrier := []physicalIfaceInfo{
+		{
+			Index:       6,
+			Name:        "en0",
+			IPv4:        []netip.Prefix{netip.MustParsePrefix("192.168.1.50/24")},
+			IsDefaultV4: false,
+			DefaultRank: 1000,
+		},
+	}
+	if shouldBypassForSnapshot(pppoeSnap, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("PPPoE without a physical default route must NOT bypass")
+	}
+	if idx := meshUDPBindInterfaceForSnapshot(pppoeSnap, en0Carrier, false); idx != 0 {
+		t.Fatalf("PPPoE without a physical default route must return mesh bind index 0, got %d", idx)
+	}
+
+	// Scenario 2 (Windows PPPoE classified as physical uplink, even if FriendlyName starts with "PPPoE"):
+	// No proxy TUN -> must NOT bypass.
+	winPPPoEOnly := routingSnapshot{
+		v4: []routeEntry{
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "PPPoE", virtual: false, classified: true},
+			{prefix: netip.MustParsePrefix("192.168.1.0/24"), iface: "以太网", virtual: false, classified: true},
+		},
+		defV4: []string{"PPPoE"},
+	}
+	winPPPoEIfaces := []physicalIfaceInfo{
+		{
+			Index:       22,
+			Name:        "PPPoE",
+			IPv4:        []netip.Prefix{netip.MustParsePrefix("114.222.10.5/32")},
+			IsDefaultV4: true,
+			DefaultRank: 0,
+		},
+		{
+			Index:       8,
+			Name:        "以太网",
+			IPv4:        []netip.Prefix{netip.MustParsePrefix("192.168.1.10/24")},
+			IsDefaultV4: false,
+			DefaultRank: 1000,
+		},
+	}
+	if hasProxyTUN(winPPPoEOnly.v4) {
+		t.Fatal("classified physical PPPoE uplink must NOT trigger hasProxyTUN")
+	}
+	if shouldBypassForSnapshot(winPPPoEOnly, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("PPPoE without proxy TUN must NOT bypass")
+	}
+	if idx := meshUDPBindInterfaceForSnapshot(winPPPoEOnly, winPPPoEIfaces, false); idx != 0 {
+		t.Fatalf("PPPoE without proxy TUN must not bind UDP, got %d", idx)
+	}
+
+	// Scenario 3 (Windows PPPoE + Clash TUN): bypass MUST pin to PPPoE (index 22), NOT carrier Ethernet (index 8).
+	winPPPoEWithClash := routingSnapshot{
+		v4: []routeEntry{
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "Meta", virtual: true, classified: true},
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "PPPoE", virtual: false, classified: true},
+			{prefix: netip.MustParsePrefix("192.168.1.0/24"), iface: "以太网", virtual: false, classified: true},
+		},
+		defV4: []string{"PPPoE"},
+	}
+	if !shouldBypassForSnapshot(winPPPoEWithClash, netip.MustParseAddr("139.224.194.32")) {
+		t.Fatal("PPPoE + Clash TUN must bypass public WAN target")
+	}
+	if idx := meshUDPBindInterfaceForSnapshot(winPPPoEWithClash, winPPPoEIfaces, false); idx != 22 {
+		t.Fatalf("PPPoE + Clash TUN must bind UDP to PPPoE (22), got %d", idx)
+	}
+	if idx, name := selectPhysicalInterfaceFromList(winPPPoEIfaces, netip.MustParseAddr("139.224.194.32"), false); idx != 22 || name != "PPPoE" {
+		t.Fatalf("PPPoE + Clash TUN must select PPPoE (22) for WAN target, got (%d, %q)", idx, name)
+	}
+
+	// Scenario 4 (macOS proxy TUN regression): 139.224.194.32 / 1.1.1.1 bypass, 192.168.x / 100.64.x keep OS route.
+	macProxySnap := routingSnapshot{
+		v4:    parseNetstatRoutes(sampleProxyTUNTable, false),
+		defV4: parseNetstatDefaultPhysicalInterfaces(sampleProxyTUNTable),
+	}
+	for _, wan := range []string{"139.224.194.32", "1.1.1.1"} {
+		if !shouldBypassForSnapshot(macProxySnap, netip.MustParseAddr(wan)) {
+			t.Fatalf("macOS proxy TUN regression: expected %s to bypass", wan)
+		}
+	}
+	for _, local := range []string{"192.168.10.20", "100.64.5.6"} {
+		if shouldBypassForSnapshot(macProxySnap, netip.MustParseAddr(local)) {
+			t.Fatalf("macOS proxy TUN regression: expected %s to stay on system route", local)
+		}
+	}
+	macIfaces := []physicalIfaceInfo{
+		{
+			Index:       6,
+			Name:        "en0",
+			IPv4:        []netip.Prefix{netip.MustParsePrefix("192.168.10.50/24")},
+			IsDefaultV4: true,
+			DefaultRank: 0,
+		},
+	}
+	if idx := meshUDPBindInterfaceForSnapshot(macProxySnap, macIfaces, false); idx != 6 {
+		t.Fatalf("macOS proxy TUN regression: expected mesh bind en0(6), got %d", idx)
+	}
+}
+
+func TestUDPBypassGuardResetIfRouteChanged(t *testing.T) {
+	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	g := udpBypassGuard{now: func() time.Time { return now }}
+	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
+
+	baseSnap := routingSnapshot{
+		v4: []routeEntry{
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "sing-box", virtual: true, classified: true},
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "WLAN", virtual: false, classified: true},
+		},
+		defV4: []string{"WLAN"},
+	}
+	// Adding Hyper-V / WSL virtual switch with multicast + private subnet must NOT change signature.
+	wslChurnSnap := routingSnapshot{
+		v4: append(append([]routeEntry(nil), baseSnap.v4...),
+			routeEntry{prefix: netip.MustParsePrefix("172.24.0.0/20"), iface: "vEthernet (WSL)", virtual: true, classified: true},
+			routeEntry{prefix: netip.MustParsePrefix("224.0.0.0/4"), iface: "vEthernet (WSL)", virtual: true, classified: true},
+		),
+		defV4: []string{"WLAN"},
+	}
+	baseSig := routingBypassFamilySignature(baseSnap, false)
+	wslSig := routingBypassFamilySignature(wslChurnSnap, false)
+	if baseSig != wslSig {
+		t.Fatalf("WSL churn must not change routing signature: base=%q wsl=%q", baseSig, wslSig)
+	}
+
+	g.SetActiveRouteSignature(baseSig)
+	g.OnBindStateChanged(true)
+	for i := 0; i < bypassSendErrThreshold; i++ {
+		g.OnSendResult(wan, testBypassBlockedErr, true)
+	}
+	if !g.IsSuppressed() {
+		t.Fatal("expected guard to be suppressed")
+	}
+
+	// Spurious WSL/Hyper-V network change -> signature unchanged -> stays suppressed.
+	if g.ResetIfRouteChanged(wslSig) {
+		t.Fatal("unchanged routing signature must NOT reset bypass suppression")
+	}
+	if !g.IsSuppressed() {
+		t.Fatal("guard must remain suppressed after WSL churn")
+	}
+
+	// Switching physical default NIC from WLAN to Ethernet -> signature changed -> resets suppression.
+	ethSnap := routingSnapshot{
+		v4: []routeEntry{
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "sing-box", virtual: true, classified: true},
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "以太网", virtual: false, classified: true},
+		},
+		defV4: []string{"以太网"},
+	}
+	ethSig := routingBypassFamilySignature(ethSnap, false)
+	if !g.ResetIfRouteChanged(ethSig) {
+		t.Fatal("physical default NIC change must reset bypass suppression")
+	}
+	if g.IsSuppressed() {
+		t.Fatal("expected suppression to be cleared after physical default NIC change")
+	}
+
+	// Trip again, then turn off proxy TUN -> signature changed -> resets suppression.
+	g.OnBindStateChanged(true)
+	for i := 0; i < bypassSendErrThreshold; i++ {
+		g.OnSendResult(wan, testBypassBlockedErr, true)
+	}
+	noTUNSnap := routingSnapshot{
+		v4: []routeEntry{
+			{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "以太网", virtual: false, classified: true},
+		},
+		defV4: []string{"以太网"},
+	}
+	if !g.ResetIfRouteChanged(routingBypassFamilySignature(noTUNSnap, false)) {
+		t.Fatal("proxy TUN removal must reset bypass suppression")
+	}
+	if g.IsSuppressed() {
+		t.Fatal("expected suppression to be cleared after proxy TUN removal")
 	}
 }
