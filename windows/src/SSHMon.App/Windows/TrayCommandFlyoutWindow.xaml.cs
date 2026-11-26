@@ -1,35 +1,45 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
 using SSHMon.App.Shell;
 using SSHMon.App.ViewModels;
 
 namespace SSHMon.App.Windows;
 
 /// <summary>
-/// Windows 11 Quick-Settings-inspired bottom-right system tray command flyout (356px wide, Acrylic backdrop).
-/// Auto-hides smoothly on focus loss or Esc.
+/// Windows 11 Quick-Settings-inspired bottom-right system tray command flyout.
+/// Uses Win32 foreground activation for reliable click-outside auto-hide, an in-place synced
+/// data-bound host list (zero click-drop during live telemetry updates), unified alert filtering,
+/// quick server creation, and reduced-motion-aware reveal animations.
 /// </summary>
 public partial class TrayCommandFlyoutWindow : Window
 {
     private readonly IAppShellBridge _bridge;
     private readonly List<IHostCardState> _subscribedHosts = [];
+    private readonly ObservableCollection<IHostCardState> _filteredHosts = [];
     private DateTime _lastHiddenUtc = DateTime.MinValue;
     private bool _suppressDeactivateHide;
-    private bool _rebuildPending;
+    private bool _syncPending;
 
     public TrayCommandFlyoutWindow(IAppShellBridge bridge)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         InitializeComponent();
+
+        HostCardsList.ItemsSource = _filteredHosts;
 
         SourceInitialized += OnSourceInitialized;
         Deactivated += OnWindowDeactivated;
@@ -38,10 +48,11 @@ public partial class TrayCommandFlyoutWindow : Window
 
         _bridge.PropertyChanged += OnBridgePropertyChanged;
         _bridge.Hosts.CollectionChanged += OnHostsCollectionChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         ResubscribeHosts();
         SyncHeaderAndTiles();
-        RebuildHostCards();
+        SyncFilteredHosts();
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -71,7 +82,7 @@ public partial class TrayCommandFlyoutWindow : Window
     {
         _suppressDeactivateHide = true;
         SyncHeaderAndTiles();
-        RebuildHostCards();
+        SyncFilteredHosts();
 
         if (!IsVisible)
         {
@@ -82,20 +93,43 @@ public partial class TrayCommandFlyoutWindow : Window
         PositionBottomRight();
         Win32WindowInterop.ApplyWindows11Chrome(this, _bridge.IsDarkTheme, useAcrylic: true);
 
-        // Smooth Win11 upward reveal animation
-        ShellTranslate.Y = 14;
-        RootShell.Opacity = 0;
+        ShellTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        RootShell.BeginAnimation(OpacityProperty, null);
 
-        var slide = new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(170))
+        if (Win32WindowInterop.IsReducedMotionEnabled())
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150));
-        ShellTranslate.BeginAnimation(TranslateTransform.YProperty, slide);
-        RootShell.BeginAnimation(OpacityProperty, fade);
+            ShellTranslate.Y = 0;
+            RootShell.Opacity = 1;
+        }
+        else
+        {
+            // Smooth Win11 upward reveal animation
+            ShellTranslate.Y = 14;
+            RootShell.Opacity = 0;
 
-        Activate();
-        Dispatcher.BeginInvoke(() => _suppressDeactivateHide = false, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var slide = new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(170))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150));
+            ShellTranslate.BeginAnimation(TranslateTransform.YProperty, slide);
+            RootShell.BeginAnimation(OpacityProperty, fade);
+        }
+
+        // Reliable Win32 foreground activation even when opened from the WS_EX_NOACTIVATE taskbar pill or WinForms tray
+        Win32WindowInterop.BringToForeground(this);
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (IsVisible)
+            {
+                SearchBox.Focus();
+                Keyboard.Focus(SearchBox);
+                SearchBox.SelectAll();
+            }
+
+            _suppressDeactivateHide = false;
+        }, DispatcherPriority.ApplicationIdle);
     }
 
     public void HideFlyout()
@@ -116,6 +150,18 @@ public partial class TrayCommandFlyoutWindow : Window
         double bottomOffset = _bridge.TaskbarCompanionEnabled ? 50 : 12;
         Left = Math.Max(workArea.Left + 12, workArea.Right - Width - 16);
         Top = Math.Max(workArea.Top + 12, workArea.Bottom - h - bottomOffset);
+        Win32WindowInterop.EnsureWindowOnVisibleScreen(this);
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (IsVisible)
+            {
+                PositionBottomRight();
+            }
+        });
     }
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
@@ -138,6 +184,13 @@ public partial class TrayCommandFlyoutWindow : Window
     {
         if (e.Key == Key.Escape)
         {
+            if (!string.IsNullOrEmpty(SearchBox.Text))
+            {
+                SearchBox.Clear();
+                e.Handled = true;
+                return;
+            }
+
             HideFlyout();
             e.Handled = true;
         }
@@ -148,6 +201,12 @@ public partial class TrayCommandFlyoutWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             SyncHeaderAndTiles();
+
+            if (e.PropertyName == nameof(IAppShellBridge.TaskbarCompanionEnabled) && IsVisible)
+            {
+                PositionBottomRight();
+            }
+
             if (e.PropertyName == nameof(IAppShellBridge.IsDarkTheme) && IsLoaded)
             {
                 Win32WindowInterop.ApplyWindows11Chrome(this, _bridge.IsDarkTheme, useAcrylic: true);
@@ -160,8 +219,7 @@ public partial class TrayCommandFlyoutWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             ResubscribeHosts();
-            SyncHeaderAndTiles();
-            ScheduleRebuildHostCards();
+            ScheduleSync();
         });
     }
 
@@ -182,38 +240,63 @@ public partial class TrayCommandFlyoutWindow : Window
 
     private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!IsVisible)
+        // Only re-evaluate filter/sort/summary on structural state changes; numeric telemetry updates bind live without rebuilding!
+        if (e.PropertyName is nameof(IHostCardState.IsOnline)
+            or nameof(IHostCardState.IsConnecting)
+            or nameof(IHostCardState.HasAlert)
+            or nameof(IHostCardState.HostKeyChanged)
+            or nameof(IHostCardState.IsStarred)
+            or nameof(IHostCardState.DisplayName)
+            or nameof(IHostCardState.RouteSummary)
+            or nameof(IHostCardState.OsSummary)
+            or "")
         {
-            return;
+            ScheduleSync();
         }
-
-        ScheduleRebuildHostCards();
     }
 
-    private void ScheduleRebuildHostCards()
+    private void ScheduleSync()
     {
-        if (_rebuildPending)
+        if (_syncPending)
         {
             return;
         }
 
-        _rebuildPending = true;
+        _syncPending = true;
         Dispatcher.BeginInvoke(() =>
         {
-            _rebuildPending = false;
+            _syncPending = false;
             SyncHeaderAndTiles();
-            RebuildHostCards();
-        }, System.Windows.Threading.DispatcherPriority.Background);
+            SyncFilteredHosts();
+        }, DispatcherPriority.Background);
     }
+
+    private static bool IsAlertHost(IHostCardState host) => host.HasAlert || host.HostKeyChanged;
 
     private void SyncHeaderAndTiles()
     {
-        OnlineSummaryText.Text = $"{_bridge.OnlineCount} / {_bridge.Hosts.Count} 在线";
+        int totalHosts = _bridge.Hosts.Count;
+        int onlineCount = _bridge.OnlineCount;
+        int alertCount = _bridge.Hosts.Count(IsAlertHost);
+        bool hasKeyChanged = _bridge.Hosts.Any(h => h.HostKeyChanged);
 
-        if (_bridge.AlertCount > 0)
+        OnlineSummaryText.Text = $"{onlineCount} / {totalHosts} 在线";
+
+        string dotBrushKey = hasKeyChanged
+            ? "CoralBrush"
+            : alertCount > 0
+                ? "CopperBrush"
+                : onlineCount > 0
+                    ? "MintBrush"
+                    : totalHosts > 0
+                        ? "CoralBrush"
+                        : "TextMutedBrush";
+        HeaderStatusDot.SetResourceReference(Shape.FillProperty, dotBrushKey);
+
+        if (alertCount > 0)
         {
             HeaderAlertPill.Visibility = Visibility.Visible;
-            HeaderAlertText.Text = $"{_bridge.AlertCount} 异常";
+            HeaderAlertText.Text = $"{alertCount} 异常";
         }
         else
         {
@@ -225,220 +308,184 @@ public partial class TrayCommandFlyoutWindow : Window
         TileClickThrough.IsChecked = _bridge.ClickThroughEnabled;
         TilePreventSleep.IsChecked = _bridge.PreventSleepEnabled;
 
+        TileEdgeDrawerSub.Text = _bridge.EdgeDrawerDockMode switch
+        {
+            "OuterLeft" => "左边缘 3px 滑出",
+            "PrimaryRight" => "主屏右侧 3px 滑出",
+            _ => "右边缘 3px 滑出"
+        };
+
         CollectDetachedBtn.Content = _bridge.DetachedCount > 0
-            ? $"收纳浮窗 ({_bridge.DetachedCount})"
+            ? $"收纳 ({_bridge.DetachedCount})"
             : "收纳浮窗";
     }
 
-    private void RebuildHostCards()
+    private void SyncFilteredHosts()
     {
-        HostCardsPanel.Children.Clear();
         string query = (SearchBox.Text ?? string.Empty).Trim();
         bool alertsOnly = AlertsOnlyToggle.IsChecked == true;
 
-        var filtered = _bridge.Hosts.Where(h =>
-        {
-            if (alertsOnly && !h.HasAlert && !h.HostKeyChanged && h.IsOnline)
+        var desired = _bridge.Hosts
+            .Where(h =>
             {
-                return false;
+                if (alertsOnly && !IsAlertHost(h))
+                {
+                    return false;
+                }
+
+                if (string.IsNullOrEmpty(query))
+                {
+                    return true;
+                }
+
+                return h.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || h.RouteSummary.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || (h.Server.Host?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || h.OsSummary.Contains(query, StringComparison.OrdinalIgnoreCase);
+            })
+            .OrderByDescending(h => h.IsStarred)
+            .ThenByDescending(IsAlertHost)
+            .ThenByDescending(h => h.IsOnline)
+            .ThenBy(h => h.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // In-place reconciliation preserves item containers and button focus/clicks
+        var desiredSet = new HashSet<IHostCardState>(desired);
+        for (int i = _filteredHosts.Count - 1; i >= 0; i--)
+        {
+            if (!desiredSet.Contains(_filteredHosts[i]))
+            {
+                _filteredHosts.RemoveAt(i);
+            }
+        }
+
+        for (int i = 0; i < desired.Count; i++)
+        {
+            var target = desired[i];
+            if (i < _filteredHosts.Count && ReferenceEquals(_filteredHosts[i], target))
+            {
+                continue;
             }
 
-            if (string.IsNullOrEmpty(query))
+            int existingIdx = _filteredHosts.IndexOf(target);
+            if (existingIdx >= 0)
+            {
+                _filteredHosts.Move(existingIdx, i);
+            }
+            else
+            {
+                _filteredHosts.Insert(i, target);
+            }
+        }
+
+        if (_filteredHosts.Count == 0)
+        {
+            EmptyStatePanel.Visibility = Visibility.Visible;
+            EmptyStateText.Text = _bridge.Hosts.Count == 0
+                ? "尚未添加监控服务器，点击底部「添加服务器」开始"
+                : alertsOnly
+                    ? "当前没有异常告警主机"
+                    : "未找到匹配的主机";
+        }
+        else
+        {
+            EmptyStatePanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnHostCardMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject dep && IsInsideButton(dep))
+        {
+            return;
+        }
+
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
+        {
+            HideFlyout();
+            _bridge.OpenWorkspace(host.Id, openSftp: false);
+            e.Handled = true;
+        }
+    }
+
+    private void OnHostOpenTerminalClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
+        {
+            HideFlyout();
+            _bridge.OpenWorkspace(host.Id, openSftp: false);
+        }
+    }
+
+    private void OnHostOpenSftpClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
+        {
+            HideFlyout();
+            _bridge.OpenWorkspace(host.Id, openSftp: true);
+        }
+    }
+
+    private void OnHostDetachWidgetClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
+        {
+            _bridge.ShowDetachedWidget(host.Id);
+        }
+    }
+
+    private static bool IsInsideButton(DependencyObject source)
+    {
+        DependencyObject? current = source;
+        while (current is not null)
+        {
+            if (current is ButtonBase)
             {
                 return true;
             }
 
-            return h.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || h.RouteSummary.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (h.Server.Host?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-                || h.OsSummary.Contains(query, StringComparison.OrdinalIgnoreCase);
-        }).ToList();
-
-        if (filtered.Count == 0)
-        {
-            EmptyStatePanel.Visibility = Visibility.Visible;
-            EmptyStateText.Text = alertsOnly ? "太棒了，当前没有异常主机" : "未找到匹配的主机";
-            return;
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
         }
-
-        EmptyStatePanel.Visibility = Visibility.Collapsed;
-
-        foreach (var host in filtered)
-        {
-            HostCardsPanel.Children.Add(BuildHostCard(host));
-        }
-    }
-
-    private Border BuildHostCard(IHostCardState host)
-    {
-        var card = new Border
-        {
-            Margin = new Thickness(0, 0, 0, 7),
-            Padding = new Thickness(10, 8, 10, 8),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand
-        };
-        card.SetResourceReference(Border.BackgroundProperty, "CardBrush");
-        card.SetResourceReference(Border.BorderBrushProperty, host.HasAlert ? "CopperBrush" : "BorderBrushSubtle");
-
-        card.MouseEnter += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "CardElevatedBrush");
-        card.MouseLeave += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "CardBrush");
-        card.MouseLeftButtonUp += (_, _) =>
-        {
-            HideFlyout();
-            _bridge.OpenWorkspace(host.Id, openSftp: false);
-        };
-
-        var rootStack = new StackPanel();
-
-        // Top row: status dot + name + RTT + quick actions
-        var topGrid = new Grid();
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var leftInfo = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-        var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-        dot.SetResourceReference(Shape.FillProperty,
-            host.HostKeyChanged ? "CoralBrush"
-            : host.HasAlert || host.IsConnecting ? "CopperBrush"
-            : host.IsOnline ? "MintBrush" : "TextMutedBrush");
-        leftInfo.Children.Add(dot);
-
-        var nameText = new TextBlock
-        {
-            Text = host.DisplayName,
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            MaxWidth = 132,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        nameText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-        leftInfo.Children.Add(nameText);
-
-        if (!string.IsNullOrWhiteSpace(host.RttText))
-        {
-            var rttText = new TextBlock
-            {
-                Text = host.RttText,
-                FontSize = 10,
-                Margin = new Thickness(6, 1, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            rttText.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-            rttText.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-            leftInfo.Children.Add(rttText);
-        }
-
-        Grid.SetColumn(leftInfo, 0);
-        topGrid.Children.Add(leftInfo);
-
-        // Quick action buttons
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-        var btnTerm = CreateCardActionButton("终端", "打开 SSH 终端", () =>
-        {
-            HideFlyout();
-            _bridge.OpenWorkspace(host.Id, openSftp: false);
-        });
-        var btnSftp = CreateCardActionButton("SFTP", "打开 SFTP 文件管理", () =>
-        {
-            HideFlyout();
-            _bridge.OpenWorkspace(host.Id, openSftp: true);
-        });
-        var btnPin = CreateCardActionButton("📌", "弹出独立桌面仪表浮窗", () =>
-        {
-            _bridge.ShowDetachedWidget(host.Id);
-        });
-
-        actions.Children.Add(btnTerm);
-        actions.Children.Add(btnSftp);
-        actions.Children.Add(btnPin);
-
-        Grid.SetColumn(actions, 1);
-        topGrid.Children.Add(actions);
-        rootStack.Children.Add(topGrid);
-
-        // Metrics row
-        var metricsPanel = new WrapPanel { Margin = new Thickness(14, 5, 0, 0) };
-        metricsPanel.Children.Add(BuildMetricChip("CPU", host.CpuText, host.CpuPercent >= _bridge.AlertRules.CpuThreshold ? "CopperBrush" : "TextSecondaryBrush"));
-        metricsPanel.Children.Add(BuildMetricChip("MEM", host.MemoryText, host.MemoryPercent >= _bridge.AlertRules.MemoryThreshold ? "CopperBrush" : "TextSecondaryBrush"));
-        metricsPanel.Children.Add(BuildMetricChip("↑", StripArrow(host.NetworkUpText), "MintBrush"));
-        metricsPanel.Children.Add(BuildMetricChip("↓", StripArrow(host.NetworkDownText), "BlueBrush"));
-        rootStack.Children.Add(metricsPanel);
-
-        // Optional alert line
-        if (host.HasAlert && !string.IsNullOrWhiteSpace(host.AlertMessage))
-        {
-            var alertLine = new TextBlock
-            {
-                Text = $"⚠ {host.AlertMessage}",
-                FontSize = 10.5,
-                Margin = new Thickness(14, 4, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            alertLine.SetResourceReference(TextBlock.ForegroundProperty, "CopperBrush");
-            rootStack.Children.Add(alertLine);
-        }
-
-        card.Child = rootStack;
-        return card;
-    }
-
-    private Button CreateCardActionButton(string label, string tooltip, Action onClick)
-    {
-        var btn = new Button
-        {
-            Content = label,
-            ToolTip = tooltip,
-            Padding = new Thickness(6, 2, 6, 2),
-            Margin = new Thickness(3, 0, 0, 0),
-            FontSize = 10.5
-        };
-        btn.SetResourceReference(StyleProperty, "OutlineButtonStyle");
-        btn.Click += (_, e) =>
-        {
-            e.Handled = true;
-            onClick();
-        };
-        return btn;
-    }
-
-    private static StackPanel BuildMetricChip(string prefix, string value, string valueBrushKey)
-    {
-        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0) };
-        var p = new TextBlock { Text = prefix + " ", FontSize = 10 };
-        p.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-
-        var v = new TextBlock { Text = string.IsNullOrWhiteSpace(value) ? "--" : value, FontSize = 10.5, FontWeight = FontWeights.SemiBold };
-        v.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-        v.SetResourceReference(TextBlock.ForegroundProperty, valueBrushKey);
-
-        sp.Children.Add(p);
-        sp.Children.Add(v);
-        return sp;
-    }
-
-    private static string StripArrow(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "--";
-        return raw.Trim().TrimStart('↑', '↓', ' ');
+        return false;
     }
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
-        SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-        RebuildHostCards();
+        bool empty = string.IsNullOrEmpty(SearchBox.Text);
+        SearchPlaceholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearchBtn.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        SyncFilteredHosts();
     }
 
-    private void OnFilterChanged(object sender, RoutedEventArgs e) => RebuildHostCards();
+    private void OnClearSearchClick(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Clear();
+        SearchBox.Focus();
+    }
+
+    private void OnHeaderAlertPillClick(object sender, MouseButtonEventArgs e)
+    {
+        AlertsOnlyToggle.IsChecked = !(AlertsOnlyToggle.IsChecked == true);
+        e.Handled = true;
+    }
+
+    private void OnFilterChanged(object sender, RoutedEventArgs e) => SyncFilteredHosts();
 
     private void OnOpenWorkspaceClick(object sender, RoutedEventArgs e)
     {
         HideFlyout();
         _bridge.OpenWorkspace();
+    }
+
+    private void OnAddServerClick(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        _bridge.BeginAddServerViaPeer(string.Empty);
     }
 
     private void OnTileTaskbarClick(object sender, RoutedEventArgs e)
@@ -480,8 +527,11 @@ public partial class TrayCommandFlyoutWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        ShellTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        RootShell.BeginAnimation(OpacityProperty, null);
         _bridge.PropertyChanged -= OnBridgePropertyChanged;
         _bridge.Hosts.CollectionChanged -= OnHostsCollectionChanged;
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         foreach (var h in _subscribedHosts)
         {
             h.PropertyChanged -= OnHostPropertyChanged;

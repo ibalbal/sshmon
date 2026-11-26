@@ -18,8 +18,8 @@ public sealed class DemoTerminalTransport : ITerminalTransport
     private CancellationTokenSource? _activeDemoCts;
     private string _cwd = "/srv/sshmon";
     private int _historyIndex = -1;
-    private bool _inTopTui;
-    private bool _isConnected;
+    private volatile bool _inTopTui;
+    private volatile bool _isConnected;
 
     public bool IsConnected => _isConnected;
     public string RouteLabel => "Demo 本地交互终端";
@@ -92,8 +92,59 @@ public sealed class DemoTerminalTransport : ITerminalTransport
             return Task.CompletedTask;
         }
 
-        foreach (char ch in text)
+        for (int i = 0; i < text.Length; i++)
         {
+            char ch = text[i];
+
+            // Consume unhandled ESC / CSI (`\x1b[...`) / SS3 (`\x1bO.`) / OSC sequences instead of echoing `[C` or `[3~`
+            if (ch == '\x1b')
+            {
+                if (i + 1 < text.Length)
+                {
+                    char next = text[i + 1];
+                    if (next == '[')
+                    {
+                        i += 2;
+                        while (i < text.Length && text[i] >= 0x20 && text[i] <= 0x3F)
+                        {
+                            i++;
+                        }
+                        continue;
+                    }
+                    if (next == 'O')
+                    {
+                        i = Math.Min(text.Length - 1, i + 2);
+                        continue;
+                    }
+                    if (next == ']')
+                    {
+                        i += 2;
+                        while (i < text.Length && text[i] != '\x07')
+                        {
+                            if (text[i] == '\x1b' && i + 1 < text.Length && text[i + 1] == '\\')
+                            {
+                                i++;
+                                break;
+                            }
+                            i++;
+                        }
+                        continue;
+                    }
+                    i++;
+                }
+                continue;
+            }
+
+            if (ch == '\u009B') // C1 8-bit CSI
+            {
+                i++;
+                while (i < text.Length && text[i] >= 0x20 && text[i] <= 0x3F)
+                {
+                    i++;
+                }
+                continue;
+            }
+
             if (ch == '\x03') // Ctrl+C
             {
                 CancelActiveDemoTask();
@@ -107,7 +158,9 @@ public sealed class DemoTerminalTransport : ITerminalTransport
             {
                 Emit("\x1b[2J\x1b[H");
                 EmitPrompt();
-                lock (_stateLock) { Emit(_lineBuffer.ToString()); }
+                string snapshot;
+                lock (_stateLock) { snapshot = _lineBuffer.ToString(); }
+                Emit(snapshot);
                 return Task.CompletedTask;
             }
 
@@ -131,13 +184,18 @@ public sealed class DemoTerminalTransport : ITerminalTransport
 
             if (ch is '\x7F' or '\b')
             {
+                bool erased = false;
                 lock (_stateLock)
                 {
                     if (_lineBuffer.Length > 0)
                     {
                         _lineBuffer.Length--;
-                        Emit("\b \b");
+                        erased = true;
                     }
+                }
+                if (erased)
+                {
+                    Emit("\b \b");
                 }
                 continue;
             }
@@ -336,9 +394,7 @@ public sealed class DemoTerminalTransport : ITerminalTransport
 
     private async Task RunProgressDemoAsync()
     {
-        CancelActiveDemoTask();
-        _activeDemoCts = new CancellationTokenSource();
-        var ct = _activeDemoCts.Token;
+        var ct = ReplaceActiveDemoTaskToken();
 
         try
         {
@@ -360,9 +416,7 @@ public sealed class DemoTerminalTransport : ITerminalTransport
 
     private async Task RunClaudeAiDemoAsync()
     {
-        CancelActiveDemoTask();
-        _activeDemoCts = new CancellationTokenSource();
-        var ct = _activeDemoCts.Token;
+        var ct = ReplaceActiveDemoTaskToken();
 
         try
         {
@@ -395,6 +449,7 @@ public sealed class DemoTerminalTransport : ITerminalTransport
 
     private void RecallHistory(int delta)
     {
+        string next;
         lock (_stateLock)
         {
             if (_history.Count == 0)
@@ -402,25 +457,52 @@ public sealed class DemoTerminalTransport : ITerminalTransport
                 return;
             }
             _historyIndex = Math.Clamp(_historyIndex + delta, 0, _history.Count);
-            string next = _historyIndex < _history.Count ? _history[_historyIndex] : string.Empty;
-            int prevLen = _lineBuffer.Length;
+            next = _historyIndex < _history.Count ? _history[_historyIndex] : string.Empty;
             _lineBuffer.Clear();
             _lineBuffer.Append(next);
-            Emit($"\r\x1b[2K");
-            EmitPrompt();
-            if (!string.IsNullOrEmpty(next))
-            {
-                Emit(next);
-            }
-            _ = prevLen;
         }
+
+        Emit("\r\x1b[2K");
+        EmitPrompt();
+        if (!string.IsNullOrEmpty(next))
+        {
+            Emit(next);
+        }
+    }
+
+    private CancellationToken ReplaceActiveDemoTaskToken()
+    {
+        CancellationTokenSource? previous;
+        var next = new CancellationTokenSource();
+        lock (_stateLock)
+        {
+            previous = _activeDemoCts;
+            _activeDemoCts = next;
+        }
+
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            try { previous.Dispose(); } catch { }
+        }
+
+        return next.Token;
     }
 
     private void CancelActiveDemoTask()
     {
-        try { _activeDemoCts?.Cancel(); } catch { }
-        try { _activeDemoCts?.Dispose(); } catch { }
-        _activeDemoCts = null;
+        CancellationTokenSource? previous;
+        lock (_stateLock)
+        {
+            previous = _activeDemoCts;
+            _activeDemoCts = null;
+        }
+
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            try { previous.Dispose(); } catch { }
+        }
     }
 
     private void EmitOsc7(string path)

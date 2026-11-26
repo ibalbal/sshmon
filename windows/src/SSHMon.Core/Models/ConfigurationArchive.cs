@@ -127,8 +127,21 @@ public sealed record ConfigurationArchive
             throw ConfigurationArchiveException.FileTooLarge();
         }
 
-        byte[] data = File.ReadAllBytes(filePath);
-        return Decode(data);
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var ms = new MemoryStream((int)Math.Min(Math.Max(fileInfo.Length, 0), MaximumBytes));
+        byte[] buffer = new byte[16_384];
+        int read;
+        while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (ms.Length + read > MaximumBytes)
+            {
+                throw ConfigurationArchiveException.FileTooLarge();
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return Decode(ms.GetBuffer().AsSpan(0, (int)ms.Length));
     }
 
     public static ConfigurationArchive Decode(ReadOnlySpan<byte> data)
@@ -164,6 +177,11 @@ public sealed record ConfigurationArchive
         if (servers.Count > MaximumServers || jumpChannels.Count > MaximumJumpChannels)
         {
             throw ConfigurationArchiveException.FileTooLarge();
+        }
+
+        if (jumpChannels.Any(c => c is null) || servers.Any(s => s is null))
+        {
+            throw ConfigurationArchiveException.InvalidFormat();
         }
 
         foreach (var channel in jumpChannels)
@@ -216,11 +234,18 @@ public sealed record ConfigurationArchive
 
         foreach (var incoming in JumpChannels)
         {
+            if (incoming is null)
+            {
+                continue;
+            }
+
+            string inHost = NormalizeHostForMatch(incoming.Host);
+            string inUser = NormalizeTrim(incoming.Username);
             var existing = mergedChannels.FirstOrDefault(c =>
                 c.Id == incoming.Id
-                || (string.Equals(c.Host, incoming.Host, StringComparison.Ordinal)
+                || (string.Equals(NormalizeHostForMatch(c.Host), inHost, StringComparison.Ordinal)
                     && c.Port == incoming.Port
-                    && string.Equals(c.Username, incoming.Username, StringComparison.Ordinal)));
+                    && string.Equals(NormalizeTrim(c.Username), inUser, StringComparison.Ordinal)));
 
             if (existing is not null)
             {
@@ -239,17 +264,24 @@ public sealed record ConfigurationArchive
 
         foreach (var rawIncoming in Servers)
         {
+            if (rawIncoming is null)
+            {
+                continue;
+            }
+
             var incoming = rawIncoming;
             if (incoming.JumpChannelId is Guid oldJump && channelIdMap.TryGetValue(oldJump, out Guid mappedJump))
             {
                 incoming = incoming with { JumpChannelId = mappedJump };
             }
 
+            string inHost = NormalizeHostForMatch(incoming.Host);
+            string inUser = NormalizeTrim(incoming.Username);
             bool duplicate = mergedServers.Any(s =>
                 s.Id == incoming.Id
-                || (string.Equals(s.Host, incoming.Host, StringComparison.Ordinal)
+                || (string.Equals(NormalizeHostForMatch(s.Host), inHost, StringComparison.Ordinal)
                     && s.Port == incoming.Port
-                    && string.Equals(s.Username, incoming.Username, StringComparison.Ordinal)
+                    && string.Equals(NormalizeTrim(s.Username), inUser, StringComparison.Ordinal)
                     && s.JumpChannelId == incoming.JumpChannelId
                     && string.Equals(s.PeerNodeId, incoming.PeerNodeId, StringComparison.Ordinal)
                     && s.IsPeerSelfHost == incoming.IsPeerSelfHost));
@@ -266,6 +298,12 @@ public sealed record ConfigurationArchive
         return new ConfigurationMergeResult(addedServers, addedChannels, mergedServers, mergedChannels);
     }
 
+    private static string NormalizeHostForMatch(string? host) =>
+        (host ?? string.Empty).Trim().ToLowerInvariant();
+
+    private static string NormalizeTrim(string? value) =>
+        (value ?? string.Empty).Trim();
+
     private static JsonSerializerOptions CreateSerializerOptions()
     {
         var options = new JsonSerializerOptions
@@ -280,12 +318,22 @@ public sealed record ConfigurationArchive
 
     private sealed class Iso8601DateTimeOffsetConverter : JsonConverter<DateTimeOffset>
     {
+        private const double AppleReferenceEpochUnixSeconds = 978_307_200.0;
+        private const double UnixEpochThresholdSeconds = 1_500_000_000.0;
+
         public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
-            if (reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out double seconds))
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out double seconds) && double.IsFinite(seconds))
             {
-                // Support Swift JSONEncoder default (Apple reference date or Unix seconds if ever encountered)
-                return DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(seconds * 1000.0));
+                // Support Swift JSONEncoder default (seconds since Apple reference date 2001-01-01T00:00:00Z = Unix 978307200)
+                // as well as Unix epoch seconds when >= 1_500_000_000 (~2017+).
+                double unixSeconds = seconds >= UnixEpochThresholdSeconds
+                    ? seconds
+                    : seconds + AppleReferenceEpochUnixSeconds;
+                double minMs = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+                double maxMs = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+                double clampedMs = Math.Clamp(unixSeconds * 1000.0, minMs, maxMs);
+                return DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(clampedMs));
             }
 
             string? text = reader.GetString();

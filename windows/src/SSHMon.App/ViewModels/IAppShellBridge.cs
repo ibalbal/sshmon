@@ -28,6 +28,11 @@ public interface IHostCardState : INotifyPropertyChanged
     bool IsStarred { get; }
     string AlertMessage { get; }
     string DiagnosticMessage { get; }
+    bool HasDiagnostic { get; }
+    int? RttMs { get; }
+    string RttTone { get; }
+    string SampleAgeText { get; }
+    bool IsStale { get; }
     double? CpuPercent { get; }
     double? MemoryPercent { get; }
     double? DiskPercent { get; }
@@ -47,6 +52,8 @@ public interface IHostCardState : INotifyPropertyChanged
     IReadOnlyList<double?> CpuHistory60s { get; }
     IReadOnlyList<double?> NetUpHistory60s { get; }
     IReadOnlyList<double?> NetDownHistory60s { get; }
+    IReadOnlyList<double?> DiskReadHistory60s { get; }
+    IReadOnlyList<double?> DiskWriteHistory60s { get; }
     IReadOnlyList<double> PerCoreCpuPercents { get; }
     MetricsSnapshot? LatestSnapshot { get; }
 }
@@ -63,10 +70,13 @@ public interface IAppShellBridge : INotifyPropertyChanged
     bool IsDarkTheme { get; }
     AppThemeMode ThemeMode { get; set; }
     string SelectedTerminalThemeId { get; set; }
+    string TerminalFontFamily { get; set; }
+    double TerminalFontSize { get; set; }
     bool CopyOnSelect { get; set; }
     bool RightClickPaste { get; set; }
     bool ConfirmMultilinePaste { get; set; }
     bool AllowOsc52Clipboard { get; set; }
+    bool AltAsMetaKey { get; set; }
     bool AutoReconnect { get; set; }
     bool AntiIdleEnabled { get; set; }
     bool LaunchAtStartup { get; set; }
@@ -74,6 +84,9 @@ public interface IAppShellBridge : INotifyPropertyChanged
     bool TaskbarCompanionEnabled { get; set; }
     bool EdgeDrawerEnabled { get; set; }
     string EdgeDrawerDockMode { get; set; } // "OuterRight" | "OuterLeft" | "PrimaryRight"
+    bool CarouselEnabled { get; set; }
+    int CarouselIntervalSeconds { get; set; }
+    IReadOnlyList<WorkspaceColumn> WorkspaceColumnOrderList { get; set; }
     bool ClickThroughEnabled { get; set; }
     bool PreventSleepEnabled { get; set; }
     bool CloudSyncEnabled { get; set; }
@@ -104,7 +117,9 @@ public interface IAppShellBridge : INotifyPropertyChanged
 
     Task StartMonitoringAsync(Guid hostId);
     Task StopMonitoringAsync(Guid hostId);
+    bool GetHostCompactMode(Guid hostId);
     Task SaveServerAsync(ServerDefinition server, string? password, bool rememberPassword, bool connectNow);
+    Task SaveServerAsync(ServerDefinition server, string? password, bool rememberPassword, bool connectNow, bool? compactWidget);
     Task DeleteServerAsync(Guid hostId);
     Task ResetHostTrustAsync(Guid hostId);
     Task ForgetServerCredentialsAsync(Guid hostId);
@@ -126,13 +141,34 @@ public interface IAppShellBridge : INotifyPropertyChanged
     Task<(bool Ok, string Message)> RevokeMeshShareOrGrantAsync(string id, bool isGrant);
     Task<(bool Ok, string Message)> PingMeshPeerAsync(string nodeId);
     Task<(bool Ok, string Message)> UpgradeMeshPeerDirectAsync(string nodeId);
+    Task<(bool Ok, string Message)> TrustMeshPeerKeyAsync(string nodeId);
+    Task<(bool Ok, string Message)> ApproveMeshNodeAsync(string nodeId, bool approved);
     Task<(bool Ok, string Message)> UpdateMeshNetPreferencesAsync(MeshNetPreferences prefs);
+    Task<(bool Ok, string Message)> AddPeerSelfAsServerAsync(MeshPeerRuntimeStatus peer);
     void AddPeerSelfAsServer(MeshPeerRuntimeStatus peer);
     void BeginAddServerViaPeer(string peerNodeId);
 
     void UpdateAlertRules(Action<AlertRulesConfig> update);
+    void ReplaceAlertRules(AlertRulesConfig next);
     void SendTestToastNotification();
     void ExportConfigurationInteractive();
     void ImportConfigurationInteractive();
     void ApplyTheme(AppThemeMode mode);
+
+    AppSettings GetSettingsSnapshot();
+    void SaveWorkspaceLayout(
+        double? left,
+        double? top,
+        double? width,
+        double? height,
+        bool maximized,
+        double leftSidebarWidth,
+        double rightMonitorWidth,
+        double sftpPaneWidth,
+        bool leftCollapsed,
+        bool rightCollapsed,
+        bool sftpOpen);
+    void SaveTaskbarCompanionPosition(double? left, double? top);
+    void SaveDetachedWidgetPlacement(Guid hostId, DetachedWidgetPlacement placement);
+    DetachedWidgetPlacement? GetDetachedWidgetPlacement(Guid hostId);
 }

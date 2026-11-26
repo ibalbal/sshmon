@@ -1,13 +1,16 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -19,8 +22,9 @@ namespace SSHMon.App.Windows;
 
 /// <summary>
 /// Multi-monitor-aware auto-hide 3px glowing rail (zero desktop obstruction when collapsed).
-/// Defaults to the outermost right screen edge (avoiding inter-monitor seams) with a 260ms hover dwell
-/// delay, instant click-to-expand, optional pin lock, and selectable OuterRight / OuterLeft / PrimaryRight dock modes.
+/// Uses a data-bound host list (zero click-drop during live telemetry updates), atomic PerMonitorV2
+/// positioning via Win32 SetWindowPos, smooth cancelable slide animations respecting reduced motion,
+/// and dynamic theme-aware glow effects.
 /// </summary>
 public partial class EdgeDrawerWindow : Window
 {
@@ -31,17 +35,20 @@ public partial class EdgeDrawerWindow : Window
     private readonly IAppShellBridge _bridge;
     private readonly DispatcherTimer _expandDelayTimer;
     private readonly DispatcherTimer _collapseDelayTimer;
-    private readonly List<IHostCardState> _subscribedHosts = [];
     private string _dockMode = "OuterRight";
     private bool _isExpanded;
+    private bool _isCollapsing;
+    private int _collapseSeq;
     private bool _isPinned;
-    private bool _rebuildPending;
+    private bool _summaryUpdatePending;
 
     public EdgeDrawerWindow(IAppShellBridge bridge)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         _dockMode = _bridge.EdgeDrawerDockMode;
         InitializeComponent();
+
+        DrawerHostsList.ItemsSource = _bridge.Hosts;
 
         _expandDelayTimer = new DispatcherTimer
         {
@@ -57,6 +64,7 @@ public partial class EdgeDrawerWindow : Window
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        IsVisibleChanged += OnWindowIsVisibleChanged;
         Closed += OnWindowClosed;
 
         _bridge.PropertyChanged += OnBridgePropertyChanged;
@@ -64,7 +72,6 @@ public partial class EdgeDrawerWindow : Window
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         ApplyDockOrientationVisuals();
-        ResubscribeHosts();
         UpdateGlowAndSummary();
     }
 
@@ -88,9 +95,12 @@ public partial class EdgeDrawerWindow : Window
         ExpandedDrawerShell.Margin = left ? new Thickness(0, 6, 8, 6) : new Thickness(8, 6, 0, 6);
         ExpandedDrawerShell.CornerRadius = left ? new CornerRadius(0, 12, 12, 0) : new CornerRadius(12, 0, 0, 12);
         ExpandedDrawerShell.BorderThickness = left ? new Thickness(0, 1, 1, 1) : new Thickness(1, 1, 0, 1);
+        DrawerHeaderBorder.CornerRadius = left ? new CornerRadius(0, 11, 0, 0) : new CornerRadius(11, 0, 0, 0);
+        DrawerFooterBorder.CornerRadius = left ? new CornerRadius(0, 0, 11, 0) : new CornerRadius(0, 0, 0, 11);
 
         if (!_isExpanded)
         {
+            DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
             DrawerTranslate.X = left ? -248 : 248;
         }
 
@@ -98,18 +108,44 @@ public partial class EdgeDrawerWindow : Window
         MenuDockOuterLeft.IsChecked = _dockMode == "OuterLeft";
         MenuDockPrimaryRight.IsChecked = _dockMode == "PrimaryRight";
         MenuPinDrawer.IsChecked = _isPinned;
-        PinDrawerBtn.Content = _isPinned ? "已固定" : "固定";
+        PinDrawerLabel.Text = _isPinned ? "已固定" : "固定";
         PinDrawerBtn.SetResourceReference(ForegroundProperty, _isPinned ? "MintBrush" : "TextSecondaryBrush");
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         Win32WindowInterop.SetFloatingToolWindow(this, noActivate: true);
+        // Release fixed XAML Width/Height so native SetWindowPos drives layout cleanly on PerMonitorV2 displays
+        ClearValue(WidthProperty);
+        ClearValue(HeightProperty);
+        PositionOnRightEdge();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         PositionOnRightEdge();
+        UpdateGlowAndSummary();
+    }
+
+    private void OnWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            _expandDelayTimer.Stop();
+            _collapseDelayTimer.Stop();
+            _collapseSeq++;
+            _isCollapsing = false;
+            _isExpanded = false;
+            DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+            DrawerTranslate.X = IsLeftDocked ? -248 : 248;
+            ExpandedDrawerShell.Visibility = Visibility.Collapsed;
+            CollapsedRailHitZone.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PositionOnRightEdge();
+            UpdateGlowAndSummary();
+        }
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
@@ -146,17 +182,17 @@ public partial class EdgeDrawerWindow : Window
             ? Math.Clamp((work.Height / dpiScale) - 96, 320, 560)
             : CollapsedHeight;
 
-        int physW = (int)Math.Round(dipW * dpiScale);
-        int physH = (int)Math.Round(dipH * dpiScale);
+        int physW = Math.Max(1, (int)Math.Round(dipW * dpiScale));
+        int physH = Math.Max(1, (int)Math.Round(dipH * dpiScale));
         int physX = IsLeftDocked ? work.Left : work.Right - physW;
         int physY = work.Top + Math.Max(0, (work.Height - physH) / 2);
 
-        Width = dipW;
-        Height = dipH;
-
+        // Move and resize atomically in physical pixels first to eliminate wrong-position resize flashes
         if (!Win32WindowInterop.MoveTopmostWindowPhysical(this, physX, physY, physW, physH))
         {
             var primaryWork = SystemParameters.WorkArea;
+            Width = dipW;
+            Height = dipH;
             Left = IsLeftDocked ? primaryWork.Left : primaryWork.Right - dipW;
             Top = primaryWork.Top + Math.Max(0, (primaryWork.Height - dipH) / 2.0);
         }
@@ -166,27 +202,63 @@ public partial class EdgeDrawerWindow : Window
     {
         _expandDelayTimer.Stop();
         _collapseDelayTimer.Stop();
+
+        if (_isCollapsing)
+        {
+            CancelCollapseAndReopen();
+            return;
+        }
+
         if (_isExpanded)
         {
             return;
         }
 
         _isExpanded = true;
-        RebuildHostList();
+        UpdateGlowAndSummary();
         PositionOnRightEdge();
 
         CollapsedRailHitZone.Visibility = Visibility.Collapsed;
         ExpandedDrawerShell.Visibility = Visibility.Visible;
 
-        double hiddenX = IsLeftDocked ? -248 : 248;
         DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
-        DrawerTranslate.X = hiddenX;
 
+        if (Win32WindowInterop.IsReducedMotionEnabled())
+        {
+            DrawerTranslate.X = 0;
+            return;
+        }
+
+        double hiddenX = IsLeftDocked ? -248 : 248;
+        DrawerTranslate.X = hiddenX;
         var slideIn = new DoubleAnimation(hiddenX, 0, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, slideIn);
+    }
+
+    private void CancelCollapseAndReopen()
+    {
+        _collapseSeq++;
+        _isCollapsing = false;
+        _isExpanded = true;
+
+        double currentX = DrawerTranslate.X;
+        DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+
+        if (Win32WindowInterop.IsReducedMotionEnabled())
+        {
+            DrawerTranslate.X = 0;
+            return;
+        }
+
+        DrawerTranslate.X = currentX;
+        var restore = new DoubleAnimation(currentX, 0, TimeSpan.FromMilliseconds(130))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, restore);
     }
 
     public void CollapseDrawer(bool force = false)
@@ -198,6 +270,15 @@ public partial class EdgeDrawerWindow : Window
             return;
         }
 
+        if (Win32WindowInterop.IsReducedMotionEnabled())
+        {
+            FinishCollapseImmediate();
+            return;
+        }
+
+        _isCollapsing = true;
+        int seq = ++_collapseSeq;
+
         double hiddenX = IsLeftDocked ? -248 : 248;
         var slideOut = new DoubleAnimation(DrawerTranslate.X, hiddenX, TimeSpan.FromMilliseconds(155))
         {
@@ -205,22 +286,44 @@ public partial class EdgeDrawerWindow : Window
         };
         slideOut.Completed += (_, _) =>
         {
-            if ((IsMouseOver || _isPinned) && !force)
+            if (seq != _collapseSeq || !_isCollapsing)
             {
                 return;
             }
 
-            _isExpanded = false;
-            ExpandedDrawerShell.Visibility = Visibility.Collapsed;
-            CollapsedRailHitZone.Visibility = Visibility.Visible;
-            PositionOnRightEdge();
+            if ((IsMouseOver || _isPinned || DrawerContextMenu.IsOpen) && !force)
+            {
+                CancelCollapseAndReopen();
+                return;
+            }
+
+            FinishCollapseImmediate();
         };
         DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, slideOut);
+    }
+
+    private void FinishCollapseImmediate()
+    {
+        _collapseSeq++;
+        _isCollapsing = false;
+        _isExpanded = false;
+        DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+        DrawerTranslate.X = IsLeftDocked ? -248 : 248;
+        ExpandedDrawerShell.Visibility = Visibility.Collapsed;
+        CollapsedRailHitZone.Visibility = Visibility.Visible;
+        PositionOnRightEdge();
     }
 
     private void OnWindowMouseEnter(object sender, MouseEventArgs e)
     {
         _collapseDelayTimer.Stop();
+
+        if (_isCollapsing)
+        {
+            CancelCollapseAndReopen();
+            return;
+        }
+
         if (!_isExpanded)
         {
             // 260ms dwell prevents accidental expansion when cursor sweeps across or nears the edge
@@ -233,6 +336,15 @@ public partial class EdgeDrawerWindow : Window
     {
         _expandDelayTimer.Stop();
         if (_isExpanded && !_isPinned && !DrawerContextMenu.IsOpen)
+        {
+            _collapseDelayTimer.Stop();
+            _collapseDelayTimer.Start();
+        }
+    }
+
+    private void OnContextMenuClosed(object sender, RoutedEventArgs e)
+    {
+        if (_isExpanded && !_isPinned && !IsMouseOver)
         {
             _collapseDelayTimer.Stop();
             _collapseDelayTimer.Start();
@@ -285,70 +397,32 @@ public partial class EdgeDrawerWindow : Window
 
     private void OnBridgePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        Dispatcher.BeginInvoke(() =>
+        if (e.PropertyName is nameof(IAppShellBridge.AlertCount)
+            or nameof(IAppShellBridge.OnlineCount)
+            or nameof(IAppShellBridge.IsDarkTheme)
+            or "")
         {
-            UpdateGlowAndSummary();
-            if (_isExpanded)
-            {
-                ScheduleRebuild();
-            }
-        });
+            ScheduleSummaryUpdate();
+        }
     }
 
     private void OnHostsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            ResubscribeHosts();
-            UpdateGlowAndSummary();
-            if (_isExpanded)
-            {
-                ScheduleRebuild();
-            }
-        });
+        ScheduleSummaryUpdate();
     }
 
-    private void ResubscribeHosts()
+    private void ScheduleSummaryUpdate()
     {
-        foreach (var h in _subscribedHosts)
-        {
-            h.PropertyChanged -= OnHostPropertyChanged;
-        }
-        _subscribedHosts.Clear();
-
-        foreach (var h in _bridge.Hosts)
-        {
-            h.PropertyChanged += OnHostPropertyChanged;
-            _subscribedHosts.Add(h);
-        }
-    }
-
-    private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (!_isExpanded)
+        if (_summaryUpdatePending)
         {
             return;
         }
 
-        ScheduleRebuild();
-    }
-
-    private void ScheduleRebuild()
-    {
-        if (_rebuildPending)
-        {
-            return;
-        }
-
-        _rebuildPending = true;
+        _summaryUpdatePending = true;
         Dispatcher.BeginInvoke(() =>
         {
-            _rebuildPending = false;
+            _summaryUpdatePending = false;
             UpdateGlowAndSummary();
-            if (_isExpanded)
-            {
-                RebuildHostList();
-            }
         }, DispatcherPriority.Background);
     }
 
@@ -357,210 +431,88 @@ public partial class EdgeDrawerWindow : Window
         bool hasAlerts = _bridge.AlertCount > 0;
         GlowStrip.SetResourceReference(Border.BackgroundProperty, hasAlerts ? "CopperBrush" : "MintBrush");
         HeaderPulseDot.SetResourceReference(Shape.FillProperty, hasAlerts ? "CopperBrush" : "MintBrush");
-        GlowEffect.Color = hasAlerts ? Color.FromRgb(0xE8, 0xA8, 0x66) : Color.FromRgb(0x7D, 0xE3, 0xAD);
+
+        string glowColorKey = hasAlerts ? "CopperColor" : "MintColor";
+        if (TryFindResource(glowColorKey) is Color themeColor)
+        {
+            GlowEffect.Color = themeColor;
+        }
+        else if (TryFindResource(hasAlerts ? "CopperBrush" : "MintBrush") is SolidColorBrush scb)
+        {
+            GlowEffect.Color = scb.Color;
+        }
 
         DrawerSummaryText.Text = hasAlerts
             ? $"{_bridge.OnlineCount}/{_bridge.Hosts.Count} 在线 · {_bridge.AlertCount} 异常"
             : $"{_bridge.OnlineCount}/{_bridge.Hosts.Count} 在线 · 全部正常";
+
+        DrawerEmptyState.Visibility = _bridge.Hosts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void RebuildHostList()
+    private void OnHostCardMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        DrawerHostsPanel.Children.Clear();
-
-        if (_bridge.Hosts.Count == 0)
+        if (e.ClickCount != 2)
         {
-            var empty = new TextBlock
-            {
-                Text = "尚未添加监控服务器",
-                FontSize = 11.5,
-                Margin = new Thickness(6, 20, 6, 20),
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            empty.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-            DrawerHostsPanel.Children.Add(empty);
             return;
         }
 
-        foreach (var host in _bridge.Hosts)
+        if (e.OriginalSource is DependencyObject dep && IsInsideButton(dep))
         {
-            DrawerHostsPanel.Children.Add(BuildHostRow(host));
-        }
-    }
-
-    private Border BuildHostRow(IHostCardState host)
-    {
-        var card = new Border
-        {
-            Margin = new Thickness(0, 0, 0, 6),
-            Padding = new Thickness(9, 7, 9, 7),
-            CornerRadius = new CornerRadius(7),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand
-        };
-        card.SetResourceReference(Border.BackgroundProperty, "CardBrush");
-        card.SetResourceReference(Border.BorderBrushProperty, host.HasAlert ? "CopperBrush" : "BorderBrushSubtle");
-
-        card.MouseEnter += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "CardElevatedBrush");
-        card.MouseLeave += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "CardBrush");
-        card.MouseLeftButtonDown += (_, e) =>
-        {
-            if (e.ClickCount == 2)
-            {
-                _bridge.OpenWorkspace(host.Id, openSftp: false);
-                CollapseDrawer();
-                e.Handled = true;
-            }
-        };
-
-        var stack = new StackPanel();
-
-        // Row 1: Dot + Hostname + RTT + Detach button
-        var topRow = new Grid();
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
-        dot.SetResourceReference(Shape.FillProperty,
-            host.HostKeyChanged ? "CoralBrush"
-            : host.HasAlert || host.IsConnecting ? "CopperBrush"
-            : host.IsOnline ? "MintBrush" : "TextMutedBrush");
-        left.Children.Add(dot);
-
-        var title = new TextBlock
-        {
-            Text = host.DisplayName,
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
-            MaxWidth = 128,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-        left.Children.Add(title);
-
-        Grid.SetColumn(left, 0);
-        topRow.Children.Add(left);
-
-        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrWhiteSpace(host.RttText))
-        {
-            var rtt = new TextBlock
-            {
-                Text = host.RttText,
-                FontSize = 9.5,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 5, 0)
-            };
-            rtt.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-            rtt.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-            right.Children.Add(rtt);
+            return;
         }
 
-        var pinBtn = new Button
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
         {
-            Content = "📌",
-            ToolTip = "弹出独立仪表浮窗",
-            Padding = new Thickness(4, 1, 4, 1),
-            FontSize = 10
-        };
-        pinBtn.SetResourceReference(StyleProperty, "SubtleButtonStyle");
-        pinBtn.Click += (_, e) =>
-        {
+            _bridge.OpenWorkspace(host.Id, openSftp: false);
+            CollapseDrawer();
             e.Handled = true;
+        }
+    }
+
+    private void OnHostOpenTerminalClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
+        {
+            _bridge.OpenWorkspace(host.Id, openSftp: false);
+            CollapseDrawer();
+        }
+    }
+
+    private void OnHostOpenSftpClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
+        {
+            _bridge.OpenWorkspace(host.Id, openSftp: true);
+            CollapseDrawer();
+        }
+    }
+
+    private void OnHostDetachWidgetClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.DataContext is IHostCardState host)
+        {
             _bridge.ShowDetachedWidget(host.Id);
-        };
-        right.Children.Add(pinBtn);
-
-        Grid.SetColumn(right, 1);
-        topRow.Children.Add(right);
-        stack.Children.Add(topRow);
-
-        // Row 2: CPU & MEM compact bars
-        var barsGrid = new Grid { Margin = new Thickness(0, 6, 0, 0) };
-        barsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        barsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-        barsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var cpuBlock = BuildMiniMeter("CPU", host.CpuPercent, host.CpuText,
-            host.CpuPercent >= _bridge.AlertRules.CpuThreshold ? "CopperBrush" : "MintBrush");
-        var memBlock = BuildMiniMeter("MEM", host.MemoryPercent, host.MemoryText,
-            host.MemoryPercent >= _bridge.AlertRules.MemoryThreshold ? "CopperBrush" : "BlueBrush");
-
-        Grid.SetColumn(cpuBlock, 0);
-        Grid.SetColumn(memBlock, 2);
-        barsGrid.Children.Add(cpuBlock);
-        barsGrid.Children.Add(memBlock);
-        stack.Children.Add(barsGrid);
-
-        // Row 3: Net rates
-        var netRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
-        var upText = new TextBlock { Text = $"↑ {StripArrow(host.NetworkUpText)}", FontSize = 9.5, Margin = new Thickness(0, 0, 10, 0) };
-        upText.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-        upText.SetResourceReference(TextBlock.ForegroundProperty, "MintBrush");
-
-        var downText = new TextBlock { Text = $"↓ {StripArrow(host.NetworkDownText)}", FontSize = 9.5 };
-        downText.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-        downText.SetResourceReference(TextBlock.ForegroundProperty, "BlueBrush");
-
-        netRow.Children.Add(upText);
-        netRow.Children.Add(downText);
-        stack.Children.Add(netRow);
-
-        card.Child = stack;
-        return card;
+        }
     }
 
-    private static StackPanel BuildMiniMeter(string label, double? percent, string valueText, string barBrushKey)
+    private static bool IsInsideButton(DependencyObject source)
     {
-        var sp = new StackPanel();
-        var header = new Grid();
-        var lbl = new TextBlock { Text = label, FontSize = 9.5 };
-        lbl.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-
-        var val = new TextBlock
+        DependencyObject? current = source;
+        while (current is not null)
         {
-            Text = string.IsNullOrWhiteSpace(valueText) ? "--%" : valueText,
-            FontSize = 9.5,
-            FontWeight = FontWeights.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        val.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-        val.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            if (current is ButtonBase)
+            {
+                return true;
+            }
 
-        header.Children.Add(lbl);
-        header.Children.Add(val);
-        sp.Children.Add(header);
-
-        var track = new Border
-        {
-            Height = 3,
-            CornerRadius = new CornerRadius(1.5),
-            Margin = new Thickness(0, 2, 0, 0),
-            ClipToBounds = true
-        };
-        track.SetResourceReference(Border.BackgroundProperty, "HoverBrush");
-
-        double ratio = percent.HasValue && double.IsFinite(percent.Value) ? Math.Clamp(percent.Value / 100.0, 0, 1) : 0;
-        var fillGrid = new Grid();
-        fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
-        fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - ratio, GridUnitType.Star) });
-
-        var fill = new Border { CornerRadius = new CornerRadius(1.5) };
-        fill.SetResourceReference(Border.BackgroundProperty, barBrushKey);
-        Grid.SetColumn(fill, 0);
-        fillGrid.Children.Add(fill);
-        track.Child = fillGrid;
-        sp.Children.Add(track);
-
-        return sp;
-    }
-
-    private static string StripArrow(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "--";
-        return raw.Trim().TrimStart('↑', '↓', ' ');
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return false;
     }
 
     private void OnOpenWorkspaceClick(object sender, RoutedEventArgs e)
@@ -580,13 +532,28 @@ public partial class EdgeDrawerWindow : Window
         _expandDelayTimer.Tick -= OnExpandDelayTick;
         _collapseDelayTimer.Stop();
         _collapseDelayTimer.Tick -= OnCollapseDelayTick;
+        DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+        IsVisibleChanged -= OnWindowIsVisibleChanged;
+        DrawerContextMenu.Closed -= OnContextMenuClosed;
         _bridge.PropertyChanged -= OnBridgePropertyChanged;
         _bridge.Hosts.CollectionChanged -= OnHostsCollectionChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-        foreach (var h in _subscribedHosts)
-        {
-            h.PropertyChanged -= OnHostPropertyChanged;
-        }
-        _subscribedHosts.Clear();
     }
+}
+
+public sealed class EdgePercentToWidthConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length >= 2 && values[0] is double pct && values[1] is double totalWidth
+            && double.IsFinite(pct) && double.IsFinite(totalWidth) && totalWidth > 0)
+        {
+            return Math.Clamp(pct, 0.0, 100.0) / 100.0 * totalWidth;
+        }
+
+        return 0.0;
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        [Binding.DoNothing, Binding.DoNothing];
 }

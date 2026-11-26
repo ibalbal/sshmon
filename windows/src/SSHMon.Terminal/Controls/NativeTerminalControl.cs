@@ -69,7 +69,9 @@ public sealed class NativeTerminalControl : FrameworkElement
     private const double PaddingVertical = 6.0;
     private const double LineHeightMultiplier = 1.16;
     private const int ScrollLinesPerWheelNotch = 3;
+    private const int MaxBrushCacheEntries = 4096;
     private static readonly TimeSpan SyncOutputMaxHold = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan TransportResizeDebounce = TimeSpan.FromMilliseconds(40);
 
     private readonly VisualCollection _visuals;
     private readonly DrawingVisual _backgroundVisual = new();
@@ -77,9 +79,13 @@ public sealed class NativeTerminalControl : FrameworkElement
     private readonly List<DrawingVisual> _rowVisuals = new();
 
     private readonly Dictionary<uint, SolidColorBrush> _brushCache = new();
+    private readonly Dictionary<int, double[]> _uniformAdvancesCache = new();
+    private readonly StringBuilder _asciiRunScratch = new(128);
+    private readonly StringBuilder _glyphScratch = new(8);
     private readonly DispatcherTimer _renderTimer;
     private readonly DispatcherTimer _cursorBlinkTimer;
     private readonly DispatcherTimer _activityTimer;
+    private readonly DispatcherTimer _resizeDebounceTimer;
 
     private FontFamily _fontFamily;
     private Typeface _regularTypeface = null!;
@@ -97,25 +103,39 @@ public sealed class NativeTerminalControl : FrameworkElement
     private TerminalTheme _theme = TerminalThemes.SshMonGraphite;
     private ITerminalTransport? _transport;
 
-    // Viewport & scrollback state
+    // Viewport & scrollback state (guarded under Buffer.SyncRoot)
     private int _scrollOffset;
     private bool _hasNewOutputWhileScrolledBack;
     private long _lastObservedScrollbackPushed;
+    private int _scrollNotifyPending;
 
-    // Selection & mouse state
+    // Selection & mouse state (_selection guarded under Buffer.SyncRoot)
     private TerminalSelection _selection = TerminalSelection.Empty;
     private bool _isSelecting;
     private bool _isAltForceSelecting;
+    private int _capturedPtyMouseButton = -1;
     private DateTime _lastClickTime = DateTime.MinValue;
     private Point _lastClickPos;
     private int _clickStreak;
 
-    // Render scheduling & DEC 2026 anti-flicker state
+    // Render scheduling, reusable scratch buffers & DEC 2026 anti-flicker state
     private volatile bool _frameDirty = true;
-    private bool _forceFullRedraw = true;
-    private DateTimeOffset? _syncHoldStartedAt;
+    private volatile bool _forceFullRedraw = true;
+    private long _syncHoldStartedAtTicks;
     private bool _cursorBlinkOn = true;
     private string _imeCompositionText = string.Empty;
+
+    private bool[] _dirtyMaskScratch = Array.Empty<bool>();
+    private TerminalLine?[] _snapshotLinesScratch = Array.Empty<TerminalLine?>();
+    private int[] _renderedRowAbsIndices = Array.Empty<int>();
+    private int[] _renderedRowVersions = Array.Empty<int>();
+    private TerminalLine?[] _renderedRowLines = Array.Empty<TerminalLine?>();
+    private ushort[] _glyphIndicesScratch = new ushort[128];
+
+    // Debounced transport resize state
+    private int _pendingResizeCols;
+    private int _pendingResizeRows;
+    private bool _hasPendingTransportResize;
 
     // Public Engine & State subsystems
     public TerminalBuffer Buffer { get; }
@@ -131,9 +151,30 @@ public sealed class NativeTerminalControl : FrameworkElement
     public bool AllowOsc52Clipboard { get; set; } = true;
     public bool AltAsMetaKey { get; set; } = true;
 
-    public int ScrollOffset => _scrollOffset;
-    public bool HasNewOutputWhileScrolledBack => _hasNewOutputWhileScrolledBack;
-    public bool HasSelection => _selection.IsActive;
+    public int ScrollOffset
+    {
+        get { lock (Buffer.SyncRoot) { return _scrollOffset; } }
+    }
+
+    public int ScrollbackCount
+    {
+        get { lock (Buffer.SyncRoot) { return Buffer.ScrollbackCount; } }
+    }
+
+    public int ViewportRows
+    {
+        get { lock (Buffer.SyncRoot) { return Buffer.Rows; } }
+    }
+
+    public bool HasNewOutputWhileScrolledBack
+    {
+        get { lock (Buffer.SyncRoot) { return _hasNewOutputWhileScrolledBack; } }
+    }
+
+    public bool HasSelection
+    {
+        get { lock (Buffer.SyncRoot) { return _selection.IsActive; } }
+    }
 
     public double TerminalFontSize
     {
@@ -202,28 +243,19 @@ public sealed class NativeTerminalControl : FrameworkElement
         EnsureRowVisualCount(Buffer.Rows);
         _visuals.Add(_overlayVisual);
 
-        // 60fps coalesced frame render timer
+        // 60fps coalesced frame render timer (started on Loaded, paused when hidden, stopped on Unloaded)
         _renderTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(16)
         };
         _renderTimer.Tick += (_, _) => RenderFrameIfNeeded();
-        _renderTimer.Start();
 
-        // Cursor blink timer (~530ms)
+        // Cursor blink timer (~530ms; skips steady cursor styles)
         _cursorBlinkTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(530)
         };
-        _cursorBlinkTimer.Tick += (_, _) =>
-        {
-            if (IsKeyboardFocused)
-            {
-                _cursorBlinkOn = !_cursorBlinkOn;
-                RenderOverlayVisual();
-            }
-        };
-        _cursorBlinkTimer.Start();
+        _cursorBlinkTimer.Tick += (_, _) => OnCursorBlinkTick();
 
         // State machine watchdog timer (100ms for 2.2s busy lease & 15s progress timeout)
         _activityTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -232,10 +264,21 @@ public sealed class NativeTerminalControl : FrameworkElement
         };
         _activityTimer.Tick += (_, _) =>
         {
-            bool hasTui = Parser.KittyFlags != KittyKeyboardFlags.None || !Buffer.CursorVisible || Parser.MouseMode != MouseTrackingMode.Off;
+            bool cursorHidden;
+            lock (Buffer.SyncRoot)
+            {
+                cursorHidden = !Buffer.CursorVisible;
+            }
+            bool hasTui = Parser.KittyFlags != KittyKeyboardFlags.None || cursorHidden || Parser.MouseMode != MouseTrackingMode.Off;
             ActivityState.CheckTimers(looksLikeIdlePrompt: LooksLikeIdlePromptBeforeCursor(), hasActiveTuiModes: hasTui);
         };
-        _activityTimer.Start();
+
+        // Debounced transport window-change timer (~40ms) to avoid spamming SSH PTY resizes during window drag
+        _resizeDebounceTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TransportResizeDebounce
+        };
+        _resizeDebounceTimer.Tick += (_, _) => FlushPendingTransportResize();
 
         // Native IME composition listeners
         TextCompositionManager.AddPreviewTextInputStartHandler(this, OnImeCompositionStart);
@@ -246,15 +289,104 @@ public sealed class NativeTerminalControl : FrameworkElement
         {
             RebuildTypefacesAndMetrics();
             RecalculateGridSizeAndResize();
+            StartTimersIfNeeded();
             RequestFullRedraw();
         };
 
         Unloaded += (_, _) =>
         {
-            _renderTimer.Stop();
-            _cursorBlinkTimer.Stop();
-            _activityTimer.Stop();
+            StopTimers();
+            Array.Clear(_renderedRowLines, 0, _renderedRowLines.Length);
+            Array.Clear(_snapshotLinesScratch, 0, _snapshotLinesScratch.Length);
         };
+
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                if (IsLoaded)
+                {
+                    StartTimersIfNeeded();
+                }
+                RequestFullRedraw();
+            }
+            else
+            {
+                _renderTimer.Stop();
+                _cursorBlinkTimer.Stop();
+            }
+        };
+    }
+
+    private void StartTimersIfNeeded()
+    {
+        if (!_activityTimer.IsEnabled)
+        {
+            _activityTimer.Start();
+        }
+        if (IsVisible)
+        {
+            if (!_renderTimer.IsEnabled)
+            {
+                _renderTimer.Start();
+            }
+            if (!_cursorBlinkTimer.IsEnabled)
+            {
+                _cursorBlinkTimer.Start();
+            }
+        }
+    }
+
+    private void StopTimers()
+    {
+        _renderTimer.Stop();
+        _cursorBlinkTimer.Stop();
+        _activityTimer.Stop();
+        _resizeDebounceTimer.Stop();
+    }
+
+    private void OnCursorBlinkTick()
+    {
+        if (!IsKeyboardFocused || !IsVisible || !string.IsNullOrEmpty(_imeCompositionText))
+        {
+            return;
+        }
+
+        TerminalCursorStyle style;
+        bool visible;
+        int scrollOffset;
+        lock (Buffer.SyncRoot)
+        {
+            style = Buffer.CursorStyle;
+            visible = Buffer.CursorVisible;
+            scrollOffset = _scrollOffset;
+        }
+
+        if (!visible || scrollOffset > 0 || !IsBlinkingCursorStyle(style))
+        {
+            return;
+        }
+
+        _cursorBlinkOn = !_cursorBlinkOn;
+        RenderOverlayVisual();
+    }
+
+    private static bool IsBlinkingCursorStyle(TerminalCursorStyle style)
+        => style is TerminalCursorStyle.Default or TerminalCursorStyle.BlinkingBar
+            or TerminalCursorStyle.BlinkingBlock or TerminalCursorStyle.BlinkingUnderline;
+
+    private void FlushPendingTransportResize()
+    {
+        _resizeDebounceTimer.Stop();
+        if (!_hasPendingTransportResize)
+        {
+            return;
+        }
+        _hasPendingTransportResize = false;
+        if (_transport is { IsConnected: true } transport)
+        {
+            _ = transport.ResizeAsync(_pendingResizeCols, _pendingResizeRows);
+        }
     }
 
     protected override int VisualChildrenCount => _visuals.Count;
@@ -279,17 +411,44 @@ public sealed class NativeTerminalControl : FrameworkElement
         if (_transport.IsConnected)
         {
             ActivityState.SetStatus(TerminalSessionStatus.Connected);
-            _ = _transport.ResizeAsync(Buffer.Columns, Buffer.Rows);
+            int cols, rows;
+            lock (Buffer.SyncRoot)
+            {
+                cols = Buffer.Columns;
+                rows = Buffer.Rows;
+            }
+            _hasPendingTransportResize = false;
+            _ = _transport.ResizeAsync(cols, rows);
         }
     }
 
     public void DetachTransport()
     {
+        _hasPendingTransportResize = false;
+        _resizeDebounceTimer.Stop();
         if (_transport is not null)
         {
             _transport.DataReceived -= OnTransportDataReceived;
             _transport.StatusChanged -= OnTransportStatusChanged;
             _transport = null;
+        }
+    }
+
+    /// <summary>
+    /// Sends raw protocol reply bytes directly to this terminal's transport WITHOUT raising
+    /// <see cref="UserInputGenerated"/>, preventing automatic terminal responses (DSR/DA1/CPR/Focus)
+    /// from echoing into other tabs when Broadcast Mode is active.
+    /// </summary>
+    public void SendTransportBytesOnly(byte[] data)
+    {
+        if (data is null || data.Length == 0)
+        {
+            return;
+        }
+
+        if (_transport is { IsConnected: true } t)
+        {
+            _ = t.SendAsync(data);
         }
     }
 
@@ -316,26 +475,38 @@ public sealed class NativeTerminalControl : FrameworkElement
 
         Parser.Feed(data);
 
-        long pushedDelta;
+        bool notifyScrollChanged = false;
+        int notifyOffset = 0;
+        bool notifyHasNew = false;
+
         lock (Buffer.SyncRoot)
         {
-            pushedDelta = Buffer.TotalScrollbackPushed - beforeScrollback;
+            long pushedDelta = Buffer.TotalScrollbackPushed - beforeScrollback;
             _lastObservedScrollbackPushed = Buffer.TotalScrollbackPushed;
+
+            if (_scrollOffset > 0 && !Buffer.IsAlternateScreen)
+            {
+                // Keep viewport anchored on history lines when user is reading scrollback!
+                int maxScroll = Buffer.ScrollbackCount;
+                int prevOffset = _scrollOffset;
+                bool prevHasNew = _hasNewOutputWhileScrolledBack;
+                _scrollOffset = Math.Clamp(_scrollOffset + (int)pushedDelta, 0, maxScroll);
+                _hasNewOutputWhileScrolledBack = true;
+
+                if (_scrollOffset != prevOffset || !prevHasNew)
+                {
+                    notifyScrollChanged = true;
+                    notifyOffset = _scrollOffset;
+                    notifyHasNew = _hasNewOutputWhileScrolledBack;
+                }
+            }
         }
 
         ActivityState.HandleOutputBytes(data.Length, Parser.KittyFlags != KittyKeyboardFlags.None);
 
-        if (_scrollOffset > 0 && !Buffer.IsAlternateScreen)
+        if (notifyScrollChanged)
         {
-            // Keep viewport anchored on history lines when user is reading scrollback!
-            int maxScroll = Buffer.ScrollbackCount;
-            _scrollOffset = Math.Clamp(_scrollOffset + (int)pushedDelta, 0, maxScroll);
-            if (!_hasNewOutputWhileScrolledBack)
-            {
-                _hasNewOutputWhileScrolledBack = true;
-                Dispatcher.BeginInvoke(() =>
-                    ScrolledBackChanged?.Invoke(this, new ScrolledBackEventArgs(_scrollOffset, _hasNewOutputWhileScrolledBack)));
-            }
+            RaiseScrolledBackChangedOnUi(notifyOffset, notifyHasNew);
         }
 
         _frameDirty = true;
@@ -343,12 +514,31 @@ public sealed class NativeTerminalControl : FrameworkElement
 
     public void ScrollToBottom()
     {
-        if (_scrollOffset != 0 || _hasNewOutputWhileScrolledBack)
+        ScrollToOffset(0);
+    }
+
+    public void ScrollToOffset(int offset)
+    {
+        int nextOffset;
+        bool hasNewOutput;
+        bool changed;
+        lock (Buffer.SyncRoot)
         {
-            _scrollOffset = 0;
-            _hasNewOutputWhileScrolledBack = false;
-            RequestFullRedraw();
-            ScrolledBackChanged?.Invoke(this, new ScrolledBackEventArgs(0, false));
+            int maxScroll = Buffer.ScrollbackCount;
+            nextOffset = Math.Clamp(offset, 0, maxScroll);
+            changed = nextOffset != _scrollOffset || (nextOffset == 0 && _hasNewOutputWhileScrolledBack);
+            _scrollOffset = nextOffset;
+            if (_scrollOffset == 0)
+            {
+                _hasNewOutputWhileScrolledBack = false;
+            }
+            hasNewOutput = _hasNewOutputWhileScrolledBack;
+        }
+
+        if (changed)
+        {
+            _frameDirty = true;
+            RaiseScrolledBackChangedOnUi(nextOffset, hasNewOutput);
         }
     }
 
@@ -357,11 +547,12 @@ public sealed class NativeTerminalControl : FrameworkElement
         lock (Buffer.SyncRoot)
         {
             Buffer.ClearScrollback();
+            _selection = TerminalSelection.Empty;
+            _scrollOffset = 0;
+            _hasNewOutputWhileScrolledBack = false;
         }
-        _selection = TerminalSelection.Empty;
-        _scrollOffset = 0;
-        _hasNewOutputWhileScrolledBack = false;
-        ScrolledBackChanged?.Invoke(this, new ScrolledBackEventArgs(0, false));
+        Array.Clear(_renderedRowLines, 0, _renderedRowLines.Length);
+        RaiseScrolledBackChangedOnUi(0, false);
         RequestFullRedraw();
     }
 
@@ -477,8 +668,14 @@ public sealed class NativeTerminalControl : FrameworkElement
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        double w = double.IsInfinity(availableSize.Width) ? Buffer.Columns * _cellWidth + PaddingHorizontal * 2 : availableSize.Width;
-        double h = double.IsInfinity(availableSize.Height) ? Buffer.Rows * _cellHeight + PaddingVertical * 2 : availableSize.Height;
+        int cols, rows;
+        lock (Buffer.SyncRoot)
+        {
+            cols = Buffer.Columns;
+            rows = Buffer.Rows;
+        }
+        double w = double.IsInfinity(availableSize.Width) ? cols * _cellWidth + PaddingHorizontal * 2 : availableSize.Width;
+        double h = double.IsInfinity(availableSize.Height) ? rows * _cellHeight + PaddingVertical * 2 : availableSize.Height;
         return new Size(Math.Max(100, w), Math.Max(60, h));
     }
 
@@ -489,6 +686,15 @@ public sealed class NativeTerminalControl : FrameworkElement
         return finalSize;
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        Win32ImeHelper.ResetCache();
+        RebuildTypefacesAndMetrics();
+        RecalculateGridSizeAndResize();
+        RequestFullRedraw();
+    }
+
     private void RebuildTypefacesAndMetrics()
     {
         _regularTypeface = new Typeface(_fontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -496,8 +702,8 @@ public sealed class NativeTerminalControl : FrameworkElement
         _italicTypeface = new Typeface(_fontFamily, FontStyles.Italic, FontWeights.Normal, FontStretches.Normal);
         _boldItalicTypeface = new Typeface(_fontFamily, FontStyles.Italic, FontWeights.Bold, FontStretches.Normal);
 
-        _regularTypeface.TryGetGlyphTypeface(out _regularGlyphTypeface);
-        _boldTypeface.TryGetGlyphTypeface(out _boldGlyphTypeface);
+        _regularGlyphTypeface = NativeTerminalFontResolver.TryResolveGlyphTypeface(_fontFamily, FontStyles.Normal, FontWeights.Normal);
+        _boldGlyphTypeface = NativeTerminalFontResolver.TryResolveGlyphTypeface(_fontFamily, FontStyles.Normal, FontWeights.Bold);
 
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var sample = new FormattedText(
@@ -514,6 +720,7 @@ public sealed class NativeTerminalControl : FrameworkElement
         _cellWidth = Math.Max(4.0, Math.Ceiling((sample.WidthIncludingTrailingWhitespace / 10.0) * dpi) / dpi);
         _cellHeight = Math.Max(8.0, Math.Ceiling(sample.Height * LineHeightMultiplier * dpi) / dpi);
         _baselineOffset = Math.Ceiling(sample.Baseline * dpi) / dpi;
+        _uniformAdvancesCache.Clear();
     }
 
     private void RecalculateGridSizeAndResize(Size? explicitSize = null)
@@ -544,7 +751,11 @@ public sealed class NativeTerminalControl : FrameworkElement
             TerminalResized?.Invoke(this, new TerminalResizedEventArgs(cols, rows));
             if (_transport is { IsConnected: true })
             {
-                _ = _transport.ResizeAsync(cols, rows);
+                _pendingResizeCols = cols;
+                _pendingResizeRows = rows;
+                _hasPendingTransportResize = true;
+                _resizeDebounceTimer.Stop();
+                _resizeDebounceTimer.Start();
             }
         }
     }
@@ -587,7 +798,7 @@ public sealed class NativeTerminalControl : FrameworkElement
 
     private void RenderFrameIfNeeded()
     {
-        if (!_frameDirty)
+        if (!_frameDirty || !IsVisible)
         {
             return;
         }
@@ -595,16 +806,20 @@ public sealed class NativeTerminalControl : FrameworkElement
         // DEC 2026 Synchronized Output: defer repaint until `?2026l` (with 200ms safety release)
         if (Parser.SynchronizedOutputActive)
         {
-            var now = DateTimeOffset.UtcNow;
-            _syncHoldStartedAt ??= now;
-            if (now - _syncHoldStartedAt.Value < SyncOutputMaxHold)
+            long nowTicks = DateTimeOffset.UtcNow.UtcTicks;
+            long startedTicks = Interlocked.CompareExchange(ref _syncHoldStartedAtTicks, nowTicks, 0);
+            if (startedTicks == 0)
+            {
+                startedTicks = nowTicks;
+            }
+            if (nowTicks - startedTicks < SyncOutputMaxHold.Ticks)
             {
                 return;
             }
         }
         else
         {
-            _syncHoldStartedAt = null;
+            Interlocked.Exchange(ref _syncHoldStartedAtTicks, 0);
         }
 
         _frameDirty = false;
@@ -616,6 +831,12 @@ public sealed class NativeTerminalControl : FrameworkElement
             return;
         }
 
+        // Cap brush cache only between frames so mid-row ReferenceEquals background batching never breaks
+        if (_brushCache.Count > MaxBrushCacheEntries)
+        {
+            _brushCache.Clear();
+        }
+
         if (full)
         {
             RenderBackgroundVisual();
@@ -624,8 +845,8 @@ public sealed class NativeTerminalControl : FrameworkElement
         int rows;
         int cols;
         int scrollbackCount;
-        bool[] dirtyMask;
-        TerminalLine[] snapshotLines;
+        int currentScrollOffset;
+        TerminalSelection selectionSnapshot;
 
         lock (Buffer.SyncRoot)
         {
@@ -633,37 +854,90 @@ public sealed class NativeTerminalControl : FrameworkElement
             cols = Buffer.Columns;
             scrollbackCount = Buffer.ScrollbackCount;
             _scrollOffset = Math.Clamp(_scrollOffset, 0, scrollbackCount);
+            currentScrollOffset = _scrollOffset;
+            selectionSnapshot = _selection;
 
-            dirtyMask = new bool[rows];
-            Buffer.ConsumeDirtyRows(dirtyMask, out bool allDirty);
-            if (full || allDirty || _scrollOffset > 0)
+            EnsureRenderScratchCapacity(rows);
+
+            Buffer.ConsumeDirtyRows(_dirtyMaskScratch.AsSpan(0, rows), out bool allDirty);
+
+            int firstVisibleAbs = scrollbackCount - currentScrollOffset;
+            if (full)
             {
-                Array.Fill(dirtyMask, true);
+                Array.Fill(_renderedRowAbsIndices, -1, 0, rows);
             }
 
-            snapshotLines = new TerminalLine[rows];
             for (int r = 0; r < rows; r++)
             {
-                if (dirtyMask[r])
+                var line = Buffer.GetViewportLine(r, currentScrollOffset);
+                int absRow = firstVisibleAbs + r;
+                bool cacheMismatch = _renderedRowAbsIndices[r] != absRow
+                    || _renderedRowVersions[r] != line.Version
+                    || !ReferenceEquals(_renderedRowLines[r], line);
+
+                bool shouldRender;
+                if (full)
                 {
-                    snapshotLines[r] = Buffer.GetViewportLine(r, _scrollOffset).Clone();
+                    shouldRender = true;
+                }
+                else if (currentScrollOffset > 0)
+                {
+                    // When scrolled back, only redraw rows whose visible line actually changed (avoid full-screen redraws)
+                    shouldRender = cacheMismatch;
+                }
+                else
+                {
+                    shouldRender = allDirty || _dirtyMaskScratch[r] || cacheMismatch;
+                }
+
+                _dirtyMaskScratch[r] = shouldRender;
+                if (shouldRender)
+                {
+                    _snapshotLinesScratch[r] = line.Clone();
+                    _renderedRowAbsIndices[r] = absRow;
+                    _renderedRowVersions[r] = line.Version;
+                    _renderedRowLines[r] = line;
+                }
+                else
+                {
+                    _snapshotLinesScratch[r] = null;
                 }
             }
         }
 
         EnsureRowVisualCount(rows);
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        int firstVisibleAbsRow = scrollbackCount - _scrollOffset;
+        int firstVisibleAbsRow = scrollbackCount - currentScrollOffset;
 
         for (int r = 0; r < rows; r++)
         {
-            if (dirtyMask[r] && snapshotLines[r] is not null)
+            if (_dirtyMaskScratch[r] && _snapshotLinesScratch[r] is { } snapshotLine)
             {
-                RenderRowVisual(_rowVisuals[r], r, firstVisibleAbsRow + r, snapshotLines[r], cols, dpi);
+                RenderRowVisual(_rowVisuals[r], r, firstVisibleAbsRow + r, snapshotLine, cols, dpi, in selectionSnapshot);
+                _snapshotLinesScratch[r] = null;
             }
         }
 
         RenderOverlayVisual();
+    }
+
+    private void EnsureRenderScratchCapacity(int rows)
+    {
+        if (_dirtyMaskScratch.Length < rows)
+        {
+            _dirtyMaskScratch = new bool[rows];
+        }
+        if (_snapshotLinesScratch.Length < rows)
+        {
+            _snapshotLinesScratch = new TerminalLine?[rows];
+        }
+        if (_renderedRowAbsIndices.Length != rows)
+        {
+            _renderedRowAbsIndices = new int[rows];
+            Array.Fill(_renderedRowAbsIndices, -1);
+            _renderedRowVersions = new int[rows];
+            _renderedRowLines = new TerminalLine?[rows];
+        }
     }
 
     private void RenderBackgroundVisual()
@@ -679,7 +953,8 @@ public sealed class NativeTerminalControl : FrameworkElement
         int absRow,
         TerminalLine line,
         int cols,
-        double dpi)
+        double dpi,
+        in TerminalSelection selection)
     {
         using var dc = visual.RenderOpen();
 
@@ -688,17 +963,20 @@ public sealed class NativeTerminalControl : FrameworkElement
         int limit = Math.Min(cols, cells.Length);
         var activeMatch = SearchEngine.CurrentMatch;
         var allMatches = SearchEngine.Matches;
+        FindRowMatchRange(allMatches, absRow, out int rowMatchStart, out int rowMatchEnd);
 
         // Pass 1: Draw cell backgrounds (batched by contiguous identical brush)
         int col = 0;
         while (col < limit)
         {
-            Brush? bgBrush = ResolveCellBackgroundBrush(absRow, col, cells[col].Attributes, activeMatch, allMatches);
+            Brush? bgBrush = ResolveCellBackgroundBrush(
+                absRow, col, cells[col].Attributes, in selection, activeMatch, allMatches, rowMatchStart, rowMatchEnd);
             int runStart = col;
             col++;
             while (col < limit)
             {
-                Brush? nextBg = ResolveCellBackgroundBrush(absRow, col, cells[col].Attributes, activeMatch, allMatches);
+                Brush? nextBg = ResolveCellBackgroundBrush(
+                    absRow, col, cells[col].Attributes, in selection, activeMatch, allMatches, rowMatchStart, rowMatchEnd);
                 if (!ReferenceEquals(bgBrush, nextBg))
                 {
                     break;
@@ -722,7 +1000,7 @@ public sealed class NativeTerminalControl : FrameworkElement
             if (cell.IsWideContinuation || cell.Attributes.IsInvisible || cell.IsEmptySpace)
             {
                 // Still render underline/strikethrough on styled spaces if needed
-                if ((cell.Attributes.IsUnderline || cell.Attributes.IsStrikethrough) && !cell.IsWideContinuation)
+                if ((cell.Attributes.IsUnderline || cell.Attributes.IsStrikethrough) && !cell.IsWideContinuation && !cell.Attributes.IsInvisible)
                 {
                     var decBrush = ResolveForegroundBrush(cell.Attributes);
                     DrawCellDecorations(dc, PaddingHorizontal + col * _cellWidth, y, _cellWidth, cell.Attributes, decBrush);
@@ -736,11 +1014,11 @@ public sealed class NativeTerminalControl : FrameworkElement
             {
                 var runAttr = cell.Attributes;
                 int runStart = col;
-                var sb = new StringBuilder(32);
+                _asciiRunScratch.Clear();
                 while (col < limit)
                 {
                     ref readonly var c = ref cells[col];
-                    if (c.Width != 1 || c.Grapheme is not null || c.CodePoint < 0x20 || c.CodePoint > 0x7E)
+                    if (c.Width != 1 || c.Grapheme is not null || c.Attributes.IsInvisible || c.CodePoint < 0x20 || c.CodePoint > 0x7E)
                     {
                         break;
                     }
@@ -748,11 +1026,11 @@ public sealed class NativeTerminalControl : FrameworkElement
                     {
                         break;
                     }
-                    sb.Append((char)c.CodePoint);
+                    _asciiRunScratch.Append((char)c.CodePoint);
                     col++;
                 }
 
-                string runText = sb.ToString();
+                string runText = _asciiRunScratch.ToString();
                 double runX = PaddingHorizontal + runStart * _cellWidth;
                 double runWidth = (col - runStart) * _cellWidth;
                 var fgBrush = ResolveForegroundBrush(runAttr);
@@ -762,13 +1040,13 @@ public sealed class NativeTerminalControl : FrameworkElement
             }
 
             // General path for Unicode / CJK / Nerd Font PUA / Emoji / Grapheme clusters (exact cell alignment!)
-            var textSb = new StringBuilder(4);
-            cell.AppendTo(textSb);
-            string glyphText = textSb.ToString();
+            _glyphScratch.Clear();
+            cell.AppendTo(_glyphScratch);
+            string glyphText = _glyphScratch.ToString();
             int spanCols = cell.Width == 2 ? 2 : 1;
             double gx = PaddingHorizontal + col * _cellWidth;
             var cellFg = ResolveForegroundBrush(cell.Attributes);
-            DrawFormattedTextAt(dc, glyphText, gx, y, cell.Attributes, cellFg, dpi);
+            DrawFormattedTextAt(dc, glyphText, gx, y, spanCols, cell.Attributes, cellFg, dpi);
             DrawCellDecorations(dc, gx, y, spanCols * _cellWidth, cell.Attributes, cellFg);
             col += spanCols;
         }
@@ -791,10 +1069,12 @@ public sealed class NativeTerminalControl : FrameworkElement
         if (glyphTypeface is not null)
         {
             int len = text.Length;
-            var glyphIndices = new ushort[len];
-            var advances = new double[len];
-            bool allMapped = true;
+            if (_glyphIndicesScratch.Length < len)
+            {
+                _glyphIndicesScratch = new ushort[Math.Max(len, _glyphIndicesScratch.Length * 2)];
+            }
 
+            bool allMapped = true;
             for (int i = 0; i < len; i++)
             {
                 if (!glyphTypeface.CharacterToGlyphMap.TryGetValue(text[i], out ushort glyphIndex))
@@ -802,12 +1082,13 @@ public sealed class NativeTerminalControl : FrameworkElement
                     allMapped = false;
                     break;
                 }
-                glyphIndices[i] = glyphIndex;
-                advances[i] = _cellWidth;
+                _glyphIndicesScratch[i] = glyphIndex;
             }
 
             if (allMapped)
             {
+                ushort[] glyphIndices = _glyphIndicesScratch.AsSpan(0, len).ToArray();
+                double[] advances = GetUniformAdvances(len);
                 var glyphRun = new GlyphRun(
                     glyphTypeface,
                     bidiLevel: 0,
@@ -828,7 +1109,22 @@ public sealed class NativeTerminalControl : FrameworkElement
             }
         }
 
-        DrawFormattedTextAt(dc, text, x, y, attrs, fgBrush, dpi);
+        DrawFormattedTextAt(dc, text, x, y, text.Length, attrs, fgBrush, dpi);
+    }
+
+    private double[] GetUniformAdvances(int length)
+    {
+        if (!_uniformAdvancesCache.TryGetValue(length, out double[]? advances))
+        {
+            advances = new double[length];
+            Array.Fill(advances, _cellWidth);
+            if (_uniformAdvancesCache.Count > 256)
+            {
+                _uniformAdvancesCache.Clear();
+            }
+            _uniformAdvancesCache[length] = advances;
+        }
+        return advances;
     }
 
     private void DrawFormattedTextAt(
@@ -836,6 +1132,7 @@ public sealed class NativeTerminalControl : FrameworkElement
         string text,
         double x,
         double y,
+        int spanCols,
         TerminalCellAttributes attrs,
         Brush fgBrush,
         double dpi)
@@ -851,7 +1148,19 @@ public sealed class NativeTerminalControl : FrameworkElement
             null,
             TextFormattingMode.Display,
             dpi);
-        dc.DrawText(ft, new Point(x, y));
+
+        double drawY = y + (_baselineOffset - ft.Baseline);
+        var clip = new RectangleGeometry(new Rect(x, y, spanCols * _cellWidth, _cellHeight));
+        clip.Freeze();
+        dc.PushClip(clip);
+        try
+        {
+            dc.DrawText(ft, new Point(x, drawY));
+        }
+        finally
+        {
+            dc.Pop();
+        }
     }
 
     private void DrawCellDecorations(
@@ -879,31 +1188,39 @@ public sealed class NativeTerminalControl : FrameworkElement
     {
         using var dc = _overlayVisual.RenderOpen();
 
-        if (_scrollOffset > 0)
-        {
-            return;
-        }
-
+        int scrollOffset;
         int cursorX;
         int cursorY;
         bool visible;
         TerminalCursorStyle style;
+        int cursorSpanCols = 1;
 
         lock (Buffer.SyncRoot)
         {
+            scrollOffset = _scrollOffset;
             cursorX = Buffer.CursorX;
             cursorY = Buffer.CursorY;
             visible = Buffer.CursorVisible;
             style = Buffer.CursorStyle;
+
+            if (scrollOffset == 0 && cursorY >= 0 && cursorY < Buffer.Rows && cursorX >= 0 && cursorX < Buffer.Columns)
+            {
+                var line = Buffer.GetScreenLine(cursorY);
+                if (line[cursorX].Width == 2)
+                {
+                    cursorSpanCols = 2;
+                }
+            }
+        }
+
+        if (scrollOffset > 0)
+        {
+            return;
         }
 
         double cx = PaddingHorizontal + cursorX * _cellWidth;
         double cy = PaddingVertical + cursorY * _cellHeight;
-
-        if (IsKeyboardFocused)
-        {
-            Win32ImeHelper.UpdateCursorPosition(this, new Point(cx, cy), _cellHeight);
-        }
+        double cursorWidth = cursorSpanCols * _cellWidth;
 
         // Inline IME composition preview (Chinese Pinyin / Japanese Kana before commit)
         if (!string.IsNullOrEmpty(_imeCompositionText))
@@ -920,10 +1237,19 @@ public sealed class NativeTerminalControl : FrameworkElement
                 TextFormattingMode.Display,
                 dpi);
             var bgRect = new Rect(cx, cy, Math.Max(_cellWidth, ft.WidthIncludingTrailingWhitespace + 2), _cellHeight);
+            if (IsKeyboardFocused)
+            {
+                Win32ImeHelper.UpdateCursorPosition(this, new Point(cx, cy), _cellHeight, bgRect.Width);
+            }
             dc.DrawRectangle(GetBrush(_theme.SelectionRgb, 210), null, bgRect);
-            dc.DrawText(ft, new Point(cx + 1, cy));
+            dc.DrawText(ft, new Point(cx + 1, cy + (_baselineOffset - ft.Baseline)));
             dc.DrawRectangle(GetBrush(_theme.CursorRgb), null, new Rect(cx, cy + _cellHeight - 1.5, bgRect.Width, 1.5));
             return;
+        }
+
+        if (IsKeyboardFocused)
+        {
+            Win32ImeHelper.UpdateCursorPosition(this, new Point(cx, cy), _cellHeight, cursorWidth);
         }
 
         if (!visible)
@@ -938,13 +1264,11 @@ public sealed class NativeTerminalControl : FrameworkElement
             // Unfocused: steady hollow outline box
             var pen = new Pen(cursorBrush, 1.0);
             pen.Freeze();
-            dc.DrawRectangle(null, pen, new Rect(cx + 0.5, cy + 0.5, _cellWidth - 1.0, _cellHeight - 1.0));
+            dc.DrawRectangle(null, pen, new Rect(cx + 0.5, cy + 0.5, cursorWidth - 1.0, _cellHeight - 1.0));
             return;
         }
 
-        bool isBlinking = style is TerminalCursorStyle.Default or TerminalCursorStyle.BlinkingBar
-            or TerminalCursorStyle.BlinkingBlock or TerminalCursorStyle.BlinkingUnderline;
-        if (isBlinking && !_cursorBlinkOn)
+        if (IsBlinkingCursorStyle(style) && !_cursorBlinkOn)
         {
             return;
         }
@@ -953,12 +1277,12 @@ public sealed class NativeTerminalControl : FrameworkElement
         {
             case TerminalCursorStyle.BlinkingBlock:
             case TerminalCursorStyle.SteadyBlock:
-                dc.DrawRectangle(GetBrush(_theme.CursorRgb, 180), null, new Rect(cx, cy, _cellWidth, _cellHeight));
+                dc.DrawRectangle(GetBrush(_theme.CursorRgb, 180), null, new Rect(cx, cy, cursorWidth, _cellHeight));
                 break;
 
             case TerminalCursorStyle.BlinkingUnderline:
             case TerminalCursorStyle.SteadyUnderline:
-                dc.DrawRectangle(cursorBrush, null, new Rect(cx, cy + _cellHeight - 2.0, _cellWidth, 2.0));
+                dc.DrawRectangle(cursorBrush, null, new Rect(cx, cy + _cellHeight - 2.0, cursorWidth, 2.0));
                 break;
 
             default: // BlinkingBar / SteadyBar (2px vertical bar)
@@ -967,14 +1291,55 @@ public sealed class NativeTerminalControl : FrameworkElement
         }
     }
 
+    private static void FindRowMatchRange(
+        IReadOnlyList<TerminalSearchMatch> matches,
+        int absRow,
+        out int startIndex,
+        out int endIndex)
+    {
+        int count = matches.Count;
+        if (count == 0)
+        {
+            startIndex = 0;
+            endIndex = 0;
+            return;
+        }
+
+        int lo = 0;
+        int hi = count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (matches[mid].AbsoluteRow < absRow)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        startIndex = lo;
+        int end = lo;
+        while (end < count && matches[end].AbsoluteRow == absRow)
+        {
+            end++;
+        }
+        endIndex = end;
+    }
+
     private Brush? ResolveCellBackgroundBrush(
         int absRow,
         int col,
         TerminalCellAttributes attrs,
+        in TerminalSelection selection,
         TerminalSearchMatch? activeMatch,
-        IReadOnlyList<TerminalSearchMatch> allMatches)
+        IReadOnlyList<TerminalSearchMatch> allMatches,
+        int rowMatchStart,
+        int rowMatchEnd)
     {
-        if (_selection.Contains(absRow, col))
+        if (selection.Contains(absRow, col))
         {
             return GetBrush(_theme.SelectionRgb, (byte)Math.Round(_theme.SelectionOpacity * 255));
         }
@@ -984,7 +1349,7 @@ public sealed class NativeTerminalControl : FrameworkElement
             return GetBrush(0xF59E0B, 200); // Active search match (bright amber)
         }
 
-        for (int i = 0; i < allMatches.Count; i++)
+        for (int i = rowMatchStart; i < rowMatchEnd; i++)
         {
             if (allMatches[i].Contains(absRow, col))
             {
@@ -1024,10 +1389,6 @@ public sealed class NativeTerminalControl : FrameworkElement
         {
             brush = new SolidColorBrush(TerminalTheme.ToMediaColor(rgb, alpha));
             brush.Freeze();
-            if (_brushCache.Count > 512)
-            {
-                _brushCache.Clear();
-            }
             _brushCache[key] = brush;
         }
         return brush;
@@ -1045,7 +1406,8 @@ public sealed class NativeTerminalControl : FrameworkElement
     {
         const TerminalCellFlags mask = TerminalCellFlags.Bold | TerminalCellFlags.Dim |
                                        TerminalCellFlags.Italic | TerminalCellFlags.Underline |
-                                       TerminalCellFlags.Inverse | TerminalCellFlags.Strikethrough;
+                                       TerminalCellFlags.Inverse | TerminalCellFlags.Invisible |
+                                       TerminalCellFlags.Strikethrough;
         return a.Foreground == b.Foreground &&
                a.Background == b.Background &&
                (a.Flags & mask) == (b.Flags & mask);
@@ -1058,22 +1420,24 @@ public sealed class NativeTerminalControl : FrameworkElement
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnGotKeyboardFocus(e);
+        Win32ImeHelper.ResetCache();
         _cursorBlinkOn = true;
         RenderOverlayVisual();
         if (Parser.FocusReportingMode)
         {
-            SendInputBytes("\x1b[I"u8.ToArray());
+            SendTransportBytesOnly("\x1b[I"u8.ToArray());
         }
     }
 
     protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnLostKeyboardFocus(e);
+        Win32ImeHelper.ResetCache();
         _imeCompositionText = string.Empty;
         RenderOverlayVisual();
         if (Parser.FocusReportingMode)
         {
-            SendInputBytes("\x1b[O"u8.ToArray());
+            SendTransportBytesOnly("\x1b[O"u8.ToArray());
         }
     }
 
@@ -1083,6 +1447,12 @@ public sealed class NativeTerminalControl : FrameworkElement
 
         var mods = GetCurrentModifiers();
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        // Always allow Windows system Alt+F4 to close the window
+        if (key == Key.F4 && mods == TerminalKeyModifiers.Alt)
+        {
+            return;
+        }
 
         // Font zoom shortcuts: Ctrl+Plus / Ctrl+Minus / Ctrl+0
         if (mods == TerminalKeyModifiers.Control)
@@ -1100,13 +1470,23 @@ public sealed class NativeTerminalControl : FrameworkElement
         }
 
         // Shift+PageUp / Shift+PageDown local scrollback navigation
-        if (mods == TerminalKeyModifiers.Shift && !Buffer.IsAlternateScreen)
+        if (mods == TerminalKeyModifiers.Shift)
         {
-            if (key == Key.PageUp) { ScrollByLines(Buffer.Rows - 1); e.Handled = true; return; }
-            if (key == Key.PageDown) { ScrollByLines(-(Buffer.Rows - 1)); e.Handled = true; return; }
+            bool isAlt;
+            int rows;
+            lock (Buffer.SyncRoot)
+            {
+                isAlt = Buffer.IsAlternateScreen;
+                rows = Buffer.Rows;
+            }
+            if (!isAlt)
+            {
+                if (key == Key.PageUp) { ScrollByLines(Math.Max(1, rows - 1)); e.Handled = true; return; }
+                if (key == Key.PageDown) { ScrollByLines(-Math.Max(1, rows - 1)); e.Handled = true; return; }
+            }
         }
 
-        // Special VT / Kitty keys (including Shift+Enter!)
+        // Special VT / Kitty keys (including Shift+Enter and Alt+Backspace)
         if (TryMapSpecialKey(key, out var special))
         {
             if (special == TerminalSpecialKey.Enter && mods == TerminalKeyModifiers.None)
@@ -1125,7 +1505,14 @@ public sealed class NativeTerminalControl : FrameworkElement
             return;
         }
 
-        // Control+Key combinations (Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+L, etc.)
+        // AltGr (Control+Alt on international keyboards) producing a printable char: let OnImeTextInput deliver it
+        if ((mods & (TerminalKeyModifiers.Control | TerminalKeyModifiers.Alt)) == (TerminalKeyModifiers.Control | TerminalKeyModifiers.Alt) &&
+            Win32ImeHelper.ProducesPrintableCharacter(key))
+        {
+            return;
+        }
+
+        // Control+Key combinations (Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+L, Ctrl+/, Ctrl+2, etc.)
         if ((mods & TerminalKeyModifiers.Control) != 0 && TryMapControlKey(key, out char ctrlChar))
         {
             if (ctrlChar == 'C' && mods == TerminalKeyModifiers.Control)
@@ -1143,13 +1530,15 @@ public sealed class NativeTerminalControl : FrameworkElement
             return;
         }
 
-        // Alt+Letter Meta prefix
-        if (AltAsMetaKey && mods == TerminalKeyModifiers.Alt && key >= Key.A && key <= Key.Z)
+        // Alt+Printable Meta prefix (Alt+a..z, Alt+Shift+A..Z, Alt+0..9, Alt+., etc.)
+        if (AltAsMetaKey &&
+            (mods & TerminalKeyModifiers.Alt) != 0 &&
+            (mods & TerminalKeyModifiers.Control) == 0 &&
+            TryMapAltMetaChar(key, (mods & TerminalKeyModifiers.Shift) != 0, out char metaCh))
         {
-            char ch = (char)('a' + (key - Key.A));
             ActivityState.HandleUserKeystroke();
             ScrollToBottom();
-            SendInputBytes(new byte[] { 0x1B, (byte)ch });
+            SendInputBytes(new byte[] { 0x1B, (byte)metaCh });
             e.Handled = true;
         }
     }
@@ -1203,13 +1592,14 @@ public sealed class NativeTerminalControl : FrameworkElement
         // - On alternate screen, forward mouse events UNLESS user holds Alt+Drag to force selection!
         if (ShouldForwardMouseToPty(altHeld))
         {
-            SendSgrMouseEvent(0, col, screenRow, isRelease: false);
+            _capturedPtyMouseButton = 0;
+            SendMouseEvent(0, col, screenRow, isRelease: false);
             CaptureMouse();
             e.Handled = true;
             return;
         }
 
-        _isAltForceSelecting = Buffer.IsAlternateScreen && altHeld;
+        _isAltForceSelecting = IsAlternateScreenSnapshot() && altHeld;
 
         DateTime now = DateTime.UtcNow;
         if ((now - _lastClickTime).TotalMilliseconds <= 450 &&
@@ -1228,25 +1618,43 @@ public sealed class NativeTerminalControl : FrameworkElement
         int absRow = ScreenToAbsoluteRow(screenRow);
         if (_clickStreak == 2)
         {
-            lock (Buffer.SyncRoot) { _selection = Buffer.SelectWordAt(absRow, col); }
+            TerminalSelection prev, next;
+            lock (Buffer.SyncRoot)
+            {
+                prev = _selection;
+                next = Buffer.SelectWordAt(absRow, col);
+                _selection = next;
+            }
             _isSelecting = false;
             if (CopyOnSelect) CopySelectionToClipboard();
-            RequestFullRedraw();
+            InvalidateSelectionDiffRows(prev, next);
         }
         else if (_clickStreak == 3)
         {
-            lock (Buffer.SyncRoot) { _selection = Buffer.SelectLineAt(absRow); }
+            TerminalSelection prev, next;
+            lock (Buffer.SyncRoot)
+            {
+                prev = _selection;
+                next = Buffer.SelectLineAt(absRow);
+                _selection = next;
+            }
             _isSelecting = false;
             if (CopyOnSelect) CopySelectionToClipboard();
-            RequestFullRedraw();
+            InvalidateSelectionDiffRows(prev, next);
         }
         else
         {
             var pt = new TerminalPoint(absRow, col);
-            _selection = new TerminalSelection(pt, pt, TerminalSelectionMode.Character, IsActive: false);
+            TerminalSelection prev, next;
+            lock (Buffer.SyncRoot)
+            {
+                prev = _selection;
+                next = new TerminalSelection(pt, pt, TerminalSelectionMode.Character, IsActive: false);
+                _selection = next;
+            }
             _isSelecting = true;
             CaptureMouse();
-            RequestFullRedraw();
+            InvalidateSelectionDiffRows(prev, next);
         }
 
         e.Handled = true;
@@ -1262,19 +1670,38 @@ public sealed class NativeTerminalControl : FrameworkElement
         {
             int absRow = ScreenToAbsoluteRow(screenRow);
             var active = new TerminalPoint(absRow, col);
-            bool moved = active != _selection.Anchor;
-            _selection = new TerminalSelection(_selection.Anchor, active, TerminalSelectionMode.Character, IsActive: moved);
-            RequestFullRedraw();
+            TerminalSelection prev;
+            TerminalSelection next;
+            lock (Buffer.SyncRoot)
+            {
+                prev = _selection;
+                if (prev.Active == active)
+                {
+                    e.Handled = true;
+                    return;
+                }
+                bool moved = active != prev.Anchor;
+                next = new TerminalSelection(prev.Anchor, active, TerminalSelectionMode.Character, IsActive: moved);
+                _selection = next;
+            }
+
+            InvalidateSelectionDiffRows(prev, next);
             e.Handled = true;
             return;
         }
 
-        if (ShouldForwardMouseToPty(_isAltForceSelecting) &&
-            (Parser.MouseMode == MouseTrackingMode.AnyEvent1003 ||
-             (Parser.MouseMode == MouseTrackingMode.ButtonEvent1002 && e.LeftButton == MouseButtonState.Pressed)))
+        if (ShouldForwardMouseToPty(_isAltForceSelecting))
         {
-            int code = e.LeftButton == MouseButtonState.Pressed ? 32 : 35;
-            SendSgrMouseEvent(code, col, screenRow, isRelease: false);
+            var mode = Parser.MouseMode;
+            if (mode == MouseTrackingMode.ButtonEvent1002 && _capturedPtyMouseButton >= 0)
+            {
+                SendMouseEvent(32 + _capturedPtyMouseButton, col, screenRow, isRelease: false);
+            }
+            else if (mode == MouseTrackingMode.AnyEvent1003)
+            {
+                int code = _capturedPtyMouseButton >= 0 ? (32 + _capturedPtyMouseButton) : 35;
+                SendMouseEvent(code, col, screenRow, isRelease: false);
+            }
         }
     }
 
@@ -1284,24 +1711,37 @@ public sealed class NativeTerminalControl : FrameworkElement
         Point pos = e.GetPosition(this);
         var (screenRow, col) = HitTestCell(pos);
 
-        if (_isSelecting)
+        bool wasSelecting = _isSelecting;
+        bool wasPtyLeftCaptured = _capturedPtyMouseButton == 0;
+        _isSelecting = false;
+        _isAltForceSelecting = false;
+        if (wasPtyLeftCaptured)
         {
-            _isSelecting = false;
-            _isAltForceSelecting = false;
+            _capturedPtyMouseButton = -1;
+        }
+
+        if (IsMouseCaptured)
+        {
             ReleaseMouseCapture();
-            if (_selection.IsActive && CopyOnSelect)
+        }
+
+        if (wasSelecting)
+        {
+            if (HasSelection && CopyOnSelect)
             {
                 CopySelectionToClipboard();
             }
-            RequestFullRedraw();
+            _frameDirty = true;
             e.Handled = true;
             return;
         }
 
-        if (ShouldForwardMouseToPty(altHeld: false))
+        if (wasPtyLeftCaptured || ShouldForwardMouseToPty(altHeld: false))
         {
-            ReleaseMouseCapture();
-            SendSgrMouseEvent(0, col, screenRow, isRelease: true);
+            if (ShouldForwardMouseToPty(altHeld: false))
+            {
+                SendMouseEvent(0, col, screenRow, isRelease: true);
+            }
             e.Handled = true;
         }
     }
@@ -1310,6 +1750,17 @@ public sealed class NativeTerminalControl : FrameworkElement
     {
         base.OnMouseRightButtonDown(e);
         Focus();
+
+        bool altHeld = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        if (ShouldForwardMouseToPty(altHeld))
+        {
+            var (screenRow, col) = HitTestCell(e.GetPosition(this));
+            _capturedPtyMouseButton = 2;
+            SendMouseEvent(2, col, screenRow, isRelease: false);
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
 
         if (RightClickPaste)
         {
@@ -1320,6 +1771,101 @@ public sealed class NativeTerminalControl : FrameworkElement
 
         ShowNativeContextMenu();
         e.Handled = true;
+    }
+
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonUp(e);
+        bool wasPtyRightCaptured = _capturedPtyMouseButton == 2;
+        if (wasPtyRightCaptured)
+        {
+            _capturedPtyMouseButton = -1;
+        }
+
+        if (IsMouseCaptured && wasPtyRightCaptured)
+        {
+            ReleaseMouseCapture();
+        }
+
+        if (wasPtyRightCaptured)
+        {
+            if (ShouldForwardMouseToPty(altHeld: false))
+            {
+                var (screenRow, col) = HitTestCell(e.GetPosition(this));
+                SendMouseEvent(2, col, screenRow, isRelease: true);
+            }
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.ChangedButton != MouseButton.Middle)
+        {
+            return;
+        }
+
+        Focus();
+        bool altHeld = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+        if (ShouldForwardMouseToPty(altHeld))
+        {
+            var (screenRow, col) = HitTestCell(e.GetPosition(this));
+            _capturedPtyMouseButton = 1;
+            SendMouseEvent(1, col, screenRow, isRelease: false);
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+
+        PasteFromClipboard();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.ChangedButton != MouseButton.Middle)
+        {
+            return;
+        }
+
+        bool wasPtyMiddleCaptured = _capturedPtyMouseButton == 1;
+        if (wasPtyMiddleCaptured)
+        {
+            _capturedPtyMouseButton = -1;
+        }
+
+        if (IsMouseCaptured && wasPtyMiddleCaptured)
+        {
+            ReleaseMouseCapture();
+        }
+
+        if (wasPtyMiddleCaptured)
+        {
+            if (ShouldForwardMouseToPty(altHeld: false))
+            {
+                var (screenRow, col) = HitTestCell(e.GetPosition(this));
+                SendMouseEvent(1, col, screenRow, isRelease: true);
+            }
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (_isSelecting)
+        {
+            _isSelecting = false;
+            _isAltForceSelecting = false;
+            if (HasSelection && CopyOnSelect)
+            {
+                CopySelectionToClipboard();
+            }
+            _frameDirty = true;
+        }
+        _capturedPtyMouseButton = -1;
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -1334,13 +1880,13 @@ public sealed class NativeTerminalControl : FrameworkElement
             return;
         }
 
-        if (Buffer.IsAlternateScreen)
+        if (IsAlternateScreenSnapshot())
         {
             if (Parser.MouseMode != MouseTrackingMode.Off)
             {
                 var (row, col) = HitTestCell(e.GetPosition(this));
                 int btn = e.Delta > 0 ? 64 : 65;
-                SendSgrMouseEvent(btn, col, row, isRelease: false);
+                SendMouseEvent(btn, col, row, isRelease: false);
             }
             else
             {
@@ -1414,11 +1960,20 @@ public sealed class NativeTerminalControl : FrameworkElement
         Parser.AlternateScreenChanged += (_, isAlt) =>
         {
             ActivityState.HandleAlternateScreenChanged(isAlt, Parser.KittyFlags != KittyKeyboardFlags.None);
-            _selection = TerminalSelection.Empty;
-            if (isAlt)
+            bool notifyScrollReset = false;
+            lock (Buffer.SyncRoot)
             {
-                _scrollOffset = 0;
-                _hasNewOutputWhileScrolledBack = false;
+                _selection = TerminalSelection.Empty;
+                if (isAlt && (_scrollOffset != 0 || _hasNewOutputWhileScrolledBack))
+                {
+                    _scrollOffset = 0;
+                    _hasNewOutputWhileScrolledBack = false;
+                    notifyScrollReset = true;
+                }
+            }
+            if (notifyScrollReset)
+            {
+                RaiseScrolledBackChangedOnUi(0, false);
             }
             RequestFullRedraw();
         };
@@ -1428,7 +1983,7 @@ public sealed class NativeTerminalControl : FrameworkElement
             ActivityState.HandleSynchronizedOutputChanged(active);
             if (!active)
             {
-                _syncHoldStartedAt = null;
+                Interlocked.Exchange(ref _syncHoldStartedAtTicks, 0);
                 _frameDirty = true;
             }
         };
@@ -1447,7 +2002,8 @@ public sealed class NativeTerminalControl : FrameworkElement
             });
         };
 
-        Parser.ResponseGenerated += (_, replyBytes) => SendInputBytes(replyBytes);
+        // Terminal query responses (DSR / DA1 / DA2 / CPR / Kitty ?u) go ONLY to this tab's transport
+        Parser.ResponseGenerated += (_, replyBytes) => SendTransportBytesOnly(replyBytes);
     }
 
     private void OnTransportDataReceived(object? sender, ReadOnlyMemory<byte> data)
@@ -1483,23 +2039,111 @@ public sealed class NativeTerminalControl : FrameworkElement
         }
     }
 
-    private bool ShouldForwardMouseToPty(bool altHeld)
-        => Buffer.IsAlternateScreen && Parser.MouseMode != MouseTrackingMode.Off && !altHeld;
-
-    private void SendSgrMouseEvent(int buttonCode, int colZeroBased, int rowZeroBased, bool isRelease)
+    private bool IsAlternateScreenSnapshot()
     {
-        if (!Parser.SgrMouseMode)
+        lock (Buffer.SyncRoot)
+        {
+            return Buffer.IsAlternateScreen;
+        }
+    }
+
+    private bool ShouldForwardMouseToPty(bool altHeld)
+        => IsAlternateScreenSnapshot() && Parser.MouseMode != MouseTrackingMode.Off && !altHeld;
+
+    private void SendMouseEvent(int buttonCode, int colZeroBased, int rowZeroBased, bool isRelease)
+    {
+        if (Parser.SgrMouseMode)
+        {
+            byte[] seq = KittyKeyEncoder.EncodeSgrMouse(buttonCode, colZeroBased + 1, rowZeroBased + 1, isRelease);
+            SendInputBytes(seq);
+            return;
+        }
+
+        // X10 (?9h) only reports button presses, never releases or motion
+        if (Parser.MouseMode == MouseTrackingMode.X10 && (isRelease || buttonCode >= 32))
         {
             return;
         }
-        byte[] seq = KittyKeyEncoder.EncodeSgrMouse(buttonCode, colZeroBased + 1, rowZeroBased + 1, isRelease);
-        SendInputBytes(seq);
+
+        byte[] x10 = KittyKeyEncoder.EncodeX10Mouse(buttonCode, colZeroBased + 1, rowZeroBased + 1, isRelease);
+        SendInputBytes(x10);
+    }
+
+    private void InvalidateSelectionDiffRows(TerminalSelection prev, TerminalSelection next)
+    {
+        int minAbsRow = int.MaxValue;
+        int maxAbsRow = int.MinValue;
+
+        if (prev.IsActive)
+        {
+            var (ps, pe) = prev.Normalized();
+            minAbsRow = Math.Min(minAbsRow, ps.Row);
+            maxAbsRow = Math.Max(maxAbsRow, pe.Row);
+        }
+
+        if (next.IsActive)
+        {
+            var (ns, ne) = next.Normalized();
+            minAbsRow = Math.Min(minAbsRow, ns.Row);
+            maxAbsRow = Math.Max(maxAbsRow, ne.Row);
+        }
+
+        if (minAbsRow <= maxAbsRow)
+        {
+            if (prev.IsActive && next.IsActive && prev.Anchor == next.Anchor)
+            {
+                minAbsRow = Math.Min(prev.Active.Row, next.Active.Row);
+                maxAbsRow = Math.Max(prev.Active.Row, next.Active.Row);
+            }
+
+            for (int r = 0; r < _renderedRowAbsIndices.Length; r++)
+            {
+                int renderedAbs = _renderedRowAbsIndices[r];
+                if (renderedAbs >= minAbsRow && renderedAbs <= maxAbsRow)
+                {
+                    _renderedRowAbsIndices[r] = -1;
+                }
+            }
+        }
+
+        _frameDirty = true;
+    }
+
+    private void RaiseScrolledBackChangedOnUi(int scrollOffset, bool hasNewOutput)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            ScrolledBackChanged?.Invoke(this, new ScrolledBackEventArgs(scrollOffset, hasNewOutput));
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _scrollNotifyPending, 1) == 0)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                Interlocked.Exchange(ref _scrollNotifyPending, 0);
+                int offset;
+                bool hasNew;
+                lock (Buffer.SyncRoot)
+                {
+                    offset = _scrollOffset;
+                    hasNew = _hasNewOutputWhileScrolledBack;
+                }
+                ScrolledBackChanged?.Invoke(this, new ScrolledBackEventArgs(offset, hasNew));
+            }));
+        }
     }
 
     private (int ScreenRow, int Col) HitTestCell(Point p)
     {
-        int col = Math.Clamp((int)Math.Floor((p.X - PaddingHorizontal) / _cellWidth), 0, Math.Max(0, Buffer.Columns - 1));
-        int row = Math.Clamp((int)Math.Floor((p.Y - PaddingVertical) / _cellHeight), 0, Math.Max(0, Buffer.Rows - 1));
+        int cols, rows;
+        lock (Buffer.SyncRoot)
+        {
+            cols = Buffer.Columns;
+            rows = Buffer.Rows;
+        }
+        int col = Math.Clamp((int)Math.Floor((p.X - PaddingHorizontal) / _cellWidth), 0, Math.Max(0, cols - 1));
+        int row = Math.Clamp((int)Math.Floor((p.Y - PaddingVertical) / _cellHeight), 0, Math.Max(0, rows - 1));
         return (row, col);
     }
 
@@ -1513,27 +2157,36 @@ public sealed class NativeTerminalControl : FrameworkElement
 
     private void ScrollByLines(int deltaUp)
     {
-        int maxScroll;
+        int nextOffset;
+        bool hasNewOutput;
+        bool changed;
         lock (Buffer.SyncRoot)
         {
-            maxScroll = Buffer.ScrollbackCount;
+            int maxScroll = Buffer.ScrollbackCount;
+            nextOffset = Math.Clamp(_scrollOffset + deltaUp, 0, maxScroll);
+            changed = nextOffset != _scrollOffset;
+            if (changed)
+            {
+                _scrollOffset = nextOffset;
+                if (_scrollOffset == 0)
+                {
+                    _hasNewOutputWhileScrolledBack = false;
+                }
+            }
+            hasNewOutput = _hasNewOutputWhileScrolledBack;
         }
 
-        int next = Math.Clamp(_scrollOffset + deltaUp, 0, maxScroll);
-        if (next != _scrollOffset)
+        if (changed)
         {
-            _scrollOffset = next;
-            if (_scrollOffset == 0)
-            {
-                _hasNewOutputWhileScrolledBack = false;
-            }
-            RequestFullRedraw();
-            ScrolledBackChanged?.Invoke(this, new ScrolledBackEventArgs(_scrollOffset, _hasNewOutputWhileScrolledBack));
+            _frameDirty = true;
+            RaiseScrolledBackChangedOnUi(nextOffset, hasNewOutput);
         }
     }
 
     private void ScrollToAbsoluteRow(int absRow)
     {
+        int nextOffset;
+        bool hasNewOutput;
         lock (Buffer.SyncRoot)
         {
             int sb = Buffer.ScrollbackCount;
@@ -1543,25 +2196,31 @@ public sealed class NativeTerminalControl : FrameworkElement
             {
                 _hasNewOutputWhileScrolledBack = false;
             }
+            nextOffset = _scrollOffset;
+            hasNewOutput = _hasNewOutputWhileScrolledBack;
         }
-        ScrolledBackChanged?.Invoke(this, new ScrolledBackEventArgs(_scrollOffset, _hasNewOutputWhileScrolledBack));
+        _frameDirty = true;
+        RaiseScrolledBackChangedOnUi(nextOffset, hasNewOutput);
     }
 
     private void RecordSubmittedRowBeforeEnter()
     {
         string rowText;
+        bool isAlt;
         lock (Buffer.SyncRoot)
         {
+            isAlt = Buffer.IsAlternateScreen;
             rowText = Buffer.GetScreenLine(Buffer.CursorY).ToPlainText(trimRight: true);
         }
 
         if (!string.IsNullOrWhiteSpace(rowText))
         {
             ActivityState.HandleCommandSubmitted(rowText);
-            if (!Buffer.IsAlternateScreen)
+            if (!isAlt)
             {
-                DirectoryTracker.HandleCommandSubmitted(rowText);
+                // Anchor prompt directory BEFORE applying relative `cd` target on the same row!
                 DirectoryTracker.HandlePromptLine(rowText);
+                DirectoryTracker.HandleCommandSubmitted(rowText);
             }
         }
     }
@@ -1574,8 +2233,8 @@ public sealed class NativeTerminalControl : FrameworkElement
             {
                 return false;
             }
-            string row = Buffer.GetScreenLine(Buffer.CursorY).ToPlainText(trimRight: false);
-            string prefix = row.Length > Buffer.CursorX ? row[..Buffer.CursorX].TrimEnd() : row.TrimEnd();
+            string prefix = Buffer.GetScreenLine(Buffer.CursorY)
+                .ToPlainTextRange(0, Math.Max(0, Buffer.CursorX - 1), trimRight: true);
             if (prefix.Length == 0)
             {
                 return false;
@@ -1670,10 +2329,54 @@ public sealed class NativeTerminalControl : FrameworkElement
             Key.OemCloseBrackets => ']',
             Key.D6 => '^',
             Key.OemMinus => '_',
+            Key.OemQuestion => '/',
+            Key.D2 => '2',
             Key.Space => ' ',
             _ => '\0'
         };
         return ctrlChar != '\0';
+    }
+
+    private static bool TryMapAltMetaChar(Key key, bool shift, out char ch)
+    {
+        if (key >= Key.A && key <= Key.Z)
+        {
+            ch = (char)((shift ? 'A' : 'a') + (key - Key.A));
+            return true;
+        }
+
+        if (key >= Key.D0 && key <= Key.D9)
+        {
+            int digit = key - Key.D0;
+            if (!shift)
+            {
+                ch = (char)('0' + digit);
+            }
+            else
+            {
+                const string shiftedDigits = ")!@#$%^&*(";
+                ch = shiftedDigits[digit];
+            }
+            return true;
+        }
+
+        ch = key switch
+        {
+            Key.OemPeriod => shift ? '>' : '.',
+            Key.OemComma => shift ? '<' : ',',
+            Key.OemQuestion => shift ? '?' : '/',
+            Key.OemMinus => shift ? '_' : '-',
+            Key.OemPlus => shift ? '+' : '=',
+            Key.Oem1 => shift ? ':' : ';',
+            Key.OemQuotes => shift ? '"' : '\'',
+            Key.OemOpenBrackets => shift ? '{' : '[',
+            Key.OemCloseBrackets => shift ? '}' : ']',
+            Key.OemPipe => shift ? '|' : '\\',
+            Key.Oem3 => shift ? '~' : '`',
+            Key.Space => ' ',
+            _ => '\0'
+        };
+        return ch != '\0';
     }
 
     private static void TrySetClipboardText(string text)

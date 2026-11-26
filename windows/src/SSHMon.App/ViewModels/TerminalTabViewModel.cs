@@ -8,9 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using SSHMon.Core.Collectors;
 using SSHMon.Core.Models;
-using SSHMon.Core.Security;
-using SSHMon.Core.Ssh;
 using SSHMon.Terminal.Controls;
 using SSHMon.Terminal.Engine;
 using SSHMon.Terminal.State;
@@ -21,9 +20,10 @@ namespace SSHMon.App.ViewModels;
 
 /// <summary>
 /// Represents a single interactive terminal tab owning a pure-native <see cref="NativeTerminalControl"/>,
-/// an auto-selected <see cref="ITerminalTransport"/> (Demo / MeshPeerSelf / SSH+Jump),
+/// an auto-selected <see cref="ITerminalTransport"/> (Demo / MeshPeerSelf / SSH+Jump / MeshSubnet),
 /// activity state machine, OSC 7/prompt directory tracker, OSC 9;4 progress bar,
-/// background completion checkmark, RTT telemetry, search state, and multiline paste guard.
+/// background completion checkmark, RTT telemetry, search state, scrollback navigation,
+/// connection error banner state, and multiline paste guard.
 /// </summary>
 public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposable
 {
@@ -37,6 +37,7 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
 
     private ITerminalTransport? _transport;
     private CancellationTokenSource? _connectCts;
+    private CancellationTokenSource? _copiedNoticeCts;
     private MultilinePasteEventArgs? _pendingMultilinePaste;
     private TerminalTransportStatus _transportStatus = TerminalTransportStatus.Disconnected;
     private string _statusMessage = "未连接";
@@ -44,6 +45,9 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
     private int? _rttMs;
     private int _columns = 80;
     private int _rows = 24;
+    private int _scrollOffset;
+    private int _lastScrollbackCount;
+    private int _lastViewportRows = 24;
     private bool _isActive;
     private bool _isSecondaryVisible;
     private bool _isScrolledBack;
@@ -53,6 +57,11 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
     private bool _searchCaseSensitive;
     private string _searchMatchSummary = string.Empty;
     private string _copiedNotice = string.Empty;
+    private bool _isKeepAliveEnabled = true;
+    private bool _hasConnectionError;
+    private string _connectionErrorMessage = string.Empty;
+    private string _fontFamilyId = NativeTerminalFontResolver.AutoFontId;
+    private string? _initialDirectory;
     private int _spinnerFrameIndex;
     private bool _disposed;
 
@@ -61,6 +70,7 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
     public event Action<TerminalTabViewModel, byte[]>? UserInputBroadcastCandidate;
 
     public Guid TabId { get; } = Guid.NewGuid();
+    public Guid OwnerWindowId { get; set; } = Guid.Empty;
     public HostItemViewModel Host { get; }
     public bool IsDemo { get; }
     public NativeTerminalControl TerminalControl { get; }
@@ -78,13 +88,21 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
         bool allowOsc52,
         Func<JumpChannel?>? jumpChannelProvider = null,
         Func<ServerDefinition, JumpChannel?, Task<TermSshOptions?>>? sshOptionsResolver = null,
-        Func<string>? meshControlEndpointProvider = null)
+        Func<string>? meshControlEndpointProvider = null,
+        string? fontFamily = null,
+        double? fontSize = null,
+        bool altAsMetaKey = true,
+        bool keepAliveEnabled = true,
+        string? initialDirectory = null)
     {
         Host = host ?? throw new ArgumentNullException(nameof(host));
         IsDemo = isDemo;
         _jumpChannelProvider = jumpChannelProvider;
         _sshOptionsResolver = sshOptionsResolver;
         _meshControlEndpointProvider = meshControlEndpointProvider;
+        _isKeepAliveEnabled = keepAliveEnabled;
+        _initialDirectory = string.IsNullOrWhiteSpace(initialDirectory) ? null : initialDirectory.Trim();
+        _fontFamilyId = string.IsNullOrWhiteSpace(fontFamily) ? NativeTerminalFontResolver.AutoFontId : fontFamily.Trim();
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
 
         TerminalControl = new NativeTerminalControl
@@ -93,9 +111,22 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
             CopyOnSelect = copyOnSelect,
             RightClickPaste = rightClickPaste,
             ConfirmMultilinePaste = confirmMultilinePaste,
-            AllowOsc52Clipboard = allowOsc52
+            AllowOsc52Clipboard = allowOsc52,
+            AltAsMetaKey = altAsMetaKey
         };
+
+        if (!string.Equals(_fontFamilyId, NativeTerminalFontResolver.AutoFontId, StringComparison.OrdinalIgnoreCase))
+        {
+            TerminalControl.SetFontFamily(_fontFamilyId);
+        }
+
+        if (fontSize.HasValue)
+        {
+            TerminalControl.TerminalFontSize = NativeTerminalFontResolver.ClampFontSize(fontSize.Value);
+        }
+
         TerminalControl.DirectoryTracker.Username = host.Server.Username;
+        _lastViewportRows = TerminalControl.ViewportRows;
 
         WireControlEvents();
 
@@ -103,14 +134,7 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
         {
             Interval = TimeSpan.FromMilliseconds(110)
         };
-        _spinnerTimer.Tick += (_, _) =>
-        {
-            if (IsBusy || IsConnecting)
-            {
-                _spinnerFrameIndex = (_spinnerFrameIndex + 1) % SpinnerFrames.Length;
-                OnPropertyChanged(nameof(SpinnerGlyph));
-            }
-        };
+        _spinnerTimer.Tick += OnSpinnerTimerTick;
 
         Host.PropertyChanged += OnHostPropertyChanged;
     }
@@ -126,6 +150,7 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
                 OnPropertyChanged(nameof(IsConnecting));
                 OnPropertyChanged(nameof(IsError));
                 OnPropertyChanged(nameof(StatusTone));
+                OnPropertyChanged(nameof(ActivityBadgeText));
                 UpdateSpinnerTimer();
             }
         }
@@ -153,6 +178,29 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
         : IsBusy ? "blue"
         : IsConnected ? "mint"
         : "muted";
+
+    public string ActivityBadgeText
+    {
+        get
+        {
+            if (IsError) return "连接失败";
+            if (IsConnecting) return _transportStatus == TerminalTransportStatus.Reconnecting ? "重连中…" : "连接中…";
+            if (_transportStatus is TerminalTransportStatus.Ended or TerminalTransportStatus.Disconnected) return "已断开";
+
+            return ActivityState.ActivityState switch
+            {
+                TerminalTabActivityState.RunningCommand => string.IsNullOrWhiteSpace(ActivityState.ActiveCommand)
+                    ? "运行中"
+                    : $"运行中 · {ActivityState.ActiveCommand}",
+                TerminalTabActivityState.InteractiveIdle => "✦ 待输入",
+                TerminalTabActivityState.InteractiveTui => "全屏交互",
+                TerminalTabActivityState.Connecting => "连接中…",
+                TerminalTabActivityState.Abnormal => "已断开",
+                TerminalTabActivityState.IdlePrompt => "就绪",
+                _ => IsConnected ? "就绪" : "未连接"
+            };
+        }
+    }
 
     public string TabTitle
     {
@@ -191,11 +239,36 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
             if (SetField(ref _rttMs, value))
             {
                 OnPropertyChanged(nameof(RttText));
+                OnPropertyChanged(nameof(RttTone));
             }
         }
     }
 
     public string RttText => _rttMs.HasValue ? $"{_rttMs.Value}ms" : (IsDemo ? "6ms" : "--");
+
+    public string RttTone =>
+        !_rttMs.HasValue ? (IsDemo ? "mint" : "muted")
+        : _rttMs.Value < 50 ? "mint"
+        : _rttMs.Value <= 150 ? "copper"
+        : "coral";
+
+    public bool IsKeepAliveEnabled
+    {
+        get => _isKeepAliveEnabled;
+        private set => SetField(ref _isKeepAliveEnabled, value);
+    }
+
+    public bool HasConnectionError
+    {
+        get => _hasConnectionError;
+        private set => SetField(ref _hasConnectionError, value);
+    }
+
+    public string ConnectionErrorMessage
+    {
+        get => _connectionErrorMessage;
+        private set => SetField(ref _connectionErrorMessage, value);
+    }
 
     public string CurrentDirectory => string.IsNullOrWhiteSpace(DirectoryTracker.CurrentDirectory)
         ? "~"
@@ -260,16 +333,61 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
 
     public bool IsVisibleInWorkspace => _isActive || _isSecondaryVisible;
 
+    public int ScrollOffset
+    {
+        get => _scrollOffset;
+        private set
+        {
+            if (SetField(ref _scrollOffset, value))
+            {
+                OnPropertyChanged(nameof(ScrollToBottomLabel));
+            }
+        }
+    }
+
+    public int ScrollbackCount => TerminalControl.ScrollbackCount;
+    public int ViewportRows => TerminalControl.ViewportRows;
+
     public bool IsScrolledBack
     {
         get => _isScrolledBack;
-        private set => SetField(ref _isScrolledBack, value);
+        private set
+        {
+            if (SetField(ref _isScrolledBack, value))
+            {
+                OnPropertyChanged(nameof(ScrollToBottomLabel));
+            }
+        }
     }
 
     public bool HasNewOutputWhileScrolledBack
     {
         get => _hasNewOutputWhileScrolledBack;
-        private set => SetField(ref _hasNewOutputWhileScrolledBack, value);
+        private set
+        {
+            if (SetField(ref _hasNewOutputWhileScrolledBack, value))
+            {
+                OnPropertyChanged(nameof(ScrollToBottomLabel));
+            }
+        }
+    }
+
+    public string ScrollToBottomLabel
+    {
+        get
+        {
+            if (!_isScrolledBack) return "↓ 回到终端底部";
+            if (_hasNewOutputWhileScrolledBack)
+            {
+                return _scrollOffset > 0
+                    ? $"↓ 有新输出 · 回到底部 (+{_scrollOffset} 行)"
+                    : "↓ 有新输出 · 回到底部";
+            }
+
+            return _scrollOffset > 0
+                ? $"↓ 回到终端底部 (+{_scrollOffset} 行)"
+                : "↓ 回到终端底部";
+        }
     }
 
     public bool HasPendingMultilinePaste => _pendingMultilinePaste is not null;
@@ -328,6 +446,8 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
 
         Dispatch(() =>
         {
+            HasConnectionError = false;
+            ConnectionErrorMessage = string.Empty;
             TransportStatus = TerminalTransportStatus.Connecting;
             StatusMessage = $"正在连接 {Host.DisplayName}…";
             ActivityState.SetStatus(TerminalSessionStatus.Connecting);
@@ -346,14 +466,33 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
                 TerminalControl.AttachTransport(transport);
             });
 
-            int cols = Math.Max(40, TerminalControl.Buffer.Columns);
-            int rows = Math.Max(12, TerminalControl.Buffer.Rows);
+            int cols;
+            int rows;
+            lock (TerminalControl.Buffer.SyncRoot)
+            {
+                cols = Math.Max(40, TerminalControl.Buffer.Columns);
+                rows = Math.Max(12, TerminalControl.Buffer.Rows);
+            }
+
             await transport.ConnectAsync(cols, rows, ct).ConfigureAwait(false);
+
+            string? initDir = _initialDirectory;
+            _initialDirectory = null;
+            if (!string.IsNullOrWhiteSpace(initDir) && transport.IsConnected && !ct.IsCancellationRequested)
+            {
+                string? cdCmd = TerminalDirectoryTracker.BuildInitialDirectoryCommand(initDir);
+                if (!string.IsNullOrWhiteSpace(cdCmd))
+                {
+                    await SendCommandAsync(cdCmd, execute: true).ConfigureAwait(false);
+                }
+            }
         }
         catch (OperationCanceledException)
         {
             Dispatch(() =>
             {
+                HasConnectionError = false;
+                ConnectionErrorMessage = string.Empty;
                 TransportStatus = TerminalTransportStatus.Ended;
                 StatusMessage = "连接已取消";
                 ActivityState.SetStatus(TerminalSessionStatus.Ended);
@@ -361,13 +500,14 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
         }
         catch (Exception ex)
         {
-            string cleanMsg = SSHMon.Core.Collectors.SshOutputSanitizer.CleanSingleLine(ex.Message);
+            string cleanMsg = SshOutputSanitizer.CleanSingleLine(ex.Message);
             Dispatch(() =>
             {
                 TransportStatus = TerminalTransportStatus.Failed;
                 StatusMessage = cleanMsg;
+                ConnectionErrorMessage = string.IsNullOrWhiteSpace(cleanMsg) ? "连接失败，请检查网络与认证配置。" : cleanMsg;
+                HasConnectionError = true;
                 ActivityState.SetStatus(TerminalSessionStatus.Failed);
-                TerminalControl.Feed($"\r\n\x1b[1;31m[连接失败]\x1b[0m {cleanMsg}\r\n");
             });
         }
     }
@@ -411,6 +551,12 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
 
     public Task ReconnectAsync() => ConnectAsync();
 
+    public void DismissConnectionError() => Dispatch(() =>
+    {
+        HasConnectionError = false;
+        ConnectionErrorMessage = string.Empty;
+    });
+
     public async Task SendCommandAsync(string command, bool execute)
     {
         if (string.IsNullOrEmpty(command)) return;
@@ -440,15 +586,50 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
         bool copyOnSelect,
         bool rightClickPaste,
         bool confirmMultilinePaste,
-        bool allowOsc52)
+        bool allowOsc52,
+        string? fontFamily = null,
+        double? fontSize = null,
+        bool? altAsMetaKey = null,
+        bool? keepAliveEnabled = null)
     {
         Dispatch(() =>
         {
+            if (_disposed) return;
+
             TerminalControl.Theme = theme;
             TerminalControl.CopyOnSelect = copyOnSelect;
             TerminalControl.RightClickPaste = rightClickPaste;
             TerminalControl.ConfirmMultilinePaste = confirmMultilinePaste;
             TerminalControl.AllowOsc52Clipboard = allowOsc52;
+
+            if (altAsMetaKey.HasValue)
+            {
+                TerminalControl.AltAsMetaKey = altAsMetaKey.Value;
+            }
+
+            if (!string.IsNullOrWhiteSpace(fontFamily))
+            {
+                string trimmedFamily = fontFamily.Trim();
+                if (!string.Equals(_fontFamilyId, trimmedFamily, StringComparison.OrdinalIgnoreCase))
+                {
+                    _fontFamilyId = trimmedFamily;
+                    TerminalControl.SetFontFamily(_fontFamilyId);
+                }
+            }
+
+            if (fontSize.HasValue)
+            {
+                double clamped = NativeTerminalFontResolver.ClampFontSize(fontSize.Value);
+                if (Math.Abs(TerminalControl.TerminalFontSize - clamped) > 0.01)
+                {
+                    TerminalControl.TerminalFontSize = clamped;
+                }
+            }
+
+            if (keepAliveEnabled.HasValue)
+            {
+                IsKeepAliveEnabled = keepAliveEnabled.Value;
+            }
         });
     }
 
@@ -471,11 +652,14 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
         Dispatch(() =>
         {
             TerminalControl.ClearScrollback();
+            RefreshScrollMetricsOnUi();
             _ = SendRawBytesAsync("\x0C"u8.ToArray());
         });
     }
 
     public void ScrollToBottom() => Dispatch(() => TerminalControl.ScrollToBottom());
+
+    public void ScrollToOffset(int offset) => Dispatch(() => TerminalControl.ScrollToOffset(offset));
 
     public void OpenSearch()
     {
@@ -535,82 +719,181 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
 
     private void WireControlEvents()
     {
-        TerminalControl.ActivityState.StateChanged += (_, _) => Dispatch(() =>
-        {
-            OnPropertyChanged(nameof(TabTitle));
-            OnPropertyChanged(nameof(IsBusy));
-            OnPropertyChanged(nameof(HasUnreadCompletion));
-            OnPropertyChanged(nameof(HasUnreadOutput));
-            OnPropertyChanged(nameof(BellActive));
-            OnPropertyChanged(nameof(StatusTone));
-            OnPropertyChanged(nameof(ProgressState));
-            OnPropertyChanged(nameof(ProgressPercent));
-            OnPropertyChanged(nameof(HasProgressBar));
-            OnPropertyChanged(nameof(IsProgressIndeterminate));
-            OnPropertyChanged(nameof(ProgressFraction));
-            UpdateSpinnerTimer();
-        });
+        TerminalControl.ActivityState.StateChanged += OnActivityStateChanged;
+        TerminalControl.ProgressReported += OnProgressReported;
+        TerminalControl.DirectoryTracker.DirectoryChanged += OnDirectoryTrackerChanged;
+        TerminalControl.MultilinePasteRequested += OnMultilinePasteRequested;
+        TerminalControl.ScrolledBackChanged += OnScrolledBackChanged;
+        TerminalControl.TerminalResized += OnTerminalResized;
+        TerminalControl.FontSizeChanged += OnFontSizeChanged;
+        TerminalControl.UserInputGenerated += OnUserInputGenerated;
+        TerminalControl.TextCopied += OnTextCopied;
+    }
 
-        TerminalControl.ProgressReported += (_, _) => Dispatch(() =>
-        {
-            OnPropertyChanged(nameof(ProgressState));
-            OnPropertyChanged(nameof(ProgressPercent));
-            OnPropertyChanged(nameof(HasProgressBar));
-            OnPropertyChanged(nameof(IsProgressIndeterminate));
-            OnPropertyChanged(nameof(ProgressFraction));
-        });
+    private void UnwireControlEvents()
+    {
+        TerminalControl.ActivityState.StateChanged -= OnActivityStateChanged;
+        TerminalControl.ProgressReported -= OnProgressReported;
+        TerminalControl.DirectoryTracker.DirectoryChanged -= OnDirectoryTrackerChanged;
+        TerminalControl.MultilinePasteRequested -= OnMultilinePasteRequested;
+        TerminalControl.ScrolledBackChanged -= OnScrolledBackChanged;
+        TerminalControl.TerminalResized -= OnTerminalResized;
+        TerminalControl.FontSizeChanged -= OnFontSizeChanged;
+        TerminalControl.UserInputGenerated -= OnUserInputGenerated;
+        TerminalControl.TextCopied -= OnTextCopied;
+    }
 
-        TerminalControl.DirectoryTracker.DirectoryChanged += (_, e) => Dispatch(() =>
+    private void OnSpinnerTimerTick(object? sender, EventArgs e)
+    {
+        if (IsBusy || IsConnecting)
         {
-            OnPropertyChanged(nameof(CurrentDirectory));
-            OnPropertyChanged(nameof(CompactDirectory));
-            OnPropertyChanged(nameof(TabSubtitle));
-            DirectoryChanged?.Invoke(this, e.Directory);
-        });
+            _spinnerFrameIndex = (_spinnerFrameIndex + 1) % SpinnerFrames.Length;
+            OnPropertyChanged(nameof(SpinnerGlyph));
+        }
+    }
 
-        TerminalControl.MultilinePasteRequested += (_, e) => Dispatch(() =>
-        {
-            _pendingMultilinePaste = e;
-            NotifyPendingPasteChanged();
-        });
+    private void OnActivityStateChanged(object? sender, EventArgs e) => Dispatch(() =>
+    {
+        if (_disposed) return;
+        OnPropertyChanged(nameof(TabTitle));
+        OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(HasUnreadCompletion));
+        OnPropertyChanged(nameof(HasUnreadOutput));
+        OnPropertyChanged(nameof(BellActive));
+        OnPropertyChanged(nameof(StatusTone));
+        OnPropertyChanged(nameof(ActivityBadgeText));
+        OnPropertyChanged(nameof(ProgressState));
+        OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(HasProgressBar));
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
+        OnPropertyChanged(nameof(ProgressFraction));
+        RefreshScrollMetricsOnUi();
+        UpdateSpinnerTimer();
+    });
 
-        TerminalControl.ScrolledBackChanged += (_, e) => Dispatch(() =>
-        {
-            IsScrolledBack = e.IsScrolledBack;
-            HasNewOutputWhileScrolledBack = e.HasNewOutput;
-        });
+    private void OnProgressReported(object? sender, TerminalProgressReport e) => Dispatch(() =>
+    {
+        if (_disposed) return;
+        OnPropertyChanged(nameof(ProgressState));
+        OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(HasProgressBar));
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
+        OnPropertyChanged(nameof(ProgressFraction));
+    });
 
-        TerminalControl.TerminalResized += (_, e) => Dispatch(() =>
-        {
-            Columns = e.Columns;
-            Rows = e.Rows;
-        });
+    private void OnDirectoryTrackerChanged(object? sender, TerminalDirectoryChangedEventArgs e) => Dispatch(() =>
+    {
+        if (_disposed) return;
+        OnPropertyChanged(nameof(CurrentDirectory));
+        OnPropertyChanged(nameof(CompactDirectory));
+        OnPropertyChanged(nameof(TabSubtitle));
+        DirectoryChanged?.Invoke(this, e.Directory);
+    });
 
-        TerminalControl.FontSizeChanged += (_, _) => Dispatch(() =>
-        {
-            OnPropertyChanged(nameof(FontSizeText));
-        });
+    private void OnMultilinePasteRequested(object? sender, MultilinePasteEventArgs e) => Dispatch(() =>
+    {
+        if (_disposed) return;
+        _pendingMultilinePaste = e;
+        NotifyPendingPasteChanged();
+    });
 
-        TerminalControl.UserInputGenerated += (_, bytes) =>
+    private void OnScrolledBackChanged(object? sender, ScrolledBackEventArgs e) => Dispatch(() =>
+    {
+        if (_disposed) return;
+        ScrollOffset = e.ScrollOffset;
+        IsScrolledBack = e.IsScrolledBack;
+        HasNewOutputWhileScrolledBack = e.HasNewOutput;
+        RefreshScrollMetricsOnUi();
+    });
+
+    private void OnTerminalResized(object? sender, TerminalResizedEventArgs e) => Dispatch(() =>
+    {
+        if (_disposed) return;
+        Columns = e.Columns;
+        Rows = e.Rows;
+        RefreshScrollMetricsOnUi();
+    });
+
+    private void OnFontSizeChanged(object? sender, double size) => Dispatch(() =>
+    {
+        if (_disposed) return;
+        OnPropertyChanged(nameof(FontSizeText));
+    });
+
+    private void OnUserInputGenerated(object? sender, byte[] bytes)
+    {
+        if (!_disposed)
         {
             UserInputBroadcastCandidate?.Invoke(this, bytes);
-        };
+        }
+    }
 
-        TerminalControl.TextCopied += (_, _) => Dispatch(async () =>
+    private void OnTextCopied(object? sender, string text) => Dispatch(ShowCopiedNotice);
+
+    private void ShowCopiedNotice()
+    {
+        if (_disposed) return;
+
+        var previous = _copiedNoticeCts;
+        var current = new CancellationTokenSource();
+        _copiedNoticeCts = current;
+
+        if (previous is not null)
         {
-            CopiedNotice = "已复制";
-            await Task.Delay(1400);
-            if (CopiedNotice == "已复制")
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+
+        CopiedNotice = "已复制";
+        _ = ClearCopiedNoticeAfterDelayAsync(current, current.Token);
+    }
+
+    private async Task ClearCopiedNoticeAfterDelayAsync(CancellationTokenSource cts, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(1400, token).ConfigureAwait(false);
+            if (!token.IsCancellationRequested && !_disposed)
             {
-                CopiedNotice = string.Empty;
+                Dispatch(() =>
+                {
+                    if (!_disposed && ReferenceEquals(_copiedNoticeCts, cts) && !token.IsCancellationRequested)
+                    {
+                        CopiedNotice = string.Empty;
+                    }
+                });
             }
-        });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void RefreshScrollMetricsOnUi()
+    {
+        int sb = TerminalControl.ScrollbackCount;
+        if (_lastScrollbackCount != sb)
+        {
+            _lastScrollbackCount = sb;
+            OnPropertyChanged(nameof(ScrollbackCount));
+        }
+
+        int vr = TerminalControl.ViewportRows;
+        if (_lastViewportRows != vr)
+        {
+            _lastViewportRows = vr;
+            OnPropertyChanged(nameof(ViewportRows));
+        }
     }
 
     private void OnTransportStatusChanged(object? sender, TerminalTransportStatusChangedEventArgs e)
     {
         Dispatch(() =>
         {
+            if (_disposed) return;
             TransportStatus = e.Status;
             if (!string.IsNullOrWhiteSpace(e.Message))
             {
@@ -620,6 +903,18 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
             {
                 RouteLabel = _transport.RouteLabel;
             }
+
+            if (e.Status == TerminalTransportStatus.Connected)
+            {
+                HasConnectionError = false;
+                ConnectionErrorMessage = string.Empty;
+            }
+            else if (e.Status == TerminalTransportStatus.Failed)
+            {
+                string cleanMsg = SshOutputSanitizer.CleanSingleLine(e.Message ?? string.Empty);
+                ConnectionErrorMessage = string.IsNullOrWhiteSpace(cleanMsg) ? "终端连接已中断。" : cleanMsg;
+                HasConnectionError = true;
+            }
         });
     }
 
@@ -627,6 +922,7 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
     {
         Dispatch(() =>
         {
+            if (_disposed) return;
             RttMs = rttMs;
             Host.UpdateRtt(rttMs);
         });
@@ -642,7 +938,7 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
 
     private void UpdateSpinnerTimer()
     {
-        bool needSpin = IsBusy || IsConnecting;
+        bool needSpin = !_disposed && (IsBusy || IsConnecting);
         if (needSpin && !_spinnerTimer.IsEnabled)
         {
             _spinnerTimer.Start();
@@ -697,8 +993,24 @@ public sealed class TerminalTabViewModel : INotifyPropertyChanged, IAsyncDisposa
     {
         if (_disposed) return;
         _disposed = true;
+
         Host.PropertyChanged -= OnHostPropertyChanged;
-        Dispatch(() => _spinnerTimer.Stop());
+        UnwireControlEvents();
+
+        var copiedCts = _copiedNoticeCts;
+        _copiedNoticeCts = null;
+        if (copiedCts is not null)
+        {
+            try { await copiedCts.CancelAsync().ConfigureAwait(false); } catch { }
+            copiedCts.Dispose();
+        }
+
+        Dispatch(() =>
+        {
+            _spinnerTimer.Stop();
+            _spinnerTimer.Tick -= OnSpinnerTimerTick;
+        });
+
         await DisconnectTransportAsync().ConfigureAwait(false);
     }
 

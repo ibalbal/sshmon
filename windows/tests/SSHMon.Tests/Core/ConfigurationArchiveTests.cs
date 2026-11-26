@@ -175,14 +175,128 @@ public sealed class ConfigurationArchiveTests : IDisposable
 
         string settingsPath = Path.Combine(_tempDir, "settings.json");
         var store = new AppSettingsStore(settingsPath);
+        var widgetHostId = Guid.NewGuid();
         store.Save(new AppSettings
         {
-            Servers = [new ServerDefinition { Name = "srv1", Host = "192.168.1.10", Username = "root", UsesSshConfig = false }]
+            Servers = [new ServerDefinition { Name = "srv1", Host = "192.168.1.10", Username = "root", UsesSshConfig = false }],
+            AlertRules = new AlertRulesConfig { ToastNotificationsEnabled = false },
+            TerminalThemeId = "midnight",
+            TerminalFontFamily = "Cascadia Code",
+            TerminalFontSize = 14.5,
+            CopyOnSelect = false,
+            AntiIdleEnabled = false,
+            WorkspaceWidth = 1440,
+            WorkspaceHeight = 900,
+            LeftSidebarWidth = 240,
+            SftpPaneOpen = true,
+            DetachedWidgetStates = new Dictionary<Guid, DetachedWidgetPlacement>
+            {
+                [widgetHostId] = new DetachedWidgetPlacement { Left = 120, Top = 80, IsMicroMode = true, Opacity = 0.9, Topmost = false }
+            }
         });
 
         var loaded = store.Load();
         Assert.Single(loaded.Servers);
         Assert.Equal("srv1", loaded.Servers[0].Name);
+        Assert.False(loaded.AlertRules.ToastNotificationsEnabled);
+        Assert.Equal("midnight", loaded.TerminalThemeId);
+        Assert.Equal("Cascadia Code", loaded.TerminalFontFamily);
+        Assert.Equal(14.5, loaded.TerminalFontSize);
+        Assert.False(loaded.CopyOnSelect);
+        Assert.False(loaded.AntiIdleEnabled);
+        Assert.Equal(1440, loaded.WorkspaceWidth);
+        Assert.Equal(240, loaded.LeftSidebarWidth);
+        Assert.True(loaded.SftpPaneOpen);
+        Assert.True(loaded.DetachedWidgetStates.TryGetValue(widgetHostId, out var placement));
+        Assert.True(placement!.IsMicroMode);
+        Assert.Equal(120, placement.Left);
+    }
+
+    [Fact]
+    public void AppSettingsStore_PreservesCorruptAndLockedFilesAndCreatesBackupInsteadOfWiping()
+    {
+        string corruptPath = Path.Combine(_tempDir, "corrupt-settings.json");
+        const string corruptJson = "{ \"servers\": [ BROKEN JSON ";
+        File.WriteAllText(corruptPath, corruptJson);
+
+        var store = new AppSettingsStore(corruptPath);
+
+        // Load degrades safely to default in-memory settings, sets LastLoadFailed, preserves original file, and backs up once
+        var fallback = store.Load();
+        Assert.Empty(fallback.Servers);
+        Assert.True(store.LastLoadFailed);
+        Assert.Equal(corruptJson, File.ReadAllText(corruptPath));
+        string[] backups = Directory.GetFiles(_tempDir, "corrupt-settings.json.corrupt-*");
+        Assert.Single(backups);
+        Assert.Equal(corruptJson, File.ReadAllText(backups[0]));
+
+        // Subsequent Save and Update MUST throw instead of silently wiping the user's file!
+        Assert.Throws<IOException>(() => store.Save(new AppSettings()));
+        Assert.Throws<InvalidDataException>(() => store.Update(s => s with { StripVisible = false }));
+        Assert.Equal(corruptJson, File.ReadAllText(corruptPath));
+        Assert.Single(Directory.GetFiles(_tempDir, "corrupt-settings.json.corrupt-*"));
+
+        // Sanitize safely skips null HostPanelOverrides values
+        var withNullOverride = new AppSettings
+        {
+            HostPanelOverrides = new Dictionary<Guid, PanelPreferences> { [Guid.NewGuid()] = null! }
+        }.Sanitize();
+        Assert.Empty(withNullOverride.HostPanelOverrides);
+    }
+
+    [Fact]
+    public void ArchiveAndWatchCatalog_HandleAppleReferenceDateNullElementsAndExtremeTimestamps()
+    {
+        // Apple reference date 0 => 2001-01-01T00:00:00Z (Unix 978307200)
+        const string appleDateJson = """
+        {
+          "schemaVersion": 1,
+          "app": "SSH Mon",
+          "exportedAt": 0,
+          "jumpChannels": [],
+          "servers": [],
+          "defaultPanelPreferences": {},
+          "dockPreferences": {}
+        }
+        """;
+        var decoded = ConfigurationArchive.Decode(appleDateJson);
+        Assert.Equal(new DateTimeOffset(2001, 1, 1, 0, 0, 0, TimeSpan.Zero), decoded.ExportedAt);
+
+        // Null server entry in JSON array rejected cleanly without NullReferenceException
+        const string nullElemJson = """
+        {
+          "schemaVersion": 1,
+          "app": "SSH Mon",
+          "exportedAt": "2026-11-20T00:00:00Z",
+          "jumpChannels": [],
+          "servers": [null],
+          "defaultPanelPreferences": {},
+          "dockPreferences": {}
+        }
+        """;
+        var ex = Assert.Throws<ConfigurationArchiveException>(() => ConfigurationArchive.Decode(nullElemJson));
+        Assert.Equal(ConfigurationArchiveErrorCode.InvalidFormat, ex.Code);
+
+        // WatchCatalog clamps extreme finite double timestamps instead of throwing ArgumentOutOfRangeException
+        string extremeCatalogJson = $$"""
+        {
+          "schemaVersion": 1,
+          "generatedAt": 1e30,
+          "hosts": [
+            {
+              "schemaVersion": 1,
+              "hostID": "{{Guid.NewGuid()}}",
+              "name": "node-a",
+              "status": "connected",
+              "sampledAt": -1e30,
+              "cpuHistory": [null]
+            }
+          ]
+        }
+        """;
+        var catalog = WatchCatalog.Decode(System.Text.Encoding.UTF8.GetBytes(extremeCatalogJson));
+        Assert.Single(catalog.Hosts);
+        Assert.Empty(catalog.Hosts[0].CpuHistory);
     }
 
     public void Dispose()

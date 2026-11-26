@@ -23,18 +23,21 @@ public sealed class TerminalBuffer
             _ring = new TerminalLine[Math.Max(1, capacity)];
         }
 
-        public void Push(TerminalLine line)
+        public TerminalLine? Push(TerminalLine line)
         {
             if (_count < _ring.Length)
             {
                 int tail = (_head + _count) % _ring.Length;
                 _ring[tail] = line;
                 _count++;
+                return null;
             }
             else
             {
+                var evicted = _ring[_head];
                 _ring[_head] = line;
                 _head = (_head + 1) % _ring.Length;
+                return evicted;
             }
         }
 
@@ -84,6 +87,8 @@ public sealed class TerminalBuffer
     public object SyncRoot { get; } = new();
 
     private readonly CircularLineRing _scrollback;
+    private readonly Stack<TerminalLine> _linePool = new(64);
+    private const int MaxPooledLines = 128;
     private TerminalLine[] _normalLines;
     private TerminalLine[] _altLines;
     private bool[] _dirtyRows;
@@ -92,6 +97,7 @@ public sealed class TerminalBuffer
     private int _normalCursorX;
     private int _normalCursorY;
     private bool _normalPendingWrap;
+    private int _altCursorY;
     private SavedCursorState _normalSavedCursor;
     private SavedCursorState _altSavedCursor;
 
@@ -147,6 +153,25 @@ public sealed class TerminalBuffer
             grid[i] = new TerminalLine(cols);
         }
         return grid;
+    }
+
+    private TerminalLine RentLine(int cols, TerminalCellAttributes? fillAttributes = null)
+    {
+        if (_linePool.Count > 0)
+        {
+            var reused = _linePool.Pop();
+            reused.ResetForReuse(cols, fillAttributes);
+            return reused;
+        }
+        return new TerminalLine(cols, fillAttributes);
+    }
+
+    private void RecycleLine(TerminalLine? line)
+    {
+        if (line is not null && _linePool.Count < MaxPooledLines)
+        {
+            _linePool.Push(line);
+        }
     }
 
     public TerminalLine GetScreenLine(int screenRow)
@@ -366,7 +391,12 @@ public sealed class TerminalBuffer
             }
             CursorX = 0;
             CursorY = 0;
+            _altCursorY = 0;
             PendingWrap = false;
+        }
+        else
+        {
+            _altCursorY = CursorY;
         }
 
         MarkAllDirty();
@@ -380,6 +410,7 @@ public sealed class TerminalBuffer
             return false;
         }
 
+        _altCursorY = CursorY;
         IsAlternateScreen = false;
         ScrollTop = 0;
         ScrollBottom = Rows - 1;
@@ -488,10 +519,15 @@ public sealed class TerminalBuffer
 
         for (int n = 0; n < lines; n++)
         {
+            TerminalLine? dropped;
             if (pushToScrollback)
             {
-                _scrollback.Push(grid[0]);
+                dropped = _scrollback.Push(grid[0]);
                 TotalScrollbackPushed++;
+            }
+            else
+            {
+                dropped = grid[ScrollTop];
             }
 
             for (int r = ScrollTop; r < ScrollBottom; r++)
@@ -500,8 +536,9 @@ public sealed class TerminalBuffer
                 MarkRowDirty(r);
             }
 
-            grid[ScrollBottom] = new TerminalLine(Columns, CurrentAttributes);
+            grid[ScrollBottom] = RentLine(Columns, CurrentAttributes);
             MarkRowDirty(ScrollBottom);
+            RecycleLine(dropped);
         }
     }
 
@@ -512,14 +549,16 @@ public sealed class TerminalBuffer
 
         for (int n = 0; n < lines; n++)
         {
+            var dropped = grid[ScrollBottom];
             for (int r = ScrollBottom; r > ScrollTop; r--)
             {
                 grid[r] = grid[r - 1];
                 MarkRowDirty(r);
             }
 
-            grid[ScrollTop] = new TerminalLine(Columns, CurrentAttributes);
+            grid[ScrollTop] = RentLine(Columns, CurrentAttributes);
             MarkRowDirty(ScrollTop);
+            RecycleLine(dropped);
         }
     }
 
@@ -534,13 +573,15 @@ public sealed class TerminalBuffer
         var grid = ActiveGrid;
         for (int n = 0; n < lines; n++)
         {
+            var dropped = grid[ScrollBottom];
             for (int r = ScrollBottom; r > CursorY; r--)
             {
                 grid[r] = grid[r - 1];
                 MarkRowDirty(r);
             }
-            grid[CursorY] = new TerminalLine(Columns, CurrentAttributes);
+            grid[CursorY] = RentLine(Columns, CurrentAttributes);
             MarkRowDirty(CursorY);
+            RecycleLine(dropped);
         }
         CursorX = 0;
         PendingWrap = false;
@@ -557,13 +598,15 @@ public sealed class TerminalBuffer
         var grid = ActiveGrid;
         for (int n = 0; n < lines; n++)
         {
+            var dropped = grid[CursorY];
             for (int r = CursorY; r < ScrollBottom; r++)
             {
                 grid[r] = grid[r + 1];
                 MarkRowDirty(r);
             }
-            grid[ScrollBottom] = new TerminalLine(Columns, CurrentAttributes);
+            grid[ScrollBottom] = RentLine(Columns, CurrentAttributes);
             MarkRowDirty(ScrollBottom);
+            RecycleLine(dropped);
         }
         CursorX = 0;
         PendingWrap = false;
@@ -716,8 +759,7 @@ public sealed class TerminalBuffer
                 ClearAllScreen(CurrentAttributes);
                 break;
 
-            case 3: // Entire screen + scrollback
-                ClearAllScreen(CurrentAttributes);
+            case 3: // Scrollback only (xterm CSI 3 J preserves active screen)
                 ClearScrollback();
                 break;
         }
@@ -781,10 +823,15 @@ public sealed class TerminalBuffer
     {
         IsAlternateScreen = false;
         _scrollback.Clear();
+        _linePool.Clear();
         _normalLines = CreateEmptyGrid(Columns, Rows);
         _altLines = CreateEmptyGrid(Columns, Rows);
         CursorX = 0;
         CursorY = 0;
+        _normalCursorX = 0;
+        _normalCursorY = 0;
+        _normalPendingWrap = false;
+        _altCursorY = 0;
         PendingWrap = false;
         CursorVisible = true;
         CursorStyle = TerminalCursorStyle.BlinkingBar;
@@ -815,8 +862,26 @@ public sealed class TerminalBuffer
         }
 
         // Resize normal grid rows (push top overflow to scrollback or pull back from scrollback)
-        _normalLines = ResizeGrid(_normalLines, targetCols, targetRows, useScrollback: true, ref _normalCursorY, IsAlternateScreen ? null : (int?)CursorY, out int adjustedNormalCursorY);
-        _altLines = ResizeGrid(_altLines, targetCols, targetRows, useScrollback: false, ref _normalCursorY, IsAlternateScreen ? (int?)CursorY : null, out int adjustedAltCursorY);
+        _normalLines = ResizeGrid(
+            _normalLines,
+            targetCols,
+            targetRows,
+            useScrollback: true,
+            ref _normalCursorY,
+            IsAlternateScreen ? null : (int?)CursorY,
+            out int adjustedNormalCursorY,
+            out int normalRowDelta);
+
+        // Resize alternate grid rows with its own cursor Y so _normalCursorY is never overwritten
+        _altLines = ResizeGrid(
+            _altLines,
+            targetCols,
+            targetRows,
+            useScrollback: false,
+            ref _altCursorY,
+            IsAlternateScreen ? (int?)CursorY : null,
+            out int adjustedAltCursorY,
+            out int altRowDelta);
 
         Columns = targetCols;
         Rows = targetRows;
@@ -825,7 +890,21 @@ public sealed class TerminalBuffer
         CursorY = Math.Clamp(IsAlternateScreen ? adjustedAltCursorY : adjustedNormalCursorY, 0, Rows - 1);
         CursorX = Math.Clamp(CursorX, 0, Columns - 1);
         _normalCursorX = Math.Clamp(_normalCursorX, 0, Columns - 1);
-        _normalCursorY = Math.Clamp(_normalCursorY, 0, Rows - 1);
+        _normalCursorY = Math.Clamp(adjustedNormalCursorY, 0, Rows - 1);
+        _altCursorY = Math.Clamp(adjustedAltCursorY, 0, Rows - 1);
+
+        if (_normalSavedCursor.HasSaved)
+        {
+            _normalSavedCursor.Y = Math.Clamp(_normalSavedCursor.Y + normalRowDelta, 0, Rows - 1);
+            _normalSavedCursor.X = Math.Clamp(_normalSavedCursor.X, 0, Columns - 1);
+        }
+
+        if (_altSavedCursor.HasSaved)
+        {
+            _altSavedCursor.Y = Math.Clamp(_altSavedCursor.Y + altRowDelta, 0, Rows - 1);
+            _altSavedCursor.X = Math.Clamp(_altSavedCursor.X, 0, Columns - 1);
+        }
+
         PendingWrap = false;
 
         ScrollTop = 0;
@@ -841,7 +920,8 @@ public sealed class TerminalBuffer
         bool useScrollback,
         ref int savedCursorY,
         int? activeCursorY,
-        out int outCursorY)
+        out int outCursorY,
+        out int rowDelta)
     {
         int currentY = activeCursorY ?? savedCursorY;
         foreach (var line in oldGrid)
@@ -855,6 +935,7 @@ public sealed class TerminalBuffer
         {
             Array.Copy(oldGrid, nextGrid, targetRows);
             outCursorY = currentY;
+            rowDelta = 0;
             return nextGrid;
         }
 
@@ -875,9 +956,22 @@ public sealed class TerminalBuffer
             {
                 for (int i = 0; i < dropFromTop; i++)
                 {
-                    _scrollback.Push(oldGrid[i]);
+                    var evicted = _scrollback.Push(oldGrid[i]);
                     TotalScrollbackPushed++;
+                    RecycleLine(evicted);
                 }
+            }
+            else
+            {
+                for (int i = 0; i < dropFromTop; i++)
+                {
+                    RecycleLine(oldGrid[i]);
+                }
+            }
+
+            for (int i = dropFromTop + targetRows; i < oldGrid.Length; i++)
+            {
+                RecycleLine(oldGrid[i]);
             }
 
             for (int r = 0; r < targetRows; r++)
@@ -885,6 +979,7 @@ public sealed class TerminalBuffer
                 nextGrid[r] = oldGrid[dropFromTop + r];
             }
 
+            rowDelta = -dropFromTop;
             outCursorY = Math.Clamp(currentY - dropFromTop, 0, targetRows - 1);
             if (!activeCursorY.HasValue)
             {
@@ -910,9 +1005,10 @@ public sealed class TerminalBuffer
 
             for (int r = pulled + oldGrid.Length; r < targetRows; r++)
             {
-                nextGrid[r] = new TerminalLine(targetCols);
+                nextGrid[r] = RentLine(targetCols);
             }
 
+            rowDelta = pulled;
             outCursorY = Math.Clamp(currentY + pulled, 0, targetRows - 1);
             if (!activeCursorY.HasValue)
             {

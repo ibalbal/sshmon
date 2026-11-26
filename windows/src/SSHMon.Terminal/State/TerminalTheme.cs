@@ -62,10 +62,29 @@ public sealed class TerminalTheme
 }
 
 /// <summary>
-/// 7 built-in calibrated terminal color themes aligned with macOS SSH Mon.
+/// Built-in calibrated terminal color themes aligned with macOS SSH Mon and Fluent 2 Graphite/Quartz palettes,
+/// including an Adaptive theme that follows the app's light/dark appearance.
 /// </summary>
 public static class TerminalThemes
 {
+    public const string AdaptiveThemeId = "adaptive";
+
+    public static TerminalTheme Adaptive { get; } = new(
+        id: AdaptiveThemeId,
+        name: "自适应 (跟随外观)",
+        shortName: "自适应",
+        isDark: true,
+        foregroundRgb: 0xDEE6ED,
+        backgroundRgb: 0x111417,
+        cursorRgb: 0xA6D9BA,
+        selectionRgb: 0x5985A6,
+        selectionOpacity: 0.42,
+        ansiPalette: new uint[]
+        {
+            0x59636D, 0xE99991, 0xA2C8AA, 0xDCC28D, 0x96B7DA, 0xBFA8D6, 0x91C7C5, 0xD9E0E8,
+            0x8995A2, 0xF0A49B, 0xB5D8BC, 0xE9D4A4, 0xADCBE9, 0xD0BDE3, 0xA8DAD5, 0xF0F4F8
+        });
+
     public static TerminalTheme SshMonGraphite { get; } = new(
         id: "sshmon_graphite",
         name: "SSH Mon Graphite",
@@ -80,6 +99,22 @@ public static class TerminalThemes
         {
             0x59636D, 0xE99991, 0xA2C8AA, 0xDCC28D, 0x96B7DA, 0xBFA8D6, 0x91C7C5, 0xD9E0E8,
             0x8995A2, 0xF0A49B, 0xB5D8BC, 0xE9D4A4, 0xADCBE9, 0xD0BDE3, 0xA8DAD5, 0xF0F4F8
+        });
+
+    public static TerminalTheme SshMonQuartzLight { get; } = new(
+        id: "sshmon_quartz_light",
+        name: "SSH Mon Quartz Light",
+        shortName: "Quartz Light",
+        isDark: false,
+        foregroundRgb: 0x1C232B,
+        backgroundRgb: 0xF8F9FB,
+        cursorRgb: 0x0F6CBD,
+        selectionRgb: 0x93C5FD,
+        selectionOpacity: 0.45,
+        ansiPalette: new uint[]
+        {
+            0x24292F, 0xCF222E, 0x116329, 0x9A6700, 0x0969DA, 0x8250DF, 0x1B7C83, 0x57606A,
+            0x6E7781, 0xA40E26, 0x1A7F37, 0x7D4E00, 0x0550AE, 0x6639BA, 0x136068, 0x1C232B
         });
 
     public static TerminalTheme Powerlevel10kDark { get; } = new(
@@ -180,7 +215,9 @@ public static class TerminalThemes
 
     public static IReadOnlyList<TerminalTheme> All { get; } = new[]
     {
+        Adaptive,
         SshMonGraphite,
+        SshMonQuartzLight,
         Powerlevel10kDark,
         CatppuccinMocha,
         TokyoNight,
@@ -206,5 +243,21 @@ public static class TerminalThemes
         }
 
         return SshMonGraphite;
+    }
+
+    /// <summary>
+    /// Resolves a terminal theme by id, dynamically switching <see cref="Adaptive"/> between
+    /// <see cref="SshMonGraphite"/> (dark) and <see cref="SshMonQuartzLight"/> (light) to match the app appearance.
+    /// </summary>
+    public static TerminalTheme Resolve(string? id, bool isAppDark)
+    {
+        if (string.IsNullOrWhiteSpace(id) ||
+            id.Equals(AdaptiveThemeId, StringComparison.OrdinalIgnoreCase) ||
+            id.Equals(Adaptive.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return isAppDark ? SshMonGraphite : SshMonQuartzLight;
+        }
+
+        return GetById(id);
     }
 }

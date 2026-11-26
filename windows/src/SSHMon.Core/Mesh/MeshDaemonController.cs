@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using SSHMon.Core.Collectors;
 using SSHMon.Core.Security;
 
@@ -25,15 +26,19 @@ public sealed class MeshDaemonController : IAsyncDisposable
     private readonly Func<int, CancellationToken, Task>? _syncSleepOverride;
 
     private readonly object _stateLock = new();
+    private readonly SemaphoreSlim _ensureDaemonLock = new(1, 1);
     private Process? _daemonProcess;
+    private StderrRingBuffer? _daemonStderr;
     private CancellationTokenSource? _pollCts;
     private CancellationTokenSource? _syncLoopCts;
     private CancellationTokenSource? _syncSleepCts;
     private CancellationTokenSource? _debounceCts;
     private bool _pendingImmediateResync;
     private bool _isSettingsVisible;
-    private bool _isShuttingDown;
+    private int _isShuttingDown;
     private bool _sleepAssertionHeld;
+
+    private bool IsShuttingDown => Volatile.Read(ref _isShuttingDown) != 0;
 
     public string StateDirectory { get; }
     public string ControlSocketPath { get; }
@@ -41,7 +46,16 @@ public sealed class MeshDaemonController : IAsyncDisposable
     public MeshDaemonStatus Status { get; private set; } = new();
     public bool CloudSnapshotSyncEnabled { get; private set; } = true;
     public bool PreventSleepWhenConnector { get; private set; }
-    public bool SleepAssertionActive => _sleepAssertionHeld;
+    public bool SleepAssertionActive
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _sleepAssertionHeld;
+            }
+        }
+    }
     public DateTimeOffset? LastSnapshotSyncAt { get; private set; }
     public int SyncedHostCount { get; private set; }
     public string SnapshotSyncError { get; private set; } = string.Empty;
@@ -50,13 +64,27 @@ public sealed class MeshDaemonController : IAsyncDisposable
     public string BannerMessage { get; private set; } = string.Empty;
     public bool BannerIsError { get; private set; }
 
+    public string RecentDaemonStderr
+    {
+        get
+        {
+            StderrRingBuffer? ring;
+            lock (_stateLock)
+            {
+                ring = _daemonStderr;
+            }
+
+            return ring is null ? string.Empty : SshOutputSanitizer.Clean(ring.GetTailText(2_048));
+        }
+    }
+
     public Func<IReadOnlyList<MeshScalarHostSnapshot>>? SnapshotCollector { get; set; }
 
     public event Action<MeshDaemonStatus>? StatusChanged;
     public event Action<string, bool>? BannerChanged;
 
     public bool IsSnapshotSyncActive =>
-        !_isShuttingDown && Status.LoggedIn && CloudSnapshotSyncEnabled && SnapshotCollector is not null;
+        !IsShuttingDown && Status.LoggedIn && CloudSnapshotSyncEnabled && SnapshotCollector is not null;
 
     public MeshDaemonController(
         string? stateDirectory = null,
@@ -121,132 +149,234 @@ public sealed class MeshDaemonController : IAsyncDisposable
 
     public async Task<bool> EnsureDaemonRunningAsync(bool silent = false, CancellationToken cancellationToken = default)
     {
-        if (_isShuttingDown)
+        if (IsShuttingDown)
         {
             return false;
         }
 
+        await _ensureDaemonLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var reachable = await _client.GetStatusAsync(TimeSpan.FromMilliseconds(1200), cancellationToken).ConfigureAwait(false);
-            if (MeshDaemonStatus.IsVersionCompatible(reachable.Version))
-            {
-                ApplyStatus(reachable);
-                return true;
-            }
-
-            await StopExistingDaemonAsync(reachable.Pid).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Not running yet
-        }
-
-        if (!_autoLaunchDaemon)
-        {
-            if (!silent)
-            {
-                SetBanner("本地组网守护进程（sshmon-netd.exe）尚未就绪。", isError: true);
-            }
-
-            return false;
-        }
-
-        string? netdPath = _netdPathProvider();
-        if (string.IsNullOrWhiteSpace(netdPath) || !File.Exists(netdPath))
-        {
-            if (!silent)
-            {
-                SetBanner("未找到组网组件 sshmon-netd.exe。", isError: true);
-            }
-
-            return false;
-        }
-
-        try
-        {
-            Directory.CreateDirectory(StateDirectory);
-            string? sockDir = Path.GetDirectoryName(ControlSocketPath);
-            if (!string.IsNullOrEmpty(sockDir))
-            {
-                Directory.CreateDirectory(sockDir);
-            }
-
-            if (File.Exists(ControlSocketPath))
-            {
-                try { File.Delete(ControlSocketPath); } catch { }
-            }
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = netdPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardInput = false,
-                RedirectStandardOutput = false,
-                RedirectStandardError = true
-            };
-            psi.ArgumentList.Add("daemon");
-            psi.ArgumentList.Add("--state-dir");
-            psi.ArgumentList.Add(StateDirectory);
-            psi.ArgumentList.Add("--control-socket");
-            psi.ArgumentList.Add(ControlSocketPath);
-            psi.ArgumentList.Add("--watch-ppid");
-            psi.ArgumentList.Add(Environment.ProcessId.ToString());
-
-            var proc = Process.Start(psi);
-            if (proc is null)
-            {
-                if (!silent) SetBanner("无法启动本地组网守护进程 sshmon-netd.exe。", isError: true);
-                return false;
-            }
-
-            lock (_stateLock)
-            {
-                _daemonProcess = proc;
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!silent) SetBanner($"无法启动本地组网守护进程：{SshOutputSanitizer.CleanSingleLine(ex.Message)}", isError: true);
-            return false;
-        }
-
-        for (int attempt = 0; attempt < 25; attempt++)
-        {
-            if (_isShuttingDown || cancellationToken.IsCancellationRequested)
+            if (IsShuttingDown)
             {
                 return false;
             }
 
             try
             {
-                var ready = await _client.GetStatusAsync(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
-                ApplyStatus(ready);
-                return true;
+                var reachable = await _client.GetStatusAsync(TimeSpan.FromMilliseconds(1200), cancellationToken).ConfigureAwait(false);
+                if (MeshDaemonStatus.IsVersionCompatible(reachable.Version))
+                {
+                    ApplyStatus(reachable);
+                    return true;
+                }
+
+                await StopExistingDaemonAsync(reachable.Pid).ConfigureAwait(false);
             }
             catch
             {
-                if (_daemonProcess is { HasExited: true })
+                // Not running yet
+            }
+
+            if (!_autoLaunchDaemon)
+            {
+                if (!silent)
+                {
+                    SetBanner("本地组网守护进程（sshmon-netd.exe）尚未就绪。", isError: true);
+                }
+
+                return false;
+            }
+
+            string? netdPath = _netdPathProvider();
+            if (string.IsNullOrWhiteSpace(netdPath) || !File.Exists(netdPath))
+            {
+                if (!silent)
+                {
+                    SetBanner("未找到组网组件 sshmon-netd.exe。", isError: true);
+                }
+
+                return false;
+            }
+
+            Process? spawnedProc = null;
+            StderrRingBuffer? stderrRing = null;
+            try
+            {
+                Directory.CreateDirectory(StateDirectory);
+                string? sockDir = Path.GetDirectoryName(ControlSocketPath);
+                if (!string.IsNullOrEmpty(sockDir))
+                {
+                    Directory.CreateDirectory(sockDir);
+                }
+
+                if (File.Exists(ControlSocketPath))
+                {
+                    try { File.Delete(ControlSocketPath); } catch { }
+                }
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = netdPath,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardInput = false,
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = true
+                };
+                psi.ArgumentList.Add("daemon");
+                psi.ArgumentList.Add("--state-dir");
+                psi.ArgumentList.Add(StateDirectory);
+                psi.ArgumentList.Add("--control-socket");
+                psi.ArgumentList.Add(ControlSocketPath);
+                psi.ArgumentList.Add("--watch-ppid");
+                psi.ArgumentList.Add(Environment.ProcessId.ToString());
+
+                spawnedProc = Process.Start(psi);
+                if (spawnedProc is null)
+                {
+                    if (!silent) SetBanner("无法启动本地组网守护进程 sshmon-netd.exe。", isError: true);
+                    return false;
+                }
+
+                stderrRing = new StderrRingBuffer(8_192);
+                // Continuously drain stderr into bounded ring buffer to prevent 4 KiB Windows pipe deadlock
+                _ = Task.Run(() => DrainDaemonStderrAsync(spawnedProc.StandardError.BaseStream, stderrRing));
+
+                lock (_stateLock)
+                {
+                    _daemonProcess = spawnedProc;
+                    _daemonStderr = stderrRing;
+                }
+            }
+            catch (Exception ex)
+            {
+                CleanupSpawnedDaemonProcess(spawnedProc);
+                if (!silent) SetBanner($"无法启动本地组网守护进程：{SshOutputSanitizer.CleanSingleLine(ex.Message)}", isError: true);
+                return false;
+            }
+
+            bool readyOk = false;
+            try
+            {
+                for (int attempt = 0; attempt < 25; attempt++)
+                {
+                    if (IsShuttingDown || cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    try
+                    {
+                        var ready = await _client.GetStatusAsync(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+                        ApplyStatus(ready);
+                        readyOk = true;
+                        return true;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch
+                    {
+                        bool exited = false;
+                        try { exited = spawnedProc.HasExited; } catch { exited = true; }
+                        if (exited)
+                        {
+                            break;
+                        }
+
+                        try
+                        {
+                            await Task.Delay(80, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (!readyOk)
+                {
+                    CleanupSpawnedDaemonProcess(spawnedProc);
+                }
+            }
+
+            if (!silent && !IsShuttingDown && !cancellationToken.IsCancellationRequested)
+            {
+                string diag = SshOutputSanitizer.CleanSingleLine(stderrRing?.GetTailText(256) ?? string.Empty).Trim();
+                SetBanner(
+                    string.IsNullOrEmpty(diag)
+                        ? "本地组网守护进程启动超时或异常退出。"
+                        : $"本地组网守护进程启动超时或异常退出：{diag}",
+                    isError: true);
+            }
+
+            return false;
+        }
+        finally
+        {
+            try { _ensureDaemonLock.Release(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void CleanupSpawnedDaemonProcess(Process? proc)
+    {
+        if (proc is null)
+        {
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            if (ReferenceEquals(_daemonProcess, proc))
+            {
+                _daemonProcess = null;
+            }
+        }
+
+        try
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+        }
+
+        try { proc.Dispose(); } catch { }
+    }
+
+    private static async Task DrainDaemonStderrAsync(Stream stderrStream, StderrRingBuffer ringBuffer)
+    {
+        byte[] buffer = new byte[2_048];
+        try
+        {
+            while (true)
+            {
+                int read = await stderrStream.ReadAsync(buffer).ConfigureAwait(false);
+                if (read <= 0)
                 {
                     break;
                 }
 
-                await Task.Delay(80, cancellationToken).ConfigureAwait(false);
+                ringBuffer.Append(buffer.AsSpan(0, read));
             }
         }
-
-        if (!silent)
+        catch
         {
-            SetBanner("本地组网守护进程启动超时或异常退出。", isError: true);
+            // Pipe closed or process terminated
         }
-
-        return false;
     }
 
     public async Task RefreshStatusSilentlyAsync(CancellationToken cancellationToken = default)
     {
-        if (_isShuttingDown) return;
+        if (IsShuttingDown) return;
         try
         {
             var latest = await _client.GetStatusAsync(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
@@ -452,6 +582,13 @@ public sealed class MeshDaemonController : IAsyncDisposable
         return next;
     }
 
+    public async Task<MeshDaemonStatus> ApproveNodeAsync(string nodeId, bool approved, CancellationToken cancellationToken = default)
+    {
+        var next = await _client.ApproveNodeAsync(nodeId, approved, cancellationToken: cancellationToken).ConfigureAwait(false);
+        ApplyStatus(next);
+        return next;
+    }
+
     public async Task<MeshDaemonStatus> TrustPeerKeyAsync(string nodeId, CancellationToken cancellationToken = default)
     {
         bool approved = await _ownerVerifier.VerifyOwnerAsync("重新信任变更后的对端设备公钥需要验证你的 Windows 身份", cancellationToken).ConfigureAwait(false);
@@ -481,8 +618,12 @@ public sealed class MeshDaemonController : IAsyncDisposable
         CancellationToken token;
         lock (_stateLock)
         {
-            _debounceCts?.Cancel();
-            _debounceCts?.Dispose();
+            if (IsShuttingDown)
+            {
+                return;
+            }
+
+            try { _debounceCts?.Cancel(); } catch { }
             nextDebounce = new CancellationTokenSource();
             token = nextDebounce.Token;
             _debounceCts = nextDebounce;
@@ -503,6 +644,18 @@ public sealed class MeshDaemonController : IAsyncDisposable
             }
             catch (ObjectDisposedException)
             {
+            }
+            finally
+            {
+                lock (_stateLock)
+                {
+                    if (ReferenceEquals(_debounceCts, nextDebounce))
+                    {
+                        _debounceCts = null;
+                    }
+                }
+
+                nextDebounce.Dispose();
             }
         });
     }
@@ -533,9 +686,18 @@ public sealed class MeshDaemonController : IAsyncDisposable
 
     private void ApplyStatus(MeshDaemonStatus next)
     {
-        if (Status != next)
+        bool changed;
+        lock (_stateLock)
         {
-            Status = next;
+            changed = !AreStatusesEqual(Status, next);
+            if (changed)
+            {
+                Status = next;
+            }
+        }
+
+        if (changed)
+        {
             StatusChanged?.Invoke(next);
         }
 
@@ -548,31 +710,44 @@ public sealed class MeshDaemonController : IAsyncDisposable
     {
         lock (_stateLock)
         {
-            bool shouldPoll = !_isShuttingDown && (Status.LoggedIn || _isSettingsVisible);
+            bool shouldPoll = !IsShuttingDown && (Status.LoggedIn || _isSettingsVisible);
             if (shouldPoll && _pollCts is null)
             {
                 var cts = new CancellationTokenSource();
+                var token = cts.Token;
                 _pollCts = cts;
                 _ = Task.Run(async () =>
                 {
                     using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
                     try
                     {
-                        while (await timer.WaitForNextTickAsync(cts.Token).ConfigureAwait(false))
+                        while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
                         {
-                            await RefreshStatusSilentlyAsync(cts.Token).ConfigureAwait(false);
+                            await RefreshStatusSilentlyAsync(token).ConfigureAwait(false);
                         }
                     }
                     catch (OperationCanceledException)
                     {
                     }
+                    finally
+                    {
+                        lock (_stateLock)
+                        {
+                            if (ReferenceEquals(_pollCts, cts))
+                            {
+                                _pollCts = null;
+                            }
+                        }
+
+                        cts.Dispose();
+                    }
                 });
             }
             else if (!shouldPoll && _pollCts is not null)
             {
-                _pollCts.Cancel();
-                _pollCts.Dispose();
+                var toCancel = _pollCts;
                 _pollCts = null;
+                try { toCancel.Cancel(); } catch { }
             }
         }
     }
@@ -605,28 +780,28 @@ public sealed class MeshDaemonController : IAsyncDisposable
         }
 
         var loopCts = new CancellationTokenSource();
+        var token = loopCts.Token;
         _syncLoopCts = loopCts;
-        _ = Task.Run(() => RunSnapshotSyncLoopAsync(loopCts.Token));
+        _ = Task.Run(() => RunSnapshotSyncLoopAsync(loopCts, token));
     }
 
     private void CancelSnapshotSyncLocked()
     {
-        _debounceCts?.Cancel();
-        _debounceCts?.Dispose();
+        var debounce = _debounceCts;
         _debounceCts = null;
+        try { debounce?.Cancel(); } catch { }
 
-        _syncSleepCts?.Cancel();
-        _syncSleepCts?.Dispose();
-        _syncSleepCts = null;
+        var sleep = _syncSleepCts;
+        try { sleep?.Cancel(); } catch { }
 
-        _syncLoopCts?.Cancel();
-        _syncLoopCts?.Dispose();
+        var loop = _syncLoopCts;
         _syncLoopCts = null;
+        try { loop?.Cancel(); } catch { }
 
         _pendingImmediateResync = false;
     }
 
-    private async Task RunSnapshotSyncLoopAsync(CancellationToken ct)
+    private async Task RunSnapshotSyncLoopAsync(CancellationTokenSource loopCts, CancellationToken ct)
     {
         try
         {
@@ -652,6 +827,7 @@ public sealed class MeshDaemonController : IAsyncDisposable
 
                 int clamped = MeshSnapshotReportResponse.ClampIntervalSeconds(nextInterval);
                 var sleepCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var sleepToken = sleepCts.Token;
                 lock (_stateLock)
                 {
                     _syncSleepCts = sleepCts;
@@ -661,11 +837,11 @@ public sealed class MeshDaemonController : IAsyncDisposable
                 {
                     if (_syncSleepOverride is not null)
                     {
-                        await _syncSleepOverride(clamped, sleepCts.Token).ConfigureAwait(false);
+                        await _syncSleepOverride(clamped, sleepToken).ConfigureAwait(false);
                     }
                     else
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(clamped), sleepCts.Token).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromSeconds(clamped), sleepToken).ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -676,7 +852,7 @@ public sealed class MeshDaemonController : IAsyncDisposable
                 {
                     lock (_stateLock)
                     {
-                        if (_syncSleepCts == sleepCts)
+                        if (ReferenceEquals(_syncSleepCts, sleepCts))
                         {
                             _syncSleepCts = null;
                         }
@@ -693,8 +869,13 @@ public sealed class MeshDaemonController : IAsyncDisposable
         {
             lock (_stateLock)
             {
-                _syncLoopCts = null;
+                if (ReferenceEquals(_syncLoopCts, loopCts))
+                {
+                    _syncLoopCts = null;
+                }
             }
+
+            loopCts.Dispose();
         }
     }
 
@@ -706,11 +887,10 @@ public sealed class MeshDaemonController : IAsyncDisposable
             return MeshSnapshotReportResponse.DefaultIntervalSeconds;
         }
 
-        var hosts = collector().ToList();
-        var request = new MeshSnapshotReportRequest(Status.SelfNodeId, hosts);
-
         try
         {
+            var hosts = collector().ToList();
+            var request = new MeshSnapshotReportRequest(Status.SelfNodeId, hosts);
             var resp = await _client.ReportSnapshotsAsync(request, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
             int clamped = resp.ClampedNextIntervalSeconds;
             SyncedHostCount = hosts.Count;
@@ -733,15 +913,18 @@ public sealed class MeshDaemonController : IAsyncDisposable
 
     private void UpdateSleepAssertion()
     {
-        bool shouldHold = !_isShuttingDown && PreventSleepWhenConnector && Status.LoggedIn && Status.SelfPolicy.ActAsConnector;
-        if (shouldHold && !_sleepAssertionHeld)
+        lock (_stateLock)
         {
-            _sleepAssertionHeld = _sleepInhibitor.Acquire();
-        }
-        else if (!shouldHold && _sleepAssertionHeld)
-        {
-            _sleepInhibitor.Release();
-            _sleepAssertionHeld = false;
+            bool shouldHold = !IsShuttingDown && PreventSleepWhenConnector && Status.LoggedIn && Status.SelfPolicy.ActAsConnector;
+            if (shouldHold && !_sleepAssertionHeld)
+            {
+                _sleepAssertionHeld = _sleepInhibitor.Acquire();
+            }
+            else if (!shouldHold && _sleepAssertionHeld)
+            {
+                _sleepInhibitor.Release();
+                _sleepAssertionHeld = false;
+            }
         }
     }
 
@@ -776,7 +959,7 @@ public sealed class MeshDaemonController : IAsyncDisposable
             {
             }
 
-            proc.Dispose();
+            try { proc.Dispose(); } catch { }
         }
         else if (reportedPid > 1 && reportedPid != Environment.ProcessId)
         {
@@ -798,27 +981,279 @@ public sealed class MeshDaemonController : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_isShuttingDown) return;
-        _isShuttingDown = true;
+        if (Interlocked.Exchange(ref _isShuttingDown, 1) != 0)
+        {
+            return;
+        }
 
         lock (_stateLock)
         {
-            _pollCts?.Cancel();
-            _pollCts?.Dispose();
+            var poll = _pollCts;
             _pollCts = null;
+            try { poll?.Cancel(); } catch { }
             CancelSnapshotSyncLocked();
+
+            if (_sleepAssertionHeld)
+            {
+                _sleepInhibitor.Release();
+                _sleepAssertionHeld = false;
+            }
         }
 
-        if (_sleepAssertionHeld)
+        bool lockAcquired = false;
+        try
         {
-            _sleepInhibitor.Release();
-            _sleepAssertionHeld = false;
+            lockAcquired = await _ensureDaemonLock.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch
+        {
         }
 
-        await StopExistingDaemonAsync(0).ConfigureAwait(false);
+        try
+        {
+            await StopExistingDaemonAsync(0).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (lockAcquired)
+            {
+                try { _ensureDaemonLock.Release(); } catch { }
+            }
+        }
+
         if (_ownsClient && _client is IDisposable d)
         {
             d.Dispose();
+        }
+    }
+
+    internal static bool AreStatusesEqual(MeshDaemonStatus? a, MeshDaemonStatus? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+
+        return a.Running == b.Running
+            && string.Equals(a.Version, b.Version, StringComparison.Ordinal)
+            && a.Pid == b.Pid
+            && a.LoggedIn == b.LoggedIn
+            && string.Equals(a.ServerUrl, b.ServerUrl, StringComparison.Ordinal)
+            && a.SignalConnected == b.SignalConnected
+            && string.Equals(a.SelfNodeId, b.SelfNodeId, StringComparison.Ordinal)
+            && string.Equals(a.SelfPublicKey, b.SelfPublicKey, StringComparison.Ordinal)
+            && a.SelfNatType == b.SelfNatType
+            && string.Equals(a.PortMapStatus, b.PortMapStatus, StringComparison.Ordinal)
+            && a.UdpRelayActive == b.UdpRelayActive
+            && Equals(a.User, b.User)
+            && AreSelfPoliciesEqual(a.SelfPolicy, b.SelfPolicy)
+            && AreNetPrefsEqual(a.NetPrefs, b.NetPrefs)
+            && AreListsEqual(a.Peers, b.Peers, ArePeersEqual)
+            && AreListsEqual(a.MyShares, b.MyShares, AreSharesEqual)
+            && AreListsEqual(a.ReceivedGrants, b.ReceivedGrants, AreGrantsEqual);
+    }
+
+    private static bool AreSelfPoliciesEqual(MeshNodeSelfPolicy? a, MeshNodeSelfPolicy? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.AllowHostMetrics == b.AllowHostMetrics
+            && a.AllowHostPty == b.AllowHostPty
+            && a.ActAsConnector == b.ActAsConnector
+            && AreSubnetPoliciesEqual(a.SubnetPolicy, b.SubnetPolicy);
+    }
+
+    private static bool AreSubnetPoliciesEqual(MeshSubnetPolicy? a, MeshSubnetPolicy? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.Mode == b.Mode && AreStringListsEqual(a.AllowedRules, b.AllowedRules);
+    }
+
+    private static bool AreNetPrefsEqual(MeshNetPreferences? a, MeshNetPreferences? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.EnablePortMap == b.EnablePortMap
+            && a.EnablePublicStun == b.EnablePublicStun
+            && a.DirectOnly == b.DirectOnly
+            && a.BypassTun == b.BypassTun
+            && AreStringListsEqual(a.PublicStunServers, b.PublicStunServers);
+    }
+
+    private static bool ArePeersEqual(MeshPeerRuntimeStatus? a, MeshPeerRuntimeStatus? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.LinkType == b.LinkType
+            && a.RttMillis == b.RttMillis
+            && string.Equals(a.RemoteAddr, b.RemoteAddr, StringComparison.Ordinal)
+            && string.Equals(a.LastError, b.LastError, StringComparison.Ordinal)
+            && a.KeyConflict == b.KeyConflict
+            && AreNodesEqual(a.Node, b.Node);
+    }
+
+    private static bool AreNodesEqual(MeshNodeInfo? a, MeshNodeInfo? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+            && string.Equals(a.OwnerUserId, b.OwnerUserId, StringComparison.Ordinal)
+            && string.Equals(a.OwnerUsername, b.OwnerUsername, StringComparison.Ordinal)
+            && string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+            && string.Equals(a.Hostname, b.Hostname, StringComparison.Ordinal)
+            && string.Equals(a.OsType, b.OsType, StringComparison.Ordinal)
+            && string.Equals(a.Version, b.Version, StringComparison.Ordinal)
+            && string.Equals(a.PublicKey, b.PublicKey, StringComparison.Ordinal)
+            && string.Equals(a.KeyFingerprint, b.KeyFingerprint, StringComparison.Ordinal)
+            && a.KeyVerified == b.KeyVerified
+            && a.PendingApproval == b.PendingApproval
+            && a.NatType == b.NatType
+            && a.Online == b.Online
+            && a.AllowHostMetrics == b.AllowHostMetrics
+            && a.AllowHostPty == b.AllowHostPty
+            && a.ActAsConnector == b.ActAsConnector
+            && a.IsSharedWithMe == b.IsSharedWithMe
+            && string.Equals(a.GrantId, b.GrantId, StringComparison.Ordinal)
+            && string.Equals(a.GrantTicket, b.GrantTicket, StringComparison.Ordinal)
+            && a.LastSeenAt == b.LastSeenAt
+            && a.CreatedAt == b.CreatedAt
+            && AreSubnetPoliciesEqual(a.SubnetPolicy, b.SubnetPolicy)
+            && AreStringListsEqual(a.LanSubnets, b.LanSubnets)
+            && AreListsEqual(a.Endpoints, b.Endpoints, static (x, y) => Equals(x, y));
+    }
+
+    private static bool AreSharesEqual(MeshShareCodeInfo? a, MeshShareCodeInfo? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+            && string.Equals(a.Code, b.Code, StringComparison.Ordinal)
+            && string.Equals(a.ShareUrl, b.ShareUrl, StringComparison.Ordinal)
+            && string.Equals(a.NodeId, b.NodeId, StringComparison.Ordinal)
+            && string.Equals(a.NodeName, b.NodeName, StringComparison.Ordinal)
+            && string.Equals(a.OwnerUserId, b.OwnerUserId, StringComparison.Ordinal)
+            && string.Equals(a.OwnerUsername, b.OwnerUsername, StringComparison.Ordinal)
+            && string.Equals(a.Note, b.Note, StringComparison.Ordinal)
+            && a.AllowHostMetrics == b.AllowHostMetrics
+            && a.AllowHostPty == b.AllowHostPty
+            && a.MaxUses == b.MaxUses
+            && a.UsedCount == b.UsedCount
+            && a.MaxSessions == b.MaxSessions
+            && a.ExpiresAt == b.ExpiresAt
+            && a.RevokedAt == b.RevokedAt
+            && a.CreatedAt == b.CreatedAt
+            && AreSubnetPoliciesEqual(a.SubnetPolicy, b.SubnetPolicy);
+    }
+
+    private static bool AreGrantsEqual(MeshShareGrantInfo? a, MeshShareGrantInfo? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+            && string.Equals(a.ShareCodeId, b.ShareCodeId, StringComparison.Ordinal)
+            && string.Equals(a.Code, b.Code, StringComparison.Ordinal)
+            && string.Equals(a.NodeId, b.NodeId, StringComparison.Ordinal)
+            && string.Equals(a.NodeName, b.NodeName, StringComparison.Ordinal)
+            && string.Equals(a.OwnerUserId, b.OwnerUserId, StringComparison.Ordinal)
+            && string.Equals(a.OwnerUsername, b.OwnerUsername, StringComparison.Ordinal)
+            && string.Equals(a.GranteeUserId, b.GranteeUserId, StringComparison.Ordinal)
+            && string.Equals(a.GranteeUsername, b.GranteeUsername, StringComparison.Ordinal)
+            && a.AllowHostMetrics == b.AllowHostMetrics
+            && a.AllowHostPty == b.AllowHostPty
+            && a.MaxSessions == b.MaxSessions
+            && a.UsedSessions == b.UsedSessions
+            && a.ExpiresAt == b.ExpiresAt
+            && a.RevokedAt == b.RevokedAt
+            && string.Equals(a.GrantTicket, b.GrantTicket, StringComparison.Ordinal)
+            && a.CreatedAt == b.CreatedAt
+            && AreSubnetPoliciesEqual(a.SubnetPolicy, b.SubnetPolicy);
+    }
+
+    private static bool AreStringListsEqual(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
+        AreListsEqual(a, b, static (x, y) => string.Equals(x, y, StringComparison.Ordinal));
+
+    private static bool AreListsEqual<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b, Func<T, T, bool> itemEquals)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        int countA = a?.Count ?? 0;
+        int countB = b?.Count ?? 0;
+        if (countA != countB) return false;
+        if (countA == 0) return true;
+
+        for (int i = 0; i < countA; i++)
+        {
+            if (!itemEquals(a![i], b![i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private sealed class StderrRingBuffer
+    {
+        private readonly object _lock = new();
+        private readonly byte[] _buffer;
+        private int _writePos;
+        private int _count;
+
+        public StderrRingBuffer(int capacity)
+        {
+            _buffer = new byte[Math.Max(256, capacity)];
+        }
+
+        public void Append(ReadOnlySpan<byte> data)
+        {
+            if (data.IsEmpty)
+            {
+                return;
+            }
+
+            lock (_lock)
+            {
+                if (data.Length >= _buffer.Length)
+                {
+                    data[^_buffer.Length..].CopyTo(_buffer);
+                    _writePos = 0;
+                    _count = _buffer.Length;
+                    return;
+                }
+
+                int firstChunk = Math.Min(data.Length, _buffer.Length - _writePos);
+                data[..firstChunk].CopyTo(_buffer.AsSpan(_writePos, firstChunk));
+                int remaining = data.Length - firstChunk;
+                if (remaining > 0)
+                {
+                    data[firstChunk..].CopyTo(_buffer.AsSpan(0, remaining));
+                }
+
+                _writePos = (_writePos + data.Length) % _buffer.Length;
+                _count = Math.Min(_buffer.Length, _count + data.Length);
+            }
+        }
+
+        public string GetTailText(int maxChars)
+        {
+            byte[] snapshot;
+            lock (_lock)
+            {
+                if (_count == 0)
+                {
+                    return string.Empty;
+                }
+
+                snapshot = new byte[_count];
+                int start = (_writePos - _count + _buffer.Length) % _buffer.Length;
+                int first = Math.Min(_count, _buffer.Length - start);
+                Array.Copy(_buffer, start, snapshot, 0, first);
+                if (first < _count)
+                {
+                    Array.Copy(_buffer, 0, snapshot, first, _count - first);
+                }
+            }
+
+            string text = Encoding.UTF8.GetString(snapshot).Trim();
+            return text.Length > maxChars ? text[^maxChars..] : text;
         }
     }
 }

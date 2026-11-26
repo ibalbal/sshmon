@@ -2,9 +2,10 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="SSH Mon 任务栏微条"
-        Height="30"
-        MinWidth="248"
-        MaxWidth="460"
+        AutomationProperties.Name="SSH Mon 任务栏监控微条"
+        Height="32"
+        MinWidth="316"
+        MaxWidth="480"
         SizeToContent="Width"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -17,15 +18,18 @@
         FontFamily="{StaticResource UiFont}">
   <Border x:Name="PillSurface"
           Height="28"
-          Margin="2,1"
+          Margin="2,2"
           CornerRadius="14"
           Background="{DynamicResource OverlaySurfaceBrush}"
           BorderBrush="{DynamicResource BorderBrushStrong}"
           BorderThickness="1"
           Padding="10,0"
           Cursor="Hand"
+          AutomationProperties.Name="主机实时遥测微条"
           MouseLeftButtonDown="OnPillMouseLeftButtonDown"
+          MouseMove="OnPillMouseMove"
           MouseLeftButtonUp="OnPillMouseLeftButtonUp"
+          LostMouseCapture="OnPillLostMouseCapture"
           MouseWheel="OnPillMouseWheel"
           MouseEnter="OnPillMouseEnter"
           MouseLeave="OnPillMouseLeave">
@@ -37,87 +41,120 @@
         <MenuItem Header="切换到下一台主机" Click="OnMenuNextHost"/>
         <MenuItem x:Name="MenuAutoRotate" Header="自动轮播" IsCheckable="True" IsChecked="True" Click="OnMenuToggleCarousel"/>
         <MenuItem Header="轮播间隔">
-          <MenuItem Header="3 秒" Tag="3" Click="OnMenuSetInterval"/>
-          <MenuItem Header="5 秒（推荐）" Tag="5" Click="OnMenuSetInterval"/>
-          <MenuItem Header="10 秒" Tag="10" Click="OnMenuSetInterval"/>
-          <MenuItem Header="30 秒" Tag="30" Click="OnMenuSetInterval"/>
-          <MenuItem Header="60 秒" Tag="60" Click="OnMenuSetInterval"/>
+          <MenuItem x:Name="MenuInterval3" Header="3 秒" Tag="3" IsCheckable="True" Click="OnMenuSetInterval"/>
+          <MenuItem x:Name="MenuInterval5" Header="5 秒（推荐）" Tag="5" IsCheckable="True" Click="OnMenuSetInterval"/>
+          <MenuItem x:Name="MenuInterval10" Header="10 秒" Tag="10" IsCheckable="True" Click="OnMenuSetInterval"/>
+          <MenuItem x:Name="MenuInterval15" Header="15 秒" Tag="15" IsCheckable="True" Click="OnMenuSetInterval"/>
+          <MenuItem x:Name="MenuInterval30" Header="30 秒" Tag="30" IsCheckable="True" Click="OnMenuSetInterval"/>
+          <MenuItem x:Name="MenuInterval60" Header="60 秒" Tag="60" IsCheckable="True" Click="OnMenuSetInterval"/>
         </MenuItem>
         <Separator/>
-        <MenuItem Header="重置右下角默认位置" Click="OnMenuResetPosition"/>
+        <MenuItem Header="重置默认位置" Click="OnMenuResetPosition"/>
         <MenuItem Header="隐藏悬浮微条（可在设置/托盘重开）" Click="OnMenuHideCompanion"/>
       </ContextMenu>
     </Border.ContextMenu>
 
-    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-      <!-- Status pulse dot -->
-      <Grid Width="12" Height="12" Margin="0,0,7,0" VerticalAlignment="Center">
-        <Ellipse x:Name="PulseRing" Width="12" Height="12" Fill="{DynamicResource MintSoftBrush}" Opacity="0.85"/>
+    <Grid VerticalAlignment="Center">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/> <!-- 0: Status dot -->
+        <ColumnDefinition Width="Auto"/> <!-- 1: Host name + index -->
+        <ColumnDefinition Width="Auto"/> <!-- 2: Divider -->
+        <ColumnDefinition Width="Auto"/> <!-- 3: CPU fixed slot -->
+        <ColumnDefinition Width="Auto"/> <!-- 4: MEM fixed slot -->
+        <ColumnDefinition Width="Auto"/> <!-- 5: Divider -->
+        <ColumnDefinition Width="Auto"/> <!-- 6: Net RX/TX fixed slots -->
+        <ColumnDefinition Width="Auto"/> <!-- 7: Dedicated Alert badge column -->
+      </Grid.ColumnDefinitions>
+
+      <!-- Col 0: Status dot + 1-shot alert highlight ring -->
+      <Grid Grid.Column="0" Width="12" Height="12" Margin="0,0,7,0" VerticalAlignment="Center">
+        <Ellipse x:Name="PulseRing" Width="12" Height="12" Fill="{DynamicResource MintSoftBrush}" Opacity="0.45"/>
         <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource MintBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Grid>
 
-      <!-- Host name -->
-      <TextBlock x:Name="HostNameText"
-                 Text="SSH Mon"
-                 FontSize="11.5"
-                 FontWeight="SemiBold"
-                 Foreground="{DynamicResource TextPrimaryBrush}"
-                 MaxWidth="116"
-                 TextTrimming="CharacterEllipsis"
-                 VerticalAlignment="Center"/>
+      <!-- Col 1: Host name + carousel index -->
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock x:Name="HostNameText"
+                   Text="SSH Mon"
+                   FontSize="11.5"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   MinWidth="60"
+                   MaxWidth="112"
+                   TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center"/>
+        <TextBlock x:Name="IndexText"
+                   Text=""
+                   FontSize="10"
+                   FontFamily="{StaticResource MonoFont}"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource TextMutedBrush}"
+                   Margin="5,0,0,0"
+                   VerticalAlignment="Center"/>
+      </StackPanel>
 
-      <!-- Carousel index pill -->
-      <TextBlock x:Name="IndexText"
-                 Text=""
-                 FontSize="10"
-                 FontFamily="{StaticResource MonoFont}"
-                 Foreground="{DynamicResource TextMutedBrush}"
-                 Margin="5,0,0,0"
-                 VerticalAlignment="Center"/>
+      <!-- Col 2: Divider -->
+      <Border Grid.Column="2" Width="1" Height="12" Background="{DynamicResource BorderBrushSubtle}" Margin="8,0"/>
 
-      <!-- Divider -->
-      <Border Width="1" Height="12" Background="{DynamicResource BorderBrushSubtle}" Margin="8,0"/>
+      <!-- Col 3: CPU fixed tabular slot -->
+      <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="CPU" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+        <TextBlock x:Name="CpuValueText"
+                   Text="--%"
+                   Width="32"
+                   TextAlignment="Right"
+                   FontSize="11"
+                   FontWeight="SemiBold"
+                   FontFamily="{StaticResource MonoFont}"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   VerticalAlignment="Center"/>
+      </StackPanel>
 
-      <!-- CPU -->
-      <TextBlock Text="CPU" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
-      <TextBlock x:Name="CpuValueText"
-                 Text="--%"
-                 FontSize="11"
-                 FontWeight="SemiBold"
-                 FontFamily="{StaticResource MonoFont}"
-                 Foreground="{DynamicResource TextPrimaryBrush}"
-                 VerticalAlignment="Center"/>
+      <!-- Col 4: MEM fixed tabular slot -->
+      <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+        <TextBlock Text="MEM" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,3,0"/>
+        <TextBlock x:Name="MemValueText"
+                   Text="--%"
+                   Width="32"
+                   TextAlignment="Right"
+                   FontSize="11"
+                   FontWeight="SemiBold"
+                   FontFamily="{StaticResource MonoFont}"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   VerticalAlignment="Center"/>
+      </StackPanel>
 
-      <!-- MEM -->
-      <TextBlock Text="MEM" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="8,0,3,0"/>
-      <TextBlock x:Name="MemValueText"
-                 Text="--%"
-                 FontSize="11"
-                 FontWeight="SemiBold"
-                 FontFamily="{StaticResource MonoFont}"
-                 Foreground="{DynamicResource TextPrimaryBrush}"
-                 VerticalAlignment="Center"/>
+      <!-- Col 5: Divider -->
+      <Border Grid.Column="5" Width="1" Height="12" Background="{DynamicResource BorderBrushSubtle}" Margin="8,0"/>
 
-      <!-- Divider -->
-      <Border Width="1" Height="12" Background="{DynamicResource BorderBrushSubtle}" Margin="8,0"/>
+      <!-- Col 6: Network TX/RX fixed tabular slots -->
+      <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock x:Name="NetUpText"
+                   Text="↑--"
+                   Width="56"
+                   TextAlignment="Right"
+                   FontSize="10.5"
+                   FontFamily="{StaticResource MonoFont}"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource MintBrush}"
+                   VerticalAlignment="Center"/>
+        <TextBlock x:Name="NetDownText"
+                   Text="↓--"
+                   Width="56"
+                   TextAlignment="Right"
+                   FontSize="10.5"
+                   FontFamily="{StaticResource MonoFont}"
+                   Typography.NumeralAlignment="Tabular"
+                   Foreground="{DynamicResource BlueBrush}"
+                   Margin="6,0,0,0"
+                   VerticalAlignment="Center"/>
+      </StackPanel>
 
-      <!-- Network rates -->
-      <TextBlock x:Name="NetUpText"
-                 Text="↑--"
-                 FontSize="10.5"
-                 FontFamily="{StaticResource MonoFont}"
-                 Foreground="{DynamicResource MintBrush}"
-                 VerticalAlignment="Center"/>
-      <TextBlock x:Name="NetDownText"
-                 Text="↓--"
-                 FontSize="10.5"
-                 FontFamily="{StaticResource MonoFont}"
-                 Foreground="{DynamicResource BlueBrush}"
-                 Margin="6,0,0,0"
-                 VerticalAlignment="Center"/>
-
-      <!-- Alert badge -->
+      <!-- Col 7: Dedicated Alert badge column (never overlaps metrics) -->
       <Border x:Name="AlertBadge"
+              Grid.Column="7"
               Visibility="Collapsed"
               Margin="8,0,0,0"
               Padding="5,1"
@@ -125,17 +162,30 @@
               Background="{DynamicResource CopperSoftBrush}"
               BorderBrush="{DynamicResource CopperBrush}"
               BorderThickness="1"
-              VerticalAlignment="Center">
+              VerticalAlignment="Center"
+              AutomationProperties.Name="告警主机数量">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Ellipse Width="5" Height="5" Fill="{DynamicResource CopperBrush}" Margin="0,0,4,0"/>
+          <Path Data="{StaticResource IconWarningGeometry}"
+                Width="10"
+                Height="10"
+                Stretch="Uniform"
+                Stroke="{DynamicResource CopperBrush}"
+                StrokeThickness="1.8"
+                StrokeStartLineCap="Round"
+                StrokeEndLineCap="Round"
+                StrokeLineJoin="Round"
+                Margin="0,0,3,0"
+                VerticalAlignment="Center"/>
           <TextBlock x:Name="AlertCountText"
                      Text="1"
                      FontSize="10"
                      FontWeight="Bold"
                      FontFamily="{StaticResource MonoFont}"
-                     Foreground="{DynamicResource CopperBrush}"/>
+                     Typography.NumeralAlignment="Tabular"
+                     Foreground="{DynamicResource CopperBrush}"
+                     VerticalAlignment="Center"/>
         </StackPanel>
       </Border>
-    </StackPanel>
+    </Grid>
   </Border>
 </Window>

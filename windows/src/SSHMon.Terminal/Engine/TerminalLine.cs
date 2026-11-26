@@ -111,9 +111,13 @@ public sealed class TerminalLine
         }
 
         int shift = Math.Min(count, _cells.Length - column);
-        if (column > 0 && _cells[column].IsWideContinuation)
+        if (_cells[column].IsWideContinuation)
         {
-            _cells[column - 1] = TerminalCell.CreateBlank(_cells[column - 1].Attributes);
+            if (column > 0)
+            {
+                _cells[column - 1] = TerminalCell.CreateBlank(_cells[column - 1].Attributes);
+            }
+            _cells[column] = TerminalCell.CreateBlank(_cells[column].Attributes);
         }
 
         for (int i = _cells.Length - 1; i >= column + shift; i--)
@@ -191,6 +195,22 @@ public sealed class TerminalLine
         }
 
         _cells = next;
+        MarkDirty();
+    }
+
+    internal void ResetForReuse(int columns, TerminalCellAttributes? fillAttributes = null)
+    {
+        int width = Math.Max(1, columns);
+        if (_cells.Length != width)
+        {
+            _cells = new TerminalCell[width];
+        }
+
+        var blank = fillAttributes.HasValue
+            ? TerminalCell.CreateBlank(fillAttributes.Value)
+            : TerminalCell.Empty;
+        Array.Fill(_cells, blank);
+        IsWrapped = false;
         MarkDirty();
     }
 

@@ -16,7 +16,7 @@ public sealed class HandshakeLimiter
     private readonly TimeSpan _minimumSpacing;
     private readonly object _lock = new();
     private readonly Dictionary<string, int> _activeByScope = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _lastStartTimestampByScope = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _nextAllowedTimestampByScope = new(StringComparer.Ordinal);
     private readonly List<Waiter> _waiters = [];
     private int _activeGlobal;
 
@@ -75,17 +75,24 @@ public sealed class HandshakeLimiter
             cancellationToken.ThrowIfCancellationRequested();
         }
 
+        // Atomically reserve the next allowed start slot under _lock BEFORE delaying so concurrent
+        // slots in the same scope can never fire simultaneously and bypass minimumSpacing.
         TimeSpan spacingDelay = TimeSpan.Zero;
-        lock (_lock)
+        if (_minimumSpacing > TimeSpan.Zero)
         {
-            if (_minimumSpacing > TimeSpan.Zero
-                && _lastStartTimestampByScope.TryGetValue(normalizedScope, out long prevTicks))
+            long spacingTicks = (long)Math.Round(_minimumSpacing.TotalSeconds * Stopwatch.Frequency);
+            lock (_lock)
             {
-                TimeSpan elapsed = Stopwatch.GetElapsedTime(prevTicks);
-                if (elapsed < _minimumSpacing)
+                long now = Stopwatch.GetTimestamp();
+                long scheduledStart = now;
+                if (_nextAllowedTimestampByScope.TryGetValue(normalizedScope, out long nextAllowed)
+                    && nextAllowed > now)
                 {
-                    spacingDelay = _minimumSpacing - elapsed;
+                    scheduledStart = nextAllowed;
+                    spacingDelay = Stopwatch.GetElapsedTime(now, scheduledStart);
                 }
+
+                _nextAllowedTimestampByScope[normalizedScope] = scheduledStart + spacingTicks;
             }
         }
 
@@ -102,18 +109,13 @@ public sealed class HandshakeLimiter
             }
         }
 
-        lock (_lock)
-        {
-            _lastStartTimestampByScope[normalizedScope] = Stopwatch.GetTimestamp();
-        }
-
         return new Lease(this, normalizedScope);
     }
 
     private bool CanEnterImmediatelyLocked(string scope) =>
-        _waiters.Count == 0
-        && _activeGlobal < _maxGlobal
-        && _activeByScope.GetValueOrDefault(scope) < _maxPerScope;
+        _activeGlobal < _maxGlobal
+        && _activeByScope.GetValueOrDefault(scope) < _maxPerScope
+        && !_waiters.Any(w => string.Equals(w.Scope, scope, StringComparison.Ordinal));
 
     private void EnterLocked(string scope)
     {

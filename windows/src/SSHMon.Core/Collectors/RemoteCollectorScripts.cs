@@ -7,22 +7,33 @@ namespace SSHMon.Core.Collectors;
 /// </summary>
 public static class RemoteCollectorScripts
 {
-    public static string LinuxBasic => NormalizeLf(LinuxPreamble + "\n" + LinuxBasicBody);
-    public static string LinuxSlow => NormalizeLf(LinuxPreamble + "\n" + LinuxSlowBody);
-    public static string DarwinBasic => NormalizeLf(DarwinPreamble + "\n" + DarwinBasicBody);
-    public static string DarwinSlow => NormalizeLf(DarwinPreamble + "\n" + DarwinSlowBody);
+    private static readonly string CachedLinuxBasic = NormalizeLf(LinuxPreamble + "\n" + LinuxBasicBody);
+    private static readonly string CachedLinuxSlow = NormalizeLf(LinuxPreamble + "\n" + LinuxSlowBody);
+    private static readonly string CachedDarwinBasic = NormalizeLf(DarwinPreamble + "\n" + DarwinBasicBody);
+    private static readonly string CachedDarwinSlow = NormalizeLf(DarwinPreamble + "\n" + DarwinSlowBody);
+    private static readonly string CachedDarwinRemoteBasicWithNetd = NormalizeLf(BuildNetdTryExecSnippet("basic") + "\n" + CachedDarwinBasic);
+    private static readonly string CachedDarwinRemoteSlowWithNetd = NormalizeLf(BuildNetdTryExecSnippet("slow") + "\n" + CachedDarwinSlow);
+    private static readonly string CachedBasicScriptPreferNetd = Dispatch(CachedLinuxBasic, CachedDarwinRemoteBasicWithNetd);
+    private static readonly string CachedBasicScriptNoNetd = Dispatch(CachedLinuxBasic, CachedDarwinBasic);
+    private static readonly string CachedSlowScriptPreferNetd = Dispatch(CachedLinuxSlow, CachedDarwinRemoteSlowWithNetd);
+    private static readonly string CachedSlowScriptNoNetd = Dispatch(CachedLinuxSlow, CachedDarwinSlow);
+
+    public static string LinuxBasic => CachedLinuxBasic;
+    public static string LinuxSlow => CachedLinuxSlow;
+    public static string DarwinBasic => CachedDarwinBasic;
+    public static string DarwinSlow => CachedDarwinSlow;
 
     public static string GetBasicScript(bool preferDarwinNetd = true) =>
-        Dispatch(LinuxBasic, GetDarwinRemoteBasic(preferDarwinNetd));
+        preferDarwinNetd ? CachedBasicScriptPreferNetd : CachedBasicScriptNoNetd;
 
     public static string GetSlowScript(bool preferDarwinNetd = true) =>
-        Dispatch(LinuxSlow, GetDarwinRemoteSlow(preferDarwinNetd));
+        preferDarwinNetd ? CachedSlowScriptPreferNetd : CachedSlowScriptNoNetd;
 
     public static string GetDarwinRemoteBasic(bool preferNetd = true) =>
-        NormalizeLf(preferNetd ? BuildNetdTryExecSnippet("basic") + "\n" + DarwinBasic : DarwinBasic);
+        preferNetd ? CachedDarwinRemoteBasicWithNetd : CachedDarwinBasic;
 
     public static string GetDarwinRemoteSlow(bool preferNetd = true) =>
-        NormalizeLf(preferNetd ? BuildNetdTryExecSnippet("slow") + "\n" + DarwinSlow : DarwinSlow);
+        preferNetd ? CachedDarwinRemoteSlowWithNetd : CachedDarwinSlow;
 
     private static string Dispatch(string linux, string darwin) =>
         NormalizeLf(

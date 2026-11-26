@@ -100,11 +100,15 @@ public static class KittyKeyEncoder
                 return new byte[] { 0x7F };
 
             case TerminalSpecialKey.Escape:
-                if (kittyDisambiguate && modifiers != TerminalKeyModifiers.None)
+                if (kittyDisambiguate)
                 {
-                    return Encoding.ASCII.GetBytes($"\x1b[27;{modParam}u");
+                    return modifiers == TerminalKeyModifiers.None
+                        ? Encoding.ASCII.GetBytes("\x1b[27u")
+                        : Encoding.ASCII.GetBytes($"\x1b[27;{modParam}u");
                 }
-                return new byte[] { 0x1B };
+                return (modifiers & TerminalKeyModifiers.Alt) != 0
+                    ? new byte[] { 0x1B, 0x1B }
+                    : new byte[] { 0x1B };
 
             case TerminalSpecialKey.Up:
                 return EncodeArrow('A', modifiers, applicationCursorKeys);
@@ -164,10 +168,11 @@ public static class KittyKeyEncoder
         char upper = char.ToUpperInvariant(upperAsciiLetter);
         bool kittyDisambiguate = (kittyFlags & KittyKeyboardFlags.DisambiguateEscapeCodes) != 0;
 
-        if (kittyDisambiguate && (modifiers & TerminalKeyModifiers.Shift) != 0)
+        if (kittyDisambiguate && ((modifiers & TerminalKeyModifiers.Shift) != 0 || upper is 'I' or 'M' or '['))
         {
             int modParam = ComputeXtermModifierParam(modifiers);
-            return Encoding.ASCII.GetBytes($"\x1b[{(int)char.ToLowerInvariant(upper)};{modParam}u");
+            int codePoint = upper == '[' ? '[' : char.ToLowerInvariant(upper);
+            return Encoding.ASCII.GetBytes($"\x1b[{codePoint};{modParam}u");
         }
 
         byte ctrlByte = upper switch
@@ -177,7 +182,7 @@ public static class KittyKeyEncoder
             '\\' => 0x1C,
             ']' => 0x1D,
             '^' or '6' => 0x1E,
-            '_' or '-' => 0x1F,
+            '_' or '-' or '/' => 0x1F,
             ' ' or '2' or '@' => 0x00,
             _ => 0xFF
         };
@@ -206,9 +211,22 @@ public static class KittyKeyEncoder
         string normalized = rawText.Replace("\r\n", "\r", StringComparison.Ordinal)
                                    .Replace('\n', '\r');
 
-        // Strip embedded bracketed paste end markers to prevent command-injection breakout
-        normalized = normalized.Replace("\x1b[201~", string.Empty, StringComparison.Ordinal)
-                               .Replace("\x1b[200~", string.Empty, StringComparison.Ordinal);
+        // Strip embedded 7-bit and C1 8-bit bracketed paste markers to a fixed point
+        // so nested payloads (e.g. "\x1b[20\x1b[201~1~") cannot reconstruct a breakout sequence.
+        while (true)
+        {
+            string next = normalized
+                .Replace("\x1b[201~", string.Empty, StringComparison.Ordinal)
+                .Replace("\x1b[200~", string.Empty, StringComparison.Ordinal)
+                .Replace("\u009B201~", string.Empty, StringComparison.Ordinal)
+                .Replace("\u009B200~", string.Empty, StringComparison.Ordinal);
+
+            if (next.Length == normalized.Length)
+            {
+                break;
+            }
+            normalized = next;
+        }
 
         if (!bracketedPasteEnabled)
         {
@@ -222,6 +240,17 @@ public static class KittyKeyEncoder
     {
         char suffix = isRelease ? 'm' : 'M';
         return Encoding.ASCII.GetBytes($"\x1b[<{buttonCode};{colOneBased};{rowOneBased}{suffix}");
+    }
+
+    /// <summary>
+    /// Encodes legacy X10 / VT200 mouse events (`CSI M Cb Cx Cy`) for apps that do not enable SGR 1006 mode.
+    /// </summary>
+    public static byte[] EncodeX10Mouse(int buttonCode, int colOneBased, int rowOneBased, bool isRelease)
+    {
+        byte cb = (byte)(32 + Math.Clamp(isRelease ? 3 : buttonCode, 0, 223));
+        byte cx = (byte)(32 + Math.Clamp(colOneBased, 1, 223));
+        byte cy = (byte)(32 + Math.Clamp(rowOneBased, 1, 223));
+        return new byte[] { 0x1B, (byte)'[', (byte)'M', cb, cx, cy };
     }
 
     private static int ComputeXtermModifierParam(TerminalKeyModifiers modifiers)

@@ -777,5 +777,21 @@ public static partial class TerminalTitleResolver
     }
 
     public static string Truncate(string s, int maxLen)
-        => s.Length <= maxLen ? s : s[..maxLen];
+    {
+        if (string.IsNullOrEmpty(s) || maxLen <= 0)
+        {
+            return string.Empty;
+        }
+        if (s.Length <= maxLen)
+        {
+            return s;
+        }
+
+        int cut = maxLen;
+        if (cut > 0 && char.IsHighSurrogate(s[cut - 1]))
+        {
+            cut--;
+        }
+        return s[..cut];
+    }
 }

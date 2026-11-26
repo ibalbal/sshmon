@@ -39,6 +39,7 @@ public sealed class SftpTransferItemViewModel : INotifyPropertyChanged
     private SftpTransferStatus _status;
     private ulong _bytesTransferred;
     private ulong? _totalBytes;
+    private double? _bytesPerSecond;
     private string? _errorMessage;
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -89,10 +90,17 @@ public sealed class SftpTransferItemViewModel : INotifyPropertyChanged
         }
     }
 
+    public string SpeedText =>
+        _bytesPerSecond is double bps && double.IsFinite(bps) && bps > 0
+            ? HostItemViewModel.FormatRate(bps)
+            : string.Empty;
+
     public string StatusText => _status switch
     {
         SftpTransferStatus.Queued => "排队中",
-        SftpTransferStatus.Running => $"{Math.Round(ProgressPercent):0}%",
+        SftpTransferStatus.Running => string.IsNullOrEmpty(SpeedText)
+            ? $"{Math.Round(ProgressPercent):0}%"
+            : $"{Math.Round(ProgressPercent):0}% · {SpeedText}",
         SftpTransferStatus.Completed => "已完成",
         SftpTransferStatus.Skipped => "已跳过",
         SftpTransferStatus.Cancelled => "已取消",
@@ -104,9 +112,11 @@ public sealed class SftpTransferItemViewModel : INotifyPropertyChanged
     {
         _bytesTransferred = progress.BytesTransferred;
         _totalBytes = progress.TotalBytes;
+        _bytesPerSecond = progress.BytesPerSecond;
         _errorMessage = progress.ErrorMessage;
         Status = progress.Status;
         OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(SpeedText));
         OnPropertyChanged(nameof(StatusText));
     }
 
@@ -115,14 +125,22 @@ public sealed class SftpTransferItemViewModel : INotifyPropertyChanged
 }
 
 /// <summary>
-/// Manages SFTP browsing, breadcrumbs, hidden files toggle, terminal CWD following,
-/// 8-depth concurrent transfer queue, conflict strategy, and inline UTF-8 text editor.
+/// Manages SFTP browsing, breadcrumbs, back navigation history, search &amp; sorting,
+/// hidden files toggle, terminal CWD following, recursive file/directory upload &amp; download
+/// with 8-depth concurrent transfer queue, conflict strategy, and host-verified inline UTF-8 text editor.
 /// </summary>
 public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 {
+    private const int MaxBackHistory = 64;
+    private const int MaxTransferHistory = 40;
+
     private readonly Dispatcher _dispatcher;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
+    private readonly object _bindCtsLock = new();
+    private readonly object _navLock = new();
+    private readonly List<string> _backStack = [];
 
+    private CancellationTokenSource? _bindCts;
     private ISftpFileSystem? _fs;
     private SftpService? _ownedService;
     private HostItemViewModel? _activeHost;
@@ -134,10 +152,14 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
     private bool _showHiddenFiles;
     private bool _followTerminalDirectory = true;
     private UploadConflictResolution _conflictResolution = UploadConflictResolution.Overwrite;
+    private string _searchQuery = string.Empty;
+    private string _sortMode = "Name"; // "Name" | "Size" | "Modified"
     private string _statusMessage = "选择服务器以浏览远端文件";
     private string _errorMessage = string.Empty;
 
-    // Inline UTF-8 Text Editor state
+    // Inline UTF-8 Text Editor state (strictly bound to originating host + FS instance)
+    private Guid? _editorHostId;
+    private ISftpFileSystem? _editorFs;
     private bool _isEditorOpen;
     private string _editorFilePath = string.Empty;
     private string _editorFileName = string.Empty;
@@ -146,6 +168,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
     private uint? _editorPermissions;
     private bool _editorIsSaving;
     private string _editorStatusText = string.Empty;
+    private bool _disposed;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -184,6 +207,17 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
+    public bool CanNavigateBack
+    {
+        get
+        {
+            lock (_navLock)
+            {
+                return _backStack.Count > 0;
+            }
+        }
+    }
+
     public bool IsConnected
     {
         get => _isConnected;
@@ -212,6 +246,54 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         get => _followTerminalDirectory;
         set => SetField(ref _followTerminalDirectory, value);
+    }
+
+    public string SearchQuery
+    {
+        get => _searchQuery;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (SetField(ref _searchQuery, next))
+            {
+                ApplyEntryFilter();
+            }
+        }
+    }
+
+    public string SortMode
+    {
+        get => _sortMode;
+        set
+        {
+            string normalized = value switch
+            {
+                "Size" => "Size",
+                "Modified" => "Modified",
+                _ => "Name"
+            };
+            if (SetField(ref _sortMode, normalized))
+            {
+                OnPropertyChanged(nameof(SortModeIndex));
+                ApplyEntryFilter();
+            }
+        }
+    }
+
+    public int SortModeIndex
+    {
+        get => _sortMode switch
+        {
+            "Size" => 1,
+            "Modified" => 2,
+            _ => 0
+        };
+        set => SortMode = value switch
+        {
+            1 => "Size",
+            2 => "Modified",
+            _ => "Name"
+        };
     }
 
     public UploadConflictResolution ConflictResolution
@@ -305,11 +387,39 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async Task BindDemoHostAsync(HostItemViewModel host, ISftpFileSystem virtualFs, string? initialPath = null)
     {
-        await _connectLock.WaitAsync().ConfigureAwait(false);
+        if (_disposed) return;
+
+        // Cancel any in-flight real SFTP connect immediately
+        var bindCts = BeginNewBindCts(CancellationToken.None);
+        var ct = bindCts.Token;
+
         try
         {
+            await _connectLock.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            bool switchingHost = _activeHost?.Id != host.Id;
+
             await DisposeOwnedServiceLockedAsync().ConfigureAwait(false);
             _fs = virtualFs;
+
+            if (switchingHost)
+            {
+                ClearBackStack();
+                HandleEditorOnHostSwitch(host.Id);
+            }
+
             Dispatch(() =>
             {
                 ActiveHost = host;
@@ -320,12 +430,16 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
             string start = !string.IsNullOrWhiteSpace(initialPath) && initialPath != "~"
                 ? initialPath
-                : await virtualFs.GetRealPathAsync(".").ConfigureAwait(false);
-            await LoadDirectoryInternalAsync(start).ConfigureAwait(false);
+                : await virtualFs.GetRealPathAsync(".", ct).ConfigureAwait(false);
+            await LoadDirectoryInternalAsync(start, silentError: false, recordHistory: false, ct: ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer host bind
         }
         finally
         {
-            _connectLock.Release();
+            try { _connectLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -337,42 +451,72 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         string? initialPath = null,
         CancellationToken ct = default)
     {
-        if (host.Server.IsPeerSelfHost)
+        if (_disposed) return;
+
+        // Cancel any previous in-flight connect BEFORE waiting on _connectLock
+        var bindCts = BeginNewBindCts(ct);
+        var linkedToken = bindCts.Token;
+
+        try
         {
-            await _connectLock.WaitAsync(ct).ConfigureAwait(false);
-            try
+            await _connectLock.WaitAsync(linkedToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            linkedToken.ThrowIfCancellationRequested();
+
+            if (host.Server.IsPeerSelfHost)
             {
+                bool switching = _activeHost?.Id != host.Id;
                 await DisposeOwnedServiceLockedAsync().ConfigureAwait(false);
                 _fs = null;
+                if (switching)
+                {
+                    ClearBackStack();
+                    HandleEditorOnHostSwitch(host.Id);
+                }
+
                 Dispatch(() =>
                 {
                     ActiveHost = host;
                     IsConnected = false;
+                    IsBusy = false;
+                    _allEntries = Array.Empty<SftpDirectoryEntry>();
                     Entries.Clear();
                     ErrorMessage = "Mesh 对端本机直连模式暂不支持 SFTP 文件浏览（可通过 SSH 路由访问）。";
                     StatusMessage = "不可用";
                 });
+                return;
             }
-            finally
-            {
-                _connectLock.Release();
-            }
-            return;
-        }
 
-        await _connectLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
             if (_activeHost?.Id == host.Id && _fs is { IsConnected: true })
             {
                 if (!string.IsNullOrWhiteSpace(initialPath) && FollowTerminalDirectory)
                 {
-                    await LoadDirectoryInternalAsync(initialPath, silentError: true).ConfigureAwait(false);
+                    await LoadDirectoryInternalAsync(initialPath, silentError: true, recordHistory: false, ct: linkedToken).ConfigureAwait(false);
                 }
                 return;
             }
 
+            bool switchingHost = _activeHost?.Id != host.Id;
             await DisposeOwnedServiceLockedAsync().ConfigureAwait(false);
+            _fs = null;
+
+            if (switchingHost)
+            {
+                ClearBackStack();
+                HandleEditorOnHostSwitch(host.Id);
+            }
+
             Dispatch(() =>
             {
                 ActiveHost = host;
@@ -382,11 +526,17 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
                 StatusMessage = $"正在建立 SFTP 通道 ({host.DisplayName})…";
             });
 
-            var service = await SftpService.ConnectAsync(factory, options, interaction, ct).ConfigureAwait(false);
+            var service = await SftpService.ConnectAsync(factory, options, interaction, linkedToken).ConfigureAwait(false);
+            if (linkedToken.IsCancellationRequested || _disposed)
+            {
+                await service.DisposeAsync().ConfigureAwait(false);
+                return;
+            }
+
             _ownedService = service;
             _fs = service;
 
-            string home = await service.GetRealPathAsync(".", ct).ConfigureAwait(false);
+            string home = await service.GetRealPathAsync(".", linkedToken).ConfigureAwait(false);
             string target = !string.IsNullOrWhiteSpace(initialPath) && initialPath != "~" ? initialPath : home;
 
             Dispatch(() =>
@@ -395,10 +545,19 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
                 StatusMessage = $"已连接 {host.DisplayName}";
             });
 
-            await LoadDirectoryInternalAsync(target).ConfigureAwait(false);
+            await LoadDirectoryInternalAsync(target, silentError: false, recordHistory: false, ct: linkedToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Host switched or cancelled — do not clobber newer host's status/error
         }
         catch (Exception ex)
         {
+            if (linkedToken.IsCancellationRequested || _disposed)
+            {
+                return;
+            }
+
             string msg = SshOutputSanitizer.CleanSingleLine(ex.Message);
             Dispatch(() =>
             {
@@ -410,14 +569,14 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
         finally
         {
-            _connectLock.Release();
+            try { _connectLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
     public async Task NavigateToAsync(string path)
     {
         if (_fs is null || !_fs.IsConnected) return;
-        await LoadDirectoryInternalAsync(path).ConfigureAwait(false);
+        await LoadDirectoryInternalAsync(path, silentError: false, recordHistory: true).ConfigureAwait(false);
     }
 
     public Task NavigateUpAsync()
@@ -426,7 +585,26 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         return NavigateToAsync(parent);
     }
 
-    public Task RefreshAsync() => NavigateToAsync(CurrentPath);
+    public async Task NavigateBackAsync()
+    {
+        if (_fs is null || !_fs.IsConnected) return;
+
+        string previousPath;
+        lock (_navLock)
+        {
+            if (_backStack.Count == 0) return;
+            previousPath = _backStack[^1];
+            _backStack.RemoveAt(_backStack.Count - 1);
+        }
+
+        Dispatch(() => OnPropertyChanged(nameof(CanNavigateBack)));
+        await LoadDirectoryInternalAsync(previousPath, silentError: false, recordHistory: false).ConfigureAwait(false);
+    }
+
+    public Task RefreshAsync() =>
+        _fs is null || !_fs.IsConnected
+            ? Task.CompletedTask
+            : LoadDirectoryInternalAsync(CurrentPath, silentError: false, recordHistory: false);
 
     public async Task FollowDirectoryIfEnabledAsync(string remoteDir)
     {
@@ -461,7 +639,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         string norm = SftpPath.Normalize(target);
         if (string.Equals(norm, CurrentPath, StringComparison.Ordinal)) return;
 
-        await LoadDirectoryInternalAsync(norm, silentError: true).ConfigureAwait(false);
+        await LoadDirectoryInternalAsync(norm, silentError: true, recordHistory: true).ConfigureAwait(false);
     }
 
     public async Task CreateDirectoryAsync(string folderName)
@@ -472,7 +650,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
             string validName = SftpPath.ValidateSingleName(folderName);
             string target = SftpPath.Join(CurrentPath, validName);
             await _fs.CreateDirectoryAsync(target).ConfigureAwait(false);
-            await LoadDirectoryInternalAsync(CurrentPath).ConfigureAwait(false);
+            await LoadDirectoryInternalAsync(CurrentPath, silentError: false, recordHistory: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -488,7 +666,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
             string validName = SftpPath.ValidateSingleName(newName);
             string dst = SftpPath.Join(SftpPath.Parent(entry.Path), validName);
             await _fs.RenameAsync(entry.Path, dst, overwrite: false).ConfigureAwait(false);
-            await LoadDirectoryInternalAsync(CurrentPath).ConfigureAwait(false);
+            await LoadDirectoryInternalAsync(CurrentPath, silentError: false, recordHistory: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -509,7 +687,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         try
         {
             await _fs.SetPermissionsAsync(entry.Path, parsed.Value).ConfigureAwait(false);
-            await LoadDirectoryInternalAsync(CurrentPath).ConfigureAwait(false);
+            await LoadDirectoryInternalAsync(CurrentPath, silentError: false, recordHistory: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -530,7 +708,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
             {
                 await _fs.DeleteFileAsync(entry.Path).ConfigureAwait(false);
             }
-            await LoadDirectoryInternalAsync(CurrentPath).ConfigureAwait(false);
+            await LoadDirectoryInternalAsync(CurrentPath, silentError: false, recordHistory: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -538,20 +716,35 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
-    public async Task UploadFilesAsync(IEnumerable<string> localPaths)
+    /// <summary>
+    /// Uploads local files and/or directories recursively into <see cref="CurrentPath"/>.
+    /// </summary>
+    public async Task UploadPathsAsync(IEnumerable<string> localPaths)
     {
-        if (_fs is null || !_fs.IsConnected) return;
+        var fs = _fs;
+        if (fs is null || !fs.IsConnected) return;
 
         foreach (string path in localPaths)
         {
-            if (!File.Exists(path)) continue;
+            if (string.IsNullOrWhiteSpace(path)) continue;
             try
             {
-                await _fs.EnqueueUploadAsync(
-                    path,
-                    CurrentPath,
-                    ConflictResolution,
-                    progress => HandleTransferProgress(progress, refreshOnDone: true)).ConfigureAwait(false);
+                if (Directory.Exists(path))
+                {
+                    await fs.EnqueueUploadDirectoryAsync(
+                        path,
+                        CurrentPath,
+                        ConflictResolution,
+                        progress => HandleTransferProgress(progress, refreshOnDone: true)).ConfigureAwait(false);
+                }
+                else if (File.Exists(path))
+                {
+                    await fs.EnqueueUploadAsync(
+                        path,
+                        CurrentPath,
+                        ConflictResolution,
+                        progress => HandleTransferProgress(progress, refreshOnDone: true)).ConfigureAwait(false);
+                }
             }
             catch (Exception ex)
             {
@@ -560,15 +753,33 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
-    public async Task DownloadEntryAsync(SftpDirectoryEntry entry, string localPath)
+    public Task UploadFilesAsync(IEnumerable<string> localPaths) => UploadPathsAsync(localPaths);
+
+    /// <summary>
+    /// Downloads a remote file (to <paramref name="localTargetPath"/>) or recursively downloads a remote directory
+    /// (into parent folder <paramref name="localTargetPath"/>).
+    /// </summary>
+    public async Task DownloadEntryAsync(SftpDirectoryEntry entry, string localTargetPath)
     {
-        if (_fs is null || !_fs.IsConnected) return;
+        var fs = _fs;
+        if (fs is null || !fs.IsConnected || string.IsNullOrWhiteSpace(localTargetPath)) return;
+
         try
         {
-            await _fs.EnqueueDownloadAsync(
-                entry.Path,
-                localPath,
-                progress => HandleTransferProgress(progress, refreshOnDone: false)).ConfigureAwait(false);
+            if (entry.Kind == SftpEntryKind.Directory)
+            {
+                await fs.EnqueueDownloadDirectoryAsync(
+                    entry.Path,
+                    localTargetPath,
+                    progress => HandleTransferProgress(progress, refreshOnDone: false)).ConfigureAwait(false);
+            }
+            else
+            {
+                await fs.EnqueueDownloadAsync(
+                    entry.Path,
+                    localTargetPath,
+                    progress => HandleTransferProgress(progress, refreshOnDone: false)).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
@@ -598,7 +809,9 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async Task OpenTextEditorAsync(SftpDirectoryEntry entry)
     {
-        if (_fs is null || !_fs.IsConnected || entry.NavigatesAsDirectory) return;
+        var fs = _fs;
+        Guid? hostId = ActiveHost?.Id;
+        if (fs is null || !fs.IsConnected || !hostId.HasValue || entry.NavigatesAsDirectory) return;
 
         Dispatch(() =>
         {
@@ -608,9 +821,21 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         try
         {
-            var (text, perms) = await _fs.ReadTextFileAsync(entry.Path).ConfigureAwait(false);
+            var (text, perms) = await fs.ReadTextFileAsync(entry.Path).ConfigureAwait(false);
+            if (!ReferenceEquals(fs, _fs) || hostId != ActiveHost?.Id)
+            {
+                return;
+            }
+
             Dispatch(() =>
             {
+                if (!ReferenceEquals(fs, _fs) || hostId != ActiveHost?.Id)
+                {
+                    return;
+                }
+
+                _editorHostId = hostId;
+                _editorFs = fs;
                 _editorOriginalContent = text;
                 _editorPermissions = perms;
                 EditorFilePath = entry.Path;
@@ -628,7 +853,25 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async Task SaveEditorAsync()
     {
-        if (!IsEditorOpen || _fs is null || !_fs.IsConnected || EditorIsSaving) return;
+        if (!IsEditorOpen || EditorIsSaving) return;
+
+        var activeFs = _fs;
+        var editorFs = _editorFs;
+        if (activeFs is null || !activeFs.IsConnected)
+        {
+            Dispatch(() => EditorStatusText = "SFTP 连接已断开，无法保存。");
+            return;
+        }
+
+        if (editorFs is null || !_editorHostId.HasValue || _editorHostId != ActiveHost?.Id || !ReferenceEquals(editorFs, activeFs))
+        {
+            Dispatch(() => EditorStatusText = "当前 SFTP 已切换到其他主机，已阻止跨主机写入。请切回原主机或复制内容后关闭。");
+            return;
+        }
+
+        string targetPath = EditorFilePath;
+        uint? targetPerms = _editorPermissions;
+        string content = EditorContent;
 
         Dispatch(() =>
         {
@@ -638,8 +881,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         try
         {
-            string content = EditorContent;
-            await _fs.WriteTextFileAsync(content, EditorFilePath, _editorPermissions).ConfigureAwait(false);
+            await editorFs.WriteTextFileAsync(content, targetPath, targetPerms).ConfigureAwait(false);
             Dispatch(() =>
             {
                 _editorOriginalContent = content;
@@ -647,7 +889,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
                 EditorIsSaving = false;
                 EditorStatusText = $"已保存 {DateTime.Now:HH:mm:ss}";
             });
-            await LoadDirectoryInternalAsync(CurrentPath, silentError: true).ConfigureAwait(false);
+            await LoadDirectoryInternalAsync(CurrentPath, silentError: true, recordHistory: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -664,6 +906,9 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         Dispatch(() =>
         {
+            _editorHostId = null;
+            _editorFs = null;
+            _editorPermissions = null;
             IsEditorOpen = false;
             EditorFilePath = string.Empty;
             EditorFileName = string.Empty;
@@ -673,12 +918,84 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
         });
     }
 
-    private async Task LoadDirectoryInternalAsync(string path, bool silentError = false)
+    private void HandleEditorOnHostSwitch(Guid nextHostId)
+    {
+        Dispatch(() =>
+        {
+            if (!IsEditorOpen) return;
+            if (!EditorIsDirty)
+            {
+                CloseEditor();
+            }
+            else if (_editorHostId != nextHostId)
+            {
+                EditorStatusText = "已切换主机 · 当前未保存内容已保留（切回原主机后可保存）";
+            }
+        });
+    }
+
+    private CancellationTokenSource BeginNewBindCts(CancellationToken externalCt)
+    {
+        CancellationTokenSource next = externalCt.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(externalCt)
+            : new CancellationTokenSource();
+
+        CancellationTokenSource? previous;
+        lock (_bindCtsLock)
+        {
+            previous = _bindCts;
+            _bindCts = next;
+        }
+
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch { }
+            previous.Dispose();
+        }
+
+        return next;
+    }
+
+    private void ClearBackStack()
+    {
+        lock (_navLock)
+        {
+            _backStack.Clear();
+        }
+        Dispatch(() => OnPropertyChanged(nameof(CanNavigateBack)));
+    }
+
+    private void PushBackHistory(string previousPath)
+    {
+        if (string.IsNullOrWhiteSpace(previousPath)) return;
+
+        lock (_navLock)
+        {
+            if (_backStack.Count > 0 && string.Equals(_backStack[^1], previousPath, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _backStack.Add(previousPath);
+            if (_backStack.Count > MaxBackHistory)
+            {
+                _backStack.RemoveAt(0);
+            }
+        }
+        Dispatch(() => OnPropertyChanged(nameof(CanNavigateBack)));
+    }
+
+    private async Task LoadDirectoryInternalAsync(
+        string path,
+        bool silentError = false,
+        bool recordHistory = false,
+        CancellationToken ct = default)
     {
         var fs = _fs;
         if (fs is null || !fs.IsConnected) return;
 
         string norm = SftpPath.Normalize(path);
+        string prevPath = _currentPath;
+
         Dispatch(() =>
         {
             IsBusy = true;
@@ -687,18 +1004,36 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         try
         {
-            var items = await fs.ListDirectoryAsync(norm).ConfigureAwait(false);
+            var items = await fs.ListDirectoryAsync(norm, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested || !ReferenceEquals(fs, _fs))
+            {
+                return;
+            }
+
+            if (recordHistory && !string.Equals(prevPath, norm, StringComparison.Ordinal))
+            {
+                PushBackHistory(prevPath);
+            }
+
             _allEntries = items;
             Dispatch(() =>
             {
                 CurrentPath = norm;
                 ApplyEntryFilter();
                 IsBusy = false;
-                StatusMessage = $"{Entries.Count} 项";
             });
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded
         }
         catch (Exception ex)
         {
+            if (ct.IsCancellationRequested || !ReferenceEquals(fs, _fs))
+            {
+                return;
+            }
+
             Dispatch(() =>
             {
                 IsBusy = false;
@@ -713,14 +1048,41 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
     private void ApplyEntryFilter()
     {
         Entries.Clear();
-        var ordered = _allEntries
-            .Where(e => ShowHiddenFiles || !e.IsHidden)
-            .OrderByDescending(e => e.NavigatesAsDirectory)
-            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase);
+        string query = (_searchQuery ?? string.Empty).Trim();
+
+        IEnumerable<SftpDirectoryEntry> filtered = _allEntries.Where(e => ShowHiddenFiles || !e.IsHidden);
+        int visibleTotal = filtered.Count();
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            filtered = filtered.Where(e => e.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        IOrderedEnumerable<SftpDirectoryEntry> ordered = _sortMode switch
+        {
+            "Size" => filtered
+                .OrderByDescending(e => e.NavigatesAsDirectory)
+                .ThenByDescending(e => e.Size ?? 0UL)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            "Modified" => filtered
+                .OrderByDescending(e => e.NavigatesAsDirectory)
+                .ThenByDescending(e => e.ModifiedAt ?? DateTimeOffset.MinValue)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            _ => filtered
+                .OrderByDescending(e => e.NavigatesAsDirectory)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+        };
 
         foreach (var entry in ordered)
         {
             Entries.Add(new SftpFileItemViewModel(entry));
+        }
+
+        if (IsConnected)
+        {
+            StatusMessage = string.IsNullOrEmpty(query)
+                ? $"{Entries.Count} 项"
+                : $"{Entries.Count} / {visibleTotal} 项";
         }
     }
 
@@ -742,10 +1104,7 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
             if (existing is null)
             {
                 Transfers.Insert(0, new SftpTransferItemViewModel(progress));
-                while (Transfers.Count > 12)
-                {
-                    Transfers.RemoveAt(Transfers.Count - 1);
-                }
+                TrimTransfersOnUi();
                 OnPropertyChanged(nameof(HasTransfers));
             }
             else
@@ -756,7 +1115,20 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         if (refreshOnDone && progress.Status == SftpTransferStatus.Completed)
         {
-            _ = LoadDirectoryInternalAsync(CurrentPath, silentError: true);
+            _ = LoadDirectoryInternalAsync(CurrentPath, silentError: true, recordHistory: false);
+        }
+    }
+
+    private void TrimTransfersOnUi()
+    {
+        if (Transfers.Count <= MaxTransferHistory) return;
+
+        for (int i = Transfers.Count - 1; i >= 0 && Transfers.Count > MaxTransferHistory; i--)
+        {
+            if (!Transfers[i].IsActive)
+            {
+                Transfers.RemoveAt(i);
+            }
         }
     }
 
@@ -783,11 +1155,28 @@ public sealed class SftpPaneViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_disposed) return;
+        _disposed = true;
+
+        CancellationTokenSource? bindCts;
+        lock (_bindCtsLock)
+        {
+            bindCts = _bindCts;
+            _bindCts = null;
+        }
+        if (bindCts is not null)
+        {
+            try { await bindCts.CancelAsync().ConfigureAwait(false); } catch { }
+            bindCts.Dispose();
+        }
+
         await _connectLock.WaitAsync().ConfigureAwait(false);
         try
         {
             await DisposeOwnedServiceLockedAsync().ConfigureAwait(false);
             _fs = null;
+            _editorFs = null;
+            _editorHostId = null;
         }
         finally
         {

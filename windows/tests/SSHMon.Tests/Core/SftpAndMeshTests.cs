@@ -41,6 +41,93 @@ public sealed class SftpAndMeshTests
         Assert.Equal("755", entry.OctalPermissions);
     }
 
+    [Theory]
+    [InlineData(0x1A4u, (short)644)]
+    [InlineData(0x1EDu, (short)755)]
+    [InlineData(0x3FFu, (short)1777)]
+    [InlineData(0x1B4u, (short)664)]
+    [InlineData(0x81A4u, (short)644)]
+    [InlineData(0x41EDu, (short)755)]
+    public void SftpService_ToSshNetOctalMode_ConvertsPosixBitmasksAccurately(uint posixMode, short expectedOctal)
+    {
+        Assert.Equal(expectedOctal, SftpService.ToSshNetOctalMode(posixMode));
+    }
+
+    [Fact]
+    public async Task DemoVirtualSftp_SupportsRecursiveDirectoryUploadAndDownload()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "sshmon-sftp-dir-" + Guid.NewGuid().ToString("N")[..8]);
+        string uploadRoot = Path.Combine(tempDir, "bundle");
+        string downloadParent = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(Path.Combine(uploadRoot, "sub"));
+        Directory.CreateDirectory(downloadParent);
+        File.WriteAllText(Path.Combine(uploadRoot, "a.txt"), "alpha");
+        File.WriteAllText(Path.Combine(uploadRoot, "sub", "b.txt"), "beta");
+
+        try
+        {
+            var fs = new DemoVirtualSftp("demo-01");
+            var uploadedIds = await fs.EnqueueUploadDirectoryAsync(uploadRoot, "/srv/app");
+            Assert.Equal(2, uploadedIds.Count);
+
+            var (aText, _) = await fs.ReadTextFileAsync("/srv/app/bundle/a.txt");
+            var (bText, _) = await fs.ReadTextFileAsync("/srv/app/bundle/sub/b.txt");
+            Assert.Equal("alpha", aText);
+            Assert.Equal("beta", bText);
+
+            var downloadedIds = await fs.EnqueueDownloadDirectoryAsync("/srv/app/bundle", downloadParent);
+            Assert.Equal(2, downloadedIds.Count);
+            Assert.Equal("alpha", File.ReadAllText(Path.Combine(downloadParent, "bundle", "a.txt")));
+            Assert.Equal("beta", File.ReadAllText(Path.Combine(downloadParent, "bundle", "sub", "b.txt")));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void MeshDaemonController_AreStatusesEqual_ComparesNestedListsStructurally()
+    {
+        static MeshDaemonStatus MakeStatus(long rtt = 12) => new()
+        {
+            Running = true,
+            Version = "0.8.0",
+            Pid = 100,
+            LoggedIn = true,
+            ServerUrl = "https://mesh.sshmon.app",
+            SignalConnected = true,
+            SelfNodeId = "node-1",
+            SelfPolicy = new MeshNodeSelfPolicy
+            {
+                AllowHostMetrics = true,
+                ActAsConnector = true,
+                SubnetPolicy = new MeshSubnetPolicy { Mode = MeshSubnetMode.CustomList, AllowedRules = ["10.0.0.0/24"] }
+            },
+            NetPrefs = new MeshNetPreferences { EnablePortMap = true, PublicStunServers = ["stun.example.com:3478"] },
+            Peers =
+            [
+                new MeshPeerRuntimeStatus
+                {
+                    LinkType = MeshLinkType.Direct,
+                    RttMillis = rtt,
+                    Node = new MeshNodeInfo
+                    {
+                        Id = "peer-1",
+                        Name = "Lab",
+                        Online = true,
+                        LanSubnets = ["192.168.1.0/24"],
+                        Endpoints = [new MeshCandidateEndpoint { Addr = "1.2.3.4:51820", Kind = "srflx" }]
+                    }
+                }
+            ]
+        };
+
+        // Two distinct instances with separate List<T> allocations must be structurally equal
+        Assert.True(MeshDaemonController.AreStatusesEqual(MakeStatus(12), MakeStatus(12)));
+        Assert.False(MeshDaemonController.AreStatusesEqual(MakeStatus(12), MakeStatus(25)));
+    }
+
     [Fact]
     public void MeshShareLinkParser_ParsesValidCodesAndDeepLinksAndRejectsUnsafeUrls()
     {

@@ -33,6 +33,9 @@
                 <Setter Property="Foreground" Value="{DynamicResource MintBrush}"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
               </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -48,14 +51,15 @@
                    FontSize="22"
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource TextPrimaryBrush}"/>
-        <TextBlock Text="终端实景配色、外观皮肤、安全剪贴板策略、Windows 桌面集成与 macOS 互通配置备份"
+        <TextBlock Text="终端实景配色与字体、外观皮肤、安全剪贴板策略、Windows 桌面集成与 macOS 互通配置备份"
                    FontSize="12.5"
                    Foreground="{DynamicResource TextSecondaryBrush}"
+                   TextWrapping="Wrap"
                    Margin="0,4,0,0"/>
       </StackPanel>
 
-      <!-- SECTION 1: 7 Built-in Terminal Color Theme Swatches -->
-      <TextBlock Text="内置终端配色方案（7 套实景预览）"
+      <!-- SECTION 1: Built-in Terminal Color Theme Swatches (incl. Adaptive) -->
+      <TextBlock Text="内置终端配色方案（支持跟随系统外观自适应）"
                  FontSize="13.5"
                  FontWeight="SemiBold"
                  Foreground="{DynamicResource TextPrimaryBrush}"
@@ -65,34 +69,101 @@
         <WrapPanel x:Name="TerminalThemesGrid"/>
       </Border>
 
-      <!-- SECTION 2: Appearance Skin -->
-      <TextBlock Text="外观皮肤"
+      <!-- SECTION 2: Appearance Skin & Terminal Typography -->
+      <TextBlock Text="外观皮肤与终端字体"
                  FontSize="13.5"
                  FontWeight="SemiBold"
                  Foreground="{DynamicResource TextPrimaryBrush}"
                  Margin="0,0,0,10"/>
 
-      <Border Style="{StaticResource SettingsCardStyle}" Padding="18,14" Margin="0,0,0,18">
-        <Grid>
-          <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="应用色彩主题" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-            <TextBlock Text="实时切换 SSH Mon 石墨深色（Graphite Dark）与石英浅色（Quartz Light），或跟随 Windows 系统设置。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
-          </StackPanel>
-
-          <Border HorizontalAlignment="Right"
-                  VerticalAlignment="Center"
-                  Padding="3"
-                  CornerRadius="8"
-                  Background="{DynamicResource CanvasBrush}"
-                  BorderBrush="{DynamicResource BorderBrushSubtle}"
-                  BorderThickness="1">
-            <StackPanel Orientation="Horizontal">
-              <RadioButton x:Name="ThemeDarkRadio" GroupName="AppTheme" Style="{StaticResource ThemeSegmentStyle}" Content="石墨深色" Click="OnThemeRadioClick"/>
-              <RadioButton x:Name="ThemeLightRadio" GroupName="AppTheme" Style="{StaticResource ThemeSegmentStyle}" Content="石英浅色" Margin="2,0" Click="OnThemeRadioClick"/>
-              <RadioButton x:Name="ThemeSystemRadio" GroupName="AppTheme" Style="{StaticResource ThemeSegmentStyle}" Content="跟随系统" Click="OnThemeRadioClick"/>
+      <Border Style="{StaticResource SettingsCardStyle}" Padding="18,4" Margin="0,0,0,18">
+        <StackPanel>
+          <!-- App Theme Mode -->
+          <Grid Margin="0,12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="应用色彩主题" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="实时切换 SSH Mon 石墨深色（Graphite Dark）与石英浅色（Quartz Light），或跟随 Windows 系统设置。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-          </Border>
-        </Grid>
+
+            <Border Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Padding="3"
+                    CornerRadius="8"
+                    Background="{DynamicResource CanvasBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="1">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="ThemeDarkRadio" GroupName="AppTheme" Style="{StaticResource ThemeSegmentStyle}" Content="石墨深色" Click="OnThemeRadioClick"/>
+                <RadioButton x:Name="ThemeLightRadio" GroupName="AppTheme" Style="{StaticResource ThemeSegmentStyle}" Content="石英浅色" Margin="2,0" Click="OnThemeRadioClick"/>
+                <RadioButton x:Name="ThemeSystemRadio" GroupName="AppTheme" Style="{StaticResource ThemeSegmentStyle}" Content="跟随系统" Click="OnThemeRadioClick"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Terminal Font Family -->
+          <Grid Margin="0,12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="终端等宽字体" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="自动优先匹配已安装的 Nerd Font（适配 Powerlevel10k 图标）或 Cascadia Mono，也可手动输入本机等宽字体名称。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <ComboBox x:Name="TerminalFontCombo"
+                      Grid.Column="1"
+                      Width="236"
+                      IsEditable="True"
+                      VerticalAlignment="Center"
+                      AutomationProperties.Name="终端等宽字体"
+                      SelectionChanged="OnTerminalFontSelectionChanged"
+                      LostKeyboardFocus="OnTerminalFontLostFocus"
+                      KeyDown="OnTerminalFontKeyDown"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Terminal Font Size -->
+          <Grid Margin="0,12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="终端字号" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="实时调整原生终端字符大小（11–22 pt），所有已打开标签页将即时同步重排。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Slider x:Name="TerminalFontSizeSlider"
+                      Width="148"
+                      Minimum="11"
+                      Maximum="22"
+                      TickFrequency="1"
+                      IsSnapToTickEnabled="True"
+                      Value="13"
+                      VerticalAlignment="Center"
+                      AutomationProperties.Name="终端字号滑块"
+                      ValueChanged="OnTerminalFontSizeChanged"/>
+              <TextBlock x:Name="TerminalFontSizeText"
+                         Text="13 pt"
+                         Width="46"
+                         TextAlignment="Right"
+                         VerticalAlignment="Center"
+                         FontSize="12"
+                         FontWeight="SemiBold"
+                         FontFamily="{StaticResource MonoFont}"
+                         Typography.NumeralAlignment="Tabular"
+                         Foreground="{DynamicResource TextPrimaryBrush}"
+                         Margin="8,0,0,0"/>
+            </StackPanel>
+          </Grid>
+        </StackPanel>
       </Border>
 
       <!-- SECTION 3: Terminal & Connection Behavior -->
@@ -106,87 +177,130 @@
         <StackPanel>
           <!-- Copy on select -->
           <Grid Margin="0,11">
-            <StackPanel>
-              <TextBlock Text="划词自动复制" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="在终端内拖动选中文本后立即写入 Windows 剪贴板，无需再按 Ctrl+Shift+C。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="划词自动复制" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="在终端内拖动选中文本后立即写入 Windows 剪贴板，无需再按 Ctrl+Shift+C。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="CopyOnSelectToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="CopyOnSelectToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Right click paste -->
           <Grid Margin="0,11">
-            <StackPanel>
-              <TextBlock Text="右键直接粘贴" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="在终端空白区域单击鼠标右键时直接粘贴剪贴板内容（贴合 Windows Terminal / PuTTY 习惯）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="右键直接粘贴" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="在终端空白区域单击鼠标右键时直接粘贴剪贴板内容（贴合 Windows Terminal / PuTTY 习惯）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="RightClickPasteToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="RightClickPasteToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Multiline paste guard -->
           <Grid Margin="0,11">
-            <StackPanel>
-              <TextBlock Text="多行粘贴安全确认" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="粘贴包含换行符的多行命令前弹出预览确认，防止误执行危险脚本。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="多行粘贴安全确认" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="粘贴包含换行符的多行命令前弹出预览确认，防止误执行危险脚本。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="ConfirmMultilineToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="ConfirmMultilineToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Safe Write-Only OSC 52 -->
           <Grid Margin="0,11">
-            <StackPanel>
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="安全只写 OSC 52 剪贴板" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="安全只写 OSC 52 剪贴板" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                 <Border Margin="8,0,0,0" Padding="6,1" CornerRadius="6" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
                   <TextBlock Text="仅允许写入" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
                 </Border>
-              </StackPanel>
-              <TextBlock Text="允许远端 tmux / vim / neovim 通过 OSC 52 复制文本到本机剪贴板，严格拒绝远端读取剪贴板请求。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+              </WrapPanel>
+              <TextBlock Text="允许远端 tmux / vim / neovim 通过 OSC 52 复制文本到本机剪贴板，严格拒绝远端读取剪贴板请求。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="Osc52Toggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="Osc52Toggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Alt as Meta Key -->
+          <Grid Margin="0,11">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="将 Alt 键作为 Meta 键发送" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="启用后按 Alt+B / Alt+F / Alt+Backspace 等组合键向远端发送 ESC 前缀，贴合 Bash / Zsh / Emacs 快捷键习惯。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <CheckBox x:Name="AltAsMetaKeyToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Auto Reconnect -->
           <Grid Margin="0,11">
-            <StackPanel>
-              <TextBlock Text="断线自动重连（指数退避）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="在网络切换或电脑休眠唤醒后自动重连监控与终端通道，认证失败或指纹变化时立即安全暂停。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="断线自动重连（指数退避）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="在网络切换或电脑休眠唤醒后自动重连监控与终端通道，认证失败或指纹变化时立即安全暂停。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="AutoReconnectToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="AutoReconnectToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Anti-idle -->
           <Grid Margin="0,11">
-            <StackPanel>
-              <TextBlock Text="SSH 防闲置保活 (KeepAlive)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="定期发送轻量心跳包，防止企业防火墙或 NAT 路由器回收长时间静默的 SSH 会话。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="SSH 防闲置保活 (KeepAlive)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="定期发送轻量心跳包，防止企业防火墙或 NAT 路由器回收长时间静默的 SSH 会话。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="AntiIdleToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="AntiIdleToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Direct SSH Proxy-TUN Bypass -->
           <Grid Margin="0,11">
-            <StackPanel Margin="0,0,16,0">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="直连 SSH 自动绕过本机代理 TUN" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="直连 SSH 自动绕过本机代理 TUN" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                 <Border Margin="8,0,0,0" Padding="6,1" CornerRadius="6" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
                   <TextBlock Text="仅代理型 TUN" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
                 </Border>
-              </StackPanel>
+              </WrapPanel>
               <TextBlock Text="检测到 Clash / Mihomo / v2rayN 等全局代理 TUN 时，直连 SSH/SFTP/监控绑定物理网卡直出（不干扰企业 VPN，也不覆盖 ~/.ssh/config 的 ProxyCommand / ProxyJump）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="SshDirectBypassTunToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="SshDirectBypassTunToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
         </StackPanel>
       </Border>
@@ -202,33 +316,88 @@
         <StackPanel>
           <!-- Bottom-right Desktop Floating Capsule -->
           <Grid Margin="0,11">
-            <StackPanel Margin="0,0,16,0">
-              <TextBlock Text="右下角桌面悬浮微条" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="在右下角任务栏上方常驻显示实时主机监控胶囊（滚轮切主机、左键呼出飞出中心、Shift+拖动调整位置）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="右下角桌面悬浮微条" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="在右下角任务栏上方常驻显示实时主机监控胶囊（滚轮切主机、左键呼出飞出中心、直接拖动调整位置并持久化）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="TaskbarCompanionToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="TaskbarCompanionToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Taskbar Companion Auto-Carousel -->
+          <Grid Margin="0,11">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="悬浮微条自动轮播主机" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="按设定间隔自动切换展示所有在线监控主机，鼠标悬停或隐藏微条时自动暂停轮播。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <CheckBox x:Name="CarouselEnabledToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
+
+          <!-- Taskbar Companion Carousel Interval -->
+          <Grid x:Name="CarouselIntervalRow" Margin="0,11">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="悬浮微条轮播间隔" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="设置任务栏微条自动切换下一台主机的时间间隔（也可在微条右键菜单随时切换）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Border Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Padding="3"
+                    CornerRadius="8"
+                    Background="{DynamicResource CanvasBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSubtle}"
+                    BorderThickness="1">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="CarouselInterval5Radio" GroupName="CarouselInterval" Tag="5" Style="{StaticResource ThemeSegmentStyle}" Padding="10,5" Content="5 秒" Click="OnCarouselIntervalClick"/>
+                <RadioButton x:Name="CarouselInterval10Radio" GroupName="CarouselInterval" Tag="10" Style="{StaticResource ThemeSegmentStyle}" Padding="10,5" Content="10 秒" Margin="2,0,0,0" Click="OnCarouselIntervalClick"/>
+                <RadioButton x:Name="CarouselInterval15Radio" GroupName="CarouselInterval" Tag="15" Style="{StaticResource ThemeSegmentStyle}" Padding="10,5" Content="15 秒" Margin="2,0,0,0" Click="OnCarouselIntervalClick"/>
+                <RadioButton x:Name="CarouselInterval30Radio" GroupName="CarouselInterval" Tag="30" Style="{StaticResource ThemeSegmentStyle}" Padding="10,5" Content="30 秒" Margin="2,0,0,0" Click="OnCarouselIntervalClick"/>
+              </StackPanel>
+            </Border>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Right-edge Auto-Hide Monitoring Drawer -->
           <Grid Margin="0,11">
-            <StackPanel Margin="0,0,16,0">
-              <TextBlock Text="屏幕边缘自动隐藏监控抽屉" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="屏幕边缘自动隐藏监控抽屉" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
               <TextBlock Text="在屏幕最外缘贴边驻留微光指示条，悬停片刻或点击滑出监控抽屉（默认停靠多屏最右侧外缘，防止跨屏误触）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="EdgeDrawerToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="EdgeDrawerToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <!-- Edge Drawer Multi-Monitor Dock Position -->
           <Grid Margin="0,11">
-            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-              <TextBlock Text="边缘抽屉停靠位置（多屏适配）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="边缘抽屉停靠位置（多屏适配）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
               <TextBlock Text="如果右侧接了扩展屏，建议选择「最右侧外缘」或「最左侧外缘」，避免鼠标跨屏时滑过触发。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <Border HorizontalAlignment="Right"
+            <Border Grid.Column="1"
                     VerticalAlignment="Center"
                     Padding="3"
                     CornerRadius="8"
@@ -247,11 +416,15 @@
 
           <!-- Reset Floating Window Positions -->
           <Grid Margin="0,11">
-            <StackPanel Margin="0,0,16,0">
-              <TextBlock Text="重置悬浮窗口位置" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="重置悬浮窗口位置" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
               <TextBlock Text="将右下角悬浮微条、侧边抽屉与全部独立浮窗恢复到默认贴边位置（任务栏上方）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <Button HorizontalAlignment="Right" VerticalAlignment="Center"
+            <Button Grid.Column="1" VerticalAlignment="Center"
                     Style="{StaticResource OutlineButtonStyle}" Content="重置位置"
                     Click="OnResetPositionsClick"/>
           </Grid>
@@ -259,26 +432,34 @@
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <Grid Margin="0,11">
-            <StackPanel>
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="全局快捷键唤醒桌面驻留" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="全局快捷键唤醒桌面驻留" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                 <Border Margin="8,0,0,0" Padding="7,1" CornerRadius="5" Background="{DynamicResource CardElevatedBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1" VerticalAlignment="Center">
                   <TextBlock Text="Ctrl + Alt + M" FontSize="10.5" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextPrimaryBrush}"/>
                 </Border>
-              </StackPanel>
-              <TextBlock Text="在任意应用或全屏界面下按 Ctrl+Alt+M 一键呼出或隐藏 SSH Mon 舰队飞出中心。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+              </WrapPanel>
+              <TextBlock Text="在任意应用或全屏界面下按 Ctrl+Alt+M 一键呼出或隐藏 SSH Mon 舰队飞出中心。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="GlobalHotKeyToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="GlobalHotKeyToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
           <Grid Margin="0,11">
-            <StackPanel>
-              <TextBlock Text="随 Windows 登录自动启动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="写入 HKCU Run 启动项，登录后静默驻留系统托盘与桌面悬浮微条。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="随 Windows 登录自动启动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="写入 HKCU Run 启动项，登录后静默驻留系统托盘与桌面悬浮微条。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="LaunchAtStartupToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="LaunchAtStartupToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
         </StackPanel>
       </Border>
@@ -294,16 +475,20 @@
         <StackPanel>
           <!-- Cloud Sync Plan A -->
           <Grid Margin="0,12">
-            <StackPanel Margin="0,0,16,0">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="跨端云同步 (Plan A 脱敏指标)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="跨端云同步 (Plan A 脱敏指标)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                 <Border x:Name="CloudSyncBadge" Margin="8,0,0,0" Padding="7,1" CornerRadius="8" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
                   <TextBlock x:Name="CloudSyncBadgeText" Text="已开启" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
                 </Border>
-              </StackPanel>
+              </WrapPanel>
               <TextBlock Text="仅通过 sshmon-netd 上报脱敏标量指标（CPU/内存/温度/网速），绝不上传 SSH 密码、私钥或私网地址，与 macOS / 移动端 Watch 视图实时互通。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="CloudSyncToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
+            <CheckBox x:Name="CloudSyncToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnBehaviorToggleClick"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
@@ -311,17 +496,21 @@
           <!-- macOS 100% Compatible JSON Import/Export -->
           <StackPanel Margin="0,14,0,14">
             <Grid>
-              <StackPanel Margin="0,0,16,0">
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="与 macOS 100% 互通的脱敏 JSON 配置导入 / 导出" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                <WrapPanel VerticalAlignment="Center">
+                  <TextBlock Text="与 macOS 100% 互通的脱敏 JSON 配置导入 / 导出" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                   <Border Margin="8,0,0,0" Padding="7,1" CornerRadius="8" Background="{DynamicResource BlueSoftBrush}" VerticalAlignment="Center">
                     <TextBlock Text="零明文凭据" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource BlueBrush}"/>
                   </Border>
-                </StackPanel>
+                </WrapPanel>
                 <TextBlock Text="导出服务器列表、跳板通道与仪表板布局（完全遵循 macOS SSH Mon JSON Schema，自动剥离所有密码与私钥内容）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
               </StackPanel>
 
-              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Style="{StaticResource OutlineButtonStyle}" Content="导入 JSON..." Margin="0,0,8,0" Click="OnImportConfigClick"/>
                 <Button Style="{StaticResource AccentButtonStyle}" Content="导出配置 JSON" Click="OnExportConfigClick"/>
               </StackPanel>

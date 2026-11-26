@@ -20,6 +20,7 @@ using SSHMon.Core.Models;
 using SSHMon.Core.Persistence;
 using SSHMon.Core.Security;
 using SSHMon.Core.Ssh;
+using SSHMon.Terminal.Controls;
 using SSHMon.Terminal.State;
 using CoreSshOptions = SSHMon.Core.Ssh.SshConnectionOptions;
 using TermSshOptions = SSHMon.Terminal.Transport.SshConnectionOptions;
@@ -52,16 +53,26 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     private readonly DemoFleetService _demoFleet;
     private readonly PowerAndNetworkWatcher _powerWatcher;
     private readonly ConcurrentDictionary<Guid, MonitorSlot> _monitorSlots = new();
+    private readonly ConcurrentDictionary<Guid, string> _ephemeralPasswords = new();
+    private readonly SemaphoreSlim _interactionLock = new(1, 1);
+    private readonly object _hostSnapshotLock = new();
+    private readonly object _tabSnapshotLock = new();
+
+    private List<HostItemViewModel> _hostSnapshot = [];
+    private List<TerminalTabViewModel> _tabSnapshot = [];
 
     private AppSettings _settings;
     private bool _isDemoMode;
     private bool _isDarkTheme = true;
     private AppThemeMode _themeMode = AppThemeMode.Dark;
-    private string _selectedTerminalThemeId = TerminalThemes.SshMonGraphite.Id;
+    private string _selectedTerminalThemeId = TerminalThemes.AdaptiveThemeId;
+    private string _terminalFontFamily = NativeTerminalFontResolver.AutoFontId;
+    private double _terminalFontSize = NativeTerminalFontResolver.DefaultFontSize;
     private bool _copyOnSelect = true;
     private bool _rightClickPaste = true;
     private bool _confirmMultilinePaste = true;
     private bool _allowOsc52Clipboard = true;
+    private bool _altAsMetaKey = true;
     private bool _autoReconnect = true;
     private bool _antiIdleEnabled = true;
     private bool _launchAtStartup;
@@ -69,10 +80,16 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     private bool _taskbarCompanionEnabled = true;
     private bool _edgeDrawerEnabled = true;
     private string _edgeDrawerDockMode = "OuterRight";
+    private bool _carouselEnabled = true;
+    private int _carouselIntervalSeconds = 5;
+    private IReadOnlyList<WorkspaceColumn> _workspaceColumnOrderList = WorkspaceColumnOrder.DefaultOrder;
     private bool _clickThroughEnabled;
     private bool _preventSleepEnabled;
     private bool _cloudSyncEnabled = true;
     private bool _sshDirectBypassTun = true;
+    private bool _isSftpVisible;
+    private bool _saveFailureToastSent;
+    private bool _systemThemeHooked;
 
     private MeshDaemonStatus? _meshStatus;
     private string _backupStatusMessage = string.Empty;
@@ -104,15 +121,20 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     public event Action<string>? OnEdgeDrawerDockModeChanged;
     public event Action<bool>? OnClickThroughChanged;
 
-    // Dialog hooks set by WorkspaceWindow
+    // Dialog hooks set by App.xaml.cs (owner-resolving) or WorkspaceWindow
     public Func<SshAuthenticationRequest, Task<SshAuthenticationResponse>>? InteractiveAuthPromptHandler { get; set; }
-    public Func<ServerDefinition?, string?, Task<(ServerDefinition Server, string? Password, bool Remember, bool ConnectNow)?>>? ServerEditorHandler { get; set; }
+    public Func<ServerDefinition?, string?, Task<(ServerDefinition Server, string? Password, bool Remember, bool ConnectNow, bool CompactWidget)?>>? ServerEditorHandler { get; set; }
 
     public AppViewModel()
     {
         _dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
         _settingsStore = new AppSettingsStore();
         _settings = _settingsStore.Load();
+        if (_settingsStore.LastLoadFailed)
+        {
+            _backupStatusMessage = $"配置文件读取异常，已保留原文件与备份：{_settingsStore.LastLoadError ?? "请检查 settings.json"}";
+        }
+
         _historyStore = new HistoryStore();
         _alertEvaluator = new AlertEvaluator(AlertRule.FromConfig(_settings.AlertRules));
         _credentialStore = new WindowsCredentialStore(new DpapiCredentialStore());
@@ -126,7 +148,28 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
         SftpPane = new SftpPaneViewModel();
 
+        // Hydrate all persisted preferences BEFORE any window is constructed (eliminates theme flash!)
         _themeMode = _settings.DefaultPanelPreferences.Appearance;
+        _isDarkTheme = ResolveIsDarkTheme(_themeMode);
+        _selectedTerminalThemeId = TerminalThemes.GetById(_settings.TerminalThemeId).Id;
+        _terminalFontFamily = string.IsNullOrWhiteSpace(_settings.TerminalFontFamily)
+            ? NativeTerminalFontResolver.AutoFontId
+            : _settings.TerminalFontFamily.Trim();
+        _terminalFontSize = NativeTerminalFontResolver.ClampFontSize(_settings.TerminalFontSize);
+        _copyOnSelect = _settings.CopyOnSelect;
+        _rightClickPaste = _settings.RightClickPaste;
+        _confirmMultilinePaste = _settings.ConfirmMultilinePaste;
+        _allowOsc52Clipboard = _settings.AllowOsc52Clipboard;
+        _altAsMetaKey = _settings.AltAsMetaKey;
+        _autoReconnect = _settings.AutoReconnect;
+        _antiIdleEnabled = _settings.AntiIdleEnabled;
+        _globalHotKeyEnabled = _settings.GlobalHotKeyEnabled;
+        _taskbarCompanionEnabled = _settings.TaskbarCompanionEnabled;
+        _edgeDrawerEnabled = _settings.EdgeDrawerEnabled;
+        _edgeDrawerDockMode = NormalizeEdgeDockMode(_settings.EdgeDrawerDockMode);
+        _carouselEnabled = _settings.DockPreferences.CarouselEnabled;
+        _carouselIntervalSeconds = Math.Clamp((int)Math.Round(_settings.DockPreferences.CarouselInterval), 2, 60);
+        _workspaceColumnOrderList = WorkspaceColumnOrder.Normalize(_settings.DefaultPanelPreferences.WorkspaceColumnOrderList);
         _cloudSyncEnabled = _settings.CloudSnapshotSyncEnabled;
         _preventSleepEnabled = _settings.PreventSleepWhenConnector;
         _sshDirectBypassTun = _settings.SshDirectBypassTun;
@@ -134,7 +177,12 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         if (OperatingSystem.IsWindows())
         {
             _launchAtStartup = new StartupRegistryService().IsEnabled();
+            SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
+            _systemThemeHooked = true;
         }
+
+        HostItems.CollectionChanged += (_, _) => UpdateHostSnapshot();
+        Tabs.CollectionChanged += (_, _) => UpdateTabSnapshot();
 
         WireCoreEvents();
     }
@@ -150,12 +198,30 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     public ObservableCollection<TerminalTabViewModel> Tabs { get; } = [];
     public SftpPaneViewModel SftpPane { get; }
 
+    public bool IsSftpVisible
+    {
+        get => _isSftpVisible;
+        set => SetSftpVisible(value);
+    }
+
+    public void SetSftpVisible(bool visible)
+    {
+        bool changed = SetField(ref _isSftpVisible, visible, nameof(IsSftpVisible));
+        if (visible && SelectedHost is { } h)
+        {
+            if (changed || SftpPane.ActiveHost?.Id != h.Id || !SftpPane.IsConnected)
+            {
+                _ = SyncSftpToHostAsync(h, ActiveTab?.Host.Id == h.Id ? ActiveTab.CurrentDirectory : null);
+            }
+        }
+    }
+
     public HostItemViewModel? SelectedHost
     {
         get => _selectedHost;
         set
         {
-            if (SetField(ref _selectedHost, value) && value is not null)
+            if (SetField(ref _selectedHost, value) && value is not null && _isSftpVisible)
             {
                 _ = SyncSftpToHostAsync(value, ActiveTab?.Host.Id == value.Id ? ActiveTab.CurrentDirectory : null);
             }
@@ -178,7 +244,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                 _activeTab.IsActive = true;
                 if (ReferenceEquals(_secondaryTab, _activeTab))
                 {
-                    SecondaryTab = Tabs.FirstOrDefault(t => !ReferenceEquals(t, _activeTab));
+                    SecondaryTab = Tabs.FirstOrDefault(t => t.OwnerWindowId == Guid.Empty && !ReferenceEquals(t, _activeTab));
                 }
                 SelectedHost = _activeTab.Host;
             }
@@ -216,7 +282,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             {
                 if (_isSplitView && _secondaryTab is null)
                 {
-                    SecondaryTab = Tabs.FirstOrDefault(t => !ReferenceEquals(t, _activeTab));
+                    SecondaryTab = Tabs.FirstOrDefault(t => t.OwnerWindowId == Guid.Empty && !ReferenceEquals(t, _activeTab));
                 }
                 if (_secondaryTab is not null)
                 {
@@ -233,7 +299,10 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     }
 
     public bool HasTabs => Tabs.Count > 0;
-    public bool HasActiveNonDemoTerminals => Tabs.Any(t => !t.IsDemo && (t.IsConnected || t.IsConnecting));
+    public bool HasActiveNonDemoTerminals => GetTabSnapshot().Any(t => !t.IsDemo && (t.IsConnected || t.IsConnecting));
+
+    public bool HasActiveNonDemoTerminalsForWindow(Guid ownerWindowId) =>
+        GetTabSnapshot().Any(t => t.OwnerWindowId == ownerWindowId && !t.IsDemo && (t.IsConnected || t.IsConnecting));
 
     // -------------------------------------------------------------------------
     // IAppShellBridge Properties
@@ -278,6 +347,39 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             string normalized = TerminalThemes.GetById(value).Id;
             if (SetField(ref _selectedTerminalThemeId, normalized))
             {
+                PersistSettings(s => s with { TerminalThemeId = normalized });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
+    }
+
+    public string TerminalFontFamily
+    {
+        get => _terminalFontFamily;
+        set
+        {
+            string normalized = string.IsNullOrWhiteSpace(value)
+                ? NativeTerminalFontResolver.AutoFontId
+                : value.Trim();
+            if (SetField(ref _terminalFontFamily, normalized))
+            {
+                PersistSettings(s => s with { TerminalFontFamily = normalized });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
+    }
+
+    public double TerminalFontSize
+    {
+        get => _terminalFontSize;
+        set
+        {
+            double clamped = NativeTerminalFontResolver.ClampFontSize(value);
+            if (Math.Abs(_terminalFontSize - clamped) > 0.01)
+            {
+                _terminalFontSize = clamped;
+                OnPropertyChanged();
+                PersistSettings(s => s with { TerminalFontSize = clamped });
                 PushTerminalSettingsToAllTabs();
             }
         }
@@ -286,37 +388,91 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     public bool CopyOnSelect
     {
         get => _copyOnSelect;
-        set { if (SetField(ref _copyOnSelect, value)) PushTerminalSettingsToAllTabs(); }
+        set
+        {
+            if (SetField(ref _copyOnSelect, value))
+            {
+                PersistSettings(s => s with { CopyOnSelect = value });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
     }
 
     public bool RightClickPaste
     {
         get => _rightClickPaste;
-        set { if (SetField(ref _rightClickPaste, value)) PushTerminalSettingsToAllTabs(); }
+        set
+        {
+            if (SetField(ref _rightClickPaste, value))
+            {
+                PersistSettings(s => s with { RightClickPaste = value });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
     }
 
     public bool ConfirmMultilinePaste
     {
         get => _confirmMultilinePaste;
-        set { if (SetField(ref _confirmMultilinePaste, value)) PushTerminalSettingsToAllTabs(); }
+        set
+        {
+            if (SetField(ref _confirmMultilinePaste, value))
+            {
+                PersistSettings(s => s with { ConfirmMultilinePaste = value });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
     }
 
     public bool AllowOsc52Clipboard
     {
         get => _allowOsc52Clipboard;
-        set { if (SetField(ref _allowOsc52Clipboard, value)) PushTerminalSettingsToAllTabs(); }
+        set
+        {
+            if (SetField(ref _allowOsc52Clipboard, value))
+            {
+                PersistSettings(s => s with { AllowOsc52Clipboard = value });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
+    }
+
+    public bool AltAsMetaKey
+    {
+        get => _altAsMetaKey;
+        set
+        {
+            if (SetField(ref _altAsMetaKey, value))
+            {
+                PersistSettings(s => s with { AltAsMetaKey = value });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
     }
 
     public bool AutoReconnect
     {
         get => _autoReconnect;
-        set => SetField(ref _autoReconnect, value);
+        set
+        {
+            if (SetField(ref _autoReconnect, value))
+            {
+                PersistSettings(s => s with { AutoReconnect = value });
+            }
+        }
     }
 
     public bool AntiIdleEnabled
     {
         get => _antiIdleEnabled;
-        set => SetField(ref _antiIdleEnabled, value);
+        set
+        {
+            if (SetField(ref _antiIdleEnabled, value))
+            {
+                PersistSettings(s => s with { AntiIdleEnabled = value });
+                PushTerminalSettingsToAllTabs();
+            }
+        }
     }
 
     public bool LaunchAtStartup
@@ -324,6 +480,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         get => _launchAtStartup;
         set
         {
+            if (_launchAtStartup == value) return;
             if (OperatingSystem.IsWindows())
             {
                 new StartupRegistryService().SetEnabled(value);
@@ -339,6 +496,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         {
             if (SetField(ref _globalHotKeyEnabled, value))
             {
+                PersistSettings(s => s with { GlobalHotKeyEnabled = value });
                 OnGlobalHotKeyChanged?.Invoke(value);
             }
         }
@@ -351,6 +509,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         {
             if (SetField(ref _taskbarCompanionEnabled, value))
             {
+                PersistSettings(s => s with { TaskbarCompanionEnabled = value });
                 OnTaskbarCompanionChanged?.Invoke(value);
             }
         }
@@ -363,6 +522,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         {
             if (SetField(ref _edgeDrawerEnabled, value))
             {
+                PersistSettings(s => s with { EdgeDrawerEnabled = value });
                 OnEdgeDrawerChanged?.Invoke(value);
             }
         }
@@ -373,11 +533,53 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         get => _edgeDrawerDockMode;
         set
         {
-            string normalized = value is "OuterLeft" or "PrimaryRight" ? value : "OuterRight";
+            string normalized = NormalizeEdgeDockMode(value);
             if (SetField(ref _edgeDrawerDockMode, normalized))
             {
+                PersistSettings(s => s with { EdgeDrawerDockMode = normalized });
                 OnEdgeDrawerDockModeChanged?.Invoke(normalized);
             }
+        }
+    }
+
+    public bool CarouselEnabled
+    {
+        get => _carouselEnabled;
+        set
+        {
+            if (SetField(ref _carouselEnabled, value))
+            {
+                PersistSettings(s => s with { DockPreferences = s.DockPreferences with { CarouselEnabled = value } });
+            }
+        }
+    }
+
+    public int CarouselIntervalSeconds
+    {
+        get => _carouselIntervalSeconds;
+        set
+        {
+            int clamped = Math.Clamp(value, 2, 60);
+            if (SetField(ref _carouselIntervalSeconds, clamped))
+            {
+                PersistSettings(s => s with { DockPreferences = s.DockPreferences with { CarouselInterval = clamped } });
+            }
+        }
+    }
+
+    public IReadOnlyList<WorkspaceColumn> WorkspaceColumnOrderList
+    {
+        get => _workspaceColumnOrderList;
+        set
+        {
+            var normalized = WorkspaceColumnOrder.Normalize(value);
+            if (_workspaceColumnOrderList.SequenceEqual(normalized)) return;
+            _workspaceColumnOrderList = normalized;
+            OnPropertyChanged();
+            PersistSettings(s => s with
+            {
+                DefaultPanelPreferences = s.DefaultPanelPreferences with { WorkspaceColumnOrderList = normalized }
+            });
         }
     }
 
@@ -539,6 +741,73 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     public void SetDetachedCount(int count) => Dispatch(() => DetachedCount = Math.Max(0, count));
 
     // -------------------------------------------------------------------------
+    // Workspace & Floating Persistence Helpers
+    // -------------------------------------------------------------------------
+
+    public AppSettings GetSettingsSnapshot() => _settings;
+
+    public void SaveWorkspaceLayout(
+        double? left,
+        double? top,
+        double? width,
+        double? height,
+        bool maximized,
+        double leftSidebarWidth,
+        double rightMonitorWidth,
+        double sftpPaneWidth,
+        bool leftCollapsed,
+        bool rightCollapsed,
+        bool sftpOpen)
+    {
+        PersistSettings(s => s with
+        {
+            WorkspaceLeft = left,
+            WorkspaceTop = top,
+            WorkspaceWidth = width,
+            WorkspaceHeight = height,
+            WorkspaceMaximized = maximized,
+            LeftSidebarWidth = leftSidebarWidth,
+            RightMonitorWidth = rightMonitorWidth,
+            SftpPaneWidth = sftpPaneWidth,
+            LeftSidebarCollapsed = leftCollapsed,
+            RightMonitorCollapsed = rightCollapsed,
+            SftpPaneOpen = sftpOpen
+        });
+    }
+
+    public void SaveTaskbarCompanionPosition(double? left, double? top)
+    {
+        PersistSettings(s => s with
+        {
+            TaskbarCompanionLeft = left,
+            TaskbarCompanionTop = top
+        });
+    }
+
+    public void SaveDetachedWidgetPlacement(Guid hostId, DetachedWidgetPlacement placement)
+    {
+        var clean = placement.Sanitize();
+        PersistSettings(s =>
+        {
+            var dict = new Dictionary<Guid, DetachedWidgetPlacement>(s.DetachedWidgetStates)
+            {
+                [hostId] = clean
+            };
+            return s with { DetachedWidgetStates = dict };
+        });
+    }
+
+    public DetachedWidgetPlacement? GetDetachedWidgetPlacement(Guid hostId) =>
+        _settings.DetachedWidgetStates.TryGetValue(hostId, out var placement) ? placement : null;
+
+    public void SetDetachedHostIds(IEnumerable<Guid> hostIds)
+    {
+        if (IsDemoMode) return;
+        var list = hostIds.Distinct().ToList();
+        PersistSettings(s => s with { DetachedHostIds = list });
+    }
+
+    // -------------------------------------------------------------------------
     // Lifecycle & Initialization
     // -------------------------------------------------------------------------
 
@@ -557,15 +826,18 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             catch { }
         }
 
-        ApplyTheme(_themeMode);
         _powerWatcher.Start();
 
         _meshController.SetCloudSnapshotSyncEnabled(_cloudSyncEnabled);
         _meshController.SetPreventSleepWhenConnector(_preventSleepEnabled);
         _meshController.SnapshotCollector = CollectMeshScalarSnapshots;
 
-        bool enterDemo = forceDemo;
-        if (enterDemo)
+        if (_settingsStore.LastLoadFailed && !string.IsNullOrWhiteSpace(_backupStatusMessage))
+        {
+            OnSendToast?.Invoke("配置文件异常保护", _backupStatusMessage);
+        }
+
+        if (forceDemo)
         {
             await EnterDemoModeAsync().ConfigureAwait(false);
         }
@@ -607,7 +879,8 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         await StopAllRealMonitorsAsync().ConfigureAwait(false);
         await CloseAllTabsAsync().ConfigureAwait(false);
 
-        Dispatch(() =>
+        HostItemViewModel? firstHost = null;
+        await InvokeOnUiAsync(() =>
         {
             IsDemoMode = true;
             Hosts.Clear();
@@ -633,16 +906,17 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                 Hosts.Add(vm);
             }
 
-            SelectedHost = HostItems.FirstOrDefault();
+            firstHost = HostItems.FirstOrDefault();
+            SelectedHost = firstHost;
             MeshStatus = _demoFleet.DemoMeshStatus;
             NotifyFleetCounts();
-        });
+        }).ConfigureAwait(false);
 
         _demoFleet.Start();
 
-        if (HostItems.FirstOrDefault() is { } first)
+        if (firstHost is not null)
         {
-            await OpenTerminalTabAsync(first.Id, focus: true).ConfigureAwait(false);
+            await OpenTerminalTabAsync(firstHost.Id, focus: true).ConfigureAwait(false);
         }
     }
 
@@ -654,7 +928,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         var orderedIds = _settings.DockPreferences.OrderedIds(_settings.Servers.Select(s => s.Id));
         var serverMap = _settings.Servers.ToDictionary(s => s.Id);
 
-        Dispatch(() =>
+        await InvokeOnUiAsync(() =>
         {
             IsDemoMode = false;
             Hosts.Clear();
@@ -678,10 +952,10 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             SelectedHost = HostItems.FirstOrDefault();
             MeshStatus = _meshController.Status;
             NotifyFleetCounts();
-        });
+        }).ConfigureAwait(false);
 
         // Start monitoring configured real servers (rate-limited by HandshakeLimiter)
-        foreach (var host in HostItems.ToList())
+        foreach (var host in GetHostSnapshot())
         {
             _ = StartMonitoringAsync(host.Id);
         }
@@ -707,7 +981,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             if (string.Equals(uri.Host, "host", StringComparison.OrdinalIgnoreCase))
             {
                 string key = uri.AbsolutePath.Trim('/');
-                var match = HostItems.FirstOrDefault(h =>
+                var match = GetHostSnapshot().FirstOrDefault(h =>
                     h.Id.ToString("D").Equals(key, StringComparison.OrdinalIgnoreCase)
                     || h.DisplayName.Equals(key, StringComparison.OrdinalIgnoreCase));
                 if (match is not null)
@@ -724,22 +998,29 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     }
 
     // -------------------------------------------------------------------------
-    // Terminal Tabs, Split View & Broadcast Input
+    // Terminal Tabs, Multi-Window Ownership, Split View & Broadcast Input
     // -------------------------------------------------------------------------
 
-    public async Task<TerminalTabViewModel?> OpenTerminalTabAsync(Guid hostId, bool focus = true, bool forceNewTab = false)
+    public async Task<TerminalTabViewModel?> OpenTerminalTabAsync(
+        Guid hostId,
+        bool focus = true,
+        bool forceNewTab = false,
+        Guid? ownerWindowId = null,
+        string? initialDirectory = null)
     {
-        var host = HostItems.FirstOrDefault(h => h.Id == hostId);
+        var host = GetHostSnapshot().FirstOrDefault(h => h.Id == hostId);
         if (host is null) return null;
 
-        if (!forceNewTab)
+        Guid resolvedOwner = ownerWindowId ?? Guid.Empty;
+
+        if (!forceNewTab && string.IsNullOrWhiteSpace(initialDirectory))
         {
-            var existing = Tabs.FirstOrDefault(t => t.Host.Id == hostId);
+            var existing = GetTabSnapshot().FirstOrDefault(t => t.Host.Id == hostId && t.OwnerWindowId == resolvedOwner);
             if (existing is not null)
             {
                 if (focus)
                 {
-                    Dispatch(() => ActiveTab = existing);
+                    Dispatch(() => ActivateTabForWindowOnUi(existing));
                 }
                 return existing;
             }
@@ -748,7 +1029,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         TerminalTabViewModel? tab = null;
         await InvokeOnUiAsync(() =>
         {
-            var theme = TerminalThemes.GetById(_selectedTerminalThemeId);
+            var theme = TerminalThemes.Resolve(_selectedTerminalThemeId, _isDarkTheme);
             tab = new TerminalTabViewModel(
                 host: host,
                 isDemo: IsDemoMode,
@@ -761,20 +1042,37 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                     ? JumpChannels.FirstOrDefault(j => j.Id == jid)
                     : null,
                 sshOptionsResolver: ResolveTerminalSshOptionsAsync,
-                meshControlEndpointProvider: () => _meshController.ControlSocketPath);
+                meshControlEndpointProvider: () => _meshController.ControlSocketPath,
+                fontFamily: _terminalFontFamily,
+                fontSize: _terminalFontSize,
+                altAsMetaKey: _altAsMetaKey,
+                keepAliveEnabled: _antiIdleEnabled,
+                initialDirectory: initialDirectory)
+            {
+                OwnerWindowId = resolvedOwner
+            };
 
             tab.DirectoryChanged += OnTabDirectoryChanged;
             tab.UserInputBroadcastCandidate += OnTabUserInputBroadcastCandidate;
 
             Tabs.Add(tab);
-            if (focus || ActiveTab is null)
+
+            if (resolvedOwner == Guid.Empty)
             {
-                ActiveTab = tab;
+                if (focus || ActiveTab is null)
+                {
+                    ActiveTab = tab;
+                }
+                else if (IsSplitView && SecondaryTab is null)
+                {
+                    SecondaryTab = tab;
+                }
             }
-            else if (IsSplitView && SecondaryTab is null)
+            else if (focus || Tabs.Count(t => t.OwnerWindowId == resolvedOwner) == 1)
             {
-                SecondaryTab = tab;
+                ActivateTabForWindowOnUi(tab);
             }
+
             OnPropertyChanged(nameof(HasTabs));
             OnPropertyChanged(nameof(HasActiveNonDemoTerminals));
         }).ConfigureAwait(false);
@@ -797,19 +1095,36 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             int idx = Tabs.IndexOf(tab);
             if (idx < 0) return;
 
+            Guid ownerId = tab.OwnerWindowId;
+            bool wasActiveSecondaryWindowTab = ownerId != Guid.Empty && tab.IsActive;
+
             Tabs.RemoveAt(idx);
+
             if (ReferenceEquals(ActiveTab, tab))
             {
-                ActiveTab = Tabs.Count > 0 ? Tabs[Math.Min(idx, Tabs.Count - 1)] : null;
+                var primaryTabs = Tabs.Where(t => t.OwnerWindowId == Guid.Empty).ToList();
+                ActiveTab = primaryTabs.Count > 0
+                    ? primaryTabs[Math.Min(idx, primaryTabs.Count - 1)]
+                    : null;
             }
             if (ReferenceEquals(SecondaryTab, tab))
             {
-                SecondaryTab = Tabs.FirstOrDefault(t => !ReferenceEquals(t, ActiveTab));
+                SecondaryTab = Tabs.FirstOrDefault(t => t.OwnerWindowId == Guid.Empty && !ReferenceEquals(t, ActiveTab));
                 if (SecondaryTab is null)
                 {
                     IsSplitView = false;
                 }
             }
+
+            if (wasActiveSecondaryWindowTab)
+            {
+                var nextOwned = Tabs.FirstOrDefault(t => t.OwnerWindowId == ownerId);
+                if (nextOwned is not null)
+                {
+                    ActivateTabForWindowOnUi(nextOwned);
+                }
+            }
+
             OnPropertyChanged(nameof(HasTabs));
             OnPropertyChanged(nameof(HasActiveNonDemoTerminals));
         }).ConfigureAwait(false);
@@ -817,9 +1132,36 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         await tab.DisposeAsync().ConfigureAwait(false);
     }
 
+    public async Task CloseOtherTabsAsync(TerminalTabViewModel keepTab, Guid? ownerWindowId = null)
+    {
+        Guid targetOwner = ownerWindowId ?? keepTab.OwnerWindowId;
+        var toClose = GetTabSnapshot()
+            .Where(t => t.OwnerWindowId == targetOwner && !ReferenceEquals(t, keepTab))
+            .ToList();
+
+        foreach (var tab in toClose)
+        {
+            await CloseTerminalTabAsync(tab).ConfigureAwait(false);
+        }
+
+        Dispatch(() => ActivateTabForWindowOnUi(keepTab));
+    }
+
+    public async Task CloseTabsForWindowAsync(Guid ownerWindowId)
+    {
+        var ownedTabs = GetTabSnapshot()
+            .Where(t => t.OwnerWindowId == ownerWindowId)
+            .ToList();
+
+        foreach (var tab in ownedTabs)
+        {
+            await CloseTerminalTabAsync(tab).ConfigureAwait(false);
+        }
+    }
+
     public async Task CloseAllTabsAsync()
     {
-        var snapshot = Tabs.ToList();
+        var snapshot = GetTabSnapshot();
         foreach (var tab in snapshot)
         {
             await CloseTerminalTabAsync(tab).ConfigureAwait(false);
@@ -834,14 +1176,16 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             return;
         }
 
-        TerminalTabViewModel? other = Tabs.FirstOrDefault(t => !ReferenceEquals(t, ActiveTab));
+        TerminalTabViewModel? other = GetTabSnapshot()
+            .FirstOrDefault(t => t.OwnerWindowId == Guid.Empty && !ReferenceEquals(t, ActiveTab));
         if (other is null)
         {
             // Open a second terminal tab automatically for immediate split-pane productivity
-            var secondHost = HostItems.FirstOrDefault(h => h.Id != ActiveTab?.Host.Id) ?? ActiveTab?.Host ?? HostItems.FirstOrDefault();
+            var hosts = GetHostSnapshot();
+            var secondHost = hosts.FirstOrDefault(h => h.Id != ActiveTab?.Host.Id) ?? ActiveTab?.Host ?? hosts.FirstOrDefault();
             if (secondHost is not null)
             {
-                other = await OpenTerminalTabAsync(secondHost.Id, focus: false, forceNewTab: true).ConfigureAwait(false);
+                other = await OpenTerminalTabAsync(secondHost.Id, focus: false, forceNewTab: true, ownerWindowId: Guid.Empty).ConfigureAwait(false);
             }
         }
 
@@ -856,7 +1200,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
     public void ToggleStarHost(Guid hostId)
     {
-        var host = HostItems.FirstOrDefault(h => h.Id == hostId);
+        var host = GetHostSnapshot().FirstOrDefault(h => h.Id == hostId);
         if (host is null) return;
 
         host.IsStarred = !host.IsStarred;
@@ -872,9 +1216,27 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         }
     }
 
+    private void ActivateTabForWindowOnUi(TerminalTabViewModel tab)
+    {
+        if (tab.OwnerWindowId == Guid.Empty)
+        {
+            ActiveTab = tab;
+            return;
+        }
+
+        foreach (var other in Tabs)
+        {
+            if (other.OwnerWindowId == tab.OwnerWindowId && !ReferenceEquals(other, tab) && other.IsActive)
+            {
+                other.IsActive = false;
+            }
+        }
+        tab.IsActive = true;
+    }
+
     private void OnTabDirectoryChanged(TerminalTabViewModel tab, string directory)
     {
-        if (ReferenceEquals(tab, ActiveTab) && SftpPane.ActiveHost?.Id == tab.Host.Id)
+        if (_isSftpVisible && ReferenceEquals(tab, ActiveTab) && SftpPane.ActiveHost?.Id == tab.Host.Id)
         {
             _ = SftpPane.FollowDirectoryIfEnabledAsync(directory);
         }
@@ -884,7 +1246,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     {
         if (!IsBroadcastMode || bytes.Length == 0) return;
 
-        foreach (var tab in Tabs.ToList())
+        foreach (var tab in GetTabSnapshot())
         {
             if (ReferenceEquals(tab, source) || !tab.IsConnected) continue;
             _ = tab.SendRawBytesAsync(bytes);
@@ -905,7 +1267,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         }
 
         var jump = host.Server.JumpChannelId is Guid jid
-            ? JumpChannels.FirstOrDefault(j => j.Id == jid)
+            ? _settings.JumpChannels.FirstOrDefault(j => j.Id == jid)
             : null;
         var opts = BuildCoreSshOptions(host.Server, jump, SshSessionProfile.Interactive, allowInteraction: true);
         await SftpPane.BindRealHostAsync(host, _sshFactory, opts, HandleSshInteractionAsync, initialDir).ConfigureAwait(false);
@@ -919,12 +1281,24 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     {
         if (hostId.HasValue)
         {
-            var host = HostItems.FirstOrDefault(h => h.Id == hostId.Value);
+            var host = GetHostSnapshot().FirstOrDefault(h => h.Id == hostId.Value);
             if (host is not null)
             {
-                Dispatch(() => SelectedHost = host);
+                Dispatch(() =>
+                {
+                    SelectedHost = host;
+                    if (openSftp)
+                    {
+                        SetSftpVisible(true);
+                    }
+                });
             }
         }
+        else if (openSftp)
+        {
+            Dispatch(() => SetSftpVisible(true));
+        }
+
         OnOpenWorkspace?.Invoke(hostId, openSftp, newWindow);
     }
 
@@ -949,7 +1323,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
     public async Task StartMonitoringAsync(Guid hostId)
     {
-        var host = HostItems.FirstOrDefault(h => h.Id == hostId);
+        var host = GetHostSnapshot().FirstOrDefault(h => h.Id == hostId);
         if (host is null) return;
 
         if (IsDemoMode)
@@ -996,7 +1370,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
         _alertEvaluator.Disconnect(hostId);
 
-        var host = HostItems.FirstOrDefault(h => h.Id == hostId);
+        var host = GetHostSnapshot().FirstOrDefault(h => h.Id == hostId);
         if (host is not null)
         {
             Dispatch(() =>
@@ -1118,7 +1492,18 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         }
     }
 
-    public async Task SaveServerAsync(ServerDefinition server, string? password, bool rememberPassword, bool connectNow)
+    public bool GetHostCompactMode(Guid hostId) =>
+        _settings.GetEffectivePanelPreferences(hostId).Compact;
+
+    public Task SaveServerAsync(ServerDefinition server, string? password, bool rememberPassword, bool connectNow) =>
+        SaveServerAsync(server, password, rememberPassword, connectNow, compactWidget: null);
+
+    public async Task SaveServerAsync(
+        ServerDefinition server,
+        string? password,
+        bool rememberPassword,
+        bool connectNow,
+        bool? compactWidget)
     {
         string? validation = server.Validate();
         if (validation is not null)
@@ -1126,17 +1511,27 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             throw new InvalidOperationException(validation);
         }
 
-        if (rememberPassword && !string.IsNullOrEmpty(password))
+        if (!string.IsNullOrEmpty(password))
         {
-            string prefix = CredentialKeyBuilder.BuildPrefix(
-                server.Id.ToString("D"),
-                server.Host.Trim(),
-                server.Port,
-                server.Username,
-                server.JumpChannelId,
-                server.PeerNodeId);
-            string kind = server.Authentication == AuthenticationMethod.PrivateKey ? "passphrase" : "password";
-            _credentialStore.Save(CredentialKeyBuilder.BuildKey(prefix, kind), password);
+            if (rememberPassword)
+            {
+                string prefix = CredentialKeyBuilder.BuildPrefix(
+                    server.Id.ToString("D"),
+                    server.Host.Trim(),
+                    server.Port,
+                    server.Username,
+                    server.JumpChannelId,
+                    server.PeerNodeId);
+                string credKey = server.Authentication == AuthenticationMethod.PrivateKey
+                    ? CredentialKeyBuilder.BuildPassphraseKey(prefix, ExpandPath(server.PrivateKeyPath))
+                    : CredentialKeyBuilder.BuildKey(prefix, "password");
+                _credentialStore.Save(credKey, password);
+                _ephemeralPasswords.TryRemove(server.Id, out _);
+            }
+            else
+            {
+                _ephemeralPasswords[server.Id] = password;
+            }
         }
 
         bool wasDemo = IsDemoMode;
@@ -1146,7 +1541,16 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             int existingIdx = list.FindIndex(x => x.Id == server.Id);
             if (existingIdx >= 0) list[existingIdx] = server;
             else list.Add(server);
-            return s with { Servers = list };
+
+            if (!compactWidget.HasValue)
+            {
+                return s with { Servers = list };
+            }
+
+            var overrides = new Dictionary<Guid, PanelPreferences>(s.HostPanelOverrides);
+            var basePrefs = s.GetEffectivePanelPreferences(server.Id);
+            overrides[server.Id] = basePrefs with { Compact = compactWidget.Value };
+            return s with { Servers = list, HostPanelOverrides = overrides };
         });
 
         if (wasDemo)
@@ -1156,7 +1560,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         else
         {
             string route = BuildRouteSummary(server, _settings.JumpChannels);
-            Dispatch(() =>
+            await InvokeOnUiAsync(() =>
             {
                 var existing = HostItems.FirstOrDefault(h => h.Id == server.Id);
                 if (existing is not null)
@@ -1171,7 +1575,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                     SelectedHost ??= vm;
                 }
                 NotifyFleetCounts();
-            });
+            }).ConfigureAwait(false);
         }
 
         if (connectNow)
@@ -1185,11 +1589,13 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     {
         await StopMonitoringAsync(hostId).ConfigureAwait(false);
 
-        var openTabs = Tabs.Where(t => t.Host.Id == hostId).ToList();
+        var openTabs = GetTabSnapshot().Where(t => t.Host.Id == hostId).ToList();
         foreach (var tab in openTabs)
         {
             await CloseTerminalTabAsync(tab).ConfigureAwait(false);
         }
+
+        _ephemeralPasswords.TryRemove(hostId, out _);
 
         if (!IsDemoMode)
         {
@@ -1199,13 +1605,31 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                 ClearServerCredentialsInternal(existingServer);
             }
 
-            PersistSettings(s => s with
+            PersistSettings(s =>
             {
-                Servers = s.Servers.Where(x => x.Id != hostId).ToList()
+                var overrides = new Dictionary<Guid, PanelPreferences>(s.HostPanelOverrides);
+                overrides.Remove(hostId);
+                var widgetStates = new Dictionary<Guid, DetachedWidgetPlacement>(s.DetachedWidgetStates);
+                widgetStates.Remove(hostId);
+                var favs = new HashSet<Guid>(s.DockPreferences.Favorites);
+                favs.Remove(hostId);
+
+                return s with
+                {
+                    Servers = s.Servers.Where(x => x.Id != hostId).ToList(),
+                    HostPanelOverrides = overrides,
+                    DetachedWidgetStates = widgetStates,
+                    DetachedHostIds = s.DetachedHostIds.Where(id => id != hostId).ToList(),
+                    DockPreferences = s.DockPreferences with
+                    {
+                        Favorites = favs,
+                        Order = s.DockPreferences.Order.Where(id => id != hostId).ToList()
+                    }
+                };
             });
         }
 
-        Dispatch(() =>
+        await InvokeOnUiAsync(() =>
         {
             var vm = HostItems.FirstOrDefault(h => h.Id == hostId);
             if (vm is not null)
@@ -1218,12 +1642,12 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                 }
             }
             NotifyFleetCounts();
-        });
+        }).ConfigureAwait(false);
     }
 
     public Task ResetHostTrustAsync(Guid hostId)
     {
-        var host = HostItems.FirstOrDefault(h => h.Id == hostId);
+        var host = GetHostSnapshot().FirstOrDefault(h => h.Id == hostId);
         if (host is null) return Task.CompletedTask;
 
         string? alias = (host.Server.JumpChannelId.HasValue || host.Server.PeerNodeId is not null)
@@ -1236,9 +1660,10 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
     public Task ForgetServerCredentialsAsync(Guid hostId)
     {
-        var host = HostItems.FirstOrDefault(h => h.Id == hostId);
+        var host = GetHostSnapshot().FirstOrDefault(h => h.Id == hostId);
         if (host is null) return Task.CompletedTask;
 
+        _ephemeralPasswords.TryRemove(hostId, out _);
         ClearServerCredentialsInternal(host.Server);
         OnSendToast?.Invoke("已清除保存凭据", $"已从 Windows 凭据管理器移除 {host.DisplayName} 的密码/私钥口令。");
         return Task.CompletedTask;
@@ -1537,6 +1962,44 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         }
     }
 
+    public async Task<(bool Ok, string Message)> TrustMeshPeerKeyAsync(string nodeId)
+    {
+        if (IsDemoMode && !_meshController.Status.LoggedIn)
+        {
+            return (true, $"Demo 模式已重新信任节点 {nodeId} 的公钥。");
+        }
+
+        try
+        {
+            await _meshController.TrustPeerKeyAsync(nodeId).ConfigureAwait(false);
+            Dispatch(() => MeshStatus = _meshController.Status);
+            return (true, $"已验证身份并重新信任节点 {nodeId} 的公钥。");
+        }
+        catch (Exception ex)
+        {
+            return (false, SshOutputSanitizer.CleanSingleLine(ex.Message));
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> ApproveMeshNodeAsync(string nodeId, bool approved)
+    {
+        if (IsDemoMode && !_meshController.Status.LoggedIn)
+        {
+            return (true, approved ? $"Demo 模式已批准节点 {nodeId} 加入组网。" : $"Demo 模式已拒绝节点 {nodeId}。");
+        }
+
+        try
+        {
+            await _meshController.ApproveNodeAsync(nodeId, approved).ConfigureAwait(false);
+            Dispatch(() => MeshStatus = _meshController.Status);
+            return (true, approved ? $"已批准节点 {nodeId} 加入组网。" : $"已拒绝节点 {nodeId} 的接入请求。");
+        }
+        catch (Exception ex)
+        {
+            return (false, SshOutputSanitizer.CleanSingleLine(ex.Message));
+        }
+    }
+
     public async Task<(bool Ok, string Message)> UpdateMeshNetPreferencesAsync(MeshNetPreferences prefs)
     {
         if (IsDemoMode && !_meshController.Status.LoggedIn)
@@ -1557,8 +2020,26 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         }
     }
 
-    public void AddPeerSelfAsServer(MeshPeerRuntimeStatus peer)
+    public async Task<(bool Ok, string Message)> AddPeerSelfAsServerAsync(MeshPeerRuntimeStatus peer)
     {
+        if (peer is null || string.IsNullOrWhiteSpace(peer.Node.Id))
+        {
+            return (false, "无效的组网节点信息。");
+        }
+
+        var existingSaved = _settings.Servers.FirstOrDefault(s =>
+            s.IsPeerSelfHost
+            && string.Equals(s.PeerNodeId, peer.Node.Id, StringComparison.OrdinalIgnoreCase));
+        if (existingSaved is not null)
+        {
+            var existingVm = GetHostSnapshot().FirstOrDefault(h => h.Id == existingSaved.Id);
+            if (existingVm is not null)
+            {
+                Dispatch(() => SelectedHost = existingVm);
+            }
+            return (true, $"对端节点「{existingSaved.DisplayName}」已在监控列表中，无需重复添加。");
+        }
+
         var server = new ServerDefinition
         {
             Name = peer.Node.DisplayName,
@@ -1569,18 +2050,47 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             PeerNodeId = peer.Node.Id,
             IsPeerSelfHost = true
         };
-        _ = SaveServerAsync(server, password: null, rememberPassword: false, connectNow: true);
+
+        try
+        {
+            await SaveServerAsync(server, password: null, rememberPassword: false, connectNow: true, compactWidget: null)
+                .ConfigureAwait(false);
+            return (true, $"已将对端节点「{peer.Node.DisplayName}」加入监控列表。");
+        }
+        catch (Exception ex)
+        {
+            return (false, SshOutputSanitizer.CleanSingleLine(ex.Message));
+        }
+    }
+
+    public void AddPeerSelfAsServer(MeshPeerRuntimeStatus peer)
+    {
+        _ = AddPeerSelfAsServerAsync(peer);
     }
 
     public void BeginAddServerViaPeer(string peerNodeId)
     {
         _ = Task.Run(async () =>
         {
-            if (ServerEditorHandler is null) return;
-            var res = await InvokeOnUiAsync(() => ServerEditorHandler(null, peerNodeId)).ConfigureAwait(false);
-            if (res is { } saved)
+            try
             {
-                await SaveServerAsync(saved.Server, saved.Password, saved.Remember, saved.ConnectNow).ConfigureAwait(false);
+                var handler = ServerEditorHandler;
+                if (handler is null) return;
+                string? normalizedPeerId = string.IsNullOrWhiteSpace(peerNodeId) ? null : peerNodeId.Trim();
+                var res = await InvokeOnUiAsync(() => handler(null, normalizedPeerId)).ConfigureAwait(false);
+                if (res is { } saved)
+                {
+                    await SaveServerAsync(
+                        saved.Server,
+                        saved.Password,
+                        saved.Remember,
+                        saved.ConnectNow,
+                        saved.CompactWidget).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("BeginAddServerViaPeer failed", ex);
             }
         });
     }
@@ -1593,11 +2103,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
     {
         var next = _settings.AlertRules;
         update(next);
-        // Because AlertRulesConfig is an immutable record, re-read if caller mutated or supply helper below;
-        // also expose ReplaceAlertRules for record `with` expressions.
-        PersistSettings(s => s with { AlertRules = next.Sanitize() });
-        _alertEvaluator.Rules = AlertRule.FromConfig(_settings.AlertRules);
-        OnPropertyChanged(nameof(AlertRules));
+        ReplaceAlertRules(next);
     }
 
     public void ReplaceAlertRules(AlertRulesConfig next)
@@ -1672,42 +2178,27 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
     public void ApplyTheme(AppThemeMode mode)
     {
+        bool modeChanged = _themeMode != mode;
         _themeMode = mode;
-        bool dark = mode switch
-        {
-            AppThemeMode.Dark => true,
-            AppThemeMode.Light => false,
-            _ => DetectWindowsDarkTheme()
-        };
+        bool dark = ResolveIsDarkTheme(mode);
 
         Dispatch(() =>
         {
+            bool darkChanged = _isDarkTheme != dark;
             IsDarkTheme = dark;
             OnPropertyChanged(nameof(ThemeMode));
 
-            if (Application.Current is { } app)
+            if (modeChanged)
             {
-                var dicts = app.Resources.MergedDictionaries;
-                string targetUri = dark ? "Themes/GraphiteDark.xaml" : "Themes/QuartzLight.xaml";
-                string otherUri = dark ? "Themes/QuartzLight.xaml" : "Themes/GraphiteDark.xaml";
-
-                ResourceDictionary? toRemove = null;
-                bool hasTarget = false;
-                foreach (var d in dicts)
-                {
-                    string src = d.Source?.OriginalString ?? string.Empty;
-                    if (src.EndsWith(otherUri, StringComparison.OrdinalIgnoreCase)) toRemove = d;
-                    if (src.EndsWith(targetUri, StringComparison.OrdinalIgnoreCase)) hasTarget = true;
-                }
-
-                if (toRemove is not null) dicts.Remove(toRemove);
-                if (!hasTarget)
-                {
-                    dicts.Insert(0, new ResourceDictionary { Source = new Uri(targetUri, UriKind.Relative) });
-                }
+                PersistSettings(s => s with { DefaultPanelPreferences = s.DefaultPanelPreferences with { Appearance = mode } });
             }
 
-            PersistSettings(s => s with { DefaultPanelPreferences = s.DefaultPanelPreferences with { Appearance = mode } });
+            if (darkChanged)
+            {
+                PushTerminalSettingsToAllTabs();
+            }
+
+            // Single-path ResourceDictionary swap is handled exclusively by App.ApplyThemeResources via OnThemeApplied
             OnThemeApplied?.Invoke(mode, dark);
         });
     }
@@ -1763,6 +2254,24 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         };
     }
 
+    private void OnSystemUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (_disposed || _themeMode != AppThemeMode.System) return;
+        if (e.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle))
+        {
+            return;
+        }
+
+        bool dark = DetectWindowsDarkTheme();
+        Dispatch(() =>
+        {
+            if (_disposed || _themeMode != AppThemeMode.System || _isDarkTheme == dark) return;
+            IsDarkTheme = dark;
+            PushTerminalSettingsToAllTabs();
+            OnThemeApplied?.Invoke(_themeMode, dark);
+        });
+    }
+
     private void RecoverAfterWakeOrNetworkChange()
     {
         if (_disposed) return;
@@ -1772,7 +2281,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
         if (IsDemoMode) return;
 
-        foreach (var host in HostItems.Where(h => h.IsMonitoringDesired && !h.IsOnline).ToList())
+        foreach (var host in GetHostSnapshot().Where(h => h.IsMonitoringDesired && !h.IsOnline))
         {
             if (_monitorSlots.TryGetValue(host.Id, out var slot))
             {
@@ -1836,7 +2345,10 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             TrimAlertTimeline();
             NotifyFleetCounts();
 
-            OnSendToast?.Invoke(resolved ? $"[已恢复] {hostName}" : $"[阈值告警] {hostName}", msg);
+            if (_settings.AlertRules.ToastNotificationsEnabled)
+            {
+                OnSendToast?.Invoke(resolved ? $"[已恢复] {hostName}" : $"[阈值告警] {hostName}", msg);
+            }
         });
     }
 
@@ -1844,13 +2356,97 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         SshAuthenticationRequest request,
         CancellationToken cancellationToken)
     {
-        var handler = InteractiveAuthPromptHandler;
-        if (handler is null)
+        if (InteractiveAuthPromptHandler is null)
         {
             return SshAuthenticationResponse.RequireUserInteraction();
         }
 
-        return await InvokeOnUiAsync(() => handler(request)).ConfigureAwait(false);
+        await _interactionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var handler = InteractiveAuthPromptHandler;
+            if (handler is null)
+            {
+                return SshAuthenticationResponse.RequireUserInteraction();
+            }
+
+            return await InvokeOnUiAsync(() => handler(request)).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { _interactionLock.Release(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private bool VerifyTerminalHostKey(
+        ServerDefinition server,
+        JumpChannel? jump,
+        string logicalHost,
+        int logicalPort,
+        string keyAlgorithm,
+        byte[] hostKeyBlob,
+        bool isJump)
+    {
+        string? hostKeyAlias = !isJump && (server.JumpChannelId.HasValue || !string.IsNullOrWhiteSpace(server.PeerNodeId))
+            ? KnownHostsStore.ComputeHostKeyAlias(logicalHost, logicalPort, server.JumpChannelId, server.PeerNodeId)
+            : null;
+
+        var verdict = _knownHostsStore.Verify(logicalHost, logicalPort, keyAlgorithm, hostKeyBlob, hostKeyAlias);
+        if (verdict.Status == HostKeyVerificationStatus.Matched)
+        {
+            return true;
+        }
+
+        if (verdict.Status == HostKeyVerificationStatus.Changed)
+        {
+            string role = isJump ? "跳板机" : "目标服务器";
+            string detail = string.Equals(verdict.ExpectedFingerprintSha256, "REVOKED", StringComparison.Ordinal)
+                ? $"{role} {logicalHost}:{logicalPort} 主机密钥已被吊销，已阻断连接。"
+                : $"{role} {logicalHost}:{logicalPort} 主机指纹已变更（原 {verdict.ExpectedFingerprintSha256}，现 {verdict.FingerprintSha256}），已阻断连接。";
+            OnSendToast?.Invoke("SSH 主机指纹变更已阻断", detail);
+            return false;
+        }
+
+        string user = isJump
+            ? (jump?.Username ?? string.Empty).Trim()
+            : (string.IsNullOrWhiteSpace(server.Username) ? Environment.UserName : server.Username.Trim());
+        string targetLabel = string.IsNullOrWhiteSpace(user)
+            ? $"{logicalHost}:{logicalPort}"
+            : $"{user}@{logicalHost}:{logicalPort}";
+
+        var req = new SshAuthenticationRequest(
+            Guid.NewGuid(),
+            SshAuthenticationRequestKind.HostTrust,
+            $"首次连接 {targetLabel}，请核对服务器主机指纹（{keyAlgorithm}）：{verdict.FingerprintSha256}",
+            verdict.FingerprintSha256,
+            targetLabel,
+            isJump);
+
+        try
+        {
+            var resp = HandleSshInteractionAsync(req, CancellationToken.None).GetAwaiter().GetResult();
+            if (resp.Action == SshAuthenticationAction.ApproveHost)
+            {
+                _knownHostsStore.TrustHostKey(logicalHost, logicalPort, keyAlgorithm, hostKeyBlob, hostKeyAlias);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("VerifyTerminalHostKey interaction failed", ex);
+        }
+
+        return false;
+    }
+
+    private string? ReadSavedPassphrase(string prefix, string? expandedKeyPath)
+    {
+        string? secret = _credentialStore.Read(CredentialKeyBuilder.BuildPassphraseKey(prefix, expandedKeyPath));
+        if (secret is null && !string.IsNullOrWhiteSpace(expandedKeyPath))
+        {
+            secret = _credentialStore.Read(CredentialKeyBuilder.BuildKey(prefix, $"passphrase:{expandedKeyPath}"));
+        }
+        return secret;
     }
 
     private async Task<TermSshOptions?> ResolveTerminalSshOptionsAsync(ServerDefinition server, JumpChannel? jump)
@@ -1866,7 +2462,11 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         if (server.Authentication == AuthenticationMethod.Password)
         {
             string key = CredentialKeyBuilder.BuildKey(targetPrefix, "password");
-            password = _credentialStore.Read(key);
+            if (!_ephemeralPasswords.TryGetValue(server.Id, out password))
+            {
+                password = _credentialStore.Read(key);
+            }
+
             if (password is null)
             {
                 var resp = await HandleSshInteractionAsync(
@@ -1875,23 +2475,42 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                     CancellationToken.None).ConfigureAwait(false);
                 if (resp.Action != SshAuthenticationAction.Provide) return null;
                 password = resp.Secret;
-                if (resp.Remember && !string.IsNullOrEmpty(password))
+                if (!string.IsNullOrEmpty(password))
                 {
-                    _credentialStore.Save(key, password);
+                    if (resp.Remember)
+                    {
+                        _credentialStore.Save(key, password);
+                        _ephemeralPasswords.TryRemove(server.Id, out _);
+                    }
+                    else
+                    {
+                        _ephemeralPasswords[server.Id] = password;
+                    }
                 }
             }
         }
         else if (server.Authentication == AuthenticationMethod.PrivateKey)
         {
             keyPath = ExpandPath(server.PrivateKeyPath);
-            keyPassphrase = _credentialStore.Read(CredentialKeyBuilder.BuildKey(targetPrefix, "passphrase"));
+            if (!_ephemeralPasswords.TryGetValue(server.Id, out keyPassphrase))
+            {
+                keyPassphrase = ReadSavedPassphrase(targetPrefix, keyPath);
+            }
         }
         else
         {
             // Agent / default OpenSSH keys
             keyPath = DiscoverDefaultPrivateKey();
-            password = _credentialStore.Read(CredentialKeyBuilder.BuildKey(targetPrefix, "password"));
+            if (!_ephemeralPasswords.TryGetValue(server.Id, out password))
+            {
+                password = _credentialStore.Read(CredentialKeyBuilder.BuildKey(targetPrefix, "password"));
+            }
+            keyPassphrase = ReadSavedPassphrase(targetPrefix, keyPath);
         }
+
+        Func<string, int, string, byte[], bool, bool> hostKeyVerifier =
+            (logicalHost, logicalPort, alg, blob, isJump) =>
+                VerifyTerminalHostKey(server, jump, logicalHost, logicalPort, alg, blob, isJump);
 
         TermSshOptions? jumpOptions = null;
         if (jump is not null)
@@ -1901,7 +2520,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             string? jKey = jump.Authentication == SshAuthenticationMethod.PrivateKey
                 ? ExpandPath(jump.IdentityFile)
                 : DiscoverDefaultPrivateKey();
-            string? jPass = _credentialStore.Read(CredentialKeyBuilder.BuildKey(jPrefix, "passphrase"));
+            string? jPass = ReadSavedPassphrase(jPrefix, jKey);
 
             if (jump.Authentication == SshAuthenticationMethod.Password && jPwd is null)
             {
@@ -1926,15 +2545,28 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
                 Password = jPwd,
                 PrivateKeyPath = jKey,
                 PrivateKeyPassphrase = jPass,
-                ConnectTimeout = TimeSpan.FromSeconds(server.ConnectionTimeoutSeconds)
+                ConnectTimeout = TimeSpan.FromSeconds(server.ConnectionTimeoutSeconds),
+                HostKeyVerifier = hostKeyVerifier,
+                AllowUntrustedHostKeyFallback = false,
+                KeepAliveEnabled = _antiIdleEnabled
             };
         }
 
         bool bypassTun = false;
         string? directDialNetdPath = null;
-        if (jump is null && server.ShouldBypassTun(_sshDirectBypassTun))
+        string? meshPeerNodeId = null;
+        string? meshControlSocketPath = null;
+
+        if (!server.IsPeerSelfHost && !string.IsNullOrWhiteSpace(server.PeerNodeId))
         {
-            string resolvedNetd = MeshDaemonController.ResolveDefaultNetdPath();
+            // Mesh subnet penetration SSH (`sshmon-netd dial-tcp`)
+            meshPeerNodeId = server.PeerNodeId.Trim();
+            meshControlSocketPath = _meshController.ControlSocketPath;
+            directDialNetdPath = MeshDaemonController.ResolveDefaultNetdPath();
+        }
+        else if (jump is null && server.ShouldBypassTun(_sshDirectBypassTun))
+        {
+            string? resolvedNetd = MeshDaemonController.ResolveDefaultNetdPath();
             if (!string.IsNullOrWhiteSpace(resolvedNetd) && File.Exists(resolvedNetd))
             {
                 bool userHasProxy = server.UsesSshConfig
@@ -1958,7 +2590,12 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             ConnectTimeout = TimeSpan.FromSeconds(server.ConnectionTimeoutSeconds),
             JumpHost = jumpOptions,
             BypassTun = bypassTun,
-            DirectDialNetdPath = directDialNetdPath
+            DirectDialNetdPath = directDialNetdPath,
+            MeshPeerNodeId = meshPeerNodeId,
+            MeshControlSocketPath = meshControlSocketPath,
+            HostKeyVerifier = hostKeyVerifier,
+            AllowUntrustedHostKeyFallback = false,
+            KeepAliveEnabled = _antiIdleEnabled
         };
     }
 
@@ -1974,11 +2611,12 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             AllowsAuthenticationInteraction = allowInteraction,
             NetdExecutablePath = MeshDaemonController.ResolveDefaultNetdPath(),
             MeshControlSocketPath = _meshController.ControlSocketPath,
-            BypassTun = server.ShouldBypassTun(_sshDirectBypassTun)
+            BypassTun = server.ShouldBypassTun(_sshDirectBypassTun),
+            KeepAliveEnabled = _antiIdleEnabled
         };
 
     private IReadOnlyList<MeshScalarHostSnapshot> CollectMeshScalarSnapshots() =>
-        HostItems.Select(h => MeshScalarHostSnapshot.Create(
+        GetHostSnapshot().Select(h => MeshScalarHostSnapshot.Create(
             hostId: h.Id.ToString("D"),
             name: h.DisplayName,
             status: h.IsOnline ? "connected" : h.IsConnecting ? "connecting" : h.HostKeyChanged ? "error" : "disconnected",
@@ -1990,6 +2628,38 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             sendBytesPerSecond: h.NetworkUpBps,
             diskPercent: h.DiskPercent)).ToList();
 
+    private void UpdateHostSnapshot()
+    {
+        lock (_hostSnapshotLock)
+        {
+            _hostSnapshot = HostItems.ToList();
+        }
+    }
+
+    private List<HostItemViewModel> GetHostSnapshot()
+    {
+        lock (_hostSnapshotLock)
+        {
+            return [.. _hostSnapshot];
+        }
+    }
+
+    private void UpdateTabSnapshot()
+    {
+        lock (_tabSnapshotLock)
+        {
+            _tabSnapshot = Tabs.ToList();
+        }
+    }
+
+    private List<TerminalTabViewModel> GetTabSnapshot()
+    {
+        lock (_tabSnapshotLock)
+        {
+            return [.. _tabSnapshot];
+        }
+    }
+
     private void ClearServerCredentialsInternal(ServerDefinition server)
     {
         string prefix = CredentialKeyBuilder.BuildPrefix(
@@ -1999,16 +2669,45 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
 
     private void PushTerminalSettingsToAllTabs()
     {
-        var theme = TerminalThemes.GetById(_selectedTerminalThemeId);
-        foreach (var tab in Tabs)
+        var theme = TerminalThemes.Resolve(_selectedTerminalThemeId, _isDarkTheme);
+        foreach (var tab in GetTabSnapshot())
         {
-            tab.ApplySettings(theme, _copyOnSelect, _rightClickPaste, _confirmMultilinePaste, _allowOsc52Clipboard);
+            tab.ApplySettings(
+                theme,
+                _copyOnSelect,
+                _rightClickPaste,
+                _confirmMultilinePaste,
+                _allowOsc52Clipboard,
+                fontFamily: _terminalFontFamily,
+                fontSize: _terminalFontSize,
+                altAsMetaKey: _altAsMetaKey,
+                keepAliveEnabled: _antiIdleEnabled);
         }
     }
 
     private void PersistSettings(Func<AppSettings, AppSettings> mutator)
     {
-        _settings = _settingsStore.Update(mutator);
+        try
+        {
+            _settings = _settingsStore.Update(mutator);
+            _saveFailureToastSent = false;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("PersistSettings failed", ex);
+            string msg = $"配置保存受保护（未覆盖原文件）：{SshOutputSanitizer.CleanSingleLine(ex.Message)}";
+            try { _settings = mutator(_settings).Sanitize(); } catch { }
+
+            Dispatch(() =>
+            {
+                BackupStatusMessage = msg;
+                if (!_saveFailureToastSent)
+                {
+                    _saveFailureToastSent = true;
+                    OnSendToast?.Invoke("配置保存受保护", msg);
+                }
+            });
+        }
     }
 
     private void NotifyFleetCounts()
@@ -2033,6 +2732,9 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
             await StopMonitoringAsync(id).ConfigureAwait(false);
         }
     }
+
+    private static string NormalizeEdgeDockMode(string? raw) =>
+        raw is "OuterLeft" or "PrimaryRight" ? raw : "OuterRight";
 
     private static string BuildRouteSummary(ServerDefinition server, IEnumerable<JumpChannel> channels)
     {
@@ -2069,6 +2771,13 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         }
         return trimmed;
     }
+
+    private static bool ResolveIsDarkTheme(AppThemeMode mode) => mode switch
+    {
+        AppThemeMode.Dark => true,
+        AppThemeMode.Light => false,
+        _ => DetectWindowsDarkTheme()
+    };
 
     private static bool DetectWindowsDarkTheme()
     {
@@ -2115,6 +2824,13 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
 
+        if (_systemThemeHooked && OperatingSystem.IsWindows())
+        {
+            _systemThemeHooked = false;
+            try { SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged; } catch { }
+        }
+
+        _ephemeralPasswords.Clear();
         _powerWatcher.Dispose();
         _demoFleet.Dispose();
         await StopAllRealMonitorsAsync().ConfigureAwait(false);
@@ -2122,6 +2838,7 @@ public sealed class AppViewModel : IAppShellBridge, IAsyncDisposable
         await SftpPane.DisposeAsync().ConfigureAwait(false);
         await _meshController.DisposeAsync().ConfigureAwait(false);
         await _historyStore.DisposeAsync().ConfigureAwait(false);
+        _interactionLock.Dispose();
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

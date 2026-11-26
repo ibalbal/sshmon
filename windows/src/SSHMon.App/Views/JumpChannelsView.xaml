@@ -16,6 +16,7 @@
         <TextBlock Text="可视化管理可复用的堡垒机 / 跳板通道，独立验证认证并安全追踪关联的内网服务器"
                    FontSize="12.5"
                    Foreground="{DynamicResource TextSecondaryBrush}"
+                   TextWrapping="Wrap"
                    Margin="0,4,0,0"/>
       </StackPanel>
 
@@ -34,13 +35,20 @@
                 VerticalAlignment="Top">
           <StackPanel>
             <Grid Margin="4,0,4,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
               <TextBlock x:Name="ChannelListCountText"
+                         Grid.Column="0"
                          Text="跳板列表"
                          FontSize="13"
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource TextPrimaryBrush}"
-                         VerticalAlignment="Center"/>
-              <Button HorizontalAlignment="Right"
+                         TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center"
+                         Margin="0,0,8,0"/>
+              <Button Grid.Column="1"
                       Style="{StaticResource AccentButtonStyle}"
                       Content="+ 新建跳板"
                       Padding="9,4"
@@ -70,14 +78,18 @@
           <Border Style="{StaticResource SettingsCardStyle}" Padding="16,14" Margin="0,0,0,14">
             <StackPanel>
               <Grid Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock Text="实时链路拓扑" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                  <Border Margin="8,0,0,0" Padding="7,1.5" CornerRadius="8" Background="{DynamicResource MintSoftBrush}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <WrapPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                  <TextBlock Text="实时链路拓扑" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                  <Border Margin="8,0,0,0" Padding="7,1.5" CornerRadius="8" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
                     <TextBlock Text="SSH ProxyJump" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
                   </Border>
-                </StackPanel>
+                </WrapPanel>
                 <TextBlock x:Name="TopologySubtitleText"
-                           HorizontalAlignment="Right"
+                           Grid.Column="1"
                            VerticalAlignment="Center"
                            Text="0 台关联内网服务器"
                            FontSize="11"
@@ -100,15 +112,23 @@
           <Border Style="{StaticResource SettingsCardStyle}" Padding="18,16" Margin="0,0,0,14">
             <StackPanel>
               <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
                 <TextBlock x:Name="FormHeaderText"
+                           Grid.Column="0"
                            Text="跳板端点与认证配置"
                            FontSize="14"
                            FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           Margin="0,0,10,0"/>
                 <TextBlock x:Name="FormDraftBadge"
-                           HorizontalAlignment="Right"
+                           Grid.Column="1"
                            Text=""
                            FontSize="11"
+                           VerticalAlignment="Center"
                            Foreground="{DynamicResource MintBrush}"/>
               </Grid>
 
@@ -174,6 +194,7 @@
               <TextBlock x:Name="ValidationMessageText"
                          Visibility="Collapsed"
                          FontSize="11.5"
+                         TextWrapping="Wrap"
                          Foreground="{DynamicResource CoralBrush}"
                          Margin="0,2,0,8"/>
 
@@ -196,7 +217,7 @@
                          Foreground="{DynamicResource TextPrimaryBrush}"
                          Margin="0,0,0,10"/>
 
-              <!-- Live Auth Test Row -->
+              <!-- Live Auth Test Row (Strict 2-column Grid so text never overlaps button) -->
               <Border Padding="12,10"
                       CornerRadius="7"
                       Background="{DynamicResource CardElevatedBrush}"
@@ -205,15 +226,19 @@
                       Margin="0,0,0,12">
                 <StackPanel>
                   <Grid>
-                    <StackPanel VerticalAlignment="Center">
-                      <TextBlock Text="独立跳板认证测试" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                      <TextBlock Text="直接对跳板节点发起 SSH 握手与认证检查，不干扰已连接的内网会话。" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                      <TextBlock Text="独立跳板认证测试" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                      <TextBlock Text="直接对跳板节点发起 SSH 握手与认证检查，不干扰已连接的内网会话。" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                     <Button x:Name="BtnTestJump"
-                            HorizontalAlignment="Right"
+                            Grid.Column="1"
                             VerticalAlignment="Center"
                             Style="{StaticResource AccentButtonStyle}"
-                            Content="▶ 立即测试跳板认证"
+                            Content="立即测试跳板认证"
                             Click="OnTestJumpClick"/>
                   </Grid>
 
@@ -234,17 +259,19 @@
                 </StackPanel>
               </Border>
 
-              <!-- Security & Delete Actions -->
+              <!-- Security & Delete Actions (bound strictly to persisted channel) -->
               <WrapPanel VerticalAlignment="Center">
                 <Button x:Name="BtnResetTrust"
                         Style="{StaticResource OutlineButtonStyle}"
                         Content="重置主机指纹"
                         Margin="0,0,8,6"
+                        ToolTip="重置已保存跳板通道的 SSH known_hosts 指纹"
                         Click="OnResetTrustClick"/>
                 <Button x:Name="BtnForgetCreds"
                         Style="{StaticResource OutlineButtonStyle}"
                         Content="清除已保存凭据"
                         Margin="0,0,8,6"
+                        ToolTip="清除已保存跳板通道在 Windows 凭据管理器中的密码与私钥口令"
                         Click="OnForgetCredentialsClick"/>
                 <Button x:Name="BtnDeleteJump"
                         Style="{StaticResource OutlineButtonStyle}"
@@ -253,6 +280,47 @@
                         Margin="0,0,8,6"
                         Click="OnDeleteJumpClick"/>
               </WrapPanel>
+
+              <!-- Inline Confirmation Banner for destructive/security actions -->
+              <Border x:Name="ConfirmActionBanner"
+                      Visibility="Collapsed"
+                      Margin="0,8,0,0"
+                      Padding="12,9"
+                      CornerRadius="6"
+                      Background="{DynamicResource CoralSoftBrush}"
+                      BorderBrush="{DynamicResource CoralBrush}"
+                      BorderThickness="1">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock x:Name="ConfirmActionText"
+                             Grid.Column="0"
+                             FontSize="11.5"
+                             Foreground="{DynamicResource TextPrimaryBrush}"
+                             TextWrapping="Wrap"
+                             VerticalAlignment="Center"
+                             Margin="0,0,12,0"/>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource OutlineButtonStyle}"
+                            Content="取消"
+                            Padding="10,4"
+                            FontSize="11"
+                            Margin="0,0,6,0"
+                            Click="OnCancelConfirmActionClick"/>
+                    <Button x:Name="BtnConfirmActionProceed"
+                            Style="{StaticResource OutlineButtonStyle}"
+                            Foreground="{DynamicResource CoralBrush}"
+                            BorderBrush="{DynamicResource CoralBrush}"
+                            Content="确认执行"
+                            Padding="10,4"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Click="OnConfirmActionProceedClick"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
 
               <Border x:Name="DeleteBlockedHint"
                       Visibility="Collapsed"

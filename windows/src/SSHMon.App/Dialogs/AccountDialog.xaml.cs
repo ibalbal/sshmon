@@ -1,7 +1,10 @@
 using System;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using SSHMon.App.Shell;
 using SSHMon.App.ViewModels;
 
@@ -22,9 +25,49 @@ public partial class AccountDialog : Window
         InitializeComponent();
 
         SourceInitialized += (_, _) => Win32WindowInterop.ApplyWindows11Chrome(this, _bridge.IsDarkTheme);
+        Loaded += OnDialogLoaded;
+        Closed += OnDialogClosed;
+        _bridge.PropertyChanged += OnBridgePropertyChanged;
+
         DeviceNameBox.Text = Environment.MachineName;
 
         SyncFromBridge();
+    }
+
+    private void OnDialogLoaded(object sender, RoutedEventArgs e)
+    {
+        if (LoggedOutPanel.Visibility == Visibility.Visible)
+        {
+            if (string.IsNullOrWhiteSpace(ServerUrlBox.Text))
+            {
+                ServerUrlBox.Focus();
+            }
+            else
+            {
+                UsernameBox.Focus();
+            }
+        }
+        else
+        {
+            BtnDone.Focus();
+        }
+    }
+
+    private void OnDialogClosed(object? sender, EventArgs e)
+    {
+        _bridge.PropertyChanged -= OnBridgePropertyChanged;
+    }
+
+    private void OnBridgePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IAppShellBridge.MeshStatus))
+        {
+            Dispatcher.BeginInvoke(SyncFromBridge);
+        }
+        else if (e.PropertyName == nameof(IAppShellBridge.IsDarkTheme))
+        {
+            Dispatcher.BeginInvoke(() => Win32WindowInterop.ApplyWindows11Chrome(this, _bridge.IsDarkTheme));
+        }
     }
 
     private void SyncFromBridge()
@@ -37,11 +80,20 @@ public partial class AccountDialog : Window
         LoggedInPanel.Visibility = loggedIn ? Visibility.Visible : Visibility.Collapsed;
         LoggedInFooter.Visibility = loggedIn ? Visibility.Visible : Visibility.Collapsed;
 
+        BtnSubmitAuth.IsDefault = !loggedIn;
+        BtnDone.IsDefault = loggedIn;
+
         if (loggedIn && status is not null)
         {
-            string username = string.IsNullOrWhiteSpace(status.User?.Username) ? "已登录用户" : status.User!.Username;
+            string rawUser = status.User?.Username?.Trim() ?? string.Empty;
+            string username = string.IsNullOrWhiteSpace(rawUser) ? "已登录用户" : rawUser;
             ProfileUsernameText.Text = username.StartsWith('@') ? username : "@" + username;
-            ProfileInitialText.Text = username.TrimStart('@').Substring(0, 1).ToUpperInvariant();
+
+            string initialSource = rawUser.TrimStart('@').Trim();
+            ProfileInitialText.Text = string.IsNullOrEmpty(initialSource)
+                ? "U"
+                : char.ToUpperInvariant(initialSource[0]).ToString();
+
             ProfileServerText.Text = string.IsNullOrWhiteSpace(status.ServerUrl) ? "-" : status.ServerUrl;
             ProfileNodeIdText.Text = string.IsNullOrWhiteSpace(status.SelfNodeId) ? "-" : status.SelfNodeId;
             int onlinePeers = status.Peers.Count(p => p.Node.Online);
@@ -49,8 +101,8 @@ public partial class AccountDialog : Window
 
             bool online = status.SignalConnected;
             ProfileStatusText.Text = online ? "● 信令在线" : "● 重连中";
-            ProfileStatusText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, online ? "MintBrush" : "CopperBrush");
-            ProfileStatusBadge.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, online ? "MintSoftBrush" : "CopperSoftBrush");
+            ProfileStatusText.SetResourceReference(TextBlock.ForegroundProperty, online ? "MintBrush" : "CopperBrush");
+            ProfileStatusBadge.SetResourceReference(Border.BackgroundProperty, online ? "MintSoftBrush" : "CopperSoftBrush");
         }
         else
         {
@@ -66,10 +118,25 @@ public partial class AccountDialog : Window
 
     private void UpdateAuthModeVisuals()
     {
-        BtnModeLogin.SetResourceReference(BackgroundProperty, _isRegisterMode ? "CanvasBrush" : "MintSoftBrush");
-        BtnModeLogin.SetResourceReference(ForegroundProperty, _isRegisterMode ? "TextSecondaryBrush" : "MintBrush");
-        BtnModeRegister.SetResourceReference(BackgroundProperty, _isRegisterMode ? "MintSoftBrush" : "CanvasBrush");
-        BtnModeRegister.SetResourceReference(ForegroundProperty, _isRegisterMode ? "MintBrush" : "TextSecondaryBrush");
+        if (_isRegisterMode)
+        {
+            BtnModeLogin.ClearValue(BackgroundProperty);
+            BtnModeLogin.Background = Brushes.Transparent;
+            BtnModeLogin.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
+
+            BtnModeRegister.SetResourceReference(BackgroundProperty, "MintSoftBrush");
+            BtnModeRegister.SetResourceReference(ForegroundProperty, "MintBrush");
+        }
+        else
+        {
+            BtnModeLogin.SetResourceReference(BackgroundProperty, "MintSoftBrush");
+            BtnModeLogin.SetResourceReference(ForegroundProperty, "MintBrush");
+
+            BtnModeRegister.ClearValue(BackgroundProperty);
+            BtnModeRegister.Background = Brushes.Transparent;
+            BtnModeRegister.SetResourceReference(ForegroundProperty, "TextSecondaryBrush");
+        }
+
         BtnSubmitAuth.Content = _isRegisterMode ? "注册并登录" : "登录账号";
     }
 
@@ -133,7 +200,7 @@ public partial class AccountDialog : Window
         }
         catch (Exception ex)
         {
-            SetFeedback(ex.Message, isError: true);
+            SetFeedback(string.IsNullOrWhiteSpace(ex.Message) ? "登录过程发生异常。" : ex.Message, isError: true);
         }
         finally
         {
@@ -147,11 +214,17 @@ public partial class AccountDialog : Window
         if (_busy) return;
         _busy = true;
         BtnLogout.IsEnabled = false;
+        SetFeedback("正在退出当前账号…", isError: false);
+
         try
         {
             await _bridge.LogoutMeshAsync();
             SyncFromBridge();
             SetFeedback("已退出当前账号。", isError: false);
+        }
+        catch (Exception ex)
+        {
+            SetFeedback(string.IsNullOrWhiteSpace(ex.Message) ? "退出登录失败，请稍后重试。" : $"退出失败：{ex.Message}", isError: true);
         }
         finally
         {
@@ -175,7 +248,8 @@ public partial class AccountDialog : Window
             Close();
             e.Handled = true;
         }
-        else if (e.Key == Key.Enter && LoggedOutPanel.Visibility == Visibility.Visible && !_busy)
+        else if (e.Key == Key.Enter && LoggedOutPanel.Visibility == Visibility.Visible && !_busy
+                 && Keyboard.FocusedElement is not Button)
         {
             OnSubmitAuthClick(sender, e);
             e.Handled = true;

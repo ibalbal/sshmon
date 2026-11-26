@@ -67,6 +67,7 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
     private readonly string _databasePath;
     private readonly HistoryRetention _retention;
     private readonly SemaphoreSlim _dbLock = new(1, 1);
+    private readonly SemaphoreSlim _drainLock = new(1, 1);
     private readonly Channel<BasicHistorySample> _writeMailbox;
     private readonly CancellationTokenSource _mailboxCts = new();
     private readonly Task _mailboxConsumerTask;
@@ -74,6 +75,7 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
     private SqliteConnection? _connection;
     private DateTimeOffset? _lastCleanup;
     private int _insertsSinceCleanup;
+    private int _acceptingWrites = 1;
     private int _closed;
 
     public string DatabasePath => _databasePath;
@@ -127,7 +129,7 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
         _writeMailbox = Channel.CreateBounded<BasicHistorySample>(new BoundedChannelOptions(Math.Max(64, mailboxCapacity))
         {
             FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
+            SingleReader = false,
             SingleWriter = false
         });
         _mailboxConsumerTask = Task.Run(ConsumeMailboxAsync);
@@ -195,7 +197,7 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
     /// </summary>
     public bool EnqueueSample(BasicHistorySample sample)
     {
-        if (Volatile.Read(ref _closed) != 0 || !sample.IsValid)
+        if (Volatile.Read(ref _acceptingWrites) == 0 || Volatile.Read(ref _closed) != 0 || !sample.IsValid)
         {
             return false;
         }
@@ -205,50 +207,70 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
 
     public async Task FlushMailboxAsync(CancellationToken cancellationToken = default)
     {
-        var batch = new List<BasicHistorySample>();
-        while (_writeMailbox.Reader.TryRead(out var item))
+        await _drainLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            batch.Add(item);
-            if (batch.Count >= 512)
+            var batch = new List<BasicHistorySample>();
+            while (_writeMailbox.Reader.TryRead(out var item))
             {
-                await AppendAsync(batch, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
-                batch.Clear();
+                batch.Add(item);
+                if (batch.Count >= 512)
+                {
+                    await AppendCoreAsync(batch, DateTimeOffset.UtcNow, skipFutureSkewedSamples: true, cancellationToken).ConfigureAwait(false);
+                    batch.Clear();
+                }
+            }
+
+            if (batch.Count > 0)
+            {
+                await AppendCoreAsync(batch, DateTimeOffset.UtcNow, skipFutureSkewedSamples: true, cancellationToken).ConfigureAwait(false);
             }
         }
-
-        if (batch.Count > 0)
+        finally
         {
-            await AppendAsync(batch, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+            try { _drainLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
     private async Task ConsumeMailboxAsync()
     {
         var batch = new List<BasicHistorySample>(64);
+        CancellationToken token = _mailboxCts.Token;
         try
         {
-            while (await _writeMailbox.Reader.WaitToReadAsync(_mailboxCts.Token).ConfigureAwait(false))
+            while (await _writeMailbox.Reader.WaitToReadAsync(token).ConfigureAwait(false))
             {
-                batch.Clear();
-                while (batch.Count < 256 && _writeMailbox.Reader.TryRead(out var sample))
+                await _drainLock.WaitAsync(token).ConfigureAwait(false);
+                try
                 {
-                    batch.Add(sample);
-                }
+                    batch.Clear();
+                    while (batch.Count < 256 && _writeMailbox.Reader.TryRead(out var sample))
+                    {
+                        batch.Add(sample);
+                    }
 
-                if (batch.Count > 0)
+                    if (batch.Count > 0)
+                    {
+                        try
+                        {
+                            await AppendCoreAsync(batch, DateTimeOffset.UtcNow, skipFutureSkewedSamples: true, token).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            // Never crash background writer on transient disk contention
+                        }
+                    }
+                }
+                finally
                 {
-                    try
-                    {
-                        await AppendAsync(batch, DateTimeOffset.UtcNow, _mailboxCts.Token).ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        // Never crash background writer on transient disk contention
-                    }
+                    try { _drainLock.Release(); } catch (ObjectDisposedException) { }
                 }
             }
         }
         catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
         {
         }
     }
@@ -256,10 +278,17 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
     public Task AppendAsync(BasicHistorySample sample, DateTimeOffset? now = null, CancellationToken cancellationToken = default) =>
         AppendAsync([sample], now, cancellationToken);
 
-    public async Task AppendAsync(
+    public Task AppendAsync(
         IReadOnlyList<BasicHistorySample> samples,
         DateTimeOffset? now = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AppendCoreAsync(samples, now ?? DateTimeOffset.UtcNow, skipFutureSkewedSamples: false, cancellationToken);
+
+    private async Task AppendCoreAsync(
+        IReadOnlyList<BasicHistorySample> samples,
+        DateTimeOffset currentTime,
+        bool skipFutureSkewedSamples,
+        CancellationToken cancellationToken)
     {
         if (samples.Count > 4_096 || samples.Any(s => !s.IsValid))
         {
@@ -271,115 +300,194 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
             return;
         }
 
-        DateTimeOffset currentTime = now ?? DateTimeOffset.UtcNow;
-        double nowUnix = ToUnixSeconds(currentTime);
-
-        await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await Task.Run(async () =>
         {
-            var conn = RequireConnectionLocked();
-            using var tx = conn.BeginTransaction();
+            await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                using var rawCmd = conn.CreateCommand();
-                rawCmd.Transaction = tx;
-                rawCmd.CommandText = InsertSampleSql;
-                var rawParams = new SqliteParameter[13];
-                for (int i = 0; i < 13; i++)
+                var conn = RequireConnectionLocked();
+                try
                 {
-                    rawParams[i] = rawCmd.CreateParameter();
-                    rawParams[i].ParameterName = $"$p{i}";
-                    rawCmd.Parameters.Add(rawParams[i]);
+                    ExecuteBatchInsertLocked(conn, samples, currentTime, skipFutureSkewedSamples);
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode == 13) // SQLITE_FULL
+                {
+                    EmergencyReclaimSpaceLocked(conn, currentTime);
+                    ExecuteBatchInsertLocked(conn, samples, currentTime, skipFutureSkewedSamples);
                 }
 
-                using var minCmd = conn.CreateCommand();
-                minCmd.Transaction = tx;
-                minCmd.CommandText = UpsertMinuteSql;
-                var minParams = new SqliteParameter[21];
-                for (int i = 0; i < 21; i++)
+                if (_insertsSinceCleanup >= 128
+                    || !_lastCleanup.HasValue
+                    || (currentTime - _lastCleanup.Value).TotalSeconds >= 60
+                    || currentTime < _lastCleanup.Value)
                 {
-                    minParams[i] = minCmd.CreateParameter();
-                    minParams[i].ParameterName = $"$p{i}";
-                    minCmd.Parameters.Add(minParams[i]);
+                    CleanupLocked(conn, currentTime);
                 }
-
-                foreach (var sample in samples)
-                {
-                    double stamp = ToUnixSeconds(sample.SampledAt);
-                    if (stamp > nowUnix + 5)
-                    {
-                        throw new HistoryStoreException(HistoryStoreErrorCode.InvalidSample, "历史样本时间戳超前超过 5 秒。");
-                    }
-
-                    // No backfill beyond raw deduplication window
-                    if (stamp < nowUnix - _retention.RawIntervalSeconds)
-                    {
-                        continue;
-                    }
-
-                    string hostStr = sample.HostId.ToString("D").ToUpperInvariant();
-                    string sessionStr = sample.SessionId?.ToString("D").ToUpperInvariant() ?? string.Empty;
-                    string netStr = sample.NetworkSourceId ?? string.Empty;
-                    string diskStr = sample.DiskSourceId ?? string.Empty;
-
-                    rawParams[0].Value = hostStr;
-                    rawParams[1].Value = stamp;
-                    rawParams[2].Value = sessionStr;
-                    rawParams[3].Value = netStr;
-                    rawParams[4].Value = diskStr;
-
-                    double?[] values = sample.NumericValues;
-                    for (int i = 0; i < 8; i++)
-                    {
-                        rawParams[5 + i].Value = values[i].HasValue ? values[i]!.Value : DBNull.Value;
-                    }
-
-                    int changed = rawCmd.ExecuteNonQuery();
-                    if (changed == 0)
-                    {
-                        continue;
-                    }
-
-                    double bucket = Math.Floor(stamp / 60.0) * 60.0;
-                    minParams[0].Value = hostStr;
-                    minParams[1].Value = bucket;
-                    minParams[2].Value = sessionStr;
-                    minParams[3].Value = netStr;
-                    minParams[4].Value = diskStr;
-
-                    for (int i = 0; i < 8; i++)
-                    {
-                        minParams[5 + i * 2].Value = values[i] ?? 0.0;
-                        minParams[6 + i * 2].Value = values[i].HasValue ? 1 : 0;
-                    }
-
-                    minCmd.ExecuteNonQuery();
-                    _insertsSinceCleanup++;
-                }
-
-                tx.Commit();
             }
-            catch
+            finally
             {
-                try { tx.Rollback(); } catch { }
-                throw;
+                _dbLock.Release();
             }
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
-            if (_insertsSinceCleanup >= 128
-                || !_lastCleanup.HasValue
-                || (currentTime - _lastCleanup.Value).TotalSeconds >= 60
-                || currentTime < _lastCleanup.Value)
-            {
-                CleanupLocked(conn, currentTime);
-            }
-        }
-        finally
+    private void ExecuteBatchInsertLocked(
+        SqliteConnection conn,
+        IReadOnlyList<BasicHistorySample> samples,
+        DateTimeOffset currentTime,
+        bool skipFutureSkewedSamples)
+    {
+        double nowUnix = ToUnixSeconds(currentTime);
+        using var tx = conn.BeginTransaction();
+        try
         {
-            _dbLock.Release();
+            using var rawCmd = conn.CreateCommand();
+            rawCmd.Transaction = tx;
+            rawCmd.CommandText = InsertSampleSql;
+            var rawParams = new SqliteParameter[13];
+            for (int i = 0; i < 13; i++)
+            {
+                rawParams[i] = rawCmd.CreateParameter();
+                rawParams[i].ParameterName = $"$p{i}";
+                rawCmd.Parameters.Add(rawParams[i]);
+            }
+
+            rawCmd.Prepare();
+
+            using var minCmd = conn.CreateCommand();
+            minCmd.Transaction = tx;
+            minCmd.CommandText = UpsertMinuteSql;
+            var minParams = new SqliteParameter[21];
+            for (int i = 0; i < 21; i++)
+            {
+                minParams[i] = minCmd.CreateParameter();
+                minParams[i].ParameterName = $"$p{i}";
+                minCmd.Parameters.Add(minParams[i]);
+            }
+
+            minCmd.Prepare();
+
+            foreach (var sample in samples)
+            {
+                double stamp = ToUnixSeconds(sample.SampledAt);
+                if (stamp > nowUnix + 5)
+                {
+                    if (skipFutureSkewedSamples)
+                    {
+                        continue;
+                    }
+
+                    throw new HistoryStoreException(HistoryStoreErrorCode.InvalidSample, "历史样本时间戳超前超过 5 秒。");
+                }
+
+                // No backfill beyond raw deduplication window
+                if (stamp < nowUnix - _retention.RawIntervalSeconds)
+                {
+                    continue;
+                }
+
+                string hostStr = sample.HostId.ToString("D").ToUpperInvariant();
+                string sessionStr = sample.SessionId?.ToString("D").ToUpperInvariant() ?? string.Empty;
+                string netStr = sample.NetworkSourceId ?? string.Empty;
+                string diskStr = sample.DiskSourceId ?? string.Empty;
+
+                rawParams[0].Value = hostStr;
+                rawParams[1].Value = stamp;
+                rawParams[2].Value = sessionStr;
+                rawParams[3].Value = netStr;
+                rawParams[4].Value = diskStr;
+                rawParams[5].Value = ToDbValue(sample.CpuPercent);
+                rawParams[6].Value = ToDbValue(sample.MemoryPercent);
+                rawParams[7].Value = ToDbValue(sample.ReceiveBytesPerSecond);
+                rawParams[8].Value = ToDbValue(sample.SendBytesPerSecond);
+                rawParams[9].Value = ToDbValue(sample.ReadBytesPerSecond);
+                rawParams[10].Value = ToDbValue(sample.WriteBytesPerSecond);
+                rawParams[11].Value = ToDbValue(sample.TemperatureCelsius);
+                rawParams[12].Value = ToDbValue(sample.VolumePercent);
+
+                int changed = rawCmd.ExecuteNonQuery();
+                if (changed == 0)
+                {
+                    continue;
+                }
+
+                double bucket = Math.Floor(stamp / 60.0) * 60.0;
+                minParams[0].Value = hostStr;
+                minParams[1].Value = bucket;
+                minParams[2].Value = sessionStr;
+                minParams[3].Value = netStr;
+                minParams[4].Value = diskStr;
+                BindMinuteMetric(minParams, 5, sample.CpuPercent);
+                BindMinuteMetric(minParams, 7, sample.MemoryPercent);
+                BindMinuteMetric(minParams, 9, sample.ReceiveBytesPerSecond);
+                BindMinuteMetric(minParams, 11, sample.SendBytesPerSecond);
+                BindMinuteMetric(minParams, 13, sample.ReadBytesPerSecond);
+                BindMinuteMetric(minParams, 15, sample.WriteBytesPerSecond);
+                BindMinuteMetric(minParams, 17, sample.TemperatureCelsius);
+                BindMinuteMetric(minParams, 19, sample.VolumePercent);
+
+                minCmd.ExecuteNonQuery();
+                _insertsSinceCleanup++;
+            }
+
+            tx.Commit();
+        }
+        catch
+        {
+            try { tx.Rollback(); } catch { }
+            throw;
         }
     }
 
-    public async Task<IReadOnlyList<BasicHistorySample>> QueryAsync(
+    private static object ToDbValue(double? value) => value.HasValue ? value.Value : DBNull.Value;
+
+    private static void BindMinuteMetric(SqliteParameter[] minParams, int sumIndex, double? value)
+    {
+        minParams[sumIndex].Value = value ?? 0.0;
+        minParams[sumIndex + 1].Value = value.HasValue ? 1 : 0;
+    }
+
+    private void EmergencyReclaimSpaceLocked(SqliteConnection conn, DateTimeOffset now)
+    {
+        try
+        {
+            CleanupLocked(conn, now);
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            using var tx = conn.BeginTransaction();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    DELETE FROM samples WHERE rowid IN (SELECT rowid FROM samples ORDER BY ts ASC LIMIT (SELECT MAX(1, COUNT(*) / 2) FROM samples));
+                    DELETE FROM minutes WHERE rowid IN (SELECT rowid FROM minutes ORDER BY bucket ASC LIMIT (SELECT MAX(1, COUNT(*) / 2) FROM minutes));
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            using var walCmd = conn.CreateCommand();
+            walCmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            walCmd.ExecuteNonQuery();
+        }
+        catch
+        {
+        }
+    }
+
+    public Task<IReadOnlyList<BasicHistorySample>> QueryAsync(
         Guid hostId,
         DateTimeOffset since,
         DateTimeOffset? until = null,
@@ -405,65 +513,71 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
         string sql = $"SELECT {timeCol},session,network_source,disk_source,{metricSelect} FROM {table} " +
                      $"WHERE host=$host AND {timeCol}>=$since AND {timeCol}<=$until ORDER BY {timeCol} DESC, rowid DESC LIMIT $limit";
 
-        await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return Task.Run<IReadOnlyList<BasicHistorySample>>(async () =>
         {
-            var conn = RequireConnectionLocked();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
-            cmd.Parameters.AddWithValue("$host", hostId.ToString("D").ToUpperInvariant());
-            cmd.Parameters.AddWithValue("$since", ToUnixSeconds(since));
-            cmd.Parameters.AddWithValue("$until", ToUnixSeconds(end));
-            cmd.Parameters.AddWithValue("$limit", limit);
-
-            var result = new List<BasicHistorySample>();
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                double ts = reader.GetDouble(0);
-                string sessionText = reader.GetString(1);
-                string networkText = reader.GetString(2);
-                string diskText = reader.GetString(3);
+                var conn = RequireConnectionLocked();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = sql;
+                cmd.Parameters.AddWithValue("$host", hostId.ToString("D").ToUpperInvariant());
+                cmd.Parameters.AddWithValue("$since", ToUnixSeconds(since));
+                cmd.Parameters.AddWithValue("$until", ToUnixSeconds(end));
+                cmd.Parameters.AddWithValue("$limit", limit);
 
-                Guid? sessionId = Guid.TryParse(sessionText, out var parsedSid) ? parsedSid : null;
-                result.Add(new BasicHistorySample(
-                    hostId: hostId,
-                    sampledAt: FromUnixSeconds(ts),
-                    sessionId: sessionId,
-                    cpuPercent: ReadNullableDouble(reader, 4),
-                    memoryPercent: ReadNullableDouble(reader, 5),
-                    networkSourceId: string.IsNullOrEmpty(networkText) ? null : networkText,
-                    receiveBytesPerSecond: ReadNullableDouble(reader, 6),
-                    sendBytesPerSecond: ReadNullableDouble(reader, 7),
-                    diskSourceId: string.IsNullOrEmpty(diskText) ? null : diskText,
-                    readBytesPerSecond: ReadNullableDouble(reader, 8),
-                    writeBytesPerSecond: ReadNullableDouble(reader, 9),
-                    temperatureCelsius: ReadNullableDouble(reader, 10),
-                    volumePercent: ReadNullableDouble(reader, 11)));
+                var result = new List<BasicHistorySample>();
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    double ts = reader.GetDouble(0);
+                    string sessionText = reader.GetString(1);
+                    string networkText = reader.GetString(2);
+                    string diskText = reader.GetString(3);
+
+                    Guid? sessionId = Guid.TryParse(sessionText, out var parsedSid) ? parsedSid : null;
+                    result.Add(new BasicHistorySample(
+                        hostId: hostId,
+                        sampledAt: FromUnixSeconds(ts),
+                        sessionId: sessionId,
+                        cpuPercent: ReadNullableDouble(reader, 4),
+                        memoryPercent: ReadNullableDouble(reader, 5),
+                        networkSourceId: string.IsNullOrEmpty(networkText) ? null : networkText,
+                        receiveBytesPerSecond: ReadNullableDouble(reader, 6),
+                        sendBytesPerSecond: ReadNullableDouble(reader, 7),
+                        diskSourceId: string.IsNullOrEmpty(diskText) ? null : diskText,
+                        readBytesPerSecond: ReadNullableDouble(reader, 8),
+                        writeBytesPerSecond: ReadNullableDouble(reader, 9),
+                        temperatureCelsius: ReadNullableDouble(reader, 10),
+                        volumePercent: ReadNullableDouble(reader, 11)));
+                }
+
+                result.Reverse();
+                return result;
             }
-
-            result.Reverse();
-            return result;
-        }
-        finally
-        {
-            _dbLock.Release();
-        }
+            finally
+            {
+                _dbLock.Release();
+            }
+        }, cancellationToken);
     }
 
-    public async Task CleanupAsync(DateTimeOffset? now = null, CancellationToken cancellationToken = default)
+    public Task CleanupAsync(DateTimeOffset? now = null, CancellationToken cancellationToken = default)
     {
         DateTimeOffset currentTime = now ?? DateTimeOffset.UtcNow;
-        await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return Task.Run(async () =>
         {
-            var conn = RequireConnectionLocked();
-            CleanupLocked(conn, currentTime);
-        }
-        finally
-        {
-            _dbLock.Release();
-        }
+            await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var conn = RequireConnectionLocked();
+                CleanupLocked(conn, currentTime);
+            }
+            finally
+            {
+                _dbLock.Release();
+            }
+        }, cancellationToken);
     }
 
     private void CleanupLocked(SqliteConnection conn, DateTimeOffset now)
@@ -547,12 +661,16 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        if (Interlocked.Exchange(ref _acceptingWrites, 0) == 0)
         {
             return;
         }
 
+        // Complete writer first so ConsumeMailboxAsync drains buffered samples cleanly BEFORE cancelling
         _writeMailbox.Writer.TryComplete();
+        try { await _mailboxConsumerTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+
+        Interlocked.Exchange(ref _closed, 1);
         await _mailboxCts.CancelAsync().ConfigureAwait(false);
         try { await _mailboxConsumerTask.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); } catch { }
 
@@ -569,6 +687,7 @@ public sealed class HistoryStore : IAsyncDisposable, IDisposable
         }
 
         _mailboxCts.Dispose();
+        _drainLock.Dispose();
         _dbLock.Dispose();
     }
 

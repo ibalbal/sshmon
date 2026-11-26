@@ -259,5 +259,64 @@ public sealed class Sm2MetricsTests
         Assert.Contains("uname -s", basic);
         Assert.Contains("Darwin)", basic);
         Assert.Contains("Linux)", basic);
+        // Cached static strings return identical references
+        Assert.Same(basic, RemoteCollectorScripts.GetBasicScript());
+        Assert.Same(slow, RemoteCollectorScripts.GetSlowScript());
+    }
+
+    [Fact]
+    public void Processor_RejectsMalformedNumericColumnsInsteadOfShifting()
+    {
+        var processor = new MetricsProcessor();
+        var t0 = new DateTimeOffset(2026, 11, 25, 10, 0, 0, TimeSpan.Zero);
+
+        var frame = new RawMetricsFrame
+        {
+            Kind = "basic",
+            Sequence = 0,
+            Uptime = 500.0,
+            BootId = "boot-malformed",
+            CoreCount = 2,
+            Cpu =
+            [
+                // Malformed CPU token ("bad" in column 2) MUST be rejected, not shifted!
+                "cpu  1000 bad 200 8000 500 0 0 0",
+                "cpu0 500 0 100 4000 250 0 0 0"
+            ],
+            Memory =
+            [
+                "MemTotal:       16384000 kB",
+                "MemAvailable:    8192000 kB"
+            ],
+            Network =
+            [
+                // Malformed network token ("NaN" in col 2) MUST be rejected instead of shifting tx_bytes!
+                "  eth0: 10000 NaN 0 0 0 0 0 0 20000 200 0 0 0 0 0 0 0",
+                "  eth1: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0"
+            ],
+            Diskstats =
+            [
+                // Malformed disk counter ("err" in reads) MUST be rejected instead of shifting write sectors!
+                "259 0 nvme0n1 err 0 2000 50 200 0 4000 100 0 0 0 0",
+                "259 1 nvme1n1 100 0 2000 50 200 0 4000 100 0 0 0"
+            ]
+        };
+
+        var snap = processor.Process(frame, t0);
+        Assert.NotNull(snap);
+        Assert.Null(snap!.Cpu);
+        Assert.Equal(MetricAvailability.Unavailable, snap.Modules["cpu"].Availability);
+        Assert.Single(snap.Networks);
+        Assert.Equal("eth1", snap.Networks[0].Name);
+        Assert.Single(snap.Disks);
+        Assert.Equal("nvme1n1", snap.Disks[0].Name);
+    }
+
+    [Fact]
+    public void SshOutputSanitizer_StripsOscCsiAndTwoByteEscSequences()
+    {
+        string dirty = "\x1B]0;Evil Title\x07hello \x1B[31mworld\x1B[0m \x1B]52;c;YWJj\x1B\\ok \x1B(B\x1B7end";
+        string cleaned = SshOutputSanitizer.Clean(dirty);
+        Assert.Equal("hello world ok end", cleaned);
     }
 }

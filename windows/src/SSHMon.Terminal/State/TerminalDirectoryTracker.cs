@@ -32,10 +32,37 @@ public sealed class TerminalDirectoryChangedEventArgs : EventArgs
 /// </summary>
 public sealed partial class TerminalDirectoryTracker
 {
-    public string Username { get; set; } = string.Empty;
-    public string CurrentDirectory { get; private set; } = string.Empty;
-    public string CompactDirectory => ShortenDirectory(CurrentDirectory, Username);
-    public ulong DirectoryChangeSequence { get; private set; }
+    private readonly object _lock = new();
+    private string _username = string.Empty;
+    private string _currentDirectory = string.Empty;
+    private ulong _directoryChangeSequence;
+
+    public string Username
+    {
+        get { lock (_lock) { return _username; } }
+        set { lock (_lock) { _username = value ?? string.Empty; } }
+    }
+
+    public string CurrentDirectory
+    {
+        get { lock (_lock) { return _currentDirectory; } }
+    }
+
+    public string CompactDirectory
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return ShortenDirectory(_currentDirectory, _username);
+            }
+        }
+    }
+
+    public ulong DirectoryChangeSequence
+    {
+        get { lock (_lock) { return _directoryChangeSequence; } }
+    }
 
     public event EventHandler<TerminalDirectoryChangedEventArgs>? DirectoryChanged;
 
@@ -56,8 +83,11 @@ public sealed partial class TerminalDirectoryTracker
 
     public void Reset()
     {
-        CurrentDirectory = string.Empty;
-        DirectoryChangeSequence = 0;
+        lock (_lock)
+        {
+            _currentDirectory = string.Empty;
+            _directoryChangeSequence = 0;
+        }
     }
 
     public bool HandleOsc7(string rawUri)
@@ -88,7 +118,13 @@ public sealed partial class TerminalDirectoryTracker
             return false;
         }
 
-        string resolved = ResolveTargetPath(CurrentDirectory, cdTarget);
+        string currentDir;
+        lock (_lock)
+        {
+            currentDir = _currentDirectory;
+        }
+
+        string resolved = ResolveTargetPath(currentDir, cdTarget);
         return PublishDirectory(resolved, TerminalDirectorySource.CdHeuristic);
     }
 
@@ -115,14 +151,23 @@ public sealed partial class TerminalDirectoryTracker
             cleaned = cleaned[..4096];
         }
 
-        if (string.Equals(CurrentDirectory, cleaned, StringComparison.Ordinal))
+        TerminalDirectoryChangedEventArgs? args;
+        lock (_lock)
         {
-            return false;
+            if (string.Equals(_currentDirectory, cleaned, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            _currentDirectory = cleaned;
+            _directoryChangeSequence++;
+            args = new TerminalDirectoryChangedEventArgs(
+                _currentDirectory,
+                ShortenDirectory(_currentDirectory, _username),
+                source);
         }
 
-        CurrentDirectory = cleaned;
-        DirectoryChangeSequence++;
-        DirectoryChanged?.Invoke(this, new TerminalDirectoryChangedEventArgs(CurrentDirectory, CompactDirectory, source));
+        DirectoryChanged?.Invoke(this, args);
         return true;
     }
 
@@ -134,10 +179,28 @@ public sealed partial class TerminalDirectoryTracker
         }
 
         string trimmed = rawDirectory.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
-            uri.Scheme.Equals("file", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
         {
-            string unescaped = Uri.UnescapeDataString(uri.AbsolutePath);
+            // Parse OSC 7 `file://<host>/<path>` directly so hostnames containing underscores
+            // (e.g. `file://web_01/var/log`) and unescaped `#`/`?` characters in paths are preserved.
+            string afterScheme = trimmed[7..];
+            int slashIdx = afterScheme.IndexOf('/');
+            if (slashIdx < 0)
+            {
+                return string.Empty;
+            }
+
+            string rawPath = afterScheme[slashIdx..];
+            string unescaped;
+            try
+            {
+                unescaped = Uri.UnescapeDataString(rawPath);
+            }
+            catch (UriFormatException)
+            {
+                unescaped = rawPath;
+            }
+
             // Convert `/C:/Users/...` -> `C:/Users/...` for Windows paths emitted in file:// URIs
             if (unescaped.Length >= 3 && unescaped[0] == '/' && char.IsLetter(unescaped[1]) && unescaped[2] == ':')
             {
@@ -258,6 +321,12 @@ public sealed partial class TerminalDirectoryTracker
             }
 
             string target = args[idx];
+            if (target == "-")
+            {
+                // `cd -` switches to $OLDPWD which cannot be inferred reliably without shell feedback
+                lastTarget = null;
+                continue;
+            }
             if (target is "$HOME" or "${HOME}")
             {
                 target = "~";
@@ -273,6 +342,7 @@ public sealed partial class TerminalDirectoryTracker
 
             if (target.Contains('$') || target.Contains('`'))
             {
+                lastTarget = null;
                 continue;
             }
 

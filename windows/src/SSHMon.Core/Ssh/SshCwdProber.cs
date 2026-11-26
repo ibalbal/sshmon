@@ -24,15 +24,23 @@ public static class SshCwdProber
             return null;
         }
 
+        TimeSpan effectiveTimeout = timeout ?? TimeSpan.FromMilliseconds(950);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout ?? TimeSpan.FromMilliseconds(950));
+        timeoutCts.CancelAfter(effectiveTimeout);
+        CancellationToken ct = timeoutCts.Token;
 
         try
         {
             return await Task.Run(() =>
             {
+                ct.ThrowIfCancellationRequested();
                 using var cmd = client.CreateCommand(ProbeCommand);
                 cmd.CommandTimeout = timeout ?? TimeSpan.FromMilliseconds(900);
+                using var reg = ct.Register(() =>
+                {
+                    try { cmd.CancelAsync(); } catch { }
+                });
+
                 string raw = cmd.Execute();
                 if (raw.Length > 4_096)
                 {
@@ -41,7 +49,7 @@ public static class SshCwdProber
 
                 string cleaned = SshOutputSanitizer.CleanSingleLine(raw).Trim();
                 return cleaned.StartsWith('/') ? cleaned : null;
-            }, timeoutCts.Token).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
         }
         catch
         {

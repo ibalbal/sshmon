@@ -9,7 +9,7 @@ namespace SSHMon.Core.Collectors;
 /// </summary>
 public static partial class SshOutputSanitizer
 {
-    [GeneratedRegex("\x1B\\[[0-?]*[ -/]*[@-~]", RegexOptions.Compiled)]
+    [GeneratedRegex("\x1B\\][^\x07\x1B]*(?:\x07|\x1B\\\\)|\x1B\\[[0-?]*[ -/]*[@-~]|\x1B[ -/]*[0-~]", RegexOptions.Compiled)]
     private static partial Regex AnsiEscapeRegex();
 
     public static string Clean(string? input)
@@ -39,12 +39,14 @@ public static partial class SshOutputSanitizer
             : input;
 
         var sb = new StringBuilder(stripped.Length);
+        Span<char> runeBuffer = stackalloc char[2];
         foreach (var rune in stripped.EnumerateRunes())
         {
             int v = rune.Value;
             if (v == '\n' || v == '\t' || !Rune.IsControl(rune))
             {
-                sb.Append(rune.ToString());
+                int written = rune.EncodeToUtf16(runeBuffer);
+                sb.Append(runeBuffer[..written]);
             }
         }
 

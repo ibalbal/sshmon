@@ -162,6 +162,7 @@ public sealed record SshConnectionOptions
     public string? NetdExecutablePath { get; init; }
     public string? MeshControlSocketPath { get; init; }
     public bool BypassTun { get; init; }
+    public bool KeepAliveEnabled { get; init; } = true;
 }
 
 public sealed record SshCommandResult(

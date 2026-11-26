@@ -1,15 +1,64 @@
 <UserControl x:Class="SSHMon.App.Views.AlertsAndHistoryView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:SSHMon.App.Views"
              FontFamily="{StaticResource UiFont}"
              Background="Transparent"
              UseLayoutRounding="True"
              SnapsToDevicePixels="True">
+  <UserControl.Resources>
+    <local:LocalTimestampConverter x:Key="LocalTimeConv"/>
+
+    <Style x:Key="TimelineDotStyle" TargetType="Ellipse">
+      <Setter Property="Width" Value="8"/>
+      <Setter Property="Height" Value="8"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,6,0,0"/>
+      <Setter Property="Fill" Value="{DynamicResource CopperBrush}"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsResolved}" Value="True">
+          <Setter Property="Fill" Value="{DynamicResource MintBrush}"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <Style x:Key="TimelineStatusPillStyle" TargetType="Border">
+      <Setter Property="Padding" Value="8,2.5,8,2.5"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+      <Setter Property="Background" Value="{DynamicResource CopperSoftBrush}"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsResolved}" Value="True">
+          <Setter Property="Background" Value="{DynamicResource MintSoftBrush}"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <Style x:Key="TimelineStatusTextStyle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="10.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Text" Value="持续中"/>
+      <Setter Property="Foreground" Value="{DynamicResource CopperBrush}"/>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsResolved}" Value="True">
+          <Setter Property="Text" Value="已恢复"/>
+          <Setter Property="Foreground" Value="{DynamicResource MintBrush}"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Resources>
+
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel MaxWidth="920" Margin="28,22,28,36">
-      <!-- Page Title -->
+      <!-- Page Title (2-column Grid) -->
       <Grid Margin="0,0,0,18">
-        <StackPanel>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0" Margin="0,0,16,0">
           <TextBlock Text="阈值告警与本地时序历史"
                      FontSize="22"
                      FontWeight="SemiBold"
@@ -17,40 +66,50 @@
           <TextBlock Text="支持 5% 迟滞防抖恢复带、连续样本抑制、Windows 原生 Toast 通知与 SQLite WAL 持久化"
                      FontSize="12.5"
                      Foreground="{DynamicResource TextSecondaryBrush}"
+                     TextWrapping="Wrap"
                      Margin="0,4,0,0"/>
         </StackPanel>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
           <TextBlock Text="告警总开关" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-          <CheckBox x:Name="MasterAlertToggle" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnMasterAlertToggleClick"/>
+          <CheckBox x:Name="MasterAlertToggle" Style="{StaticResource FluentToggleSwitchStyle}" AutomationProperties.Name="告警检测总开关" Click="OnMasterAlertToggleClick"/>
         </StackPanel>
       </Grid>
 
-      <!-- TOP: 3 Threshold Slider Cards with 5% Hysteresis Recovery Band -->
-      <UniformGrid Columns="3" Margin="0,0,0,16">
+      <!-- TOP: 3 Threshold Slider Cards with 5% Hysteresis Recovery Band (dims when master toggle off) -->
+      <UniformGrid x:Name="ThresholdCardsGrid" Columns="3" Margin="0,0,0,16">
         <!-- CPU Threshold Card -->
         <Border Style="{StaticResource SettingsCardStyle}" Padding="16,14" Margin="0,0,6,0">
           <StackPanel>
             <Grid>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                 <Ellipse Width="8" Height="8" Fill="{DynamicResource MintBrush}" Margin="0,0,7,0"/>
-                <TextBlock Text="CPU 占用率" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="CPU 占用率" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <CheckBox x:Name="CpuAlertToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnThresholdToggleClick"/>
+              <CheckBox x:Name="CpuAlertToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnThresholdToggleClick"/>
             </Grid>
 
             <Grid Margin="0,12,0,6">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Bottom">
                 <TextBlock x:Name="CpuThresholdText"
                            Text="90%"
                            FontSize="24"
                            FontWeight="Bold"
                            FontFamily="{StaticResource MonoFont}"
+                           Typography.NumeralAlignment="Tabular"
                            Foreground="{DynamicResource TextPrimaryBrush}"/>
                 <TextBlock Text=" 触发" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,4" VerticalAlignment="Bottom"/>
               </StackPanel>
-              <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="7,2" CornerRadius="6" Background="{DynamicResource CopperSoftBrush}" Margin="0,0,0,3">
-                <TextBlock x:Name="CpuRecoveryText" Text="恢复 ≤ 85%" FontSize="10.5" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
+              <Border Grid.Column="1" VerticalAlignment="Bottom" Padding="7,2" CornerRadius="6" Background="{DynamicResource CopperSoftBrush}" Margin="0,0,0,3">
+                <TextBlock x:Name="CpuRecoveryText" Text="恢复 ≤ 85%" FontSize="10.5" FontFamily="{StaticResource MonoFont}" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
               </Border>
             </Grid>
 
@@ -74,6 +133,7 @@
                     TickFrequency="1"
                     IsSnapToTickEnabled="True"
                     Value="90"
+                    AutomationProperties.Name="CPU 告警阈值滑块"
                     ValueChanged="OnThresholdSliderChanged"/>
 
             <Grid Margin="0,2,0,0">
@@ -88,25 +148,34 @@
         <Border Style="{StaticResource SettingsCardStyle}" Padding="16,14" Margin="3,0,3,0">
           <StackPanel>
             <Grid>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                 <Ellipse Width="8" Height="8" Fill="{DynamicResource BlueBrush}" Margin="0,0,7,0"/>
-                <TextBlock Text="内存使用率" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="内存使用率" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <CheckBox x:Name="MemAlertToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnThresholdToggleClick"/>
+              <CheckBox x:Name="MemAlertToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnThresholdToggleClick"/>
             </Grid>
 
             <Grid Margin="0,12,0,6">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Bottom">
                 <TextBlock x:Name="MemThresholdText"
                            Text="90%"
                            FontSize="24"
                            FontWeight="Bold"
                            FontFamily="{StaticResource MonoFont}"
+                           Typography.NumeralAlignment="Tabular"
                            Foreground="{DynamicResource TextPrimaryBrush}"/>
                 <TextBlock Text=" 触发" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,4" VerticalAlignment="Bottom"/>
               </StackPanel>
-              <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="7,2" CornerRadius="6" Background="{DynamicResource CopperSoftBrush}" Margin="0,0,0,3">
-                <TextBlock x:Name="MemRecoveryText" Text="恢复 ≤ 85%" FontSize="10.5" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
+              <Border Grid.Column="1" VerticalAlignment="Bottom" Padding="7,2" CornerRadius="6" Background="{DynamicResource CopperSoftBrush}" Margin="0,0,0,3">
+                <TextBlock x:Name="MemRecoveryText" Text="恢复 ≤ 85%" FontSize="10.5" FontFamily="{StaticResource MonoFont}" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
               </Border>
             </Grid>
 
@@ -129,6 +198,7 @@
                     TickFrequency="1"
                     IsSnapToTickEnabled="True"
                     Value="90"
+                    AutomationProperties.Name="内存告警阈值滑块"
                     ValueChanged="OnThresholdSliderChanged"/>
 
             <Grid Margin="0,2,0,0">
@@ -143,25 +213,34 @@
         <Border Style="{StaticResource SettingsCardStyle}" Padding="16,14" Margin="6,0,0,0">
           <StackPanel>
             <Grid>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                 <Ellipse Width="8" Height="8" Fill="{DynamicResource CopperBrush}" Margin="0,0,7,0"/>
-                <TextBlock Text="磁盘容量" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="磁盘容量" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <CheckBox x:Name="DiskAlertToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnThresholdToggleClick"/>
+              <CheckBox x:Name="DiskAlertToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnThresholdToggleClick"/>
             </Grid>
 
             <Grid Margin="0,12,0,6">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Bottom">
                 <TextBlock x:Name="DiskThresholdText"
                            Text="90%"
                            FontSize="24"
                            FontWeight="Bold"
                            FontFamily="{StaticResource MonoFont}"
+                           Typography.NumeralAlignment="Tabular"
                            Foreground="{DynamicResource TextPrimaryBrush}"/>
                 <TextBlock Text=" 触发" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,4" VerticalAlignment="Bottom"/>
               </StackPanel>
-              <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="7,2" CornerRadius="6" Background="{DynamicResource CopperSoftBrush}" Margin="0,0,0,3">
-                <TextBlock x:Name="DiskRecoveryText" Text="恢复 ≤ 85%" FontSize="10.5" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
+              <Border Grid.Column="1" VerticalAlignment="Bottom" Padding="7,2" CornerRadius="6" Background="{DynamicResource CopperSoftBrush}" Margin="0,0,0,3">
+                <TextBlock x:Name="DiskRecoveryText" Text="恢复 ≤ 85%" FontSize="10.5" FontFamily="{StaticResource MonoFont}" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
               </Border>
             </Grid>
 
@@ -184,6 +263,7 @@
                     TickFrequency="1"
                     IsSnapToTickEnabled="True"
                     Value="90"
+                    AutomationProperties.Name="磁盘告警阈值滑块"
                     ValueChanged="OnThresholdSliderChanged"/>
 
             <Grid Margin="0,2,0,0">
@@ -195,17 +275,21 @@
         </Border>
       </UniformGrid>
 
-      <!-- MIDDLE: Suppression, Toast Notification & SQLite WAL Storage -->
+      <!-- MIDDLE: Suppression, Toast Notification & SQLite WAL Storage (Strict 2-column Grids) -->
       <Border Style="{StaticResource SettingsCardStyle}" Padding="18,6" Margin="0,0,0,14">
         <StackPanel>
           <!-- Consecutive Samples Row -->
           <Grid Margin="0,10">
-            <StackPanel>
-              <TextBlock Text="连续异常样本数" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="指标需连续超过阈值达到指定采样次数后才触发告警，有效过滤瞬时毛刺。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="连续异常样本数" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="指标需连续超过阈值达到指定采样次数后才触发告警，有效过滤瞬时毛刺。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-              <Button Style="{StaticResource OutlineButtonStyle}" Content="−" Width="28" Padding="0,3" Click="OnSamplesDecClick"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Style="{StaticResource OutlineButtonStyle}" Content="−" Width="28" Padding="0,3" AutomationProperties.Name="减少连续样本数" Click="OnSamplesDecClick"/>
               <TextBlock x:Name="ConsecutiveSamplesText"
                          Text="3 次"
                          Width="54"
@@ -214,8 +298,9 @@
                          FontSize="12.5"
                          FontWeight="SemiBold"
                          FontFamily="{StaticResource MonoFont}"
+                         Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <Button Style="{StaticResource OutlineButtonStyle}" Content="+" Width="28" Padding="0,3" Click="OnSamplesIncClick"/>
+              <Button Style="{StaticResource OutlineButtonStyle}" Content="+" Width="28" Padding="0,3" AutomationProperties.Name="增加连续样本数" Click="OnSamplesIncClick"/>
             </StackPanel>
           </Grid>
 
@@ -223,12 +308,16 @@
 
           <!-- Cooldown Minutes Row -->
           <Grid Margin="0,10">
-            <StackPanel>
-              <TextBlock Text="重复通知冷却时间" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="同一主机同一指标在冷却窗口内不会重复弹出系统通知。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="重复通知冷却时间" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="同一主机同一指标在冷却窗口内不会重复弹出系统通知。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-              <Button Style="{StaticResource OutlineButtonStyle}" Content="−" Width="28" Padding="0,3" Click="OnCooldownDecClick"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Style="{StaticResource OutlineButtonStyle}" Content="−" Width="28" Padding="0,3" AutomationProperties.Name="减少冷却分钟数" Click="OnCooldownDecClick"/>
               <TextBlock x:Name="CooldownMinutesText"
                          Text="5 分钟"
                          Width="62"
@@ -237,25 +326,30 @@
                          FontSize="12.5"
                          FontWeight="SemiBold"
                          FontFamily="{StaticResource MonoFont}"
+                         Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <Button Style="{StaticResource OutlineButtonStyle}" Content="+" Width="28" Padding="0,3" Click="OnCooldownIncClick"/>
+              <Button Style="{StaticResource OutlineButtonStyle}" Content="+" Width="28" Padding="0,3" AutomationProperties.Name="增加冷却分钟数" Click="OnCooldownIncClick"/>
             </StackPanel>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
-          <!-- Windows Toast Notification Row -->
+          <!-- Windows Toast Notification Row (independent from MasterAlertToggle) -->
           <Grid Margin="0,10">
-            <StackPanel>
-              <TextBlock Text="Windows 系统通知 (Toast / 托盘气泡)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="在主机触发资源告警或恢复正常时推送 Windows 原生通知提示。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="Windows 系统通知 (Toast / 托盘气泡)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="独立控制是否弹出 Windows 系统气泡提醒（关闭后仍会在界面与时间线中记录告警状态）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
               <Button Style="{StaticResource OutlineButtonStyle}"
                       Content="发送测试通知"
                       Margin="0,0,12,0"
                       Click="OnSendTestToastClick"/>
-              <CheckBox x:Name="ToastEnabledToggle" Style="{StaticResource FluentToggleSwitchStyle}" IsChecked="True" Click="OnToastToggleClick"/>
+              <CheckBox x:Name="ToastEnabledToggle" Style="{StaticResource FluentToggleSwitchStyle}" IsChecked="True" AutomationProperties.Name="系统弹窗通知开关" Click="OnToastToggleClick"/>
             </StackPanel>
           </Grid>
         </StackPanel>
@@ -263,66 +357,136 @@
 
       <!-- SQLite WAL Local Time-Series Card -->
       <Border Style="{StaticResource SettingsCardStyle}" Padding="18,14" Margin="0,0,0,16">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
 
-          <StackPanel>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock Text="本地时序存储引擎" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <Border Margin="8,0,0,0" Padding="7,1.5" CornerRadius="8" Background="{DynamicResource MintSoftBrush}">
-                <TextBlock Text="SQLite WAL" FontSize="10.5" FontWeight="SemiBold" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource MintBrush}"/>
-              </Border>
+            <StackPanel Grid.Column="0" Margin="0,0,14,0">
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="本地时序存储引擎" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                <Border Margin="8,0,0,0" Padding="7,1.5" CornerRadius="8" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="SQLite WAL" FontSize="10.5" FontWeight="SemiBold" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource MintBrush}"/>
+                </Border>
+              </WrapPanel>
+              <TextBlock x:Name="HistorySummaryText"
+                         Text="正常记录 10 分钟 / 1 小时 / 6 小时 / 24 小时历史指标"
+                         FontSize="12"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         TextWrapping="Wrap"
+                         Margin="0,4,0,0"/>
+              <TextBlock x:Name="HistoryPathText"
+                         Text="%APPDATA%\SSHMon\history.sqlite"
+                         FontSize="11"
+                         FontFamily="{StaticResource MonoFont}"
+                         Foreground="{DynamicResource TextMutedBrush}"
+                         Margin="0,4,0,0"
+                         TextTrimming="CharacterEllipsis"/>
             </StackPanel>
-            <TextBlock x:Name="HistorySummaryText"
-                       Text="正常记录 10 分钟 / 1 小时 / 6 小时 / 24 小时历史指标"
-                       FontSize="12"
-                       Foreground="{DynamicResource TextSecondaryBrush}"
-                       Margin="0,4,0,0"/>
-            <TextBlock x:Name="HistoryPathText"
-                       Text="%LOCALAPPDATA%\SSHMon\history.db"
-                       FontSize="11"
-                       FontFamily="{StaticResource MonoFont}"
-                       Foreground="{DynamicResource TextMutedBrush}"
-                       Margin="0,4,0,0"
-                       TextTrimming="CharacterEllipsis"/>
-          </StackPanel>
 
-          <Button Grid.Column="1"
-                  Style="{StaticResource OutlineButtonStyle}"
-                  Content="在资源管理器打开"
-                  VerticalAlignment="Center"
-                  Margin="12,0,0,0"
-                  Click="OnOpenHistoryFolderClick"/>
-        </Grid>
+            <Button Grid.Column="1"
+                    Style="{StaticResource OutlineButtonStyle}"
+                    Content="在资源管理器打开"
+                    VerticalAlignment="Center"
+                    Click="OnOpenHistoryFolderClick"/>
+          </Grid>
+
+          <Border x:Name="HistoryNoticeBanner"
+                  Visibility="Collapsed"
+                  Margin="0,10,0,0"
+                  Padding="10,7"
+                  CornerRadius="6"
+                  Background="{DynamicResource CoralSoftBrush}"
+                  BorderBrush="{DynamicResource CoralBrush}"
+                  BorderThickness="1">
+            <TextBlock x:Name="HistoryNoticeText"
+                       FontSize="11.5"
+                       Foreground="{DynamicResource CoralBrush}"
+                       TextWrapping="Wrap"/>
+          </Border>
+        </StackPanel>
       </Border>
 
-      <!-- BOTTOM: Recent Alert Event Timeline -->
+      <!-- BOTTOM: Data-Bound Recent Alert Event Timeline (Zero Rebuild!) -->
       <Border Style="{StaticResource SettingsCardStyle}" Padding="18,15">
         <StackPanel>
           <Grid Margin="0,0,0,12">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock Text="最近告警事件时间线" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <WrapPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+              <TextBlock Text="最近告警事件时间线" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
               <Border x:Name="TimelineActivePill"
                       Visibility="Collapsed"
                       Margin="10,0,0,0"
                       Padding="7,1.5"
                       CornerRadius="8"
-                      Background="{DynamicResource CopperSoftBrush}">
+                      Background="{DynamicResource CopperSoftBrush}"
+                      VerticalAlignment="Center">
                 <TextBlock x:Name="TimelineActiveText" Text="0 持续中" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
               </Border>
-            </StackPanel>
+            </WrapPanel>
             <TextBlock x:Name="TimelineTotalText"
-                       HorizontalAlignment="Right"
+                       Grid.Column="1"
                        VerticalAlignment="Center"
                        Text="共 0 条记录"
                        FontSize="11"
                        Foreground="{DynamicResource TextMutedBrush}"/>
           </Grid>
 
-          <StackPanel x:Name="AlertTimelinePanel"/>
+          <ItemsControl x:Name="AlertTimelineList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Grid Margin="0,0,0,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+
+                  <!-- Left timeline rail & semantic status dot -->
+                  <Grid Grid.Column="0">
+                    <Border Width="1.5"
+                            HorizontalAlignment="Center"
+                            Margin="0,14,0,-8"
+                            Background="{DynamicResource BorderBrushSubtle}"/>
+                    <Ellipse Style="{StaticResource TimelineDotStyle}"/>
+                  </Grid>
+
+                  <!-- Middle host / timestamp / message -->
+                  <StackPanel Grid.Column="1" Margin="6,0,12,4">
+                    <WrapPanel VerticalAlignment="Center">
+                      <TextBlock Text="{Binding HostName}"
+                                 FontSize="12.5"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                 VerticalAlignment="Center"/>
+                      <TextBlock Text="{Binding Timestamp, Converter={StaticResource LocalTimeConv}}"
+                                 FontSize="10.5"
+                                 FontFamily="{StaticResource MonoFont}"
+                                 Typography.NumeralAlignment="Tabular"
+                                 Foreground="{DynamicResource TextMutedBrush}"
+                                 Margin="8,1,0,0"
+                                 VerticalAlignment="Center"/>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding Message}"
+                               FontSize="11.5"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,3,0,0"
+                               TextWrapping="Wrap"/>
+                  </StackPanel>
+
+                  <!-- Right semantic status badge -->
+                  <Border Grid.Column="2" Style="{StaticResource TimelineStatusPillStyle}">
+                    <TextBlock Style="{StaticResource TimelineStatusTextStyle}"/>
+                  </Border>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
 
           <Border x:Name="TimelineEmptyState"
                   Visibility="Collapsed"

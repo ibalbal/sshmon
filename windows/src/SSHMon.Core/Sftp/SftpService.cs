@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using Renci.SshNet;
 using Renci.SshNet.Sftp;
@@ -26,9 +27,21 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
     private readonly SftpClient _client;
     private readonly SemaphoreSlim _transferSlots = new(MaxConcurrentTransfers, MaxConcurrentTransfers);
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _activeTransfers = new();
+    private readonly ConcurrentDictionary<Guid, Task> _activeTransferTasks = new();
     private int _disposed;
 
-    public bool IsConnected => _disposed == 0 && _client.IsConnected;
+    public bool IsConnected => Volatile.Read(ref _disposed) == 0 && _client.IsConnected;
+
+    /// <summary>
+    /// Converts a POSIX permission bitmask (e.g. <c>0x1ED</c> for 0755, <c>0x1A4</c> for 0644,
+    /// <c>0x3FF</c> for 01777) into SSH.NET's decimal-encoded octal <see cref="short"/> format
+    /// (<c>755</c>, <c>644</c>, <c>1777</c>) expected by <see cref="SftpClient.ChangePermissions"/>.
+    /// </summary>
+    internal static short ToSshNetOctalMode(uint posixMode)
+    {
+        uint m = posixMode & 0x0FFFu;
+        return (short)(((m >> 9) & 7u) * 1000u + ((m >> 6) & 7u) * 100u + ((m >> 3) & 7u) * 10u + (m & 7u));
+    }
 
     public SftpService(SftpClient client, SshMultiplexedClient? ownedMultiplexed = null)
     {
@@ -200,7 +213,7 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
             _client.CreateDirectory(norm);
             try
             {
-                _client.ChangePermissions(norm, (short)(permissions & 0x0FFFu));
+                _client.ChangePermissions(norm, ToSshNetOctalMode(permissions));
             }
             catch
             {
@@ -218,6 +231,11 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
         EnsureConnected();
         string src = SftpPath.Normalize(oldPath);
         string dst = SftpPath.Normalize(newPath);
+        if (string.Equals(src, dst, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         await Task.Run(() =>
         {
             if (overwrite && _client.Exists(dst))
@@ -227,13 +245,15 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
                     _client.RenameFile(src, dst, isPosix: true);
                     return;
                 }
-                catch
+                catch (Exception ex) when (IsPosixRenameUnsupported(ex) && _client.IsConnected && _client.Exists(src))
                 {
                     _client.DeleteFile(dst);
+                    _client.RenameFile(src, dst, isPosix: false);
+                    return;
                 }
             }
 
-            _client.RenameFile(src, dst, isPosix: overwrite);
+            _client.RenameFile(src, dst, isPosix: false);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -244,7 +264,7 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
     {
         EnsureConnected();
         string norm = SftpPath.Normalize(remotePath);
-        await Task.Run(() => _client.ChangePermissions(norm, (short)(permissions & 0x0FFFu)), cancellationToken).ConfigureAwait(false);
+        await Task.Run(() => _client.ChangePermissions(norm, ToSshNetOctalMode(permissions)), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DeleteFileAsync(string remotePath, CancellationToken cancellationToken = default)
@@ -255,7 +275,8 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
     }
 
     /// <summary>
-    /// Recursively deletes a remote directory without EVER following symbolic links.
+    /// Recursively deletes a remote directory without EVER following symbolic links (including the root path itself).
+    /// Lists children directly without the UI 20,000-entry cap or per-symlink stat RPCs.
     /// </summary>
     public async Task DeleteDirectoryRecursiveAsync(
         string remotePath,
@@ -270,23 +291,85 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         EnsureConnected();
         string norm = SftpPath.Normalize(remotePath);
-
-        var children = await ListDirectoryAsync(norm, cancellationToken).ConfigureAwait(false);
-        foreach (var child in children)
+        if (norm == "/")
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            // Never follow symlinks when deleting recursively!
-            if (child.Kind == SftpEntryKind.Directory)
+            throw SftpException.RemoteFailure("不允许递归删除根目录「/」。");
+        }
+
+        await Task.Run(() =>
+        {
+            // Inspect root without following symlinks so deleting a symlink-to-directory only unlinks the symlink!
+            if (IsPathSymlinkOrNonDirectory(norm))
             {
-                await DeleteDirectoryRecursiveAsync(child.Path, maxDepth - 1, cancellationToken).ConfigureAwait(false);
+                _client.DeleteFile(norm);
+                return;
+            }
+
+            DeleteDirectoryRecursiveSync(norm, maxDepth, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool IsPathSymlinkOrNonDirectory(string normalizedPath)
+    {
+        string parent = SftpPath.Parent(normalizedPath);
+        string name = SftpPath.FileName(normalizedPath);
+        try
+        {
+            foreach (var entry in _client.ListDirectory(parent))
+            {
+                if (string.Equals(entry.Name, name, StringComparison.Ordinal))
+                {
+                    return entry.IsSymbolicLink || !entry.IsDirectory;
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to GetAttributes if parent directory cannot be enumerated
+        }
+
+        try
+        {
+            var attrs = _client.GetAttributes(normalizedPath);
+            return attrs.IsSymbolicLink || !attrs.IsDirectory;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void DeleteDirectoryRecursiveSync(string normalizedDir, int remainingDepth, CancellationToken ct)
+    {
+        if (remainingDepth < 0)
+        {
+            throw SftpException.RemoteFailure("目录层级过深，已中止递归删除。");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        EnsureConnected();
+
+        foreach (var file in _client.ListDirectory(normalizedDir))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (file.Name is "." or ".." || string.IsNullOrEmpty(file.Name))
+            {
+                continue;
+            }
+
+            string childPath = SftpPath.Join(normalizedDir, file.Name);
+            // Never follow symlinks when deleting recursively!
+            if (!file.IsSymbolicLink && file.IsDirectory)
+            {
+                DeleteDirectoryRecursiveSync(childPath, remainingDepth - 1, ct);
             }
             else
             {
-                await DeleteFileAsync(child.Path, cancellationToken).ConfigureAwait(false);
+                _client.DeleteFile(childPath);
             }
         }
 
-        await Task.Run(() => _client.DeleteDirectory(norm), cancellationToken).ConfigureAwait(false);
+        _client.DeleteDirectory(normalizedDir);
     }
 
     /// <summary>
@@ -344,7 +427,8 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
 
     /// <summary>
     /// Writes UTF-8 text atomically using a hidden temp sibling file + POSIX rename,
-    /// falling back to direct write if parent directory is restricted or target is bind-mounted.
+    /// falling back to direct write ONLY when still connected and temp creation or rename is
+    /// restricted by permissions/bind-mount/unsupported posix-rename (never on disconnect or disk-full/quota errors).
     /// </summary>
     public async Task WriteTextFileAsync(
         string text,
@@ -363,25 +447,117 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
 
         await Task.Run(() =>
         {
+            bool tempOpened = false;
+            bool tempWriteCompleted = false;
             try
             {
-                WriteBytesDirect(tempRemote, payload, perms, cancellationToken);
+                using (var stream = _client.Open(tempRemote, FileMode.Create, FileAccess.Write))
+                {
+                    tempOpened = true;
+                    int offset = 0;
+                    while (offset < payload.Length)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        int chunk = Math.Min(TransferBufferBytes, payload.Length - offset);
+                        stream.Write(payload, offset, chunk);
+                        offset += chunk;
+                    }
+
+                    stream.Flush();
+                    tempWriteCompleted = true;
+                }
+
+                try
+                {
+                    _client.ChangePermissions(tempRemote, ToSshNetOctalMode(perms));
+                }
+                catch
+                {
+                    // Ignore chmod errors on restricted filesystems
+                }
+
                 _client.RenameFile(tempRemote, norm, isPosix: true);
                 return;
             }
             catch (OperationCanceledException)
             {
-                try { _client.DeleteFile(tempRemote); } catch { }
+                try { if (_client.IsConnected) _client.DeleteFile(tempRemote); } catch { }
                 throw SftpException.Cancelled();
+            }
+            catch (Exception ex) when (CanFallbackToDirectWrite(ex, tempOpened, tempWriteCompleted))
+            {
+                try { if (_client.IsConnected) _client.DeleteFile(tempRemote); } catch { }
             }
             catch
             {
-                try { _client.DeleteFile(tempRemote); } catch { }
+                try { if (_client.IsConnected) _client.DeleteFile(tempRemote); } catch { }
+                throw;
             }
 
-            // Fallback to direct in-place write
+            // Fallback to direct in-place write only when connection is intact and failure wasn't space/quota/mid-write
+            EnsureConnected();
             WriteBytesDirect(norm, payload, perms, cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool CanFallbackToDirectWrite(Exception ex, bool tempOpened, bool tempWriteCompleted)
+    {
+        if (!IsConnected)
+        {
+            return false;
+        }
+
+        // If temp file opened and failed mid-write (likely ENOSPC / quota / transport failure),
+        // NEVER truncate the original target file via FileMode.Create!
+        if (tempOpened && !tempWriteCompleted)
+        {
+            return false;
+        }
+
+        if (ex is Renci.SshNet.Common.SshConnectionException
+            or Renci.SshNet.Common.SshOperationTimeoutException
+            or TimeoutException
+            or IOException
+            or ObjectDisposedException)
+        {
+            return false;
+        }
+
+        string combined = $"{ex.Message} {ex.InnerException?.Message}";
+        if (combined.Contains("no space", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("enospc", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("disk full", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("quota", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("edquot", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("file too large", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("efbig", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsPosixRenameUnsupported(Exception ex)
+    {
+        if (ex is NotSupportedException)
+        {
+            return true;
+        }
+
+        if (ex is Renci.SshNet.Common.SftpPermissionDeniedException
+            or Renci.SshNet.Common.SftpPathNotFoundException
+            or Renci.SshNet.Common.SshConnectionException
+            or ObjectDisposedException)
+        {
+            return false;
+        }
+
+        string msg = ex.Message ?? string.Empty;
+        return msg.Contains("posix-rename", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("unsupported", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("not supported", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("operation unsupported", StringComparison.OrdinalIgnoreCase);
     }
 
     private void WriteBytesDirect(string remotePath, byte[] payload, uint perms, CancellationToken ct)
@@ -402,7 +578,7 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
 
         try
         {
-            _client.ChangePermissions(remotePath, (short)perms);
+            _client.ChangePermissions(remotePath, ToSshNetOctalMode(perms));
         }
         catch
         {
@@ -421,18 +597,18 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         EnsureConnected();
-        var taskId = Guid.NewGuid();
-        var taskCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _activeTransfers[taskId] = taskCts;
-
         string normalizedDir = SftpPath.Normalize(remoteDirectory);
         string fileName = SftpPath.ValidateSingleName(Path.GetFileName(localPath));
         string initialRemote = SftpPath.Join(normalizedDir, fileName);
 
+        var taskId = Guid.NewGuid();
+        var taskCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _activeTransfers[taskId] = taskCts;
+
         onProgress?.Invoke(new SftpTransferProgress(
             taskId, SftpTransferDirection.Upload, localPath, initialRemote, SftpTransferStatus.Queued, 0, null));
 
-        _ = RunTransferAsync(taskId, async ct =>
+        var transferTask = RunTransferAsync(taskId, async ct =>
         {
             var localInfo = new FileInfo(localPath);
             if (!localInfo.Exists)
@@ -452,28 +628,32 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
             onProgress?.Invoke(new SftpTransferProgress(
                 taskId, SftpTransferDirection.Upload, localPath, targetRemote, SftpTransferStatus.Running, 0, totalBytes));
 
+            ulong sent = 0;
+            var sw = Stopwatch.StartNew();
             await Task.Run(() =>
             {
                 using var localStream = File.OpenRead(localPath);
                 using var remoteStream = _client.Open(targetRemote, FileMode.Create, FileAccess.Write);
                 byte[] buffer = new byte[TransferBufferBytes];
-                ulong sent = 0;
                 int read;
                 while ((read = localStream.Read(buffer, 0, buffer.Length)) > 0)
                 {
                     ct.ThrowIfCancellationRequested();
                     remoteStream.Write(buffer, 0, read);
                     sent += (ulong)read;
+                    double? speed = sw.Elapsed.TotalSeconds >= 0.05 ? sent / sw.Elapsed.TotalSeconds : null;
                     onProgress?.Invoke(new SftpTransferProgress(
-                        taskId, SftpTransferDirection.Upload, localPath, targetRemote, SftpTransferStatus.Running, sent, totalBytes));
+                        taskId, SftpTransferDirection.Upload, localPath, targetRemote, SftpTransferStatus.Running, sent, totalBytes, BytesPerSecond: speed));
                 }
 
                 remoteStream.Flush();
             }, ct).ConfigureAwait(false);
 
+            double? finalSpeed = sw.Elapsed.TotalSeconds > 0 ? sent / sw.Elapsed.TotalSeconds : null;
             onProgress?.Invoke(new SftpTransferProgress(
-                taskId, SftpTransferDirection.Upload, localPath, targetRemote, SftpTransferStatus.Completed, totalBytes, totalBytes));
+                taskId, SftpTransferDirection.Upload, localPath, targetRemote, SftpTransferStatus.Completed, sent, totalBytes, BytesPerSecond: finalSpeed));
         }, SftpTransferDirection.Upload, localPath, initialRemote, onProgress, taskCts);
+        _activeTransferTasks[taskId] = transferTask;
 
         return Task.FromResult(taskId);
     }
@@ -488,17 +668,19 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         EnsureConnected();
+        string normalizedRemote = SftpPath.Normalize(remotePath);
+
         var taskId = Guid.NewGuid();
         var taskCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _activeTransfers[taskId] = taskCts;
 
-        string normalizedRemote = SftpPath.Normalize(remotePath);
         onProgress?.Invoke(new SftpTransferProgress(
             taskId, SftpTransferDirection.Download, localPath, normalizedRemote, SftpTransferStatus.Queued, 0, null));
 
-        _ = RunTransferAsync(taskId, async ct =>
+        var transferTask = RunTransferAsync(taskId, async ct =>
         {
             ulong? totalBytes = null;
+            ulong received = 0;
             string? localParent = Path.GetDirectoryName(localPath);
             if (!string.IsNullOrEmpty(localParent))
             {
@@ -509,6 +691,7 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
                 localParent ?? ".",
                 $".{Path.GetFileName(localPath)}.sshmon-part-{Guid.NewGuid().ToString("N")[..8]}");
 
+            var sw = Stopwatch.StartNew();
             try
             {
                 await Task.Run(() =>
@@ -531,23 +714,24 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
                     using var remoteStream = _client.OpenRead(normalizedRemote);
                     using var localStream = File.Create(tempPath);
                     byte[] buffer = new byte[TransferBufferBytes];
-                    ulong received = 0;
                     int read;
                     while ((read = remoteStream.Read(buffer, 0, buffer.Length)) > 0)
                     {
                         ct.ThrowIfCancellationRequested();
                         localStream.Write(buffer, 0, read);
                         received += (ulong)read;
+                        double? speed = sw.Elapsed.TotalSeconds >= 0.05 ? received / sw.Elapsed.TotalSeconds : null;
                         onProgress?.Invoke(new SftpTransferProgress(
-                            taskId, SftpTransferDirection.Download, localPath, normalizedRemote, SftpTransferStatus.Running, received, totalBytes));
+                            taskId, SftpTransferDirection.Download, localPath, normalizedRemote, SftpTransferStatus.Running, received, totalBytes, BytesPerSecond: speed));
                     }
 
                     localStream.Flush();
                 }, ct).ConfigureAwait(false);
 
                 File.Move(tempPath, localPath, overwrite: true);
+                double? finalSpeed = sw.Elapsed.TotalSeconds > 0 ? received / sw.Elapsed.TotalSeconds : null;
                 onProgress?.Invoke(new SftpTransferProgress(
-                    taskId, SftpTransferDirection.Download, localPath, normalizedRemote, SftpTransferStatus.Completed, totalBytes ?? 0, totalBytes));
+                    taskId, SftpTransferDirection.Download, localPath, normalizedRemote, SftpTransferStatus.Completed, received, totalBytes ?? received, BytesPerSecond: finalSpeed));
             }
             catch
             {
@@ -555,8 +739,203 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
                 throw;
             }
         }, SftpTransferDirection.Download, localPath, normalizedRemote, onProgress, taskCts);
+        _activeTransferTasks[taskId] = transferTask;
 
         return Task.FromResult(taskId);
+    }
+
+    /// <summary>
+    /// Recursively creates remote subdirectories and enqueues all regular files inside a local directory.
+    /// Reparse points / symlinks are skipped to avoid directory traversal loops.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> EnqueueUploadDirectoryAsync(
+        string localDirectoryPath,
+        string remoteParentDirectory,
+        UploadConflictResolution conflictResolution = UploadConflictResolution.Overwrite,
+        Action<SftpTransferProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureConnected();
+        if (string.IsNullOrWhiteSpace(localDirectoryPath) || !Directory.Exists(localDirectoryPath))
+        {
+            throw SftpException.LocalFile("本地目录不存在。");
+        }
+
+        string trimmedLocal = localDirectoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string dirName = SftpPath.ValidateSingleName(Path.GetFileName(trimmedLocal));
+        string remoteRoot = SftpPath.Join(SftpPath.Normalize(remoteParentDirectory), dirName);
+
+        var taskIds = new List<Guid>();
+        await EnqueueUploadDirectoryCoreAsync(
+            new DirectoryInfo(trimmedLocal),
+            remoteRoot,
+            conflictResolution,
+            onProgress,
+            taskIds,
+            remainingDepth: 32,
+            cancellationToken).ConfigureAwait(false);
+        return taskIds;
+    }
+
+    private async Task EnqueueUploadDirectoryCoreAsync(
+        DirectoryInfo localDir,
+        string remoteDir,
+        UploadConflictResolution conflictResolution,
+        Action<SftpTransferProgress>? onProgress,
+        List<Guid> taskIds,
+        int remainingDepth,
+        CancellationToken ct)
+    {
+        if (remainingDepth < 0)
+        {
+            throw SftpException.LocalFile("本地目录层级过深，已中止递归上传。");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        EnsureConnected();
+        await EnsureRemoteDirectoryExistsAsync(remoteDir, ct).ConfigureAwait(false);
+
+        foreach (var file in localDir.EnumerateFiles())
+        {
+            ct.ThrowIfCancellationRequested();
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            Guid id = await EnqueueUploadAsync(file.FullName, remoteDir, conflictResolution, onProgress, ct).ConfigureAwait(false);
+            taskIds.Add(id);
+        }
+
+        foreach (var subDir in localDir.EnumerateDirectories())
+        {
+            ct.ThrowIfCancellationRequested();
+            if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            string validSub = SftpPath.ValidateSingleName(subDir.Name);
+            string remoteSub = SftpPath.Join(remoteDir, validSub);
+            await EnqueueUploadDirectoryCoreAsync(subDir, remoteSub, conflictResolution, onProgress, taskIds, remainingDepth - 1, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task EnsureRemoteDirectoryExistsAsync(string remotePath, CancellationToken ct)
+    {
+        string norm = SftpPath.Normalize(remotePath);
+        await Task.Run(() =>
+        {
+            if (!_client.Exists(norm))
+            {
+                _client.CreateDirectory(norm);
+                try
+                {
+                    _client.ChangePermissions(norm, ToSshNetOctalMode(0x1EDu));
+                }
+                catch
+                {
+                }
+            }
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Recursively creates local subdirectories and enqueues all regular files inside a remote directory.
+    /// Symbolic links are skipped and every local target path is verified to remain inside the destination root.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> EnqueueDownloadDirectoryAsync(
+        string remoteDirectoryPath,
+        string localParentDirectory,
+        Action<SftpTransferProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureConnected();
+        string normRemote = SftpPath.Normalize(remoteDirectoryPath);
+        string folderName = normRemote == "/"
+            ? "root"
+            : SftpPath.ValidateSingleName(SftpPath.FileName(normRemote));
+
+        string localRoot = Path.GetFullPath(Path.Combine(localParentDirectory, folderName));
+        Directory.CreateDirectory(localRoot);
+
+        var taskIds = new List<Guid>();
+        await EnqueueDownloadDirectoryCoreAsync(
+            normRemote,
+            localRoot,
+            localRoot,
+            onProgress,
+            taskIds,
+            remainingDepth: 32,
+            cancellationToken).ConfigureAwait(false);
+        return taskIds;
+    }
+
+    private async Task EnqueueDownloadDirectoryCoreAsync(
+        string remoteDir,
+        string localDir,
+        string localRootFull,
+        Action<SftpTransferProgress>? onProgress,
+        List<Guid> taskIds,
+        int remainingDepth,
+        CancellationToken ct)
+    {
+        if (remainingDepth < 0)
+        {
+            throw SftpException.RemoteFailure("远端目录层级过深，已中止递归下载。");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        EnsureConnected();
+
+        var children = await Task.Run(() =>
+        {
+            var list = new List<(string Name, bool IsDirectory, bool IsRegularFile)>();
+            foreach (var file in _client.ListDirectory(remoteDir))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (file.Name is "." or ".." || string.IsNullOrEmpty(file.Name) || file.IsSymbolicLink)
+                {
+                    continue;
+                }
+
+                list.Add((file.Name, file.IsDirectory, file.IsRegularFile));
+            }
+
+            return list;
+        }, ct).ConfigureAwait(false);
+
+        foreach (var (name, isDirectory, isRegularFile) in children)
+        {
+            ct.ThrowIfCancellationRequested();
+            string safeName = SftpPath.ValidateSingleName(name);
+            string childRemote = SftpPath.Join(remoteDir, safeName);
+            string childLocal = EnsurePathInsideRoot(localRootFull, Path.Combine(localDir, safeName));
+
+            if (isDirectory)
+            {
+                Directory.CreateDirectory(childLocal);
+                await EnqueueDownloadDirectoryCoreAsync(childRemote, childLocal, localRootFull, onProgress, taskIds, remainingDepth - 1, ct).ConfigureAwait(false);
+            }
+            else if (isRegularFile)
+            {
+                Guid id = await EnqueueDownloadAsync(childRemote, childLocal, onProgress, ct).ConfigureAwait(false);
+                taskIds.Add(id);
+            }
+        }
+    }
+
+    internal static string EnsurePathInsideRoot(string rootFullPath, string candidatePath)
+    {
+        string normalizedRoot = Path.GetFullPath(rootFullPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string fullCandidate = Path.GetFullPath(candidatePath);
+        string prefix = normalizedRoot + Path.DirectorySeparatorChar;
+        if (!fullCandidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw SftpException.InvalidFileName($"检测到不安全的路径穿越名称：{candidatePath}");
+        }
+
+        return fullCandidate;
     }
 
     public bool CancelTransfer(Guid taskId)
@@ -616,6 +995,11 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
             onProgress?.Invoke(new SftpTransferProgress(
                 taskId, direction, localPath, remotePath, SftpTransferStatus.Cancelled, 0, null));
         }
+        catch (ObjectDisposedException)
+        {
+            onProgress?.Invoke(new SftpTransferProgress(
+                taskId, direction, localPath, remotePath, SftpTransferStatus.Cancelled, 0, null));
+        }
         catch (Exception ex)
         {
             onProgress?.Invoke(new SftpTransferProgress(
@@ -625,10 +1009,11 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
         {
             if (acquired)
             {
-                _transferSlots.Release();
+                try { _transferSlots.Release(); } catch (ObjectDisposedException) { }
             }
 
             _activeTransfers.TryRemove(taskId, out _);
+            _activeTransferTasks.TryRemove(taskId, out _);
             cts.Dispose();
         }
     }
@@ -676,7 +1061,22 @@ public sealed class SftpService : ISftpFileSystem, IAsyncDisposable
             try { kv.Value.Cancel(); } catch { }
         }
 
+        Task[] inFlight = _activeTransferTasks.Values.ToArray();
+
+        // Disconnect first to unblock any synchronous SFTP stream reads/writes in active transfers
         try { _client.Disconnect(); } catch { }
+
+        if (inFlight.Length > 0)
+        {
+            try
+            {
+                await Task.WhenAll(inFlight).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+        }
+
         try { _client.Dispose(); } catch { }
 
         if (_ownedMultiplexed is not null)

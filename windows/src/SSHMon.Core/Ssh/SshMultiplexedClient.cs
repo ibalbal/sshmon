@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using Renci.SshNet;
 using Renci.SshNet.Common;
 using SSHMon.Core.Models;
@@ -24,11 +26,30 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
     private readonly bool _isDirectDial;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
+    private readonly CancellationToken _token;
     private readonly List<Process> _childProcesses = [];
+    private readonly ConcurrentDictionary<Guid, Task> _clientTasks = new();
     private readonly object _lock = new();
-    private Task? _acceptLoop;
+    private readonly Task _acceptLoop;
+    private int _disposed;
 
     public int LocalPort => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+    internal static string FormatHostPort(string host, int port)
+    {
+        string clean = (host ?? string.Empty).Trim();
+        if (clean.StartsWith('[') && clean.EndsWith(']'))
+        {
+            return $"{clean}:{port}";
+        }
+
+        if (clean.Contains(':'))
+        {
+            return $"[{clean}]:{port}";
+        }
+
+        return $"{clean}:{port}";
+    }
 
     public MeshTcpBridge(string netdPath, string controlSocket, string peerNodeId, string targetHost, int targetPort)
     {
@@ -53,6 +74,7 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
         _targetHost = targetHost;
         _targetPort = targetPort;
         _isDirectDial = false;
+        _token = _cts.Token;
 
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
@@ -66,6 +88,7 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
         _targetPort = targetPort;
         _directDialTimeoutSeconds = Math.Clamp(timeoutSeconds, 5, 300);
         _isDirectDial = true;
+        _token = _cts.Token;
 
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
@@ -79,10 +102,18 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
     {
         try
         {
-            while (!_cts.IsCancellationRequested)
+            while (!_token.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
             {
-                TcpClient client = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false);
-                _ = Task.Run(() => HandleClientAsync(client), CancellationToken.None);
+                TcpClient client = await _listener.AcceptTcpClientAsync(_token).ConfigureAwait(false);
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    try { client.Dispose(); } catch { }
+                    break;
+                }
+
+                Guid id = Guid.NewGuid();
+                var task = HandleClientTrackedAsync(id, client);
+                _clientTasks[id] = task;
             }
         }
         catch (OperationCanceledException)
@@ -90,6 +121,21 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
         }
         catch (ObjectDisposedException)
         {
+        }
+        catch (SocketException)
+        {
+        }
+    }
+
+    private async Task HandleClientTrackedAsync(Guid id, TcpClient client)
+    {
+        try
+        {
+            await HandleClientAsync(client).ConfigureAwait(false);
+        }
+        finally
+        {
+            _clientTasks.TryRemove(id, out _);
         }
     }
 
@@ -101,6 +147,12 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
 
         try
         {
+            if (Volatile.Read(ref _disposed) != 0 || _token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            string targetArg = FormatHostPort(_targetHost, _targetPort);
             var psi = new ProcessStartInfo
             {
                 FileName = _netdPath,
@@ -114,7 +166,7 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
             {
                 psi.ArgumentList.Add("direct-dial");
                 psi.ArgumentList.Add("--target");
-                psi.ArgumentList.Add($"{_targetHost}:{_targetPort}");
+                psi.ArgumentList.Add(targetArg);
                 psi.ArgumentList.Add("--timeout");
                 psi.ArgumentList.Add(_directDialTimeoutSeconds.ToString());
             }
@@ -126,7 +178,7 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
                 psi.ArgumentList.Add("--peer");
                 psi.ArgumentList.Add(_peerNodeId!);
                 psi.ArgumentList.Add("--target");
-                psi.ArgumentList.Add($"{_targetHost}:{_targetPort}");
+                psi.ArgumentList.Add(targetArg);
             }
 
             proc = Process.Start(psi);
@@ -135,15 +187,25 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
                 return;
             }
 
+            bool alreadyDisposed;
             lock (_lock)
             {
-                _childProcesses.Add(proc);
+                alreadyDisposed = Volatile.Read(ref _disposed) != 0;
+                if (!alreadyDisposed)
+                {
+                    _childProcesses.Add(proc);
+                }
+            }
+
+            if (alreadyDisposed)
+            {
+                return;
             }
 
             using var stream = tcp.GetStream();
-            var pumpUp = CopyStreamSafeAsync(stream, proc.StandardInput.BaseStream, _cts.Token);
-            var pumpDown = CopyStreamSafeAsync(proc.StandardOutput.BaseStream, stream, _cts.Token);
-            var drainErr = DrainStreamSafeAsync(proc.StandardError.BaseStream, _cts.Token);
+            var pumpUp = CopyStreamSafeAsync(stream, proc.StandardInput.BaseStream, _token);
+            var pumpDown = CopyStreamSafeAsync(proc.StandardOutput.BaseStream, stream, _token);
+            var drainErr = DrainStreamSafeAsync(proc.StandardError.BaseStream, _token);
 
             await Task.WhenAny(pumpUp, pumpDown).ConfigureAwait(false);
             try { proc.StandardInput.Close(); } catch { }
@@ -176,7 +238,7 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
                 {
                 }
 
-                proc.Dispose();
+                try { proc.Dispose(); } catch { }
             }
         }
     }
@@ -225,14 +287,19 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _cts.CancelAsync().ConfigureAwait(false);
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try { await _cts.CancelAsync().ConfigureAwait(false); } catch { }
         try { _listener.Stop(); } catch { }
 
+        // Kill active child processes without disposing them yet so HandleClientAsync can unwind cleanly
         List<Process> snapshot;
         lock (_lock)
         {
             snapshot = [.. _childProcesses];
-            _childProcesses.Clear();
         }
 
         foreach (var proc in snapshot)
@@ -247,16 +314,97 @@ internal sealed class MeshTcpBridge : IAsyncDisposable
             catch
             {
             }
-
-            proc.Dispose();
         }
 
-        if (_acceptLoop is not null)
+        try { await _acceptLoop.WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(false); } catch { }
+
+        Task[] activeClients = _clientTasks.Values.ToArray();
+        if (activeClients.Length > 0)
         {
-            try { await _acceptLoop.WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(false); } catch { }
+            try { await Task.WhenAll(activeClients).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+        }
+
+        List<Process> leftovers;
+        lock (_lock)
+        {
+            leftovers = [.. _childProcesses];
+            _childProcesses.Clear();
+        }
+
+        foreach (var proc in leftovers)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            try { proc.Dispose(); } catch { }
         }
 
         _cts.Dispose();
+    }
+}
+
+internal sealed class SshSessionAuthMaterial
+{
+    public required string ConnectHost { get; init; }
+    public required int ConnectPort { get; init; }
+    public required string Username { get; init; }
+    public required TimeSpan Timeout { get; init; }
+    public string? Password { get; init; }
+    public List<(string KeyPath, string? Passphrase)> KeySpecs { get; init; } = [];
+
+    public (ConnectionInfo Info, List<IDisposable> Disposables) CreateFreshConnectionInfo()
+    {
+        var methods = new List<Renci.SshNet.AuthenticationMethod>();
+        var disposables = new List<IDisposable>();
+
+        if (KeySpecs.Count > 0)
+        {
+            var keySources = new List<IPrivateKeySource>(KeySpecs.Count);
+            foreach (var (keyPath, passphrase) in KeySpecs)
+            {
+                try
+                {
+                    var key = string.IsNullOrEmpty(passphrase)
+                        ? new PrivateKeyFile(keyPath)
+                        : new PrivateKeyFile(keyPath, passphrase);
+                    keySources.Add(key);
+                    disposables.Add(key);
+                }
+                catch
+                {
+                    // Skip key if removed since initial connect
+                }
+            }
+
+            if (keySources.Count > 0)
+            {
+                methods.Add(new PrivateKeyAuthenticationMethod(Username, keySources.ToArray()));
+            }
+        }
+
+        if (!string.IsNullOrEmpty(Password))
+        {
+            methods.Add(new PasswordAuthenticationMethod(Username, Password));
+        }
+
+        var kb = new KeyboardInteractiveAuthenticationMethod(Username);
+        string? pwd = Password;
+        kb.AuthenticationPrompt += (_, args) =>
+        {
+            foreach (var prompt in args.Prompts)
+            {
+                prompt.Response = !string.IsNullOrEmpty(pwd) && prompt.Request.Contains("password", StringComparison.OrdinalIgnoreCase)
+                    ? pwd
+                    : string.Empty;
+            }
+        };
+        methods.Add(kb);
+
+        var info = new ConnectionInfo(ConnectHost, ConnectPort, Username, methods.ToArray())
+        {
+            Timeout = Timeout,
+            RetryAttempts = 1
+        };
+
+        return (info, disposables);
     }
 }
 
@@ -270,6 +418,12 @@ public sealed class SshMultiplexedClient : IAsyncDisposable
     private readonly SshClient? _jumpClient;
     private readonly ForwardedPortLocal? _forwardedPort;
     private readonly MeshTcpBridge? _meshBridge;
+    private readonly string? _verifiedHostKeyName;
+    private readonly byte[]? _verifiedHostKey;
+    private readonly SshSessionAuthMaterial? _sftpAuthMaterial;
+    private readonly bool _keepAliveEnabled;
+    private readonly object _disposablesLock = new();
+    private readonly List<IDisposable> _ownedDisposables;
     private int _disposed;
 
     public SshClient TargetClient { get; }
@@ -279,7 +433,7 @@ public sealed class SshMultiplexedClient : IAsyncDisposable
     public int EffectiveConnectPort { get; }
     public bool CredentialWarning { get; }
 
-    public bool IsConnected => _disposed == 0 && TargetClient.IsConnected && (_jumpClient is null || _jumpClient.IsConnected);
+    public bool IsConnected => Volatile.Read(ref _disposed) == 0 && TargetClient.IsConnected && (_jumpClient is null || _jumpClient.IsConnected);
 
     internal SshMultiplexedClient(
         ServerDefinition server,
@@ -288,6 +442,11 @@ public sealed class SshMultiplexedClient : IAsyncDisposable
         string effectiveConnectHost,
         int effectiveConnectPort,
         bool credentialWarning,
+        string? verifiedHostKeyName,
+        byte[]? verifiedHostKey,
+        SshSessionAuthMaterial? sftpAuthMaterial,
+        bool keepAliveEnabled,
+        List<IDisposable> ownedDisposables,
         SshClient? jumpClient = null,
         ForwardedPortLocal? forwardedPort = null,
         MeshTcpBridge? meshBridge = null)
@@ -298,32 +457,97 @@ public sealed class SshMultiplexedClient : IAsyncDisposable
         EffectiveConnectHost = effectiveConnectHost;
         EffectiveConnectPort = effectiveConnectPort;
         CredentialWarning = credentialWarning;
+        _verifiedHostKeyName = verifiedHostKeyName;
+        _verifiedHostKey = verifiedHostKey;
+        _sftpAuthMaterial = sftpAuthMaterial;
+        _keepAliveEnabled = keepAliveEnabled;
+        _ownedDisposables = ownedDisposables;
         _jumpClient = jumpClient;
         _forwardedPort = forwardedPort;
         _meshBridge = meshBridge;
     }
 
     /// <summary>
-    /// Creates an <see cref="SftpClient"/> using the exact same verified connection info and jump/mesh tunnel.
+    /// Creates an <see cref="SftpClient"/> using fresh connection info/authentication methods over the
+    /// same jump/mesh tunnel, enforcing exact constant-time host-key pinning against the master session's verified key.
     /// </summary>
     public async Task<SftpClient> CreateConnectedSftpClientAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed != 0, this);
-        var sftp = new SftpClient(TargetClient.ConnectionInfo)
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (_verifiedHostKey is null || string.IsNullOrEmpty(_verifiedHostKeyName))
         {
-            KeepAliveInterval = TimeSpan.FromSeconds(20),
+            throw new SshConnectionException(
+                SshErrorCode.HostTrustFailed,
+                SshConnectionStage.Multiplexing,
+                "主 SSH 会话缺少已验证的主机密钥指纹，拒绝建立 SFTP 子连接。");
+        }
+
+        List<IDisposable> sftpDisposables = [];
+        ConnectionInfo connInfo;
+        if (_sftpAuthMaterial is not null)
+        {
+            (connInfo, sftpDisposables) = _sftpAuthMaterial.CreateFreshConnectionInfo();
+        }
+        else
+        {
+            connInfo = TargetClient.ConnectionInfo;
+        }
+
+        var sftp = new SftpClient(connInfo)
+        {
+            KeepAliveInterval = _keepAliveEnabled ? TimeSpan.FromSeconds(20) : Timeout.InfiniteTimeSpan,
             OperationTimeout = TimeSpan.FromSeconds(30)
         };
-        sftp.HostKeyReceived += (_, e) => e.CanTrust = true; // Already verified via KnownHostsStore on master connect
+
+        string pinnedAlg = KnownHostsStore.NormalizeKeyAlgorithm(_verifiedHostKeyName);
+        byte[] pinnedKey = _verifiedHostKey;
+        sftp.HostKeyReceived += (_, e) =>
+        {
+            e.CanTrust = e.HostKey is not null
+                && string.Equals(KnownHostsStore.NormalizeKeyAlgorithm(e.HostKeyName), pinnedAlg, StringComparison.Ordinal)
+                && CryptographicOperations.FixedTimeEquals(e.HostKey, pinnedKey);
+        };
+
         try
         {
             await sftp.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            bool disposeNow = false;
+            lock (_disposablesLock)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    disposeNow = true;
+                }
+                else if (sftpDisposables.Count > 0)
+                {
+                    _ownedDisposables.AddRange(sftpDisposables);
+                }
+            }
+
+            if (disposeNow)
+            {
+                try { sftp.Disconnect(); } catch { }
+                try { sftp.Dispose(); } catch { }
+                DisposeAll(sftpDisposables);
+                throw new ObjectDisposedException(nameof(SshMultiplexedClient));
+            }
+
             return sftp;
         }
         catch
         {
-            sftp.Dispose();
+            try { sftp.Dispose(); } catch { }
+            DisposeAll(sftpDisposables);
             throw;
+        }
+    }
+
+    internal static void DisposeAll(IEnumerable<IDisposable> disposables)
+    {
+        foreach (var d in disposables)
+        {
+            try { d.Dispose(); } catch { }
         }
     }
 
@@ -353,6 +577,15 @@ public sealed class SshMultiplexedClient : IAsyncDisposable
         {
             await _meshBridge.DisposeAsync().ConfigureAwait(false);
         }
+
+        List<IDisposable> toDispose;
+        lock (_disposablesLock)
+        {
+            toDispose = [.. _ownedDisposables];
+            _ownedDisposables.Clear();
+        }
+
+        DisposeAll(toDispose);
     }
 }
 
@@ -370,6 +603,27 @@ public sealed class SshConnectionFactory
     private readonly ICredentialStore _credentialStore;
     private readonly KnownHostsStore _knownHostsStore;
     private readonly HandshakeLimiter _handshakeLimiter;
+
+    private sealed class HopConnectResult
+    {
+        public required SshClient Client { get; init; }
+        public bool CredentialWarning { get; init; }
+        public string? VerifiedHostKeyName { get; init; }
+        public byte[]? VerifiedHostKey { get; init; }
+        public SshSessionAuthMaterial? AuthMaterial { get; init; }
+        public required List<IDisposable> OwnedDisposables { get; init; }
+    }
+
+    private sealed class AuthAttemptState
+    {
+        public bool SavedCredentialAttempted;
+        public bool InteractionAborted;
+        public SshErrorCode? AbortReason;
+        public string? CapturedPassword;
+        public List<(string KeyPath, string? Passphrase)> KeySpecs { get; } = [];
+        public List<IDisposable> OwnedDisposables { get; } = [];
+        public Action? ReleaseHandshakeLease;
+    }
 
     public SshConnectionFactory(
         ICredentialStore? credentialStore = null,
@@ -392,22 +646,23 @@ public sealed class SshConnectionFactory
             throw new SshConnectionException(SshErrorCode.InvalidConfiguration, SshConnectionStage.Authentication, validation);
         }
 
+        if (options.Server.IsPeerSelfHost)
+        {
+            throw new SshConnectionException(
+                SshErrorCode.InvalidConfiguration,
+                SshConnectionStage.Authentication,
+                "直连组网对端本机模式应通过组网直连通道连接，不通过 SSH 连接工厂建立会话。");
+        }
+
         if (options.Server.JumpChannelId.HasValue && options.JumpChannel is null)
         {
             throw new SshConnectionException(SshErrorCode.InvalidConfiguration, SshConnectionStage.JumpAuthentication, "找不到关联的跳板通道配置。");
         }
 
-        string scope = options.JumpChannel is not null
-            ? $"jump:{options.JumpChannel.Host}:{options.JumpChannel.Port}"
-            : options.Server.PeerNodeId is not null
-                ? $"mesh:{options.Server.PeerNodeId}"
-                : $"host:{options.Server.Host}:{options.Server.Port}";
-
-        using var handshakeLease = await _handshakeLimiter.AcquireAsync(scope, cancellationToken).ConfigureAwait(false);
-
         SshClient? jumpClient = null;
         ForwardedPortLocal? forward = null;
         MeshTcpBridge? meshBridge = null;
+        var ownedDisposables = new List<IDisposable>();
         bool credentialWarning = false;
 
         string connectHost = options.Server.Host.Trim();
@@ -424,18 +679,21 @@ public sealed class SshConnectionFactory
                     throw new SshConnectionException(SshErrorCode.InvalidConfiguration, SshConnectionStage.JumpAuthentication, jumpVal);
                 }
 
+                string jumpScope = $"jump:{jump.Host.Trim()}:{jump.Port}";
                 var jumpCredPrefix = CredentialKeyBuilder.BuildPrefix($"jump:{jump.Id:D}", jump.Host, jump.Port, jump.Username);
-                var (jc, jumpWarn) = await ConnectSingleHopAsync(
+                var jumpResult = await ConnectSingleHopAsync(
                     connectHost: jump.Host.Trim(),
                     connectPort: jump.Port,
                     logicalHost: jump.Host.Trim(),
                     logicalPort: jump.Port,
                     hostKeyAlias: null,
+                    handshakeScope: jumpScope,
                     username: jump.Username.Trim(),
                     authMethod: ConvertJumpAuth(jump.Authentication),
                     privateKeyPath: jump.IdentityFile,
                     timeoutSeconds: options.Server.ConnectionTimeoutSeconds,
                     profile: options.Profile,
+                    keepAliveEnabled: options.KeepAliveEnabled,
                     credentialPrefix: jumpCredPrefix,
                     useSavedCredentials: options.UseSavedCredentials,
                     allowsInteraction: options.AllowsAuthenticationInteraction,
@@ -444,8 +702,9 @@ public sealed class SshConnectionFactory
                     interaction: interaction,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
-                jumpClient = jc;
-                credentialWarning |= jumpWarn;
+                jumpClient = jumpResult.Client;
+                ownedDisposables.AddRange(jumpResult.OwnedDisposables);
+                credentialWarning |= jumpResult.CredentialWarning;
 
                 forward = new ForwardedPortLocal("127.0.0.1", 0, options.Server.Host.Trim(), (uint)options.Server.Port);
                 jumpClient.AddForwardedPort(forward);
@@ -459,7 +718,7 @@ public sealed class SshConnectionFactory
                 connectPort = (int)forward.BoundPort;
             }
             // 2. Optional Mesh Subnet Traversal (via sshmon-netd.exe dial-tcp)
-            else if (options.Server.PeerNodeId is { } peerId && !options.Server.IsPeerSelfHost)
+            else if (options.Server.PeerNodeId is { } peerId)
             {
                 meshBridge = new MeshTcpBridge(
                     options.NetdExecutablePath ?? string.Empty,
@@ -501,6 +760,12 @@ public sealed class SshConnectionFactory
                     options.Server.PeerNodeId)
                 : null;
 
+            string targetScope = options.JumpChannel is not null
+                ? $"jump:{options.JumpChannel.Host.Trim()}:{options.JumpChannel.Port}"
+                : options.Server.PeerNodeId is not null
+                    ? $"mesh:{options.Server.PeerNodeId}"
+                    : $"host:{options.Server.Host.Trim()}:{options.Server.Port}";
+
             string targetCredPrefix = CredentialKeyBuilder.BuildPrefix(
                 options.Server.Id.ToString("D"),
                 options.Server.Host.Trim(),
@@ -513,17 +778,19 @@ public sealed class SshConnectionFactory
                 ? Environment.UserName
                 : options.Server.Username.Trim();
 
-            var (targetClient, targetWarn) = await ConnectSingleHopAsync(
+            var targetResult = await ConnectSingleHopAsync(
                 connectHost: connectHost,
                 connectPort: connectPort,
                 logicalHost: options.Server.Host.Trim(),
                 logicalPort: options.Server.Port,
                 hostKeyAlias: hostKeyAlias,
+                handshakeScope: targetScope,
                 username: resolvedUser,
                 authMethod: options.Server.Authentication,
                 privateKeyPath: options.Server.PrivateKeyPath,
                 timeoutSeconds: options.Server.ConnectionTimeoutSeconds,
                 profile: options.Profile,
+                keepAliveEnabled: options.KeepAliveEnabled,
                 credentialPrefix: targetCredPrefix,
                 useSavedCredentials: options.UseSavedCredentials,
                 allowsInteraction: options.AllowsAuthenticationInteraction,
@@ -532,15 +799,21 @@ public sealed class SshConnectionFactory
                 interaction: interaction,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            credentialWarning |= targetWarn;
+            ownedDisposables.AddRange(targetResult.OwnedDisposables);
+            credentialWarning |= targetResult.CredentialWarning;
 
             return new SshMultiplexedClient(
                 options.Server,
                 options.Profile,
-                targetClient,
+                targetResult.Client,
                 connectHost,
                 connectPort,
                 credentialWarning,
+                targetResult.VerifiedHostKeyName,
+                targetResult.VerifiedHostKey,
+                targetResult.AuthMaterial,
+                options.KeepAliveEnabled,
+                ownedDisposables,
                 jumpClient,
                 forward,
                 meshBridge);
@@ -564,6 +837,7 @@ public sealed class SshConnectionFactory
                 await meshBridge.DisposeAsync().ConfigureAwait(false);
             }
 
+            SshMultiplexedClient.DisposeAll(ownedDisposables);
             throw;
         }
     }
@@ -584,17 +858,19 @@ public sealed class SshConnectionFactory
         }
 
         string credPrefix = CredentialKeyBuilder.BuildPrefix($"jump:{jump.Id:D}", jump.Host, jump.Port, jump.Username);
-        var (client, _) = await ConnectSingleHopAsync(
+        var result = await ConnectSingleHopAsync(
             connectHost: jump.Host.Trim(),
             connectPort: jump.Port,
             logicalHost: jump.Host.Trim(),
             logicalPort: jump.Port,
             hostKeyAlias: null,
+            handshakeScope: $"jump:{jump.Host.Trim()}:{jump.Port}",
             username: jump.Username.Trim(),
             authMethod: ConvertJumpAuth(jump.Authentication),
             privateKeyPath: jump.IdentityFile,
             timeoutSeconds: timeoutSeconds,
             profile: SshSessionProfile.Monitor,
+            keepAliveEnabled: true,
             credentialPrefix: credPrefix,
             useSavedCredentials: true,
             allowsInteraction: true,
@@ -605,26 +881,29 @@ public sealed class SshConnectionFactory
 
         try
         {
-            return client.IsConnected;
+            return result.Client.IsConnected;
         }
         finally
         {
-            try { client.Disconnect(); } catch { }
-            client.Dispose();
+            try { result.Client.Disconnect(); } catch { }
+            try { result.Client.Dispose(); } catch { }
+            SshMultiplexedClient.DisposeAll(result.OwnedDisposables);
         }
     }
 
-    private async Task<(SshClient Client, bool CredentialWarning)> ConnectSingleHopAsync(
+    private async Task<HopConnectResult> ConnectSingleHopAsync(
         string connectHost,
         int connectPort,
         string logicalHost,
         int logicalPort,
         string? hostKeyAlias,
+        string handshakeScope,
         string username,
         ModelAuthMethod authMethod,
         string privateKeyPath,
         int timeoutSeconds,
         SshSessionProfile profile,
+        bool keepAliveEnabled,
         string credentialPrefix,
         bool useSavedCredentials,
         bool allowsInteraction,
@@ -636,7 +915,17 @@ public sealed class SshConnectionFactory
         var redactor = new CredentialRedactor();
         string targetLabel = $"{username}@{logicalHost}:{logicalPort}";
         var pendingSaves = new List<(string Account, string Secret)>();
+        var authState = new AuthAttemptState();
         bool credentialWarning = false;
+        bool transferredOwnership = false;
+
+        bool isInteractive = allowsInteraction && interaction is not null;
+        var timeoutPolicy = new TimeoutPolicy(timeoutSeconds);
+        using var deadlineCts = isInteractive
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        deadlineCts?.CancelAfter(timeoutPolicy.AuthenticationDeadline);
+        CancellationToken authCt = deadlineCts?.Token ?? cancellationToken;
 
         try
         {
@@ -653,7 +942,8 @@ public sealed class SshConnectionFactory
                 interaction,
                 redactor,
                 pendingSaves,
-                cancellationToken).ConfigureAwait(false);
+                authState,
+                authCt).ConfigureAwait(false);
 
             if (authMethods.Count == 0)
             {
@@ -663,23 +953,32 @@ public sealed class SshConnectionFactory
                     "未提供可用的 SSH 认证方式或凭据。");
             }
 
+            TimeSpan effectiveTimeout = TimeSpan.FromSeconds(timeoutPolicy.Seconds);
             var connInfo = new ConnectionInfo(connectHost, connectPort, username, authMethods.ToArray())
             {
-                Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 5, 300)),
+                Timeout = effectiveTimeout,
                 RetryAttempts = 1
             };
 
+            TimeSpan keepAlive = !keepAliveEnabled
+                ? Timeout.InfiniteTimeSpan
+                : profile == SshSessionProfile.Monitor
+                    ? TimeSpan.FromSeconds(15)
+                    : TimeSpan.FromSeconds(20);
+
             var client = new SshClient(connInfo)
             {
-                KeepAliveInterval = profile == SshSessionProfile.Monitor
-                    ? TimeSpan.FromSeconds(15)
-                    : TimeSpan.FromSeconds(20)
+                KeepAliveInterval = keepAlive
             };
 
             SshConnectionException? hostKeyError = null;
             bool shouldSaveTrustedHostKey = false;
-            string? trustedAlg = null;
-            byte[]? trustedBlob = null;
+            string? verifiedAlg = null;
+            byte[]? verifiedBlob = null;
+
+            IDisposable? activeLease = null;
+            void ReleaseHandshakeLease() => Interlocked.Exchange(ref activeLease, null)?.Dispose();
+            authState.ReleaseHandshakeLease = ReleaseHandshakeLease;
 
             client.HostKeyReceived += (_, e) =>
             {
@@ -687,16 +986,18 @@ public sealed class SshConnectionFactory
                 if (verdict.Status == HostKeyVerificationStatus.Matched)
                 {
                     e.CanTrust = true;
+                    verifiedAlg = e.HostKeyName;
+                    verifiedBlob = e.HostKey.ToArray();
                     return;
                 }
 
                 if (verdict.Status == HostKeyVerificationStatus.Changed)
                 {
                     e.CanTrust = false;
-                    hostKeyError = new SshConnectionException(
-                        SshErrorCode.HostKeyChanged,
-                        stage,
-                        $"主机密钥已变更（目标 {verdict.LookupHost}）。原指纹：{verdict.ExpectedFingerprintSha256}，当前指纹：{verdict.FingerprintSha256}");
+                    string reasonText = string.Equals(verdict.ExpectedFingerprintSha256, "REVOKED", StringComparison.Ordinal)
+                        ? $"服务器主机密钥已被标记为吊销（目标 {verdict.LookupHost}），当前指纹：{verdict.FingerprintSha256}"
+                        : $"主机密钥已变更（目标 {verdict.LookupHost}）。原指纹：{verdict.ExpectedFingerprintSha256}，当前指纹：{verdict.FingerprintSha256}";
+                    hostKeyError = new SshConnectionException(SshErrorCode.HostKeyChanged, stage, reasonText);
                     return;
                 }
 
@@ -708,6 +1009,9 @@ public sealed class SshConnectionFactory
                     return;
                 }
 
+                // Release handshake concurrency slot before blocking on interactive user confirmation!
+                ReleaseHandshakeLease();
+
                 var req = new SshAuthenticationRequest(
                     Guid.NewGuid(),
                     SshAuthenticationRequestKind.HostTrust,
@@ -716,13 +1020,27 @@ public sealed class SshConnectionFactory
                     targetLabel,
                     isJumpHost);
 
-                var resp = interaction(req, cancellationToken).GetAwaiter().GetResult();
+                SshAuthenticationResponse resp;
+                try
+                {
+                    resp = interaction(req, authCt).GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    e.CanTrust = false;
+                    bool deadlineHit = deadlineCts is not null && deadlineCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
+                    hostKeyError = new SshConnectionException(
+                        deadlineHit ? SshErrorCode.TimedOut : SshErrorCode.Cancelled,
+                        stage);
+                    return;
+                }
+
                 if (resp.Action == SshAuthenticationAction.ApproveHost)
                 {
                     e.CanTrust = true;
                     shouldSaveTrustedHostKey = true;
-                    trustedAlg = e.HostKeyName;
-                    trustedBlob = e.HostKey.ToArray();
+                    verifiedAlg = e.HostKeyName;
+                    verifiedBlob = e.HostKey.ToArray();
                 }
                 else
                 {
@@ -735,12 +1053,19 @@ public sealed class SshConnectionFactory
 
             try
             {
-                await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                activeLease = await _handshakeLimiter.AcquireAsync(handshakeScope, authCt).ConfigureAwait(false);
+                await client.ConnectAsync(authCt).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 client.Dispose();
-                throw new SshConnectionException(SshErrorCode.Cancelled, stage);
+                if (hostKeyError is not null)
+                {
+                    throw hostKeyError;
+                }
+
+                bool deadlineHit = deadlineCts is not null && deadlineCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
+                throw new SshConnectionException(deadlineHit ? SshErrorCode.TimedOut : SshErrorCode.Cancelled, stage);
             }
             catch (SshAuthenticationException ex)
             {
@@ -750,8 +1075,14 @@ public sealed class SshConnectionFactory
                     throw hostKeyError;
                 }
 
-                // Clear stale saved credentials on auth failure to avoid lockouts
-                if (useSavedCredentials)
+                // Never wipe valid saved credentials when 2FA/keyboard-interactive prompt was cancelled or non-interactive!
+                if (authState.InteractionAborted)
+                {
+                    throw new SshConnectionException(authState.AbortReason ?? SshErrorCode.AuthenticationRequired, stage);
+                }
+
+                // Clear stale saved credentials ONLY when a saved credential was actually tried and rejected by server
+                if (useSavedCredentials && authState.SavedCredentialAttempted)
                 {
                     _credentialStore.DeleteAllWithPrefix(credentialPrefix);
                 }
@@ -773,6 +1104,10 @@ public sealed class SshConnectionFactory
 
                 throw ClassifyTransportException(ex, logicalHost, stage, redactor);
             }
+            finally
+            {
+                ReleaseHandshakeLease();
+            }
 
             if (hostKeyError is not null)
             {
@@ -780,11 +1115,11 @@ public sealed class SshConnectionFactory
                 throw hostKeyError;
             }
 
-            if (shouldSaveTrustedHostKey && trustedAlg is not null && trustedBlob is not null)
+            if (shouldSaveTrustedHostKey && verifiedAlg is not null && verifiedBlob is not null)
             {
                 try
                 {
-                    _knownHostsStore.TrustHostKey(logicalHost, logicalPort, trustedAlg, trustedBlob, hostKeyAlias);
+                    _knownHostsStore.TrustHostKey(logicalHost, logicalPort, verifiedAlg, verifiedBlob, hostKeyAlias);
                 }
                 catch
                 {
@@ -800,10 +1135,42 @@ public sealed class SshConnectionFactory
                 }
             }
 
-            return (client, credentialWarning);
+            var authMaterial = new SshSessionAuthMaterial
+            {
+                ConnectHost = connectHost,
+                ConnectPort = connectPort,
+                Username = username,
+                Timeout = effectiveTimeout,
+                Password = authState.CapturedPassword,
+                KeySpecs = [.. authState.KeySpecs]
+            };
+
+            transferredOwnership = true;
+            return new HopConnectResult
+            {
+                Client = client,
+                CredentialWarning = credentialWarning,
+                VerifiedHostKeyName = verifiedAlg,
+                VerifiedHostKey = verifiedBlob,
+                AuthMaterial = authMaterial,
+                OwnedDisposables = authState.OwnedDisposables
+            };
+        }
+        catch (OperationCanceledException) when (deadlineCts is not null && deadlineCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new SshConnectionException(SshErrorCode.TimedOut, stage);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new SshConnectionException(SshErrorCode.Cancelled, stage);
         }
         finally
         {
+            if (!transferredOwnership)
+            {
+                SshMultiplexedClient.DisposeAll(authState.OwnedDisposables);
+            }
+
             pendingSaves.Clear();
             redactor.Clear();
         }
@@ -822,13 +1189,14 @@ public sealed class SshConnectionFactory
         SshInteractionHandler? interaction,
         CredentialRedactor redactor,
         List<(string Account, string Secret)> pendingSaves,
+        AuthAttemptState authState,
         CancellationToken cancellationToken)
     {
         var methods = new List<Renci.SshNet.AuthenticationMethod>();
 
         if (authMethod == ModelAuthMethod.PrivateKey)
         {
-            var keyFile = await LoadPrivateKeyAsync(
+            var (keyFile, expandedPath, usedPassphrase, usedSavedPassphrase) = await LoadPrivateKeyAsync(
                 privateKeyPath,
                 targetLabel,
                 credentialPrefix,
@@ -840,6 +1208,13 @@ public sealed class SshConnectionFactory
                 redactor,
                 pendingSaves,
                 cancellationToken).ConfigureAwait(false);
+            authState.OwnedDisposables.Add(keyFile);
+            authState.KeySpecs.Add((expandedPath, usedPassphrase));
+            if (usedSavedPassphrase)
+            {
+                authState.SavedCredentialAttempted = true;
+            }
+
             methods.Add(new PrivateKeyAuthenticationMethod(username, keyFile));
             return methods;
         }
@@ -859,18 +1234,24 @@ public sealed class SshConnectionFactory
 
                 try
                 {
-                    discoveredKeys.Add(new PrivateKeyFile(candidate));
+                    var key = new PrivateKeyFile(candidate);
+                    discoveredKeys.Add(key);
+                    authState.OwnedDisposables.Add(key);
+                    authState.KeySpecs.Add((candidate, null));
                 }
                 catch (SshPassPhraseNullOrEmptyException)
                 {
-                    string keyAccount = CredentialKeyBuilder.BuildKey(credentialPrefix, $"passphrase:{candidate}");
-                    string? savedPass = useSavedCredentials ? _credentialStore.Read(keyAccount) : null;
-                    if (!string.IsNullOrEmpty(savedPass))
+                    if (TryReadSavedPassphrase(credentialPrefix, candidate, useSavedCredentials, out string? savedPass, out _)
+                        && !string.IsNullOrEmpty(savedPass))
                     {
                         redactor.RegisterSecret(savedPass);
                         try
                         {
-                            discoveredKeys.Add(new PrivateKeyFile(candidate, savedPass));
+                            var key = new PrivateKeyFile(candidate, savedPass);
+                            discoveredKeys.Add(key);
+                            authState.OwnedDisposables.Add(key);
+                            authState.KeySpecs.Add((candidate, savedPass));
+                            authState.SavedCredentialAttempted = true;
                         }
                         catch
                         {
@@ -893,6 +1274,7 @@ public sealed class SshConnectionFactory
         // Password + Keyboard-Interactive fallback (or primary for Password mode)
         string passwordAccount = CredentialKeyBuilder.BuildKey(credentialPrefix, "password");
         string? password = useSavedCredentials ? _credentialStore.Read(passwordAccount) : null;
+        bool loadedSavedPassword = !string.IsNullOrEmpty(password);
 
         if (string.IsNullOrEmpty(password) && authMethod == ModelAuthMethod.Password)
         {
@@ -928,6 +1310,12 @@ public sealed class SshConnectionFactory
         if (!string.IsNullOrEmpty(password))
         {
             redactor.RegisterSecret(password);
+            authState.CapturedPassword = password;
+            if (loadedSavedPassword)
+            {
+                authState.SavedCredentialAttempted = true;
+            }
+
             methods.Add(new PasswordAuthenticationMethod(username, password));
         }
 
@@ -944,9 +1332,14 @@ public sealed class SshConnectionFactory
 
                 if (!allowsInteraction || interaction is null)
                 {
+                    authState.InteractionAborted = true;
+                    authState.AbortReason ??= SshErrorCode.AuthenticationRequired;
                     prompt.Response = string.Empty;
                     continue;
                 }
+
+                // Release handshake concurrency slot before waiting on interactive 2FA/challenge dialog!
+                authState.ReleaseHandshakeLease?.Invoke();
 
                 var req = new SshAuthenticationRequest(
                     Guid.NewGuid(),
@@ -954,7 +1347,19 @@ public sealed class SshConnectionFactory
                     prompt.Request,
                     Target: targetLabel,
                     IsJumpHost: isJumpHost);
-                var resp = interaction(req, cancellationToken).GetAwaiter().GetResult();
+                SshAuthenticationResponse resp;
+                try
+                {
+                    resp = interaction(req, cancellationToken).GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    authState.InteractionAborted = true;
+                    authState.AbortReason ??= SshErrorCode.Cancelled;
+                    prompt.Response = string.Empty;
+                    return;
+                }
+
                 if (resp.Action == SshAuthenticationAction.Provide && resp.Secret is not null)
                 {
                     redactor.RegisterSecret(resp.Secret);
@@ -962,6 +1367,10 @@ public sealed class SshConnectionFactory
                 }
                 else
                 {
+                    authState.InteractionAborted = true;
+                    authState.AbortReason ??= resp.Action == SshAuthenticationAction.Cancel
+                        ? SshErrorCode.Cancelled
+                        : SshErrorCode.AuthenticationRequired;
                     prompt.Response = string.Empty;
                 }
             }
@@ -971,7 +1380,43 @@ public sealed class SshConnectionFactory
         return methods;
     }
 
-    private async Task<PrivateKeyFile> LoadPrivateKeyAsync(
+    private bool TryReadSavedPassphrase(
+        string credentialPrefix,
+        string expandedKeyPath,
+        bool useSavedCredentials,
+        out string? passphrase,
+        out string matchedAccount)
+    {
+        passphrase = null;
+        string canonicalAccount = CredentialKeyBuilder.BuildPassphraseKey(credentialPrefix, expandedKeyPath);
+        matchedAccount = canonicalAccount;
+        if (!useSavedCredentials)
+        {
+            return false;
+        }
+
+        string? primary = _credentialStore.Read(canonicalAccount);
+        if (!string.IsNullOrEmpty(primary))
+        {
+            passphrase = primary;
+            matchedAccount = canonicalAccount;
+            return true;
+        }
+
+        // Legacy fallback for previously saved path-qualified passphrase keys
+        string legacyAccount = CredentialKeyBuilder.BuildLegacyPassphraseKey(credentialPrefix, expandedKeyPath);
+        string? legacy = _credentialStore.Read(legacyAccount);
+        if (!string.IsNullOrEmpty(legacy))
+        {
+            passphrase = legacy;
+            matchedAccount = legacyAccount;
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task<(PrivateKeyFile KeyFile, string ExpandedPath, string? Passphrase, bool UsedSavedPassphrase)> LoadPrivateKeyAsync(
         string privateKeyPath,
         string targetLabel,
         string credentialPrefix,
@@ -992,22 +1437,23 @@ public sealed class SshConnectionFactory
 
         try
         {
-            return new PrivateKeyFile(expanded);
+            return (new PrivateKeyFile(expanded), expanded, null, false);
         }
         catch (SshPassPhraseNullOrEmptyException)
         {
-            string account = CredentialKeyBuilder.BuildKey(credentialPrefix, $"passphrase:{expanded}");
-            string? saved = useSavedCredentials ? _credentialStore.Read(account) : null;
-            if (!string.IsNullOrEmpty(saved))
+            string canonicalAccount = CredentialKeyBuilder.BuildPassphraseKey(credentialPrefix, expanded);
+            if (TryReadSavedPassphrase(credentialPrefix, expanded, useSavedCredentials, out string? saved, out string matchedAccount)
+                && !string.IsNullOrEmpty(saved))
             {
                 redactor.RegisterSecret(saved);
                 try
                 {
-                    return new PrivateKeyFile(expanded, saved);
+                    var loadedKey = new PrivateKeyFile(expanded, saved);
+                    return (loadedKey, expanded, saved, true);
                 }
                 catch
                 {
-                    _credentialStore.Delete(account);
+                    _credentialStore.Delete(matchedAccount);
                 }
             }
 
@@ -1039,10 +1485,10 @@ public sealed class SshConnectionFactory
                 var key = new PrivateKeyFile(expanded, resp.Secret);
                 if (resp.Remember)
                 {
-                    pendingSaves.Add((account, resp.Secret));
+                    pendingSaves.Add((canonicalAccount, resp.Secret));
                 }
 
-                return key;
+                return (key, expanded, resp.Secret, false);
             }
             catch (Exception ex)
             {

@@ -109,13 +109,31 @@ public sealed class AlertEvaluator
         public bool Active;
     }
 
+    private readonly object _lock = new();
     private readonly Dictionary<StateKey, MetricState> _states = [];
+    private List<AlertRule> _rules;
 
-    public List<AlertRule> Rules { get; set; }
+    public List<AlertRule> Rules
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _rules];
+            }
+        }
+        set
+        {
+            lock (_lock)
+            {
+                _rules = value is not null ? [.. value] : [];
+            }
+        }
+    }
 
     public AlertEvaluator(IEnumerable<AlertRule>? rules = null)
     {
-        Rules = rules is not null
+        _rules = rules is not null
             ? [.. rules]
             : [new AlertRule(AlertMetric.Cpu), new AlertRule(AlertMetric.Memory)];
     }
@@ -130,106 +148,110 @@ public sealed class AlertEvaluator
         DateTimeOffset currentTime = now ?? DateTimeOffset.UtcNow;
         var events = new List<AlertEvent>();
 
-        foreach (var rule in Rules)
+        lock (_lock)
         {
-            if (!rule.IsValid)
+            var rulesSnapshot = _rules;
+            foreach (var rule in rulesSnapshot)
             {
-                continue;
-            }
-
-            var key = new StateKey(sample.HostId, rule.Metric);
-            if (!_states.TryGetValue(key, out var state))
-            {
-                state = new MetricState { SessionId = sample.SessionId };
-            }
-
-            if (state.SessionId != sample.SessionId)
-            {
-                state = new MetricState
+                if (!rule.IsValid)
                 {
-                    SessionId = sample.SessionId,
-                    LastEvent = state.LastEvent
-                };
-            }
+                    continue;
+                }
 
-            double age = (currentTime - sample.SampledAt).TotalSeconds;
-            if (age < -5)
-            {
-                // Rejected future input must not move LastSample forward and suppress legitimate samples.
-                state.Above = 0;
-                state.Below = 0;
-                _states[key] = state;
-                continue;
-            }
-
-            // Duplicate and late/out-of-order samples never extend a streak or repeat events.
-            if (state.LastSample.HasValue && sample.SampledAt <= state.LastSample.Value)
-            {
-                continue;
-            }
-
-            double? value = rule.Metric switch
-            {
-                AlertMetric.Cpu => sample.CpuPercent,
-                AlertMetric.Memory => sample.MemoryPercent,
-                AlertMetric.Disk => sample.VolumePercent,
-                _ => null
-            };
-
-            bool continuous = !state.LastSample.HasValue
-                || (sample.SampledAt - state.LastSample.Value).TotalSeconds <= rule.MaximumSampleAgeSeconds;
-            if (!continuous)
-            {
-                state.Above = 0;
-                state.Below = 0;
-            }
-
-            state.LastSample = sample.SampledAt;
-
-            if (age < -5 || age > rule.MaximumSampleAgeSeconds || !value.HasValue)
-            {
-                state.Above = 0;
-                state.Below = 0;
-                _states[key] = state;
-                continue;
-            }
-
-            double metricValue = value.Value;
-            if (!state.Active)
-            {
-                state.Above = metricValue >= rule.Threshold
-                    ? Math.Min(rule.ConsecutiveSamples, state.Above + 1)
-                    : 0;
-
-                if (state.Above >= rule.ConsecutiveSamples)
+                var key = new StateKey(sample.HostId, rule.Metric);
+                if (!_states.TryGetValue(key, out var state))
                 {
-                    bool cooled = !state.LastEvent.HasValue
-                        || (currentTime - state.LastEvent.Value).TotalSeconds >= rule.CooldownSeconds;
-                    if (cooled)
+                    state = new MetricState { SessionId = sample.SessionId };
+                }
+
+                if (state.SessionId != sample.SessionId)
+                {
+                    state = new MetricState
                     {
-                        events.Add(new AlertEvent(sample.HostId, rule.Metric, AlertEventKind.Triggered, metricValue, sample.SampledAt));
-                        state.LastEvent = currentTime;
-                        state.Active = true;
+                        SessionId = sample.SessionId,
+                        LastEvent = state.LastEvent
+                    };
+                }
+
+                double age = (currentTime - sample.SampledAt).TotalSeconds;
+                if (age < -5)
+                {
+                    // Rejected future input must not move LastSample forward and suppress legitimate samples.
+                    state.Above = 0;
+                    state.Below = 0;
+                    _states[key] = state;
+                    continue;
+                }
+
+                // Duplicate and late/out-of-order samples never extend a streak or repeat events.
+                if (state.LastSample.HasValue && sample.SampledAt <= state.LastSample.Value)
+                {
+                    continue;
+                }
+
+                double? value = rule.Metric switch
+                {
+                    AlertMetric.Cpu => sample.CpuPercent,
+                    AlertMetric.Memory => sample.MemoryPercent,
+                    AlertMetric.Disk => sample.VolumePercent,
+                    _ => null
+                };
+
+                bool continuous = !state.LastSample.HasValue
+                    || (sample.SampledAt - state.LastSample.Value).TotalSeconds <= rule.MaximumSampleAgeSeconds;
+                if (!continuous)
+                {
+                    state.Above = 0;
+                    state.Below = 0;
+                }
+
+                state.LastSample = sample.SampledAt;
+
+                if (age < -5 || age > rule.MaximumSampleAgeSeconds || !value.HasValue)
+                {
+                    state.Above = 0;
+                    state.Below = 0;
+                    _states[key] = state;
+                    continue;
+                }
+
+                double metricValue = value.Value;
+                if (!state.Active)
+                {
+                    state.Above = metricValue >= rule.Threshold
+                        ? Math.Min(rule.ConsecutiveSamples, state.Above + 1)
+                        : 0;
+
+                    if (state.Above >= rule.ConsecutiveSamples)
+                    {
+                        bool cooled = !state.LastEvent.HasValue
+                            || (currentTime - state.LastEvent.Value).TotalSeconds >= rule.CooldownSeconds;
+                        if (cooled)
+                        {
+                            events.Add(new AlertEvent(sample.HostId, rule.Metric, AlertEventKind.Triggered, metricValue, sample.SampledAt));
+                            state.LastEvent = currentTime;
+                            state.Active = true;
+                            state.Above = 0;
+                        }
+                    }
+                }
+                else
+                {
+                    state.Below = metricValue <= rule.RecoveryThreshold
+                        ? Math.Min(rule.ConsecutiveSamples, state.Below + 1)
+                        : 0;
+
+                    if (state.Below >= rule.ConsecutiveSamples)
+                    {
+                        events.Add(new AlertEvent(sample.HostId, rule.Metric, AlertEventKind.Recovered, metricValue, sample.SampledAt));
+                        state.Active = false;
+                        state.Below = 0;
                         state.Above = 0;
                     }
                 }
-            }
-            else
-            {
-                state.Below = metricValue <= rule.RecoveryThreshold
-                    ? Math.Min(rule.ConsecutiveSamples, state.Below + 1)
-                    : 0;
 
-                if (state.Below >= rule.ConsecutiveSamples)
-                {
-                    events.Add(new AlertEvent(sample.HostId, rule.Metric, AlertEventKind.Recovered, metricValue, sample.SampledAt));
-                    state.Active = false;
-                    state.Below = 0;
-                    state.Above = 0;
-                }
+                _states[key] = state;
             }
-
-            _states[key] = state;
         }
 
         return events;
@@ -237,14 +259,17 @@ public sealed class AlertEvaluator
 
     public void Disconnect(Guid hostId)
     {
-        foreach (var key in _states.Keys.Where(k => k.HostId == hostId).ToList())
+        lock (_lock)
         {
-            var existing = _states[key];
-            _states[key] = new MetricState
+            foreach (var key in _states.Keys.Where(k => k.HostId == hostId).ToList())
             {
-                SessionId = null,
-                LastEvent = existing.LastEvent
-            };
+                var existing = _states[key];
+                _states[key] = new MetricState
+                {
+                    SessionId = null,
+                    LastEvent = existing.LastEvent
+                };
+            }
         }
     }
 }

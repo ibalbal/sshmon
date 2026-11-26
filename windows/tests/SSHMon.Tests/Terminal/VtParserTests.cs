@@ -215,6 +215,91 @@ public sealed class VtParserTests
     }
 
     [Fact]
+    public void KittyKeyEncoder_NestedAndC1BracketedPasteBreakout_AreStrippedToFixedPoint()
+    {
+        // Nested 7-bit breakout attempt: single-pass Replace would reconstruct `\x1b[201~`
+        string nested7Bit = "safe\x1b[20\x1b[201~1~evil";
+        byte[] encoded7Bit = KittyKeyEncoder.EncodeBracketedPaste(nested7Bit, bracketedPasteEnabled: true);
+        string decoded7Bit = Encoding.UTF8.GetString(encoded7Bit);
+        Assert.Equal("\x1b[200~safeevil\x1b[201~", decoded7Bit);
+        Assert.DoesNotContain("\x1b[201~", decoded7Bit[6..^6], StringComparison.Ordinal);
+
+        // Nested start marker + C1 8-bit CSI (`\u009B201~` / `\u009B200~`) breakout attempts
+        string c1Attack = "hello\u009B201~\x1b[20\u009B201~1~\u009B20\u009B200~0~world";
+        byte[] encodedC1 = KittyKeyEncoder.EncodeBracketedPaste(c1Attack, bracketedPasteEnabled: true);
+        string decodedC1 = Encoding.UTF8.GetString(encodedC1);
+        Assert.Equal("\x1b[200~helloworld\x1b[201~", decodedC1);
+        Assert.DoesNotContain("\u009B201~", decodedC1, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u009B200~", decodedC1, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KittyKeyEncoder_DisambiguatesEscape_CtrlIMBracket_AndSupportsCtrlSlashAndX10Mouse()
+    {
+        var flags = KittyKeyboardFlags.DisambiguateEscapeCodes;
+
+        Assert.Equal(
+            "\x1b[27u",
+            Encoding.ASCII.GetString(KittyKeyEncoder.EncodeSpecialKey(TerminalSpecialKey.Escape, TerminalKeyModifiers.None, false, flags)));
+        Assert.Equal(
+            "\x1b[105;5u",
+            Encoding.ASCII.GetString(KittyKeyEncoder.EncodeControlChar('I', TerminalKeyModifiers.Control, flags)));
+        Assert.Equal(
+            "\x1b[109;5u",
+            Encoding.ASCII.GetString(KittyKeyEncoder.EncodeControlChar('M', TerminalKeyModifiers.Control, flags)));
+        Assert.Equal(
+            "\x1b[91;5u",
+            Encoding.ASCII.GetString(KittyKeyEncoder.EncodeControlChar('[', TerminalKeyModifiers.Control, flags)));
+
+        // Legacy Ctrl+/ -> 0x1F (US), Ctrl+2 -> 0x00 (NUL)
+        Assert.Equal(new byte[] { 0x1F }, KittyKeyEncoder.EncodeControlChar('/', TerminalKeyModifiers.Control, KittyKeyboardFlags.None));
+        Assert.Equal(new byte[] { 0x00 }, KittyKeyEncoder.EncodeControlChar('2', TerminalKeyModifiers.Control, KittyKeyboardFlags.None));
+
+        // Legacy X10/VT200 mouse encoding
+        byte[] x10Press = KittyKeyEncoder.EncodeX10Mouse(0, 10, 5, isRelease: false);
+        Assert.Equal(new byte[] { 0x1B, (byte)'[', (byte)'M', 32, 42, 37 }, x10Press);
+        byte[] x10Release = KittyKeyEncoder.EncodeX10Mouse(0, 10, 5, isRelease: true);
+        Assert.Equal(new byte[] { 0x1B, (byte)'[', (byte)'M', 35, 42, 37 }, x10Release);
+    }
+
+    [Fact]
+    public void PrivateCsiAndIntermediateBytes_DoNotCorruptSavedCursorMarginsOrSgrAttributes()
+    {
+        var buffer = new TerminalBuffer(40, 10);
+        var parser = new VtParser(buffer);
+        var responses = new List<string>();
+        parser.ResponseGenerated += (_, r) => responses.Add(Encoding.ASCII.GetString(r));
+
+        // Establish known scroll region (rows 2..8 => 1..7), cursor pos, and saved cursor
+        parser.Feed("\x1b[2;8r");
+        parser.Feed("\x1b[4;7H");
+        parser.Feed("\x1b7"); // DECSC saves (col=6, row=3)
+        parser.Feed("\x1b[5;10H"); // Move to (col=9, row=4)
+
+        // Private CSI sequences emitted by vim/tmux/xterm: `?s` (XTSAVE), `?r` (XTRESTORE), `?4m` (XTQMODKEYS)
+        // Plus intermediate-byte CSI sequences (`CSI 4 " m`, `CSI 1 ! r`, `CSI ! p`)
+        parser.Feed("\x1b[?s\x1b[?r\x1b[?4m\x1b[4\"m\x1b[1!r\x1b[!p");
+
+        // Scroll region must remain rows 1..7 and cursor must remain at (9, 4)
+        Assert.Equal(1, buffer.ScrollTop);
+        Assert.Equal(7, buffer.ScrollBottom);
+        Assert.Equal(9, buffer.CursorX);
+        Assert.Equal(4, buffer.CursorY);
+
+        // Underline must NOT have been turned on by `?4m` or `4"m`
+        Assert.False(buffer.CurrentAttributes.IsUnderline);
+
+        // Saved cursor must still restore to (6, 3) (not overwritten by `?s`)
+        parser.Feed("\x1b8");
+        Assert.Equal(6, buffer.CursorX);
+        Assert.Equal(3, buffer.CursorY);
+
+        // DECXCPR (`CSI ? 6 n`) must reply with `?` prefix (`CSI ? row ; col R`)
+        parser.Feed("\x1b[?6n");
+        Assert.Contains("\x1b[?4;7R", responses);
+    }
+
+    [Fact]
     public void CsiScrollRegionAndLineEditing_RespectDecstbmBounds()
     {
         var buffer = new TerminalBuffer(20, 5);

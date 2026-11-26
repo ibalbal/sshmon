@@ -45,20 +45,19 @@
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel MaxWidth="920" Margin="28,22,28,36">
       <!-- Page Title -->
-      <Grid Margin="0,0,0,16">
-        <StackPanel>
-          <TextBlock Text="去中心化加密组网 (Mesh)"
-                     FontSize="22"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource TextPrimaryBrush}"/>
-          <TextBlock Text="NAT 打洞直连、免 sshd 远程终端（ConPTY 12h 断线续传）与零信任共享授权"
-                     FontSize="12.5"
-                     Foreground="{DynamicResource TextSecondaryBrush}"
-                     Margin="0,4,0,0"/>
-        </StackPanel>
-      </Grid>
+      <StackPanel Margin="0,0,0,16">
+        <TextBlock Text="去中心化加密组网 (Mesh)"
+                   FontSize="22"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+        <TextBlock Text="NAT 打洞直连、免 sshd 远程终端（ConPTY 12h 断线续传）与零信任共享授权"
+                   FontSize="12.5"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
+                   TextWrapping="Wrap"
+                   Margin="0,4,0,0"/>
+      </StackPanel>
 
-      <!-- Global Status Feedback Banner -->
+      <!-- Global Status Feedback Banner (2-column Grid) -->
       <Border x:Name="FeedbackBanner"
               Visibility="Collapsed"
               Margin="0,0,0,14"
@@ -68,17 +67,30 @@
               BorderBrush="{DynamicResource MintBrush}"
               BorderThickness="1">
         <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
           <TextBlock x:Name="FeedbackText"
+                     Grid.Column="0"
                      FontSize="12"
                      Foreground="{DynamicResource MintBrush}"
                      TextWrapping="Wrap"
+                     Margin="0,0,10,0"
                      VerticalAlignment="Center"/>
-          <Button HorizontalAlignment="Right"
+          <Button Grid.Column="1"
                   Style="{StaticResource SubtleButtonStyle}"
-                  Content="✕"
-                  Padding="6,2"
-                  FontSize="10"
-                  Click="OnDismissFeedbackClick"/>
+                  Width="24"
+                  Height="24"
+                  Padding="0"
+                  ToolTip="关闭提示"
+                  AutomationProperties.Name="关闭状态提示"
+                  Click="OnDismissFeedbackClick">
+            <Path Data="{StaticResource IconCloseGeometry}"
+                  Width="10" Height="10" Stretch="Uniform"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Button>
         </Grid>
       </Border>
 
@@ -93,19 +105,23 @@
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
 
-          <StackPanel>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Grid Width="14" Height="14" Margin="0,0,9,0" VerticalAlignment="Center">
-                <Ellipse x:Name="HeroPulseRing" Width="14" Height="14" Fill="{DynamicResource MintSoftBrush}"/>
-                <Ellipse x:Name="HeroStatusDot" Width="8" Height="8" Fill="{DynamicResource MintBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              </Grid>
-              <TextBlock x:Name="HeroNodeName"
-                         Text="本机 Windows 节点"
-                         FontSize="17"
-                         FontWeight="SemiBold"
-                         Foreground="{DynamicResource TextPrimaryBrush}"
-                         VerticalAlignment="Center"/>
-              <Border Margin="10,0,0,0"
+          <StackPanel Grid.Column="0" Margin="0,0,14,0">
+            <!-- WrapPanel ensures badges wrap gracefully on narrow windows -->
+            <WrapPanel VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,4">
+                <Grid Width="14" Height="14" Margin="0,0,9,0" VerticalAlignment="Center">
+                  <Ellipse x:Name="HeroPulseRing" Width="14" Height="14" Fill="{DynamicResource MintSoftBrush}"/>
+                  <Ellipse x:Name="HeroStatusDot" Width="8" Height="8" Fill="{DynamicResource MintBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBlock x:Name="HeroNodeName"
+                           Text="本机 Windows 节点"
+                           FontSize="17"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"/>
+              </StackPanel>
+
+              <Border Margin="0,0,6,4"
                       Padding="8,2"
                       CornerRadius="10"
                       Background="{DynamicResource MintSoftBrush}"
@@ -116,7 +132,7 @@
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource MintBrush}"/>
               </Border>
-              <Border Margin="6,0,0,0"
+              <Border Margin="0,0,6,4"
                       Padding="8,2"
                       CornerRadius="10"
                       Background="{DynamicResource BlueSoftBrush}"
@@ -128,7 +144,7 @@
               </Border>
               <Border x:Name="HeroUdpRelayBadge"
                       Visibility="Collapsed"
-                      Margin="6,0,0,0"
+                      Margin="0,0,6,4"
                       Padding="8,2"
                       CornerRadius="10"
                       Background="{DynamicResource MintSoftBrush}"
@@ -138,9 +154,9 @@
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource MintBrush}"/>
               </Border>
-            </StackPanel>
+            </WrapPanel>
 
-            <WrapPanel Margin="23,10,0,0">
+            <WrapPanel Margin="23,8,0,0">
               <Border Padding="8,3" Margin="0,0,8,4" CornerRadius="5" Background="{DynamicResource CardElevatedBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}" BorderThickness="1">
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Text="NAT 类型  " FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
@@ -179,13 +195,22 @@
           </StackPanel>
 
           <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-              <Button Style="{StaticResource OutlineButtonStyle}" Content="↻ 刷新" Margin="0,0,6,0" Click="OnRefreshMeshClick"/>
-              <Button Style="{StaticResource OutlineButtonStyle}" Content="兑换共享码" Margin="0,0,6,0" Click="OnJumpToRedeemClick"/>
-              <Button Style="{StaticResource AccentButtonStyle}" Content="+ 生成共享码" Click="OnQuickCreateShareClick"/>
-            </StackPanel>
+            <WrapPanel HorizontalAlignment="Right">
+              <Button Style="{StaticResource OutlineButtonStyle}" Margin="0,0,6,4" Click="OnRefreshMeshClick">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <Path Data="{StaticResource IconRefreshGeometry}"
+                        Width="11.5" Height="11.5" Stretch="Uniform"
+                        Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        Margin="0,0,5,0" VerticalAlignment="Center"/>
+                  <TextBlock Text="刷新" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+              <Button Style="{StaticResource OutlineButtonStyle}" Content="兑换共享码" Margin="0,0,6,4" Click="OnJumpToRedeemClick"/>
+              <Button Style="{StaticResource AccentButtonStyle}" Content="+ 生成共享码" Margin="0,0,0,4" Click="OnQuickCreateShareClick"/>
+            </WrapPanel>
             <Button HorizontalAlignment="Right"
-                    Margin="0,8,0,0"
+                    Margin="0,6,0,0"
                     Style="{StaticResource SubtleButtonStyle}"
                     Content="退出组网账号"
                     FontSize="11"
@@ -210,7 +235,11 @@
           <!-- Left pitch -->
           <StackPanel VerticalAlignment="Center">
             <Border Width="40" Height="40" CornerRadius="10" Background="{DynamicResource MintSoftBrush}" HorizontalAlignment="Left" Margin="0,0,0,12">
-              <TextBlock Text="◈" FontSize="20" Foreground="{DynamicResource MintBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Path Data="{StaticResource IconShieldGeometry}"
+                    Width="20" Height="20" Stretch="Uniform"
+                    Stroke="{DynamicResource MintBrush}"
+                    StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <TextBlock Text="登录 SSH Mon 组网网络"
                        FontSize="17"
@@ -227,10 +256,36 @@
             </StackPanel>
           </StackPanel>
 
-          <!-- Right form -->
+          <!-- Right form (with quick URL presets & Enter submit) -->
           <StackPanel Grid.Column="2">
-            <TextBlock Text="信令服务器地址" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
-            <TextBox x:Name="AuthServerUrlBox" Style="{StaticResource FluentTextBoxStyle}" Text="https://mesh.sshmon.app" Margin="0,0,0,10"/>
+            <Grid Margin="0,0,0,4">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="信令服务器地址" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Style="{StaticResource SubtleButtonStyle}"
+                        Content="默认"
+                        Padding="6,1"
+                        FontSize="10.5"
+                        ToolTip="填入官方默认地址 https://mesh.sshmon.app"
+                        Click="OnPresetDefaultServerUrlClick"/>
+                <Button Style="{StaticResource SubtleButtonStyle}"
+                        Content="本地"
+                        Padding="6,1"
+                        FontSize="10.5"
+                        Margin="4,0,0,0"
+                        ToolTip="填入本机调试地址 http://127.0.0.1:8090"
+                        Click="OnPresetLocalServerUrlClick"/>
+              </StackPanel>
+            </Grid>
+            <TextBox x:Name="AuthServerUrlBox"
+                     Style="{StaticResource FluentTextBoxStyle}"
+                     Text="https://mesh.sshmon.app"
+                     Margin="0,0,0,10"
+                     TextChanged="OnAuthServerUrlChanged"
+                     KeyDown="OnAuthInputKeyDown"/>
 
             <Grid Margin="0,0,0,10">
               <Grid.ColumnDefinitions>
@@ -240,11 +295,11 @@
               </Grid.ColumnDefinitions>
               <StackPanel Grid.Column="0">
                 <TextBlock Text="用户名" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
-                <TextBox x:Name="AuthUsernameBox" Style="{StaticResource FluentTextBoxStyle}"/>
+                <TextBox x:Name="AuthUsernameBox" Style="{StaticResource FluentTextBoxStyle}" KeyDown="OnAuthInputKeyDown"/>
               </StackPanel>
               <StackPanel Grid.Column="2">
                 <TextBlock Text="本机设备名" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
-                <TextBox x:Name="AuthDeviceNameBox" Style="{StaticResource FluentTextBoxStyle}"/>
+                <TextBox x:Name="AuthDeviceNameBox" Style="{StaticResource FluentTextBoxStyle}" KeyDown="OnAuthInputKeyDown"/>
               </StackPanel>
             </Grid>
 
@@ -257,16 +312,12 @@
               <StackPanel Grid.Column="0">
                 <TextBlock Text="密码" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
                 <PasswordBox x:Name="AuthPasswordBox"
-                             Background="{DynamicResource CanvasBrush}"
-                             Foreground="{DynamicResource TextPrimaryBrush}"
-                             BorderBrush="{DynamicResource BorderBrushSubtle}"
-                             BorderThickness="1"
-                             Padding="8,5"
-                             FontSize="12"/>
+                             Style="{StaticResource FluentPasswordBoxStyle}"
+                             KeyDown="OnAuthInputKeyDown"/>
               </StackPanel>
               <StackPanel Grid.Column="2">
                 <TextBlock Text="2FA 验证码（可选）" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4"/>
-                <TextBox x:Name="AuthTotpBox" Style="{StaticResource FluentTextBoxStyle}" FontFamily="{StaticResource MonoFont}"/>
+                <TextBox x:Name="AuthTotpBox" Style="{StaticResource FluentTextBoxStyle}" FontFamily="{StaticResource MonoFont}" KeyDown="OnAuthInputKeyDown"/>
               </StackPanel>
             </Grid>
 
@@ -292,18 +343,31 @@
       <!-- TAB 1: Devices -->
       <StackPanel x:Name="TabDevicesPanel">
         <Grid Margin="0,0,0,10">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
           <TextBlock x:Name="PeersSectionHeader"
+                     Grid.Column="0"
                      Text="组网设备列表"
                      FontSize="13.5"
                      FontWeight="SemiBold"
                      Foreground="{DynamicResource TextPrimaryBrush}"
                      VerticalAlignment="Center"/>
-          <Button HorizontalAlignment="Right"
+          <Button Grid.Column="1"
                   Style="{StaticResource OutlineButtonStyle}"
-                  Content="↻ 同步设备列表"
                   Padding="10,4"
                   FontSize="11.5"
-                  Click="OnRefreshMeshClick"/>
+                  Click="OnRefreshMeshClick">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Path Data="{StaticResource IconRefreshGeometry}"
+                    Width="11" Height="11" Stretch="Uniform"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                    Margin="0,0,5,0" VerticalAlignment="Center"/>
+              <TextBlock Text="同步设备列表" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
         </Grid>
 
         <StackPanel x:Name="PeersListPanel"/>
@@ -321,15 +385,17 @@
             <TextBlock Text="在其他电脑或 Linux 服务器安装 sshmon-netd 并登录同一账号，或兑换他人共享码即可在此发现。"
                        FontSize="11.5"
                        Foreground="{DynamicResource TextMutedBrush}"
+                       TextWrapping="Wrap"
+                       TextAlignment="Center"
                        Margin="0,6,0,0"
                        HorizontalAlignment="Center"/>
           </StackPanel>
         </Border>
       </StackPanel>
 
-      <!-- TAB 2: Local Trust Policy (Windows Hello Guarded) -->
+      <!-- TAB 2: Local Trust Policy (Single-pass Windows Hello on Save) -->
       <StackPanel x:Name="TabPolicyPanel" Visibility="Collapsed">
-        <!-- Windows Hello Protection Banner -->
+        <!-- Windows Hello Single-Pass Security Info Banner -->
         <Border x:Name="HelloBanner"
                 Padding="16,13"
                 CornerRadius="8"
@@ -339,77 +405,88 @@
                 BorderThickness="1">
           <Grid>
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <StackPanel VerticalAlignment="Center">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="🛡  Windows Hello 策略锁"
+            <Path Grid.Column="0"
+                  Data="{StaticResource IconShieldGeometry}"
+                  Width="18" Height="18" Stretch="Uniform"
+                  Stroke="{DynamicResource BlueBrush}"
+                  StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                  Margin="0,2,12,0" VerticalAlignment="Top"/>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="Windows Hello 单次保存保护"
                            FontSize="13"
                            FontWeight="SemiBold"
-                           Foreground="{DynamicResource BlueBrush}"/>
-                <Border x:Name="HelloStatusPill"
-                        Margin="10,0,0,0"
+                           Foreground="{DynamicResource BlueBrush}"
+                           VerticalAlignment="Center"/>
+                <Border Margin="8,0,0,0"
                         Padding="7,1"
                         CornerRadius="8"
-                        Background="{DynamicResource CardBrush}">
-                  <TextBlock x:Name="HelloStatusPillText"
-                             Text="已锁定"
+                        Background="{DynamicResource CardBrush}"
+                        VerticalAlignment="Center">
+                  <TextBlock Text="仅高权限开启时验证一次"
                              FontSize="10.5"
                              FontWeight="SemiBold"
-                             Foreground="{DynamicResource CopperBrush}"/>
+                             Foreground="{DynamicResource MintBrush}"/>
                 </Border>
-              </StackPanel>
-              <TextBlock Text="开启免 sshd 远程终端（ConPTY）或内网连接器属于高权限操作，修改前需验证本机 Windows 所有者身份。"
+              </WrapPanel>
+              <TextBlock Text="你可以直接勾选下方策略，仅在开启免 sshd 远程终端（ConPTY）或内网连接器并点击「保存本机授信策略」时，系统会通过 Windows Hello 验证一次所有者身份。"
                          FontSize="11.5"
                          Foreground="{DynamicResource TextSecondaryBrush}"
                          Margin="0,4,0,0"
                          TextWrapping="Wrap"/>
             </StackPanel>
-            <Button x:Name="BtnUnlockHello"
-                    Grid.Column="1"
-                    Style="{StaticResource AccentButtonStyle}"
-                    Content="验证身份并解锁"
-                    VerticalAlignment="Center"
-                    Margin="12,0,0,0"
-                    Click="OnVerifyWindowsHelloClick"/>
           </Grid>
         </Border>
 
-        <!-- 4 SettingsCard Policy Rows -->
+        <!-- 4 SettingsCard Policy Rows (Strict 2-Column Grids) -->
         <Border Style="{StaticResource SettingsCardStyle}" Padding="18,14" Margin="0,0,0,10">
           <Grid>
-            <StackPanel Margin="0,0,16,0">
-              <TextBlock Text="允许组网成员采集本机系统指标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="向同一账号或受授权的对端设备开放 CPU、内存、磁盘与网络只读遥测。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="允许组网成员采集本机系统指标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="向同一账号或受授权的对端设备开放 CPU、内存、磁盘与网络只读遥测。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="PolicyMetricsToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}"/>
+            <CheckBox x:Name="PolicyMetricsToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnPolicyFieldModified"/>
           </Grid>
         </Border>
 
         <Border Style="{StaticResource SettingsCardStyle}" Padding="18,14" Margin="0,0,0,10">
           <Grid>
-            <StackPanel Margin="0,0,16,0">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="允许免 sshd 远程终端 (Windows ConPTY)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="允许免 sshd 远程终端 (Windows ConPTY)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                 <Border Margin="8,0,0,0" Padding="6,1" CornerRadius="6" Background="{DynamicResource CopperSoftBrush}" VerticalAlignment="Center">
                   <TextBlock Text="高权限" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource CopperBrush}"/>
                 </Border>
-              </StackPanel>
+              </WrapPanel>
               <TextBlock Text="无需在 Windows 开启 OpenSSH Server，即可通过端到端加密通道直连本机 PowerShell / CMD（支持 12 小时断线续传）。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="PolicyPtyToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}"/>
+            <CheckBox x:Name="PolicyPtyToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnPolicyFieldModified"/>
           </Grid>
         </Border>
 
         <Border Style="{StaticResource SettingsCardStyle}" Padding="18,14" Margin="0,0,0,10">
           <StackPanel>
             <Grid>
-              <StackPanel Margin="0,0,16,0">
-                <TextBlock Text="作为内网跳板连接器 (Subnet Connector)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                <TextBlock Text="作为内网跳板连接器 (Subnet Connector)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                 <TextBlock Text="允许你的其他设备经由本机转发 SSH 连接，直接访问本机所在局域网内的 Linux 服务器。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
               </StackPanel>
-              <CheckBox x:Name="PolicyConnectorToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Checked="OnConnectorToggleChanged" Unchecked="OnConnectorToggleChanged"/>
+              <CheckBox x:Name="PolicyConnectorToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Checked="OnConnectorToggleChanged" Unchecked="OnConnectorToggleChanged"/>
             </Grid>
 
             <Grid x:Name="SubnetDetailPanel" Margin="0,12,0,0">
@@ -427,8 +504,8 @@
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Column="2">
-                <TextBlock Text="白名单规则（逗号分隔，如 192.168.1.0/24:22, 10.0.0.8:22）" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,4"/>
-                <TextBox x:Name="SubnetRulesBox" Style="{StaticResource FluentTextBoxStyle}" FontFamily="{StaticResource MonoFont}"/>
+                <TextBlock Text="白名单规则（逗号分隔，如 192.168.1.0/24:22, 10.0.0.8:22）" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                <TextBox x:Name="SubnetRulesBox" Style="{StaticResource FluentTextBoxStyle}" FontFamily="{StaticResource MonoFont}" TextChanged="OnSubnetRulesTextChanged"/>
               </StackPanel>
             </Grid>
           </StackPanel>
@@ -436,23 +513,48 @@
 
         <Border Style="{StaticResource SettingsCardStyle}" Padding="18,14" Margin="0,0,0,14">
           <Grid>
-            <StackPanel Margin="0,0,16,0">
-              <TextBlock Text="作为连接器时阻止 Windows 自动休眠" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="调用 Win32 SetThreadExecutionState 保持系统唤醒，防止离座后中转链路中断。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+              <TextBlock Text="作为连接器时阻止 Windows 自动休眠" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+              <TextBlock Text="调用 Win32 SetThreadExecutionState 保持系统唤醒，防止离座后中转链路中断。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
             </StackPanel>
-            <CheckBox x:Name="PolicyPreventSleepToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnPolicyPreventSleepClick"/>
+            <CheckBox x:Name="PolicyPreventSleepToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnPolicyPreventSleepClick"/>
           </Grid>
         </Border>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,18">
-          <Button x:Name="BtnSavePolicy"
-                  Style="{StaticResource AccentButtonStyle}"
-                  Content="保存本机授信策略"
-                  Padding="18,7"
-                  Click="OnSavePolicyClick"/>
-        </StackPanel>
+        <Grid Margin="0,0,0,18">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <TextBlock x:Name="PolicyDirtyHint"
+                     Grid.Column="0"
+                     Visibility="Collapsed"
+                     Text="检测到未保存的策略更改（后台轮询已暂停覆盖编辑区）"
+                     FontSize="11.5"
+                     Foreground="{DynamicResource CopperBrush}"
+                     VerticalAlignment="Center"
+                     TextWrapping="Wrap"
+                     Margin="0,0,12,0"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="BtnDiscardPolicy"
+                    Visibility="Collapsed"
+                    Style="{StaticResource OutlineButtonStyle}"
+                    Content="放弃修改"
+                    Margin="0,0,8,0"
+                    Click="OnDiscardPolicyClick"/>
+            <Button x:Name="BtnSavePolicy"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Content="保存本机授信策略"
+                    Padding="18,7"
+                    Click="OnSavePolicyClick"/>
+          </StackPanel>
+        </Grid>
 
-        <!-- NAT Traversal & Proxy-TUN Bypass Preferences (instant apply, no Hello lock needed) -->
+        <!-- NAT Traversal & Proxy-TUN Bypass Preferences (instant apply) -->
         <TextBlock Text="NAT 穿透与代理 TUN 绕过（实时生效）"
                    FontSize="13.5"
                    FontWeight="SemiBold"
@@ -462,46 +564,62 @@
         <Border Style="{StaticResource SettingsCardStyle}" Padding="18,4">
           <StackPanel>
             <Grid Margin="0,11">
-              <StackPanel Margin="0,0,16,0">
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="Mesh 组网绕过本机代理 TUN" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                <WrapPanel VerticalAlignment="Center">
+                  <TextBlock Text="Mesh 组网绕过本机代理 TUN" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                   <Border Margin="8,0,0,0" Padding="6,1" CornerRadius="6" Background="{DynamicResource MintSoftBrush}" VerticalAlignment="Center">
                     <TextBlock Text="推荐开启" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MintBrush}"/>
                   </Border>
-                </StackPanel>
+                </WrapPanel>
                 <TextBlock Text="当 Clash / Mihomo / v2rayN 等代理 TUN 接管全局路由时，将 Mesh UDP 打洞与信令绑定到物理网卡直出，避免 P2P 失效。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
               </StackPanel>
-              <CheckBox x:Name="NetPrefBypassTunToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+              <CheckBox x:Name="NetPrefBypassTunToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
             </Grid>
 
             <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
             <Grid Margin="0,11">
-              <StackPanel Margin="0,0,16,0">
-                <TextBlock Text="自动端口映射 (UPnP / NAT-PMP / PCP)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                <TextBlock Text="自动端口映射 (UPnP / NAT-PMP / PCP)" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                 <TextBlock Text="向家庭或企业路由器自动申请 UDP 映射端口，显著提升跨网 P2P 直连成功率。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
               </StackPanel>
-              <CheckBox x:Name="NetPrefPortMapToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+              <CheckBox x:Name="NetPrefPortMapToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
             </Grid>
 
             <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
             <Grid Margin="0,11">
-              <StackPanel Margin="0,0,16,0">
-                <TextBlock Text="启用公共 STUN 并发探测" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                <TextBlock Text="启用公共 STUN 并发探测" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                 <TextBlock Text="联合多路 STUN 精准识别对称型 NAT 端口步长，加速 128-socket 极速打洞。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
               </StackPanel>
-              <CheckBox x:Name="NetPrefPublicStunToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+              <CheckBox x:Name="NetPrefPublicStunToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
             </Grid>
 
             <Border Height="1" Background="{DynamicResource BorderBrushSubtle}"/>
 
             <Grid Margin="0,11">
-              <StackPanel Margin="0,0,16,0">
-                <TextBlock Text="仅允许 P2P 直连（禁用中继）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                <TextBlock Text="仅允许 P2P 直连（禁用中继）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                 <TextBlock Text="开启后若无法打洞直连则不降级到服务器中继转发，适合严格内网合规场景。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
               </StackPanel>
-              <CheckBox x:Name="NetPrefDirectOnlyToggle" HorizontalAlignment="Right" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
+              <CheckBox x:Name="NetPrefDirectOnlyToggle" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentToggleSwitchStyle}" Click="OnNetPrefsToggleClick"/>
             </Grid>
           </StackPanel>
         </Border>
@@ -520,18 +638,46 @@
           <Border Grid.Column="0" Style="{StaticResource SettingsCardStyle}" Padding="18,16">
             <StackPanel>
               <TextBlock Text="生成临时共享码" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-              <TextBlock Text="将本机以受控权限分享给团队成员，随时可一键吊销。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,12"/>
+              <TextBlock Text="将本机以受控权限分享给团队成员，随时可一键吊销。" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,12"/>
 
-              <WrapPanel Margin="0,0,0,10">
+              <WrapPanel Margin="0,0,0,8">
                 <CheckBox x:Name="ShareAllowMetrics" Content="指标监控" IsChecked="True" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,14,4"/>
-                <CheckBox x:Name="ShareAllowPty" Content="免 sshd 终端" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,14,4"/>
+                <CheckBox x:Name="ShareAllowPty" Content="免 sshd 终端" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,14,4" Checked="OnShareAllowPtyChanged" Unchecked="OnShareAllowPtyChanged"/>
                 <CheckBox x:Name="ShareAllowSubnet" Content="内网入口" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,14,4"/>
               </WrapPanel>
+
+              <!-- High-risk PTY warning callout -->
+              <Border x:Name="SharePtyWarningBanner"
+                      Visibility="Collapsed"
+                      Margin="0,0,0,10"
+                      Padding="10,7"
+                      CornerRadius="6"
+                      Background="{DynamicResource CopperSoftBrush}"
+                      BorderBrush="{DynamicResource CoralBrush}"
+                      BorderThickness="1">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Path Grid.Column="0"
+                        Data="{StaticResource IconWarningGeometry}"
+                        Width="13" Height="13" Stretch="Uniform"
+                        Stroke="{DynamicResource CoralBrush}"
+                        StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        Margin="0,2,7,0" VerticalAlignment="Top"/>
+                  <TextBlock Grid.Column="1"
+                             Text="高风险提醒：开启「免 sshd 终端」将允许兑换此共享码的成员远程打开本机交互式 Shell（PowerShell / CMD）并执行命令。请仅分享给完全信任的对象，用完及时吊销。"
+                             FontSize="11"
+                             Foreground="{DynamicResource CoralBrush}"
+                             TextWrapping="Wrap"/>
+                </Grid>
+              </Border>
 
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,12">
                 <TextBlock Text="可用次数" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox x:Name="ShareMaxUsesBox" Style="{StaticResource FluentTextBoxStyle}" Text="1" Width="56" FontFamily="{StaticResource MonoFont}" TextAlignment="Center"/>
-                <Button Style="{StaticResource AccentButtonStyle}" Content="生成 SM 共享码" Margin="12,0,0,0" Click="OnCreateShareClick"/>
+                <Button x:Name="BtnCreateShare" Style="{StaticResource AccentButtonStyle}" Content="生成 SM 共享码" Margin="12,0,0,0" Click="OnCreateShareClick"/>
               </StackPanel>
 
               <!-- Latest Generated Code Display -->
@@ -551,10 +697,10 @@
                              FontFamily="{StaticResource MonoFont}"
                              Foreground="{DynamicResource MintBrush}"
                              Margin="0,3,0,8"/>
-                  <StackPanel Orientation="Horizontal">
-                    <Button Style="{StaticResource OutlineButtonStyle}" Content="复制共享码" Padding="9,4" FontSize="11" Margin="0,0,8,0" Click="OnCopyGeneratedCodeClick"/>
-                    <Button Style="{StaticResource OutlineButtonStyle}" Content="复制 sshmon:// 深链" Padding="9,4" FontSize="11" Click="OnCopyGeneratedDeepLinkClick"/>
-                  </StackPanel>
+                  <WrapPanel>
+                    <Button Style="{StaticResource OutlineButtonStyle}" Content="复制共享码" Padding="9,4" FontSize="11" Margin="0,0,8,4" Click="OnCopyGeneratedCodeClick"/>
+                    <Button Style="{StaticResource OutlineButtonStyle}" Content="复制 sshmon:// 深链" Padding="9,4" FontSize="11" Margin="0,0,0,4" Click="OnCopyGeneratedDeepLinkClick"/>
+                  </WrapPanel>
                 </StackPanel>
               </Border>
             </StackPanel>
@@ -570,9 +716,11 @@
               <TextBox x:Name="RedeemInputBox"
                        Style="{StaticResource FluentTextBoxStyle}"
                        FontFamily="{StaticResource MonoFont}"
-                       Margin="0,0,0,12"/>
+                       Margin="0,0,0,12"
+                       KeyDown="OnRedeemInputKeyDown"/>
 
-              <Button Style="{StaticResource AccentButtonStyle}"
+              <Button x:Name="BtnRedeemShare"
+                      Style="{StaticResource AccentButtonStyle}"
                       Content="立即兑换授权"
                       HorizontalAlignment="Right"
                       Click="OnRedeemShareClick"/>

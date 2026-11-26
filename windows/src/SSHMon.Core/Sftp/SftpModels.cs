@@ -82,7 +82,8 @@ public sealed record SftpTransferProgress(
     SftpTransferStatus Status,
     ulong BytesTransferred,
     ulong? TotalBytes,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    double? BytesPerSecond = null);
 
 public sealed record SftpDirectoryEntry(
     string Name,
@@ -355,4 +356,19 @@ public interface ISftpFileSystem
     Task WriteTextFileAsync(string text, string remotePath, uint? permissions = null, CancellationToken cancellationToken = default);
     Task<Guid> EnqueueUploadAsync(string localPath, string remoteDirectory, UploadConflictResolution conflictResolution = UploadConflictResolution.Overwrite, Action<SftpTransferProgress>? onProgress = null, CancellationToken cancellationToken = default);
     Task<Guid> EnqueueDownloadAsync(string remotePath, string localPath, Action<SftpTransferProgress>? onProgress = null, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Guid>> EnqueueUploadDirectoryAsync(
+        string localDirectoryPath,
+        string remoteParentDirectory,
+        UploadConflictResolution conflictResolution = UploadConflictResolution.Overwrite,
+        Action<SftpTransferProgress>? onProgress = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("当前 SFTP 实现不支持递归上传目录。");
+
+    Task<IReadOnlyList<Guid>> EnqueueDownloadDirectoryAsync(
+        string remoteDirectoryPath,
+        string localParentDirectory,
+        Action<SftpTransferProgress>? onProgress = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("当前 SFTP 实现不支持递归下载目录。");
 }

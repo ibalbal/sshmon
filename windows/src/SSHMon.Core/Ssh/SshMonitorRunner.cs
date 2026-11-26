@@ -36,6 +36,7 @@ public sealed class SshMonitorRunner : IAsyncDisposable
     private int? _stopTimeoutSeconds;
     private bool _startedStreaming;
     private bool _hasBasic;
+    private bool _hasBasicVolumes;
     private bool _firedFirstFrame;
     private bool _hasSlowSample;
     private bool _detailActive;
@@ -88,13 +89,19 @@ public sealed class SshMonitorRunner : IAsyncDisposable
 
     public void Cancel(SshErrorCode reason = SshErrorCode.Cancelled, int? timeoutSeconds = null)
     {
+        bool disposed;
         lock (_lock)
         {
+            disposed = _disposed != 0;
             _stopReason ??= reason;
             _stopTimeoutSeconds ??= timeoutSeconds;
         }
 
-        try { _stopCts.Cancel(); } catch { }
+        if (!disposed)
+        {
+            try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
         StopSlowCommand();
         try { _basicCommand?.CancelAsync(); } catch { }
     }
@@ -125,18 +132,25 @@ public sealed class SshMonitorRunner : IAsyncDisposable
 
             var basicAsyncResult = _basicCommand.BeginExecute();
 
+            // Separate watchdog CTS from stderr drain CTS so final stderr diagnostics are not truncated on exit
+            using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var stderrDrainCts = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
+
             var basicOutTask = ReadStreamAsync(_basicCommand.OutputStream, isBasic: true, generation: null, ct);
-            var basicErrTask = DrainStderrAsync(_basicCommand.ExtendedOutputStream, _basicStderr, ct);
-            var watchdogTask = RunWatchdogAsync(ct);
+            var basicErrTask = DrainStderrAsync(_basicCommand.ExtendedOutputStream, _basicStderr, stderrDrainCts.Token);
+            var watchdogTask = RunWatchdogAsync(watchdogCts.Token);
 
             // Always run one initial slow pass so capabilities & initial slow snapshot populate;
             // watchdog hibernates it after 12s if no detail panel is active.
             SpawnSlowSessionIfNeeded();
 
             await basicOutTask.ConfigureAwait(false);
-            CancelSlowAndWatchdog();
+            StopSlowCommand();
+            try { await watchdogCts.CancelAsync().ConfigureAwait(false); } catch { }
 
-            try { await basicErrTask.WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(false); } catch { }
+            // Allow stderr to drain naturally before cancelling stderrDrainCts
+            try { await basicErrTask.WaitAsync(TimeSpan.FromMilliseconds(350)).ConfigureAwait(false); } catch { }
+            try { await stderrDrainCts.CancelAsync().ConfigureAwait(false); } catch { }
             try { await watchdogTask.WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(false); } catch { }
 
             int exitCode = 0;
@@ -156,13 +170,11 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             SshErrorCode? reason;
             int? timeoutSec;
             bool hadBasic;
-            bool warn;
             lock (_lock)
             {
                 reason = _stopReason;
                 timeoutSec = _stopTimeoutSeconds;
                 hadBasic = _hasBasic;
-                warn = _credentialWarning;
             }
 
             if (externalCancellation.IsCancellationRequested || reason == SshErrorCode.Cancelled)
@@ -175,20 +187,25 @@ public sealed class SshMonitorRunner : IAsyncDisposable
                 throw new SshConnectionException(reason.Value, SshConnectionStage.Collection, BuildDiagnostic(), timeoutSec);
             }
 
+            string diagnostic = BuildDiagnostic();
             if (exitCode != 0)
             {
-                throw new SshConnectionException(SshErrorCode.ConnectionFailed, SshConnectionStage.Collection, BuildDiagnostic());
+                throw new SshConnectionException(
+                    SshErrorCode.ConnectionFailed,
+                    SshConnectionStage.Collection,
+                    string.IsNullOrEmpty(diagnostic) ? $"远端采集进程异常退出（exit={exitCode}）。" : diagnostic);
             }
 
             if (!hadBasic)
             {
-                throw new SshConnectionException(SshErrorCode.InvalidMetrics, SshConnectionStage.Collection, BuildDiagnostic());
+                throw new SshConnectionException(SshErrorCode.InvalidMetrics, SshConnectionStage.Collection, diagnostic);
             }
 
-            return new SshCommandResult(
-                string.Empty,
-                warn ? "凭据未能保存到 Windows 凭据管理器，本次连接不受影响。" : string.Empty,
-                exitCode);
+            // Basic stream is an infinite monitoring loop; reaching EOF unexpectedly means the connection dropped!
+            throw new SshConnectionException(
+                SshErrorCode.ConnectionFailed,
+                SshConnectionStage.Collection,
+                string.IsNullOrEmpty(diagnostic) ? "远端采集流意外结束（EOF）。" : diagnostic);
         }
         finally
         {
@@ -201,10 +218,14 @@ public sealed class SshMonitorRunner : IAsyncDisposable
         SshMultiplexedClient? client;
         Guid generation;
         CancellationTokenSource slowCts;
+        CancellationToken slowToken;
 
         lock (_lock)
         {
-            if (_stopReason is not null || !_startedStreaming || _client?.IsConnected != true)
+            if (Volatile.Read(ref _disposed) != 0
+                || _stopReason is not null
+                || !_startedStreaming
+                || _client?.IsConnected != true)
             {
                 return;
             }
@@ -219,8 +240,13 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             _slowGeneration = generation;
             _slowPaused = false;
             _slowFailureMessage = null;
-            _slowStderr.Clear();
+            lock (_slowStderr)
+            {
+                _slowStderr.Clear();
+            }
+
             slowCts = CancellationTokenSource.CreateLinkedTokenSource(_stopCts.Token);
+            slowToken = slowCts.Token;
             _slowCts = slowCts;
         }
 
@@ -230,9 +256,15 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             var cmd = client.TargetClient.CreateCommand(WrapShellScript(slowScript));
             lock (_lock)
             {
-                if (_slowGeneration != generation || _stopReason is not null)
+                if (Volatile.Read(ref _disposed) != 0 || _slowGeneration != generation || _stopReason is not null)
                 {
                     cmd.Dispose();
+                    if (ReferenceEquals(_slowCts, slowCts))
+                    {
+                        _slowCts = null;
+                    }
+
+                    slowCts.Dispose();
                     return;
                 }
 
@@ -240,8 +272,15 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             }
 
             _ = cmd.BeginExecute();
-            _ = Task.Run(() => ReadStreamAsync(cmd.OutputStream, isBasic: false, generation: generation, slowCts.Token));
-            _ = Task.Run(() => DrainStderrAsync(cmd.ExtendedOutputStream, _slowStderr, slowCts.Token));
+            var slowOutTask = Task.Run(() => ReadStreamAsync(cmd.OutputStream, isBasic: false, generation: generation, slowToken));
+            var slowErrTask = Task.Run(() => DrainStderrAsync(cmd.ExtendedOutputStream, _slowStderr, slowToken));
+            // Dispose slowCts ONLY after both reader tasks finish so neither can observe ObjectDisposedException
+            _ = Task.WhenAll(slowOutTask, slowErrTask).ContinueWith(
+                static (_, state) => ((CancellationTokenSource)state!).Dispose(),
+                slowCts,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
         catch
         {
@@ -252,7 +291,15 @@ public sealed class SshMonitorRunner : IAsyncDisposable
                     _slowCommand = null;
                     _slowPaused = true;
                 }
+
+                if (ReferenceEquals(_slowCts, slowCts))
+                {
+                    _slowCts = null;
+                }
             }
+
+            try { slowCts.Cancel(); } catch { }
+            slowCts.Dispose();
         }
     }
 
@@ -282,10 +329,10 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             _slowCts = null;
         }
 
+        // Cancel only; slowCts is disposed by the reader-task continuation once both readers complete
         try { ctsToCancel?.Cancel(); } catch { }
         try { cmdToStop?.CancelAsync(); } catch { }
         try { cmdToStop?.Dispose(); } catch { }
-        ctsToCancel?.Dispose();
     }
 
     private async Task ReadStreamAsync(Stream stream, bool isBasic, Guid? generation, CancellationToken ct)
@@ -314,7 +361,7 @@ public sealed class SshMonitorRunner : IAsyncDisposable
                         throw new Sm2FrameException(Sm2FrameErrorKind.InvalidFrame, $"意外的帧类型：{frame.Kind}");
                     }
 
-                    AcceptFrame(frame);
+                    AcceptFrame(frame, fromBasicChannel: isBasic);
                 }
             }
 
@@ -329,6 +376,7 @@ public sealed class SshMonitorRunner : IAsyncDisposable
                 decoder.Finish();
                 if (!isBasic)
                 {
+                    StopSlowCommand();
                     ReportSlowFailure("慢指标采集会话已结束；基础指标仍在更新，展开详情将自动尝试恢复。");
                 }
             }
@@ -365,7 +413,7 @@ public sealed class SshMonitorRunner : IAsyncDisposable
         }
     }
 
-    private void AcceptFrame(RawMetricsFrame frame)
+    private void AcceptFrame(RawMetricsFrame frame, bool fromBasicChannel)
     {
         MetricsSnapshot? snapshot;
         bool shouldFireFirst = false;
@@ -375,6 +423,16 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             if (_stopReason is not null)
             {
                 return;
+            }
+
+            if (fromBasicChannel && frame.Kind == "volumes")
+            {
+                _hasBasicVolumes = true;
+            }
+            else if (!fromBasicChannel && frame.Kind != "volumes")
+            {
+                // Slow channel recovered!
+                _slowFailureMessage = null;
             }
 
             snapshot = _processor.Process(frame, DateTimeOffset.UtcNow, _slowPaused);
@@ -388,9 +446,9 @@ public sealed class SshMonitorRunner : IAsyncDisposable
                 snapshot = _processor.AddDiagnostic("本次 SSH 已认证，凭据未能保存到 Windows 凭据管理器。") ?? snapshot;
             }
 
-            if (_slowFailureMessage is not null)
+            if (_slowFailureMessage is not null && frame.Kind == "basic")
             {
-                snapshot = _processor.SlowChannelEnded(_slowFailureMessage) ?? snapshot;
+                snapshot = _processor.SlowChannelEnded(_slowFailureMessage, includeVolumes: !_hasBasicVolumes) ?? snapshot;
             }
 
             if (frame.Kind == "basic")
@@ -427,7 +485,7 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             }
 
             _slowFailureMessage = message;
-            snapshot = _processor.SlowChannelEnded(message);
+            snapshot = _processor.SlowChannelEnded(message, includeVolumes: !_hasBasicVolumes);
         }
 
         if (snapshot is not null)
@@ -520,10 +578,10 @@ public sealed class SshMonitorRunner : IAsyncDisposable
             _slowCts = null;
         }
 
+        // Cancel only; slowCts is disposed by the reader-task continuation once both readers complete
         try { cts?.Cancel(); } catch { }
         try { cmd?.CancelAsync(); } catch { }
         try { cmd?.Dispose(); } catch { }
-        cts?.Dispose();
     }
 
     private void CancelSlowAndWatchdog()
@@ -564,9 +622,14 @@ public sealed class SshMonitorRunner : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        lock (_lock)
         {
-            return;
+            if (_disposed != 0)
+            {
+                return;
+            }
+
+            _disposed = 1;
         }
 
         CancelSlowAndWatchdog();

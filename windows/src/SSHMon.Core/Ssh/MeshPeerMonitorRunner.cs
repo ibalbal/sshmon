@@ -32,6 +32,7 @@ public sealed class MeshPeerMonitorRunner : IDisposable
     private bool _hasBasic;
     private bool _firedFirstFrame;
     private DateTimeOffset _lastBasicAt = DateTimeOffset.UtcNow;
+    private int _disposed;
 
     public MeshPeerMonitorRunner(
         string netdPath,
@@ -71,14 +72,20 @@ public sealed class MeshPeerMonitorRunner : IDisposable
 
     public void Cancel(SshErrorCode reason = SshErrorCode.Cancelled, int? timeoutSeconds = null)
     {
+        bool disposed;
         lock (_lock)
         {
+            disposed = _disposed != 0;
             _stopReason ??= reason;
             _stopTimeoutSeconds ??= timeoutSeconds;
         }
 
-        try { _stopCts.Cancel(); } catch { }
-        TerminateProcess();
+        if (!disposed)
+        {
+            try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        KillProcessLocked();
     }
 
     public async Task<SshCommandResult> RunAsync(CancellationToken externalCancellation = default)
@@ -114,18 +121,27 @@ public sealed class MeshPeerMonitorRunner : IDisposable
             _lastBasicAt = DateTimeOffset.UtcNow;
         }
 
+        using var watchdogCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var ioDrainCts = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
+        Task? stdoutTask = null;
+        Task? stderrTask = null;
+        Task? watchdogTask = null;
+
         try
         {
-            var stdoutTask = ReadStdoutAsync(proc.StandardOutput.BaseStream, ct);
-            var stderrTask = ReadStderrAsync(proc.StandardError.BaseStream, ct);
-            var watchdogTask = RunWatchdogAsync(ct);
+            // Keep stdout/stderr draining decoupled from watchdogCts so final error lines are never truncated
+            stdoutTask = ReadStdoutAsync(proc.StandardOutput.BaseStream, ioDrainCts.Token);
+            stderrTask = ReadStderrAsync(proc.StandardError.BaseStream, ioDrainCts.Token);
+            watchdogTask = RunWatchdogAsync(watchdogCts.Token);
 
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-            try { await _stopCts.CancelAsync().ConfigureAwait(false); } catch { }
+            try { await watchdogCts.CancelAsync().ConfigureAwait(false); } catch { }
+
             await Task.WhenAll(
                 Task.WhenAny(stdoutTask, Task.Delay(500)),
                 Task.WhenAny(stderrTask, Task.Delay(500)),
                 Task.WhenAny(watchdogTask, Task.Delay(200))).ConfigureAwait(false);
+            try { await ioDrainCts.CancelAsync().ConfigureAwait(false); } catch { }
 
             SshErrorCode? reason;
             int? timeoutSec;
@@ -147,7 +163,10 @@ public sealed class MeshPeerMonitorRunner : IDisposable
                 throw new SshConnectionException(reason.Value, SshConnectionStage.Collection, GetStderr(), timeoutSec);
             }
 
-            if (proc.ExitCode != 0)
+            int exitCode = -1;
+            try { exitCode = proc.ExitCode; } catch { }
+
+            if (exitCode != 0)
             {
                 string errText = GetStderr();
                 throw new SshConnectionException(ClassifyFailure(errText), SshConnectionStage.Collection, errText);
@@ -158,15 +177,59 @@ public sealed class MeshPeerMonitorRunner : IDisposable
                 throw new SshConnectionException(SshErrorCode.InvalidMetrics, SshConnectionStage.Collection, GetStderr());
             }
 
-            return new SshCommandResult(string.Empty, SshOutputSanitizer.Clean(GetStderr()), proc.ExitCode);
+            // stream-metrics is a continuous streaming process; unexpected exit 0 means the peer stream closed!
+            throw new SshConnectionException(SshErrorCode.ConnectionFailed, SshConnectionStage.Collection, GetStderr());
         }
         catch (OperationCanceledException)
         {
+            KillProcessLocked();
+            try { await watchdogCts.CancelAsync().ConfigureAwait(false); } catch { }
+            if (stderrTask is not null)
+            {
+                try { await stderrTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch { }
+            }
+
+            try { await ioDrainCts.CancelAsync().ConfigureAwait(false); } catch { }
+
+            SshErrorCode? reason;
+            int? timeoutSec;
+            lock (_lock)
+            {
+                reason = _stopReason;
+                timeoutSec = _stopTimeoutSeconds;
+            }
+
+            // Preserve watchdog timeout / InvalidMetrics stop reason instead of misclassifying as Cancelled!
+            if (!externalCancellation.IsCancellationRequested
+                && reason.HasValue
+                && reason.Value != SshErrorCode.Cancelled)
+            {
+                throw new SshConnectionException(reason.Value, SshConnectionStage.Collection, GetStderr(), timeoutSec);
+            }
+
             throw new SshConnectionException(SshErrorCode.Cancelled, SshConnectionStage.Collection);
         }
         finally
         {
-            TerminateProcess();
+            try { await watchdogCts.CancelAsync().ConfigureAwait(false); } catch { }
+            KillProcessLocked();
+            try { await ioDrainCts.CancelAsync().ConfigureAwait(false); } catch { }
+            if (stdoutTask is not null)
+            {
+                try { await stdoutTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch { }
+            }
+
+            if (stderrTask is not null)
+            {
+                try { await stderrTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch { }
+            }
+
+            if (watchdogTask is not null)
+            {
+                try { await watchdogTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch { }
+            }
+
+            DisposeOwnedProcess(proc);
         }
     }
 
@@ -316,18 +379,36 @@ public sealed class MeshPeerMonitorRunner : IDisposable
         }
     }
 
-    private void TerminateProcess()
+    private void KillProcessLocked()
     {
-        Process? proc;
         lock (_lock)
         {
-            proc = _process;
-            _process = null;
-        }
+            if (_process is null)
+            {
+                return;
+            }
 
-        if (proc is null)
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    _process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void DisposeOwnedProcess(Process proc)
+    {
+        lock (_lock)
         {
-            return;
+            if (ReferenceEquals(_process, proc))
+            {
+                _process = null;
+            }
         }
 
         try
@@ -341,7 +422,7 @@ public sealed class MeshPeerMonitorRunner : IDisposable
         {
         }
 
-        proc.Dispose();
+        try { proc.Dispose(); } catch { }
     }
 
     public static SshErrorCode ClassifyFailure(string stderr)
@@ -357,7 +438,19 @@ public sealed class MeshPeerMonitorRunner : IDisposable
 
     public void Dispose()
     {
-        Cancel(SshErrorCode.Cancelled);
+        lock (_lock)
+        {
+            if (_disposed != 0)
+            {
+                return;
+            }
+
+            _disposed = 1;
+            _stopReason ??= SshErrorCode.Cancelled;
+        }
+
+        try { _stopCts.Cancel(); } catch { }
+        KillProcessLocked();
         _stopCts.Dispose();
     }
 }

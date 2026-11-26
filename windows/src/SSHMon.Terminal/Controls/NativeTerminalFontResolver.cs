@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Media;
 
 namespace SSHMon.Terminal.Controls;
@@ -128,17 +129,21 @@ public static class NativeTerminalFontResolver
             }
         }
 
+        bool hasExplicitInstalled = false;
         if (!string.IsNullOrWhiteSpace(requestedFamilyId) &&
             !requestedFamilyId.Equals(AutoFontId, StringComparison.OrdinalIgnoreCase))
         {
-            if (seen.Add(requestedFamilyId.Trim()))
+            string requested = requestedFamilyId.Trim();
+            if (installed.Contains(requested) && seen.Add(requested))
             {
-                chain.Add(requestedFamilyId.Trim());
+                chain.Add(requested);
+                hasExplicitInstalled = true;
             }
         }
-        else
+
+        if (!hasExplicitInstalled)
         {
-            // Auto mode: prefer an installed 1-cell Nerd Font Mono, otherwise Cascadia Mono / Consolas
+            // Auto mode (or fallback when requested font isn't installed): prefer an installed 1-cell Nerd Font Mono, otherwise Cascadia Mono / Consolas
             string? firstNerd = PreferredNerdFontMonoCandidates.FirstOrDefault(
                 c => c != "Symbols Nerd Font Mono" && installed.Contains(c));
 
@@ -181,6 +186,41 @@ public static class NativeTerminalFontResolver
         }
 
         return new FontFamily(string.Join(", ", chain));
+    }
+
+    /// <summary>
+    /// Resolves a concrete DirectWrite <see cref="GlyphTypeface"/> from a composite fallback <see cref="FontFamily"/>
+    /// by testing the primary family and each comma-separated entry in order.
+    /// </summary>
+    public static GlyphTypeface? TryResolveGlyphTypeface(FontFamily fontFamily, FontStyle style, FontWeight weight)
+    {
+        var direct = new Typeface(fontFamily, style, weight, FontStretches.Normal);
+        if (direct.TryGetGlyphTypeface(out var glyphTypeface))
+        {
+            return glyphTypeface;
+        }
+
+        string? source = fontFamily.Source;
+        if (string.IsNullOrWhiteSpace(source) || !source.Contains(','))
+        {
+            return null;
+        }
+
+        foreach (string entry in source.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (string.IsNullOrWhiteSpace(entry))
+            {
+                continue;
+            }
+
+            var candidate = new Typeface(new FontFamily(entry), style, weight, FontStretches.Normal);
+            if (candidate.TryGetGlyphTypeface(out var fallbackGlyph))
+            {
+                return fallbackGlyph;
+            }
+        }
+
+        return null;
     }
 
     public static double ClampFontSize(double size)

@@ -139,4 +139,79 @@ public sealed class TerminalBufferTests
         Assert.Equal("L0", buffer.GetScreenLine(0).ToPlainText());
         Assert.Equal("L4", buffer.GetScreenLine(4).ToPlainText());
     }
+
+    [Fact]
+    public void EraseInDisplay3_ClearsScrollbackOnly_AndPreservesActiveScreen()
+    {
+        var buffer = new TerminalBuffer(40, 3, maxScrollback: 100);
+        var parser = new VtParser(buffer);
+
+        parser.Feed("Old0\r\nOld1\r\nActive0\r\nActive1\r\nActive2");
+        Assert.Equal(2, buffer.ScrollbackCount);
+
+        // CSI 3 J clears scrollback ONLY, leaving visible active screen intact
+        parser.Feed("\x1b[3J");
+
+        Assert.Equal(0, buffer.ScrollbackCount);
+        Assert.Equal("Active0", buffer.GetScreenLine(0).ToPlainText());
+        Assert.Equal("Active1", buffer.GetScreenLine(1).ToPlainText());
+        Assert.Equal("Active2", buffer.GetScreenLine(2).ToPlainText());
+    }
+
+    [Fact]
+    public void ResizeInAlternateScreen_PreservesAdjustedNormalCursorAndSavedCursor()
+    {
+        var buffer = new TerminalBuffer(40, 5, maxScrollback: 100);
+        var parser = new VtParser(buffer);
+
+        parser.Feed("L0\r\nL1\r\nL2\r\nL3\r\nL4");
+        Assert.Equal(4, buffer.CursorY);
+
+        // Enter alt screen (saves normal cursor at row 4) and shrink viewport to 3 rows
+        parser.Feed("\x1b[?1049hAltTop");
+        Assert.True(buffer.IsAlternateScreen);
+
+        buffer.Resize(40, 3);
+        Assert.Equal(0, buffer.CursorY);
+
+        // Exit alt screen: L0 & L1 moved to scrollback, so L4 is now at row 2 and cursor restores to row 2
+        parser.Feed("\x1b[?1049l");
+        Assert.False(buffer.IsAlternateScreen);
+        Assert.Equal(2, buffer.ScrollbackCount);
+        Assert.Equal("L4", buffer.GetScreenLine(2).ToPlainText());
+        Assert.Equal(2, buffer.CursorY);
+    }
+
+    [Fact]
+    public void TerminalLine_InsertCellsOnWideCharContinuation_DoesNotOrphanContinuation()
+    {
+        var line = new TerminalLine(6);
+        var attrs = TerminalCellAttributes.Default;
+
+        // Place wide '中' at col 0..1 and 'a' at col 2
+        line.SetCell(0, new TerminalCell
+        {
+            CodePoint = '中',
+            Attributes = attrs.WithFlag(TerminalCellFlags.WideChar, true),
+            Width = 2
+        });
+        line.SetCell(2, new TerminalCell
+        {
+            CodePoint = 'a',
+            Attributes = attrs,
+            Width = 1
+        });
+
+        // Insert 1 cell at col 1 (the trailing continuation half of '中')
+        line.InsertCells(1, 1, attrs);
+
+        // Leading half (col 0) and shifted copy (col 2) must be blank — no orphaned WideCharContinuation!
+        Assert.False(line[0].IsWideContinuation);
+        Assert.Equal(' ', line[0].CodePoint);
+        Assert.False(line[1].IsWideContinuation);
+        Assert.Equal(' ', line[1].CodePoint);
+        Assert.False(line[2].IsWideContinuation);
+        Assert.Equal(' ', line[2].CodePoint);
+        Assert.Equal('a', line[3].CodePoint);
+    }
 }

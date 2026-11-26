@@ -3,23 +3,29 @@ using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using SSHMon.App.ViewModels;
 using SSHMon.Core.Mesh;
-using SSHMon.Core.Security;
 
 namespace SSHMon.App.Views;
 
 /// <summary>
 /// Flagship Win11 SettingsCard Mesh network management view.
-/// Features local node hero / login card, 3 Pivot sub-tabs (Devices, Windows Hello Policy, Shares &amp; Grants).
+/// Features local node hero / login card with quick URL presets &amp; Enter submit,
+/// 3 Pivot sub-tabs (Devices with key-conflict trust &amp; pending-node approval,
+/// single-pass Windows Hello policy editor protected against 3s poll overwrites,
+/// and Shares &amp; Grants with high-risk PTY callout).
 /// </summary>
 public partial class MeshNetworkView : UserControl
 {
     private IAppShellBridge? _bridge;
-    private bool _policyUnlocked;
+    private bool _policyDirty;
+    private bool _suppressPolicySync;
     private bool _suppressNetPrefClicks;
+    private bool _suppressAuthUrlTrack;
+    private bool _authUrlEditedByUser;
     private string? _latestGeneratedCode;
     private string? _latestGeneratedDeepLink;
 
@@ -45,11 +51,6 @@ public partial class MeshNetworkView : UserControl
 
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         _bridge.PropertyChanged += OnBridgePropertyChanged;
-
-        if (_bridge.IsDemoMode)
-        {
-            _policyUnlocked = true;
-        }
 
         RefreshAll();
     }
@@ -98,9 +99,24 @@ public partial class MeshNetworkView : UserControl
                 HeroPortMapPill.Visibility = Visibility.Collapsed;
             }
         }
-        else if (status is not null && !string.IsNullOrWhiteSpace(status.ServerUrl))
+        else
         {
-            AuthServerUrlBox.Text = status.ServerUrl;
+            _policyDirty = false;
+            if (status is not null
+                && !string.IsNullOrWhiteSpace(status.ServerUrl)
+                && !AuthServerUrlBox.IsKeyboardFocused
+                && !_authUrlEditedByUser)
+            {
+                _suppressAuthUrlTrack = true;
+                try
+                {
+                    AuthServerUrlBox.Text = status.ServerUrl;
+                }
+                finally
+                {
+                    _suppressAuthUrlTrack = false;
+                }
+            }
         }
 
         SyncPolicyControls(status);
@@ -108,23 +124,39 @@ public partial class MeshNetworkView : UserControl
         RebuildSharesAndGrants(status);
     }
 
-    private void SyncPolicyControls(MeshDaemonStatus? status)
+    private void SyncPolicyControls(MeshDaemonStatus? status, bool forceOverwritePolicy = false)
     {
-        var policy = status?.SelfPolicy ?? new MeshNodeSelfPolicy();
+        bool canOverwritePolicy = forceOverwritePolicy
+            || (!_policyDirty
+                && !SubnetRulesBox.IsKeyboardFocused
+                && !SubnetModeCombo.IsDropDownOpen);
 
-        PolicyMetricsToggle.IsChecked = policy.AllowHostMetrics;
-        PolicyPtyToggle.IsChecked = policy.AllowHostPty;
-        PolicyConnectorToggle.IsChecked = policy.ActAsConnector;
-        PolicyPreventSleepToggle.IsChecked = _bridge?.PreventSleepEnabled == true;
-
-        int modeIndex = policy.SubnetPolicy.Mode switch
+        if (canOverwritePolicy)
         {
-            MeshSubnetMode.LanAuto => 1,
-            MeshSubnetMode.CustomList => 2,
-            _ => 0
-        };
-        SubnetModeCombo.SelectedIndex = modeIndex;
-        SubnetRulesBox.Text = MeshSubnetPolicy.FormatRules(policy.SubnetPolicy.AllowedRules);
+            var policy = status?.SelfPolicy ?? new MeshNodeSelfPolicy();
+            _suppressPolicySync = true;
+            try
+            {
+                PolicyMetricsToggle.IsChecked = policy.AllowHostMetrics;
+                PolicyPtyToggle.IsChecked = policy.AllowHostPty;
+                PolicyConnectorToggle.IsChecked = policy.ActAsConnector;
+
+                int modeIndex = policy.SubnetPolicy.Mode switch
+                {
+                    MeshSubnetMode.LanAuto => 1,
+                    MeshSubnetMode.CustomList => 2,
+                    _ => 0
+                };
+                SubnetModeCombo.SelectedIndex = modeIndex;
+                SubnetRulesBox.Text = MeshSubnetPolicy.FormatRules(policy.SubnetPolicy.AllowedRules);
+            }
+            finally
+            {
+                _suppressPolicySync = false;
+            }
+        }
+
+        PolicyPreventSleepToggle.IsChecked = _bridge?.PreventSleepEnabled == true;
 
         var netPrefs = status?.NetPrefs ?? new MeshNetPreferences();
         _suppressNetPrefClicks = true;
@@ -140,23 +172,16 @@ public partial class MeshNetworkView : UserControl
             _suppressNetPrefClicks = false;
         }
 
-        ApplyPolicyLockVisuals();
+        ApplyPolicyInputStates();
     }
 
-    private void ApplyPolicyLockVisuals()
+    private void ApplyPolicyInputStates()
     {
-        bool unlocked = _policyUnlocked;
-
-        HelloStatusPillText.Text = unlocked ? "已通过验证" : "已锁定";
-        HelloStatusPillText.SetResourceReference(TextBlock.ForegroundProperty, unlocked ? "MintBrush" : "CopperBrush");
-        BtnUnlockHello.Content = unlocked ? "重新锁定" : "验证身份并解锁";
-
-        PolicyMetricsToggle.IsEnabled = unlocked;
-        PolicyPtyToggle.IsEnabled = unlocked;
-        PolicyConnectorToggle.IsEnabled = unlocked;
-        SubnetModeCombo.IsEnabled = unlocked && PolicyConnectorToggle.IsChecked == true;
-        SubnetRulesBox.IsEnabled = unlocked && PolicyConnectorToggle.IsChecked == true && SubnetModeCombo.SelectedIndex == 2;
-        BtnSavePolicy.IsEnabled = unlocked;
+        bool connectorOn = PolicyConnectorToggle.IsChecked == true;
+        SubnetModeCombo.IsEnabled = connectorOn;
+        SubnetRulesBox.IsEnabled = connectorOn && SubnetModeCombo.SelectedIndex == 2;
+        PolicyDirtyHint.Visibility = _policyDirty ? Visibility.Visible : Visibility.Collapsed;
+        BtnDiscardPolicy.Visibility = _policyDirty ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RebuildPeersList(MeshDaemonStatus? status)
@@ -194,15 +219,17 @@ public partial class MeshNetworkView : UserControl
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // Left details
-        var left = new StackPanel();
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+        var titleRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
+        var nameCluster = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 3) };
         var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         dot.SetResourceReference(Shape.FillProperty,
             peer.KeyConflict ? "CoralBrush"
+            : peer.Node.PendingApproval ? "CopperBrush"
             : !peer.Node.Online ? "TextMutedBrush"
             : peer.LinkType == MeshLinkType.Direct ? "MintBrush" : "CopperBrush");
-        titleRow.Children.Add(dot);
+        nameCluster.Children.Add(dot);
 
         var nameText = new TextBlock
         {
@@ -212,11 +239,12 @@ public partial class MeshNetworkView : UserControl
             VerticalAlignment = VerticalAlignment.Center
         };
         nameText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-        titleRow.Children.Add(nameText);
+        nameCluster.Children.Add(nameText);
+        titleRow.Children.Add(nameCluster);
 
         if (!string.IsNullOrWhiteSpace(peer.Node.OsType))
         {
-            titleRow.Children.Add(CreatePillBadge(peer.Node.OsType, "CardElevatedBrush", "TextSecondaryBrush"));
+            titleRow.Children.Add(CreatePillBadge(peer.Node.OsType, "CardElevatedBrush", "TextSecondaryBrush", first: true));
         }
 
         if (peer.Node.IsSharedWithMe)
@@ -226,23 +254,36 @@ public partial class MeshNetworkView : UserControl
 
         if (peer.KeyConflict)
         {
-            titleRow.Children.Add(CreatePillBadge("⚠ 公钥冲突", "CoralSoftBrush", "CoralBrush"));
+            titleRow.Children.Add(CreatePillBadge("公钥冲突已阻断", "CoralSoftBrush", "CoralBrush"));
+        }
+
+        if (peer.Node.PendingApproval)
+        {
+            titleRow.Children.Add(CreatePillBadge("待审批隔离", "CopperSoftBrush", "CopperBrush"));
         }
 
         left.Children.Add(titleRow);
 
         // Link status & capability badges row
-        var tagsRow = new WrapPanel { Margin = new Thickness(16, 7, 0, 0) };
+        var tagsRow = new WrapPanel { Margin = new Thickness(16, 6, 0, 0) };
 
-        string linkLabel = peer.LinkType switch
-        {
-            MeshLinkType.Direct => peer.RttMillis > 0 ? $"P2P 直连 · {peer.RttMillis}ms" : "P2P 直连",
-            MeshLinkType.Relay => peer.RttMillis > 0 ? $"中继 Relay · {peer.RttMillis}ms" : "中继 Relay",
-            _ => peer.Node.Online ? "待建立通道" : "离线"
-        };
-        string linkBg = peer.LinkType == MeshLinkType.Direct ? "MintSoftBrush"
+        string linkLabel = peer.KeyConflict
+            ? "公钥变更阻断"
+            : peer.Node.PendingApproval
+                ? "等待管理员审批"
+                : peer.LinkType switch
+                {
+                    MeshLinkType.Direct => peer.RttMillis > 0 ? $"P2P 直连 · {peer.RttMillis}ms" : "P2P 直连",
+                    MeshLinkType.Relay => peer.RttMillis > 0 ? $"中继 Relay · {peer.RttMillis}ms" : "中继 Relay",
+                    _ => peer.Node.Online ? "待建立通道" : "离线"
+                };
+        string linkBg = peer.KeyConflict ? "CoralSoftBrush"
+            : peer.Node.PendingApproval ? "CopperSoftBrush"
+            : peer.LinkType == MeshLinkType.Direct ? "MintSoftBrush"
             : peer.LinkType == MeshLinkType.Relay ? "CopperSoftBrush" : "CardElevatedBrush";
-        string linkFg = peer.LinkType == MeshLinkType.Direct ? "MintBrush"
+        string linkFg = peer.KeyConflict ? "CoralBrush"
+            : peer.Node.PendingApproval ? "CopperBrush"
+            : peer.LinkType == MeshLinkType.Direct ? "MintBrush"
             : peer.LinkType == MeshLinkType.Relay ? "CopperBrush" : "TextMutedBrush";
 
         tagsRow.Children.Add(CreatePillBadge(linkLabel, linkBg, linkFg, first: true));
@@ -265,74 +306,194 @@ public partial class MeshNetworkView : UserControl
         grid.Children.Add(left);
 
         // Right action buttons
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
 
-        if (peer.LinkType == MeshLinkType.Relay && peer.Node.Online)
+        if (peer.KeyConflict)
         {
-            var btnUpgrade = new Button { Content = "升级直连", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
-            btnUpgrade.SetResourceReference(StyleProperty, "OutlineButtonStyle");
-            btnUpgrade.SetResourceReference(ForegroundProperty, "MintBrush");
-            btnUpgrade.ToolTip = "立即触发 P2P 并发打洞，成功后 0ms 无感热切至直连";
-            btnUpgrade.Click += async (_, _) =>
+            var btnTrustKey = new Button
+            {
+                Content = "重新信任公钥",
+                Margin = new Thickness(0, 0, 6, 3),
+                Padding = new Thickness(10, 5, 10, 5),
+                FontSize = 11.5,
+                ToolTip = "验证本机 Windows 身份并重新信任该节点变更后的公钥"
+            };
+            btnTrustKey.SetResourceReference(StyleProperty, "OutlineButtonStyle");
+            btnTrustKey.SetResourceReference(Control.ForegroundProperty, "CopperBrush");
+            btnTrustKey.Click += async (_, _) =>
             {
                 if (_bridge is null) return;
-                btnUpgrade.IsEnabled = false;
-                btnUpgrade.Content = "打洞中...";
+                btnTrustKey.IsEnabled = false;
+                btnTrustKey.Content = "验证中...";
                 try
                 {
-                    var (ok, msg) = await _bridge.UpgradeMeshPeerDirectAsync(peer.Id);
+                    var (ok, msg) = await _bridge.TrustMeshPeerKeyAsync(peer.Node.Id);
                     ShowFeedback(msg, ok);
+                }
+                catch (Exception ex)
+                {
+                    ShowFeedback($"重新信任公钥失败：{ex.Message}", false);
                 }
                 finally
                 {
-                    btnUpgrade.Content = "升级直连";
-                    btnUpgrade.IsEnabled = true;
+                    btnTrustKey.Content = "重新信任公钥";
+                    btnTrustKey.IsEnabled = true;
                 }
             };
-            actions.Children.Add(btnUpgrade);
+            actions.Children.Add(btnTrustKey);
         }
 
-        var btnPing = new Button { Content = "测速", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
-        btnPing.SetResourceReference(StyleProperty, "OutlineButtonStyle");
-        btnPing.Click += async (_, _) =>
+        if (peer.Node.PendingApproval)
         {
-            if (_bridge is null) return;
-            btnPing.IsEnabled = false;
-            btnPing.Content = "测速中...";
-            try
+            var btnApprove = new Button
             {
-                var (ok, msg) = await _bridge.PingMeshPeerAsync(peer.Id);
-                ShowFeedback(msg, ok);
-            }
-            finally
+                Content = "批准入网",
+                Margin = new Thickness(0, 0, 6, 3),
+                Padding = new Thickness(10, 5, 10, 5),
+                FontSize = 11.5
+            };
+            btnApprove.SetResourceReference(StyleProperty, "AccentButtonStyle");
+            btnApprove.Click += async (_, _) =>
             {
-                btnPing.Content = "测速";
-                btnPing.IsEnabled = true;
+                if (_bridge is null) return;
+                btnApprove.IsEnabled = false;
+                try
+                {
+                    var (ok, msg) = await _bridge.ApproveMeshNodeAsync(peer.Node.Id, approved: true);
+                    ShowFeedback(msg, ok);
+                }
+                catch (Exception ex)
+                {
+                    ShowFeedback($"批准入网失败：{ex.Message}", false);
+                }
+                finally
+                {
+                    btnApprove.IsEnabled = true;
+                }
+            };
+
+            var btnReject = new Button
+            {
+                Content = "拒绝",
+                Margin = new Thickness(0, 0, 6, 3),
+                Padding = new Thickness(10, 5, 10, 5),
+                FontSize = 11.5
+            };
+            btnReject.SetResourceReference(StyleProperty, "OutlineButtonStyle");
+            btnReject.SetResourceReference(Control.ForegroundProperty, "CoralBrush");
+            btnReject.Click += async (_, _) =>
+            {
+                if (_bridge is null) return;
+                btnReject.IsEnabled = false;
+                try
+                {
+                    var (ok, msg) = await _bridge.ApproveMeshNodeAsync(peer.Node.Id, approved: false);
+                    ShowFeedback(msg, ok);
+                }
+                catch (Exception ex)
+                {
+                    ShowFeedback($"拒绝节点失败：{ex.Message}", false);
+                }
+                finally
+                {
+                    btnReject.IsEnabled = true;
+                }
+            };
+
+            actions.Children.Add(btnApprove);
+            actions.Children.Add(btnReject);
+        }
+        else
+        {
+            if (peer.LinkType == MeshLinkType.Relay && peer.Node.Online && !peer.KeyConflict)
+            {
+                var btnUpgrade = new Button { Content = "升级直连", Margin = new Thickness(0, 0, 6, 3), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
+                btnUpgrade.SetResourceReference(StyleProperty, "OutlineButtonStyle");
+                btnUpgrade.SetResourceReference(Control.ForegroundProperty, "MintBrush");
+                btnUpgrade.ToolTip = "立即触发 P2P 并发打洞，成功后 0ms 无感热切至直连";
+                btnUpgrade.Click += async (_, _) =>
+                {
+                    if (_bridge is null) return;
+                    btnUpgrade.IsEnabled = false;
+                    btnUpgrade.Content = "打洞中...";
+                    try
+                    {
+                        var (ok, msg) = await _bridge.UpgradeMeshPeerDirectAsync(peer.Id);
+                        ShowFeedback(msg, ok);
+                    }
+                    catch (Exception ex)
+                    {
+                        ShowFeedback($"直连打洞失败：{ex.Message}", false);
+                    }
+                    finally
+                    {
+                        btnUpgrade.Content = "升级直连";
+                        btnUpgrade.IsEnabled = true;
+                    }
+                };
+                actions.Children.Add(btnUpgrade);
             }
-        };
 
-        var btnAddSelf = new Button { Content = "加入监控", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
-        btnAddSelf.SetResourceReference(StyleProperty, "OutlineButtonStyle");
-        btnAddSelf.Click += (_, _) =>
-        {
-            _bridge?.AddPeerSelfAsServer(peer);
-            ShowFeedback($"已将对端节点「{peer.Node.DisplayName}」加入监控列表。", true);
-        };
+            var btnPing = new Button { Content = "测速", Margin = new Thickness(0, 0, 6, 3), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
+            btnPing.SetResourceReference(StyleProperty, "OutlineButtonStyle");
+            btnPing.Click += async (_, _) =>
+            {
+                if (_bridge is null) return;
+                btnPing.IsEnabled = false;
+                btnPing.Content = "测速中...";
+                try
+                {
+                    var (ok, msg) = await _bridge.PingMeshPeerAsync(peer.Id);
+                    ShowFeedback(msg, ok);
+                }
+                catch (Exception ex)
+                {
+                    ShowFeedback($"节点测速失败：{ex.Message}", false);
+                }
+                finally
+                {
+                    btnPing.Content = "测速";
+                    btnPing.IsEnabled = true;
+                }
+            };
 
-        var btnSubnet = new Button
-        {
-            Content = "经此连内网",
-            Padding = new Thickness(10, 5, 10, 5),
-            FontSize = 11.5,
-            IsEnabled = peer.Node.CanActAsSubnetEntry,
-            ToolTip = peer.Node.CanActAsSubnetEntry ? "经由此节点添加局域网内的 SSH 服务器" : "对端未开启内网连接器权限"
-        };
-        btnSubnet.SetResourceReference(StyleProperty, "AccentButtonStyle");
-        btnSubnet.Click += (_, _) => _bridge?.BeginAddServerViaPeer(peer.Id);
+            var btnAddSelf = new Button { Content = "加入监控", Margin = new Thickness(0, 0, 6, 3), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
+            btnAddSelf.SetResourceReference(StyleProperty, "OutlineButtonStyle");
+            btnAddSelf.Click += async (_, _) =>
+            {
+                if (_bridge is null) return;
+                btnAddSelf.IsEnabled = false;
+                try
+                {
+                    var (ok, msg) = await _bridge.AddPeerSelfAsServerAsync(peer);
+                    ShowFeedback(msg, ok);
+                }
+                catch (Exception ex)
+                {
+                    ShowFeedback($"加入监控失败：{ex.Message}", false);
+                }
+                finally
+                {
+                    btnAddSelf.IsEnabled = true;
+                }
+            };
 
-        actions.Children.Add(btnPing);
-        actions.Children.Add(btnAddSelf);
-        actions.Children.Add(btnSubnet);
+            var btnSubnet = new Button
+            {
+                Content = "经此连内网",
+                Margin = new Thickness(0, 0, 0, 3),
+                Padding = new Thickness(10, 5, 10, 5),
+                FontSize = 11.5,
+                IsEnabled = peer.Node.CanActAsSubnetEntry && !peer.KeyConflict,
+                ToolTip = peer.Node.CanActAsSubnetEntry ? "经由此节点添加局域网内的 SSH 服务器" : "对端未开启内网连接器权限"
+            };
+            btnSubnet.SetResourceReference(StyleProperty, "AccentButtonStyle");
+            btnSubnet.Click += (_, _) => _bridge?.BeginAddServerViaPeer(peer.Id);
+
+            actions.Children.Add(btnPing);
+            actions.Children.Add(btnAddSelf);
+            actions.Children.Add(btnSubnet);
+        }
 
         Grid.SetColumn(actions, 1);
         grid.Children.Add(actions);
@@ -382,10 +543,10 @@ public partial class MeshNetworkView : UserControl
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var left = new StackPanel();
-        var top = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+        var top = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
-        var codeTxt = new TextBlock { Text = share.Code, FontSize = 14, FontWeight = FontWeights.Bold };
+        var codeTxt = new TextBlock { Text = share.Code, FontSize = 14, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 4, 2) };
         codeTxt.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
         codeTxt.SetResourceReference(TextBlock.ForegroundProperty, "MintBrush");
         top.Children.Add(codeTxt);
@@ -416,11 +577,7 @@ public partial class MeshNetworkView : UserControl
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var btnCopy = new Button { Content = "复制深链", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(9, 4, 9, 4), FontSize = 11 };
         btnCopy.SetResourceReference(StyleProperty, "OutlineButtonStyle");
-        btnCopy.Click += (_, _) =>
-        {
-            Clipboard.SetText(deepLink);
-            ShowFeedback($"已复制深链：{deepLink}", true);
-        };
+        btnCopy.Click += (_, _) => TryCopyToClipboard(deepLink, $"已复制深链：{deepLink}");
 
         var btnRevoke = new Button { Content = "吊销", Padding = new Thickness(9, 4, 9, 4), FontSize = 11 };
         btnRevoke.SetResourceReference(StyleProperty, "OutlineButtonStyle");
@@ -428,8 +585,20 @@ public partial class MeshNetworkView : UserControl
         btnRevoke.Click += async (_, _) =>
         {
             if (_bridge is null) return;
-            var (ok, msg) = await _bridge.RevokeMeshShareOrGrantAsync(share.Id, isGrant: false);
-            ShowFeedback(msg, ok);
+            btnRevoke.IsEnabled = false;
+            try
+            {
+                var (ok, msg) = await _bridge.RevokeMeshShareOrGrantAsync(share.Id, isGrant: false);
+                ShowFeedback(msg, ok);
+            }
+            catch (Exception ex)
+            {
+                ShowFeedback($"吊销共享码失败：{ex.Message}", false);
+            }
+            finally
+            {
+                btnRevoke.IsEnabled = true;
+            }
         };
 
         actions.Children.Add(btnCopy);
@@ -450,10 +619,10 @@ public partial class MeshNetworkView : UserControl
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var left = new StackPanel();
-        var top = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+        var top = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
-        var name = new TextBlock { Text = string.IsNullOrWhiteSpace(grant.NodeName) ? grant.NodeId : grant.NodeName, FontSize = 13, FontWeight = FontWeights.SemiBold };
+        var name = new TextBlock { Text = string.IsNullOrWhiteSpace(grant.NodeName) ? grant.NodeId : grant.NodeName, FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 4, 2) };
         name.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         top.Children.Add(name);
 
@@ -461,7 +630,7 @@ public partial class MeshNetworkView : UserControl
         if (grant.AllowHostPty) top.Children.Add(CreatePillBadge("免 sshd 终端", "MintSoftBrush", "MintBrush"));
         left.Children.Add(top);
 
-        var meta = new TextBlock { Text = $"授权码 {grant.Code} · 节点 {grant.NodeId}", FontSize = 11, Margin = new Thickness(0, 4, 0, 0) };
+        var meta = new TextBlock { Text = $"授权码 {grant.Code} · 节点 {grant.NodeId}", FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         meta.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
         meta.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
         left.Children.Add(meta);
@@ -475,8 +644,20 @@ public partial class MeshNetworkView : UserControl
         btnRevoke.Click += async (_, _) =>
         {
             if (_bridge is null) return;
-            var (ok, msg) = await _bridge.RevokeMeshShareOrGrantAsync(grant.Id, isGrant: true);
-            ShowFeedback(msg, ok);
+            btnRevoke.IsEnabled = false;
+            try
+            {
+                var (ok, msg) = await _bridge.RevokeMeshShareOrGrantAsync(grant.Id, isGrant: true);
+                ShowFeedback(msg, ok);
+            }
+            catch (Exception ex)
+            {
+                ShowFeedback($"移除授权失败：{ex.Message}", false);
+            }
+            finally
+            {
+                btnRevoke.IsEnabled = true;
+            }
         };
         Grid.SetColumn(btnRevoke, 1);
         grid.Children.Add(btnRevoke);
@@ -513,8 +694,21 @@ public partial class MeshNetworkView : UserControl
 
     private static string BuildDeepLink(string code, string? serverUrl)
     {
-        string cleanServer = string.IsNullOrWhiteSpace(serverUrl) ? "https://mesh.sshmon.app" : serverUrl.Trim();
+        string cleanServer = string.IsNullOrWhiteSpace(serverUrl) ? MeshDaemonController.DefaultServerUrl : serverUrl.Trim();
         return $"sshmon://share/{code}?server={Uri.EscapeDataString(cleanServer)}";
+    }
+
+    private void TryCopyToClipboard(string text, string successMessage)
+    {
+        try
+        {
+            Clipboard.SetText(text);
+            ShowFeedback(successMessage, true);
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"写入剪贴板失败（可能被其他程序占用）：{ex.Message}", false);
+        }
     }
 
     private void ShowFeedback(string message, bool isSuccess)
@@ -545,6 +739,37 @@ public partial class MeshNetworkView : UserControl
         AuthSubmitBtn.Content = AuthModeRegister.IsChecked == true ? "注册并加入组网" : "登录并加入组网";
     }
 
+    private void OnAuthServerUrlChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressAuthUrlTrack || !IsLoaded) return;
+        _authUrlEditedByUser = true;
+    }
+
+    private void OnPresetDefaultServerUrlClick(object sender, RoutedEventArgs e)
+    {
+        _authUrlEditedByUser = true;
+        AuthServerUrlBox.Text = MeshDaemonController.DefaultServerUrl;
+        AuthServerUrlBox.Focus();
+        AuthServerUrlBox.CaretIndex = AuthServerUrlBox.Text.Length;
+    }
+
+    private void OnPresetLocalServerUrlClick(object sender, RoutedEventArgs e)
+    {
+        _authUrlEditedByUser = true;
+        AuthServerUrlBox.Text = MeshDaemonController.LocalDevServerUrl;
+        AuthServerUrlBox.Focus();
+        AuthServerUrlBox.CaretIndex = AuthServerUrlBox.Text.Length;
+    }
+
+    private void OnAuthInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && AuthSubmitBtn.IsEnabled)
+        {
+            e.Handled = true;
+            OnAuthSubmitClick(AuthSubmitBtn, new RoutedEventArgs());
+        }
+    }
+
     private async void OnAuthSubmitClick(object sender, RoutedEventArgs e)
     {
         if (_bridge is null) return;
@@ -570,7 +795,12 @@ public partial class MeshNetworkView : UserControl
             if (ok)
             {
                 AuthPasswordBox.Clear();
+                _authUrlEditedByUser = false;
             }
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"认证请求异常：{ex.Message}", false);
         }
         finally
         {
@@ -581,15 +811,30 @@ public partial class MeshNetworkView : UserControl
     private async void OnRefreshMeshClick(object sender, RoutedEventArgs e)
     {
         if (_bridge is null) return;
-        await _bridge.RefreshMeshStatusAsync();
-        RefreshAll();
+        try
+        {
+            await _bridge.RefreshMeshStatusAsync();
+            RefreshAll();
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"刷新组网状态失败：{ex.Message}", false);
+        }
     }
 
     private async void OnLogoutClick(object sender, RoutedEventArgs e)
     {
         if (_bridge is null) return;
-        await _bridge.LogoutMeshAsync();
-        ShowFeedback("已退出组网账号。", true);
+        try
+        {
+            _policyDirty = false;
+            await _bridge.LogoutMeshAsync();
+            ShowFeedback("已退出组网账号。", true);
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"退出组网账号失败：{ex.Message}", false);
+        }
     }
 
     private void OnJumpToRedeemClick(object sender, RoutedEventArgs e)
@@ -600,60 +845,45 @@ public partial class MeshNetworkView : UserControl
 
     private void OnQuickCreateShareClick(object sender, RoutedEventArgs e)
     {
+        // Navigate to and focus the Shares tab so the user explicitly reviews permissions before generating
         PivotShares.IsChecked = true;
-        OnCreateShareClick(sender, e);
+        ShareMaxUsesBox.Focus();
+        ShareMaxUsesBox.SelectAll();
     }
 
-    private async void OnVerifyWindowsHelloClick(object sender, RoutedEventArgs e)
+    private void OnPolicyFieldModified(object sender, RoutedEventArgs e)
     {
-        if (_policyUnlocked)
-        {
-            _policyUnlocked = false;
-            ApplyPolicyLockVisuals();
-            return;
-        }
-
-        if (_bridge?.IsDemoMode == true)
-        {
-            _policyUnlocked = true;
-            ApplyPolicyLockVisuals();
-            ShowFeedback("演示模式已解锁本机授信策略编辑。", true);
-            return;
-        }
-
-        BtnUnlockHello.IsEnabled = false;
-        BtnUnlockHello.Content = "等待验证...";
-        try
-        {
-            var verifier = new WindowsHelloVerifier();
-            bool verified = await verifier.VerifyOwnerAsync("验证你的 Windows 账户以修改 SSH Mon 本机授信与远程终端策略。");
-            if (verified)
-            {
-                _policyUnlocked = true;
-                ShowFeedback("Windows Hello 身份验证成功，已解锁本机授信策略。", true);
-            }
-            else
-            {
-                ShowFeedback("身份验证未完成或已取消，本机授信策略保持锁定。", false);
-            }
-        }
-        finally
-        {
-            BtnUnlockHello.IsEnabled = true;
-            ApplyPolicyLockVisuals();
-        }
+        if (_suppressPolicySync || !IsLoaded) return;
+        _policyDirty = true;
+        ApplyPolicyInputStates();
     }
 
     private void OnConnectorToggleChanged(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded) return;
-        ApplyPolicyLockVisuals();
+        if (_suppressPolicySync || !IsLoaded) return;
+        _policyDirty = true;
+        ApplyPolicyInputStates();
     }
 
     private void OnSubnetModeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded) return;
-        ApplyPolicyLockVisuals();
+        if (_suppressPolicySync || !IsLoaded) return;
+        _policyDirty = true;
+        ApplyPolicyInputStates();
+    }
+
+    private void OnSubnetRulesTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressPolicySync || !IsLoaded) return;
+        _policyDirty = true;
+        ApplyPolicyInputStates();
+    }
+
+    private void OnDiscardPolicyClick(object sender, RoutedEventArgs e)
+    {
+        _policyDirty = false;
+        SyncPolicyControls(_bridge?.MeshStatus, forceOverwritePolicy: true);
+        ShowFeedback("已放弃未保存的本地策略修改。", true);
     }
 
     private void OnPolicyPreventSleepClick(object sender, RoutedEventArgs e)
@@ -675,13 +905,20 @@ public partial class MeshNetworkView : UserControl
             DirectOnly = NetPrefDirectOnlyToggle.IsChecked == true
         };
 
-        var (ok, msg) = await _bridge.UpdateMeshNetPreferencesAsync(updated);
-        ShowFeedback(msg, ok);
+        try
+        {
+            var (ok, msg) = await _bridge.UpdateMeshNetPreferencesAsync(updated);
+            ShowFeedback(msg, ok);
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"更新网络偏好失败：{ex.Message}", false);
+        }
     }
 
     private async void OnSavePolicyClick(object sender, RoutedEventArgs e)
     {
-        if (_bridge is null || !_policyUnlocked) return;
+        if (_bridge is null) return;
 
         bool actAsConnector = PolicyConnectorToggle.IsChecked == true;
         var subnetMode = !actAsConnector ? MeshSubnetMode.None : SubnetModeCombo.SelectedIndex switch
@@ -704,15 +941,36 @@ public partial class MeshNetworkView : UserControl
         };
 
         BtnSavePolicy.IsEnabled = false;
+        BtnSavePolicy.Content = "保存并验证中...";
         try
         {
+            // MeshDaemonController automatically triggers single-pass Windows Hello when enabling PTY/Connector
             var (ok, msg) = await _bridge.UpdateMeshSelfPolicyAsync(policy);
+            if (ok)
+            {
+                _policyDirty = false;
+                SyncPolicyControls(_bridge.MeshStatus, forceOverwritePolicy: true);
+            }
             ShowFeedback(msg, ok);
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"保存本机授信策略失败：{ex.Message}", false);
         }
         finally
         {
-            BtnSavePolicy.IsEnabled = _policyUnlocked;
+            BtnSavePolicy.Content = "保存本机授信策略";
+            BtnSavePolicy.IsEnabled = true;
+            ApplyPolicyInputStates();
         }
+    }
+
+    private void OnShareAllowPtyChanged(object sender, RoutedEventArgs e)
+    {
+        if (SharePtyWarningBanner is null) return;
+        SharePtyWarningBanner.Visibility = ShareAllowPty.IsChecked == true
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private async void OnCreateShareClick(object sender, RoutedEventArgs e)
@@ -720,34 +978,53 @@ public partial class MeshNetworkView : UserControl
         if (_bridge is null) return;
 
         int maxUses = int.TryParse(ShareMaxUsesBox.Text, out int parsed) ? Math.Clamp(parsed, 1, 100) : 1;
-        var (ok, msg, code) = await _bridge.CreateMeshShareAsync(
-            allowMetrics: ShareAllowMetrics.IsChecked == true,
-            allowPty: ShareAllowPty.IsChecked == true,
-            allowSubnet: ShareAllowSubnet.IsChecked == true,
-            maxUses: maxUses);
-
-        ShowFeedback(msg, ok);
-        if (ok && !string.IsNullOrWhiteSpace(code))
+        BtnCreateShare.IsEnabled = false;
+        try
         {
-            _latestGeneratedCode = code;
-            _latestGeneratedDeepLink = BuildDeepLink(code, _bridge.MeshStatus?.ServerUrl);
-            GeneratedShareCodeText.Text = code;
-            GeneratedShareCard.Visibility = Visibility.Visible;
+            var (ok, msg, code) = await _bridge.CreateMeshShareAsync(
+                allowMetrics: ShareAllowMetrics.IsChecked == true,
+                allowPty: ShareAllowPty.IsChecked == true,
+                allowSubnet: ShareAllowSubnet.IsChecked == true,
+                maxUses: maxUses);
+
+            ShowFeedback(msg, ok);
+            if (ok && !string.IsNullOrWhiteSpace(code))
+            {
+                _latestGeneratedCode = code;
+                _latestGeneratedDeepLink = BuildDeepLink(code, _bridge.MeshStatus?.ServerUrl);
+                GeneratedShareCodeText.Text = code;
+                GeneratedShareCard.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"生成共享码失败：{ex.Message}", false);
+        }
+        finally
+        {
+            BtnCreateShare.IsEnabled = true;
         }
     }
 
     private void OnCopyGeneratedCodeClick(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_latestGeneratedCode)) return;
-        Clipboard.SetText(_latestGeneratedCode);
-        ShowFeedback($"已复制共享码：{_latestGeneratedCode}", true);
+        TryCopyToClipboard(_latestGeneratedCode, $"已复制共享码：{_latestGeneratedCode}");
     }
 
     private void OnCopyGeneratedDeepLinkClick(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_latestGeneratedDeepLink)) return;
-        Clipboard.SetText(_latestGeneratedDeepLink);
-        ShowFeedback($"已复制深链：{_latestGeneratedDeepLink}", true);
+        TryCopyToClipboard(_latestGeneratedDeepLink, $"已复制深链：{_latestGeneratedDeepLink}");
+    }
+
+    private void OnRedeemInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && BtnRedeemShare.IsEnabled)
+        {
+            e.Handled = true;
+            OnRedeemShareClick(BtnRedeemShare, new RoutedEventArgs());
+        }
     }
 
     private async void OnRedeemShareClick(object sender, RoutedEventArgs e)
@@ -762,12 +1039,24 @@ public partial class MeshNetworkView : UserControl
             return;
         }
 
-        string serverUrl = parsed.ServerUrl ?? _bridge.MeshStatus?.ServerUrl ?? "https://mesh.sshmon.app";
-        var (ok, msg) = await _bridge.RedeemMeshShareAsync(serverUrl, parsed.Code);
-        ShowFeedback(msg, ok);
-        if (ok)
+        BtnRedeemShare.IsEnabled = false;
+        try
         {
-            RedeemInputBox.Clear();
+            string serverUrl = parsed.ServerUrl ?? _bridge.MeshStatus?.ServerUrl ?? MeshDaemonController.DefaultServerUrl;
+            var (ok, msg) = await _bridge.RedeemMeshShareAsync(serverUrl, parsed.Code);
+            ShowFeedback(msg, ok);
+            if (ok)
+            {
+                RedeemInputBox.Clear();
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowFeedback($"兑换共享码失败：{ex.Message}", false);
+        }
+        finally
+        {
+            BtnRedeemShare.IsEnabled = true;
         }
     }
 

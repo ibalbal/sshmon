@@ -37,9 +37,13 @@ public enum ForegroundContextMode
 /// (with 15s watchdog timeout), DEC 2026 synchronized output, alternate screen,
 /// output burst windows, sensitive-content filtering, BEL bell alerts, and
 /// background task unread completion checkmarks (HasCompletedUnreadTask).
+/// Thread-safe: all state mutations are synchronized under an internal lock and events
+/// are always dispatched outside the lock.
 /// </summary>
 public sealed class TerminalActivityStateMachine
 {
+    private readonly record struct PendingEvents(bool StateChanged, bool BellTriggered, bool UnreadCompletion);
+
     public static readonly TimeSpan BusyTitleLeaseDuration = TimeSpan.FromMilliseconds(2200);
     public static readonly TimeSpan ProgressWatchdogDuration = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan MinBackgroundRunDuration = TimeSpan.FromMilliseconds(800);
@@ -49,6 +53,7 @@ public sealed class TerminalActivityStateMachine
     public static readonly TimeSpan DefaultQuietWindow = TimeSpan.FromMilliseconds(1200);
     public static readonly TimeSpan BellFlashDuration = TimeSpan.FromMilliseconds(220);
 
+    private readonly object _lock = new();
     private readonly Func<DateTimeOffset> _clock;
 
     private DateTimeOffset _lastOutputActivityAt;
@@ -69,26 +74,53 @@ public sealed class TerminalActivityStateMachine
     private bool _sawExplicitBusySignalDuringRun;
     private TerminalTabActivityState _lastObservedState = TerminalTabActivityState.Unstarted;
 
-    public TerminalSessionStatus Status { get; private set; } = TerminalSessionStatus.Idle;
-    public bool HasStarted { get; private set; }
-    public bool IsPresented { get; private set; } = true;
+    private TerminalSessionStatus _status = TerminalSessionStatus.Idle;
+    private bool _hasStarted;
+    private bool _isPresented = true;
 
-    public ForegroundContextMode ForegroundMode { get; private set; } = ForegroundContextMode.ShellPrompt;
-    public OscTitleActivityHint OscTitleHint { get; private set; } = OscTitleActivityHint.None;
-    public bool OscProgressBusy { get; private set; }
-    public TerminalProgressReport ProgressReport { get; private set; } = new(ProgressReportState.Remove, 0);
-    public bool IsStreamingOutput { get; private set; }
-    public bool InAlternateScreen { get; private set; }
-    public string ActiveCommand { get; private set; } = string.Empty;
+    private ForegroundContextMode _foregroundMode = ForegroundContextMode.ShellPrompt;
+    private OscTitleActivityHint _oscTitleHint = OscTitleActivityHint.None;
+    private bool _oscProgressBusy;
+    private TerminalProgressReport _progressReport = new(ProgressReportState.Remove, 0);
+    private bool _isStreamingOutput;
+    private bool _inAlternateScreen;
+    private string _activeCommand = string.Empty;
 
-    public bool HasUnreadOutput { get; private set; }
-    public bool HasCompletedUnreadTask { get; private set; }
-    public bool BellActive { get; private set; }
+    private bool _hasUnreadOutput;
+    private bool _hasCompletedUnreadTask;
+    private bool _bellActive;
+
+    public TerminalSessionStatus Status { get { lock (_lock) { return _status; } } }
+    public bool HasStarted { get { lock (_lock) { return _hasStarted; } } }
+    public bool IsPresented { get { lock (_lock) { return _isPresented; } } }
+
+    public ForegroundContextMode ForegroundMode { get { lock (_lock) { return _foregroundMode; } } }
+    public OscTitleActivityHint OscTitleHint { get { lock (_lock) { return _oscTitleHint; } } }
+    public bool OscProgressBusy { get { lock (_lock) { return _oscProgressBusy; } } }
+    public TerminalProgressReport ProgressReport { get { lock (_lock) { return _progressReport; } } }
+    public bool IsStreamingOutput { get { lock (_lock) { return _isStreamingOutput; } } }
+    public bool InAlternateScreen { get { lock (_lock) { return _inAlternateScreen; } } }
+    public string ActiveCommand { get { lock (_lock) { return _activeCommand; } } }
+
+    public bool HasUnreadOutput { get { lock (_lock) { return _hasUnreadOutput; } } }
+    public bool HasCompletedUnreadTask { get { lock (_lock) { return _hasCompletedUnreadTask; } } }
+    public bool BellActive { get { lock (_lock) { return _bellActive; } } }
 
     public TerminalTabActivityState ActivityState => ResolveActivityState();
 
-    public TimeSpan QuietWindowDuration =>
-        ForegroundMode == ForegroundContextMode.InteractiveCli ? InteractiveQuietWindow : DefaultQuietWindow;
+    public TimeSpan QuietWindowDuration
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return QuietWindowDurationLocked;
+            }
+        }
+    }
+
+    private TimeSpan QuietWindowDurationLocked =>
+        _foregroundMode == ForegroundContextMode.InteractiveCli ? InteractiveQuietWindow : DefaultQuietWindow;
 
     public event EventHandler? StateChanged;
     public event EventHandler? BellTriggered;
@@ -104,7 +136,15 @@ public sealed class TerminalActivityStateMachine
 
     public TerminalTabActivityState ResolveActivityState()
     {
-        switch (Status)
+        lock (_lock)
+        {
+            return ResolveActivityStateLocked();
+        }
+    }
+
+    private TerminalTabActivityState ResolveActivityStateLocked()
+    {
+        switch (_status)
         {
             case TerminalSessionStatus.Idle:
                 return TerminalTabActivityState.Unstarted;
@@ -113,22 +153,22 @@ public sealed class TerminalActivityStateMachine
             case TerminalSessionStatus.Failed:
                 return TerminalTabActivityState.Abnormal;
             case TerminalSessionStatus.Ended:
-                return HasStarted ? TerminalTabActivityState.Abnormal : TerminalTabActivityState.Unstarted;
+                return _hasStarted ? TerminalTabActivityState.Abnormal : TerminalTabActivityState.Unstarted;
             case TerminalSessionStatus.Preview:
             case TerminalSessionStatus.Connected:
-                if (InAlternateScreen || ForegroundMode == ForegroundContextMode.AlternateScreen)
+                if (_inAlternateScreen || _foregroundMode == ForegroundContextMode.AlternateScreen)
                 {
                     return TerminalTabActivityState.InteractiveTui;
                 }
-                return ForegroundMode switch
+                return _foregroundMode switch
                 {
                     ForegroundContextMode.AlternateScreen => TerminalTabActivityState.InteractiveTui,
                     ForegroundContextMode.InteractiveCli =>
-                        (OscTitleHint == OscTitleActivityHint.Busy || OscProgressBusy || IsStreamingOutput)
+                        (_oscTitleHint == OscTitleActivityHint.Busy || _oscProgressBusy || _isStreamingOutput)
                             ? TerminalTabActivityState.RunningCommand
                             : TerminalTabActivityState.InteractiveIdle,
                     ForegroundContextMode.BatchCommand => TerminalTabActivityState.RunningCommand,
-                    _ => (OscProgressBusy || IsStreamingOutput)
+                    _ => (_oscProgressBusy || _isStreamingOutput)
                         ? TerminalTabActivityState.RunningCommand
                         : TerminalTabActivityState.IdlePrompt
                 };
@@ -139,32 +179,51 @@ public sealed class TerminalActivityStateMachine
 
     public void SetStatus(TerminalSessionStatus status, bool? hasStarted = null)
     {
-        Status = status;
-        if (hasStarted.HasValue)
+        PendingEvents events;
+        lock (_lock)
         {
-            HasStarted = hasStarted.Value;
+            _status = status;
+            if (hasStarted.HasValue)
+            {
+                _hasStarted = hasStarted.Value;
+            }
+            else if (status is TerminalSessionStatus.Connecting or TerminalSessionStatus.Connected or TerminalSessionStatus.Preview)
+            {
+                _hasStarted = true;
+            }
+            events = ReconcileTransitionLocked();
         }
-        else if (status is TerminalSessionStatus.Connecting or TerminalSessionStatus.Connected or TerminalSessionStatus.Preview)
-        {
-            HasStarted = true;
-        }
-        ReconcileTransition();
+        RaiseEvents(events);
     }
 
     public void SetPresented(bool isPresented)
     {
-        IsPresented = isPresented;
-        if (isPresented)
+        bool raiseStateChanged = false;
+        lock (_lock)
         {
-            MarkRead();
+            _isPresented = isPresented;
+            if (isPresented)
+            {
+                raiseStateChanged = _hasUnreadOutput || _hasCompletedUnreadTask;
+                _hasUnreadOutput = false;
+                _hasCompletedUnreadTask = false;
+            }
+        }
+        if (raiseStateChanged)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
     public void MarkRead()
     {
-        bool changed = HasUnreadOutput || HasCompletedUnreadTask;
-        HasUnreadOutput = false;
-        HasCompletedUnreadTask = false;
+        bool changed;
+        lock (_lock)
+        {
+            changed = _hasUnreadOutput || _hasCompletedUnreadTask;
+            _hasUnreadOutput = false;
+            _hasCompletedUnreadTask = false;
+        }
         if (changed)
         {
             StateChanged?.Invoke(this, EventArgs.Empty);
@@ -173,129 +232,169 @@ public sealed class TerminalActivityStateMachine
 
     public void ResetForLifecycle()
     {
-        _hasExplicitConversationTitle = false;
-        _enteredInteractiveCliSession = false;
-        IsStreamingOutput = false;
-        InAlternateScreen = false;
-        ForegroundMode = ForegroundContextMode.ShellPrompt;
-        OscTitleHint = OscTitleActivityHint.None;
-        OscProgressBusy = false;
-        ProgressReport = new(ProgressReportState.Remove, 0);
-        ActiveCommand = string.Empty;
-        HasUnreadOutput = false;
-        HasCompletedUnreadTask = false;
-        BellActive = false;
-        _lastCommandSubmittedAt = null;
-        _lastInteractiveSubmitAt = null;
-        _lastExplicitIdleTitleAt = null;
-        _lastAlternateScreenExitAt = null;
-        _runningCommandStartedAt = null;
-        _busyTitleLeaseExpiresAt = null;
-        _progressWatchdogExpiresAt = null;
-        _bellExpiresAt = null;
-        _sawExplicitBusySignalDuringRun = false;
-        ReconcileTransition();
+        PendingEvents events;
+        lock (_lock)
+        {
+            _hasExplicitConversationTitle = false;
+            _enteredInteractiveCliSession = false;
+            _isStreamingOutput = false;
+            _inAlternateScreen = false;
+            _foregroundMode = ForegroundContextMode.ShellPrompt;
+            _oscTitleHint = OscTitleActivityHint.None;
+            _oscProgressBusy = false;
+            _progressReport = new(ProgressReportState.Remove, 0);
+            _activeCommand = string.Empty;
+            _hasUnreadOutput = false;
+            _hasCompletedUnreadTask = false;
+            _bellActive = false;
+            _lastCommandSubmittedAt = null;
+            _lastInteractiveSubmitAt = null;
+            _lastExplicitIdleTitleAt = null;
+            _lastAlternateScreenExitAt = null;
+            _runningCommandStartedAt = null;
+            _busyTitleLeaseExpiresAt = null;
+            _progressWatchdogExpiresAt = null;
+            _bellExpiresAt = null;
+            _sawExplicitBusySignalDuringRun = false;
+            events = ReconcileTransitionLocked();
+        }
+        RaiseEvents(events);
     }
 
     public void ResetToShellPrompt()
     {
+        PendingEvents events;
+        lock (_lock)
+        {
+            events = ResetToShellPromptLocked();
+        }
+        RaiseEvents(events);
+    }
+
+    private PendingEvents ResetToShellPromptLocked()
+    {
         _lastCommandSubmittedAt = null;
         _hasExplicitConversationTitle = false;
         _enteredInteractiveCliSession = false;
-        OscTitleHint = OscTitleActivityHint.None;
-        OscProgressBusy = false;
-        ProgressReport = new(ProgressReportState.Remove, 0);
+        _oscTitleHint = OscTitleActivityHint.None;
+        _oscProgressBusy = false;
+        _progressReport = new(ProgressReportState.Remove, 0);
         _busyTitleLeaseExpiresAt = null;
         _progressWatchdogExpiresAt = null;
-        ForegroundMode = ForegroundContextMode.ShellPrompt;
-        IsStreamingOutput = false;
-        ActiveCommand = string.Empty;
-        ReconcileTransition();
+        _foregroundMode = ForegroundContextMode.ShellPrompt;
+        _isStreamingOutput = false;
+        _activeCommand = string.Empty;
+        return ReconcileTransitionLocked();
     }
 
     public void HandleOsc133(string payload)
     {
-        if (string.IsNullOrWhiteSpace(payload) || InAlternateScreen)
+        if (string.IsNullOrWhiteSpace(payload))
         {
             return;
         }
 
-        char kind = char.ToUpperInvariant(payload.Trim()[0]);
-        switch (kind)
+        PendingEvents events = default;
+        lock (_lock)
         {
-            case 'A':
-            case 'B':
-            case 'D':
-                ResetToShellPrompt();
-                break;
+            if (_inAlternateScreen)
+            {
+                return;
+            }
 
-            case 'C':
-                if (ForegroundMode == ForegroundContextMode.ShellPrompt)
-                {
-                    ForegroundMode = ForegroundContextMode.BatchCommand;
-                    ReconcileTransition();
-                }
-                break;
+            char kind = char.ToUpperInvariant(payload.Trim()[0]);
+            switch (kind)
+            {
+                case 'A':
+                case 'B':
+                case 'D':
+                    events = ResetToShellPromptLocked();
+                    break;
+
+                case 'C':
+                    if (_foregroundMode == ForegroundContextMode.ShellPrompt)
+                    {
+                        _foregroundMode = ForegroundContextMode.BatchCommand;
+                        events = ReconcileTransitionLocked();
+                    }
+                    break;
+            }
         }
+        RaiseEvents(events);
     }
 
     public void HandleOsc9Progress(TerminalProgressReport report)
     {
-        ProgressReport = report;
-        var now = _clock();
-
-        switch (report.State)
+        PendingEvents events = default;
+        lock (_lock)
         {
-            case ProgressReportState.Set:
-            case ProgressReportState.Indeterminate:
-                OscProgressBusy = true;
-                _sawExplicitBusySignalDuringRun = true;
-                _progressWatchdogExpiresAt = now + ProgressWatchdogDuration;
-                ReconcileTransition();
-                break;
+            _progressReport = report;
+            var now = _clock();
 
-            case ProgressReportState.Remove:
-            case ProgressReportState.Pause:
-            case ProgressReportState.Error:
-                bool wasBusy = OscProgressBusy;
-                OscProgressBusy = false;
-                _progressWatchdogExpiresAt = null;
-                ReconcileTransition(explicitIdleAfterBusy: wasBusy && report.State == ProgressReportState.Remove);
-                break;
+            switch (report.State)
+            {
+                case ProgressReportState.Set:
+                case ProgressReportState.Indeterminate:
+                    _oscProgressBusy = true;
+                    _sawExplicitBusySignalDuringRun = true;
+                    _progressWatchdogExpiresAt = now + ProgressWatchdogDuration;
+                    events = ReconcileTransitionLocked();
+                    break;
+
+                case ProgressReportState.Remove:
+                case ProgressReportState.Pause:
+                case ProgressReportState.Error:
+                    bool wasBusy = _oscProgressBusy;
+                    _oscProgressBusy = false;
+                    _progressWatchdogExpiresAt = null;
+                    events = ReconcileTransitionLocked(explicitIdleAfterBusy: wasBusy && report.State == ProgressReportState.Remove);
+                    break;
+            }
         }
+        RaiseEvents(events);
     }
 
     public void HandleOscTitle(int oscCode, string rawTitle, bool hasKittyFlags = false, string? currentDirBasename = null)
     {
         string cleaned = TerminalTitleResolver.SanitizeControlAndAnsi(rawTitle);
+        PendingEvents events;
+        lock (_lock)
+        {
+            events = HandleOscTitleLocked(oscCode, cleaned, hasKittyFlags, currentDirBasename);
+        }
+        RaiseEvents(events);
+    }
+
+    private PendingEvents HandleOscTitleLocked(int oscCode, string cleaned, bool hasKittyFlags, string? currentDirBasename)
+    {
         if (string.IsNullOrEmpty(cleaned))
         {
-            if (oscCode != 1 && !InAlternateScreen && !hasKittyFlags)
+            if (oscCode != 1 && !_inAlternateScreen && !hasKittyFlags)
             {
-                ResetToShellPrompt();
+                return ResetToShellPromptLocked();
             }
-            return;
+            return default;
         }
 
         // Security: Never expose sensitive words (passwords, tokens, API keys, OTP) into tab titles.
         if (TerminalTitleResolver.ContainsSensitiveContent(cleaned))
         {
-            return;
+            return default;
         }
 
         string body = TerminalTitleResolver.StripUserAtHostPrefix(cleaned);
         if (string.IsNullOrEmpty(body))
         {
-            return;
+            return default;
         }
 
         if (TerminalTitleResolver.IsIdleShellName(body))
         {
-            if (oscCode != 1 && !InAlternateScreen && !hasKittyFlags)
+            if (oscCode != 1 && !_inAlternateScreen && !hasKittyFlags)
             {
-                ResetToShellPrompt();
+                return ResetToShellPromptLocked();
             }
-            return;
+            return default;
         }
 
         var aiHint = TerminalTitleResolver.ClassifyAiOscTitle(body);
@@ -304,7 +403,7 @@ public sealed class TerminalActivityStateMachine
 
         if (oscCode == 1 && isPath)
         {
-            return;
+            return default;
         }
 
         if (aiHint == OscTitleActivityHint.None && isPath)
@@ -321,20 +420,20 @@ public sealed class TerminalActivityStateMachine
                 }
                 else
                 {
-                    if (!InAlternateScreen && !hasKittyFlags)
+                    if (!_inAlternateScreen && !hasKittyFlags)
                     {
-                        ResetToShellPrompt();
+                        return ResetToShellPromptLocked();
                     }
-                    return;
+                    return default;
                 }
             }
             else if (!body.Contains(" -", StringComparison.Ordinal))
             {
-                if (!InAlternateScreen && !hasKittyFlags)
+                if (!_inAlternateScreen && !hasKittyFlags)
                 {
-                    ResetToShellPrompt();
+                    return ResetToShellPromptLocked();
                 }
-                return;
+                return default;
             }
         }
 
@@ -343,32 +442,30 @@ public sealed class TerminalActivityStateMachine
         {
             case OscTitleActivityHint.Idle:
             {
-                bool hadBusySignal = OscTitleHint == OscTitleActivityHint.Busy || OscProgressBusy || _sawExplicitBusySignalDuringRun;
+                bool hadBusySignal = _oscTitleHint == OscTitleActivityHint.Busy || _oscProgressBusy || _sawExplicitBusySignalDuringRun;
                 _busyTitleLeaseExpiresAt = null;
-                IsStreamingOutput = false;
-                if (!InAlternateScreen)
+                _isStreamingOutput = false;
+                if (!_inAlternateScreen)
                 {
-                    ForegroundMode = ForegroundContextMode.InteractiveCli;
+                    _foregroundMode = ForegroundContextMode.InteractiveCli;
                 }
-                OscTitleHint = OscTitleActivityHint.Idle;
+                _oscTitleHint = OscTitleActivityHint.Idle;
                 _lastExplicitIdleTitleAt = now;
-                ApplyInteractiveCliTitleCandidate(TerminalTitleResolver.StripLeadingCliSpinnerPrefix(body), currentDirBasename);
-                ReconcileTransition(explicitIdleAfterBusy: hadBusySignal);
-                return;
+                ApplyInteractiveCliTitleCandidateLocked(TerminalTitleResolver.StripLeadingCliSpinnerPrefix(body), currentDirBasename);
+                return ReconcileTransitionLocked(explicitIdleAfterBusy: hadBusySignal);
             }
 
             case OscTitleActivityHint.Busy:
             {
-                if (!InAlternateScreen)
+                if (!_inAlternateScreen)
                 {
-                    ForegroundMode = ForegroundContextMode.InteractiveCli;
+                    _foregroundMode = ForegroundContextMode.InteractiveCli;
                 }
-                OscTitleHint = OscTitleActivityHint.Busy;
+                _oscTitleHint = OscTitleActivityHint.Busy;
                 _sawExplicitBusySignalDuringRun = true;
                 _busyTitleLeaseExpiresAt = now + BusyTitleLeaseDuration;
-                ApplyInteractiveCliTitleCandidate(TerminalTitleResolver.StripLeadingCliSpinnerPrefix(body), currentDirBasename);
-                ReconcileTransition();
-                return;
+                ApplyInteractiveCliTitleCandidateLocked(TerminalTitleResolver.StripLeadingCliSpinnerPrefix(body), currentDirBasename);
+                return ReconcileTransitionLocked();
             }
         }
 
@@ -376,128 +473,163 @@ public sealed class TerminalActivityStateMachine
         body = TerminalTitleResolver.StripLeadingCliSpinnerPrefix(body);
         if (string.IsNullOrEmpty(body) || TerminalTitleResolver.ContainsSensitiveContent(body))
         {
-            return;
+            return default;
         }
 
         bool isDirBasename = !string.IsNullOrEmpty(currentDirBasename) &&
                              body.Equals(currentDirBasename, StringComparison.OrdinalIgnoreCase);
 
-        bool isInteractiveContext = ForegroundMode == ForegroundContextMode.InteractiveCli
+        bool isInteractiveContext = _foregroundMode == ForegroundContextMode.InteractiveCli
             || _enteredInteractiveCliSession
             || TerminalTitleResolver.IsInteractiveCliCommand(body)
             || TerminalTitleResolver.IsKnownAiCliTitle(rawBeforeStrip);
 
         if (isInteractiveContext)
         {
-            if (!InAlternateScreen && ForegroundMode is ForegroundContextMode.ShellPrompt or ForegroundContextMode.BatchCommand)
+            if (!_inAlternateScreen && _foregroundMode is ForegroundContextMode.ShellPrompt or ForegroundContextMode.BatchCommand)
             {
-                ForegroundMode = ForegroundContextMode.InteractiveCli;
+                _foregroundMode = ForegroundContextMode.InteractiveCli;
             }
-            ApplyInteractiveCliTitleCandidate(body, currentDirBasename);
+            ApplyInteractiveCliTitleCandidateLocked(body, currentDirBasename);
         }
         else
         {
             if (isDirBasename || TerminalTitleResolver.IsRuntimeOrVersionNoise(body))
             {
-                return;
+                return default;
             }
-            ActiveCommand = TerminalTitleResolver.Truncate(body, TerminalTitleResolver.MaxActiveCommandLength);
+            _activeCommand = TerminalTitleResolver.Truncate(body, TerminalTitleResolver.MaxActiveCommandLength);
         }
 
-        ReconcileTransition();
+        return ReconcileTransitionLocked();
     }
 
     public void HandleSynchronizedOutputChanged(bool active)
     {
-        if (!active || InAlternateScreen)
+        if (!active)
         {
             return;
         }
 
-        if (ForegroundMode is ForegroundContextMode.BatchCommand or ForegroundContextMode.ShellPrompt)
+        PendingEvents events = default;
+        lock (_lock)
         {
-            ForegroundMode = ForegroundContextMode.InteractiveCli;
-            _enteredInteractiveCliSession = true;
-            ReconcileTransition();
+            if (_inAlternateScreen)
+            {
+                return;
+            }
+
+            if (_foregroundMode is ForegroundContextMode.BatchCommand or ForegroundContextMode.ShellPrompt)
+            {
+                _foregroundMode = ForegroundContextMode.InteractiveCli;
+                _enteredInteractiveCliSession = true;
+                events = ReconcileTransitionLocked();
+            }
         }
+        RaiseEvents(events);
     }
 
     public void HandleAlternateScreenChanged(bool inAlternateScreen, bool hasKittyFlags = false)
     {
-        if (InAlternateScreen == inAlternateScreen)
+        PendingEvents events;
+        lock (_lock)
         {
-            return;
-        }
+            if (_inAlternateScreen == inAlternateScreen)
+            {
+                return;
+            }
 
-        InAlternateScreen = inAlternateScreen;
-        if (inAlternateScreen)
-        {
-            ForegroundMode = ForegroundContextMode.AlternateScreen;
-            IsStreamingOutput = false;
-        }
-        else
-        {
-            _lastAlternateScreenExitAt = _clock();
-            _lastCommandSubmittedAt = null;
-            _busyTitleLeaseExpiresAt = null;
-            OscTitleHint = OscTitleActivityHint.None;
-            _hasExplicitConversationTitle = false;
-            _enteredInteractiveCliSession = hasKittyFlags;
-            IsStreamingOutput = false;
-            ActiveCommand = string.Empty;
-            ForegroundMode = hasKittyFlags ? ForegroundContextMode.InteractiveCli : ForegroundContextMode.ShellPrompt;
-        }
+            _inAlternateScreen = inAlternateScreen;
+            if (inAlternateScreen)
+            {
+                _foregroundMode = ForegroundContextMode.AlternateScreen;
+                _isStreamingOutput = false;
+            }
+            else
+            {
+                _lastAlternateScreenExitAt = _clock();
+                _lastCommandSubmittedAt = null;
+                _busyTitleLeaseExpiresAt = null;
+                _oscTitleHint = OscTitleActivityHint.None;
+                _hasExplicitConversationTitle = false;
+                _enteredInteractiveCliSession = hasKittyFlags;
+                _isStreamingOutput = false;
+                _activeCommand = string.Empty;
+                _foregroundMode = hasKittyFlags ? ForegroundContextMode.InteractiveCli : ForegroundContextMode.ShellPrompt;
+            }
 
-        ReconcileTransition();
+            events = ReconcileTransitionLocked();
+        }
+        RaiseEvents(events);
     }
 
     public void HandleUserKeystroke()
     {
-        _lastUserTypingAt = _clock();
+        lock (_lock)
+        {
+            _lastUserTypingAt = _clock();
+        }
     }
 
     public void HandleInterrupt()
     {
-        if (InAlternateScreen)
+        PendingEvents events;
+        lock (_lock)
         {
-            return;
-        }
-
-        if (ForegroundMode == ForegroundContextMode.InteractiveCli)
-        {
-            _busyTitleLeaseExpiresAt = null;
-            if (OscTitleHint == OscTitleActivityHint.Busy)
+            if (_inAlternateScreen)
             {
-                OscTitleHint = OscTitleActivityHint.Idle;
+                return;
             }
-            OscProgressBusy = false;
-            _progressWatchdogExpiresAt = null;
-            IsStreamingOutput = false;
-            ReconcileTransition();
+
+            if (_foregroundMode == ForegroundContextMode.InteractiveCli)
+            {
+                _busyTitleLeaseExpiresAt = null;
+                if (_oscTitleHint == OscTitleActivityHint.Busy)
+                {
+                    _oscTitleHint = OscTitleActivityHint.Idle;
+                }
+                _oscProgressBusy = false;
+                _progressWatchdogExpiresAt = null;
+                _isStreamingOutput = false;
+                events = ReconcileTransitionLocked();
+            }
+            else
+            {
+                events = ResetToShellPromptLocked();
+            }
         }
-        else
-        {
-            ResetToShellPrompt();
-        }
+        RaiseEvents(events);
     }
 
     public void HandleBell()
     {
-        if (!IsPresented && HasStarted)
+        lock (_lock)
         {
-            HasUnreadOutput = true;
+            if (!_isPresented && _hasStarted)
+            {
+                _hasUnreadOutput = true;
+            }
+            _bellActive = true;
+            _bellExpiresAt = _clock() + BellFlashDuration;
         }
-        BellActive = true;
-        _bellExpiresAt = _clock() + BellFlashDuration;
-        BellTriggered?.Invoke(this, EventArgs.Empty);
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        RaiseEvents(new PendingEvents(StateChanged: true, BellTriggered: true, UnreadCompletion: false));
     }
 
     public void HandleCommandSubmitted(string echoedRow)
     {
+        PendingEvents events;
+        lock (_lock)
+        {
+            events = HandleCommandSubmittedLocked(echoedRow);
+        }
+        RaiseEvents(events);
+    }
+
+    private PendingEvents HandleCommandSubmittedLocked(string echoedRow)
+    {
         var now = _clock();
-        bool isInteractive = (ForegroundMode == ForegroundContextMode.InteractiveCli && !InAlternateScreen)
-            || (InAlternateScreen && (_enteredInteractiveCliSession || OscTitleHint != OscTitleActivityHint.None));
+        bool isInteractive = (_foregroundMode == ForegroundContextMode.InteractiveCli && !_inAlternateScreen)
+            || (_inAlternateScreen && (_enteredInteractiveCliSession || _oscTitleHint != OscTitleActivityHint.None));
 
         if (isInteractive)
         {
@@ -510,57 +642,58 @@ public sealed class TerminalActivityStateMachine
             {
                 _enteredInteractiveCliSession = true;
                 _hasExplicitConversationTitle = false;
-                ActiveCommand = string.Empty;
+                _activeCommand = string.Empty;
             }
             else if (!_hasExplicitConversationTitle && !string.IsNullOrEmpty(topic))
             {
-                bool shouldAdopt = string.IsNullOrEmpty(ActiveCommand)
-                    || TerminalTitleResolver.IsGenericInteractiveCliTitle(ActiveCommand)
-                    || (ActiveCommand.Length <= 4 && topic.Length > ActiveCommand.Length);
+                bool shouldAdopt = string.IsNullOrEmpty(_activeCommand)
+                    || TerminalTitleResolver.IsGenericInteractiveCliTitle(_activeCommand)
+                    || (_activeCommand.Length <= 4 && topic.Length > _activeCommand.Length);
                 if (shouldAdopt)
                 {
-                    ActiveCommand = topic;
+                    _activeCommand = topic;
                 }
             }
 
-            ReconcileTransition();
-            return;
+            return ReconcileTransitionLocked();
         }
 
         string? summary = TerminalTitleResolver.ExtractCommandSummary(echoedRow);
         if (string.IsNullOrEmpty(summary))
         {
-            if (!InAlternateScreen)
+            if (!_inAlternateScreen)
             {
                 _hasExplicitConversationTitle = false;
                 _enteredInteractiveCliSession = false;
-                ActiveCommand = string.Empty;
-                ForegroundMode = ForegroundContextMode.ShellPrompt;
-                ReconcileTransition();
+                _activeCommand = string.Empty;
+                _foregroundMode = ForegroundContextMode.ShellPrompt;
+                return ReconcileTransitionLocked();
             }
-            return;
+            return default;
         }
 
         _lastCommandSubmittedAt = now;
         _hasExplicitConversationTitle = false;
-        ActiveCommand = summary;
+        _activeCommand = summary;
 
-        if (!InAlternateScreen)
+        if (!_inAlternateScreen)
         {
             string rawCmd = TerminalTitleResolver.ExtractCommandAfterPrompt(echoedRow) ?? summary;
             if (TerminalTitleResolver.IsInteractiveCliCommand(rawCmd))
             {
                 _enteredInteractiveCliSession = true;
-                ForegroundMode = ForegroundContextMode.InteractiveCli;
+                _foregroundMode = ForegroundContextMode.InteractiveCli;
                 _lastInteractiveSubmitAt = now;
             }
             else
             {
                 _enteredInteractiveCliSession = false;
-                ForegroundMode = ForegroundContextMode.BatchCommand;
+                _foregroundMode = ForegroundContextMode.BatchCommand;
             }
-            ReconcileTransition();
+            return ReconcileTransitionLocked();
         }
+
+        return default;
     }
 
     public void HandleOutputBytes(int byteCount, bool hasKittyFlags = false)
@@ -570,19 +703,29 @@ public sealed class TerminalActivityStateMachine
             return;
         }
 
-        var now = _clock();
-        if (!IsPresented && HasStarted)
+        PendingEvents events;
+        lock (_lock)
         {
-            HasUnreadOutput = true;
+            events = HandleOutputBytesLocked(byteCount, hasKittyFlags);
+        }
+        RaiseEvents(events);
+    }
+
+    private PendingEvents HandleOutputBytesLocked(int byteCount, bool hasKittyFlags)
+    {
+        var now = _clock();
+        if (!_isPresented && _hasStarted)
+        {
+            _hasUnreadOutput = true;
         }
 
         bool modeChangedBeforeEchoCheck = false;
-        if (!InAlternateScreen && hasKittyFlags)
+        if (!_inAlternateScreen && hasKittyFlags)
         {
             _enteredInteractiveCliSession = true;
-            if (ForegroundMode != ForegroundContextMode.InteractiveCli)
+            if (_foregroundMode != ForegroundContextMode.InteractiveCli)
             {
-                ForegroundMode = ForegroundContextMode.InteractiveCli;
+                _foregroundMode = ForegroundContextMode.InteractiveCli;
                 modeChangedBeforeEchoCheck = true;
             }
         }
@@ -591,14 +734,10 @@ public sealed class TerminalActivityStateMachine
         if (_lastUserTypingAt.HasValue && now - _lastUserTypingAt.Value <= TypingEchoSuppressionWindow)
         {
             bool justSubmitted = _lastInteractiveSubmitAt.HasValue && now - _lastInteractiveSubmitAt.Value <= TimeSpan.FromMilliseconds(600);
-            int echoCap = (ForegroundMode == ForegroundContextMode.InteractiveCli && !justSubmitted) ? 6144 : 2048;
+            int echoCap = (_foregroundMode == ForegroundContextMode.InteractiveCli && !justSubmitted) ? 6144 : 2048;
             if (byteCount < echoCap)
             {
-                if (modeChangedBeforeEchoCheck)
-                {
-                    ReconcileTransition();
-                }
-                return;
+                return modeChangedBeforeEchoCheck ? ReconcileTransitionLocked() : default;
             }
         }
 
@@ -615,13 +754,13 @@ public sealed class TerminalActivityStateMachine
         _lastOutputActivityAt = now;
 
         bool shouldMarkStreaming;
-        if (InAlternateScreen)
+        if (_inAlternateScreen)
         {
             shouldMarkStreaming = false;
         }
         else
         {
-            switch (ForegroundMode)
+            switch (_foregroundMode)
             {
                 case ForegroundContextMode.AlternateScreen:
                     shouldMarkStreaming = false;
@@ -653,16 +792,13 @@ public sealed class TerminalActivityStateMachine
         }
 
         bool streamingActivated = false;
-        if (shouldMarkStreaming && !IsStreamingOutput)
+        if (shouldMarkStreaming && !_isStreamingOutput)
         {
-            IsStreamingOutput = true;
+            _isStreamingOutput = true;
             streamingActivated = true;
         }
 
-        if (modeChangedBeforeEchoCheck || streamingActivated)
-        {
-            ReconcileTransition();
-        }
+        return (modeChangedBeforeEchoCheck || streamingActivated) ? ReconcileTransitionLocked() : default;
     }
 
     /// <summary>
@@ -671,60 +807,74 @@ public sealed class TerminalActivityStateMachine
     /// </summary>
     public void CheckTimers(bool looksLikeIdlePrompt = false, bool hasActiveTuiModes = false)
     {
-        var now = _clock();
-        bool needReconcile = false;
+        bool bellExpired = false;
+        PendingEvents reconcileEvents = default;
 
-        if (BellActive && _bellExpiresAt.HasValue && now >= _bellExpiresAt.Value)
+        lock (_lock)
         {
-            BellActive = false;
-            _bellExpiresAt = null;
-            StateChanged?.Invoke(this, EventArgs.Empty);
-        }
+            var now = _clock();
+            bool needReconcile = false;
 
-        if (_busyTitleLeaseExpiresAt.HasValue && now >= _busyTitleLeaseExpiresAt.Value)
-        {
-            _busyTitleLeaseExpiresAt = null;
-            if (OscTitleHint == OscTitleActivityHint.Busy)
+            if (_bellActive && _bellExpiresAt.HasValue && now >= _bellExpiresAt.Value)
             {
-                OscTitleHint = OscTitleActivityHint.None;
-                needReconcile = true;
+                _bellActive = false;
+                _bellExpiresAt = null;
+                bellExpired = true;
             }
-        }
 
-        if (_progressWatchdogExpiresAt.HasValue && now >= _progressWatchdogExpiresAt.Value)
-        {
-            _progressWatchdogExpiresAt = null;
-            if (OscProgressBusy)
+            if (_busyTitleLeaseExpiresAt.HasValue && now >= _busyTitleLeaseExpiresAt.Value)
             {
-                OscProgressBusy = false;
-                ProgressReport = new(ProgressReportState.Remove, 0);
-                needReconcile = true;
-            }
-        }
-
-        if (IsStreamingOutput && now - _lastOutputActivityAt >= QuietWindowDuration)
-        {
-            IsStreamingOutput = false;
-            if (!InAlternateScreen && !hasActiveTuiModes && OscTitleHint == OscTitleActivityHint.None && looksLikeIdlePrompt)
-            {
-                if (ForegroundMode != ForegroundContextMode.InteractiveCli)
+                _busyTitleLeaseExpiresAt = null;
+                if (_oscTitleHint == OscTitleActivityHint.Busy)
                 {
-                    ForegroundMode = ForegroundContextMode.ShellPrompt;
-                    ActiveCommand = string.Empty;
-                    _hasExplicitConversationTitle = false;
-                    _enteredInteractiveCliSession = false;
+                    _oscTitleHint = OscTitleActivityHint.None;
+                    needReconcile = true;
                 }
             }
-            needReconcile = true;
+
+            if (_progressWatchdogExpiresAt.HasValue && now >= _progressWatchdogExpiresAt.Value)
+            {
+                _progressWatchdogExpiresAt = null;
+                if (_oscProgressBusy)
+                {
+                    _oscProgressBusy = false;
+                    _progressReport = new(ProgressReportState.Remove, 0);
+                    needReconcile = true;
+                }
+            }
+
+            if (_isStreamingOutput && now - _lastOutputActivityAt >= QuietWindowDurationLocked)
+            {
+                _isStreamingOutput = false;
+                if (!_inAlternateScreen && !hasActiveTuiModes && _oscTitleHint == OscTitleActivityHint.None && looksLikeIdlePrompt)
+                {
+                    if (_foregroundMode != ForegroundContextMode.InteractiveCli)
+                    {
+                        _foregroundMode = ForegroundContextMode.ShellPrompt;
+                        _activeCommand = string.Empty;
+                        _hasExplicitConversationTitle = false;
+                        _enteredInteractiveCliSession = false;
+                    }
+                }
+                needReconcile = true;
+            }
+
+            if (needReconcile)
+            {
+                reconcileEvents = ReconcileTransitionLocked();
+            }
         }
 
-        if (needReconcile)
+        if (bellExpired || reconcileEvents.StateChanged || reconcileEvents.UnreadCompletion)
         {
-            ReconcileTransition();
+            RaiseEvents(new PendingEvents(
+                StateChanged: bellExpired || reconcileEvents.StateChanged,
+                BellTriggered: false,
+                UnreadCompletion: reconcileEvents.UnreadCompletion));
         }
     }
 
-    private void ApplyInteractiveCliTitleCandidate(string stripped, string? currentDirBasename)
+    private void ApplyInteractiveCliTitleCandidateLocked(string stripped, string? currentDirBasename)
     {
         string trimmed = stripped.Trim();
         if (string.IsNullOrEmpty(trimmed) || TerminalTitleResolver.ContainsSensitiveContent(trimmed))
@@ -746,19 +896,19 @@ public sealed class TerminalActivityStateMachine
         if (!TerminalTitleResolver.IsGenericInteractiveCliTitle(trimmed))
         {
             _hasExplicitConversationTitle = true;
-            ActiveCommand = compact;
+            _activeCommand = compact;
         }
         else if (!_hasExplicitConversationTitle &&
-                 (string.IsNullOrEmpty(ActiveCommand) || TerminalTitleResolver.IsGenericInteractiveCliTitle(ActiveCommand)))
+                 (string.IsNullOrEmpty(_activeCommand) || TerminalTitleResolver.IsGenericInteractiveCliTitle(_activeCommand)))
         {
-            ActiveCommand = compact;
+            _activeCommand = compact;
         }
     }
 
-    private void ReconcileTransition(bool explicitIdleAfterBusy = false)
+    private PendingEvents ReconcileTransitionLocked(bool explicitIdleAfterBusy = false)
     {
         var now = _clock();
-        var current = ResolveActivityState();
+        var current = ResolveActivityStateLocked();
         bool raisedCompletion = false;
 
         if (current == TerminalTabActivityState.RunningCommand)
@@ -767,7 +917,7 @@ public sealed class TerminalActivityStateMachine
             {
                 _runningCommandStartedAt = now;
             }
-            if (OscTitleHint == OscTitleActivityHint.Busy || OscProgressBusy)
+            if (_oscTitleHint == OscTitleActivityHint.Busy || _oscProgressBusy)
             {
                 _sawExplicitBusySignalDuringRun = true;
             }
@@ -780,11 +930,11 @@ public sealed class TerminalActivityStateMachine
                 bool ranLongEnough = _runningCommandStartedAt.HasValue &&
                                      (now - _runningCommandStartedAt.Value >= MinBackgroundRunDuration);
                 bool completedAfterExplicitBusy = explicitIdleAfterBusy ||
-                                                  (_sawExplicitBusySignalDuringRun && OscTitleHint == OscTitleActivityHint.Idle);
+                                                  (_sawExplicitBusySignalDuringRun && _oscTitleHint == OscTitleActivityHint.Idle);
 
-                if (!IsPresented && (ranLongEnough || completedAfterExplicitBusy))
+                if (!_isPresented && (ranLongEnough || completedAfterExplicitBusy))
                 {
-                    HasCompletedUnreadTask = true;
+                    _hasCompletedUnreadTask = true;
                     raisedCompletion = true;
                 }
             }
@@ -794,8 +944,20 @@ public sealed class TerminalActivityStateMachine
         }
 
         _lastObservedState = current;
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        if (raisedCompletion)
+        return new PendingEvents(StateChanged: true, BellTriggered: false, UnreadCompletion: raisedCompletion);
+    }
+
+    private void RaiseEvents(PendingEvents events)
+    {
+        if (events.BellTriggered)
+        {
+            BellTriggered?.Invoke(this, EventArgs.Empty);
+        }
+        if (events.StateChanged)
+        {
+            StateChanged?.Invoke(this, EventArgs.Empty);
+        }
+        if (events.UnreadCompletion)
         {
             UnreadCompletionRaised?.Invoke(this, EventArgs.Empty);
         }

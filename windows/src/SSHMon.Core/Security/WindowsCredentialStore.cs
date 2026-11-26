@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -47,6 +48,16 @@ public static class CredentialKeyBuilder
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(kind));
         return prefix + Convert.ToHexString(hash).ToLowerInvariant()[..16];
     }
+
+    /// <summary>
+    /// Builds the canonical private-key passphrase credential key (<c>"passphrase"</c>) so UI dialogs,
+    /// <c>AppViewModel</c>, and <c>SshMultiplexedClient</c> always agree on the same key.
+    /// </summary>
+    public static string BuildPassphraseKey(string prefix, string? keyPath = null) =>
+        BuildKey(prefix, "passphrase");
+
+    internal static string BuildLegacyPassphraseKey(string prefix, string expandedKeyPath) =>
+        BuildKey(prefix, $"passphrase:{expandedKeyPath}");
 }
 
 /// <summary>
@@ -123,10 +134,11 @@ public sealed class WindowsCredentialStore : ICredentialStore
         if (OperatingSystem.IsWindows())
         {
             byte[] secretBytes = Encoding.UTF8.GetBytes(secret ?? string.Empty);
+            int allocatedBytes = Math.Max(1, secretBytes.Length);
             IntPtr blobPtr = IntPtr.Zero;
             try
             {
-                blobPtr = Marshal.AllocCoTaskMem(Math.Max(1, secretBytes.Length));
+                blobPtr = Marshal.AllocCoTaskMem(allocatedBytes);
                 if (secretBytes.Length > 0)
                 {
                     Marshal.Copy(secretBytes, 0, blobPtr, secretBytes.Length);
@@ -161,6 +173,11 @@ public sealed class WindowsCredentialStore : ICredentialStore
                 Array.Clear(secretBytes, 0, secretBytes.Length);
                 if (blobPtr != IntPtr.Zero)
                 {
+                    for (int i = 0; i < allocatedBytes; i++)
+                    {
+                        Marshal.WriteByte(blobPtr, i, 0);
+                    }
+
                     Marshal.FreeCoTaskMem(blobPtr);
                 }
             }
@@ -271,9 +288,13 @@ public sealed class WindowsCredentialStore : ICredentialStore
 /// </summary>
 public sealed class DpapiCredentialStore : ICredentialStore
 {
+    private const int ReadRetryCount = 3;
+    private const int ReadRetryBackoffMs = 40;
+
     private static readonly byte[] Entropy = "SSHMon.Windows.DPAPI.v1"u8.ToArray();
     private readonly string _filePath;
     private readonly object _lock = new();
+    private bool _corruptBackedUp;
 
     public DpapiCredentialStore(string? filePath = null)
     {
@@ -287,8 +308,15 @@ public sealed class DpapiCredentialStore : ICredentialStore
     {
         lock (_lock)
         {
-            var dict = LoadLocked();
-            return dict.TryGetValue(account, out string? value) ? value : null;
+            try
+            {
+                var dict = LoadLocked();
+                return dict.TryGetValue(account, out string? value) ? value : null;
+            }
+            catch
+            {
+                return null;
+            }
         }
     }
 
@@ -298,6 +326,7 @@ public sealed class DpapiCredentialStore : ICredentialStore
         {
             try
             {
+                // Strict load: throws on transient IO or corrupt DPAPI/JSON instead of silently wiping existing credentials!
                 var dict = LoadLocked();
                 dict[account] = secret;
                 SaveLocked(dict);
@@ -324,7 +353,7 @@ public sealed class DpapiCredentialStore : ICredentialStore
             }
             catch
             {
-                // Ignore
+                // Preserve existing file on transient IO / corruption instead of wiping
             }
         }
     }
@@ -351,43 +380,118 @@ public sealed class DpapiCredentialStore : ICredentialStore
             }
             catch
             {
-                // Ignore
+                // Preserve existing file on transient IO / corruption instead of wiping
             }
         }
     }
 
     private Dictionary<string, string> LoadLocked()
     {
-        if (!File.Exists(_filePath))
+        byte[] encrypted;
+        try
+        {
+            encrypted = ReadAllBytesWithRetry(_filePath);
+        }
+        catch (FileNotFoundException)
         {
             return new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+
+        if (encrypted.Length == 0)
+        {
+            BackupCorruptFileLocked(_filePath);
+            throw new InvalidDataException("DPAPI 凭据文件为空或已截断，已保留备份。");
+        }
+
+        byte[] plain;
+        try
+        {
+            plain = OperatingSystem.IsWindows()
+                ? ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser)
+                : encrypted;
+        }
+        catch (CryptographicException ex)
+        {
+            BackupCorruptFileLocked(_filePath);
+            throw new InvalidDataException($"DPAPI 凭据解密失败：{ex.Message}", ex);
         }
 
         try
         {
-            byte[] encrypted = File.ReadAllBytes(_filePath);
-            if (encrypted.Length == 0)
+            var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(plain);
+            if (dict is null)
             {
-                return new Dictionary<string, string>(StringComparer.Ordinal);
+                BackupCorruptFileLocked(_filePath);
+                throw new InvalidDataException("DPAPI 凭据 JSON 内容为空。");
             }
 
-            byte[] plain = OperatingSystem.IsWindows()
-                ? ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.CurrentUser)
-                : encrypted;
+            return new Dictionary<string, string>(dict, StringComparer.Ordinal);
+        }
+        catch (JsonException ex)
+        {
+            BackupCorruptFileLocked(_filePath);
+            throw new InvalidDataException($"DPAPI 凭据 JSON 已损坏：{ex.Message}", ex);
+        }
+        finally
+        {
+            Array.Clear(plain, 0, plain.Length);
+        }
+    }
 
+    private static byte[] ReadAllBytesWithRetry(string path)
+    {
+        IOException? lastIo = null;
+        for (int attempt = 0; attempt < ReadRetryCount; attempt++)
+        {
             try
             {
-                return JsonSerializer.Deserialize<Dictionary<string, string>>(plain)
-                    ?? new Dictionary<string, string>(StringComparer.Ordinal);
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var ms = new MemoryStream();
+                fs.CopyTo(ms);
+                return ms.ToArray();
             }
-            finally
+            catch (FileNotFoundException)
             {
-                Array.Clear(plain, 0, plain.Length);
+                throw;
             }
+            catch (DirectoryNotFoundException)
+            {
+                throw;
+            }
+            catch (IOException ex)
+            {
+                lastIo = ex;
+                if (attempt + 1 < ReadRetryCount)
+                {
+                    Thread.Sleep(ReadRetryBackoffMs);
+                }
+            }
+        }
+
+        throw lastIo ?? new IOException($"无法读取凭据存储文件：{path}");
+    }
+
+    private void BackupCorruptFileLocked(string path)
+    {
+        if (_corruptBackedUp || !File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            string stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture);
+            string backupPath = $"{path}.corrupt-{stamp}";
+            File.Copy(path, backupPath, overwrite: false);
+            _corruptBackedUp = true;
         }
         catch
         {
-            return new Dictionary<string, string>(StringComparer.Ordinal);
+            // Best effort backup; still refuse to overwrite original file
         }
     }
 
@@ -400,15 +504,25 @@ public sealed class DpapiCredentialStore : ICredentialStore
         }
 
         byte[] plain = JsonSerializer.SerializeToUtf8Bytes(dict);
+        string tempPath = _filePath + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
         try
         {
             byte[] encrypted = OperatingSystem.IsWindows()
                 ? ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser)
                 : plain;
 
-            string tempPath = _filePath + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
-            File.WriteAllBytes(tempPath, encrypted);
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                fs.Write(encrypted, 0, encrypted.Length);
+                fs.Flush(flushToDisk: true);
+            }
+
             File.Move(tempPath, _filePath, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
         }
         finally
         {

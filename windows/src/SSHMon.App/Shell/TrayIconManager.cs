@@ -19,6 +19,8 @@ public sealed class TrayIconManager : IDisposable
     private readonly IAppShellBridge _bridge;
     private readonly WinForms.NotifyIcon _notifyIcon;
     private readonly WinForms.ContextMenuStrip _menu;
+    private readonly Drawing.Font _boldMenuFont;
+    private readonly WinForms.Timer _singleClickTimer;
     private readonly WinForms.ToolStripMenuItem _taskbarCompanionItem;
     private readonly WinForms.ToolStripMenuItem _edgeDrawerItem;
     private readonly WinForms.ToolStripMenuItem _collectDetachedItem;
@@ -27,6 +29,7 @@ public sealed class TrayIconManager : IDisposable
     private Drawing.Icon? _currentIcon;
     private IntPtr _currentIconHandle;
     private int _lastRenderedAlertCount = -1;
+    private long _lastDoubleClickTick;
     private bool _disposed;
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -37,10 +40,17 @@ public sealed class TrayIconManager : IDisposable
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
 
         _menu = new WinForms.ContextMenuStrip();
+        _boldMenuFont = new Drawing.Font(_menu.Font, Drawing.FontStyle.Bold);
+
+        _singleClickTimer = new WinForms.Timer
+        {
+            Interval = Math.Clamp(WinForms.SystemInformation.DoubleClickTime / 2, 180, 280)
+        };
+        _singleClickTimer.Tick += OnSingleClickTimerTick;
 
         var openWorkspaceItem = new WinForms.ToolStripMenuItem("打开主工作台")
         {
-            Font = new Drawing.Font(_menu.Font, Drawing.FontStyle.Bold)
+            Font = _boldMenuFont
         };
         openWorkspaceItem.Click += (_, _) => Dispatch(() => _bridge.OpenWorkspace());
 
@@ -58,7 +68,7 @@ public sealed class TrayIconManager : IDisposable
             Dispatch(() => _bridge.TaskbarCompanionEnabled = target);
         };
 
-        _edgeDrawerItem = new WinForms.ToolStripMenuItem("显示右侧边缘抽屉")
+        _edgeDrawerItem = new WinForms.ToolStripMenuItem(GetEdgeDrawerMenuLabel())
         {
             CheckOnClick = true,
             Checked = _bridge.EdgeDrawerEnabled
@@ -123,6 +133,7 @@ public sealed class TrayIconManager : IDisposable
 
         _notifyIcon.MouseClick += OnTrayMouseClick;
         _notifyIcon.MouseDoubleClick += OnTrayMouseDoubleClick;
+        _notifyIcon.BalloonTipClicked += OnBalloonTipClicked;
 
         _bridge.PropertyChanged += OnBridgePropertyChanged;
         _bridge.Hosts.CollectionChanged += OnHostsCollectionChanged;
@@ -178,11 +189,17 @@ public sealed class TrayIconManager : IDisposable
         SyncMenuStates();
     }
 
+    private string GetEdgeDrawerMenuLabel() =>
+        string.Equals(_bridge.EdgeDrawerDockMode, "OuterLeft", StringComparison.OrdinalIgnoreCase)
+            ? "显示左侧边缘抽屉"
+            : "显示右侧边缘抽屉";
+
     private void SyncMenuStates()
     {
         if (_disposed) return;
 
         _taskbarCompanionItem.Checked = _bridge.TaskbarCompanionEnabled;
+        _edgeDrawerItem.Text = GetEdgeDrawerMenuLabel();
         _edgeDrawerItem.Checked = _bridge.EdgeDrawerEnabled;
         _launchAtStartupItem.Checked = _bridge.LaunchAtStartup;
         _collectDetachedItem.Text = _bridge.DetachedCount > 0
@@ -235,22 +252,23 @@ public sealed class TrayIconManager : IDisposable
             }
             else
             {
-                // Copper/Orange alert badge in upper-right corner
-                var badgeRect = new Drawing.RectangleF(15.5f, 0.5f, 15.5f, 15.5f);
-                using var badgeBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 0xE8, 0x8A, 0x3E));
+                // High-contrast Copper/Orange alert badge in upper-right corner (11px Bold on 32x32)
+                var badgeRect = new Drawing.RectangleF(14.0f, 0.5f, 17.0f, 17.0f);
+                using var badgeBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 0xE8, 0x7A, 0x30));
                 using var badgeRing = new Drawing.Pen(Drawing.Color.FromArgb(255, 0x14, 0x16, 0x1A), 1.6f);
                 g.FillEllipse(badgeBrush, badgeRect);
                 g.DrawEllipse(badgeRing, badgeRect);
 
                 string badgeText = alertCount > 9 ? "!" : alertCount.ToString();
-                using var font = new Drawing.Font("Segoe UI", 8.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+                using var font = new Drawing.Font("Segoe UI", 11f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
                 using var textBrush = new Drawing.SolidBrush(Drawing.Color.White);
-                using var sf = new Drawing.StringFormat
+                using var sf = new Drawing.StringFormat(Drawing.StringFormatFlags.NoWrap | Drawing.StringFormatFlags.NoClip)
                 {
                     Alignment = Drawing.StringAlignment.Center,
                     LineAlignment = Drawing.StringAlignment.Center
                 };
-                g.DrawString(badgeText, font, textBrush, badgeRect, sf);
+                var textRect = new Drawing.RectangleF(badgeRect.X + 0.2f, badgeRect.Y + 0.4f, badgeRect.Width, badgeRect.Height);
+                g.DrawString(badgeText, font, textBrush, textRect, sf);
             }
         }
 
@@ -283,20 +301,40 @@ public sealed class TrayIconManager : IDisposable
         return path;
     }
 
+    private void OnSingleClickTimerTick(object? sender, EventArgs e)
+    {
+        _singleClickTimer.Stop();
+        if (_disposed) return;
+        Dispatch(() => _bridge.ToggleFlyoutCenter());
+    }
+
     private void OnTrayMouseClick(object? sender, WinForms.MouseEventArgs e)
     {
-        if (e.Button == WinForms.MouseButtons.Left)
+        if (_disposed || e.Button != WinForms.MouseButtons.Left) return;
+
+        // Ignore trailing click event immediately following a double-click.
+        if (Environment.TickCount64 - _lastDoubleClickTick < 350)
         {
-            Dispatch(() => _bridge.ToggleFlyoutCenter());
+            return;
         }
+
+        _singleClickTimer.Stop();
+        _singleClickTimer.Start();
     }
 
     private void OnTrayMouseDoubleClick(object? sender, WinForms.MouseEventArgs e)
     {
-        if (e.Button == WinForms.MouseButtons.Left)
-        {
-            Dispatch(() => _bridge.OpenWorkspace());
-        }
+        if (_disposed || e.Button != WinForms.MouseButtons.Left) return;
+
+        _singleClickTimer.Stop();
+        _lastDoubleClickTick = Environment.TickCount64;
+        Dispatch(() => _bridge.OpenWorkspace());
+    }
+
+    private void OnBalloonTipClicked(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        Dispatch(() => _bridge.OpenAdminSection("alerts"));
     }
 
     private void OnBridgePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -305,6 +343,9 @@ public sealed class TrayIconManager : IDisposable
             or nameof(IAppShellBridge.OnlineCount)
             or nameof(IAppShellBridge.DetachedCount)
             or nameof(IAppShellBridge.LaunchAtStartup)
+            or nameof(IAppShellBridge.TaskbarCompanionEnabled)
+            or nameof(IAppShellBridge.EdgeDrawerEnabled)
+            or nameof(IAppShellBridge.EdgeDrawerDockMode)
             or "")
         {
             Dispatch(RefreshIconAndTooltip);
@@ -316,16 +357,26 @@ public sealed class TrayIconManager : IDisposable
         Dispatch(RefreshIconAndTooltip);
     }
 
-    private static void Dispatch(Action action)
+    private void Dispatch(Action action)
     {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
+        if (_disposed) return;
+
+        var app = Application.Current;
+        if (app is null) return;
+
+        var dispatcher = app.Dispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+
+        if (dispatcher.CheckAccess())
         {
-            action();
+            if (!_disposed) action();
         }
         else
         {
-            dispatcher.BeginInvoke(action);
+            _ = dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed) action();
+            });
         }
     }
 
@@ -337,14 +388,20 @@ public sealed class TrayIconManager : IDisposable
         }
 
         _disposed = true;
+        _singleClickTimer.Stop();
+        _singleClickTimer.Tick -= OnSingleClickTimerTick;
+        _singleClickTimer.Dispose();
+
         _bridge.PropertyChanged -= OnBridgePropertyChanged;
         _bridge.Hosts.CollectionChanged -= OnHostsCollectionChanged;
         _notifyIcon.MouseClick -= OnTrayMouseClick;
         _notifyIcon.MouseDoubleClick -= OnTrayMouseDoubleClick;
+        _notifyIcon.BalloonTipClicked -= OnBalloonTipClicked;
 
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _menu.Dispose();
+        _boldMenuFont.Dispose();
 
         _currentIcon?.Dispose();
         _currentIcon = null;

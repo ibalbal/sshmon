@@ -157,5 +157,10 @@ public sealed class TerminalActivityStateMachineTests
         Assert.Equal(OscTitleActivityHint.Idle, TerminalTitleResolver.ClassifyAiOscTitle("✋ Action Required"));
         Assert.Equal(OscTitleActivityHint.Busy, TerminalTitleResolver.ClassifyAiOscTitle("⠹ Working..."));
         Assert.Equal("Implement Mesh PTY", TerminalTitleResolver.StripLeadingCliSpinnerPrefix("OC | Implement Mesh PTY"));
+
+        // Truncate must never split UTF-16 surrogate pairs
+        string emoji = "abc🚀def"; // '🚀' occupies indices 3 and 4
+        Assert.Equal("abc", TerminalTitleResolver.Truncate(emoji, 4));
+        Assert.Equal("abc🚀", TerminalTitleResolver.Truncate(emoji, 5));
     }
 }

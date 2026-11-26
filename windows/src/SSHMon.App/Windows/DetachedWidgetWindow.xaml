@@ -3,7 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:SSHMon.App.Controls"
         Title="SSH Mon 独立仪表"
-        Width="258"
+        AutomationProperties.Name="SSH Mon 独立监控仪表浮窗"
+        Width="282"
         SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -14,270 +15,349 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         FontFamily="{StaticResource UiFont}">
+  <Window.Resources>
+    <Style x:Key="WidgetIconBtnStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+      <Setter Property="Width" Value="22"/>
+      <Setter Property="Height" Value="22"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Margin" Value="1,0,0,0"/>
+    </Style>
+  </Window.Resources>
+
   <Grid>
-    <!-- Mode 1: Precision Instrument Card (258px) -->
+    <!-- Mode 1: Precision Instrument Card (258px + 12px shadow margin on all sides = 282px) -->
     <Border x:Name="CardRoot"
             Width="258"
+            Margin="12"
             CornerRadius="12"
             Background="{DynamicResource OverlaySurfaceBrush}"
             BorderBrush="{DynamicResource BorderBrushStrong}"
             BorderThickness="1"
-            Padding="11,9,11,10"
+            Padding="12,10,12,10"
             MouseLeftButtonDown="OnDragSurfaceMouseLeftButtonDown">
       <Border.Effect>
-        <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.38" Color="#000000"/>
+        <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.36" Color="#000000"/>
       </Border.Effect>
 
       <StackPanel>
-        <!-- Header drag bar -->
+        <!-- Header drag bar (Auto / * / Auto so long hostname truncates BEFORE RTT/buttons) -->
         <Grid>
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
 
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse x:Name="CardStatusDot" Width="7" Height="7" Fill="{DynamicResource MintBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-            <TextBlock x:Name="CardHostName"
-                       Text="host"
-                       FontSize="12.5"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       MaxWidth="112"
-                       TextTrimming="CharacterEllipsis"
-                       VerticalAlignment="Center"/>
+          <Ellipse x:Name="CardStatusDot"
+                   Grid.Column="0"
+                   Width="7"
+                   Height="7"
+                   Fill="{DynamicResource MintBrush}"
+                   Margin="0,0,6,0"
+                   VerticalAlignment="Center"/>
+
+          <TextBlock x:Name="CardHostName"
+                     Grid.Column="1"
+                     Text="host"
+                     FontSize="12.5"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource TextPrimaryBrush}"
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center"
+                     Margin="0,0,6,0"/>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
             <TextBlock x:Name="CardRttText"
                        Text=""
                        FontSize="9.5"
                        FontFamily="{StaticResource MonoFont}"
+                       Typography.NumeralAlignment="Tabular"
                        Foreground="{DynamicResource TextMutedBrush}"
-                       Margin="5,1,0,0"
+                       Margin="0,0,4,0"
                        VerticalAlignment="Center"/>
-          </StackPanel>
 
-          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="BtnSwitchMicro"
-                    Style="{StaticResource SubtleButtonStyle}"
-                    Content="▁"
-                    ToolTip="切换极细微条 (220×34)"
-                    Padding="4,2"
-                    FontSize="10"
-                    Click="OnToggleModeClick"/>
+                    Style="{StaticResource WidgetIconBtnStyle}"
+                    ToolTip="切换极细微条 (236×34)"
+                    AutomationProperties.Name="切换极细微条模式"
+                    Click="OnToggleModeClick">
+              <Path Data="M4,15 H20 M8,9 L12,13 L16,9"
+                    Width="11" Height="11" Stretch="Uniform"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+            </Button>
+
             <Button x:Name="BtnTopmost"
-                    Style="{StaticResource SubtleButtonStyle}"
-                    Content="📌"
+                    Style="{StaticResource WidgetIconBtnStyle}"
                     ToolTip="置顶开关"
-                    Padding="4,2"
-                    FontSize="10"
-                    Click="OnToggleTopmostClick"/>
+                    AutomationProperties.Name="切换窗口置顶"
+                    Click="OnToggleTopmostClick">
+              <Path Data="{StaticResource IconPinGeometry}"
+                    Width="11" Height="11" Stretch="Uniform"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+            </Button>
+
             <Button x:Name="BtnOpacity"
-                    Style="{StaticResource SubtleButtonStyle}"
-                    Content="◐"
+                    Style="{StaticResource WidgetIconBtnStyle}"
                     ToolTip="调节不透明度 (100% / 90% / 80% / 70%)"
-                    Padding="4,2"
-                    FontSize="10.5"
-                    Click="OnCycleOpacityClick"/>
+                    AutomationProperties.Name="循环调节窗口不透明度"
+                    Click="OnCycleOpacityClick">
+              <Path Data="M12,4 A8,8 0 1,0 12,20 A8,8 0 1,0 12,4 Z M12,4 V20"
+                    Width="11" Height="11" Stretch="Uniform"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </Button>
+
             <Button x:Name="BtnClickThrough"
-                    Style="{StaticResource SubtleButtonStyle}"
-                    Content="◎"
+                    Style="{StaticResource WidgetIconBtnStyle}"
                     ToolTip="开启鼠标穿透（可从托盘菜单恢复）"
-                    Padding="4,2"
-                    FontSize="10.5"
-                    Click="OnToggleClickThroughClick"/>
-            <Button Style="{StaticResource SubtleButtonStyle}"
-                    Content="✕"
+                    AutomationProperties.Name="切换鼠标穿透模式"
+                    Click="OnToggleClickThroughClick">
+              <Path Data="{StaticResource IconClickThroughGeometry}"
+                    Width="11" Height="11" Stretch="Uniform"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+            </Button>
+
+            <Button Style="{StaticResource WidgetIconBtnStyle}"
                     ToolTip="收纳并关闭此浮窗"
-                    Padding="4,2"
-                    FontSize="10"
-                    Click="OnCloseWidgetClick"/>
+                    AutomationProperties.Name="关闭独立仪表浮窗"
+                    Click="OnCloseWidgetClick">
+              <Path Data="{StaticResource IconCloseGeometry}"
+                    Width="10" Height="10" Stretch="Uniform"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </Button>
           </StackPanel>
         </Grid>
 
         <!-- Click-through indicator banner -->
         <Border x:Name="ClickThroughBadge"
                 Visibility="Collapsed"
-                Margin="0,6,0,0"
-                Padding="7,3"
-                CornerRadius="5"
-                Background="{DynamicResource BlueSoftBrush}">
-          <TextBlock Text="◎ 鼠标穿透已开启 · 可在托盘菜单恢复交互"
-                     FontSize="10"
-                     Foreground="{DynamicResource BlueBrush}"/>
+                Margin="0,7,0,0"
+                Padding="7,4"
+                CornerRadius="6"
+                Background="{DynamicResource BlueSoftBrush}"
+                BorderBrush="{DynamicResource BlueBrush}"
+                BorderThickness="1">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Path Data="{StaticResource IconClickThroughGeometry}"
+                  Width="11" Height="11" Stretch="Uniform"
+                  Stroke="{DynamicResource BlueBrush}"
+                  StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Margin="0,0,5,0" VerticalAlignment="Center"/>
+            <TextBlock Text="鼠标穿透已开启 · 托盘菜单可恢复交互"
+                       FontSize="10"
+                       Foreground="{DynamicResource BlueBrush}"
+                       VerticalAlignment="Center"/>
+          </StackPanel>
         </Border>
 
         <!-- Alert Banner -->
         <Border x:Name="CardAlertBanner"
                 Visibility="Collapsed"
-                Margin="0,6,0,0"
+                Margin="0,7,0,0"
                 Padding="7,4"
                 CornerRadius="6"
                 Background="{DynamicResource CopperSoftBrush}"
                 BorderBrush="{DynamicResource CopperBrush}"
                 BorderThickness="1">
-          <TextBlock x:Name="CardAlertText"
-                     Text="⚠ 告警"
-                     FontSize="10.5"
-                     Foreground="{DynamicResource CopperBrush}"
-                     TextWrapping="Wrap"/>
-        </Border>
-
-        <!-- 3 Resource Progress Cards (CPU / MEM / DISK) -->
-        <UniformGrid Columns="3" Margin="0,8,0,0">
-          <!-- CPU -->
-          <Border Margin="0,0,3,0"
-                  Padding="7,6"
-                  CornerRadius="7"
-                  Background="{DynamicResource CardBrush}"
-                  BorderBrush="{DynamicResource BorderBrushSubtle}"
-                  BorderThickness="1">
-            <StackPanel>
-              <TextBlock Text="CPU" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
-              <TextBlock x:Name="CardCpuText"
-                         Text="--%"
-                         FontSize="13.5"
-                         FontWeight="Bold"
-                         FontFamily="{StaticResource MonoFont}"
-                         Foreground="{DynamicResource MintBrush}"
-                         Margin="0,2,0,4"/>
-              <Border Height="3.5" CornerRadius="2" Background="{DynamicResource HoverBrush}" ClipToBounds="True">
-                <Border x:Name="CardCpuBar" HorizontalAlignment="Left" Width="0" CornerRadius="2" Background="{DynamicResource MintBrush}"/>
-              </Border>
-            </StackPanel>
-          </Border>
-
-          <!-- MEM -->
-          <Border Margin="2,0,2,0"
-                  Padding="7,6"
-                  CornerRadius="7"
-                  Background="{DynamicResource CardBrush}"
-                  BorderBrush="{DynamicResource BorderBrushSubtle}"
-                  BorderThickness="1">
-            <StackPanel>
-              <TextBlock Text="MEM" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
-              <TextBlock x:Name="CardMemText"
-                         Text="--%"
-                         FontSize="13.5"
-                         FontWeight="Bold"
-                         FontFamily="{StaticResource MonoFont}"
-                         Foreground="{DynamicResource BlueBrush}"
-                         Margin="0,2,0,4"/>
-              <Border Height="3.5" CornerRadius="2" Background="{DynamicResource HoverBrush}" ClipToBounds="True">
-                <Border x:Name="CardMemBar" HorizontalAlignment="Left" Width="0" CornerRadius="2" Background="{DynamicResource BlueBrush}"/>
-              </Border>
-            </StackPanel>
-          </Border>
-
-          <!-- DISK -->
-          <Border Margin="3,0,0,0"
-                  Padding="7,6"
-                  CornerRadius="7"
-                  Background="{DynamicResource CardBrush}"
-                  BorderBrush="{DynamicResource BorderBrushSubtle}"
-                  BorderThickness="1">
-            <StackPanel>
-              <TextBlock Text="DISK" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
-              <TextBlock x:Name="CardDiskText"
-                         Text="--%"
-                         FontSize="13.5"
-                         FontWeight="Bold"
-                         FontFamily="{StaticResource MonoFont}"
-                         Foreground="{DynamicResource CopperBrush}"
-                         Margin="0,2,0,4"/>
-              <Border Height="3.5" CornerRadius="2" Background="{DynamicResource HoverBrush}" ClipToBounds="True">
-                <Border x:Name="CardDiskBar" HorizontalAlignment="Left" Width="0" CornerRadius="2" Background="{DynamicResource CopperBrush}"/>
-              </Border>
-            </StackPanel>
-          </Border>
-        </UniformGrid>
-
-        <!-- Net Speed & Temperature strip -->
-        <Border Margin="0,7,0,0"
-                Padding="8,5"
-                CornerRadius="7"
-                Background="{DynamicResource CardBrush}"
-                BorderBrush="{DynamicResource BorderBrushSubtle}"
-                BorderThickness="1">
           <Grid>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock x:Name="CardNetUp"
-                         Text="↑ --"
-                         FontSize="10.5"
-                         FontFamily="{StaticResource MonoFont}"
-                         Foreground="{DynamicResource MintBrush}"/>
-              <TextBlock x:Name="CardNetDown"
-                         Text="↓ --"
-                         FontSize="10.5"
-                         FontFamily="{StaticResource MonoFont}"
-                         Foreground="{DynamicResource BlueBrush}"
-                         Margin="10,0,0,0"/>
-            </StackPanel>
-            <TextBlock x:Name="CardTempText"
-                       HorizontalAlignment="Right"
-                       VerticalAlignment="Center"
-                       Text="--"
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Path Grid.Column="0"
+                  Data="{StaticResource IconWarningGeometry}"
+                  Width="11" Height="11" Stretch="Uniform"
+                  Stroke="{DynamicResource CopperBrush}"
+                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Margin="0,2,5,0" VerticalAlignment="Top"/>
+            <TextBlock x:Name="CardAlertText"
+                       Grid.Column="1"
+                       Text="告警"
                        FontSize="10.5"
-                       FontFamily="{StaticResource MonoFont}"
-                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                       Foreground="{DynamicResource CopperBrush}"
+                       TextWrapping="Wrap"/>
           </Grid>
         </Border>
 
-        <!-- 60s CPU SparklineChart -->
-        <Border Margin="0,7,0,0"
-                Padding="8,6,8,6"
-                CornerRadius="7"
-                Background="{DynamicResource CardBrush}"
-                BorderBrush="{DynamicResource BorderBrushSubtle}"
-                BorderThickness="1">
-          <StackPanel>
-            <Grid Margin="0,0,0,4">
-              <TextBlock Text="CPU 60s 趋势" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
-              <TextBlock x:Name="CardLoadText"
-                         HorizontalAlignment="Right"
-                         Text=""
-                         FontSize="9.5"
-                         FontFamily="{StaticResource MonoFont}"
-                         Foreground="{DynamicResource TextMutedBrush}"/>
-            </Grid>
-            <controls:SparklineChart x:Name="CpuSparkline"
-                                     Height="38"
-                                     FixedMaximum="100"
-                                     FillPrimary="True"
-                                     ShowReferenceGrid="True"
-                                     PrimaryBrush="{DynamicResource MintBrush}"/>
+        <!-- Clean Single-Layer 3-Column Resource Metrics (CPU / MEM / DISK) -->
+        <Border Height="1" Background="{DynamicResource BorderBrushSubtle}" Margin="0,8,0,8"/>
+
+        <UniformGrid Columns="3">
+          <!-- CPU -->
+          <StackPanel Margin="0,0,6,0">
+            <TextBlock Text="CPU" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
+            <TextBlock x:Name="CardCpuText"
+                       Text="--%"
+                       FontSize="14"
+                       FontWeight="Bold"
+                       FontFamily="{StaticResource MonoFont}"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource MintBrush}"
+                       Margin="0,1,0,5"/>
+            <Border Height="3.5" CornerRadius="2" Background="{DynamicResource HoverBrush}" ClipToBounds="True">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition x:Name="CardCpuFillCol" Width="0*"/>
+                  <ColumnDefinition x:Name="CardCpuRemCol" Width="100*"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="CardCpuBar" Grid.Column="0" CornerRadius="2" Background="{DynamicResource MintBrush}"/>
+              </Grid>
+            </Border>
           </StackPanel>
-        </Border>
+
+          <!-- MEM -->
+          <StackPanel Margin="3,0,3,0">
+            <TextBlock Text="MEM" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
+            <TextBlock x:Name="CardMemText"
+                       Text="--%"
+                       FontSize="14"
+                       FontWeight="Bold"
+                       FontFamily="{StaticResource MonoFont}"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource BlueBrush}"
+                       Margin="0,1,0,5"/>
+            <Border Height="3.5" CornerRadius="2" Background="{DynamicResource HoverBrush}" ClipToBounds="True">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition x:Name="CardMemFillCol" Width="0*"/>
+                  <ColumnDefinition x:Name="CardMemRemCol" Width="100*"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="CardMemBar" Grid.Column="0" CornerRadius="2" Background="{DynamicResource BlueBrush}"/>
+              </Grid>
+            </Border>
+          </StackPanel>
+
+          <!-- DISK -->
+          <StackPanel Margin="6,0,0,0">
+            <TextBlock Text="DISK" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
+            <TextBlock x:Name="CardDiskText"
+                       Text="--%"
+                       FontSize="14"
+                       FontWeight="Bold"
+                       FontFamily="{StaticResource MonoFont}"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource CopperBrush}"
+                       Margin="0,1,0,5"/>
+            <Border Height="3.5" CornerRadius="2" Background="{DynamicResource HoverBrush}" ClipToBounds="True">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition x:Name="CardDiskFillCol" Width="0*"/>
+                  <ColumnDefinition x:Name="CardDiskRemCol" Width="100*"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="CardDiskBar" Grid.Column="0" CornerRadius="2" Background="{DynamicResource CopperBrush}"/>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </UniformGrid>
+
+        <!-- Clean Net Speed & Temperature row -->
+        <Border Height="1" Background="{DynamicResource BorderBrushSubtle}" Margin="0,9,0,7"/>
+
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock x:Name="CardNetUp"
+                       Text="↑ --"
+                       FontSize="10.5"
+                       FontFamily="{StaticResource MonoFont}"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource MintBrush}"/>
+            <TextBlock x:Name="CardNetDown"
+                       Text="↓ --"
+                       FontSize="10.5"
+                       FontFamily="{StaticResource MonoFont}"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource BlueBrush}"
+                       Margin="10,0,0,0"/>
+          </StackPanel>
+          <TextBlock x:Name="CardTempText"
+                     Grid.Column="1"
+                     VerticalAlignment="Center"
+                     Text="--"
+                     FontSize="10.5"
+                     FontFamily="{StaticResource MonoFont}"
+                     Typography.NumeralAlignment="Tabular"
+                     Foreground="{DynamicResource TextMutedBrush}"/>
+        </Grid>
+
+        <!-- Clean 60s CPU SparklineChart row -->
+        <Border Height="1" Background="{DynamicResource BorderBrushSubtle}" Margin="0,7,0,7"/>
+
+        <StackPanel>
+          <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="CPU 60s 趋势" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}"/>
+            <TextBlock x:Name="CardLoadText"
+                       Grid.Column="1"
+                       HorizontalAlignment="Right"
+                       Text=""
+                       FontSize="9.5"
+                       FontFamily="{StaticResource MonoFont}"
+                       Typography.NumeralAlignment="Tabular"
+                       TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource TextMutedBrush}"/>
+          </Grid>
+          <controls:SparklineChart x:Name="CpuSparkline"
+                                   Height="38"
+                                   FixedMaximum="100"
+                                   FillPrimary="True"
+                                   ShowReferenceGrid="True"
+                                   PrimaryBrush="{DynamicResource MintBrush}"/>
+        </StackPanel>
 
         <!-- Footer quick actions -->
-        <Grid Margin="0,8,0,0">
-          <StackPanel Orientation="Horizontal">
+        <Border Height="1" Background="{DynamicResource BorderBrushSubtle}" Margin="0,8,0,8"/>
+
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Grid.Column="0" Orientation="Horizontal">
             <Button Style="{StaticResource OutlineButtonStyle}"
                     Content="终端"
                     Padding="9,3"
                     FontSize="11"
+                    AutomationProperties.Name="打开 SSH 终端"
                     Click="OnOpenTerminalClick"/>
             <Button Style="{StaticResource OutlineButtonStyle}"
                     Content="SFTP"
                     Padding="9,3"
                     FontSize="11"
                     Margin="6,0,0,0"
+                    AutomationProperties.Name="打开 SFTP 文件管理"
                     Click="OnOpenSftpClick"/>
           </StackPanel>
           <TextBlock x:Name="OpacityHintText"
+                     Grid.Column="1"
                      HorizontalAlignment="Right"
                      VerticalAlignment="Center"
                      Text="100%"
                      FontSize="9.5"
                      FontFamily="{StaticResource MonoFont}"
+                     Typography.NumeralAlignment="Tabular"
+                     TextTrimming="CharacterEllipsis"
                      Foreground="{DynamicResource TextMutedBrush}"/>
         </Grid>
       </StackPanel>
     </Border>
 
-    <!-- Mode 2: Ultra-compact Micro Pill (220 x 34px) -->
+    <!-- Mode 2: Ultra-compact Micro Pill (236x34px + 12px shadow margin = 260x58px) -->
     <Border x:Name="MicroRoot"
             Visibility="Collapsed"
-            Width="220"
+            Width="236"
             Height="34"
+            Margin="12"
             CornerRadius="17"
             Background="{DynamicResource OverlaySurfaceBrush}"
             BorderBrush="{DynamicResource BorderBrushStrong}"
@@ -289,49 +369,67 @@
       </Border.Effect>
       <Grid>
         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
 
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Ellipse x:Name="MicroStatusDot" Width="6.5" Height="6.5" Fill="{DynamicResource MintBrush}" Margin="0,0,6,0"/>
-          <TextBlock x:Name="MicroHostName"
-                     Text="host"
-                     FontSize="11"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource TextPrimaryBrush}"
-                     MaxWidth="64"
-                     TextTrimming="CharacterEllipsis"
-                     VerticalAlignment="Center"/>
+        <Ellipse x:Name="MicroStatusDot"
+                 Grid.Column="0"
+                 Width="6.5"
+                 Height="6.5"
+                 Fill="{DynamicResource MintBrush}"
+                 Margin="0,0,6,0"
+                 VerticalAlignment="Center"/>
+
+        <TextBlock x:Name="MicroHostName"
+                   Grid.Column="1"
+                   Text="host"
+                   FontSize="11"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center"
+                   Margin="0,0,6,0"/>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <TextBlock x:Name="MicroCpuText"
                      Text="C --%"
                      FontSize="10"
                      FontFamily="{StaticResource MonoFont}"
+                     Typography.NumeralAlignment="Tabular"
                      Foreground="{DynamicResource MintBrush}"
-                     Margin="7,0,0,0"
                      VerticalAlignment="Center"/>
           <TextBlock x:Name="MicroMemText"
                      Text="M --%"
                      FontSize="10"
                      FontFamily="{StaticResource MonoFont}"
+                     Typography.NumeralAlignment="Tabular"
                      Foreground="{DynamicResource BlueBrush}"
-                     Margin="6,0,0,0"
+                     Margin="6,0,4,0"
                      VerticalAlignment="Center"/>
-        </StackPanel>
-
-        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button Style="{StaticResource SubtleButtonStyle}"
-                  Content="▢"
+          <Button Style="{StaticResource WidgetIconBtnStyle}"
+                  Width="20"
+                  Height="20"
                   ToolTip="展开精密仪表卡"
-                  Padding="4,2"
-                  FontSize="10"
-                  Click="OnToggleModeClick"/>
-          <Button Style="{StaticResource SubtleButtonStyle}"
-                  Content="✕"
+                  AutomationProperties.Name="展开精密仪表卡"
+                  Click="OnToggleModeClick">
+            <Path Data="M4,9 H20 M8,15 L12,11 L16,15"
+                  Width="10" Height="10" Stretch="Uniform"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+          </Button>
+          <Button Style="{StaticResource WidgetIconBtnStyle}"
+                  Width="20"
+                  Height="20"
                   ToolTip="收纳关闭"
-                  Padding="4,2"
-                  FontSize="9.5"
-                  Click="OnCloseWidgetClick"/>
+                  AutomationProperties.Name="关闭独立仪表浮窗"
+                  Click="OnCloseWidgetClick">
+            <Path Data="{StaticResource IconCloseGeometry}"
+                  Width="9.5" Height="9.5" Stretch="Uniform"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Button>
         </StackPanel>
       </Grid>
     </Border>

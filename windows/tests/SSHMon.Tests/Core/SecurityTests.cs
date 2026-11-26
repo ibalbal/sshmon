@@ -64,6 +64,107 @@ public sealed class SecurityTests : IDisposable
     }
 
     [Fact]
+    public void KnownHostsStore_HandlesRsaSha2RevokedCertAuthorityAliasIsolatedResetAndAppPrecedence()
+    {
+        string appFile = Path.Combine(_tempDir, "app_known_hosts");
+        string userFile = Path.Combine(_tempDir, "user_known_hosts");
+        byte[] rsaKey = Encoding.UTF8.GetBytes("ssh-rsa-key-material-1");
+        byte[] oldKey = Encoding.UTF8.GetBytes("ssh-ed25519-old-stale-key");
+        byte[] newKey = Encoding.UTF8.GetBytes("ssh-ed25519-new-rotated-key");
+        byte[] revokedKey = Encoding.UTF8.GetBytes("ssh-ed25519-compromised-key");
+        byte[] caKey = Encoding.UTF8.GetBytes("ssh-ed25519-ca-key");
+
+        // Pre-populate user known_hosts with ssh-rsa, @cert-authority, @revoked, and a stale entry
+        File.WriteAllLines(userFile, [
+            $"rsa.example.com ssh-rsa {Convert.ToBase64String(rsaKey)}",
+            $"@cert-authority *.ca.example.com ssh-ed25519 {Convert.ToBase64String(caKey)}",
+            $"@revoked revoked.example.com ssh-ed25519 {Convert.ToBase64String(revokedKey)}",
+            $"rotated.example.com ssh-ed25519 {Convert.ToBase64String(oldKey)}"
+        ]);
+
+        var store = new KnownHostsStore(appFile, includeUserKnownHosts: true, userKnownHostsPath: userFile);
+
+        // rsa-sha2-512 and rsa-sha2-256 MUST match stored ssh-rsa cleanly
+        Assert.Equal(HostKeyVerificationStatus.Matched, store.Verify("rsa.example.com", 22, "rsa-sha2-512", rsaKey).Status);
+        Assert.Equal(HostKeyVerificationStatus.Matched, store.Verify("rsa.example.com", 22, "rsa-sha2-256", rsaKey).Status);
+
+        // Trusting via rsa-sha2-512 normalizes stored algorithm to ssh-rsa
+        store.TrustHostKey("rsa2.example.com", 22, "rsa-sha2-512", rsaKey);
+        Assert.Equal(HostKeyVerificationStatus.Matched, store.Verify("rsa2.example.com", 22, "ssh-rsa", rsaKey).Status);
+
+        // @cert-authority line MUST be skipped (not treated as regular host key -> Unknown, not Changed!)
+        Assert.Equal(HostKeyVerificationStatus.Unknown, store.Verify("web.ca.example.com", 22, "ssh-ed25519", newKey).Status);
+        Assert.Equal(HostKeyVerificationStatus.Unknown, store.Verify("web.ca.example.com", 22, "ssh-ed25519", caKey).Status);
+
+        // @revoked MUST block matching key even if also trusted in app known_hosts
+        store.TrustHostKey("revoked.example.com", 22, "ssh-ed25519", revokedKey);
+        var revokedResult = store.Verify("revoked.example.com", 22, "ssh-ed25519", revokedKey);
+        Assert.Equal(HostKeyVerificationStatus.Changed, revokedResult.Status);
+        Assert.Equal("REVOKED", revokedResult.ExpectedFingerprintSha256);
+
+        // Stale entry in user known_hosts triggers Changed before app re-trust;
+        // after explicit TrustHostKey in app known_hosts, app entry takes precedence!
+        Assert.Equal(HostKeyVerificationStatus.Changed, store.Verify("rotated.example.com", 22, "ssh-ed25519", newKey).Status);
+        store.TrustHostKey("rotated.example.com", 22, "ssh-ed25519", newKey);
+        Assert.Equal(HostKeyVerificationStatus.Matched, store.Verify("rotated.example.com", 22, "ssh-ed25519", newKey).Status);
+
+        // Alias-isolated reset MUST NOT delete direct-host trust for the same private IP
+        string alias = KnownHostsStore.ComputeHostKeyAlias("10.0.0.10", 22, jumpChannelId: Guid.NewGuid());
+        store.TrustHostKey("10.0.0.10", 22, "ssh-ed25519", oldKey); // direct host
+        store.TrustHostKey("10.0.0.10", 22, "ssh-ed25519", newKey, alias); // behind jump
+        int removedAlias = store.ResetHostTrust("10.0.0.10", 22, alias);
+        Assert.Equal(1, removedAlias);
+        Assert.Equal(HostKeyVerificationStatus.Unknown, store.Verify("10.0.0.10", 22, "ssh-ed25519", newKey, alias).Status);
+        Assert.Equal(HostKeyVerificationStatus.Matched, store.Verify("10.0.0.10", 22, "ssh-ed25519", oldKey).Status);
+
+        // IPv6 bracket normalization in TrustHostKey & ResetHostTrust
+        store.TrustHostKey("[fe80::1]", 2222, "ssh-ed25519", newKey);
+        Assert.Equal(HostKeyVerificationStatus.Matched, store.Verify("fe80::1", 2222, "ssh-ed25519", newKey).Status);
+        Assert.Equal(1, store.ResetHostTrust("[fe80::1]", 2222));
+        Assert.Equal(HostKeyVerificationStatus.Unknown, store.Verify("fe80::1", 2222, "ssh-ed25519", newKey).Status);
+    }
+
+    [Fact]
+    public async Task HandshakeLimiter_PreventsHeadOfLineBlockingAcrossScopesAndSpacesSameScope()
+    {
+        var limiter = new HandshakeLimiter(maxGlobal: 3, maxPerScope: 1, minimumSpacing: TimeSpan.FromMilliseconds(90));
+
+        // Saturate scope A and enqueue a waiter for scope A
+        using var leaseA1 = await limiter.AcquireAsync("scope-A");
+        var waiterA2 = limiter.AcquireAsync("scope-A");
+
+        // Scope B MUST enter immediately despite queued waiter on saturated scope A!
+        var swB = Stopwatch.StartNew();
+        using (var leaseB = await limiter.AcquireAsync("scope-B").WaitAsync(TimeSpan.FromMilliseconds(500)))
+        {
+            swB.Stop();
+            Assert.True(swB.ElapsedMilliseconds < 250, $"Scope B was head-of-line blocked for {swB.ElapsedMilliseconds}ms");
+        }
+
+        // Release A1 so A2 completes cleanly
+        leaseA1.Dispose();
+        using var leaseA2 = await waiterA2.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.NotNull(leaseA2);
+
+        // Atomic spacing test for 2 concurrent acquisitions in a single scope with maxPerScope=2
+        var spacingLimiter = new HandshakeLimiter(maxGlobal: 4, maxPerScope: 2, minimumSpacing: TimeSpan.FromMilliseconds(100));
+        var startSw = Stopwatch.StartNew();
+        var t1 = Task.Run(async () =>
+        {
+            using var l = await spacingLimiter.AcquireAsync("burst-scope");
+            return startSw.ElapsedMilliseconds;
+        });
+        var t2 = Task.Run(async () =>
+        {
+            using var l = await spacingLimiter.AcquireAsync("burst-scope");
+            return startSw.ElapsedMilliseconds;
+        });
+        long[] times = await Task.WhenAll(t1, t2);
+        Array.Sort(times);
+        Assert.True(times[1] - times[0] >= 70, $"Concurrent slots bypassed minimumSpacing: t0={times[0]}ms, t1={times[1]}ms");
+    }
+
+    [Fact]
     public async Task HandshakeLimiter_EnforcesGlobalPerScopeAndSpacing()
     {
         var limiter = new HandshakeLimiter(maxGlobal: 3, maxPerScope: 2, minimumSpacing: TimeSpan.FromMilliseconds(80));
@@ -154,12 +255,41 @@ public sealed class SecurityTests : IDisposable
         dpapi.DeleteAllWithPrefix("SSHMon:abc:");
         Assert.Null(dpapi.Read("SSHMon:abc:pwd"));
 
+        // Canonical passphrase key matches BuildKey(prefix, "passphrase")
+        string prefix = CredentialKeyBuilder.BuildPrefix("srv-1", "10.0.0.1", 22, "root");
+        Assert.Equal(
+            CredentialKeyBuilder.BuildKey(prefix, "passphrase"),
+            CredentialKeyBuilder.BuildPassphraseKey(prefix, "/home/user/.ssh/id_ed25519"));
+
         Assert.True(LocalNetworkDiagnostics.IsPrivateOrLocalAddress("192.168.1.50"));
         Assert.True(LocalNetworkDiagnostics.IsPrivateOrLocalAddress("10.0.0.1"));
         Assert.True(LocalNetworkDiagnostics.IsPrivateOrLocalAddress("100.64.0.2"));
         Assert.False(LocalNetworkDiagnostics.IsPrivateOrLocalAddress("8.8.8.8"));
         Assert.NotNull(LocalNetworkDiagnostics.BuildHintForFailure("192.168.1.50"));
         Assert.Null(LocalNetworkDiagnostics.BuildHintForFailure("8.8.8.8"));
+    }
+
+    [Fact]
+    public void DpapiCredentialStore_PreservesCorruptFileAndCreatesBackupInsteadOfWiping()
+    {
+        string path = Path.Combine(_tempDir, "corrupt-creds.dpapi");
+        byte[] corruptPayload = Encoding.UTF8.GetBytes("not-valid-dpapi-or-json!!!");
+        File.WriteAllBytes(path, corruptPayload);
+
+        var store = new DpapiCredentialStore(path);
+
+        // Read returns null without destroying file and creates a .corrupt-* backup once
+        Assert.Null(store.Read("SSHMon:any:key"));
+        Assert.Equal(corruptPayload, File.ReadAllBytes(path));
+        string[] backups = Directory.GetFiles(_tempDir, "corrupt-creds.dpapi.corrupt-*");
+        Assert.Single(backups);
+        Assert.Equal(corruptPayload, File.ReadAllBytes(backups[0]));
+
+        // Save MUST fail safely (return false) and preserve original corrupt file instead of wiping
+        Assert.False(store.Save("SSHMon:new:key", "new-secret"));
+        Assert.Equal(corruptPayload, File.ReadAllBytes(path));
+        // Still only 1 backup created (not spammed on repeated operations)
+        Assert.Single(Directory.GetFiles(_tempDir, "corrupt-creds.dpapi.corrupt-*"));
     }
 
     private static void UpdateMax(ref int target, int candidate)

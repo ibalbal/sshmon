@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -155,6 +156,7 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
 
     private volatile bool _isConnected;
     private volatile bool _explicitCloseRequested;
+    private int _disposed;
     private int _cols = 80;
     private int _rows = 24;
     private ulong _receivedBytes;
@@ -181,6 +183,8 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
 
     public async Task ConnectAsync(int cols, int rows, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
         await DisconnectAsync(cancellationToken).ConfigureAwait(false);
         _cols = Math.Max(2, cols);
         _rows = Math.Max(1, rows);
@@ -189,32 +193,68 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
 
         RaiseStatus(TerminalTransportStatus.Connecting, $"Connecting to Mesh peer {_options.PeerNodeId}...");
 
-        // Perform initial handshake synchronously so connection errors surface immediately to caller
-        var initial = await OpenBridgeAsync(isResumeAttempt: false, cancellationToken).ConfigureAwait(false);
-        _socket = initial.Socket;
-        _stream = initial.Stream;
-        _isConnected = true;
-        RaiseStatus(TerminalTransportStatus.Connected, $"Connected ({RouteLabel})");
+        try
+        {
+            // Perform initial handshake synchronously so connection errors surface immediately to caller
+            var initial = await OpenBridgeAsync(isResumeAttempt: false, cancellationToken).ConfigureAwait(false);
+            _socket = initial.Socket;
+            _stream = initial.Stream;
+            _isConnected = true;
+            RaiseStatus(TerminalTransportStatus.Connected, $"Connected ({RouteLabel})");
 
-        _sessionCts = new CancellationTokenSource();
-        _sessionLoopTask = Task.Run(() => RunSessionWithResumeAsync(initial.PrefetchedBytes, _sessionCts.Token), CancellationToken.None);
+            _sessionCts = new CancellationTokenSource();
+            _sessionLoopTask = Task.Run(() => RunSessionWithResumeAsync(initial.PrefetchedBytes, _sessionCts.Token), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _isConnected = false;
+            CloseCurrentSocket();
+            RaiseStatus(TerminalTransportStatus.Failed, ex.Message);
+            throw;
+        }
     }
 
     public async Task SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
-        if (!_isConnected || data.IsEmpty)
+        if (!_isConnected || data.IsEmpty || Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
         const int maxChunk = 32 * 1024;
-        int offset = 0;
-        while (offset < data.Length)
+        bool acquired = false;
+        try
         {
-            int len = Math.Min(maxChunk, data.Length - offset);
-            byte[] frame = MeshPtyFrameCodec.EncodeFrame(MeshPtyFrameCodec.FrameData, data.Span.Slice(offset, len));
-            await WriteFrameLockedAsync(frame, cancellationToken).ConfigureAwait(false);
-            offset += len;
+            await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            acquired = true;
+
+            var stream = _stream;
+            if (stream is null || !_isConnected)
+            {
+                return;
+            }
+
+            // Hold _writeLock across the entire payload so 32 KiB chunks never interleave mid-UTF-8 sequence
+            int offset = 0;
+            while (offset < data.Length)
+            {
+                int len = Math.Min(maxChunk, data.Length - offset);
+                byte[] frame = MeshPtyFrameCodec.EncodeFrame(MeshPtyFrameCodec.FrameData, data.Span.Slice(offset, len));
+                await stream.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
+                offset += len;
+            }
+
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try { _writeLock.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -222,7 +262,7 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
     {
         _cols = Math.Max(2, cols);
         _rows = Math.Max(1, rows);
-        if (!_isConnected)
+        if (!_isConnected || Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
@@ -242,7 +282,7 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
         _explicitCloseRequested = true;
         bool wasConnected = _isConnected;
 
-        if (_isConnected && !string.IsNullOrEmpty(SessionId))
+        if (_isConnected && !string.IsNullOrEmpty(SessionId) && Volatile.Read(ref _disposed) == 0)
         {
             try
             {
@@ -257,14 +297,23 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
 
         _isConnected = false;
 
-        if (_sessionCts is not null)
+        var cts = _sessionCts;
+        _sessionCts = null;
+        if (cts is not null)
         {
-            try { await _sessionCts.CancelAsync().ConfigureAwait(false); } catch { }
-            _sessionCts.Dispose();
-            _sessionCts = null;
+            try { await cts.CancelAsync().ConfigureAwait(false); } catch { }
         }
 
         CloseCurrentSocket();
+
+        var loopTask = _sessionLoopTask;
+        _sessionLoopTask = null;
+        if (loopTask is not null)
+        {
+            try { await loopTask.WaitAsync(TimeSpan.FromMilliseconds(800)).ConfigureAwait(false); } catch { }
+        }
+
+        try { cts?.Dispose(); } catch { }
 
         if (wasConnected)
         {
@@ -274,6 +323,11 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         await DisconnectAsync().ConfigureAwait(false);
         _writeLock.Dispose();
     }
@@ -398,7 +452,8 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
 
                 while (!ct.IsCancellationRequested)
                 {
-                    if (DateTimeOffset.UtcNow - disconnectStart > _options.MaxReconnectWindow)
+                    TimeSpan remaining = _options.MaxReconnectWindow - (DateTimeOffset.UtcNow - disconnectStart);
+                    if (remaining <= TimeSpan.Zero)
                     {
                         RaiseStatus(TerminalTransportStatus.Failed, "Mesh PTY session resume timed out.");
                         return;
@@ -410,19 +465,34 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
                     }
                     else
                     {
-                        await Task.Delay(backoff, ct).ConfigureAwait(false);
+                        TimeSpan delay = backoff < remaining ? backoff : remaining;
+                        await Task.Delay(delay, ct).ConfigureAwait(false);
                     }
+
+                    remaining = _options.MaxReconnectWindow - (DateTimeOffset.UtcNow - disconnectStart);
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        RaiseStatus(TerminalTransportStatus.Failed, "Mesh PTY session resume timed out.");
+                        return;
+                    }
+
+                    // Bound each resume attempt so a hung connect/handshake cannot outlive MaxReconnectWindow
+                    TimeSpan perAttemptCap = TimeSpan.FromSeconds(10);
+                    TimeSpan attemptTimeout = remaining < perAttemptCap ? remaining : perAttemptCap;
 
                     try
                     {
-                        var resumed = await OpenBridgeAsync(isResumeAttempt: true, ct).ConfigureAwait(false);
+                        using var attemptConnectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        attemptConnectCts.CancelAfter(attemptTimeout);
+
+                        var resumed = await OpenBridgeAsync(isResumeAttempt: true, attemptConnectCts.Token).ConfigureAwait(false);
                         if (!resumed.Resumed)
                         {
                             // Remote daemon restarted or does not support session resume
                             try
                             {
                                 byte[] closeFrame = MeshPtyFrameCodec.EncodeFrame(MeshPtyFrameCodec.FrameClose, ReadOnlySpan<byte>.Empty);
-                                await resumed.Stream.WriteAsync(closeFrame, ct).ConfigureAwait(false);
+                                await resumed.Stream.WriteAsync(closeFrame, attemptConnectCts.Token).ConfigureAwait(false);
                             }
                             catch { }
                             resumed.Stream.Dispose();
@@ -489,18 +559,33 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
 
     private async Task WriteFrameLockedAsync(byte[] frame, CancellationToken ct)
     {
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        bool acquired = false;
         try
         {
-            if (_stream is not null && _isConnected)
+            await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+            acquired = true;
+
+            var stream = _stream;
+            if (stream is not null && _isConnected)
             {
-                await _stream.WriteAsync(frame, ct).ConfigureAwait(false);
-                await _stream.FlushAsync(ct).ConfigureAwait(false);
+                await stream.WriteAsync(frame, ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
             }
+        }
+        catch (ObjectDisposedException)
+        {
         }
         finally
         {
-            _writeLock.Release();
+            if (acquired)
+            {
+                try { _writeLock.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -518,9 +603,10 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
         string? controlToken = ResolveControlToken(_options);
 
         Socket socket = await ConnectControlSocketAsync(resolvedEndpoint, ct).ConfigureAwait(false);
+        NetworkStream? stream = null;
         try
         {
-            var stream = new NetworkStream(socket, ownsSocket: false);
+            stream = new NetworkStream(socket, ownsSocket: false);
             string httpReq = BuildUpgradeRequest(
                 _options.PeerNodeId,
                 _cols,
@@ -538,8 +624,6 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
             if (statusCode != 101)
             {
                 string detail = Encoding.UTF8.GetString(leftover).Trim();
-                stream.Dispose();
-                socket.Dispose();
                 throw new IOException($"Mesh bridge rejected (HTTP {statusCode}): {detail}");
             }
 
@@ -556,6 +640,7 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
         }
         catch
         {
+            try { stream?.Dispose(); } catch { }
             try { socket.Dispose(); } catch { }
             throw;
         }
@@ -682,26 +767,117 @@ public sealed class MeshPeerPtyTransport : ITerminalTransport
             trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
         {
             var uri = new Uri(trimmed);
-            var tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            await tcp.ConnectAsync(uri.Host, uri.Port, ct).ConfigureAwait(false);
-            return tcp;
+            return await ConnectTcpHostPortAsync(uri.DnsSafeHost, uri.Port, ct).ConfigureAwait(false);
         }
 
-        // Support `127.0.0.1:port` or `localhost:port`
-        int colonIdx = trimmed.LastIndexOf(':');
-        if (colonIdx > 1 && !trimmed.Contains('\\') && !trimmed.Contains('/') &&
-            int.TryParse(trimmed[(colonIdx + 1)..], out int port))
+        // Support `[::1]:port`, `127.0.0.1:port`, or `localhost:port`
+        if (TryParseHostPortEndpoint(trimmed, out string host, out int port))
         {
-            string host = trimmed[..colonIdx];
-            var tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-            await tcp.ConnectAsync(host, port, ct).ConfigureAwait(false);
-            return tcp;
+            return await ConnectTcpHostPortAsync(host, port, ct).ConfigureAwait(false);
         }
 
         // Native Windows 10+ / .NET 8 Unix Domain Socket
         var unix = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        await unix.ConnectAsync(new UnixDomainSocketEndPoint(trimmed), ct).ConfigureAwait(false);
-        return unix;
+        try
+        {
+            await unix.ConnectAsync(new UnixDomainSocketEndPoint(trimmed), ct).ConfigureAwait(false);
+            return unix;
+        }
+        catch
+        {
+            try { unix.Dispose(); } catch { }
+            throw;
+        }
+    }
+
+    private static bool TryParseHostPortEndpoint(string endpoint, out string host, out int port)
+    {
+        host = string.Empty;
+        port = 0;
+
+        if (endpoint.Contains('\\') || endpoint.Contains('/'))
+        {
+            return false;
+        }
+
+        if (endpoint.StartsWith('['))
+        {
+            int closeBracket = endpoint.IndexOf(']');
+            if (closeBracket > 1 &&
+                closeBracket + 2 < endpoint.Length &&
+                endpoint[closeBracket + 1] == ':' &&
+                int.TryParse(endpoint[(closeBracket + 2)..], out int ipv6Port) &&
+                ipv6Port is > 0 and <= 65535)
+            {
+                host = endpoint[1..closeBracket];
+                port = ipv6Port;
+                return true;
+            }
+            return false;
+        }
+
+        int colonIdx = endpoint.LastIndexOf(':');
+        if (colonIdx > 1 &&
+            endpoint.IndexOf(':') == colonIdx &&
+            int.TryParse(endpoint[(colonIdx + 1)..], out int parsedPort) &&
+            parsedPort is > 0 and <= 65535)
+        {
+            host = endpoint[..colonIdx];
+            port = parsedPort;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static async Task<Socket> ConnectTcpHostPortAsync(string host, int port, CancellationToken ct)
+    {
+        string cleanHost = host.Trim();
+        if (cleanHost.StartsWith('[') && cleanHost.EndsWith(']'))
+        {
+            cleanHost = cleanHost[1..^1];
+        }
+
+        if (IPAddress.TryParse(cleanHost, out var ip))
+        {
+            var endPoint = new IPEndPoint(ip, port);
+            var tcp = new Socket(endPoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await tcp.ConnectAsync(endPoint, ct).ConfigureAwait(false);
+                return tcp;
+            }
+            catch
+            {
+                try { tcp.Dispose(); } catch { }
+                throw;
+            }
+        }
+
+        IPAddress[] addresses = await Dns.GetHostAddressesAsync(cleanHost, ct).ConfigureAwait(false);
+        Exception? lastError = null;
+        foreach (var addr in addresses)
+        {
+            var endPoint = new IPEndPoint(addr, port);
+            var tcp = new Socket(endPoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await tcp.ConnectAsync(endPoint, ct).ConfigureAwait(false);
+                return tcp;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                lastError = ex;
+                try { tcp.Dispose(); } catch { }
+            }
+            catch
+            {
+                try { tcp.Dispose(); } catch { }
+                throw;
+            }
+        }
+
+        throw lastError ?? new SocketException((int)SocketError.HostNotFound);
     }
 
     private static async Task<(int StatusCode, Dictionary<string, string> Headers, byte[] Leftover)> ReadHttpUpgradeResponseAsync(

@@ -726,6 +726,9 @@ public sealed record AlertRulesConfig
     [JsonPropertyName("maximumSampleAgeSeconds")]
     public double MaximumSampleAgeSeconds { get; init; } = 10;
 
+    [JsonPropertyName("toastNotificationsEnabled")]
+    public bool ToastNotificationsEnabled { get; init; } = true;
+
     public AlertRulesConfig Sanitize() => this with
     {
         CpuThreshold = double.IsFinite(CpuThreshold) ? Math.Clamp(CpuThreshold, 1, 100) : 90,

@@ -89,6 +89,10 @@ public sealed class MeshIpcClient : IMeshIpcClient, IDisposable
     private readonly string? _controlTokenPath;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+    private readonly object _tokenLock = new();
+    private string? _cachedToken;
+    private DateTime _cachedTokenWriteUtc;
+    private bool _hasCachedToken;
 
     public string SocketPath => _socketPath;
 
@@ -123,10 +127,20 @@ public sealed class MeshIpcClient : IMeshIpcClient, IDisposable
                     }
                 }
 
+                UnixDomainSocketEndPoint unixEndPoint;
+                try
+                {
+                    unixEndPoint = new UnixDomainSocketEndPoint(_socketPath);
+                }
+                catch (ArgumentOutOfRangeException ex)
+                {
+                    throw new MeshIpcException(MeshIpcErrorCode.InvalidSocketPath, "本地组网控制套接字路径过长或无效。", inner: ex);
+                }
+
                 var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
                 try
                 {
-                    await socket.ConnectAsync(new UnixDomainSocketEndPoint(_socketPath), ct).ConfigureAwait(false);
+                    await socket.ConnectAsync(unixEndPoint, ct).ConfigureAwait(false);
                     return new NetworkStream(socket, ownsSocket: true);
                 }
                 catch
@@ -198,21 +212,52 @@ public sealed class MeshIpcClient : IMeshIpcClient, IDisposable
         }
     }
 
-    private string? ReadControlToken()
+    private string? ReadControlToken(bool forceRefresh = false)
     {
-        if (string.IsNullOrWhiteSpace(_controlTokenPath) || !File.Exists(_controlTokenPath))
+        if (string.IsNullOrWhiteSpace(_controlTokenPath))
         {
             return null;
         }
 
-        try
+        lock (_tokenLock)
         {
-            string token = File.ReadAllText(_controlTokenPath, Encoding.UTF8).Trim();
-            return string.IsNullOrEmpty(token) ? null : token;
+            try
+            {
+                var info = new FileInfo(_controlTokenPath);
+                if (!info.Exists)
+                {
+                    _cachedToken = null;
+                    _cachedTokenWriteUtc = default;
+                    _hasCachedToken = false;
+                    return null;
+                }
+
+                DateTime writeUtc = info.LastWriteTimeUtc;
+                if (!forceRefresh && _hasCachedToken && writeUtc == _cachedTokenWriteUtc)
+                {
+                    return _cachedToken;
+                }
+
+                string token = File.ReadAllText(_controlTokenPath, Encoding.UTF8).Trim();
+                _cachedToken = string.IsNullOrEmpty(token) ? null : token;
+                _cachedTokenWriteUtc = writeUtc;
+                _hasCachedToken = true;
+                return _cachedToken;
+            }
+            catch
+            {
+                return _hasCachedToken ? _cachedToken : null;
+            }
         }
-        catch
+    }
+
+    private void InvalidateCachedToken()
+    {
+        lock (_tokenLock)
         {
-            return null;
+            _hasCachedToken = false;
+            _cachedTokenWriteUtc = default;
+            _cachedToken = null;
         }
     }
 
@@ -300,50 +345,85 @@ public sealed class MeshIpcClient : IMeshIpcClient, IDisposable
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
-        using var req = new HttpRequestMessage(method, path);
-        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (ReadControlToken() is string token)
-        {
-            req.Headers.TryAddWithoutValidation("X-SSHMon-Control-Token", token);
-        }
-
-        if (body is not null)
-        {
-            byte[] payload = JsonSerializer.SerializeToUtf8Bytes(body, JsonOptions);
-            req.Content = new ByteArrayContent(payload);
-            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        }
+        byte[]? serializedBody = body is not null
+            ? JsonSerializer.SerializeToUtf8Bytes(body, JsonOptions)
+            : null;
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(timeout);
 
-        HttpResponseMessage response;
-        try
+        string? token = ReadControlToken(forceRefresh: false);
+
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            response = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
-        }
-        catch (MeshIpcException)
-        {
-            throw;
-        }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw MeshIpcException.TimedOut(ex);
-        }
-        catch (HttpRequestException ex)
-        {
-            if (ex.InnerException is SocketException se && se.SocketErrorCode == SocketError.AccessDenied)
+            using var req = new HttpRequestMessage(method, path);
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (!string.IsNullOrEmpty(token))
             {
-                throw new MeshIpcException(MeshIpcErrorCode.SocketPermissionDenied, "无权访问本地组网控制通道。", inner: ex);
+                req.Headers.TryAddWithoutValidation("X-SSHMon-Control-Token", token);
             }
 
-            throw MeshIpcException.DaemonUnavailable(ex);
-        }
+            if (serializedBody is not null)
+            {
+                req.Content = new ByteArrayContent(serializedBody);
+                req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            }
 
-        using (response)
-        {
-            byte[] responseBytes = await ReadBoundedResponseAsync(response, timeoutCts.Token).ConfigureAwait(false);
-            int statusCode = (int)response.StatusCode;
+            int statusCode;
+            byte[] responseBytes;
+            try
+            {
+                using var response = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+                statusCode = (int)response.StatusCode;
+                responseBytes = await ReadBoundedResponseAsync(response, timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (MeshIpcException)
+            {
+                throw;
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw new MeshIpcException(MeshIpcErrorCode.InvalidSocketPath, "本地组网控制套接字路径过长或无效。", inner: ex);
+            }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw MeshIpcException.TimedOut(ex);
+            }
+            catch (HttpRequestException ex)
+            {
+                if (ex.InnerException is MeshIpcException innerIpc)
+                {
+                    throw innerIpc;
+                }
+
+                if (ex.InnerException is ArgumentOutOfRangeException argEx)
+                {
+                    throw new MeshIpcException(MeshIpcErrorCode.InvalidSocketPath, "本地组网控制套接字路径过长或无效。", inner: argEx);
+                }
+
+                if (ex.InnerException is SocketException se && se.SocketErrorCode == SocketError.AccessDenied)
+                {
+                    throw new MeshIpcException(MeshIpcErrorCode.SocketPermissionDenied, "无权访问本地组网控制通道。", inner: ex);
+                }
+
+                throw MeshIpcException.DaemonUnavailable(ex);
+            }
+            catch (IOException ex)
+            {
+                throw MeshIpcException.DaemonUnavailable(ex);
+            }
+
+            // If daemon rotated control.token, refresh from disk once and retry on HTTP 401
+            if (statusCode == 401 && attempt == 0 && !string.IsNullOrWhiteSpace(_controlTokenPath))
+            {
+                InvalidateCachedToken();
+                string? refreshedToken = ReadControlToken(forceRefresh: true);
+                if (!string.IsNullOrEmpty(refreshedToken) && !string.Equals(refreshedToken, token, StringComparison.Ordinal))
+                {
+                    token = refreshedToken;
+                    continue;
+                }
+            }
 
             if (statusCode is >= 200 and < 300)
             {
@@ -391,6 +471,8 @@ public sealed class MeshIpcClient : IMeshIpcClient, IDisposable
                 statusCode,
                 string.IsNullOrEmpty(fallback) ? $"请求失败（HTTP {statusCode}）" : SshOutputSanitizer.CleanSingleLine(fallback));
         }
+
+        throw MeshIpcException.DaemonUnavailable();
     }
 
     private static async Task<byte[]> ReadBoundedResponseAsync(HttpResponseMessage response, CancellationToken ct)

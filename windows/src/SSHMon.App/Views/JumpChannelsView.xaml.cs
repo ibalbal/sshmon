@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,21 +10,34 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using Microsoft.Win32;
+using SSHMon.App.Shell;
 using SSHMon.App.ViewModels;
 using SSHMon.Core.Models;
 
 namespace SSHMon.App.Views;
 
 /// <summary>
-/// Master-Detail Jump Channels (ProxyJump) management view featuring a dynamic WPF Canvas/Path topology diagram,
-/// live independent auth test, host-key trust reset, credential cleanup, and guarded deletion.
+/// Master-Detail Jump Channels (ProxyJump) management view featuring a responsive WPF Canvas/Path topology diagram,
+/// explicit port validation, persisted-channel trust/credential security actions with inline confirmation,
+/// reduced-motion-aware flow animations cleanly stopped on unload, and reload-safe event subscriptions.
 /// </summary>
 public partial class JumpChannelsView : UserControl
 {
+    private enum PendingSecurityAction
+    {
+        None,
+        ResetTrust,
+        ForgetCredentials,
+        DeleteChannel
+    }
+
+    private readonly List<System.Windows.Shapes.Path> _animatedPaths = [];
     private IAppShellBridge? _bridge;
     private Guid? _selectedChannelId;
     private bool _isCreatingNew;
     private bool _suppressFormEvents;
+    private PendingSecurityAction _pendingAction = PendingSecurityAction.None;
+    private JumpChannel? _pendingTargetChannel;
 
     public JumpChannelsView()
     {
@@ -36,6 +50,7 @@ public partial class JumpChannelsView : UserControl
         {
             _suppressFormEvents = false;
         }
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
 
@@ -66,6 +81,16 @@ public partial class JumpChannelsView : UserControl
         }
 
         RebuildJumpList();
+    }
+
+    private JumpChannel? GetSelectedPersistedChannel()
+    {
+        if (_bridge is null || _isCreatingNew || !_selectedChannelId.HasValue)
+        {
+            return null;
+        }
+
+        return _bridge.JumpChannels.FirstOrDefault(c => c.Id == _selectedChannelId.Value);
     }
 
     private void OnCollectionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -123,15 +148,12 @@ public partial class JumpChannelsView : UserControl
             {
                 row.Background = Brushes.Transparent;
                 row.BorderBrush = Brushes.Transparent;
-            }
-
-            if (!isSelected)
-            {
                 row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "HoverBrush");
                 row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
             }
 
-            row.MouseLeftButtonUp += (_, _) => SelectChannel(ch);
+            var capturedChannel = ch;
+            row.MouseLeftButtonUp += (_, _) => SelectChannel(capturedChannel);
 
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
@@ -205,6 +227,7 @@ public partial class JumpChannelsView : UserControl
 
     private void SelectChannel(JumpChannel channel)
     {
+        ClearPendingConfirmation();
         _isCreatingNew = false;
         _selectedChannelId = channel.Id;
         PopulateForm(channel, isDraft: false);
@@ -216,6 +239,7 @@ public partial class JumpChannelsView : UserControl
 
     private void StartNewDraft()
     {
+        ClearPendingConfirmation();
         _isCreatingNew = true;
         _selectedChannelId = Guid.NewGuid();
         var draft = new JumpChannel
@@ -264,9 +288,41 @@ public partial class JumpChannelsView : UserControl
         }
     }
 
-    private JumpChannel BuildDraftFromForm()
+    private bool TryBuildDraftFromForm(out JumpChannel draft, out string? validationError)
     {
-        int port = int.TryParse(PortBox.Text.Trim(), out int p) ? p : 22;
+        string portText = PortBox.Text.Trim();
+        if (!int.TryParse(portText, out int port) || port < 1 || port > 65535)
+        {
+            draft = new JumpChannel();
+            validationError = "跳板端口必须为 1–65535 之间的整数。";
+            return false;
+        }
+
+        var auth = AuthCombo.SelectedIndex switch
+        {
+            1 => SshAuthenticationMethod.Password,
+            2 => SshAuthenticationMethod.PrivateKey,
+            _ => SshAuthenticationMethod.Automatic
+        };
+
+        draft = new JumpChannel
+        {
+            Id = _selectedChannelId ?? Guid.NewGuid(),
+            Name = NameBox.Text.Trim(),
+            Host = HostBox.Text.Trim(),
+            Port = port,
+            Username = UsernameBox.Text.Trim(),
+            Authentication = auth,
+            IdentityFile = IdentityFileBox.Text.Trim()
+        };
+
+        validationError = draft.Validate();
+        return validationError is null;
+    }
+
+    private JumpChannel BuildPreviewDraftFromForm()
+    {
+        int port = int.TryParse(PortBox.Text.Trim(), out int p) && p is >= 1 and <= 65535 ? p : 22;
         var auth = AuthCombo.SelectedIndex switch
         {
             1 => SshAuthenticationMethod.Password,
@@ -294,15 +350,17 @@ public partial class JumpChannelsView : UserControl
 
     private void UpdateGuardAndTopology()
     {
-        var draft = BuildDraftFromForm();
-        var linked = _isCreatingNew ? [] : GetLinkedHosts(draft.Id);
+        var previewDraft = BuildPreviewDraftFromForm();
+        var persisted = GetSelectedPersistedChannel();
+        var linked = persisted is null ? [] : GetLinkedHosts(persisted.Id);
 
         TopologySubtitleText.Text = $"{linked.Count} 台关联内网服务器";
 
-        BtnResetTrust.IsEnabled = !_isCreatingNew;
-        BtnForgetCreds.IsEnabled = !_isCreatingNew;
+        bool hasPersisted = persisted is not null;
+        BtnResetTrust.IsEnabled = hasPersisted;
+        BtnForgetCreds.IsEnabled = hasPersisted;
 
-        if (_isCreatingNew)
+        if (!hasPersisted)
         {
             BtnDeleteJump.IsEnabled = false;
             DeleteBlockedHint.Visibility = Visibility.Collapsed;
@@ -313,7 +371,7 @@ public partial class JumpChannelsView : UserControl
             DeleteBlockedHint.Visibility = Visibility.Visible;
             string names = string.Join("、", linked.Take(3).Select(h => h.DisplayName));
             if (linked.Count > 3) names += $" 等 {linked.Count} 台";
-            DeleteBlockedText.Text = $"⚠ 当前有 {linked.Count} 台服务器正在使用此跳板（{names}），请先在服务器配置中解除关联后再删除。";
+            DeleteBlockedText.Text = $"当前有 {linked.Count} 台服务器正在使用此跳板（{names}），请先在服务器配置中解除关联后再删除。";
         }
         else
         {
@@ -321,7 +379,7 @@ public partial class JumpChannelsView : UserControl
             DeleteBlockedHint.Visibility = Visibility.Collapsed;
         }
 
-        RenderTopologyCanvas(draft, linked);
+        RenderTopologyCanvas(previewDraft, linked);
     }
 
     private void OnTopologyCanvasSizeChanged(object sender, SizeChangedEventArgs e)
@@ -329,28 +387,47 @@ public partial class JumpChannelsView : UserControl
         UpdateGuardAndTopology();
     }
 
+    private void StopTopologyAnimations()
+    {
+        foreach (var path in _animatedPaths)
+        {
+            path.BeginAnimation(Shape.StrokeDashOffsetProperty, null);
+        }
+        _animatedPaths.Clear();
+    }
+
     private void RenderTopologyCanvas(JumpChannel jump, List<IHostCardState> linkedHosts)
     {
+        StopTopologyAnimations();
         TopologyCanvas.Children.Clear();
+
         double w = TopologyCanvas.ActualWidth;
         double h = TopologyCanvas.ActualHeight;
-        if (w < 120 || h < 80) return;
+        if (w < 160 || h < 80) return;
 
-        double leftNodeW = 148;
-        double midNodeW = 172;
-        double rightNodeW = 176;
+        // Responsive proportional layout that never clips even at 960px window width (~540px canvas width)
+        double padX = Math.Clamp(w * 0.025, 8, 18);
+        double usable = Math.Max(220, w - padX * 2);
+        double targetGap = Math.Clamp(usable * 0.08, 20, 52);
+        double nodesBudget = Math.Max(160, usable - targetGap * 2);
 
-        double leftX = 18;
-        double rightX = Math.Max(leftX + leftNodeW + midNodeW + 72, w - rightNodeW - 18);
-        double midX = (leftX + leftNodeW + rightX - midNodeW) / 2.0;
+        double leftNodeW = Math.Clamp(nodesBudget * 0.28, 92, 150);
+        double midNodeW = Math.Clamp(nodesBudget * 0.34, 108, 174);
+        double rightNodeW = Math.Clamp(nodesBudget - leftNodeW - midNodeW, 108, 184);
+
+        double actualGap = Math.Max(14, (w - padX * 2 - leftNodeW - midNodeW - rightNodeW) / 2.0);
+        double leftX = padX;
+        double midX = leftX + leftNodeW + actualGap;
+        double rightX = midX + midNodeW + actualGap;
         double centerY = h / 2.0;
+
+        bool allowMotion = !Win32WindowInterop.IsReducedMotionEnabled();
 
         // 1. Local Windows Node (Blue semantic)
         var localCard = BuildTopologyNode(
             "本机 Windows",
             Environment.MachineName,
             "BlueBrush",
-            "BlueSoftBrush",
             leftNodeW);
         Canvas.SetLeft(localCard, leftX);
         Canvas.SetTop(localCard, centerY - 26);
@@ -362,17 +439,16 @@ public partial class JumpChannelsView : UserControl
             jumpTitle,
             jumpSub,
             "MintBrush",
-            "MintSoftBrush",
             midNodeW);
         Canvas.SetLeft(jumpCard, midX);
         Canvas.SetTop(jumpCard, centerY - 26);
 
-        // Animated link: Local -> Jump
+        // Link: Local -> Jump
         DrawCurvedArrow(
             new Point(leftX + leftNodeW, centerY),
             new Point(midX, centerY),
             "BlueBrush",
-            animateFlow: true);
+            animateFlow: allowMotion);
 
         // 3. Target Internal Servers (Copper / Mint semantic)
         if (linkedHosts.Count == 0)
@@ -381,7 +457,6 @@ public partial class JumpChannelsView : UserControl
                 "暂未关联内网主机",
                 "可在添加服务器时选择此跳板",
                 "TextMutedBrush",
-                "CardElevatedBrush",
                 rightNodeW,
                 dashed: true);
             Canvas.SetLeft(emptyNode, rightX);
@@ -399,14 +474,14 @@ public partial class JumpChannelsView : UserControl
         {
             int visibleCount = Math.Min(linkedHosts.Count, 4);
             double nodeH = 34;
-            double gap = 7;
-            double totalH = visibleCount * nodeH + (visibleCount - 1) * gap;
+            double vGap = 7;
+            double totalH = visibleCount * nodeH + (visibleCount - 1) * vGap;
             double startY = Math.Max(8, (h - totalH) / 2.0);
 
             for (int i = 0; i < visibleCount; i++)
             {
                 var host = linkedHosts[i];
-                double y = startY + i * (nodeH + gap);
+                double y = startY + i * (nodeH + vGap);
                 double targetCenterY = y + nodeH / 2.0;
 
                 bool isOverflowSlot = i == 3 && linkedHosts.Count > 4;
@@ -417,17 +492,14 @@ public partial class JumpChannelsView : UserControl
                 string accent = isOverflowSlot ? "CopperBrush"
                     : host.HasAlert ? "CopperBrush"
                     : host.IsOnline ? "MintBrush" : "TextMutedBrush";
-                string soft = isOverflowSlot ? "CopperSoftBrush"
-                    : host.HasAlert ? "CopperSoftBrush"
-                    : host.IsOnline ? "MintSoftBrush" : "CardElevatedBrush";
 
                 DrawCurvedArrow(
                     new Point(midX + midNodeW, centerY),
                     new Point(rightX, targetCenterY),
                     accent,
-                    animateFlow: host.IsOnline && !isOverflowSlot);
+                    animateFlow: allowMotion && host.IsOnline && !isOverflowSlot);
 
-                var targetNode = BuildCompactTargetNode(title, sub, accent, soft, rightNodeW, nodeH);
+                var targetNode = BuildCompactTargetNode(title, sub, accent, rightNodeW, nodeH);
                 Canvas.SetLeft(targetNode, rightX);
                 Canvas.SetTop(targetNode, y);
                 TopologyCanvas.Children.Add(targetNode);
@@ -451,7 +523,7 @@ public partial class JumpChannelsView : UserControl
         var geo = new PathGeometry();
         geo.Figures.Add(fig);
 
-        var path = new Path
+        var path = new System.Windows.Shapes.Path
         {
             Data = geo,
             StrokeThickness = 1.6,
@@ -469,6 +541,7 @@ public partial class JumpChannelsView : UserControl
                 RepeatBehavior = RepeatBehavior.Forever
             };
             path.BeginAnimation(Shape.StrokeDashOffsetProperty, dashAnim);
+            _animatedPaths.Add(path);
         }
 
         TopologyCanvas.Children.Add(path);
@@ -487,7 +560,7 @@ public partial class JumpChannelsView : UserControl
         TopologyCanvas.Children.Add(arrow);
     }
 
-    private static Border BuildTopologyNode(string title, string subtitle, string accentKey, string softKey, double width, bool dashed = false)
+    private static Border BuildTopologyNode(string title, string subtitle, string accentKey, double width, bool dashed = false)
     {
         var border = new Border
         {
@@ -495,7 +568,7 @@ public partial class JumpChannelsView : UserControl
             Height = 52,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1.2),
-            Padding = new Thickness(10, 7, 10, 7)
+            Padding = new Thickness(9, 7, 9, 7)
         };
         border.SetResourceReference(Border.BackgroundProperty, "CardBrush");
         border.SetResourceReference(Border.BorderBrushProperty, accentKey);
@@ -505,14 +578,18 @@ public partial class JumpChannelsView : UserControl
         }
 
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var top = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var top = new Grid();
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0) };
+        var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         dot.SetResourceReference(Shape.FillProperty, accentKey);
+        Grid.SetColumn(dot, 0);
         top.Children.Add(dot);
 
-        var t = new TextBlock { Text = title, FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = width - 34 };
+        var t = new TextBlock { Text = title, FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         t.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        Grid.SetColumn(t, 1);
         top.Children.Add(t);
         sp.Children.Add(top);
 
@@ -525,7 +602,7 @@ public partial class JumpChannelsView : UserControl
         return border;
     }
 
-    private static Border BuildCompactTargetNode(string title, string subtitle, string accentKey, string softKey, double width, double height)
+    private static Border BuildCompactTargetNode(string title, string subtitle, string accentKey, double width, double height)
     {
         var border = new Border
         {
@@ -533,7 +610,7 @@ public partial class JumpChannelsView : UserControl
             Height = height,
             CornerRadius = new CornerRadius(7),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(9, 4, 9, 4)
+            Padding = new Thickness(8, 4, 8, 4)
         };
         border.SetResourceReference(Border.BackgroundProperty, "CardBrush");
         border.SetResourceReference(Border.BorderBrushProperty, accentKey);
@@ -542,7 +619,7 @@ public partial class JumpChannelsView : UserControl
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+        var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         dot.SetResourceReference(Shape.FillProperty, accentKey);
         Grid.SetColumn(dot, 0);
         grid.Children.Add(dot);
@@ -571,6 +648,7 @@ public partial class JumpChannelsView : UserControl
     private void OnFieldEdited(object sender, TextChangedEventArgs e)
     {
         if (_suppressFormEvents) return;
+        ValidationMessageText.Visibility = Visibility.Collapsed;
         UpdateGuardAndTopology();
     }
 
@@ -587,7 +665,18 @@ public partial class JumpChannelsView : UserControl
             Title = "选择跳板 SSH 私钥文件",
             Filter = "私钥文件 (*)|*|PEM / KEY (*.pem;*.key)|*.pem;*.key"
         };
-        if (dialog.ShowDialog() == true)
+
+        string sshDir = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".ssh");
+        if (Directory.Exists(sshDir))
+        {
+            dialog.InitialDirectory = sshDir;
+        }
+
+        var owner = Window.GetWindow(this);
+        bool? picked = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        if (picked == true)
         {
             IdentityFileBox.Text = dialog.FileName;
         }
@@ -597,11 +686,9 @@ public partial class JumpChannelsView : UserControl
     {
         if (_bridge is null) return;
 
-        var draft = BuildDraftFromForm();
-        string? validationError = draft.Validate();
-        if (validationError is not null)
+        if (!TryBuildDraftFromForm(out var draft, out string? validationError))
         {
-            ValidationMessageText.Text = validationError;
+            ValidationMessageText.Text = validationError ?? "跳板配置无效。";
             ValidationMessageText.Visibility = Visibility.Visible;
             return;
         }
@@ -615,8 +702,14 @@ public partial class JumpChannelsView : UserControl
             _selectedChannelId = draft.Id;
             FormHeaderText.Text = $"编辑跳板 · {draft.DisplayName}";
             FormDraftBadge.Text = "已保存";
+            ClearPendingConfirmation();
             RebuildJumpList();
             UpdateGuardAndTopology();
+        }
+        catch (Exception ex)
+        {
+            ValidationMessageText.Text = $"保存跳板配置失败：{ex.Message}";
+            ValidationMessageText.Visibility = Visibility.Visible;
         }
         finally
         {
@@ -628,11 +721,9 @@ public partial class JumpChannelsView : UserControl
     {
         if (_bridge is null) return;
 
-        var draft = BuildDraftFromForm();
-        string? validationError = draft.Validate();
-        if (validationError is not null)
+        if (!TryBuildDraftFromForm(out var draft, out string? validationError))
         {
-            ShowTestResult(validationError, success: false);
+            ShowTestResult(validationError ?? "请先修正跳板配置后再测试。", success: false);
             return;
         }
 
@@ -643,9 +734,13 @@ public partial class JumpChannelsView : UserControl
             var (success, message) = await _bridge.TestJumpChannelAsync(draft);
             ShowTestResult(message, success);
         }
+        catch (Exception ex)
+        {
+            ShowTestResult($"跳板认证测试异常：{ex.Message}", success: false);
+        }
         finally
         {
-            BtnTestJump.Content = "▶ 立即测试跳板认证";
+            BtnTestJump.Content = "立即测试跳板认证";
             BtnTestJump.IsEnabled = true;
         }
     }
@@ -659,32 +754,146 @@ public partial class JumpChannelsView : UserControl
         TestResultText.SetResourceReference(TextBlock.ForegroundProperty, success ? "MintBrush" : "CoralBrush");
     }
 
-    private async void OnResetTrustClick(object sender, RoutedEventArgs e)
+    private void RequestInlineConfirmation(PendingSecurityAction action, JumpChannel channel, string prompt, string confirmLabel)
     {
-        if (_bridge is null || _isCreatingNew) return;
-        var draft = BuildDraftFromForm();
-        await _bridge.ResetJumpTrustAsync(draft);
-        ShowTestResult($"已重置跳板 {draft.Host}:{draft.Port} 的已知主机指纹。", true);
+        _pendingAction = action;
+        _pendingTargetChannel = channel;
+        ConfirmActionText.Text = prompt;
+        BtnConfirmActionProceed.Content = confirmLabel;
+        ConfirmActionBanner.Visibility = Visibility.Visible;
     }
 
-    private async void OnForgetCredentialsClick(object sender, RoutedEventArgs e)
+    private void ClearPendingConfirmation()
     {
-        if (_bridge is null || _isCreatingNew) return;
-        var draft = BuildDraftFromForm();
-        await _bridge.ForgetJumpCredentialsAsync(draft);
-        ShowTestResult($"已从 Windows 凭据管理器清除跳板「{draft.DisplayName}」的缓存密码。", true);
+        _pendingAction = PendingSecurityAction.None;
+        _pendingTargetChannel = null;
+        if (ConfirmActionBanner is not null)
+        {
+            ConfirmActionBanner.Visibility = Visibility.Collapsed;
+        }
     }
 
-    private async void OnDeleteJumpClick(object sender, RoutedEventArgs e)
+    private void OnResetTrustClick(object sender, RoutedEventArgs e)
     {
-        if (_bridge is null || _isCreatingNew || !_selectedChannelId.HasValue) return;
-        if (GetLinkedHosts(_selectedChannelId.Value).Count > 0) return;
+        var persisted = GetSelectedPersistedChannel();
+        if (persisted is null) return;
 
-        await _bridge.DeleteJumpChannelAsync(_selectedChannelId.Value);
+        RequestInlineConfirmation(
+            PendingSecurityAction.ResetTrust,
+            persisted,
+            $"确认重置已保存跳板「{persisted.DisplayName}」({persisted.Host}:{persisted.Port}) 的已知 SSH 主机指纹？下次连接将重新提示核对。",
+            "确认重置");
+    }
+
+    private void OnForgetCredentialsClick(object sender, RoutedEventArgs e)
+    {
+        var persisted = GetSelectedPersistedChannel();
+        if (persisted is null) return;
+
+        RequestInlineConfirmation(
+            PendingSecurityAction.ForgetCredentials,
+            persisted,
+            $"确认从 Windows 凭据管理器清除已保存跳板「{persisted.DisplayName}」({persisted.Username}@{persisted.Host}:{persisted.Port}) 的缓存密码与口令？",
+            "确认清除");
+    }
+
+    private void OnDeleteJumpClick(object sender, RoutedEventArgs e)
+    {
+        var persisted = GetSelectedPersistedChannel();
+        if (persisted is null) return;
+        if (GetLinkedHosts(persisted.Id).Count > 0) return;
+
+        RequestInlineConfirmation(
+            PendingSecurityAction.DeleteChannel,
+            persisted,
+            $"确认永久删除跳板通道「{persisted.DisplayName}」({persisted.Host}:{persisted.Port})？此操作不可撤销。",
+            "确认删除");
+    }
+
+    private void OnCancelConfirmActionClick(object sender, RoutedEventArgs e)
+    {
+        ClearPendingConfirmation();
+    }
+
+    private async void OnConfirmActionProceedClick(object sender, RoutedEventArgs e)
+    {
+        if (_bridge is null || _pendingTargetChannel is null || _pendingAction == PendingSecurityAction.None)
+        {
+            ClearPendingConfirmation();
+            return;
+        }
+
+        var action = _pendingAction;
+        var target = _pendingTargetChannel;
+        BtnConfirmActionProceed.IsEnabled = false;
+        try
+        {
+            switch (action)
+            {
+                case PendingSecurityAction.ResetTrust:
+                    await _bridge.ResetJumpTrustAsync(target);
+                    ShowTestResult($"已重置跳板 {target.Host}:{target.Port} 的已知主机指纹。", true);
+                    break;
+                case PendingSecurityAction.ForgetCredentials:
+                    await _bridge.ForgetJumpCredentialsAsync(target);
+                    ShowTestResult($"已从 Windows 凭据管理器清除跳板「{target.DisplayName}」的缓存凭据。", true);
+                    break;
+                case PendingSecurityAction.DeleteChannel:
+                    if (GetLinkedHosts(target.Id).Count > 0)
+                    {
+                        ShowTestResult("该跳板仍有关联服务器，已取消删除。", false);
+                    }
+                    else
+                    {
+                        await _bridge.DeleteJumpChannelAsync(target.Id);
+                        ShowTestResult($"已删除跳板「{target.DisplayName}」。", true);
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowTestResult($"执行安全操作失败：{ex.Message}", false);
+        }
+        finally
+        {
+            BtnConfirmActionProceed.IsEnabled = true;
+            ClearPendingConfirmation();
+        }
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_bridge is not null)
+        {
+            _bridge.JumpChannels.CollectionChanged -= OnCollectionsChanged;
+            _bridge.Hosts.CollectionChanged -= OnCollectionsChanged;
+            _bridge.JumpChannels.CollectionChanged += OnCollectionsChanged;
+            _bridge.Hosts.CollectionChanged += OnCollectionsChanged;
+
+            if (!_isCreatingNew && (_selectedChannelId is null || _bridge.JumpChannels.All(c => c.Id != _selectedChannelId)))
+            {
+                if (_bridge.JumpChannels.Count > 0)
+                {
+                    SelectChannel(_bridge.JumpChannels[0]);
+                }
+                else
+                {
+                    StartNewDraft();
+                }
+            }
+            else
+            {
+                RebuildJumpList();
+                UpdateGuardAndTopology();
+            }
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        StopTopologyAnimations();
+        ClearPendingConfirmation();
         if (_bridge is not null)
         {
             _bridge.JumpChannels.CollectionChanged -= OnCollectionsChanged;

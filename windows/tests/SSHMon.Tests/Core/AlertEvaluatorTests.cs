@@ -86,4 +86,49 @@ public sealed class AlertEvaluatorTests
         // Stale sample (age 25s > 10s) cannot trigger recovery
         Assert.Empty(evaluator.Evaluate(new BasicHistorySample(hostId, t0.AddSeconds(5), session, memoryPercent: 10), t0.AddSeconds(30)));
     }
+
+    [Fact]
+    public async Task ThreadSafeUnderParallelEvaluateDisconnectAndRuleUpdates()
+    {
+        var evaluator = new AlertEvaluator([
+            new AlertRule(AlertMetric.Cpu, threshold: 80, consecutiveSamples: 2, cooldownSeconds: 10),
+            new AlertRule(AlertMetric.Memory, threshold: 85, consecutiveSamples: 2, cooldownSeconds: 10)
+        ]);
+
+        var hostIds = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToArray();
+        var t0 = new DateTimeOffset(2026, 11, 25, 12, 0, 0, TimeSpan.Zero);
+
+        var tasks = new List<Task>();
+        for (int w = 0; w < 8; w++)
+        {
+            int workerIdx = w;
+            tasks.Add(Task.Run(() =>
+            {
+                var session = Guid.NewGuid();
+                for (int i = 0; i < 200; i++)
+                {
+                    var ts = t0.AddSeconds(i);
+                    var hostId = hostIds[(workerIdx + i) % hostIds.Length];
+                    _ = evaluator.Evaluate(
+                        new BasicHistorySample(hostId, ts, session, cpuPercent: (i % 2 == 0) ? 95 : 40, memoryPercent: 90),
+                        ts);
+
+                    if (i % 25 == 0)
+                    {
+                        evaluator.Disconnect(hostId);
+                    }
+
+                    if (i % 40 == 0)
+                    {
+                        evaluator.Rules = [
+                            new AlertRule(AlertMetric.Cpu, threshold: 80, consecutiveSamples: 2, cooldownSeconds: 10),
+                            new AlertRule(AlertMetric.Memory, threshold: 85, consecutiveSamples: 2, cooldownSeconds: 10)
+                        ];
+                    }
+                }
+            }));
+        }
+
+        await Task.WhenAll(tasks);
+    }
 }

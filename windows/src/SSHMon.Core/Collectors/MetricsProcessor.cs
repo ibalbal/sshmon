@@ -189,7 +189,7 @@ public sealed partial class MetricsProcessor
     private int _clockTicks;
     private int _pageSize;
 
-    // Mutable working snapshot state (materialized into immutable MetricsSnapshot on return)
+    // Immutable replaced snapshot fields (never mutated in place once published into MetricsSnapshot)
     private bool _hasSnapshot;
     private DateTimeOffset _receivedAt;
     private double _serverUptime;
@@ -197,14 +197,14 @@ public sealed partial class MetricsProcessor
     private HostInfo? _host;
     private CpuUsage? _cpu;
     private MemoryUsage? _memory;
-    private List<NetworkInterfaceMetrics> _networks = [];
-    private List<DiskUsageMetrics> _disks = [];
-    private List<VolumeUsageMetrics> _volumes = [];
-    private List<TemperatureReading> _temperatures = [];
-    private List<ProcessUsageMetrics> _processes = [];
-    private List<ContainerUsageMetrics> _containers = [];
+    private IReadOnlyList<NetworkInterfaceMetrics> _networks = [];
+    private IReadOnlyList<DiskUsageMetrics> _disks = [];
+    private IReadOnlyList<VolumeUsageMetrics> _volumes = [];
+    private IReadOnlyList<TemperatureReading> _temperatures = [];
+    private IReadOnlyList<ProcessUsageMetrics> _processes = [];
+    private IReadOnlyList<ContainerUsageMetrics> _containers = [];
     private Dictionary<string, ModuleStatus> _modules = new(StringComparer.Ordinal);
-    private List<string> _diagnostics = [];
+    private IReadOnlyList<string> _diagnostics = [];
 
     public void Reset()
     {
@@ -374,12 +374,15 @@ public sealed partial class MetricsProcessor
                         _addresses = ParseAddresses(frame.InterfaceLines ?? []);
                         if (_networks.Count > 0)
                         {
+                            var updatedNetworks = new List<NetworkInterfaceMetrics>(_networks.Count);
                             for (int i = 0; i < _networks.Count; i++)
                             {
                                 var net = _networks[i];
                                 IReadOnlyList<string> addrs = _addresses.TryGetValue(net.Name, out var list) ? list.ToList() : [];
-                                _networks[i] = net with { Addresses = addrs };
+                                updatedNetworks.Add(net with { Addresses = addrs });
                             }
+
+                            _networks = updatedNetworks;
                         }
 
                         SetModuleStatus(
@@ -435,13 +438,13 @@ public sealed partial class MetricsProcessor
         string safe = Clean(message);
         if (!_diagnostics.Contains(safe))
         {
-            _diagnostics.Add(safe);
+            _diagnostics = [.. _diagnostics, safe];
         }
 
         return BuildSnapshot();
     }
 
-    public MetricsSnapshot? SlowChannelEnded(string message)
+    public MetricsSnapshot? SlowChannelEnded(string message, bool includeVolumes = false)
     {
         if (!_hasSnapshot)
         {
@@ -449,7 +452,10 @@ public sealed partial class MetricsProcessor
         }
 
         string safe = Clean(message);
-        foreach (string name in new[] { "temperatures", "processes", "containers", "volumes" })
+        string[] affected = includeVolumes
+            ? ["temperatures", "processes", "containers", "volumes"]
+            : ["temperatures", "processes", "containers"];
+        foreach (string name in affected)
         {
             if (_modules.TryGetValue(name, out var status)
                 && status.Availability is MetricAvailability.Available or MetricAvailability.WarmingUp or MetricAvailability.Stale)
@@ -468,14 +474,14 @@ public sealed partial class MetricsProcessor
         Host: _host,
         Cpu: _cpu,
         Memory: _memory,
-        Networks: _networks.ToList(),
-        Disks: _disks.ToList(),
-        Volumes: _volumes.ToList(),
-        Temperatures: _temperatures.ToList(),
-        Processes: _processes.ToList(),
-        Containers: _containers.ToList(),
+        Networks: _networks,
+        Disks: _disks,
+        Volumes: _volumes,
+        Temperatures: _temperatures,
+        Processes: _processes,
+        Containers: _containers,
         Modules: new Dictionary<string, ModuleStatus>(_modules, StringComparer.Ordinal),
-        Diagnostics: _diagnostics.ToList());
+        Diagnostics: _diagnostics);
 
     private void SetModuleStatus(
         string name,
@@ -528,21 +534,20 @@ public sealed partial class MetricsProcessor
             return null;
         }
 
-        var values = new List<ulong>(8);
-        for (int i = 1; i < fields.Length && values.Count < 8; i++)
+        int count = Math.Min(fields.Length - 1, 8);
+        ulong[] values = new ulong[count];
+        for (int i = 0; i < count; i++)
         {
-            if (ulong.TryParse(fields[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong v))
+            // Strict positional parsing: reject malformed lines instead of silently shifting columns
+            if (!ulong.TryParse(fields[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong v))
             {
-                values.Add(v);
+                return null;
             }
+
+            values[i] = v;
         }
 
-        if (values.Count < 4)
-        {
-            return null;
-        }
-
-        return (fields[0], values.ToArray());
+        return (fields[0], values);
     }
 
     private CpuUsage UpdateCpu(List<string> lines, string load)
@@ -709,21 +714,30 @@ public sealed partial class MetricsProcessor
 
             string name = line[..colon].Trim();
             string[] tokens = line[(colon + 1)..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var fields = new List<ulong>(tokens.Length);
-            foreach (string t in tokens)
-            {
-                if (ulong.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong v))
-                {
-                    fields.Add(v);
-                }
-            }
-
-            if (fields.Count < 16)
+            if (tokens.Length < 16)
             {
                 continue;
             }
 
-            ulong[] arr = fields.ToArray();
+            ulong[] arr = new ulong[tokens.Length];
+            bool malformed = false;
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                // Strict positional parsing: reject malformed lines instead of silently shifting columns
+                if (!ulong.TryParse(tokens[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong v))
+                {
+                    malformed = true;
+                    break;
+                }
+
+                arr[i] = v;
+            }
+
+            if (malformed)
+            {
+                continue;
+            }
+
             next[name] = arr;
             _networkCounters.TryGetValue(name, out var previous);
 
@@ -767,21 +781,26 @@ public sealed partial class MetricsProcessor
             }
 
             string name = fields[2];
-            var counters = new List<ulong>(fields.Length - 3);
-            for (int i = 3; i < fields.Length; i++)
+            int counterCount = fields.Length - 3;
+            ulong[] arr = new ulong[counterCount];
+            bool malformed = false;
+            for (int i = 0; i < counterCount; i++)
             {
-                if (ulong.TryParse(fields[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong v))
+                // Strict positional parsing: reject malformed lines instead of silently shifting columns
+                if (!ulong.TryParse(fields[i + 3], NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong v))
                 {
-                    counters.Add(v);
+                    malformed = true;
+                    break;
                 }
+
+                arr[i] = v;
             }
 
-            if (counters.Count < 11)
+            if (malformed || arr.Length < 11)
             {
                 continue;
             }
 
-            ulong[] arr = counters.ToArray();
             string key = $"{major}:{minor}:{name}";
             _diskCounters.TryGetValue(key, out var previous);
             next[key] = arr;

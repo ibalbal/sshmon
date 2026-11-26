@@ -414,7 +414,7 @@ public sealed record HostSnapshot
             return [];
         }
 
-        var list = points.ToList();
+        var list = points.Where(p => p is not null).ToList();
         if (list.Count <= limit)
         {
             return list;
@@ -449,8 +449,8 @@ public sealed record WatchCatalog
         SchemaVersion == 1
         && Hosts is not null
         && Hosts.Count <= MaximumHosts
-        && Hosts.Select(h => h.HostId).Distinct().Count() == Hosts.Count
-        && Hosts.All(h => h.IsValid);
+        && Hosts.All(h => h is not null && h.IsValid)
+        && Hosts.Select(h => h.HostId).Distinct().Count() == Hosts.Count;
 
     public byte[] Encode()
     {
@@ -501,7 +501,10 @@ public sealed record WatchCatalog
         {
             if (reader.TokenType == JsonTokenType.Number && reader.TryGetDouble(out double ms) && double.IsFinite(ms))
             {
-                return DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(ms));
+                double minMs = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+                double maxMs = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+                double clampedMs = Math.Clamp(ms, minMs, maxMs);
+                return DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(clampedMs));
             }
 
             if (reader.TokenType == JsonTokenType.String

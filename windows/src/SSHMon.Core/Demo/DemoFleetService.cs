@@ -641,4 +641,115 @@ public sealed class DemoVirtualSftp : ISftpFileSystem
         onProgress?.Invoke(new SftpTransferProgress(taskId, SftpTransferDirection.Download, localPath, remotePath, SftpTransferStatus.Completed, (ulong)bytes.Length, (ulong)bytes.Length));
         return taskId;
     }
+
+    public async Task<IReadOnlyList<Guid>> EnqueueUploadDirectoryAsync(
+        string localDirectoryPath,
+        string remoteParentDirectory,
+        UploadConflictResolution conflictResolution = UploadConflictResolution.Overwrite,
+        Action<SftpTransferProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(localDirectoryPath) || !Directory.Exists(localDirectoryPath))
+        {
+            throw SftpException.LocalFile("本地目录不存在。");
+        }
+
+        string trimmedLocal = localDirectoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string dirName = SftpPath.ValidateSingleName(Path.GetFileName(trimmedLocal));
+        string remoteRoot = SftpPath.Join(SftpPath.Normalize(remoteParentDirectory), dirName);
+
+        var taskIds = new List<Guid>();
+        await UploadDirectoryCoreAsync(new DirectoryInfo(trimmedLocal), remoteRoot, conflictResolution, onProgress, taskIds, 32, cancellationToken).ConfigureAwait(false);
+        return taskIds;
+    }
+
+    private async Task UploadDirectoryCoreAsync(
+        DirectoryInfo localDir,
+        string remoteDir,
+        UploadConflictResolution conflictResolution,
+        Action<SftpTransferProgress>? onProgress,
+        List<Guid> taskIds,
+        int remainingDepth,
+        CancellationToken ct)
+    {
+        if (remainingDepth < 0)
+        {
+            throw SftpException.LocalFile("本地目录层级过深，已中止递归上传。");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        await CreateDirectoryAsync(remoteDir, 0x1EDu, ct).ConfigureAwait(false);
+
+        foreach (var file in localDir.EnumerateFiles())
+        {
+            ct.ThrowIfCancellationRequested();
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            taskIds.Add(await EnqueueUploadAsync(file.FullName, remoteDir, conflictResolution, onProgress, ct).ConfigureAwait(false));
+        }
+
+        foreach (var subDir in localDir.EnumerateDirectories())
+        {
+            ct.ThrowIfCancellationRequested();
+            if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            string subName = SftpPath.ValidateSingleName(subDir.Name);
+            await UploadDirectoryCoreAsync(subDir, SftpPath.Join(remoteDir, subName), conflictResolution, onProgress, taskIds, remainingDepth - 1, ct).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<IReadOnlyList<Guid>> EnqueueDownloadDirectoryAsync(
+        string remoteDirectoryPath,
+        string localParentDirectory,
+        Action<SftpTransferProgress>? onProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string normRemote = SftpPath.Normalize(remoteDirectoryPath);
+        string folderName = normRemote == "/" ? "root" : SftpPath.ValidateSingleName(SftpPath.FileName(normRemote));
+        string localRoot = Path.GetFullPath(Path.Combine(localParentDirectory, folderName));
+        Directory.CreateDirectory(localRoot);
+
+        var taskIds = new List<Guid>();
+        await DownloadDirectoryCoreAsync(normRemote, localRoot, localRoot, onProgress, taskIds, 32, cancellationToken).ConfigureAwait(false);
+        return taskIds;
+    }
+
+    private async Task DownloadDirectoryCoreAsync(
+        string remoteDir,
+        string localDir,
+        string localRootFull,
+        Action<SftpTransferProgress>? onProgress,
+        List<Guid> taskIds,
+        int remainingDepth,
+        CancellationToken ct)
+    {
+        if (remainingDepth < 0)
+        {
+            throw SftpException.RemoteFailure("远端目录层级过深，已中止递归下载。");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var entries = await ListDirectoryAsync(remoteDir, ct).ConfigureAwait(false);
+        foreach (var entry in entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            string safeName = SftpPath.ValidateSingleName(entry.Name);
+            string localChild = SftpService.EnsurePathInsideRoot(localRootFull, Path.Combine(localDir, safeName));
+            if (entry.Kind == SftpEntryKind.Directory)
+            {
+                Directory.CreateDirectory(localChild);
+                await DownloadDirectoryCoreAsync(entry.Path, localChild, localRootFull, onProgress, taskIds, remainingDepth - 1, ct).ConfigureAwait(false);
+            }
+            else if (entry.Kind == SftpEntryKind.RegularFile)
+            {
+                taskIds.Add(await EnqueueDownloadAsync(entry.Path, localChild, onProgress, ct).ConfigureAwait(false));
+            }
+        }
+    }
 }

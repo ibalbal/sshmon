@@ -69,6 +69,8 @@ public static class SshUserConfigProxyProbe
             return Task.FromResult(false);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         string user = (username ?? string.Empty).Trim();
         string key = $"{user}@{trimmedHost}";
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -79,16 +81,22 @@ public static class SshUserConfigProxyProbe
 
         return Task.Run(async () =>
         {
-            bool result = await RunProbeAsync(trimmedHost, user, cancellationToken).ConfigureAwait(false);
-            Cache[key] = (result, DateTimeOffset.UtcNow.AddSeconds(30));
+            var (result, cacheable) = await RunProbeAsync(trimmedHost, user, cancellationToken).ConfigureAwait(false);
+            if (cacheable)
+            {
+                Cache[key] = (result, DateTimeOffset.UtcNow.AddSeconds(30));
+            }
+
             return result;
         }, cancellationToken);
     }
 
-    private static async Task<bool> RunProbeAsync(string host, string username, CancellationToken ct)
+    private static async Task<(bool DefinesProxy, bool Cacheable)> RunProbeAsync(string host, string username, CancellationToken ct)
     {
         try
         {
+            ct.ThrowIfCancellationRequested();
+
             var psi = new ProcessStartInfo
             {
                 FileName = "ssh",
@@ -110,7 +118,7 @@ public static class SshUserConfigProxyProbe
             using var proc = Process.Start(psi);
             if (proc is null)
             {
-                return false;
+                return (false, false);
             }
 
             try { proc.StandardInput.Close(); } catch { }
@@ -118,34 +126,47 @@ public static class SshUserConfigProxyProbe
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
 
-            Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            Task<string> stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
 
             try
             {
                 await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-                string stdout = await stdoutTask.ConfigureAwait(false);
-                _ = await stderrTask.ConfigureAwait(false);
+                string stdout = await stdoutTask.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+                _ = await stderrTask.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
                 if (proc.ExitCode != 0)
                 {
-                    return true; // fail safe: do not override when config probe failed
+                    return (true, false); // fail safe without poisoning cache
                 }
-                return OutputDefinesProxy(stdout);
+
+                return (OutputDefinesProxy(stdout), true);
             }
             catch (OperationCanceledException)
             {
                 try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-                return true; // fail safe on timeout
+                // Drain stdout/stderr after kill so streams and tasks finish cleanly without unobserved exceptions
+                try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromMilliseconds(150)).ConfigureAwait(false); } catch { }
+
+                if (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+
+                return (true, false); // fail safe on probe timeout, do not cache
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (System.ComponentModel.Win32Exception)
         {
             // OpenSSH ssh.exe is not installed on this Windows host.
-            return false;
+            return (false, true);
         }
         catch
         {
-            return true;
+            return (true, false);
         }
     }
 }

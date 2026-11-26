@@ -8,14 +8,21 @@
   <Color x:Key="PanelColor">#FFF4F6F9</Color>
   <Color x:Key="CardColor">#FFFFFFFF</Color>
   <Color x:Key="CardElevatedColor">#FFF7F9FC</Color>
-  <Color x:Key="TerminalBgColor">#FF12151A</Color>
+  <Color x:Key="TerminalBgColor">#FFF1F4F8</Color>
+  <Color x:Key="EditorBgColor">#FFFFFFFF</Color>
+  <Color x:Key="PopupBgColor">#FFFFFFFF</Color>
+  <Color x:Key="InputBgColor">#FFFFFFFF</Color>
   <Color x:Key="StatusBarColor">#FFEAEDF2</Color>
   <Color x:Key="OverlaySurfaceColor">#F5F4F6F9</Color>
 
   <Color x:Key="BorderColor">#140F172A</Color>
   <Color x:Key="BorderStrongColor">#260F172A</Color>
   <Color x:Key="HoverColor">#0A0F172A</Color>
+  <Color x:Key="PressedColor">#160F172A</Color>
   <Color x:Key="SelectedColor">#120F172A</Color>
+  <Color x:Key="ScrollThumbColor">#300F172A</Color>
+  <Color x:Key="ScrollThumbHoverColor">#550F172A</Color>
+  <Color x:Key="GridLineColor">#2E64748B</Color>
 
   <Color x:Key="TextPrimaryColor">#FF1C232B</Color>
   <Color x:Key="TextSecondaryColor">#FF4E5964</Color>
@@ -40,12 +47,19 @@
   <SolidColorBrush x:Key="CardBrush" Color="{StaticResource CardColor}"/>
   <SolidColorBrush x:Key="CardElevatedBrush" Color="{StaticResource CardElevatedColor}"/>
   <SolidColorBrush x:Key="TerminalBgBrush" Color="{StaticResource TerminalBgColor}"/>
+  <SolidColorBrush x:Key="EditorBgBrush" Color="{StaticResource EditorBgColor}"/>
+  <SolidColorBrush x:Key="PopupBgBrush" Color="{StaticResource PopupBgColor}"/>
+  <SolidColorBrush x:Key="InputBgBrush" Color="{StaticResource InputBgColor}"/>
   <SolidColorBrush x:Key="StatusBarBrush" Color="{StaticResource StatusBarColor}"/>
   <SolidColorBrush x:Key="OverlaySurfaceBrush" Color="{StaticResource OverlaySurfaceColor}"/>
   <SolidColorBrush x:Key="BorderBrushSubtle" Color="{StaticResource BorderColor}"/>
   <SolidColorBrush x:Key="BorderBrushStrong" Color="{StaticResource BorderStrongColor}"/>
   <SolidColorBrush x:Key="HoverBrush" Color="{StaticResource HoverColor}"/>
+  <SolidColorBrush x:Key="PressedBrush" Color="{StaticResource PressedColor}"/>
   <SolidColorBrush x:Key="SelectedBrush" Color="{StaticResource SelectedColor}"/>
+  <SolidColorBrush x:Key="ScrollThumbBrush" Color="{StaticResource ScrollThumbColor}"/>
+  <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="{StaticResource ScrollThumbHoverColor}"/>
+  <SolidColorBrush x:Key="GridLineBrush" Color="{StaticResource GridLineColor}"/>
   <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}"/>
   <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}"/>
   <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}"/>
@@ -59,4 +73,5 @@
   <SolidColorBrush x:Key="CopperSoftBrush" Color="{StaticResource CopperSoftColor}"/>
   <SolidColorBrush x:Key="CoralBrush" Color="{StaticResource CoralColor}"/>
   <SolidColorBrush x:Key="CoralSoftBrush" Color="{StaticResource CoralSoftColor}"/>
+  <SolidColorBrush x:Key="DangerSoftBrush" Color="{StaticResource CoralSoftColor}"/>
 </ResourceDictionary>

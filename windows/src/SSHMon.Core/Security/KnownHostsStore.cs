@@ -46,10 +46,13 @@ public sealed class KnownHostsStore
         ".ssh",
         "known_hosts");
 
-    public KnownHostsStore(string? appKnownHostsPath = null, bool includeUserKnownHosts = true)
+    public KnownHostsStore(
+        string? appKnownHostsPath = null,
+        bool includeUserKnownHosts = true,
+        string? userKnownHostsPath = null)
     {
         _appKnownHostsPath = appKnownHostsPath ?? DefaultAppKnownHostsPath;
-        _userKnownHostsPath = includeUserKnownHosts ? DefaultUserKnownHostsPath : null;
+        _userKnownHostsPath = includeUserKnownHosts ? (userKnownHostsPath ?? DefaultUserKnownHostsPath) : null;
     }
 
     public void EnsurePrepared()
@@ -112,6 +115,13 @@ public sealed class KnownHostsStore
         return port == 22 ? cleanHost : $"[{cleanHost}]:{port}";
     }
 
+    internal static string NormalizeKeyAlgorithm(string? keyAlgorithm) =>
+        (keyAlgorithm ?? string.Empty).Trim() switch
+        {
+            "rsa-sha2-256" or "rsa-sha2-512" => "ssh-rsa",
+            var other => other
+        };
+
     public HostKeyVerificationResult Verify(
         string host,
         int port,
@@ -122,54 +132,102 @@ public sealed class KnownHostsStore
         string lookup = !string.IsNullOrWhiteSpace(hostKeyAlias)
             ? hostKeyAlias.Trim().ToLowerInvariant()
             : NormalizeHostToken(host, port);
+        string normalizedAlg = NormalizeKeyAlgorithm(keyAlgorithm);
         string actualBase64 = Convert.ToBase64String(hostKeyBlob);
         string actualFingerprint = ComputeSha256Fingerprint(hostKeyBlob);
 
         lock (_lock)
         {
-            var matchedEntries = new List<KnownHostEntry>();
-            CollectMatchingEntries(_appKnownHostsPath, lookup, matchedEntries);
+            var appEntries = new List<KnownHostEntry>();
+            var userEntries = new List<KnownHostEntry>();
+            var revokedEntries = new List<KnownHostEntry>();
+
+            CollectMatchingEntries(_appKnownHostsPath, lookup, appEntries, revokedEntries);
             if (!string.IsNullOrEmpty(_userKnownHostsPath)
                 && string.IsNullOrWhiteSpace(hostKeyAlias)
                 && !string.Equals(_userKnownHostsPath, _appKnownHostsPath, StringComparison.OrdinalIgnoreCase))
             {
-                CollectMatchingEntries(_userKnownHostsPath, lookup, matchedEntries);
+                CollectMatchingEntries(_userKnownHostsPath, lookup, userEntries, revokedEntries);
             }
 
-            if (matchedEntries.Count == 0)
+            // Revoked host keys are always blocked, even if a matching non-revoked entry also exists.
+            foreach (var revoked in revokedEntries)
+            {
+                if (string.Equals(NormalizeKeyAlgorithm(revoked.KeyAlgorithm), normalizedAlg, StringComparison.Ordinal)
+                    && string.Equals(revoked.KeyBase64, actualBase64, StringComparison.Ordinal))
+                {
+                    return new HostKeyVerificationResult(
+                        HostKeyVerificationStatus.Changed,
+                        lookup,
+                        normalizedAlg,
+                        actualFingerprint,
+                        "REVOKED");
+                }
+            }
+
+            // App-managed known_hosts entries take precedence over stale conflicting entries in ~/.ssh/known_hosts
+            // (so after resetting trust + re-trusting in app, a stale user known_hosts entry cannot permanently block).
+            if (appEntries.Count > 0)
+            {
+                foreach (var entry in appEntries)
+                {
+                    if (string.Equals(NormalizeKeyAlgorithm(entry.KeyAlgorithm), normalizedAlg, StringComparison.Ordinal)
+                        && string.Equals(entry.KeyBase64, actualBase64, StringComparison.Ordinal))
+                    {
+                        return new HostKeyVerificationResult(
+                            HostKeyVerificationStatus.Matched,
+                            lookup,
+                            normalizedAlg,
+                            actualFingerprint,
+                            entry.FingerprintSha256);
+                    }
+                }
+
+                var sameAlgApp = appEntries.FirstOrDefault(e =>
+                    string.Equals(NormalizeKeyAlgorithm(e.KeyAlgorithm), normalizedAlg, StringComparison.Ordinal));
+                var conflictingApp = sameAlgApp ?? appEntries[0];
+
+                return new HostKeyVerificationResult(
+                    HostKeyVerificationStatus.Changed,
+                    lookup,
+                    normalizedAlg,
+                    actualFingerprint,
+                    conflictingApp.FingerprintSha256);
+            }
+
+            if (userEntries.Count == 0)
             {
                 return new HostKeyVerificationResult(
                     HostKeyVerificationStatus.Unknown,
                     lookup,
-                    keyAlgorithm,
+                    normalizedAlg,
                     actualFingerprint);
             }
 
-            foreach (var entry in matchedEntries)
+            foreach (var entry in userEntries)
             {
-                if (string.Equals(entry.KeyAlgorithm, keyAlgorithm, StringComparison.Ordinal)
+                if (string.Equals(NormalizeKeyAlgorithm(entry.KeyAlgorithm), normalizedAlg, StringComparison.Ordinal)
                     && string.Equals(entry.KeyBase64, actualBase64, StringComparison.Ordinal))
                 {
                     return new HostKeyVerificationResult(
                         HostKeyVerificationStatus.Matched,
                         lookup,
-                        keyAlgorithm,
+                        normalizedAlg,
                         actualFingerprint,
                         entry.FingerprintSha256);
                 }
             }
 
-            // Key exists for this host, check if same algorithm changed or any stored key conflicts
-            var sameAlg = matchedEntries.FirstOrDefault(e =>
-                string.Equals(e.KeyAlgorithm, keyAlgorithm, StringComparison.Ordinal));
-            var conflicting = sameAlg ?? matchedEntries[0];
+            var sameAlgUser = userEntries.FirstOrDefault(e =>
+                string.Equals(NormalizeKeyAlgorithm(e.KeyAlgorithm), normalizedAlg, StringComparison.Ordinal));
+            var conflictingUser = sameAlgUser ?? userEntries[0];
 
             return new HostKeyVerificationResult(
                 HostKeyVerificationStatus.Changed,
                 lookup,
-                keyAlgorithm,
+                normalizedAlg,
                 actualFingerprint,
-                conflicting.FingerprintSha256);
+                conflictingUser.FingerprintSha256);
         }
     }
 
@@ -183,6 +241,7 @@ public sealed class KnownHostsStore
         string lookup = !string.IsNullOrWhiteSpace(hostKeyAlias)
             ? hostKeyAlias.Trim().ToLowerInvariant()
             : NormalizeHostToken(host, port);
+        string normalizedAlg = NormalizeKeyAlgorithm(keyAlgorithm);
         string keyBase64 = Convert.ToBase64String(hostKeyBlob);
 
         lock (_lock)
@@ -192,9 +251,10 @@ public sealed class KnownHostsStore
             var filtered = new List<string>(lines.Count + 1);
             foreach (string line in lines)
             {
-                if (TryParseLine(line, out string patterns, out string alg, out _)
+                if (TryParseLine(line, out var marker, out string patterns, out string alg, out _)
+                    && marker == KnownHostMarker.None
                     && MatchesPatternList(patterns, lookup)
-                    && string.Equals(alg, keyAlgorithm, StringComparison.Ordinal))
+                    && string.Equals(NormalizeKeyAlgorithm(alg), normalizedAlg, StringComparison.Ordinal))
                 {
                     // Replace previous entry for the same host+algorithm
                     continue;
@@ -203,7 +263,7 @@ public sealed class KnownHostsStore
                 filtered.Add(line);
             }
 
-            filtered.Add($"{lookup} {keyAlgorithm} {keyBase64}");
+            filtered.Add($"{lookup} {normalizedAlg} {keyBase64}");
             WriteLinesAtomic(_appKnownHostsPath, filtered);
         }
     }
@@ -213,14 +273,41 @@ public sealed class KnownHostsStore
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(hostKeyAlias))
         {
+            // Strictly isolated: when an alias is given, ONLY remove entries matching that alias
+            // so direct-host entries for the same private IP are never wiped.
             targets.Add(hostKeyAlias.Trim().ToLowerInvariant());
         }
-
-        string trimmedHost = (host ?? string.Empty).Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(trimmedHost))
+        else
         {
-            targets.Add(trimmedHost);
-            targets.Add($"[{trimmedHost}]:{port}");
+            string normalized = NormalizeHostToken(host, port);
+            if (!string.IsNullOrEmpty(normalized))
+            {
+                targets.Add(normalized);
+            }
+
+            string cleanHost = (host ?? string.Empty).Trim().ToLowerInvariant();
+            if (cleanHost.StartsWith('[') && cleanHost.EndsWith(']'))
+            {
+                cleanHost = cleanHost[1..^1];
+            }
+
+            if (!string.IsNullOrEmpty(cleanHost))
+            {
+                if (port == 22)
+                {
+                    targets.Add(cleanHost);
+                    targets.Add($"[{cleanHost}]:22");
+                }
+                else
+                {
+                    targets.Add($"[{cleanHost}]:{port}");
+                }
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            return 0;
         }
 
         lock (_lock)
@@ -242,7 +329,8 @@ public sealed class KnownHostsStore
 
             foreach (string line in lines)
             {
-                if (TryParseLine(line, out string patterns, out _, out _)
+                if (TryParseLine(line, out var marker, out string patterns, out _, out _)
+                    && marker == KnownHostMarker.None
                     && targets.Any(t => MatchesPatternList(patterns, t)))
                 {
                     removed++;
@@ -261,7 +349,17 @@ public sealed class KnownHostsStore
         }
     }
 
-    private static void CollectMatchingEntries(string path, string lookupHost, List<KnownHostEntry> results)
+    private enum KnownHostMarker
+    {
+        None,
+        Revoked
+    }
+
+    private static void CollectMatchingEntries(
+        string path,
+        string lookupHost,
+        List<KnownHostEntry> normalResults,
+        List<KnownHostEntry> revokedResults)
     {
         if (!File.Exists(path))
         {
@@ -270,7 +368,7 @@ public sealed class KnownHostsStore
 
         foreach (string line in ReadAllLinesSafe(path))
         {
-            if (!TryParseLine(line, out string patterns, out string alg, out string keyBase64))
+            if (!TryParseLine(line, out var marker, out string patterns, out string alg, out string keyBase64))
             {
                 continue;
             }
@@ -283,7 +381,15 @@ public sealed class KnownHostsStore
             try
             {
                 byte[] blob = Convert.FromBase64String(keyBase64);
-                results.Add(new KnownHostEntry(patterns, alg, keyBase64, ComputeSha256Fingerprint(blob)));
+                var entry = new KnownHostEntry(patterns, alg, keyBase64, ComputeSha256Fingerprint(blob));
+                if (marker == KnownHostMarker.Revoked)
+                {
+                    revokedResults.Add(entry);
+                }
+                else
+                {
+                    normalResults.Add(entry);
+                }
             }
             catch (FormatException)
             {
@@ -292,8 +398,14 @@ public sealed class KnownHostsStore
         }
     }
 
-    private static bool TryParseLine(string rawLine, out string patterns, out string algorithm, out string keyBase64)
+    private static bool TryParseLine(
+        string rawLine,
+        out KnownHostMarker marker,
+        out string patterns,
+        out string algorithm,
+        out string keyBase64)
     {
+        marker = KnownHostMarker.None;
         patterns = string.Empty;
         algorithm = string.Empty;
         keyBase64 = string.Empty;
@@ -308,13 +420,16 @@ public sealed class KnownHostsStore
         int offset = 0;
         if (parts.Length >= 4 && parts[0].StartsWith('@'))
         {
-            // Skip @revoked / @cert-authority marker
             if (string.Equals(parts[0], "@revoked", StringComparison.OrdinalIgnoreCase))
             {
+                marker = KnownHostMarker.Revoked;
+                offset = 1;
+            }
+            else
+            {
+                // Skip @cert-authority and any unknown markers instead of treating CA keys as regular host keys
                 return false;
             }
-
-            offset = 1;
         }
 
         if (parts.Length - offset < 3)
@@ -454,7 +569,15 @@ public sealed class KnownHostsStore
             content += "\n";
         }
 
-        File.WriteAllText(temp, content, new UTF8Encoding(false));
-        File.Move(temp, path, overwrite: true);
+        try
+        {
+            File.WriteAllText(temp, content, new UTF8Encoding(false));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            throw;
+        }
     }
 }

@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace SSHMon.Terminal.Engine;
@@ -28,12 +29,22 @@ public sealed class VtParser
 
     public const int MaxOsc52DecodedBytes = 1024 * 1024; // 1 MiB strict security cap
     private const int MaxOscBufferBytes = 2 * 1024 * 1024; // Safety cap for OSC payloads
+    private const int OscTrimCapacityThreshold = 64 * 1024;
     private const int MaxCsiParams = 32;
 
     private readonly TerminalBuffer _buffer;
     private readonly List<byte> _oscBytes = new(256);
     private readonly StringBuilder _csiRaw = new(64);
     private readonly Stack<KittyKeyboardFlags> _kittyStack = new();
+
+    private volatile bool _applicationCursorKeys;
+    private volatile bool _applicationKeypad;
+    private volatile bool _bracketedPasteMode;
+    private volatile bool _focusReportingMode;
+    private volatile bool _sgrMouseMode;
+    private volatile int _mouseMode = (int)MouseTrackingMode.Off;
+    private volatile bool _synchronizedOutputActive;
+    private volatile int _activeKittyFlags;
 
     private State _state = State.Ground;
     private char _escapeIntermediate;
@@ -53,15 +64,15 @@ public sealed class VtParser
 
     public TerminalBuffer Buffer => _buffer;
 
-    // Active terminal modes
-    public bool ApplicationCursorKeys { get; private set; }
-    public bool ApplicationKeypad { get; private set; }
-    public bool BracketedPasteMode { get; private set; }
-    public bool FocusReportingMode { get; private set; }
-    public bool SgrMouseMode { get; private set; }
-    public MouseTrackingMode MouseMode { get; private set; } = MouseTrackingMode.Off;
-    public bool SynchronizedOutputActive { get; private set; }
-    public KittyKeyboardFlags KittyFlags => _kittyStack.Count > 0 ? _kittyStack.Peek() : KittyKeyboardFlags.None;
+    // Active terminal modes (volatile-backed for lock-free cross-thread reads from the WPF UI thread)
+    public bool ApplicationCursorKeys => _applicationCursorKeys;
+    public bool ApplicationKeypad => _applicationKeypad;
+    public bool BracketedPasteMode => _bracketedPasteMode;
+    public bool FocusReportingMode => _focusReportingMode;
+    public bool SgrMouseMode => _sgrMouseMode;
+    public MouseTrackingMode MouseMode => (MouseTrackingMode)_mouseMode;
+    public bool SynchronizedOutputActive => _synchronizedOutputActive;
+    public KittyKeyboardFlags KittyFlags => (KittyKeyboardFlags)_activeKittyFlags;
 
     // Protocol events (raised outside or after state updates; callers may subscribe safely)
     public event EventHandler? BellReceived;
@@ -121,7 +132,7 @@ public sealed class VtParser
         lock (_buffer.SyncRoot)
         {
             _state = State.Ground;
-            _oscBytes.Clear();
+            ClearOscBuffer();
             _csiRaw.Clear();
             _escapeIntermediate = '\0';
             _csiPrefix = '\0';
@@ -130,15 +141,30 @@ public sealed class VtParser
             _g0DecGraphics = false;
             _g1DecGraphics = false;
             _useG1 = false;
-            ApplicationCursorKeys = false;
-            ApplicationKeypad = false;
-            BracketedPasteMode = false;
-            FocusReportingMode = false;
-            SgrMouseMode = false;
-            MouseMode = MouseTrackingMode.Off;
-            SynchronizedOutputActive = false;
+            _applicationCursorKeys = false;
+            _applicationKeypad = false;
+            _bracketedPasteMode = false;
+            _focusReportingMode = false;
+            _sgrMouseMode = false;
+            _mouseMode = (int)MouseTrackingMode.Off;
+            _synchronizedOutputActive = false;
             _kittyStack.Clear();
+            _activeKittyFlags = 0;
             _buffer.Reset();
+        }
+    }
+
+    private void SyncKittyFlagsSnapshot()
+    {
+        _activeKittyFlags = _kittyStack.Count > 0 ? (int)_kittyStack.Peek() : 0;
+    }
+
+    private void ClearOscBuffer()
+    {
+        _oscBytes.Clear();
+        if (_oscBytes.Capacity > OscTrimCapacityThreshold)
+        {
+            _oscBytes.Capacity = 256;
         }
     }
 
@@ -165,7 +191,7 @@ public sealed class VtParser
                 }
                 else if (b == 0x18 || b == 0x1A) // CAN / SUB abort
                 {
-                    _oscBytes.Clear();
+                    ClearOscBuffer();
                     _state = State.Ground;
                 }
                 else if (_oscBytes.Count < MaxOscBufferBytes)
@@ -183,7 +209,7 @@ public sealed class VtParser
                 else
                 {
                     // Escaped out into a new sequence
-                    _oscBytes.Clear();
+                    ClearOscBuffer();
                     _state = State.Escape;
                     ProcessEscapeByte(b, ref deferred);
                 }
@@ -495,12 +521,12 @@ public sealed class VtParser
                 break;
 
             case '=': // DECKPAM
-                ApplicationKeypad = true;
+                _applicationKeypad = true;
                 _state = State.Ground;
                 break;
 
             case '>': // DECKPNM
-                ApplicationKeypad = false;
+                _applicationKeypad = false;
                 _state = State.Ground;
                 break;
 
@@ -551,7 +577,7 @@ public sealed class VtParser
 
     private void ProcessCsiEntryByte(byte b, ref List<Action>? deferred)
     {
-        if (b is (byte)'?' or (byte)'>' or (byte)'<' or (byte)'=' or (byte)'!')
+        if (b is (byte)'?' or (byte)'>' or (byte)'<' or (byte)'=')
         {
             _csiPrefix = (char)b;
             _state = State.CsiParam;
@@ -633,14 +659,14 @@ public sealed class VtParser
         string rawParams = _csiRaw.ToString();
 
         // Kitty Keyboard Protocol sequences (`CSI > flags u`, `CSI < count u`, `CSI ? u`, `CSI = flags ; mode u`)
-        if (final == 'u' && _csiPrefix is '>' or '<' or '?' or '=')
+        if (final == 'u' && _csiIntermediate == '\0' && _csiPrefix is '>' or '<' or '?' or '=')
         {
             HandleKittyKeyboardCsi(rawParams, ref deferred);
             return;
         }
 
         // DEC Private Modes (`CSI ? ... h / l`)
-        if (_csiPrefix == '?' && (final == 'h' || final == 'l'))
+        if (_csiPrefix == '?' && _csiIntermediate == '\0' && (final == 'h' || final == 'l'))
         {
             bool enable = final == 'h';
             int[] modes = ParseIntParams(rawParams);
@@ -652,7 +678,7 @@ public sealed class VtParser
         }
 
         // DECSCUSR Cursor Style (`CSI Ps SP q`)
-        if (_csiIntermediate == ' ' && final == 'q')
+        if (_csiPrefix == '\0' && _csiIntermediate == ' ' && final == 'q')
         {
             int style = ParseSingleParam(rawParams, 0);
             _buffer.CursorStyle = style switch
@@ -670,14 +696,48 @@ public sealed class VtParser
         }
 
         // Secondary DA (`CSI > c`)
-        if (_csiPrefix == '>' && final == 'c')
+        if (_csiPrefix == '>' && _csiIntermediate == '\0' && final == 'c')
         {
             byte[] reply = Encoding.ASCII.GetBytes("\x1b[>41;388;0c");
             EnqueueEvent(ref deferred, () => ResponseGenerated?.Invoke(this, reply));
             return;
         }
 
-        if (_csiPrefix != '\0' && _csiPrefix != '?')
+        // Reject any unrecognized CSI intermediate byte before standard CSI dispatch
+        if (_csiIntermediate != '\0')
+        {
+            return;
+        }
+
+        // Restrict `?`-prefixed CSI strictly to DEC-private sequences (preventing ?s/?r/?4m from corrupting state)
+        if (_csiPrefix == '?')
+        {
+            int[] decParams = ParseIntParams(rawParams);
+            int DecPZero(int idx, int def) => idx < decParams.Length && decParams[idx] >= 0 ? decParams[idx] : def;
+            switch (final)
+            {
+                case 'J': // DECSED - Selective Erase in Display
+                    _buffer.EraseInDisplay(DecPZero(0, 0));
+                    break;
+
+                case 'K': // DECSEL - Selective Erase in Line
+                    _buffer.EraseInLine(DecPZero(0, 0));
+                    break;
+
+                case 'n': // DECXCPR - Extended Cursor Position Report (`CSI ? 6 n` -> `CSI ? row ; col R`)
+                    if (DecPZero(0, 0) == 6)
+                    {
+                        int row = _buffer.CursorY + 1;
+                        int col = _buffer.CursorX + 1;
+                        byte[] reply = Encoding.ASCII.GetBytes($"\x1b[?{row};{col}R");
+                        EnqueueEvent(ref deferred, () => ResponseGenerated?.Invoke(this, reply));
+                    }
+                    break;
+            }
+            return;
+        }
+
+        if (_csiPrefix != '\0')
         {
             return;
         }
@@ -853,7 +913,7 @@ public sealed class VtParser
         switch (mode)
         {
             case 1: // DECCKM - Application Cursor Keys
-                ApplicationCursorKeys = enable;
+                _applicationCursorKeys = enable;
                 break;
 
             case 6: // DECOM - Origin Mode
@@ -897,37 +957,37 @@ public sealed class VtParser
             }
 
             case 9:
-                MouseMode = enable ? MouseTrackingMode.X10 : (MouseMode == MouseTrackingMode.X10 ? MouseTrackingMode.Off : MouseMode);
+                _mouseMode = (int)(enable ? MouseTrackingMode.X10 : (MouseMode == MouseTrackingMode.X10 ? MouseTrackingMode.Off : MouseMode));
                 break;
 
             case 1000:
-                MouseMode = enable ? MouseTrackingMode.Normal1000 : (MouseMode == MouseTrackingMode.Normal1000 ? MouseTrackingMode.Off : MouseMode);
+                _mouseMode = (int)(enable ? MouseTrackingMode.Normal1000 : (MouseMode == MouseTrackingMode.Normal1000 ? MouseTrackingMode.Off : MouseMode));
                 break;
 
             case 1002:
-                MouseMode = enable ? MouseTrackingMode.ButtonEvent1002 : (MouseMode == MouseTrackingMode.ButtonEvent1002 ? MouseTrackingMode.Off : MouseMode);
+                _mouseMode = (int)(enable ? MouseTrackingMode.ButtonEvent1002 : (MouseMode == MouseTrackingMode.ButtonEvent1002 ? MouseTrackingMode.Off : MouseMode));
                 break;
 
             case 1003:
-                MouseMode = enable ? MouseTrackingMode.AnyEvent1003 : (MouseMode == MouseTrackingMode.AnyEvent1003 ? MouseTrackingMode.Off : MouseMode);
+                _mouseMode = (int)(enable ? MouseTrackingMode.AnyEvent1003 : (MouseMode == MouseTrackingMode.AnyEvent1003 ? MouseTrackingMode.Off : MouseMode));
                 break;
 
             case 1004:
-                FocusReportingMode = enable;
+                _focusReportingMode = enable;
                 break;
 
             case 1006:
-                SgrMouseMode = enable;
+                _sgrMouseMode = enable;
                 break;
 
             case 2004:
-                BracketedPasteMode = enable;
+                _bracketedPasteMode = enable;
                 break;
 
             case 2026: // DEC Synchronized Output (Anti-Flicker for AI CLIs / TUIs)
-                if (SynchronizedOutputActive != enable)
+                if (_synchronizedOutputActive != enable)
                 {
-                    SynchronizedOutputActive = enable;
+                    _synchronizedOutputActive = enable;
                     bool active = enable;
                     EnqueueEvent(ref deferred, () => SynchronizedOutputChanged?.Invoke(this, active));
                 }
@@ -954,6 +1014,7 @@ public sealed class VtParser
                 if (_kittyStack.Count < 16)
                 {
                     _kittyStack.Push(next);
+                    SyncKittyFlagsSnapshot();
                 }
                 var effective = KittyFlags;
                 EnqueueEvent(ref deferred, () => KittyKeyboardFlagsChanged?.Invoke(this, effective));
@@ -967,6 +1028,7 @@ public sealed class VtParser
                 {
                     _kittyStack.Pop();
                 }
+                SyncKittyFlagsSnapshot();
                 var effective = KittyFlags;
                 EnqueueEvent(ref deferred, () => KittyKeyboardFlagsChanged?.Invoke(this, effective));
                 break;
@@ -986,6 +1048,7 @@ public sealed class VtParser
                 };
                 if (_kittyStack.Count > 0) _kittyStack.Pop();
                 _kittyStack.Push(updated);
+                SyncKittyFlagsSnapshot();
                 EnqueueEvent(ref deferred, () => KittyKeyboardFlagsChanged?.Invoke(this, updated));
                 break;
             }
@@ -1176,8 +1239,8 @@ public sealed class VtParser
             return;
         }
 
-        string payload = Encoding.UTF8.GetString(_oscBytes.ToArray());
-        _oscBytes.Clear();
+        string payload = Encoding.UTF8.GetString(CollectionsMarshal.AsSpan(_oscBytes));
+        ClearOscBuffer();
 
         int sep = payload.IndexOf(';');
         if (sep <= 0)
@@ -1305,20 +1368,22 @@ public sealed class VtParser
     private void ResetInternal(ref List<Action>? deferred)
     {
         bool wasAlt = _buffer.IsAlternateScreen;
-        bool wasSync = SynchronizedOutputActive;
+        bool wasSync = _synchronizedOutputActive;
         bool hadKitty = _kittyStack.Count > 0;
 
         _g0DecGraphics = false;
         _g1DecGraphics = false;
         _useG1 = false;
-        ApplicationCursorKeys = false;
-        ApplicationKeypad = false;
-        BracketedPasteMode = false;
-        FocusReportingMode = false;
-        SgrMouseMode = false;
-        MouseMode = MouseTrackingMode.Off;
-        SynchronizedOutputActive = false;
+        _applicationCursorKeys = false;
+        _applicationKeypad = false;
+        _bracketedPasteMode = false;
+        _focusReportingMode = false;
+        _sgrMouseMode = false;
+        _mouseMode = (int)MouseTrackingMode.Off;
+        _synchronizedOutputActive = false;
         _kittyStack.Clear();
+        _activeKittyFlags = 0;
+        ClearOscBuffer();
         _buffer.Reset();
 
         if (wasAlt) EnqueueEvent(ref deferred, () => AlternateScreenChanged?.Invoke(this, false));
