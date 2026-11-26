@@ -142,3 +142,149 @@
    - sing-box `strict_route: true`：TCP 能连；UDP 绑定失败后能自动解除绑定，P2P 或 UDP 中继恢复。
    - 只装 WSL / Hyper-V、不开代理：`hasProxyTUN == false`，不绑定任何 socket。
 4. 不得引入任何修改系统路由、DNS、防火墙的代码。
+
+---
+---
+
+# 第二轮审查（基线 `660df7a`）
+
+第一轮的 6 个问题已在 `660df7a` 中全部修复，审查通过，**不要回退这些修复**：
+- `isBroadUnicastPrefix` 排除组播
+- `GetBestRoute2` 选路，并按路由 metric + 网卡 metric 排序
+- 按 IfType + TunnelType + Description 判定虚拟网卡
+- `udpBypassGuard` 熔断
+- DNS 缓冲区 `ok` 标志
+- 双栈回退跳过绑定
+
+本轮是新发现的问题。依然遵守第 0 节的全部设计约束。下文行号均基于 `660df7a`。
+
+---
+
+## R2-1.【高】PPPoE 拨号 / 蜂窝网卡被当成代理型 TUN
+
+**位置**：
+- `mesh/netd/tun_bypass_windows.go:193` `classifyWindowsAdapterVirtual`：IfType 不是 6 / 71 就判为虚拟。
+- `tun_bypass_windows.go:56`：描述子串表里有 `"wan miniport"`。
+- `mesh/netd/magicsock.go:988`：`virtualIfPrefixes` 含 `"ppp"`，macOS 同样受影响。
+- `mesh/netd/tun_bypass.go` `selectPhysicalInterfaceFromList`：最后一级回退是「任何有地址的物理网卡」，即使它没有默认网关。
+
+**现象**：
+- Windows PPPoE：IfType=23（`IF_TYPE_PPP`），Description=`WAN Miniport (PPPOE)`。
+- 蜂窝 WWAN：IfType=243 / 244。
+- 这些网卡持有真正的上网默认路由，却被判为虚拟网卡。于是 `hasProxyTUN == true`，`decideBypass == true`，然后被绑到底层「以太网」上。而以太网只是 PPPoE 的承载口，没有网关，上不了网。
+
+**后果**（没开任何代理也会发生，**直接违反「不干预」**）：
+- 每个 TCP 连接先在绑定路径上等最多 6 秒，再回落。
+- MagicSock 主 UDP 被绑后发不出去，熔断要 12 秒才触发；5 分钟后再次绑定，周期性断 P2P。
+
+**修复方案（两层都要做）**：
+
+### A. 正确分类（Windows）
+
+在 `classifyWindowsAdapterVirtual` 里，**先于**通用规则加白名单，把下列网卡判为物理上行网卡：
+- `IfType == 23 (IF_TYPE_PPP)` 且 Description（不区分大小写）含 `pppoe`。PPPoE 是物理上行；PPTP / L2TP / SSTP / IKEv2 的 Description 分别是 `WAN Miniport (PPTP)` / `(L2TP)` / `(SSTP)` / `(IKEv2)`，这些仍判为虚拟。
+- `IfType == 243 (IF_TYPE_WWANPP)` 或 `IfType == 244 (IF_TYPE_WWANPP2)`：蜂窝网卡，判为物理。
+
+同时把描述子串表里的 `"wan miniport"` 改为只匹配 VPN 型 miniport：`"wan miniport (pptp"`、`"wan miniport (l2tp"`、`"wan miniport (sstp"`、`"wan miniport (ikev2"`、`"wan miniport (ip"`、`"wan miniport (network monitor"`。或者保留子串匹配，但让上面的白名单优先返回。
+
+常量建议：
+
+```go
+winIfTypePPP     = 23
+winIfTypeWWANPP  = 243
+winIfTypeWWANPP2 = 244
+```
+
+### B. 通用兜底（共享代码，macOS 一并受益）
+
+无论分类对不对，都必须保证「绑过去的网卡确实能上网」：
+
+1. **只有存在物理默认路由时才允许绕过**。在 `shouldBypassTUNFor` 和 `meshUDPBindInterface` 中，如果目标族的 `snap.defV4` / `snap.defV6` 为空，即没有任何非虚拟网卡持有默认路由，就直接返回「不绕过」（0 / false）。
+   - 代理 TUN 场景下物理默认路由仍然存在：macOS 是 scoped default `UGScIg en0`，Windows 是物理网卡自己的 `0.0.0.0/0`（metric 更高）。所以正常场景不受影响。
+   - PPPoE 场景下以太网没有默认路由，`defV4` 为空，于是不绕过。
+2. **非局域网目标只能绑到持有默认路由的物理网卡**。修改 `selectPhysicalInterfaceFromList`：
+   - 规则 1（回环 / Fake-IP 返回 0）不变。
+   - 规则 2（直连子网最长前缀匹配）不变，局域网目标照常可以绑到所在网段的网卡。
+   - 规则 3（默认路由物理网卡）不变。
+   - **删除规则 4**：「第一个有地址的物理网卡」的兜底改为返回 `(0, "")`，即不绑定，走系统路由。
+3. macOS 的 `"ppp"` 前缀保持不变。macOS 上 `ppp0` 既可能是 PPPoE，也可能是 L2TP VPN，靠第 1、2 条兜底即可：PPPoE 时 en0 没有默认路由，所以不会绕过。
+
+**测试**（`tun_bypass_test.go`，macOS 可跑）：
+- PPPoE 场景：`default → ppp0`，`192.168.1 → en0`（无 en0 默认路由），目标 `139.224.194.32` 时 `shouldBypass` 的纯函数版本为 false，`meshUDPBindInterface` 的纯函数版本为 0。可能需要把 `defV4` 判断抽成接收 `routingSnapshot` 的纯函数以便测试。
+- `selectPhysicalInterfaceFromList`：没有默认路由的物理网卡 + 公网目标，返回 `(0, "")`；同网段目标仍返回该网卡。
+- `tun_bypass_windows_test.go`：`classifyWindowsAdapterVirtual` 的用例：
+  - `(23, 0, "宽带连接", "WAN Miniport (PPPOE)")` → false
+  - `(23, 0, "VPN", "WAN Miniport (L2TP)")` → true
+  - `(243, 0, "手机网络", "Generic Mobile Broadband Adapter")` → false
+  - `(53, 0, "Meta", "Wintun Userspace Tunnel")` → true
+
+---
+
+## R2-2.【中】熔断计数过于敏感，无关错误会误关绕过
+
+**位置**：
+- `mesh/netd/tun_bypass.go:94` `udpBypassGuard.OnSendResult`
+- `mesh/netd/magicsock.go:572-586` `writePrimaryUDPTracked`
+- `isSocketBypassBlockedError`：`tun_bypass_windows.go:140`、`tun_bypass_darwin.go:115`、`tun_bypass_other.go:43`
+
+**现象**：
+- `isSocketBypassBlockedError` 把 `ENETUNREACH` / `EHOSTUNREACH`（Windows 为 `WSAENETUNREACH` / `WSAEHOSTUNREACH`）也当作「被拦截」。
+- `OnSendResult` 对**所有**发送计数，不区分是哪个 socket、那个 socket 是否真的被绑定。
+- 纯 IPv4 网络下，打洞向对端公布的 IPv6 候选发包，`udp6Conn` 本来就没绑定，自然返回「网络不可达」。连续 3 次就让 IPv4 绑定被熔断 5 分钟。
+
+**修复方案**：
+1. `isSocketBypassBlockedError` 只认「被拒绝」类错误：
+   - Windows：`WSAEACCES`
+   - macOS / 其他：`EACCES`、`EPERM`
+
+   去掉 `*UNREACH`。
+2. 区分 socket 是否被绑定。在 `writePrimaryUDPTracked` 里根据实际使用的 socket 判断：
+   - 用 `udpConn` 时，看 `m.boundIfIdx4.Load() > 0`；
+   - 用 `udp6Conn` 时，看 `m.boundIfIdx6.Load() > 0`。
+
+   只有该 socket 当前被绑定，才调用 `bypassGuard.OnSendResult`，否则跳过。
+3. （可选）guard 分为 v4 / v6 两个实例，各自熔断，避免一个族的问题连带另一个族。若实现成本高，至少做到第 1、2 条。
+
+**测试**：给 `udpBypassGuard` 加单测（可注入 `now`）：
+- `EHOSTUNREACH` 连续 10 次：不触发。
+- `EACCES` 连续 3 次：触发，`IsSuppressed() == true`。
+- 中间夹一次成功发送：计数清零。
+- `CheckBlackhole`：绑定 12 秒、3 次 probe、0 次接收时触发；有 1 次接收时不触发。
+
+---
+
+## R2-3.【中】Windows 驱动描述子串过宽
+
+**位置**：`tun_bypass_windows.go:42-68` `winVirtualDescSubstrings`，尤其 `"virtual"`（L50）、`"vbox"`（L49）。
+
+**问题**：判为虚拟就有可能导致误绕过（见 R2-1），所以误判为虚拟的代价比漏判高。`"virtual"` 这类泛词可能命中部分厂商物理网卡驱动描述或第三方虚拟化以外的软件。
+
+**修复方案**：只保留明确的产品 / 驱动关键字：
+- `wintun`、`tap-windows`、`openvpn`、`hyper-v`、`vmware`、`virtualbox`、`wireguard`、`tailscale`、`zerotier`、`npcap`、`loopback`、`bluetooth`、`pseudo-interface`、`km-test`、`wi-fi direct virtual`
+- 代理产品名：`clash`、`mihomo`、`flclash`、`sing-box`、`singbox`、`nekoray`、`nekobox`、`hiddify`、`v2ray`
+- R2-1 中列出的 VPN 型 `wan miniport (...)`
+
+删除泛词 `"virtual"`、`"vbox"`；`virtualbox` 已覆盖 VirtualBox。IfType 规则保留（非 6 / 71 / 23-PPPoE / 243 / 244 判虚拟），它本身已能识别绝大多数 TUN（Wintun 的 IfType 为 53 `PROP_VIRTUAL`）。
+
+---
+
+## R2-4.【低】三个小问题
+
+1. **刷新频率**：`magicsock.go:344` `bypassRefreshLoop` 从 10s 改成了 5s。macOS 每次刷新会起 2 个 `netstat` 进程（缓存 4s），每分钟约 24 次。
+   - 建议：路由刷新保持 10s。黑洞检查 `CheckBlackhole` 可以独立用 5s ticker，或在同一个 5s ticker 里每两次才刷新一次路由。
+2. **网络变化重置熔断过于频繁**：`daemon.go:1943` 每次 `HandleNetworkChanged` 都调用 `ResetBypassSuppression()`。Windows 上 Hyper-V / WSL 网卡频繁增减会反复触发，strict_route 下每次重置都会再断约 12 秒 P2P。
+   - 建议：只有在路由快照的关键特征（物理默认网卡集合、是否存在代理 TUN 及其网卡名）真的变化时才重置；或给重置加最小间隔（如 60 秒）。
+3. **GetBestRoute2 缓冲区对齐**：`tun_bypass_windows.go:496-510` 的 `dst` / `bestSrc` 是 `[28]byte`，没有 4 字节对齐（SOCKADDR_INET 要求 4 字节对齐）。x64 / arm64 实际可用，但建议声明成带 `uint32` 字段的结构体或 `[7]uint32` 再转换，保证对齐。
+
+---
+
+## 第二轮验收
+
+在第一轮验收要求基础上增加：
+
+1. 上述新增单测在 macOS `go test ./netd/` 中通过；`GOOS=windows go test -c ./netd/` 编译通过；`GOOS=ios` 仍使用 `tun_bypass_other.go`。
+2. Windows 实机新增场景：
+   - **PPPoE 拨号、不开代理**：`hasProxyTUN`（或等效日志）为 false，不绑定任何 socket，SSH / Mesh 连接无额外延迟。
+   - **PPPoE 拨号 + Clash TUN**：绕过时绑到 PPPoE 网卡，而不是以太网。
+   - **纯 IPv4 网络 + 对端有 IPv6 候选**：日志中不出现「TUN bypass auto-disabled」。
+3. macOS 回归：开启代理 TUN 时 `139.224.194.32` / `1.1.1.1` 仍判定为绕过，`192.168.x` / `100.64.x` 仍走系统路由（`660df7a` 上已验证为此结果）。
