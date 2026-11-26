@@ -35,11 +35,22 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     final class CanvasViewState {
         fileprivate(set) var hasStarted: Bool
         fileprivate(set) var colorTheme: TerminalColorTheme
+        fileprivate(set) var metalRendererEnabled: Bool
 
-        init(hasStarted: Bool = false, colorTheme: TerminalColorTheme) {
+        init(hasStarted: Bool = false, colorTheme: TerminalColorTheme, metalRendererEnabled: Bool = false) {
             self.hasStarted = hasStarted
             self.colorTheme = colorTheme
+            self.metalRendererEnabled = metalRendererEnabled
         }
+    }
+    nonisolated static let metalRendererDefaultsKey = "terminal.metalRenderer.v1"
+
+    nonisolated static func preferredMetalRendererEnabled(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: metalRendererDefaultsKey) as? Bool ?? false
+    }
+
+    nonisolated static func savePreferredMetalRendererEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: metalRendererDefaultsKey)
     }
     enum TabShortcutAction: Equatable {
         case newSameServerTab
@@ -107,6 +118,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         didSet {
             if canvasState.colorTheme != colorTheme {
                 canvasState.colorTheme = colorTheme
+            }
+        }
+    }
+    private(set) var metalRendererEnabled: Bool {
+        didSet {
+            if canvasState.metalRendererEnabled != metalRendererEnabled {
+                canvasState.metalRendererEnabled = metalRendererEnabled
             }
         }
     }
@@ -180,6 +198,21 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     @ObservationIgnored private let connectionDriver: TerminalConnectionDriver
+    @ObservationIgnored private let presenter: AuthenticationPresenter
+    @ObservationIgnored private let storedJumpHost: SSHJumpChannel?
+    @ObservationIgnored private let useSavedCredentialsProvider: () -> Bool
+    @ObservationIgnored private let netdURLProvider: () -> URL?
+    @ObservationIgnored private let meshControlSocketProvider: () -> String?
+    @ObservationIgnored private let ensureMeshDaemonReadyProvider: () async -> Bool
+    @ObservationIgnored private var _splitContainer: TerminalSplitContainer?
+    var splitContainer: TerminalSplitContainer {
+        if let existing = _splitContainer {
+            return existing
+        }
+        let created = TerminalSplitContainer(primarySession: self)
+        _splitContainer = created
+        return created
+    }
     @ObservationIgnored private let directoryTracker = TerminalDirectoryTracker()
     @ObservationIgnored private var activityMachine = TerminalActivityStateMachine()
 
@@ -213,6 +246,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
                     startLatencyMonitoring()
                 }
             }
+            _splitContainer?.setPresented(isPresented)
         }
     }
     @ObservationIgnored var didConnect: (() -> Void)?
@@ -311,6 +345,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         self.instanceNumber = max(1, instanceNumber)
         self.server = server
         self.isDemo = isDemo
+        self.presenter = presenter
+        self.storedJumpHost = jumpHost
+        self.useSavedCredentialsProvider = useSavedCredentials
+        self.netdURLProvider = netdURLProvider
+        self.meshControlSocketProvider = meshControlSocketProvider
+        self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady
         self.connectionDriver = TerminalConnectionDriver(
             server: server,
             jumpHost: jumpHost,
@@ -330,6 +370,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialAutoReconnect = isDemo ? false : SSHTerminalAppearance.preferredAutoReconnect()
         let initialAntiIdle = isDemo ? false : SSHTerminalAppearance.preferredAntiIdleEnabled()
         let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
+        let initialMetal = isDemo ? false : Self.preferredMetalRendererEnabled()
         let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
         fontSize = initialFontSize
         optionAsMeta = initialOptionAsMeta
@@ -341,7 +382,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         autoReconnectEnabled = initialAutoReconnect
         antiIdleEnabled = initialAntiIdle
         colorTheme = initialTheme
-        canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme)
+        metalRendererEnabled = initialMetal
+        canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme, metalRendererEnabled: initialMetal)
         fontFamily = initialFontFamily
         tabState.status = .idle
         if isDemo, server.peerNodeID != nil {
@@ -357,6 +399,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.allowOSC52ClipboardEnabled = initialAllowOSC52
         terminal.allowMouseReporting = initialAllowMouseReporting
         terminal.allowRightClickMouseReporting = initialRightClickMouseReporting
+        terminal.metalRendererEnabled = initialMetal
         SSHTerminalAppearance.apply(
             to: terminal,
             fontSize: initialFontSize,
@@ -365,6 +408,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             isDark: AppAppearanceStore.shared.resolvedIsDark(for: terminal)
         )
         terminal.appearanceChanged = { [weak self] in self?.refreshAppearance() }
+        terminal.windowAttachmentChanged = { [weak self] attached in
+            if attached { self?.applyMetalRendererPreference() }
+        }
+        terminal.didBecomeFirstResponder = { [weak self] in
+            guard let self else { return }
+            self.splitContainer.focus(self.id, makeFirstResponder: false)
+        }
         preferencesCancellable = NotificationCenter.default.publisher(for: Self.preferencesDidChangeNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] notification in
@@ -383,16 +433,39 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.toggleAllowOSC52Requested = { [weak self] in self?.toggleAllowOSC52Clipboard() }
         terminal.toggleAllowMouseReportingRequested = { [weak self] in self?.toggleAllowMouseReporting() }
         terminal.toggleRightClickMouseReportingRequested = { [weak self] in self?.toggleAllowRightClickMouseReporting() }
+        terminal.toggleMetalRendererRequested = { [weak self] in self?.toggleMetalRenderer() }
         terminal.resetTerminalStateRequested = { [weak self] in self?.resetTerminalState() }
         terminal.clipboardCopiedFeedback = { [weak self] in self?.flashCopiedBanner() }
+        terminal.splitRightRequested = { [weak self] in
+            guard let self else { return }
+            _ = self.splitContainer.split(axis: .horizontal, from: self.id)
+        }
+        terminal.splitDownRequested = { [weak self] in
+            guard let self else { return }
+            _ = self.splitContainer.split(axis: .vertical, from: self.id)
+        }
+        terminal.closeSplitPaneRequested = { [weak self] in
+            guard let self else { return }
+            _ = self.splitContainer.closePane(self.id)
+        }
+        terminal.focusNextPaneRequested = { [weak self] in self?.splitContainer.focusNextPane() }
+        terminal.focusPreviousPaneRequested = { [weak self] in self?.splitContainer.focusPreviousPane() }
+        terminal.canSplitProvider = { [weak self] in self?.splitContainer.canSplit ?? true }
+        terminal.hasSplitsProvider = { [weak self] in self?.splitContainer.hasSplits ?? false }
+        terminal.canReconnectProvider = { [weak self] in
+            guard let self else { return false }
+            return !self.isDemo
+        }
         terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
-        terminal.closeTabRequested = { [weak self] in self?.onTabShortcut?(.closeCurrentTab) }
+        terminal.closeTabRequested = { [weak self] in
+            guard let self else { return }
+            self.closeSplitOrTab(targetSessionID: self.id)
+        }
         terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
         terminal.selectTabIndexRequested = { [weak self] idx in self?.onTabShortcut?(.selectIndex(idx)) }
         terminal.multilinePasteRequested = { [weak self] text in self?.stageMultilinePaste(text) }
         terminal.reconnectRequested = { [weak self] in
-            guard let self, !self.isDemo else { return }
-            self.start(focusOnConnect: true)
+            self?.reconnect()
         }
         terminal.bellTriggered = { [weak self] in self?.triggerBell() }
         terminal.outputActivityReceived = { [weak self] byteCount, altScreen in
@@ -445,7 +518,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
                 if self.status == .connected || self.status == .connecting {
-                    return (self.isPeerDirect ? "断开直连终端" : "断开 SSH", { [weak self] in self?.stop() })
+                    return (self.isPeerDirect ? "断开直连终端" : "断开 SSH", { [weak self] in self?.stopSinglePane() })
                 } else {
                     return ("重新连接", { [weak self] in self?.start(focusOnConnect: true) })
                 }
@@ -455,6 +528,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.getTerminal().setCursorStyle(.blinkBar)
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
+        _ = self.splitContainer
     }
 
     deinit {
@@ -574,10 +648,162 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func setSimulatedLatencyForTesting(_ ms: Int?) { latencyMilliseconds = ms }
     func setSimulatedMeshLinkTypeForTesting(_ linkType: MeshLinkType) { meshLinkType = linkType }
 
-    var currentWorkingDirectoryForNewTab: String? {
+    private var ownWorkingDirectoryForNewTab: String? {
         !fullRemoteDirectory.isEmpty
             ? fullRemoteDirectory
             : (!directoryTracker.oscPromptDirectory.isEmpty ? directoryTracker.oscPromptDirectory : nil)
+    }
+
+    var currentWorkingDirectoryForNewTab: String? {
+        if let container = _splitContainer,
+           let focused = container.focusedSession,
+           focused !== self,
+           let focusedDir = focused.ownWorkingDirectoryForNewTab,
+           !focusedDir.isEmpty {
+            return focusedDir
+        }
+        return ownWorkingDirectoryForNewTab
+    }
+
+    // MARK: - Split Panes & Companion Session Factory
+
+    func makeCompanionSplitSession() -> SSHTerminalSession {
+        let companion = SSHTerminalSession(
+            instanceNumber: instanceNumber,
+            server: server,
+            isDemo: isDemo,
+            presenter: presenter,
+            jumpHost: storedJumpHost,
+            useSavedCredentials: useSavedCredentialsProvider,
+            netdURLProvider: netdURLProvider,
+            meshControlSocketProvider: meshControlSocketProvider,
+            ensureMeshDaemonReady: ensureMeshDaemonReadyProvider
+        )
+        if companion.fontSize != fontSize || companion.fontFamily != fontFamily {
+            companion.fontSize = fontSize
+            companion.fontFamily = fontFamily
+            companion.terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
+        }
+        if companion.colorTheme != colorTheme {
+            companion.colorTheme = colorTheme
+            companion.refreshAppearance()
+        }
+        if companion.optionAsMeta != optionAsMeta {
+            companion.optionAsMeta = optionAsMeta
+            companion.terminal.optionAsMetaKey = optionAsMeta
+        }
+        if companion.confirmMultilinePaste != confirmMultilinePaste {
+            companion.confirmMultilinePaste = confirmMultilinePaste
+            companion.terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
+        }
+        if companion.copyOnSelect != copyOnSelect {
+            companion.copyOnSelect = copyOnSelect
+            companion.terminal.copyOnSelectEnabled = copyOnSelect
+        }
+        if companion.allowOSC52Clipboard != allowOSC52Clipboard {
+            companion.allowOSC52Clipboard = allowOSC52Clipboard
+            companion.terminal.allowOSC52ClipboardEnabled = allowOSC52Clipboard
+        }
+        if companion.allowMouseReporting != allowMouseReporting {
+            companion.allowMouseReporting = allowMouseReporting
+            companion.terminal.allowMouseReporting = allowMouseReporting
+        }
+        if companion.allowRightClickMouseReporting != allowRightClickMouseReporting {
+            companion.allowRightClickMouseReporting = allowRightClickMouseReporting
+            companion.terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
+        }
+        if companion.metalRendererEnabled != metalRendererEnabled {
+            companion.metalRendererEnabled = metalRendererEnabled
+            companion.terminal.metalRendererEnabled = metalRendererEnabled
+        }
+        companion.refreshDimensions()
+        return companion
+    }
+
+    func wireCompanionSplitSession(_ companion: SSHTerminalSession) {
+        companion.isPresented = isPresented
+        companion.terminal.didBecomeFirstResponder = { [weak self, weak companion] in
+            guard let self, let companion else { return }
+            self.splitContainer.focus(companion.id, makeFirstResponder: false)
+        }
+        companion.terminal.splitRightRequested = { [weak self, weak companion] in
+            guard let self, let companion else { return }
+            _ = self.splitContainer.split(axis: .horizontal, from: companion.id)
+        }
+        companion.terminal.splitDownRequested = { [weak self, weak companion] in
+            guard let self, let companion else { return }
+            _ = self.splitContainer.split(axis: .vertical, from: companion.id)
+        }
+        companion.terminal.closeSplitPaneRequested = { [weak self, weak companion] in
+            guard let self, let companion else { return }
+            _ = self.splitContainer.closePane(companion.id)
+        }
+        companion.terminal.closeTabRequested = { [weak self, weak companion] in
+            guard let self, let companion else { return }
+            self.closeSplitOrTab(targetSessionID: companion.id)
+        }
+        companion.terminal.focusNextPaneRequested = { [weak self] in
+            self?.splitContainer.focusNextPane()
+        }
+        companion.terminal.focusPreviousPaneRequested = { [weak self] in
+            self?.splitContainer.focusPreviousPane()
+        }
+        companion.terminal.canSplitProvider = { [weak self] in
+            self?.splitContainer.canSplit ?? false
+        }
+        companion.terminal.hasSplitsProvider = { [weak self] in
+            self?.splitContainer.hasSplits ?? false
+        }
+        companion.terminal.newTabRequested = { [weak self] in
+            self?.onTabShortcut?(.newSameServerTab)
+        }
+        companion.terminal.switchTabByDeltaRequested = { [weak self] delta in
+            self?.onTabShortcut?(.stepTab(delta))
+        }
+        companion.terminal.selectTabIndexRequested = { [weak self] idx in
+            self?.onTabShortcut?(.selectIndex(idx))
+        }
+        companion.terminal.newTabInCurrentDirectoryRequested = { [weak self, weak companion] in
+            guard let self else { return }
+            if let companion {
+                self.splitContainer.focus(companion.id, makeFirstResponder: false)
+            }
+            self.onOpenTabInCurrentDirectory?()
+        }
+        companion.terminal.openSFTPRequested = { [weak self] in
+            self?.onOpenSFTP?()
+        }
+        companion.terminal.upgradePeerDirectRequested = { [weak self] in
+            self?.onUpgradePeerDirect?()
+        }
+        companion.terminal.toggleMetalRendererRequested = { [weak self, weak companion] in
+            guard let self else {
+                companion?.toggleMetalRenderer()
+                return
+            }
+            self.toggleMetalRenderer()
+        }
+        companion.onRemoteDirectoryChanged = { [weak self] path in
+            self?.onRemoteDirectoryChanged?(path)
+        }
+    }
+
+    @discardableResult
+    func splitRight() -> SSHTerminalSession? {
+        splitContainer.split(axis: .horizontal)
+    }
+
+    @discardableResult
+    func splitDown() -> SSHTerminalSession? {
+        splitContainer.split(axis: .vertical)
+    }
+
+    func closeSplitOrTab(targetSessionID: UUID? = nil) {
+        let paneID = targetSessionID ?? splitContainer.focusedSessionID
+        if splitContainer.closePane(paneID) {
+            return
+        }
+        onTabShortcut?(.closeCurrentTab)
     }
 
     // MARK: - Static Forwarding (Source Compatibility for Callers & Tests)
@@ -647,14 +873,30 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window, self.isPresented, window.isVisible else { return }
             window.contentView?.layoutSubtreeIfNeeded()
-            self.refreshDimensions()
-            if self.isDemo { self.showPreview() }
-            else {
-                if self.status == .connected { self.didConnect?() }
-                self.start(focusOnConnect: focus)
+            let activePanes = self.splitContainer.panes
+            for pane in activePanes {
+                pane.applyMetalRendererPreference()
+                pane.refreshDimensions()
+                if pane.isDemo {
+                    pane.showPreview()
+                } else {
+                    if pane.status == .connected { pane.didConnect?() }
+                    pane.start(focusOnConnect: false)
+                }
             }
-            if focus && (self.isDemo || self.status == .connected) { window.makeFirstResponder(self.terminal) }
+            let targetPane = self.splitContainer.activeSession(fallback: self)
+            if focus && (targetPane.isDemo || targetPane.status == .connected || targetPane.terminal.window === window) {
+                window.makeFirstResponder(targetPane.terminal)
+            }
         }
+    }
+
+    func reconnect() {
+        guard !isDemo else { return }
+        if status == .connected || status == .connecting {
+            stopInternal(userInitiated: false, clearAutoReconnectState: true)
+        }
+        start(focusOnConnect: true)
     }
 
     func start(focusOnConnect: Bool = false) {
@@ -734,7 +976,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         )
     }
 
+    /// Stops only this single pane's SSH/PTY process without tearing down sibling split panes.
+    func stopSinglePane() {
+        stopInternal(userInitiated: true, clearAutoReconnectState: true)
+    }
+
     func stop() {
+        _splitContainer?.stopAllCompanionsAndReset()
         stopInternal(userInitiated: true, clearAutoReconnectState: true)
     }
 
@@ -782,6 +1030,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     func triggerAutoReconnectIfNeeded() {
+        if let companions = _splitContainer?.companions {
+            for companion in companions {
+                companion.triggerAutoReconnectIfNeeded()
+            }
+        }
         guard !isDemo, autoReconnectEnabled, !userInitiatedStop, hasStarted, status == .failed else { return }
         guard !Self.shouldAbortAutoReconnect(for: message) else { return }
         scheduleAutoReconnect(nextAttempt: 1, immediate: true)
@@ -880,6 +1133,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
 
     func handleNetworkOrWakeChange() {
+        if let companions = _splitContainer?.companions {
+            for companion in companions {
+                companion.handleNetworkOrWakeChange()
+            }
+        }
         guard !isDemo, status == .connected else { return }
         connectionDriver.handleNetworkOrWakeChange(
             terminal: terminal,
@@ -1695,11 +1953,69 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         """)
     }
 
+    func setMetalRendererEnabled(_ enabled: Bool) {
+        if metalRendererEnabled != enabled {
+            metalRendererEnabled = enabled
+        }
+        terminal.metalRendererEnabled = enabled
+        applyMetalRendererPreference()
+        if let companions = _splitContainer?.companions {
+            for companion in companions {
+                if companion.metalRendererEnabled != enabled {
+                    companion.metalRendererEnabled = enabled
+                }
+                companion.terminal.metalRendererEnabled = enabled
+                companion.applyMetalRendererPreference()
+            }
+        }
+        if !isDemo {
+            Self.savePreferredMetalRendererEnabled(enabled)
+            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
+        }
+    }
+
+    func toggleMetalRenderer() {
+        setMetalRendererEnabled(!metalRendererEnabled)
+    }
+
+    func applyMetalRendererPreference() {
+        terminal.metalRendererEnabled = metalRendererEnabled
+        #if canImport(MetalKit)
+        if metalRendererEnabled {
+            guard terminal.window != nil else { return }
+            if isDemo && ApplicationMain.demoMode && CommandLine.arguments.contains("--snapshot") {
+                return
+            }
+            do {
+                try terminal.setUseMetal(true)
+            } catch {
+                try? terminal.setUseMetal(false)
+                if message.isEmpty {
+                    message = "Metal 硬件渲染不可用，已自动回退 CoreGraphics。"
+                }
+            }
+        } else if terminal.isUsingMetalRenderer {
+            do {
+                try terminal.setUseMetal(false)
+            } catch {
+                // Already using CoreGraphics fallback
+            }
+        }
+        #endif
+    }
+
     func changeFont(by amount: CGFloat) {
         let next = min(22, max(10, fontSize + amount))
         guard next != fontSize else { return }
         fontSize = next
         terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.fontSize != next {
+                companion.fontSize = next
+                companion.terminal.font = SSHTerminalAppearance.resolvedFont(family: companion.fontFamily, size: next)
+                companion.refreshDimensions()
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredFontSize(fontSize)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1711,6 +2027,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func selectTheme(_ next: TerminalColorTheme) {
         guard colorTheme != next else { return }
         colorTheme = next
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.colorTheme != next {
+                companion.colorTheme = next
+                companion.refreshAppearance()
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredTheme(next)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1722,6 +2044,13 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         guard fontFamily != next else { return }
         fontFamily = next
         terminal.font = SSHTerminalAppearance.resolvedFont(family: next, size: fontSize)
+        if let companions = _splitContainer?.companions {
+            for companion in companions where companion.fontFamily != next {
+                companion.fontFamily = next
+                companion.terminal.font = SSHTerminalAppearance.resolvedFont(family: next, size: companion.fontSize)
+                companion.refreshDimensions()
+            }
+        }
         if !isDemo {
             SSHTerminalAppearance.savePreferredFontFamily(next)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
@@ -1741,6 +2070,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let savedRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting()
         let savedAutoReconnect = SSHTerminalAppearance.preferredAutoReconnect()
         let savedAntiIdle = SSHTerminalAppearance.preferredAntiIdleEnabled()
+        let savedMetal = Self.preferredMetalRendererEnabled()
         var fontChanged = false
         if fontSize != savedSize { fontSize = savedSize; fontChanged = true }
         if fontFamily != savedFamily { fontFamily = savedFamily; fontChanged = true }
@@ -1780,6 +2110,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             antiIdleEnabled = savedAntiIdle
             if savedAntiIdle { startAntiIdleIfNeeded() } else { stopAntiIdle() }
         }
+        if metalRendererEnabled != savedMetal {
+            metalRendererEnabled = savedMetal
+            terminal.metalRendererEnabled = savedMetal
+            applyMetalRendererPreference()
+        }
         if colorTheme != savedTheme {
             colorTheme = savedTheme
             refreshAppearance()
@@ -1816,9 +2151,23 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     func refreshAppearance(isDark: Bool? = nil) {
         let dark = isDark ?? AppAppearanceStore.shared.resolvedIsDark(for: terminal)
         SSHTerminalAppearance.applyColors(to: terminal, theme: colorTheme, isDark: dark)
+        if let companions = _splitContainer?.companions {
+            for companion in companions {
+                companion.refreshAppearance(isDark: dark)
+            }
+        }
     }
 
-    func refreshDimensions() { columns = terminal.getTerminal().cols; rows = terminal.getTerminal().rows }
+    func refreshDimensions() {
+        columns = terminal.getTerminal().cols
+        rows = terminal.getTerminal().rows
+        if let companions = _splitContainer?.companions {
+            for companion in companions {
+                companion.columns = companion.terminal.getTerminal().cols
+                companion.rows = companion.terminal.getTerminal().rows
+            }
+        }
+    }
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { columns = newCols; rows = newRows }
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {

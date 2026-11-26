@@ -47,6 +47,18 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var alternateScreenChanged: ((Bool) -> Void)?
     var connectionMenuAction: (() -> (title: String, action: () -> Void)?)?
     var appearanceChanged: (() -> Void)?
+    var windowAttachmentChanged: ((Bool) -> Void)?
+    var didBecomeFirstResponder: (() -> Void)?
+    var splitRightRequested: (() -> Void)?
+    var splitDownRequested: (() -> Void)?
+    var closeSplitPaneRequested: (() -> Void)?
+    var focusNextPaneRequested: (() -> Void)?
+    var focusPreviousPaneRequested: (() -> Void)?
+    var canSplitProvider: (() -> Bool)?
+    var hasSplitsProvider: (() -> Bool)?
+    var canReconnectProvider: (() -> Bool)?
+    var metalRendererEnabled = false
+    var toggleMetalRendererRequested: (() -> Void)?
     private(set) var lastUserTypingAt: ContinuousClock.Instant?
     private(set) var isCursorHidden = false
     private var typedPromptBuffer = ""
@@ -98,11 +110,20 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         appearanceChanged?()
     }
 
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            didBecomeFirstResponder?()
+        }
+        return accepted
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil {
             registerForDraggedTypes([.fileURL, .string])
         }
+        windowAttachmentChanged?(window != nil)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -278,9 +299,16 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             }
         }
 
-        // Cmd+Shift+[ / Cmd+Shift+] / Cmd+Shift+Left / Cmd+Shift+Right switches terminal tabs
+        // Cmd+Shift+[ / Cmd+Shift+] / Cmd+Shift+Left / Cmd+Shift+Right switches terminal tabs;
+        // Cmd+Shift+D splits the focused terminal pane vertically (top/bottom).
         if mods == [.command, .shift] {
             let chars = event.charactersIgnoringModifiers ?? ""
+            if chars.lowercased() == "d" {
+                if let splitDownRequested {
+                    splitDownRequested()
+                    return true
+                }
+            }
             if chars == "[" || chars == "{" || event.keyCode == 123 {
                 if let switchTabByDeltaRequested {
                     switchTabByDeltaRequested(-1)
@@ -304,6 +332,25 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             if chars.lowercased() == "g" {
                 findMatch(next: false)
                 return true
+            }
+        }
+
+        // Option+Cmd+Arrow cycles focus across split panes
+        if mods == [.command, .option] {
+            let scalarVal = event.charactersIgnoringModifiers?.unicodeScalars.first.map { Int($0.value) }
+            if event.keyCode == 123 || event.keyCode == 126
+                || scalarVal == NSLeftArrowFunctionKey || scalarVal == NSUpArrowFunctionKey {
+                if let focusPreviousPaneRequested {
+                    focusPreviousPaneRequested()
+                    return true
+                }
+            }
+            if event.keyCode == 124 || event.keyCode == 125
+                || scalarVal == NSRightArrowFunctionKey || scalarVal == NSDownArrowFunctionKey {
+                if let focusNextPaneRequested {
+                    focusNextPaneRequested()
+                    return true
+                }
             }
         }
 
@@ -337,6 +384,12 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             return true
         }
         switch key {
+        case "d":
+            if let splitRightRequested {
+                splitRightRequested()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
         case "t":
             if let newTabRequested {
                 newTabRequested()
@@ -545,6 +598,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     override func mouseDown(with event: NSEvent) {
+        didBecomeFirstResponder?()
         let mods = event.modifierFlags.intersection([.control, .option, .command])
         if mods == [.control] && !shouldForwardRightClickToRemote(with: event) {
             if let contextMenu = menu(for: event) {
@@ -556,6 +610,10 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self {
+            window?.makeFirstResponder(self)
+        }
+        didBecomeFirstResponder?()
         if shouldForwardRightClickToRemote(with: event) {
             super.rightMouseDown(with: event)
             return
@@ -607,7 +665,11 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         pasteItem.isEnabled = acceptsShellInput && hasClipboardText
         menu.addItem(pasteItem)
 
-        if acceptsShellInput && hasClipboardText && (clipboardText.contains("\n") || clipboardText.contains("\r")) {
+        let clipboardHasMultilineOrEscape = clipboardText.contains("\n")
+            || clipboardText.contains("\r")
+            || clipboardText.contains("\u{1b}[201~")
+            || clipboardText.contains("\u{009b}201~")
+        if acceptsShellInput && hasClipboardText && clipboardHasMultilineOrEscape {
             let directPasteItem = NSMenuItem(title: "直接粘贴（跳过多行确认）", action: #selector(contextPasteDirectly(_:)), keyEquivalent: "")
             directPasteItem.target = self
             directPasteItem.isEnabled = true
@@ -643,8 +705,40 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         resetItem.isEnabled = true
         menu.addItem(resetItem)
 
-        if newTabInCurrentDirectoryRequested != nil || newTabRequested != nil || openSFTPRequested != nil {
+        let hasSplitActions = splitRightRequested != nil || splitDownRequested != nil
+        let isCurrentlySplit = hasSplitsProvider?() ?? false
+        if hasSplitActions || newTabInCurrentDirectoryRequested != nil || newTabRequested != nil || openSFTPRequested != nil {
             menu.addItem(.separator())
+            if splitRightRequested != nil {
+                let splitRightItem = NSMenuItem(
+                    title: "向右分屏 (⌘D)",
+                    action: #selector(sshmonSplitRight(_:)),
+                    keyEquivalent: ""
+                )
+                splitRightItem.target = self
+                splitRightItem.isEnabled = canSplitProvider?() ?? true
+                menu.addItem(splitRightItem)
+            }
+            if splitDownRequested != nil {
+                let splitDownItem = NSMenuItem(
+                    title: "向下分屏 (⌘⇧D)",
+                    action: #selector(sshmonSplitDown(_:)),
+                    keyEquivalent: ""
+                )
+                splitDownItem.target = self
+                splitDownItem.isEnabled = canSplitProvider?() ?? true
+                menu.addItem(splitDownItem)
+            }
+            if isCurrentlySplit, closeSplitPaneRequested != nil {
+                let closeSplitItem = NSMenuItem(
+                    title: "关闭当前分屏",
+                    action: #selector(contextCloseSplitPane(_:)),
+                    keyEquivalent: ""
+                )
+                closeSplitItem.target = self
+                closeSplitItem.isEnabled = true
+                menu.addItem(closeSplitItem)
+            }
             if newTabInCurrentDirectoryRequested != nil {
                 let newTabInDirItem = NSMenuItem(
                     title: "在当前路径新开标签页",
@@ -708,6 +802,12 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         optionMetaItem.state = optionAsMetaKey ? .on : .off
         optionMetaItem.isEnabled = true
         menu.addItem(optionMetaItem)
+
+        let metalItem = NSMenuItem(title: "GPU 硬件加速渲染 (Metal)", action: #selector(contextToggleMetalRenderer(_:)), keyEquivalent: "")
+        metalItem.target = self
+        metalItem.state = metalRendererEnabled ? .on : .off
+        metalItem.isEnabled = true
+        menu.addItem(metalItem)
 
         let linkSummary = linkStatusSummaryProvider?()
         let connectionItem = connectionMenuAction?()
@@ -819,6 +919,58 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         }
     }
 
+    @objc private func contextCloseSplitPane(_ sender: Any?) { closeSplitPaneRequested?() }
+
+    @objc private func contextToggleMetalRenderer(_ sender: Any?) {
+        if let toggleMetalRendererRequested {
+            toggleMetalRendererRequested()
+        } else {
+            metalRendererEnabled.toggle()
+        }
+    }
+
+    // MARK: - AppKit Responder Chain Actions (Main Menu Integration)
+
+    @objc func sshmonSplitRight(_ sender: Any?) {
+        splitRightRequested?()
+    }
+
+    @objc func sshmonSplitDown(_ sender: Any?) {
+        splitDownRequested?()
+    }
+
+    @objc func sshmonCloseSplitOrTab(_ sender: Any?) {
+        closeTabRequested?()
+    }
+
+    @objc func sshmonFocusNextPane(_ sender: Any?) {
+        focusNextPaneRequested?()
+    }
+
+    @objc func sshmonFocusPreviousPane(_ sender: Any?) {
+        focusPreviousPaneRequested?()
+    }
+
+    @objc func sshmonClearScrollback(_ sender: Any?) {
+        clearRequested?()
+    }
+
+    @objc func sshmonZoomIn(_ sender: Any?) {
+        fontAdjustment?(1)
+    }
+
+    @objc func sshmonZoomOut(_ sender: Any?) {
+        fontAdjustment?(-1)
+    }
+
+    @objc func sshmonZoomReset(_ sender: Any?) {
+        resetFontRequested?()
+    }
+
+    @objc func sshmonReconnectSession(_ sender: Any?) {
+        reconnectRequested?()
+    }
+
     @objc private func contextPerformConnectionAction(_ sender: Any?) {
         if let item = sender as? NSMenuItem, let action = item.representedObject as? () -> Void {
             action()
@@ -845,8 +997,29 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
              #selector(contextToggleAllowOSC52(_:)),
              #selector(contextToggleMouseReporting(_:)),
              #selector(contextToggleRightClickMouseReporting(_:)),
+             #selector(contextToggleMetalRenderer(_:)),
              #selector(contextPerformConnectionAction(_:)):
             return true
+        case #selector(sshmonSplitRight(_:)):
+            return splitRightRequested != nil && (canSplitProvider?() ?? true)
+        case #selector(sshmonSplitDown(_:)):
+            return splitDownRequested != nil && (canSplitProvider?() ?? true)
+        case #selector(contextCloseSplitPane(_:)):
+            return closeSplitPaneRequested != nil && (hasSplitsProvider?() ?? false)
+        case #selector(sshmonCloseSplitOrTab(_:)):
+            return closeTabRequested != nil
+        case #selector(sshmonFocusNextPane(_:)):
+            return focusNextPaneRequested != nil && (hasSplitsProvider?() ?? false)
+        case #selector(sshmonFocusPreviousPane(_:)):
+            return focusPreviousPaneRequested != nil && (hasSplitsProvider?() ?? false)
+        case #selector(sshmonClearScrollback(_:)):
+            return clearRequested != nil
+        case #selector(sshmonZoomIn(_:)), #selector(sshmonZoomOut(_:)):
+            return fontAdjustment != nil
+        case #selector(sshmonZoomReset(_:)):
+            return resetFontRequested != nil
+        case #selector(sshmonReconnectSession(_:)):
+            return reconnectRequested != nil && (canReconnectProvider?() ?? true)
         case #selector(contextOpenNewTab(_:)):
             return newTabRequested != nil
         case #selector(contextOpenNewTabInCurrentDirectory(_:)):
@@ -934,8 +1107,13 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         }
     }
 
+    var outgoingDataObserver: ((ArraySlice<UInt8>) -> Void)?
+
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        if acceptsShellInput { super.send(source: source, data: data) }
+        if acceptsShellInput {
+            outgoingDataObserver?(data)
+            super.send(source: source, data: data)
+        }
     }
 
     static let maxOSC52ClipboardBytes = 1_048_576
@@ -955,26 +1133,45 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         clipboardCopiedFeedback?()
     }
 
+    /// Strips bracketed-paste framing sequences (`\u{1b}[200~`, `\u{1b}[201~`, C1 CSI variants)
+    /// and any remaining raw `ESC` (`0x1B`), C1 `CSI` (`0x9B`), or `NUL` (`0x00`) scalars.
+    nonisolated static func sanitizePastedText(_ raw: String, bracketedMode: Bool = true) -> String {
+        _ = bracketedMode
+        return TerminalView.sanitizePastedText(raw)
+    }
+
     override func paste(_ sender: Any) {
         guard acceptsShellInput else { return }
-        let text = NSPasteboard.general.string(forType: .string) ?? ""
-        if (text.contains("\n") || text.contains("\r")), confirmMultilinePasteEnabled {
-            if let multilinePasteRequested {
-                multilinePasteRequested(text)
-                return
-            }
+        let rawText = NSPasteboard.general.string(forType: .string) ?? ""
+        handlePasteText(rawText)
+    }
+
+    func handlePasteText(_ rawText: String) {
+        guard acceptsShellInput, !rawText.isEmpty else { return }
+        let bracketed = getTerminal().bracketedPasteMode
+        let sanitized = Self.sanitizePastedText(rawText, bracketedMode: bracketed)
+        guard !sanitized.isEmpty else { return }
+        let requiresConfirmation = rawText.contains("\u{1b}[201~")
+            || rawText.contains("\u{009b}201~")
+            || rawText.contains("\n")
+            || rawText.contains("\r")
+        if requiresConfirmation, confirmMultilinePasteEnabled, let multilinePasteRequested {
+            multilinePasteRequested(sanitized)
+            return
         }
-        super.paste(sender)
+        sendPasteTextDirectly(sanitized)
     }
 
     func sendPasteTextDirectly(_ text: String) {
         guard acceptsShellInput, !text.isEmpty else { return }
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
-        if getTerminal().bracketedPasteMode {
-            let safeBody = normalized
-                .replacingOccurrences(of: "\u{1b}[201~", with: "")
-                .replacingOccurrences(of: "\u{1b}[200~", with: "")
-            let payload = "\u{1b}[200~\(safeBody)\u{1b}[201~"
+        let bracketed = getTerminal().bracketedPasteMode
+        let sanitized = Self.sanitizePastedText(text, bracketedMode: bracketed)
+        guard !sanitized.isEmpty else { return }
+        let normalized = sanitized
+            .replacingOccurrences(of: "\r\n", with: "\r")
+            .replacingOccurrences(of: "\n", with: "\r")
+        if bracketed {
+            let payload = "\u{1b}[200~\(normalized)\u{1b}[201~"
             send(source: self, data: Array(payload.utf8)[...])
         } else {
             send(source: self, data: Array(normalized.utf8)[...])

@@ -46,7 +46,9 @@ struct LinuxMetricsProcessor {
         "/System/Volumes/VM", "/System/Volumes/Preboot", "/System/Volumes/Update",
         "/System/Volumes/xarts", "/System/Volumes/iSCPreboot", "/System/Volumes/Hardware"
     ]
-    private static let cpuThermalDrivers: Set<String> = ["coretemp", "k10temp", "zenpower", "cpu_thermal", "cpu-thermal"]
+    private static let cpuThermalDrivers: Set<String> = [
+        "coretemp", "k10temp", "zenpower", "cpu_thermal", "cpu-thermal", "apple_silicon", "darwin_soc"
+    ]
     private static let virtualInterfacePrefixes = [
         "veth", "docker", "br-", "virbr", "tun", "tap", "lo0", "ap", "awdl", "llw", "utun", "bridge",
         "anpi", "gif", "stf", "pktap", "ipsec", "feth", "vlan", "xhc"
@@ -111,9 +113,17 @@ struct LinuxMetricsProcessor {
             snapshot?.host = host
             var cpuUsage = updateCPU(cpu, load: frame.load ?? "")
             if let directCPU { cpuUsage.overallPercent = directCPU }
+            if let rawGPU = frame.gpuPercent, rawGPU.isFinite {
+                cpuUsage.gpuPercent = min(100, max(0, rawGPU))
+            }
+            cpuUsage.gpuMemoryBytes = frame.gpuMemoryBytes
             snapshot?.cpu = hasCPU ? cpuUsage : nil
             let memoryResult = parseMemory(memory)
-            snapshot?.memory = memoryResult.0
+            var memoryUsage = memoryResult.0
+            if let pressure = frame.memoryPressure {
+                memoryUsage?.pressureLevel = pressure
+            }
+            snapshot?.memory = memoryUsage
             status("memory", memoryResult.0 == nil ? .unavailable : .available, frame, receivedAt, message: memoryResult.1)
             let networks = updateNetworks(frame.network ?? [], elapsed: elapsed)
             snapshot?.networks = networks

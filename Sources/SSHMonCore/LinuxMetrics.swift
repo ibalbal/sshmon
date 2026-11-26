@@ -24,6 +24,22 @@ public struct LinuxCPUUsage: Sendable {
     public var overallPercent: Double?
     public var perCore: [String: Double]
     public var loadAverages: [Double]
+    public var gpuPercent: Double? = nil
+    public var gpuMemoryBytes: UInt64? = nil
+
+    public init(
+        overallPercent: Double? = nil,
+        perCore: [String: Double],
+        loadAverages: [Double],
+        gpuPercent: Double? = nil,
+        gpuMemoryBytes: UInt64? = nil
+    ) {
+        self.overallPercent = overallPercent
+        self.perCore = perCore
+        self.loadAverages = loadAverages
+        self.gpuPercent = gpuPercent
+        self.gpuMemoryBytes = gpuMemoryBytes
+    }
 }
 
 public struct LinuxMemoryUsage: Sendable {
@@ -33,7 +49,26 @@ public struct LinuxMemoryUsage: Sendable {
     public var swapTotalBytes: UInt64
     public var swapUsedBytes: UInt64
     public var cachedBytes: UInt64
+    public var pressureLevel: Int? = nil
     public var usedPercent: Double { totalBytes > 0 ? Double(usedBytes) / Double(totalBytes) * 100 : 0 }
+
+    public init(
+        totalBytes: UInt64,
+        availableBytes: UInt64,
+        usedBytes: UInt64,
+        swapTotalBytes: UInt64,
+        swapUsedBytes: UInt64,
+        cachedBytes: UInt64,
+        pressureLevel: Int? = nil
+    ) {
+        self.totalBytes = totalBytes
+        self.availableBytes = availableBytes
+        self.usedBytes = usedBytes
+        self.swapTotalBytes = swapTotalBytes
+        self.swapUsedBytes = swapUsedBytes
+        self.cachedBytes = cachedBytes
+        self.pressureLevel = pressureLevel
+    }
 }
 
 public struct LinuxNetworkInterface: Identifiable, Sendable {
@@ -149,6 +184,9 @@ struct LinuxRawFrame: Codable, Sendable {
     var pageSize: Int?
     var cpu: [String]?
     var cpuPercent: Double?
+    var gpuPercent: Double?
+    var gpuMemoryBytes: UInt64?
+    var memoryPressure: Int?
     var load: String?
     var memory: [String]?
     var network: [String]?

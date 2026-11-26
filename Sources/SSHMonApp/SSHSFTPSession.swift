@@ -1,7 +1,36 @@
 import AppKit
 import Combine
 import Foundation
+import UniformTypeIdentifiers
 import SSHMonCore
+
+private final class SystemSleepAssertionHolder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: NSObjectProtocol?
+
+    func setActive(_ active: Bool) -> Bool {
+        lock.withLock {
+            if active {
+                if token == nil {
+                    token = ProcessInfo.processInfo.beginActivity(
+                        options: [.idleSystemSleepDisabled, .userInitiated],
+                        reason: "SSH Mon SFTP Active File Transfer"
+                    )
+                }
+            } else if let existing = token {
+                ProcessInfo.processInfo.endActivity(existing)
+                token = nil
+            }
+            return token != nil
+        }
+    }
+
+    deinit {
+        if let existing = token {
+            ProcessInfo.processInfo.endActivity(existing)
+        }
+    }
+}
 
 @MainActor
 final class SSHSFTPSession: ObservableObject, Identifiable {
@@ -129,6 +158,11 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     @Published var pendingUploadConflict: PendingUploadConflict?
     @Published var editingDocument: EditingDocument?
     @Published private(set) var isLoadingDocument = false
+    @Published private(set) var activeExternalEdits: [ExternalEditItem] = []
+    private(set) var isPreventingSystemSleep: Bool = false
+
+    let quickLookController: SFTPQuickLookController
+    let externalEditManager: SFTPExternalEditManager
 
     var isPresented = false
     var didConnect: (() -> Void)?
@@ -142,6 +176,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     }
 
     private let authenticationScope = UUID()
+    private let sleepAssertion = SystemSleepAssertionHolder()
     private var client: SSHSFTPClient?
     private(set) var usesSharedTerminalMux = false
     private var connectTask: Task<Void, Never>?
@@ -150,11 +185,13 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     private var queuedTransferJobs: [QueuedTransferJob] = []
     private var runningTransferTasks: [UUID: Task<Void, Never>] = [:]
     private var runningTransferCallbacks: [UUID: (Result<Void, Error>) -> Void] = [:]
+    private var activeExternalUploadCount = 0
     private var generation = UUID()
     private var hasInitializedPath = false
     private var backHistory: [String] = []
     private var demoFileSystem: [String: [SFTPDirectoryEntry]] = [:]
     private var demoTextContents: [String: String] = [:]
+    private var demoBinaryContents: [String: Data] = [:]
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
     var canGoBack: Bool { !backHistory.isEmpty }
@@ -184,9 +221,17 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         self.restartMeshDaemon = restartMeshDaemon
         self.showHiddenFiles = isDemo ? false : UserDefaults.standard.bool(forKey: Self.showHiddenKey)
         self.autoFollowTerminal = isDemo ? false : UserDefaults.standard.bool(forKey: Self.autoFollowKey)
+        self.quickLookController = SFTPQuickLookController(sessionID: id)
+        self.externalEditManager = SFTPExternalEditManager(sessionID: id)
         if isDemo {
             self.homeDirectory = "/home/deploy"
             seedDemoFileSystem()
+        }
+        self.externalEditManager.onItemsChanged = { [weak self] items in
+            self?.activeExternalEdits = items
+        }
+        self.quickLookController.onPanelKeyDown = { [weak self] keyCode in
+            self?.handleQuickLookPanelKeyCode(keyCode) ?? false
         }
     }
 
@@ -426,6 +471,9 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
     func stop() {
         pendingUploadConflict = nil
         editingDocument = nil
+        quickLookController.cleanup()
+        externalEditManager.stopAll()
+        activeExternalUploadCount = 0
         for queued in queuedTransferJobs {
             queued.onFinish?(.failure(SFTPError.cancelled))
         }
@@ -440,6 +488,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             transfers[idx].state = .cancelled
         }
         stopClientOnly()
+        releaseSystemSleepAssertion()
         if !isDemo { status = .idle }
     }
 
@@ -482,6 +531,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         client?.close(); client = nil
         usesSharedTerminalMux = false
         isLoadingDirectory = false
+        releaseSystemSleepAssertion()
     }
 
     // MARK: - Navigation & Follow Terminal Path
@@ -1305,8 +1355,8 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
                     try writeDemoDirectoryRecursive(remotePath: entry.path, localURL: destinationURL)
                 } else {
                     try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let sampleText = demoTextContents[entry.path] ?? "# SSH Mon DEMO downloaded file: \(entry.path)\n"
-                    try Data(sampleText.utf8).write(to: destinationURL, options: .atomic)
+                    let payload = demoData(for: entry)
+                    try payload.write(to: destinationURL, options: .atomic)
                 }
                 transfers.insert(TransferItem(
                     id: UUID(),
@@ -1397,6 +1447,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         execute: @escaping @MainActor () -> Task<Void, Never>
     ) {
         queuedTransferJobs.append(QueuedTransferJob(id: id, execute: execute, onFinish: onFinish))
+        syncSystemSleepAssertion()
         pumpTransferQueue()
     }
 
@@ -1414,6 +1465,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             }
             runningTransferTasks[nextJob.id] = nextJob.execute()
         }
+        syncSystemSleepAssertion()
     }
 
     private func handleTransferTaskError(id: UUID, error: Error) {
@@ -1443,10 +1495,12 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             transfers[idx].state = .cancelled
         }
         pumpTransferQueue()
+        syncSystemSleepAssertion()
     }
 
     func clearFinishedTransfers() {
         transfers.removeAll { !$0.isActive }
+        syncSystemSleepAssertion()
     }
 
     private func writeDemoDirectoryRecursive(remotePath: String, localURL: URL) throws {
@@ -1456,8 +1510,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             if child.navigatesAsDirectory {
                 try writeDemoDirectoryRecursive(remotePath: child.path, localURL: childLocal)
             } else {
-                let sample = demoTextContents[child.path] ?? "# SSH Mon DEMO downloaded file: \(child.path)\n"
-                try Data(sample.utf8).write(to: childLocal, options: .atomic)
+                try demoData(for: child).write(to: childLocal, options: .atomic)
             }
         }
     }
@@ -1489,6 +1542,7 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
             callback?(.success(()))
         }
         pumpTransferQueue()
+        syncSystemSleepAssertion()
     }
 
     private func trimTransfersIfNeeded() {
@@ -1496,6 +1550,343 @@ final class SSHSFTPSession: ObservableObject, Identifiable {
         while transfers.count > 60, let lastFinished = transfers.lastIndex(where: { !$0.isActive }) {
             transfers.remove(at: lastFinished)
         }
+    }
+
+    // MARK: - System Sleep Prevention, Quick Look & External Local Editor
+
+    private func syncSystemSleepAssertion() {
+        let shouldPrevent = !isDemo && client != nil && (
+            !runningTransferTasks.isEmpty
+            || !queuedTransferJobs.isEmpty
+            || transfers.contains(where: \.isActive)
+            || activeExternalUploadCount > 0
+        )
+        isPreventingSystemSleep = sleepAssertion.setActive(shouldPrevent)
+    }
+
+    private func releaseSystemSleepAssertion() {
+        isPreventingSystemSleep = sleepAssertion.setActive(false)
+    }
+
+    func attachConnectedClientForTesting(_ testClient: SSHSFTPClient, currentDirectory: String = "/") async {
+        stopClientOnly()
+        client = testClient
+        status = .connected
+        hasInitializedPath = true
+        await loadDirectoryInternal(path: currentDirectory, recordHistory: false)
+    }
+
+    var isQuickLookVisible: Bool {
+        quickLookController.isPanelVisible
+    }
+
+    func toggleQuickLook(for entry: SFTPDirectoryEntry, presentPanel: Bool = true) {
+        guard !entry.navigatesAsDirectory else { return }
+        if presentPanel && quickLookController.shouldCloseOnToggle(for: entry) {
+            quickLookController.closePanel()
+            return
+        }
+        Task { @MainActor [weak self] in
+            _ = await self?.previewInQuickLook(entry, presentPanel: presentPanel)
+        }
+    }
+
+    @discardableResult
+    func previewInQuickLook(_ entry: SFTPDirectoryEntry, presentPanel: Bool = true) async -> URL? {
+        guard !entry.navigatesAsDirectory else { return nil }
+        if let knownSize = entry.size, knownSize > SFTPQuickLookController.maxQuickLookBytes {
+            errorMessage = SFTPQuickLookController.fileTooLargeMessage
+            return nil
+        }
+        if !isDemo {
+            guard status == .connected, client != nil else {
+                errorMessage = "SFTP 尚未连接。"
+                return nil
+            }
+        }
+        errorMessage = ""
+        let previousStatus = statusMessage
+        if !isDemo {
+            statusMessage = "正在准备预览：\(entry.name)…"
+        }
+        let staged = await quickLookController.beginPreviewRequest(
+            for: entry,
+            displayTitle: "\(entry.name) — \(server.displayName)",
+            presentPanel: presentPanel,
+            downloader: { [weak self] target, localURL in
+                guard let self else { throw SFTPError.cancelled }
+                try await self.downloadFileForStaging(
+                    target,
+                    to: localURL,
+                    maxBytes: SFTPQuickLookController.maxQuickLookBytes,
+                    oversizeError: SFTPStagingSecurityError.fileTooLargeForQuickLook(SFTPQuickLookController.maxQuickLookBytes)
+                )
+            },
+            onError: { [weak self] error in
+                guard let self else { return }
+                self.statusMessage = previousStatus
+                self.errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            }
+        )
+        if staged != nil {
+            statusMessage = "快速预览：\(entry.name)"
+        }
+        return staged
+    }
+
+    func updateQuickLookIfVisible(for entry: SFTPDirectoryEntry) {
+        guard quickLookController.isPanelVisible,
+              !entry.navigatesAsDirectory,
+              quickLookController.currentPreviewRemotePath != entry.path else {
+            return
+        }
+        Task { @MainActor [weak self] in
+            _ = await self?.previewInQuickLook(entry, presentPanel: true)
+        }
+    }
+
+    func closeQuickLook() {
+        quickLookController.closePanel()
+    }
+
+    private func handleQuickLookPanelKeyCode(_ keyCode: UInt16) -> Bool {
+        switch keyCode {
+        case 126: // Up arrow
+            stepSelectionInSession(by: -1)
+            if let next = selectedRegularEntryForQuickLook {
+                updateQuickLookIfVisible(for: next)
+            }
+            return true
+        case 125: // Down arrow
+            stepSelectionInSession(by: 1)
+            if let next = selectedRegularEntryForQuickLook {
+                updateQuickLookIfVisible(for: next)
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var selectedRegularEntryForQuickLook: SFTPDirectoryEntry? {
+        filteredEntries.first { selectedPaths.contains($0.path) && !$0.navigatesAsDirectory }
+    }
+
+    private func stepSelectionInSession(by delta: Int) {
+        let list = filteredEntries
+        guard !list.isEmpty else { return }
+        if let current = list.first(where: { selectedPaths.contains($0.path) }),
+           let idx = list.firstIndex(where: { $0.path == current.path }) {
+            let nextIdx = min(max(0, idx + delta), list.count - 1)
+            selectedPaths = [list[nextIdx].path]
+        } else {
+            selectedPaths = [list[delta >= 0 ? 0 : list.count - 1].path]
+        }
+    }
+
+    @discardableResult
+    func openInExternalEditor(
+        _ entry: SFTPDirectoryEntry,
+        applicationURL: URL? = nil,
+        launchApplication: Bool = true
+    ) async -> ExternalEditItem? {
+        guard !entry.navigatesAsDirectory else { return nil }
+        if let knownSize = entry.size, knownSize > SFTPExternalEditManager.maxExternalEditBytes {
+            errorMessage = SFTPExternalEditManager.fileTooLargeMessage
+            return nil
+        }
+        if !isDemo {
+            guard status == .connected, client != nil else {
+                errorMessage = "SFTP 尚未连接。"
+                return nil
+            }
+        }
+        errorMessage = ""
+        statusMessage = "正在拉取文件至本机编辑器：\(entry.name)…"
+        do {
+            let item = try await externalEditManager.startExternalEdit(
+                for: entry,
+                applicationURL: applicationURL,
+                launchApplication: launchApplication,
+                downloader: { [weak self] target, localURL in
+                    guard let self else { throw SFTPError.cancelled }
+                    try await self.downloadFileForStaging(
+                        target,
+                        to: localURL,
+                        maxBytes: SFTPExternalEditManager.maxExternalEditBytes,
+                        oversizeError: SFTPStagingSecurityError.fileTooLargeForExternalEdit(SFTPExternalEditManager.maxExternalEditBytes)
+                    )
+                },
+                uploader: { [weak self] target, localURL, data in
+                    guard let self else { throw SFTPError.cancelled }
+                    try await self.uploadExternallyEditedFile(target, localURL: localURL, data: data)
+                }
+            )
+            statusMessage = "已用本机应用打开（保存自动回传）：\(entry.name)"
+            return item
+        } catch {
+            statusMessage = ""
+            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            return nil
+        }
+    }
+
+    func promptOpenWithApplicationAndEdit(_ entry: SFTPDirectoryEntry, in window: NSWindow?) {
+        guard !entry.navigatesAsDirectory else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.applicationBundle, .application]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = "选择本机应用打开编辑"
+        panel.message = "打开「\(entry.name)」，保存后将自动回传至 \(entry.path)"
+        panel.prompt = "打开编辑"
+        panel.level = .modalPanel
+        panel.begin { [weak self] response in
+            guard response == .OK, let appURL = panel.url else { return }
+            Task { @MainActor [weak self] in
+                _ = await self?.openInExternalEditor(entry, applicationURL: appURL)
+            }
+        }
+    }
+
+    func stopExternalEdit(_ id: UUID) {
+        let name = activeExternalEdits.first(where: { $0.id == id })?.fileName
+        externalEditManager.stopWatching(id)
+        if let name {
+            statusMessage = "已停止自动回传监听：\(name)"
+        }
+    }
+
+    func stopAllExternalEdits() {
+        guard !activeExternalEdits.isEmpty else { return }
+        externalEditManager.stopAll()
+        statusMessage = "已停止全部外部编辑监听"
+    }
+
+    private func downloadFileForStaging(
+        _ entry: SFTPDirectoryEntry,
+        to destinationURL: URL,
+        maxBytes: UInt64,
+        oversizeError: Error
+    ) async throws {
+        if isDemo {
+            let payload = demoData(for: entry)
+            if UInt64(payload.count) > maxBytes {
+                throw oversizeError
+            }
+            try FileManager.default.createDirectory(
+                at: destinationURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try payload.write(to: destinationURL, options: .atomic)
+            return
+        }
+
+        guard status == .connected, let activeClient = client, activeClient.isConnected else {
+            throw SFTPError.disconnected
+        }
+
+        var resolvedExpectedSize = entry.size
+        if resolvedExpectedSize == nil,
+           let attrs = try? await activeClient.stat(entry.path, followSymlinks: true) {
+            resolvedExpectedSize = attrs.size
+        }
+        if let resolvedExpectedSize, resolvedExpectedSize > maxBytes {
+            throw oversizeError
+        }
+
+        activeExternalUploadCount += 1
+        syncSystemSleepAssertion()
+        defer {
+            activeExternalUploadCount = max(0, activeExternalUploadCount - 1)
+            syncSystemSleepAssertion()
+        }
+
+        let downloadTask = Task {
+            try await activeClient.downloadFile(
+                remotePath: entry.path,
+                expectedSize: resolvedExpectedSize,
+                localURL: destinationURL
+            ) { transferred, total in
+                if transferred > maxBytes || (total ?? 0) > maxBytes {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        }
+        do {
+            try await downloadTask.value
+        } catch SFTPError.cancelled where !Task.isCancelled {
+            throw oversizeError
+        }
+    }
+
+    private func uploadExternallyEditedFile(
+        _ entry: SFTPDirectoryEntry,
+        localURL: URL,
+        data: Data
+    ) async throws {
+        let parentDir = SFTPPath.parent(of: entry.path)
+        let byteCount = UInt64(data.count)
+
+        if isDemo {
+            demoBinaryContents[entry.path] = data
+            if let decoded = String(data: data, encoding: .utf8) {
+                demoTextContents[entry.path] = decoded
+            } else {
+                demoTextContents.removeValue(forKey: entry.path)
+            }
+            if var list = demoFileSystem[parentDir],
+               let idx = list.firstIndex(where: { $0.path == entry.path }) {
+                list[idx] = SFTPDirectoryEntry(
+                    name: entry.name,
+                    path: entry.path,
+                    kind: entry.kind,
+                    targetIsDirectory: entry.targetIsDirectory,
+                    size: byteCount,
+                    permissions: entry.permissions,
+                    modifiedAt: Date()
+                )
+                demoFileSystem[parentDir] = list
+                if SFTPPath.normalize(currentPath) == parentDir {
+                    entries = list
+                }
+            }
+            errorMessage = ""
+            statusMessage = "已自动回传远端：\(entry.name)"
+            return
+        }
+
+        guard status == .connected, let activeClient = client, activeClient.isConnected else {
+            throw SFTPError.disconnected
+        }
+
+        activeExternalUploadCount += 1
+        syncSystemSleepAssertion()
+        defer {
+            activeExternalUploadCount = max(0, activeExternalUploadCount - 1)
+            syncSystemSleepAssertion()
+        }
+
+        try await activeClient.uploadFile(localURL: localURL, remotePath: entry.path)
+        if let perms = entry.permissions {
+            try? await activeClient.setPermissions(entry.path, permissions: perms & 0o7777)
+        }
+        if SFTPPath.normalize(currentPath) == parentDir {
+            await loadDirectoryInternal(path: currentPath, recordHistory: false)
+        }
+        errorMessage = ""
+        statusMessage = "已自动回传远端：\(entry.name)"
+    }
+
+    private func demoData(for entry: SFTPDirectoryEntry) -> Data {
+        if let raw = demoBinaryContents[entry.path] {
+            return raw
+        }
+        let sample = demoTextContents[entry.path] ?? "# SSH Mon DEMO file: \(entry.path)\n"
+        return Data(sample.utf8)
     }
 
     // MARK: - Demo Mock Filesystem

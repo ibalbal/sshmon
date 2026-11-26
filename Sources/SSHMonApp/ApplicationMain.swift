@@ -28,10 +28,11 @@ enum ApplicationMain {
 }
 
 @MainActor
-final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var model: AppModel!
     private var pendingHostURLs: [URL] = []
-    private var settingsWindow: NSWindow?
+    private(set) var settingsWindow: NSWindow?
+    var testingKeyWindow: NSWindow?
     private var statusItem: NSStatusItem!
     private var terminationPending = false
     private var terminationReplied = false
@@ -40,7 +41,15 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var activeInterfaceNames: [String]?
     private let pathMonitor = NWPathMonitor()
     private var statusBarCancellables: Set<AnyCancellable> = []
-    private var statusBarStaleTimer: Timer?
+    private(set) var statusBarStaleTimer: Timer?
+
+    func configureForTesting(model: AppModel, observeStatusBar: Bool = false) {
+        self.model = model
+        installMainMenu()
+        if observeStatusBar {
+            observeStatusBarUpdates()
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
@@ -90,8 +99,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
     private func openHostURL(_ url: URL) {
         if let share = MeshShareLinkParser.parse(url) {
-            openSettings()
             model.handleMeshShareLink(share)
+            openSettings()
             return
         }
         guard let id = WidgetSnapshotContract.hostID(from: url), model.states[id] != nil else { return }
@@ -151,6 +160,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
     func windowWillClose(_ notification: Notification) {
         let closing = notification.object as? NSWindow
+        if closing === settingsWindow {
+            model?.meshController.setSettingsVisible(false)
+        }
         reconcileActivationPolicy(excluding: closing, activateIfRegular: false)
         DispatchQueue.main.async { [weak self] in
             self?.reconcileActivationPolicy(activateIfRegular: false)
@@ -186,15 +198,34 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         model.objectWillChange
             .debounce(for: .milliseconds(160), scheduler: RunLoop.main)
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshStatusItemIcon() }
+                MainActor.assumeIsolated {
+                    self?.refreshStatusItemIcon()
+                    self?.reconcileStatusBarStaleTimer()
+                }
             }
             .store(in: &statusBarCancellables)
 
-        statusBarStaleTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.model?.servers.contains(where: { self.model.states[$0.id]?.isMonitoring == true }) == true else { return }
-                self.refreshStatusItemIcon()
+        reconcileStatusBarStaleTimer()
+    }
+
+    private func reconcileStatusBarStaleTimer() {
+        let anyMonitoring = !terminationPending
+            && (model?.servers.contains { model.states[$0.id]?.isMonitoring == true } == true)
+        if anyMonitoring {
+            guard statusBarStaleTimer == nil else { return }
+            let timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.reconcileStatusBarStaleTimer()
+                    guard self.statusBarStaleTimer != nil else { return }
+                    self.refreshStatusItemIcon()
+                }
             }
+            timer.tolerance = 1.5
+            statusBarStaleTimer = timer
+        } else if let timer = statusBarStaleTimer {
+            timer.invalidate()
+            statusBarStaleTimer = nil
         }
     }
 
@@ -364,7 +395,143 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         openSettings()
     }
     @objc private func openGlobalSettings() { model.showGlobalSettings(); openSettings() }
-    @objc private func navigateSidebar(_ sender: NSMenuItem) {
+    private var effectiveKeyWindow: NSWindow? {
+        testingKeyWindow ?? NSApp.keyWindow
+    }
+
+    private func keyWorkspaceController() -> WorkspaceWindowController? {
+        guard let model else { return nil }
+        return model.workspaceWindow(for: effectiveKeyWindow)
+    }
+
+    private func fallbackMenuHostID() -> UUID? {
+        guard let model else { return nil }
+        if let ws = model.primaryWorkspaceWindow {
+            return ws.terminalSession?.server.id ?? ws.currentHostID
+        }
+        return model.selectedID ?? model.orderedDockServers.first?.id ?? model.servers.first?.id
+    }
+
+    @objc func newTerminalTab(_ sender: Any?) {
+        guard model != nil, !model.isUpdatingServers else { return }
+        if let workspace = keyWorkspaceController() {
+            workspace.addSameServerTab()
+            return
+        }
+        if let hostID = fallbackMenuHostID() {
+            _ = model.openWorkspaceTerminal(for: hostID, inNewWindow: false)
+        }
+    }
+
+    @objc func newTerminalTabInCurrentDirectory(_ sender: Any?) {
+        guard let workspace = keyWorkspaceController() else { return }
+        if let activeTab = workspace.terminalSession {
+            workspace.openTabInCurrentDirectory(from: activeTab.id)
+        } else {
+            workspace.addSameServerTab()
+        }
+    }
+
+    @objc func smartCloseTabOrWindow(_ sender: Any?) {
+        if let workspace = keyWorkspaceController() {
+            let responder = workspace.window.firstResponder
+            let isShellResponder = (responder is SSHShellView)
+                || (workspace.terminalSession?.terminal.ownsInputResponder == true)
+            if isShellResponder,
+               let shell = (responder as? SSHShellView) ?? workspace.terminalSession?.terminal,
+               let closeAction = shell.closeTabRequested {
+                closeAction()
+                return
+            }
+            if workspace.openTabs.count > 1, let activeTab = workspace.terminalSession {
+                workspace.closeTab(activeTab.id)
+                return
+            }
+            if !isShellResponder && workspace.sftpSession != nil && !workspace.openTabs.isEmpty {
+                workspace.collapseSFTP()
+                return
+            }
+            workspace.window.performClose(sender)
+            return
+        }
+        guard let keyWindow = effectiveKeyWindow else { return }
+        if let panelEntry = model?.panels.first(where: { $0.value.panel === keyWindow }) {
+            model.hidePanel(for: panelEntry.key)
+            return
+        }
+        keyWindow.performClose(sender)
+    }
+
+    @objc func toggleWorkspaceSFTPColumn(_ sender: Any?) {
+        keyWorkspaceController()?.toggleSFTP()
+    }
+
+    @objc func toggleWorkspaceMonitorColumn(_ sender: Any?) {
+        keyWorkspaceController()?.toggleMonitorCollapsed()
+    }
+
+    @objc func selectPreviousWorkspaceTab(_ sender: Any?) {
+        keyWorkspaceController()?.stepTab(by: -1)
+    }
+
+    @objc func selectNextWorkspaceTab(_ sender: Any?) {
+        keyWorkspaceController()?.stepTab(by: 1)
+    }
+
+    @objc func selectWorkspaceTabByNumber(_ sender: NSMenuItem) {
+        keyWorkspaceController()?.selectTabAtShortcutIndex(sender.tag)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(quit):
+            return true
+        case #selector(openHostTerminal(_:)),
+             #selector(openHostTerminalInNewWindow(_:)),
+             #selector(openHostSFTP(_:)):
+            return model != nil && !model.isUpdatingServers
+        case #selector(toggleHost(_:)):
+            return model != nil && !model.isDemo && !model.isUpdatingServers
+        case #selector(newTerminalTab(_:)):
+            return model != nil && !model.isUpdatingServers && (keyWorkspaceController() != nil || fallbackMenuHostID() != nil)
+        case #selector(newTerminalTabInCurrentDirectory(_:)):
+            return keyWorkspaceController()?.terminalSession != nil
+        case #selector(smartCloseTabOrWindow(_:)):
+            if let workspace = keyWorkspaceController() {
+                let isShellResponder = (workspace.window.firstResponder is SSHShellView)
+                    || (workspace.terminalSession?.terminal.ownsInputResponder == true)
+                if workspace.openTabs.count > 1 {
+                    menuItem.title = "关闭标签页"
+                } else if !isShellResponder && workspace.sftpSession != nil && !workspace.openTabs.isEmpty {
+                    menuItem.title = "关闭 SFTP 分栏"
+                } else {
+                    menuItem.title = "关闭窗口"
+                }
+                return true
+            }
+            if let keyWindow = effectiveKeyWindow {
+                menuItem.title = "关闭窗口"
+                return keyWindow.styleMask.contains(.closable)
+                    || (model?.panels.values.contains { $0.panel === keyWindow } ?? false)
+            }
+            menuItem.title = "关闭标签页 / 窗口"
+            return false
+        case #selector(toggleWorkspaceSFTPColumn(_:)):
+            return keyWorkspaceController() != nil
+        case #selector(toggleWorkspaceMonitorColumn(_:)):
+            guard let workspace = keyWorkspaceController() else { return false }
+            return workspace.terminalSession != nil || workspace.sftpSession != nil
+        case #selector(selectPreviousWorkspaceTab(_:)),
+             #selector(selectNextWorkspaceTab(_:)):
+            return (keyWorkspaceController()?.openTabs.count ?? 0) > 1
+        case #selector(selectWorkspaceTabByNumber(_:)):
+            return !(keyWorkspaceController()?.openTabs.isEmpty ?? true)
+        default:
+            return model != nil
+        }
+    }
+
+    @objc func navigateSidebar(_ sender: NSMenuItem) {
         guard model != nil else { return }
         switch sender.tag {
         case 1: model.selectServer(model.selectedID ?? model.servers.first?.id)
@@ -375,9 +542,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         case 6: model.showGlobalSettings(page: .watch)
         default: break
         }
+        if model.settingsRoute != .mesh {
+            model.meshController.setSettingsVisible(false)
+        }
         openSettings()
     }
-    private func installMainMenu() {
+    func installMainMenu() {
         let main = NSMenu()
         let application = NSMenuItem(title: "SSH Mon", action: nil, keyEquivalent: "")
         let applicationMenu = NSMenu(title: "SSH Mon")
@@ -391,6 +561,37 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let quit = NSMenuItem(title: "退出 SSH Mon", action: #selector(quit), keyEquivalent: "q")
         quit.target = self; applicationMenu.addItem(quit)
         application.submenu = applicationMenu; main.addItem(application)
+
+        let shellItem = NSMenuItem(title: "终端", action: nil, keyEquivalent: "")
+        let shellMenu = NSMenu(title: "终端")
+        let newTab = NSMenuItem(title: "新建标签页", action: #selector(newTerminalTab(_:)), keyEquivalent: "t")
+        newTab.target = self
+        shellMenu.addItem(newTab)
+        let newTabCwd = NSMenuItem(title: "在当前路径新建标签页", action: #selector(newTerminalTabInCurrentDirectory(_:)), keyEquivalent: "t")
+        newTabCwd.keyEquivalentModifierMask = [.command, .shift]
+        newTabCwd.target = self
+        shellMenu.addItem(newTabCwd)
+        let splitRight = NSMenuItem(title: "向右分屏", action: #selector(SSHShellView.sshmonSplitRight(_:)), keyEquivalent: "d")
+        splitRight.target = nil
+        shellMenu.addItem(splitRight)
+        let splitDown = NSMenuItem(title: "向下分屏", action: #selector(SSHShellView.sshmonSplitDown(_:)), keyEquivalent: "d")
+        splitDown.keyEquivalentModifierMask = [.command, .shift]
+        splitDown.target = nil
+        shellMenu.addItem(splitDown)
+        shellMenu.addItem(.separator())
+        let clearScrollback = NSMenuItem(title: "清屏", action: #selector(SSHShellView.sshmonClearScrollback(_:)), keyEquivalent: "k")
+        clearScrollback.target = nil
+        shellMenu.addItem(clearScrollback)
+        let reconnectTerminal = NSMenuItem(title: "重新连接终端", action: #selector(SSHShellView.sshmonReconnectSession(_:)), keyEquivalent: "r")
+        reconnectTerminal.keyEquivalentModifierMask = [.command, .shift]
+        reconnectTerminal.target = nil
+        shellMenu.addItem(reconnectTerminal)
+        shellMenu.addItem(.separator())
+        let smartClose = NSMenuItem(title: "关闭标签页 / 窗口", action: #selector(smartCloseTabOrWindow(_:)), keyEquivalent: "w")
+        smartClose.target = self
+        shellMenu.addItem(smartClose)
+        shellItem.submenu = shellMenu
+        main.addItem(shellItem)
 
         let edit = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
         let editing = NSMenu(title: "编辑")
@@ -414,14 +615,58 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         editing.addItem(findPrevious)
         edit.submenu = editing; main.addItem(edit)
 
+        let viewItem = NSMenuItem(title: "视图", action: nil, keyEquivalent: "")
+        let viewMenu = NSMenu(title: "视图")
+        let toggleSFTPItem = NSMenuItem(title: "显示 / 隐藏 SFTP 文件栏", action: #selector(toggleWorkspaceSFTPColumn(_:)), keyEquivalent: "e")
+        toggleSFTPItem.keyEquivalentModifierMask = [.command, .shift]
+        toggleSFTPItem.target = self
+        viewMenu.addItem(toggleSFTPItem)
+        let toggleMonitorItem = NSMenuItem(title: "显示 / 隐藏左侧监控栏", action: #selector(toggleWorkspaceMonitorColumn(_:)), keyEquivalent: "s")
+        toggleMonitorItem.keyEquivalentModifierMask = [.command, .control]
+        toggleMonitorItem.target = self
+        viewMenu.addItem(toggleMonitorItem)
+        viewMenu.addItem(.separator())
+        let zoomIn = NSMenuItem(title: "放大终端字体", action: #selector(SSHShellView.sshmonZoomIn(_:)), keyEquivalent: "=")
+        zoomIn.target = nil
+        viewMenu.addItem(zoomIn)
+        let zoomOut = NSMenuItem(title: "缩小终端字体", action: #selector(SSHShellView.sshmonZoomOut(_:)), keyEquivalent: "-")
+        zoomOut.target = nil
+        viewMenu.addItem(zoomOut)
+        let zoomReset = NSMenuItem(title: "实际字体大小", action: #selector(SSHShellView.sshmonZoomReset(_:)), keyEquivalent: "0")
+        zoomReset.target = nil
+        viewMenu.addItem(zoomReset)
+        viewItem.submenu = viewMenu
+        main.addItem(viewItem)
+
         let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
         let windowMenu = NSMenu(title: "窗口")
-        windowMenu.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        let closeWindowDirectly = NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        closeWindowDirectly.keyEquivalentModifierMask = [.command, .shift]
+        windowMenu.addItem(closeWindowDirectly)
         windowMenu.addItem(NSMenuItem(title: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowMenu.addItem(.separator())
+        let prevTab = NSMenuItem(title: "上一个标签页", action: #selector(selectPreviousWorkspaceTab(_:)), keyEquivalent: "[")
+        prevTab.keyEquivalentModifierMask = [.command, .shift]
+        prevTab.target = self
+        windowMenu.addItem(prevTab)
+        let nextTab = NSMenuItem(title: "下一个标签页", action: #selector(selectNextWorkspaceTab(_:)), keyEquivalent: "]")
+        nextTab.keyEquivalentModifierMask = [.command, .shift]
+        nextTab.target = self
+        windowMenu.addItem(nextTab)
+        for idx in 1...9 {
+            let tabTitle = idx == 9 ? "切换至最后一个标签页" : "切换标签页 \(idx)"
+            let selectTabItem = NSMenuItem(title: tabTitle, action: #selector(selectWorkspaceTabByNumber(_:)), keyEquivalent: "\(idx)")
+            selectTabItem.keyEquivalentModifierMask = [.command]
+            selectTabItem.tag = idx
+            selectTabItem.target = self
+            windowMenu.addItem(selectTabItem)
+        }
         windowMenu.addItem(.separator())
         for (idx, label) in [(1, "服务器"), (2, "组网与协作"), (3, "跳板通道"), (4, "悬浮外观"), (5, "告警与历史"), (6, "通用与跨端")] {
             let nav = NSMenuItem(title: label, action: #selector(navigateSidebar(_:)), keyEquivalent: "\(idx)")
-            nav.tag = idx; nav.target = self
+            nav.keyEquivalentModifierMask = [.command, .control]
+            nav.tag = idx
+            nav.target = self
             windowMenu.addItem(nav)
         }
         windowItem.submenu = windowMenu
@@ -429,7 +674,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         NSApp.windowsMenu = windowMenu
         NSApp.mainMenu = main
     }
-    @objc private func openSettings() {
+    @objc func openSettings() {
         if settingsWindow == nil {
             let hosting = NSHostingController(rootView: SettingsView(model: model).ignoresSafeArea(.container, edges: .top))
             hosting.safeAreaRegions = []
@@ -445,6 +690,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             window.setContentSize(NSSize(width: 860, height: min(680, max(580, availableHeight - 80))))
             window.contentMinSize = NSSize(width: 780, height: 560)
             window.isReleasedWhenClosed = false; window.delegate = self; window.center(); settingsWindow = window
+        }
+        if model.settingsRoute == .mesh {
+            model.meshController.setSettingsVisible(true)
         }
         settingsWindow?.appearance = model.appAppearance.nativeAppearance
         if settingsWindow?.isMiniaturized == true { settingsWindow?.deminiaturize(nil) }

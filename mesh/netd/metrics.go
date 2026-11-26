@@ -31,32 +31,44 @@ type DirectProcess struct {
 	RSSKilobytes uint64  `json:"rssKilobytes"`
 }
 
+// SM2RawTemperature matches Sources/SSHMonCore/LinuxMetrics.swift (LinuxRawTemperature).
+type SM2RawTemperature struct {
+	ID     string `json:"id"`
+	Device string `json:"device"`
+	Label  string `json:"label"`
+	Value  string `json:"value"`
+}
+
 // SM2RawFrame matches Sources/SSHMonCore/LinuxMetrics.swift (LinuxRawFrame) 1-for-1.
 type SM2RawFrame struct {
-	Kind            string          `json:"kind"`
-	Sequence        int64           `json:"sequence"`
-	Uptime          float64         `json:"uptime"`
-	BootID          string          `json:"bootID"`
-	Hostname        string          `json:"hostname,omitempty"`
-	OperatingSystem string          `json:"operatingSystem,omitempty"`
-	Kernel          string          `json:"kernel,omitempty"`
-	CoreCount       int             `json:"coreCount,omitempty"`
-	ClockTicks      int             `json:"clockTicks,omitempty"`
-	PageSize        int             `json:"pageSize,omitempty"`
-	CPU             []string        `json:"cpu,omitempty"`
-	CPUPercent      *float64        `json:"cpuPercent,omitempty"`
-	Load            string          `json:"load,omitempty"`
-	Memory          []string        `json:"memory,omitempty"`
-	Network         []string        `json:"network,omitempty"`
-	Diskstats       []string        `json:"diskstats,omitempty"`
-	PartitionNames  []string        `json:"partitionNames,omitempty"`
-	InterfaceLines  []string        `json:"interfaceLines,omitempty"`
-	VolumeLines     []string        `json:"volumeLines,omitempty"`
-	DirectProcesses []DirectProcess `json:"directProcesses,omitempty"`
-	ContainerList   []string        `json:"containerList,omitempty"`
-	ContainerStats  []string        `json:"containerStats,omitempty"`
-	State           string          `json:"state,omitempty"`
-	Message         string          `json:"message,omitempty"`
+	Kind            string              `json:"kind"`
+	Sequence        int64               `json:"sequence"`
+	Uptime          float64             `json:"uptime"`
+	BootID          string              `json:"bootID"`
+	Hostname        string              `json:"hostname,omitempty"`
+	OperatingSystem string              `json:"operatingSystem,omitempty"`
+	Kernel          string              `json:"kernel,omitempty"`
+	CoreCount       int                 `json:"coreCount,omitempty"`
+	ClockTicks      int                 `json:"clockTicks,omitempty"`
+	PageSize        int                 `json:"pageSize,omitempty"`
+	CPU             []string            `json:"cpu,omitempty"`
+	CPUPercent      *float64            `json:"cpuPercent,omitempty"`
+	GPUPercent      *float64            `json:"gpuPercent,omitempty"`
+	GPUMemoryBytes  *uint64             `json:"gpuMemoryBytes,omitempty"`
+	MemoryPressure  *int                `json:"memoryPressure,omitempty"`
+	Load            string              `json:"load,omitempty"`
+	Memory          []string            `json:"memory,omitempty"`
+	Network         []string            `json:"network,omitempty"`
+	Diskstats       []string            `json:"diskstats,omitempty"`
+	PartitionNames  []string            `json:"partitionNames,omitempty"`
+	InterfaceLines  []string            `json:"interfaceLines,omitempty"`
+	Temperatures    []SM2RawTemperature `json:"temperatures,omitempty"`
+	VolumeLines     []string            `json:"volumeLines,omitempty"`
+	DirectProcesses []DirectProcess     `json:"directProcesses,omitempty"`
+	ContainerList   []string            `json:"containerList,omitempty"`
+	ContainerStats  []string            `json:"containerStats,omitempty"`
+	State           string              `json:"state,omitempty"`
+	Message         string              `json:"message,omitempty"`
 }
 
 type metricsCollector struct {
@@ -293,18 +305,38 @@ func streamMetricsWithCollector(ctx context.Context, w io.Writer, interval time.
 					if streamCtx.Err() != nil || sw.writeFrame(vol) != nil {
 						return false
 					}
-					if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-						msg := "macOS 未开放免权限温度传感器"
-						if runtime.GOOS == "windows" {
-							msg = "Windows 未开放免权限温度传感器"
+					if runtime.GOOS == "darwin" {
+						var tempFrame SM2RawFrame
+						if temps, ok := readDarwinTemperatures(); ok && len(temps) > 0 {
+							tempFrame = SM2RawFrame{
+								Kind:         "temperatures",
+								Sequence:     seq,
+								Uptime:       collector.currentUptime(),
+								BootID:       collector.bootID,
+								State:        "available",
+								Temperatures: temps,
+							}
+						} else {
+							tempFrame = SM2RawFrame{
+								Kind:     "temperatures",
+								Sequence: seq,
+								Uptime:   collector.currentUptime(),
+								BootID:   collector.bootID,
+								State:    "unavailable",
+								Message:  "macOS 未开放免权限温度传感器",
+							}
 						}
+						if streamCtx.Err() != nil || sw.writeFrame(tempFrame) != nil {
+							return false
+						}
+					} else if runtime.GOOS == "windows" {
 						tempFrame := SM2RawFrame{
 							Kind:     "temperatures",
 							Sequence: seq,
 							Uptime:   collector.currentUptime(),
 							BootID:   collector.bootID,
 							State:    "unavailable",
-							Message:  msg,
+							Message:  "Windows 未开放免权限温度传感器",
 						}
 						if streamCtx.Err() != nil || sw.writeFrame(tempFrame) != nil {
 							return false
@@ -550,26 +582,58 @@ func (c *metricsCollector) populateDarwinBasic(frame *SM2RawFrame) {
 		frame.CPUPercent = &pct
 	}
 
-	// Load averages via `sysctl -n vm.loadavg` (e.g. "{ 1.52 1.40 1.28 }")
-	loadRaw := strings.NewReplacer("{", "", "}", "").Replace(runCmdQuick("sysctl", "-n", "vm.loadavg"))
-	loadFields := strings.Fields(loadRaw)
-	if len(loadFields) >= 3 {
-		frame.Load = strings.Join(loadFields[:3], " ")
+	if load, ok := readDarwinLoadAvg(); ok {
+		frame.Load = load
 	} else {
-		frame.Load = "0.00 0.00 0.00"
+		// Fallback when CGO_ENABLED=0: `sysctl -n vm.loadavg` (e.g. "{ 1.52 1.40 1.28 }")
+		loadRaw := strings.NewReplacer("{", "", "}", "").Replace(runCmdQuick("sysctl", "-n", "vm.loadavg"))
+		loadFields := strings.Fields(loadRaw)
+		if len(loadFields) >= 3 {
+			frame.Load = strings.Join(loadFields[:3], " ")
+		} else {
+			frame.Load = "0.00 0.00 0.00"
+		}
 	}
 
-	// Memory via `sysctl -n hw.memsize`, `vm_stat`, and `sysctl -n vm.swapusage`
-	frame.Memory = collectDarwinMemoryLines(uint64(c.pageSize))
+	if memLines, pressure, ok := readDarwinMemoryAndPressure(uint64(c.pageSize)); ok {
+		frame.Memory = memLines
+		if pressure > 0 {
+			frame.MemoryPressure = &pressure
+		}
+	} else {
+		// Fallback when CGO_ENABLED=0: `sysctl`, `vm_stat`, `vm.swapusage`
+		frame.Memory = collectDarwinMemoryLines(uint64(c.pageSize))
+		if pressStr := strings.TrimSpace(runCmdQuick("sysctl", "-n", "kern.memorystatus_vm_pressure_level")); pressStr != "" {
+			if p, err := strconv.Atoi(pressStr); err == nil && p > 0 {
+				frame.MemoryPressure = &p
+			}
+		}
+	}
 	if len(frame.Memory) == 0 {
 		frame.Memory = fallbackMemoryLines()
 	}
 
-	// Network counters via `netstat -ibn`
-	frame.Network = collectDarwinNetworkLines()
+	if netLines, ok := readDarwinNetworkLines(); ok {
+		frame.Network = netLines
+	} else {
+		// Fallback when CGO_ENABLED=0: `netstat -ibn`
+		frame.Network = collectDarwinNetworkLines()
+	}
 
-	// Disk I/O counters via unprivileged `ioreg -c IOBlockStorageDriver -r -l -w0`
-	frame.Diskstats = collectDarwinDiskstatsLines()
+	if diskLines, ok := readDarwinDiskstatsLines(); ok {
+		frame.Diskstats = diskLines
+	} else {
+		// Fallback when CGO_ENABLED=0: `ioreg -c IOBlockStorageDriver -r -l -w0`
+		frame.Diskstats = collectDarwinDiskstatsLines()
+	}
+
+	if gpuPct, gpuMem, ok := readDarwinGPUStats(); ok {
+		pct := clampPercent(gpuPct)
+		frame.GPUPercent = &pct
+		if gpuMem > 0 {
+			frame.GPUMemoryBytes = &gpuMem
+		}
+	}
 }
 
 func (c *metricsCollector) populateFallbackBasic(frame *SM2RawFrame) {
@@ -1035,6 +1099,10 @@ func parseDarwinIOBlockStorageDiskstats(raw string) []string {
 	}
 	flush()
 
+	return formatDarwinDriverStats(drivers)
+}
+
+func formatDarwinDriverStats(drivers []darwinDriverStats) []string {
 	if len(drivers) == 0 {
 		return nil
 	}
@@ -1083,6 +1151,190 @@ func parseDarwinIOBlockStorageDiskstats(raw string) []string {
 		out = append(out, fmt.Sprintf("1 %d %s %d 0 %d %d %d 0 %d %d 0 0 0",
 			idx, name, d.opsRead, sectorsRead, readMs, d.opsWrite, sectorsWrite, writeMs))
 		idx++
+	}
+	return out
+}
+
+type darwinRawTempSensor struct {
+	Product string
+	Celsius float64
+}
+
+func formatDarwinMillidegrees(celsius float64) string {
+	return fmt.Sprintf("%.0f", math.Round(celsius*1000.0))
+}
+
+func meanFloat64(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, v := range vals {
+		sum += v
+	}
+	return sum / float64(len(vals))
+}
+
+// curateDarwinTemperatures filters valid [10, 130] °C readings and groups Apple Silicon HID
+// thermal channels into up to 8 clean, human-readable sensors encoded in millidegrees Celsius.
+func curateDarwinTemperatures(raw []darwinRawTempSensor) []SM2RawTemperature {
+	var valid []darwinRawTempSensor
+	for _, s := range raw {
+		if math.IsNaN(s.Celsius) || math.IsInf(s.Celsius, 0) || s.Celsius < 10.0 || s.Celsius > 130.0 {
+			continue
+		}
+		valid = append(valid, s)
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+
+	var socVals, pCoreVals, eCoreVals, gpuVals, aneVals, nandVals, battVals []float64
+	var uncategorized []darwinRawTempSensor
+
+	for _, s := range valid {
+		lower := strings.ToLower(s.Product)
+		isBatt := strings.Contains(lower, "gas gauge") || strings.Contains(lower, "battery") || strings.Contains(lower, "bmu")
+		isNAND := strings.Contains(lower, "nand") || strings.Contains(lower, "ssd")
+		isPCore := strings.Contains(lower, "pacc") || strings.Contains(lower, "p-core") || strings.Contains(lower, "perf")
+		isECore := strings.Contains(lower, "eacc") || strings.Contains(lower, "e-core") || strings.Contains(lower, "eff")
+		isGPU := strings.Contains(lower, "gpu")
+		isANE := strings.Contains(lower, "ane")
+		isSoCDie := strings.Contains(lower, "tdie") || strings.Contains(lower, "soc") || strings.Contains(lower, "pmgr") || strings.Contains(lower, "cpu")
+
+		matchedCluster := false
+		if isPCore {
+			pCoreVals = append(pCoreVals, s.Celsius)
+			socVals = append(socVals, s.Celsius)
+			matchedCluster = true
+		}
+		if isECore {
+			eCoreVals = append(eCoreVals, s.Celsius)
+			socVals = append(socVals, s.Celsius)
+			matchedCluster = true
+		}
+		if isGPU {
+			gpuVals = append(gpuVals, s.Celsius)
+			socVals = append(socVals, s.Celsius)
+			matchedCluster = true
+		}
+		if isANE {
+			aneVals = append(aneVals, s.Celsius)
+			matchedCluster = true
+		}
+		if isNAND {
+			nandVals = append(nandVals, s.Celsius)
+			matchedCluster = true
+		}
+		if isBatt {
+			battVals = append(battVals, s.Celsius)
+			matchedCluster = true
+		}
+		if isSoCDie {
+			socVals = append(socVals, s.Celsius)
+			matchedCluster = true
+		}
+		if !matchedCluster {
+			uncategorized = append(uncategorized, s)
+		}
+	}
+
+	if len(socVals) == 0 {
+		for _, s := range uncategorized {
+			socVals = append(socVals, s.Celsius)
+		}
+	}
+	if len(socVals) == 0 {
+		for _, s := range valid {
+			socVals = append(socVals, s.Celsius)
+		}
+	}
+
+	out := make([]SM2RawTemperature, 0, 8)
+	if len(socVals) > 0 {
+		out = append(out, SM2RawTemperature{
+			ID:     "soc_avg",
+			Device: "apple_silicon",
+			Label:  "SoC 平均",
+			Value:  formatDarwinMillidegrees(meanFloat64(socVals)),
+		})
+	}
+	if len(pCoreVals) > 0 {
+		out = append(out, SM2RawTemperature{
+			ID:     "cpu_pcore",
+			Device: "apple_silicon",
+			Label:  "CPU 性能核",
+			Value:  formatDarwinMillidegrees(meanFloat64(pCoreVals)),
+		})
+	}
+	if len(eCoreVals) > 0 {
+		out = append(out, SM2RawTemperature{
+			ID:     "cpu_ecore",
+			Device: "apple_silicon",
+			Label:  "CPU 能效核",
+			Value:  formatDarwinMillidegrees(meanFloat64(eCoreVals)),
+		})
+	}
+	if len(gpuVals) > 0 {
+		out = append(out, SM2RawTemperature{
+			ID:     "gpu_core",
+			Device: "darwin_gpu",
+			Label:  "GPU 核心",
+			Value:  formatDarwinMillidegrees(meanFloat64(gpuVals)),
+		})
+	}
+	if len(aneVals) > 0 {
+		out = append(out, SM2RawTemperature{
+			ID:     "ane_core",
+			Device: "darwin_ane",
+			Label:  "神经网络引擎",
+			Value:  formatDarwinMillidegrees(meanFloat64(aneVals)),
+		})
+	}
+	if len(nandVals) > 0 {
+		out = append(out, SM2RawTemperature{
+			ID:     "nand_flash",
+			Device: "darwin_nand",
+			Label:  "NAND 闪存",
+			Value:  formatDarwinMillidegrees(meanFloat64(nandVals)),
+		})
+	}
+	if len(battVals) > 0 && len(out) < 8 {
+		out = append(out, SM2RawTemperature{
+			ID:     "battery",
+			Device: "darwin_battery",
+			Label:  "电池",
+			Value:  formatDarwinMillidegrees(meanFloat64(battVals)),
+		})
+	}
+
+	seenLabel := make(map[string]bool, len(out)+len(uncategorized))
+	for _, t := range out {
+		seenLabel[strings.ToLower(t.Label)] = true
+	}
+	for idx, s := range uncategorized {
+		if len(out) >= 8 {
+			break
+		}
+		lbl := sanitizeSingleLine(s.Product)
+		if lbl == "" {
+			lbl = fmt.Sprintf("Sensor %d", idx+1)
+		}
+		key := strings.ToLower(lbl)
+		if seenLabel[key] {
+			continue
+		}
+		seenLabel[key] = true
+		out = append(out, SM2RawTemperature{
+			ID:     fmt.Sprintf("hid_%d", idx+1),
+			Device: "darwin_hid",
+			Label:  lbl,
+			Value:  formatDarwinMillidegrees(s.Celsius),
+		})
+	}
+
+	if len(out) > 8 {
+		out = out[:8]
 	}
 	return out
 }

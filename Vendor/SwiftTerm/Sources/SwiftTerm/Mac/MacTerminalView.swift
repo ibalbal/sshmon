@@ -823,7 +823,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     //
     // NSTextInputClient protocol implementation
     //
-    public override func becomeFirstResponder() -> Bool {
+    open override func becomeFirstResponder() -> Bool {
         let response = super.becomeFirstResponder()
         if response {
             hasFocus = true
@@ -1500,6 +1500,33 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
     }
     
+    /// Strips bracketed-paste framing sequences and raw ESC / C1 CSI / NUL bytes from pasted text
+    /// so clipboard content can never break out of bracketed paste mode or inject control sequences.
+    nonisolated public static func sanitizePastedText(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        var cleaned = raw
+        let forbiddenMarkers = ["\u{1b}[200~", "\u{1b}[201~", "\u{009b}200~", "\u{009b}201~"]
+        var strippedMarker = true
+        while strippedMarker {
+            strippedMarker = false
+            for marker in forbiddenMarkers where cleaned.contains(marker) {
+                cleaned = cleaned.replacingOccurrences(of: marker, with: "")
+                strippedMarker = true
+            }
+        }
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(cleaned.unicodeScalars.count)
+        for scalar in cleaned.unicodeScalars {
+            switch scalar.value {
+            case 0x00, 0x1B, 0x9B:
+                continue
+            default:
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars)
+    }
+
     // NSTextInputClient protocol implementation
     open func insertText(_ string: Any, replacementRange: NSRange) {
         insertText(string, replacementRange: replacementRange, isPaste: false)
@@ -1523,7 +1550,11 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         if hadMarked {
             needsDisplay = true
         }
-        if let text = resolvedText {
+        if let rawText = resolvedText {
+            let text = isPaste ? Self.sanitizePastedText(rawText) : rawText
+            if isPaste && text.isEmpty {
+                return
+            }
             if !terminal.keyboardEnhancementFlags.isEmpty {
                 if isPaste, terminal.bracketedPasteMode {
                     pendingKittyKeyEvent = nil

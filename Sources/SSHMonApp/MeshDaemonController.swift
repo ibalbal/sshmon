@@ -12,6 +12,7 @@ final class MeshDaemonController: ObservableObject {
     static let defaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
     static let snapshotSyncDefaultsKey = "mesh.sync-snapshots.v1"
+    static let maxDaemonLogBytes: Int64 = 2 * 1_024 * 1_024
 
     @Published private(set) var status: MeshDaemonStatus
     @Published private(set) var isBusy = false
@@ -60,10 +61,15 @@ final class MeshDaemonController: ObservableObject {
     let stateDirectory: URL
     let controlSocketPath: String
 
+    var daemonLogURL: URL { stateDirectory.appendingPathComponent("netd.log") }
+    var daemonRotatedLogURL: URL { stateDirectory.appendingPathComponent("netd.log.1") }
+    var isPollingActive: Bool { pollTask != nil }
+
     private let client: any MeshIPCClientProtocol
     private let usesInjectedIPCClient: Bool
     private let defaults: UserDefaults
     private let autoLaunchDaemon: Bool
+    private let netdURLProvider: (@Sendable () -> URL?)?
     private let snapshotDebounceDuration: Duration
     private let syncSleepHandler: (@Sendable (Int) async throws -> Void)?
     private var ownerAuthenticator: @Sendable (String) async throws -> Bool
@@ -73,7 +79,7 @@ final class MeshDaemonController: ObservableObject {
     private var syncSleepTask: Task<Void, Never>?
     private var snapshotDebounceTask: Task<Void, Never>?
     private var pendingImmediateResync = false
-    private var isSettingsVisible = false
+    private(set) var isSettingsVisible = false
     private var isShuttingDown = false
     private var sleepAssertionID: IOPMAssertionID = IOPMAssertionID(0)
 
@@ -85,9 +91,11 @@ final class MeshDaemonController: ObservableObject {
          defaults: UserDefaults = .standard,
          snapshotDebounceDuration: Duration = .milliseconds(350),
          syncSleepHandler: (@Sendable (Int) async throws -> Void)? = nil,
-         ownerAuthenticator: (@Sendable (String) async throws -> Bool)? = nil) {
+         ownerAuthenticator: (@Sendable (String) async throws -> Bool)? = nil,
+         netdURLProvider: (@Sendable () -> URL?)? = nil) {
         self.isDemo = isDemo
         self.autoLaunchDaemon = autoLaunchDaemon
+        self.netdURLProvider = netdURLProvider
         self.defaults = defaults
         self.snapshotDebounceDuration = snapshotDebounceDuration
         self.syncSleepHandler = syncSleepHandler
@@ -253,7 +261,7 @@ final class MeshDaemonController: ObservableObject {
     func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         if let reachable = try? await client.status(timeout: 1.2) {
-            let expectedNetdURL = SSHAppSupport.netdURL()
+            let expectedNetdURL = netdURLProvider?() ?? SSHAppSupport.netdURL()
             let runningBinaryMismatchesBundle: Bool = {
                 guard Bundle.main.bundlePath.hasSuffix(".app"),
                       let expectedPath = expectedNetdURL?.resolvingSymlinksInPath().path else {
@@ -284,16 +292,19 @@ final class MeshDaemonController: ObservableObject {
             }
             return false
         }
-        guard let netdURL = SSHAppSupport.netdURL() else {
+        guard let netdURL = netdURLProvider?() ?? SSHAppSupport.netdURL() else {
             if !silent {
                 setBanner("未找到组网组件 sshmon-netd，请通过 scripts/build-app.sh 编译完整应用包。", isError: true)
             }
             return false
         }
-        var errPipe: Pipe?
+        var logStartOffset: UInt64?
         if daemonProcess?.isRunning != true {
             do {
                 try prepareDirectories()
+                let (logHandle, startOffset) = try openDaemonLogFileHandle()
+                defer { try? logHandle.close() }
+                logStartOffset = startOffset
                 let proc = Process()
                 proc.executableURL = netdURL
                 proc.arguments = [
@@ -312,11 +323,8 @@ final class MeshDaemonController: ObservableObject {
                 proc.environment = env
                 proc.standardInput = FileHandle.nullDevice
                 proc.standardOutput = FileHandle.nullDevice
-                let stderr = Pipe()
-                proc.standardError = stderr
+                proc.standardError = logHandle
                 try proc.run()
-                try? stderr.fileHandleForWriting.close()
-                errPipe = stderr
                 daemonProcess = proc
             } catch {
                 if !silent {
@@ -339,14 +347,87 @@ final class MeshDaemonController: ObservableObject {
         }
         if !silent {
             var detail = ""
-            if let errPipe, let data = try? errPipe.fileHandleForReading.readToEnd(), !data.isEmpty {
-                detail = "（" + String(decoding: data.prefix(240), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) + "）"
+            if let logStartOffset,
+               let snippet = readDaemonLogSnippet(fromOffset: logStartOffset, maxBytes: 512),
+               !snippet.isEmpty {
+                detail = "（" + snippet + "）"
             } else if let proc = daemonProcess, !proc.isRunning {
                 detail = "（进程退出码 \(proc.terminationStatus)，请重新通过 scripts/build-app.sh 或最新 Xcode 工程编译签名）"
             }
             setBanner("本地组网守护进程启动失败\(detail)", isError: true)
         }
         return false
+    }
+
+    func openDaemonLogFileHandle() throws -> (handle: FileHandle, startOffset: UInt64) {
+        try prepareDirectories()
+        let logPath = daemonLogURL.path
+        let rotatedPath = daemonRotatedLogURL.path
+        var existingStat = stat()
+        if Darwin.lstat(logPath, &existingStat) == 0 {
+            guard (existingStat.st_mode & S_IFMT) == S_IFREG,
+                  existingStat.st_uid == getuid() else {
+                throw POSIXError(.ELOOP)
+            }
+            if Int64(existingStat.st_size) > Self.maxDaemonLogBytes {
+                _ = Darwin.unlink(rotatedPath)
+                if Darwin.rename(logPath, rotatedPath) == 0 {
+                    _ = Darwin.chmod(rotatedPath, mode_t(0o600))
+                }
+            }
+        } else if errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+
+        let fd = Darwin.open(logPath, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EACCES)
+        }
+        var openedStat = stat()
+        guard Darwin.fstat(fd, &openedStat) == 0,
+              (openedStat.st_mode & S_IFMT) == S_IFREG,
+              openedStat.st_uid == getuid() else {
+            Darwin.close(fd)
+            throw POSIXError(.ELOOP)
+        }
+        _ = Darwin.fchmod(fd, mode_t(0o600))
+        let endPos = Darwin.lseek(fd, 0, SEEK_END)
+        let startOffset = UInt64(max(0, endPos >= 0 ? endPos : openedStat.st_size))
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        return (handle, startOffset)
+    }
+
+    func readDaemonLogSnippet(fromOffset offset: UInt64, maxBytes: Int = 512) -> String? {
+        guard maxBytes > 0 else { return nil }
+        let fd = Darwin.open(daemonLogURL.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_uid == getuid() else {
+            return nil
+        }
+        guard Darwin.lseek(fd, off_t(offset), SEEK_SET) >= 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: maxBytes)
+        var collected = Data()
+        while collected.count < maxBytes {
+            let remaining = maxBytes - collected.count
+            let bytesRead = buffer.withUnsafeMutableBytes { raw -> Int in
+                Darwin.read(fd, raw.baseAddress!, min(remaining, raw.count))
+            }
+            if bytesRead > 0 {
+                collected.append(contentsOf: buffer[0..<bytesRead])
+            } else if bytesRead == -1 && errno == EINTR {
+                continue
+            } else {
+                break
+            }
+        }
+        guard !collected.isEmpty else { return nil }
+        let decoded = String(decoding: collected.prefix(maxBytes), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return decoded.isEmpty ? nil : decoded
     }
 
     @discardableResult

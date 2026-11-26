@@ -39,8 +39,8 @@ if [[ -f "$PWD/mesh/netd/cmd/sshmon-netd/main.go" ]] && command -v go >/dev/null
       export GOPATH="$OLDPWD/.build/gopath"
       export GOMODCACHE="$OLDPWD/.build/gopath/pkg/mod"
     fi
-    CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$staging/sshmon-netd-arm64" ./netd/cmd/sshmon-netd
-    CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o "$staging/sshmon-netd-x86_64" ./netd/cmd/sshmon-netd
+    CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CC="clang -arch arm64 -mmacosx-version-min=15.0" go build -trimpath -o "$staging/sshmon-netd-arm64" ./netd/cmd/sshmon-netd
+    CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64 -mmacosx-version-min=15.0" go build -trimpath -o "$staging/sshmon-netd-x86_64" ./netd/cmd/sshmon-netd
   )
   /usr/bin/lipo -create "$staging/sshmon-netd-arm64" "$staging/sshmon-netd-x86_64" -output "$app_dir/Contents/Helpers/sshmon-netd"
 fi
@@ -78,7 +78,14 @@ if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
   /usr/bin/codesign "${sign_args[@]}" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
 fi
 /usr/bin/codesign "${sign_args[@]}" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
-/usr/bin/codesign "${sign_args[@]}" --identifier com.sshmon.mac "$app_dir"
+if [[ -d "$app_dir/Contents/PlugIns/SSHMonWidget.appex" && -f "$PWD/.build/XcodeConfig/Widget.entitlements" ]]; then
+  /usr/bin/codesign "${sign_args[@]}" --entitlements "$PWD/.build/XcodeConfig/Widget.entitlements" --identifier com.sshmon.mac.widgets "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
+fi
+app_entitlement_args=()
+if /usr/libexec/PlistBuddy -c 'Print :SSHMonAppGroup' "$app_dir/Contents/Info.plist" >/dev/null 2>&1 && [[ -f "$PWD/.build/XcodeConfig/App.entitlements" ]]; then
+  app_entitlement_args=(--entitlements "$PWD/.build/XcodeConfig/App.entitlements")
+fi
+/usr/bin/codesign "${sign_args[@]}" ${app_entitlement_args[@]+"${app_entitlement_args[@]}"} --identifier com.sshmon.mac "$app_dir"
 /usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/SSHMonAskpass"
 if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
   /usr/bin/codesign --verify --strict --all-architectures "$app_dir/Contents/Helpers/sshmon-netd"

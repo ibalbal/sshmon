@@ -121,7 +121,13 @@ final class AppModel: ObservableObject {
         }
         for server in servers { createSession(server, existing: true) }
         for server in servers { lastObservedHostStatus[server.id] = resolvedHostStatus(for: server.id) }
-        services.alertDidChange = { [weak self] id, message in self?.states[id]?.alertMessage = message }
+        services.alertDidChange = { [weak self] id, message in
+            self?.states[id]?.alertMessage = message
+            self?.objectWillChange.send()
+        }
+        services.options.onSelectHostNotification = { [weak self] hostID in
+            self?.handleHostNotificationSelection(hostID)
+        }
         services.persistenceWarningDidChange = { [weak self] message in
             guard let self else { return }
             for state in states.values { state.persistenceWarning = message }

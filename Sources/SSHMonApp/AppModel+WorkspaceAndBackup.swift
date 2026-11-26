@@ -54,6 +54,33 @@ extension AppModel {
         objectWillChange.send()
     }
 
+    func workspaceWindow(for window: NSWindow?) -> WorkspaceWindowController? {
+        guard let window else { return nil }
+        return workspaceWindows.first { $0.window === window }
+    }
+
+    func handleHostNotificationSelection(_ hostID: UUID) {
+        guard states[hostID] != nil else { return }
+        selectedID = hostID
+        if let workspace = workspaceWindows.last(where: { $0.isOpenInDock && $0.containsHost(hostID) }) {
+            if workspace.currentHostID != hostID,
+               let matchingTab = workspace.openTabs.first(where: { $0.id == activeTerminalByHost[hostID] && $0.server.id == hostID })
+                ?? workspace.openTabs.first(where: { $0.server.id == hostID }) {
+                workspace.selectTab(matchingTab.id)
+            }
+            workspace.bringToFront()
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        if let panel = panels[hostID], panel.panel.isVisible {
+            panel.panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        showPanel(for: hostID)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func obtainTerminalSessionForWorkspace(hostID: UUID, in target: WorkspaceWindowController) -> SSHTerminalSession? {
         if let existing = existingTerminalSession(for: hostID) {
             let ownedElsewhere = workspaceWindows.contains { $0 !== target && $0.hasOpenTab(existing.id) }

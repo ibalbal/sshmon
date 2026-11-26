@@ -437,7 +437,7 @@ fi
             native_dependencies.append(obj('dependency:' + child, 'PBXTargetDependency', f'target = {uid("target:" + child)}; targetProxy = {proxy};'))
             embed = obj('embed:' + child, 'PBXBuildFile', f'fileRef = {uid("product:" + child)}; settings = {{ ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }};')
             phases.append(obj('copy:' + child, 'PBXCopyFilesBuildPhase', f'buildActionMask = 2147483647; dstPath = {q(destination)}; dstSubfolderSpec = {subfolder}; files = ({embed},); name = {q("Embed " + child)}; runOnlyForDeploymentPostprocessing = 0;'))
-        netd_script = '''set -euo pipefail
+        netd_script = r'''set -euo pipefail
 if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then
   exit 0
 fi
@@ -480,7 +480,49 @@ if [[ -f "$SRCROOT/mesh/netd/cmd/sshmon-netd/main.go" ]]; then
     else
       export GOPROXY="${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"
     fi
-    (cd "$SRCROOT/mesh" && CGO_ENABLED=0 go build -trimpath -o "$helper_dir/sshmon-netd" ./netd/cmd/sshmon-netd)
+    clang_bin="$(xcrun --sdk "${PLATFORM_NAME:-macosx}" --find clang 2>/dev/null || command -v clang)"
+    min_mac="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
+    slice_dir="${DERIVED_FILE_DIR:-$SRCROOT/.build}/netd-slices"
+    mkdir -p "$slice_dir"
+    slice_bins=()
+    for arch in ${ARCHS:-$(uname -m)}; do
+      case "$arch" in
+        arm64) goarch="arm64" ;;
+        x86_64) goarch="amd64" ;;
+        *)
+          echo "warning: Skipping unsupported Go macOS architecture '$arch'" >&2
+          continue
+          ;;
+      esac
+      cc_wrap="$slice_dir/cc-${arch}.sh"
+      if [[ -n "${SDKROOT:-}" && -d "${SDKROOT:-}" ]]; then
+        cat > "$cc_wrap" <<EOF
+#!/bin/sh
+exec "$clang_bin" -isysroot "$SDKROOT" "-mmacosx-version-min=$min_mac" -arch "$arch" "\$@"
+EOF
+      else
+        cat > "$cc_wrap" <<EOF
+#!/bin/sh
+exec "$clang_bin" "-mmacosx-version-min=$min_mac" -arch "$arch" "\$@"
+EOF
+      fi
+      chmod +x "$cc_wrap"
+      out_slice="$slice_dir/sshmon-netd-${arch}"
+      (
+        cd "$SRCROOT/mesh"
+        CGO_ENABLED=1 GOOS=darwin GOARCH="$goarch" CC="$cc_wrap" \
+          go build -trimpath -o "$out_slice" ./netd/cmd/sshmon-netd
+      )
+      slice_bins+=("$out_slice")
+    done
+    if [[ "${#slice_bins[@]}" -eq 0 ]]; then
+      echo "error: sshmon-netd 未生成任何有效架构切片 (ARCHS=${ARCHS:-empty})" >&2
+      exit 1
+    elif [[ "${#slice_bins[@]}" -eq 1 ]]; then
+      cp -f "${slice_bins[0]}" "$helper_dir/sshmon-netd"
+    else
+      /usr/bin/lipo -create "${slice_bins[@]}" -output "$helper_dir/sshmon-netd"
+    fi
   fi
   if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ]]; then
     sign_id="${EXPANDED_CODE_SIGN_IDENTITY:--}"

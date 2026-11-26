@@ -332,12 +332,14 @@ final class DarwinCollectorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: counterDir) }
         let counterFile = counterDir.appendingPathComponent("count")
         let ioregScript = """
-        c=0
-        if [ -f "\(counterFile.path)" ]; then c=$(cat "\(counterFile.path)"); fi
-        c=$((c + 1))
-        printf '%d' "$c" > "\(counterFile.path)"
-        bytes=$((c * 1048576))
-        cat <<EOF
+        case "$*" in
+          *IOBlockStorageDriver*)
+            c=0
+            if [ -f "\(counterFile.path)" ]; then c=$(cat "\(counterFile.path)"); fi
+            c=$((c + 1))
+            printf '%d' "$c" > "\(counterFile.path)"
+            bytes=$((c * 1048576))
+            cat <<EOF
         +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7>
           | {
           |   "Statistics" = {"Operations (Write)"=20,"Bytes (Read)"=$bytes,"Total Time (Read)"=10000000,"Total Time (Write)"=20000000,"Bytes (Write)"=$bytes,"Operations (Read)"=10}
@@ -347,6 +349,8 @@ final class DarwinCollectorTests: XCTestCase {
             |   "BSD Name" = "disk0"
             | }
         EOF
+            ;;
+        esac
         """
         let frames = try collect(sixIterations, overrides: [
             "top": "echo 'CPU usage: 10.00% user, 5.00% sys, 85.00% idle'",
@@ -412,6 +416,72 @@ final class DarwinCollectorTests: XCTestCase {
         XCTAssertEqual(contFrame.containerStats?.count, 1, "4.5s container stats timeout must keep 2.8s stats output intact")
     }
 
+    func testDarwinGPUUtilizationMemoryPressureAndAppleSiliconThermalDrivers() throws {
+        let basicOnce = DarwinCollectorScript.basic.replacingOccurrences(of: "while :; do", with: "for sample in one; do")
+        let ioregMux = #"""
+        case "$*" in
+          *IOAccelerator*)
+            cat <<'EOF'
+            +-o AGXAcceleratorG14X  <class AGXAcceleratorG14X, id 0x10000043e>
+              | {
+              |   "PerformanceStatistics" = {"In use system memory"=536870912,"Alloc system memory"=1073741824,"Device Utilization %"=37,"Renderer Utilization %"=29}
+              | }
+        EOF
+            ;;
+          *IOBlockStorageDriver*)
+            cat <<'EOF'
+            +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000af7>
+              | {
+              |   "Statistics" = {"Operations (Write)"=20,"Bytes (Read)"=524288,"Total Time (Read)"=10000000,"Total Time (Write)"=20000000,"Bytes (Write)"=1048576,"Operations (Read)"=10}
+              | }
+              +-o APPLE SSD Media  <class IOMedia, id 0x100000af8>
+                | {
+                |   "BSD Name" = "disk0"
+                | }
+        EOF
+            ;;
+        esac
+        """#
+        let sysctlMux = #"case "$2" in kern.boottime) echo '{ sec = 100, usec = 0 }';; hw.ncpu) echo 8;; hw.memsize) echo 17179869184;; hw.pagesize) echo 16384;; vm.loadavg) echo '{ 0.84 0.72 0.65 }';; vm.swapusage) echo 'total = 1024.00M  used = 128.00M  free = 896.00M (encrypted)';; kern.memorystatus_vm_pressure_level) echo 2;; esac"#
+
+        let frame = try XCTUnwrap(collect(basicOnce, overrides: [
+            "ioreg": ioregMux,
+            "sysctl": sysctlMux
+        ]).first)
+        XCTAssertEqual(frame.gpuPercent ?? -1, 37.0, accuracy: 0.01)
+        XCTAssertEqual(frame.gpuMemoryBytes, 536_870_912)
+        XCTAssertEqual(frame.memoryPressure, 2)
+
+        var processor = LinuxMetricsProcessor()
+        let snap1 = try XCTUnwrap(processor.process(frame))
+        XCTAssertEqual(snap1.cpu?.gpuPercent ?? -1, 37.0, accuracy: 0.01)
+        XCTAssertEqual(snap1.cpu?.gpuMemoryBytes, 536_870_912)
+        XCTAssertEqual(snap1.memory?.pressureLevel, 2)
+
+        // Verify GPU clamping (0...100) and Apple Silicon temperature millidegree + CPU candidate decoding
+        var clampedBasic = frame
+        clampedBasic.sequence = 1
+        clampedBasic.uptime = frame.uptime + 1
+        clampedBasic.gpuPercent = 142.0
+        let snapClamped = try XCTUnwrap(processor.process(clampedBasic))
+        XCTAssertEqual(snapClamped.cpu?.gpuPercent, 100.0)
+
+        let tempPayload = """
+        SM2\t{"kind":"temperatures","sequence":2,"uptime":\(frame.uptime + 2),"bootID":"\(frame.bootID)","state":"available","temperatures":[{"id":"soc_avg","device":"apple_silicon","label":"SoC 平均","value":"48500"},{"id":"soc_die","device":"darwin_soc","label":"SoC Die","value":"51250"},{"id":"gpu_core","device":"darwin_gpu","label":"GPU 核心","value":"46000"}]}
+        """ + "\n"
+        var decoder = LinuxFrameDecoder()
+        let tempFrame = try XCTUnwrap(try decoder.append(Data(tempPayload.utf8)).first)
+        let snapWithTemps = try XCTUnwrap(processor.process(tempFrame))
+        XCTAssertEqual(snapWithTemps.modules["temperatures"]?.availability, .available)
+        XCTAssertEqual(snapWithTemps.temperatures.count, 3)
+        XCTAssertEqual(snapWithTemps.temperatures[0].celsius, 48.5, accuracy: 0.01)
+        XCTAssertTrue(snapWithTemps.temperatures[0].isCPUCandidate)
+        XCTAssertEqual(snapWithTemps.temperatures[1].celsius, 51.25, accuracy: 0.01)
+        XCTAssertTrue(snapWithTemps.temperatures[1].isCPUCandidate)
+        XCTAssertEqual(snapWithTemps.temperatures[2].celsius, 46.0, accuracy: 0.01)
+        XCTAssertFalse(snapWithTemps.temperatures[2].isCPUCandidate)
+    }
+
     private func collect(
         _ script: String,
         overrides: [String: String] = [:],
@@ -424,7 +494,7 @@ final class DarwinCollectorTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         var commands: [String: String] = [
-            "sysctl": #"case "$2" in kern.boottime) echo '{ sec = 100, usec = 0 }';; hw.ncpu) echo 8;; hw.memsize) echo 17179869184;; hw.pagesize) echo 16384;; vm.loadavg) echo '{ 0.84 0.72 0.65 }';; vm.swapusage) echo 'total = 1024.00M  used = 128.00M  free = 896.00M (encrypted)';; esac"#,
+            "sysctl": #"case "$2" in kern.boottime) echo '{ sec = 100, usec = 0 }';; hw.ncpu) echo 8;; hw.memsize) echo 17179869184;; hw.pagesize) echo 16384;; vm.loadavg) echo '{ 0.84 0.72 0.65 }';; vm.swapusage) echo 'total = 1024.00M  used = 128.00M  free = 896.00M (encrypted)';; kern.memorystatus_vm_pressure_level) echo 1;; esac"#,
             "top": "echo 'CPU usage: 6.37% user, 10.52% sys, 83.11% idle'",
             "vm_stat": "echo 'Pages free: 100000.\nPages inactive: 200000.\nPages speculative: 1000.\nFile-backed pages: 230000.'",
             "netstat": "echo 'Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#1> abc 10 0 10240 20 0 20480 0'",

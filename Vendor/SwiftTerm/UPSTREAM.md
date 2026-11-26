@@ -105,3 +105,14 @@ SSHMon terminal scrollback, rendering & latency fixes (0.6.4):
 - Add a direct non-blocking PTY write fast path in `LocalProcess.send` (`LocalProcess.swift`)
   when no write backlog is queued, eliminating per-keystroke GCD queue hops while
   preserving strict FIFO ordering under backpressure.
+
+SSHMon terminal paste security hardening & split focus (0.6.5):
+- Expose `TerminalView.becomeFirstResponder` as `open` (`MacTerminalView.swift`) so split-pane
+  subclasses can track active responder focus transitions natively.
+- Sanitize pasted strings in `TerminalView.insertText(_:replacementRange:isPaste:)`
+  (`MacTerminalView.swift` via `TerminalView.sanitizePastedText`) whenever `isPaste` is
+  `true`: strip bracketed-paste framing sequences (`\u{1b}[200~`, `\u{1b}[201~`,
+  `\u{009b}200~`, `\u{009b}201~`) as well as any remaining `ESC` (`0x1B`), C1 `CSI`
+  (`0x9B`) and `NUL` (`0x00`) scalars before framing or sending pasted bytes, preventing
+  clipboard payloads from breaking out of bracketed paste mode or injecting CSI/OSC
+  control sequences.

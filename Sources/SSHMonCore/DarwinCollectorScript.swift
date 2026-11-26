@@ -89,7 +89,9 @@ enum DarwinCollectorScript {
       load_raw=$(sysctl -n vm.loadavg 2>/dev/null)
       vm_out=$(vm_stat 2>/dev/null)
       swap_raw=$(sysctl -n vm.swapusage 2>/dev/null)
+      press_raw=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)
       net_out=$(netstat -ibn 2>/dev/null)
+      gpu_out=$(ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null)
       sample_disk=0
       ioreg_out=""
       if [ "$seq" -le 1 ] || [ $((seq % 5)) -eq 0 ]; then
@@ -97,8 +99,8 @@ enum DarwinCollectorScript {
         ioreg_out=$(ioreg -c IOBlockStorageDriver -r -l -w0 2>/dev/null)
       fi
       up=$(now_uptime)
-      printf '@TOP\n%s\n@LOAD\n%s\n@VMSTAT\n%s\n@SWAP\n%s\n@NETSTAT\n%s\n@IOREG\n%s\n' \
-        "$top_out" "$load_raw" "$vm_out" "$swap_raw" "$net_out" "$ioreg_out" |
+      printf '@TOP\n%s\n@LOAD\n%s\n@VMSTAT\n%s\n@SWAP\n%s\n@PRESS\n%s\n@NETSTAT\n%s\n@GPU\n%s\n@IOREG\n%s\n' \
+        "$top_out" "$load_raw" "$vm_out" "$swap_raw" "$press_raw" "$net_out" "$gpu_out" "$ioreg_out" |
       awk -v seq="$seq" -v up="$up" -v boot="$boot" -v host="$host" -v os="$os" -v kernel="$kernel" \
           -v cores="$cores" -v total="$total" -v page="$page" -v sample_disk="$sample_disk" '
     """# + LinuxCollectorScript.awkFunctions + #"""
@@ -131,6 +133,8 @@ enum DarwinCollectorScript {
           sec = ""; cpu = ""; has_cpu = 0; load = "";
           free = 0; inactive = 0; speculative = 0; cached = 0;
           swap_total = 0; swap_free = 0;
+          has_press = 0; mem_press = 0;
+          has_gpu = 0; gpu_pct = 0; has_gpu_mem = 0; gpu_mem = "0"; inGPUStats = 0;
           net_hdr = 0; rOff = -1; tOff = -1; rpOff = -1; tpOff = -1; reOff = -1; teOff = -1; net_cnt = 0;
           drv = 0; inStats = 0;
         }
@@ -138,7 +142,9 @@ enum DarwinCollectorScript {
         /^@LOAD$/    { sec = "load"; next }
         /^@VMSTAT$/  { sec = "vm"; next }
         /^@SWAP$/    { sec = "swap"; next }
+        /^@PRESS$/   { sec = "press"; next }
         /^@NETSTAT$/ { sec = "net"; next }
+        /^@GPU$/     { sec = "gpu"; next }
         /^@IOREG$/   { sec = "io"; next }
 
         sec == "top" && /^CPU usage:/ {
@@ -171,6 +177,31 @@ enum DarwinCollectorScript {
         sec == "swap" && NF >= 9 {
           swap_total = kb($3);
           swap_free = kb($9);
+          next
+        }
+        sec == "press" && $1 ~ /^[0-9]+$/ {
+          pv = $1 + 0;
+          if (pv > 0) { mem_press = pv; has_press = 1; }
+          next
+        }
+        sec == "gpu" {
+          if (index($0, "\"PerformanceStatistics\"") > 0) {
+            if (index($0, "{") > 0 && index($0, "}") == 0) inGPUStats = 1;
+          }
+          if (index($0, "\"PerformanceStatistics\"") > 0 || inGPUStats) {
+            gv = statval($0, "Device Utilization %");
+            if (gv == "") gv = statval($0, "Renderer Utilization %");
+            if (gv != "") {
+              gn = gv + 0;
+              if (gn < 0) gn = 0;
+              if (gn > 100) gn = 100;
+              if (!has_gpu || gn > gpu_pct) { gpu_pct = gn; has_gpu = 1; }
+            }
+            gm = statval($0, "In use system memory");
+            if (gm == "") gm = statval($0, "Alloc system memory");
+            if (gm != "" && (gm + 0) > (gpu_mem + 0)) { gpu_mem = gm; has_gpu_mem = 1; }
+            if (inGPUStats && index($0, "}") > 0) inGPUStats = 0;
+          }
           next
         }
         sec == "net" && NF {
@@ -294,6 +325,9 @@ enum DarwinCollectorScript {
             }
             printf "]";
           }
+          if (has_gpu) printf ",\"gpuPercent\":%.2f", gpu_pct;
+          if (has_gpu_mem && (gpu_mem + 0) > 0) printf ",\"gpuMemoryBytes\":%s", gpu_mem;
+          if (has_press) printf ",\"memoryPressure\":%d", mem_press;
           printf "}\n";
         }' || exit $?
 

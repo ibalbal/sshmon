@@ -29,6 +29,11 @@ final class WorkspaceWindow: NSWindow {
 /// confirmation when active sessions exist), while minimizing keeps connections alive in the Dock.
 @MainActor
 final class WorkspaceWindowController: NSObject, NSWindowDelegate {
+    static let sftpWidthDefaultsKey = "workspace.sftpWidth.v1"
+    static let monitorWidthDefaultsKey = "workspace.monitorWidth.v1"
+    static let monitorCollapsedDefaultsKey = "workspace.monitorCollapsed.v1"
+    static let windowFrameDefaultsKey = "workspace.window.frame.v1"
+
     let id = UUID()
     let window: WorkspaceWindow
     private unowned let model: AppModel
@@ -38,9 +43,10 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     private(set) var terminalSession: SSHTerminalSession?
     private(set) var sftpSession: SSHSFTPSession?
     private(set) var monitorCollapsed = false
+    private(set) var customMonitorWidth: CGFloat?
+    private(set) var sftpWidth = ServerDetailLayout.defaultSFTPWidth
 
     private var terminalWidth = ServerDetailLayout.defaultTerminalWidth
-    private var sftpWidth = ServerDetailLayout.defaultSFTPWidth
     private var windowHeight: CGFloat = 700
     private var applyingFrame = false
     private var isForceClosing = false
@@ -74,11 +80,24 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             width: defaultWidth,
             height: defaultHeight
         )
-        if !model.isDemo, cascadeOffset == 0,
-           let saved = UserDefaults.standard.string(forKey: "workspace.window.frame.v1") {
-            let parsed = NSRectFromString(saved)
-            if parsed.width >= 560 && parsed.height >= 360 {
-                initialRect = PanelLayout.reachableFrame(parsed, visibleFrames: MonitorScreenGeometry.visibleFrames)
+        if !model.isDemo {
+            if let savedSFTP = model.defaults.object(forKey: Self.sftpWidthDefaultsKey) as? Double,
+               savedSFTP >= Double(ServerDetailLayout.minimumSFTPWidth) {
+                self.sftpWidth = CGFloat(savedSFTP)
+            }
+            if let savedMonitor = model.defaults.object(forKey: Self.monitorWidthDefaultsKey) as? Double,
+               savedMonitor >= 210, savedMonitor <= 440 {
+                self.customMonitorWidth = CGFloat(savedMonitor)
+            }
+            if let savedCollapsed = model.defaults.object(forKey: Self.monitorCollapsedDefaultsKey) as? Bool {
+                self.monitorCollapsed = savedCollapsed
+            }
+            if cascadeOffset == 0,
+               let saved = model.defaults.string(forKey: Self.windowFrameDefaultsKey) {
+                let parsed = NSRectFromString(saved)
+                if parsed.width >= 560 && parsed.height >= 360 {
+                    initialRect = PanelLayout.reachableFrame(parsed, visibleFrames: MonitorScreenGeometry.visibleFrames)
+                }
             }
         }
         windowHeight = initialRect.height
@@ -256,6 +275,24 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         openTerminal(for: serverID, focus: true)
     }
 
+    func stepTab(by delta: Int) {
+        guard openTabs.count > 1 else { return }
+        let currentIdx = terminalSession.flatMap { active in openTabs.firstIndex(where: { $0.id == active.id }) } ?? 0
+        let nextIdx = (currentIdx + delta % openTabs.count + openTabs.count) % openTabs.count
+        let target = openTabs[nextIdx]
+        target.markRead()
+        selectTab(target.id)
+    }
+
+    func selectTabAtShortcutIndex(_ oneBased: Int) {
+        guard !openTabs.isEmpty, (1...9).contains(oneBased) else { return }
+        let targetIdx = oneBased == 9 ? (openTabs.count - 1) : (oneBased - 1)
+        guard openTabs.indices.contains(targetIdx) else { return }
+        let target = openTabs[targetIdx]
+        target.markRead()
+        selectTab(target.id)
+    }
+
     func toggleSFTP() {
         if sftpSession != nil {
             collapseSFTP()
@@ -267,7 +304,39 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     func toggleMonitorCollapsed() {
         guard terminalSession != nil || sftpSession != nil else { return }
         monitorCollapsed.toggle()
+        persistColumnLayout()
         syncWorkspaceUI(animated: false)
+    }
+
+    func applyAdjustedColumnWidths(monitor nextMonitor: CGFloat?, sftp nextSFTP: CGFloat?) {
+        var changed = false
+        if !monitorCollapsed, let nextMonitor, nextMonitor >= 210 {
+            let clamped = min(440, nextMonitor)
+            if customMonitorWidth != clamped {
+                customMonitorWidth = clamped
+                changed = true
+            }
+        }
+        if let nextSFTP, nextSFTP >= ServerDetailLayout.minimumSFTPWidth {
+            if sftpWidth != nextSFTP {
+                sftpWidth = nextSFTP
+                changed = true
+            }
+        }
+        if changed {
+            persistColumnLayout()
+        }
+    }
+
+    private func persistColumnLayout() {
+        guard !model.isDemo else { return }
+        model.defaults.set(Double(sftpWidth), forKey: Self.sftpWidthDefaultsKey)
+        if let customMonitorWidth {
+            model.defaults.set(Double(customMonitorWidth), forKey: Self.monitorWidthDefaultsKey)
+        } else {
+            model.defaults.removeObject(forKey: Self.monitorWidthDefaultsKey)
+        }
+        model.defaults.set(monitorCollapsed, forKey: Self.monitorCollapsedDefaultsKey)
     }
 
     func closeTab(_ tabID: UUID) {
@@ -429,11 +498,8 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             addSameServerTab: { [weak self] in self?.addSameServerTab() },
             openTabInCurrentDirectory: { [weak self] tabID in self?.openTabInCurrentDirectory(from: tabID) },
             openServerTab: { [weak self] serverID in self?.openServerTab(serverID) },
-            onColumnWidthsAdjusted: { [weak self] _, nextSFTP in
-                guard let self else { return }
-                if let nextSFTP, nextSFTP >= ServerDetailLayout.minimumSFTPWidth {
-                    self.sftpWidth = nextSFTP
-                }
+            onColumnWidthsAdjusted: { [weak self] nextMonitor, nextSFTP in
+                self?.applyAdjustedColumnWidths(monitor: nextMonitor, sftp: nextSFTP)
             }
         )
         let hosting = NSHostingView(rootView: view.ignoresSafeArea(.container, edges: .top))
@@ -463,25 +529,41 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         let hasTerminal = terminalSession != nil
         let hasSFTP = sftpSession != nil
         let effectiveCollapsed = (hasTerminal || hasSFTP) && monitorCollapsed
-        let columnWidth = ServerDetailLayout.monitorColumnWidth(
-            activeState.preferences.width,
-            terminalExpanded: hasTerminal,
-            monitorCollapsed: effectiveCollapsed,
-            sftpExpanded: hasSFTP
-        )
+        let baseMonitorWidth = customMonitorWidth ?? activeState.preferences.width
+        let columnWidth: CGFloat
+        if effectiveCollapsed {
+            columnWidth = 0
+        } else if (hasTerminal || hasSFTP), let customMonitorWidth {
+            columnWidth = customMonitorWidth
+        } else {
+            columnWidth = ServerDetailLayout.monitorColumnWidth(
+                baseMonitorWidth,
+                terminalExpanded: hasTerminal,
+                monitorCollapsed: effectiveCollapsed,
+                sftpExpanded: hasSFTP
+            )
+        }
         let targetSFTPWidth = ServerDetailLayout.sftpColumnWidth(sftpWidth, sftpExpanded: hasSFTP)
-        let minWidth = ServerDetailLayout.minimumWindowWidth(
-            monitorWidth: activeState.preferences.width,
-            terminalExpanded: hasTerminal,
-            monitorCollapsed: effectiveCollapsed,
-            sftpExpanded: hasSFTP
-        )
+        let minWidth: CGFloat = {
+            guard hasTerminal || hasSFTP else { return baseMonitorWidth }
+            switch (hasTerminal, hasSFTP) {
+            case (true, false):
+                return effectiveCollapsed ? ServerDetailLayout.minimumTerminalWidth : (columnWidth + ServerDetailLayout.minimumTerminalWidth + 1)
+            case (false, true):
+                return effectiveCollapsed ? ServerDetailLayout.minimumSFTPWidth : (columnWidth + ServerDetailLayout.minimumSFTPWidth + 1)
+            case (true, true):
+                let dividers: CGFloat = effectiveCollapsed ? 1 : 2
+                return columnWidth + ServerDetailLayout.minimumTerminalWidth + ServerDetailLayout.minimumSFTPWidth + dividers
+            case (false, false):
+                return baseMonitorWidth
+            }
+        }()
 
         let screen = MonitorScreenGeometry.visibleFrame(for: window)
         var targetFrame = window.frame
         if targetFrame.width < minWidth {
             targetFrame.size.width = min(screen.width, max(minWidth, ServerDetailLayout.size(
-                monitorWidth: activeState.preferences.width,
+                monitorWidth: baseMonitorWidth,
                 terminalExpanded: hasTerminal,
                 monitorCollapsed: effectiveCollapsed,
                 terminalWidth: terminalWidth,
@@ -590,10 +672,11 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
 
     func windowDidEndLiveResize(_ notification: Notification) {
         guard let activeState = model.states[currentHostID] else { return }
+        let baseMonitorWidth = customMonitorWidth ?? activeState.preferences.width
         if let terminalSession {
             terminalWidth = ServerDetailLayout.terminalWidthBudget(
                 windowWidth: window.frame.width,
-                monitorWidth: activeState.preferences.width,
+                monitorWidth: monitorCollapsed ? 0 : baseMonitorWidth,
                 monitorCollapsed: monitorCollapsed,
                 sftpExpanded: sftpSession != nil,
                 sftpWidth: sftpWidth
@@ -602,9 +685,10 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         } else if sftpSession != nil {
             sftpWidth = ServerDetailLayout.sftpWidthBudget(
                 windowWidth: window.frame.width,
-                monitorWidth: activeState.preferences.width,
+                monitorWidth: baseMonitorWidth,
                 monitorCollapsed: monitorCollapsed
             )
+            persistColumnLayout()
         }
         windowHeight = max(360, window.frame.height)
         persistFrame()
@@ -612,6 +696,6 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
 
     private func persistFrame() {
         guard !applyingFrame, !model.isDemo else { return }
-        UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: "workspace.window.frame.v1")
+        model.defaults.set(NSStringFromRect(window.frame), forKey: Self.windowFrameDefaultsKey)
     }
 }

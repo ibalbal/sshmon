@@ -1,4 +1,6 @@
 import AppKit
+import Quartz
+import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
 import SSHMonCore
@@ -6,8 +8,10 @@ import SSHMonCore
 struct SFTPEntryRow: View {
     let entry: SFTPDirectoryEntry
     let isSelected: Bool
+    var isExternallyEdited: Bool = false
     let onSelect: () -> Void
     let onActivate: () -> Void
+    var onQuickLook: (() -> Void)? = nil
     let onQuickEdit: () -> Void
     let onDownload: () -> Void
     let onDropIntoFolder: ([URL]) -> Void
@@ -28,11 +32,19 @@ struct SFTPEntryRow: View {
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(cleanLabel(entry.name))
-                    .font(.system(size: 11, weight: entry.navigatesAsDirectory ? .medium : .regular))
-                    .foregroundStyle(entry.isHidden ? MonitorColor.secondary : MonitorColor.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(spacing: 4) {
+                    Text(cleanLabel(entry.name))
+                        .font(.system(size: 11, weight: entry.navigatesAsDirectory ? .medium : .regular))
+                        .foregroundStyle(entry.isHidden ? MonitorColor.secondary : MonitorColor.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if isExternallyEdited {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(MonitorColor.mint)
+                            .help("正在监听本机编辑器保存并自动回传")
+                    }
+                }
 
                 HStack(spacing: 5) {
                     Text(entry.navigatesAsDirectory ? (entry.kind == .symlink ? "链接目录" : "文件夹") : MetricFormat.bytes(entry.size))
@@ -54,6 +66,17 @@ struct SFTPEntryRow: View {
 
             if hovered || isSelected {
                 HStack(spacing: 2) {
+                    if !entry.navigatesAsDirectory, let onQuickLook {
+                        Button(action: onQuickLook) {
+                            Image(systemName: "eye")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(MonitorColor.secondary)
+                                .frame(width: 18, height: 20)
+                        }
+                        .buttonStyle(MonitorControlStyle(icon: true))
+                        .help("快速预览 (空格)")
+                    }
+
                     if canQuickEdit {
                         Button(action: onQuickEdit) {
                             Image(systemName: "doc.text.magnifyingglass")
@@ -62,7 +85,7 @@ struct SFTPEntryRow: View {
                                 .frame(width: 18, height: 20)
                         }
                         .buttonStyle(MonitorControlStyle(icon: true))
-                        .help("快速查看 / 编辑文本（空格键）")
+                        .help("内置快速查看 / 编辑文本")
                     }
 
                     Button(action: onDownload) {
@@ -121,7 +144,7 @@ struct SFTPEntryRow: View {
             extractDroppedFileURLs(from: providers, completion: onDropIntoFolder)
             return true
         }
-        .help("\(entry.path) · \(entry.permissionText)\(entry.navigatesAsDirectory ? "（双击打开，右键更多操作）" : "（双击下载，空格快编，支持拖出到桌面）")")
+        .help("\(entry.path) · \(entry.permissionText)\(entry.navigatesAsDirectory ? "（双击打开，右键更多操作）" : "（空格快速预览，双击下载，右键外部编辑自动回传）")")
     }
 
     private var iconSymbol: String {
@@ -380,11 +403,13 @@ private func extractDroppedFileURLs(from providers: [NSItemProvider], completion
 
 struct SFTPDropSurface<Content: View>: NSViewRepresentable {
     @Binding var isTargeted: Bool
+    var quickLookController: SFTPQuickLookController? = nil
     let onDropURLs: ([URL]) -> Void
     @ViewBuilder let content: () -> Content
 
     func makeNSView(context: Context) -> SFTPInteractiveHostView<Content> {
         let view = SFTPInteractiveHostView(rootView: content())
+        view.quickLookController = quickLookController
         view.onTargetChanged = { targeted in
             if isTargeted != targeted {
                 isTargeted = targeted
@@ -396,6 +421,7 @@ struct SFTPDropSurface<Content: View>: NSViewRepresentable {
 
     func updateNSView(_ nsView: SFTPInteractiveHostView<Content>, context: Context) {
         nsView.hosting.rootView = content()
+        nsView.quickLookController = quickLookController
         nsView.onTargetChanged = { targeted in
             if isTargeted != targeted {
                 isTargeted = targeted
@@ -407,6 +433,7 @@ struct SFTPDropSurface<Content: View>: NSViewRepresentable {
 
 final class SFTPInteractiveHostView<Content: View>: NSView, FloatingDragExcluding {
     let hosting: NSHostingView<Content>
+    weak var quickLookController: SFTPQuickLookController?
     var onTargetChanged: ((Bool) -> Void)?
     var onDropFileURLs: (([URL]) -> Void)?
 
@@ -475,5 +502,34 @@ final class SFTPInteractiveHostView<Content: View>: NSView, FloatingDragExcludin
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         )
+    }
+
+    override nonisolated func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated {
+            quickLookController != nil
+        }
+    }
+
+    override nonisolated func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard Thread.isMainThread else { return }
+        let rawPanel = panel
+        MainActor.assumeIsolated {
+            guard let controller = quickLookController else { return }
+            rawPanel?.dataSource = controller
+            rawPanel?.delegate = controller
+        }
+    }
+
+    override nonisolated func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard Thread.isMainThread else { return }
+        let rawPanel = panel
+        MainActor.assumeIsolated {
+            guard let controller = quickLookController else { return }
+            if (rawPanel?.dataSource as AnyObject?) === controller {
+                rawPanel?.dataSource = nil
+                rawPanel?.delegate = nil
+            }
+        }
     }
 }

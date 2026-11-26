@@ -99,6 +99,11 @@ struct SSHSFTPPane: View {
                     .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
             }
 
+            if !session.activeExternalEdits.isEmpty {
+                externalEditsStrip
+                    .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+            }
+
             if !session.errorMessage.isEmpty && session.status != .failed && session.status != .unsupported {
                 errorBanner
                     .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
@@ -106,6 +111,7 @@ struct SSHSFTPPane: View {
 
             SFTPDropSurface(
                 isTargeted: $isDropTargeted,
+                quickLookController: session.quickLookController,
                 onDropURLs: { urls in
                     session.requestUploadURLs(urls, destinationDirectory: session.currentPath)
                 }
@@ -141,6 +147,9 @@ struct SSHSFTPPane: View {
         }
         .onAppear {
             session.activate()
+        }
+        .onChange(of: session.selectedPaths) { _, _ in
+            handleSelectionChangedForQuickLook()
         }
         .onChange(of: session.id) { _, _ in
             editingPath = false
@@ -295,6 +304,20 @@ struct SSHSFTPPane: View {
             Divider()
             Button("复制当前目录路径") {
                 copyString(session.currentPath)
+            }
+            if !session.activeExternalEdits.isEmpty {
+                Divider()
+                Menu("外部编辑自动回传 (\(session.activeExternalEdits.count))") {
+                    ForEach(session.activeExternalEdits) { item in
+                        Button("停止监听「\(item.fileName)」· 已回传 \(item.syncedCount) 次") {
+                            session.stopExternalEdit(item.id)
+                        }
+                    }
+                    Divider()
+                    Button("全部停止监听") {
+                        session.stopAllExternalEdits()
+                    }
+                }
             }
             if !session.isDemo {
                 Divider()

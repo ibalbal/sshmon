@@ -21,6 +21,7 @@ func init() {
 }
 
 func main() {
+	signal.Ignore(syscall.SIGPIPE)
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(2)

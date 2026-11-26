@@ -46,66 +46,62 @@ struct PanelView: View {
     private var memory: LinuxMemoryUsage? { model.snapshot?.memory.flatMap { $0.totalBytes > 0 ? $0 : nil } }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(spacing: 0) {
-                header(at: context.date)
-                if model.preferences.compact && previewActions == nil && !workspaceExpanded { compactContent }
-                else {
-                    ScrollView(showsIndicators: true) {
-                        VStack(spacing: 0) {
-                            if model.historyVisible { storedHistorySection }
-                            if model.hostKeyChanged {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "exclamationmark.shield.fill")
-                                    Text("主机密钥已变化")
-                                    Spacer(minLength: 4)
-                                    Button("核对重置…") { model.showSettings?() }
-                                        .buttonStyle(.plain)
-                                        .underline()
-                                }
-                                .foregroundStyle(MonitorColor.copper)
-                                .font(.system(size: 10, weight: .medium))
-                                .padding(.vertical, 8)
+        VStack(spacing: 0) {
+            header
+            if model.preferences.compact && previewActions == nil && !workspaceExpanded { compactContent }
+            else {
+                ScrollView(showsIndicators: true) {
+                    VStack(spacing: 0) {
+                        if model.historyVisible { storedHistorySection }
+                        if model.hostKeyChanged {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.shield.fill")
+                                Text("主机密钥已变化")
+                                Spacer(minLength: 4)
+                                Button("核对重置…") { model.showSettings?() }
+                                    .buttonStyle(.plain)
+                                    .underline()
                             }
-                            if !model.alertMessage.isEmpty {
-                                Label(model.alertMessage, systemImage: "exclamationmark.triangle")
-                                    .foregroundStyle(MonitorColor.copper).font(.system(size: 10)).padding(.vertical, 8)
-                            }
-                            ForEach(Array(visibleGroups.enumerated()), id: \.offset) { _, group in
-                                if group.count == 2 { resourceOverview(group) }
-                                else if let module = group.first {
-                                    switch module {
-                                    case .cpu: cpuSection
-                                    case .memory: memorySection
-                                    case .network: networkSection
-                                    case .disks: diskSection
-                                    case .containers: containerSection
-                                    case .processes: processSection
-                                    }
+                            .foregroundStyle(MonitorColor.copper)
+                            .font(.system(size: 10, weight: .medium))
+                            .padding(.vertical, 8)
+                        }
+                        if !model.alertMessage.isEmpty {
+                            Label(model.alertMessage, systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(MonitorColor.copper).font(.system(size: 10)).padding(.vertical, 8)
+                        }
+                        ForEach(Array(visibleGroups.enumerated()), id: \.offset) { _, group in
+                            if group.count == 2 { resourceOverview(group) }
+                            else if let module = group.first {
+                                switch module {
+                                case .cpu: cpuSection
+                                case .memory: memorySection
+                                case .network: networkSection
+                                case .disks: diskSection
+                                case .containers: containerSection
+                                case .processes: processSection
                                 }
                             }
-                            if model.preferences.hiddenModules.count == PanelModule.allCases.count { emptyNote("所有模块已隐藏，可在设置中恢复。") }
-                        }.padding(.horizontal, horizontalInset)
-                    }
+                        }
+                        if model.preferences.hiddenModules.count == PanelModule.allCases.count { emptyNote("所有模块已隐藏，可在设置中恢复。") }
+                    }.padding(.horizontal, horizontalInset)
                 }
-                footer(at: context.date)
             }
-            .font(.system(size: 11.5))
-            .foregroundStyle(MonitorColor.text)
-            .background(MonitorColor.background)
-            .clipShape(RoundedRectangle(cornerRadius: (workspaceExpanded || isStandardWindow) ? 0 : 15, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke((workspaceExpanded || isStandardWindow) ? .clear : MonitorColor.border, lineWidth: 0.75))
-            .preferredColorScheme(model.preferences.appearance.colorScheme)
-            .accessibilityElement(children: .contain)
+            footer
         }
+        .font(.system(size: 11.5))
+        .foregroundStyle(MonitorColor.text)
+        .background(MonitorColor.background)
+        .clipShape(RoundedRectangle(cornerRadius: (workspaceExpanded || isStandardWindow) ? 0 : 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke((workspaceExpanded || isStandardWindow) ? .clear : MonitorColor.border, lineWidth: 0.75))
+        .preferredColorScheme(model.preferences.appearance.colorScheme)
+        .accessibilityElement(children: .contain)
     }
 
-    private func header(at date: Date) -> some View {
+    private var header: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7 - 4 * terminalCompression) {
-                Circle().fill(statusColor(at: date)).frame(width: 6, height: 6)
-                    .help(terminalExpanded ? "\(cleanLabel(model.title)) · \(demo ? "演示数据" : model.connectionMessage)" : (demo ? "演示数据" : model.connectionMessage))
-                    .accessibilityLabel(demo ? "演示数据" : model.connectionMessage)
+                PanelHeaderStatusDot(model: model, terminalExpanded: terminalExpanded)
                 if previewActions != nil || isStandardWindow {
                     Text(cleanLabel(model.title)).font(.system(size: terminalExpanded ? 13 : 15, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle).help(model.title)
@@ -195,13 +191,6 @@ struct PanelView: View {
         return "\(cleanLabel(host.operatingSystem)) · \(host.coreCount) 核" + (memory.map { " · \(MetricFormat.bytes($0.totalBytes))" } ?? "")
     }
 
-    private func statusColor(at date: Date) -> Color {
-        if demo { return MonitorColor.copper }
-        if model.connecting { return MonitorColor.copper }
-        if model.isMonitoring { return model.isStale(at: date) ? MonitorColor.copper : MonitorColor.mint }
-        return .gray
-    }
-
     private func resourceOverview(_ modules: [PanelModule]) -> some View {
         module {
             HStack(alignment: .top, spacing: 14 - 4 * terminalCompression) {
@@ -230,6 +219,12 @@ struct PanelView: View {
                 let load = model.snapshot?.cpu?.loadAverages.first
                 Text(demo ? "负载 0.84" : "负载 " + (load.map { String(format: "%.2f", $0) } ?? "—"))
                     .lineLimit(1).help("1 / 5 / 15 分钟负载：" + (model.snapshot?.cpu?.loadAverages.map { String(format: "%.2f", $0) }.joined(separator: " / ") ?? "尚未采样"))
+                if let gpu = model.snapshot?.cpu?.gpuPercent {
+                    Text("· GPU \(String(format: "%.0f%%", gpu))")
+                        .lineLimit(1)
+                        .foregroundStyle(gpu >= 85 ? MonitorColor.copper : MonitorColor.secondary)
+                        .help(model.snapshot?.cpu?.gpuMemoryBytes.map { "Apple Silicon GPU 利用率 · 显存占用 \(MetricFormat.bytes($0))" } ?? "Apple Silicon GPU 利用率")
+                }
                 Spacer(minLength: 2)
                 temperatureMenu
             }.font(.system(size: 9)).foregroundStyle(MonitorColor.secondary)
@@ -241,6 +236,16 @@ struct PanelView: View {
             else if let cpu = model.snapshot?.cpu {
                 Text("1 / 5 / 15 分钟负载：" + cpu.loadAverages.map { String(format: "%.2f", $0) }.joined(separator: " / "))
                     .font(.system(size: 9.5)).foregroundStyle(MonitorColor.secondary)
+                if let gpu = cpu.gpuPercent {
+                    HStack {
+                        Text("GPU 核心利用率")
+                        Spacer()
+                        Text(MetricFormat.percent(gpu) + (cpu.gpuMemoryBytes.map { " · \(MetricFormat.bytes($0))" } ?? ""))
+                            .monospacedDigit()
+                    }
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(MonitorColor.secondary)
+                }
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
                     ForEach(cpu.perCore.keys.sorted(), id: \.self) { core in
                         HStack { Text(core); Spacer(); Text(MetricFormat.percent(cpu.perCore[core])).monospacedDigit() }
@@ -274,7 +279,14 @@ struct PanelView: View {
     }
     private var memoryOverview: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("内存").font(.system(size: 11, weight: .medium)).foregroundStyle(MonitorColor.secondary)
+            HStack(spacing: 4) {
+                Text("内存").font(.system(size: 11, weight: .medium)).foregroundStyle(MonitorColor.secondary)
+                if let level = memory?.pressureLevel, level >= 2 {
+                    Text(level >= 4 ? "压力危急" : "压力偏高")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(level >= 4 ? MonitorColor.coral : MonitorColor.copper)
+                }
+            }
             Text(demo ? demoMemory : MetricFormat.percent(memory?.usedPercent))
                 .font(.system(size: 23, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
             Text(demo ? (model.demoMaximum ? "32 / 32 GB" : "12.2 / 32 GB") : memory.map { "\(MetricFormat.bytes($0.usedBytes)) / \(MetricFormat.bytes($0.totalBytes))" } ?? "—")
@@ -592,7 +604,7 @@ struct PanelView: View {
         .padding(.bottom, 10)
     }
 
-    private func footer(at date: Date) -> some View {
+    private var footer: some View {
         HStack(spacing: 4) {
             HStack(spacing: 2) {
                 if !demo {
@@ -669,40 +681,10 @@ struct PanelView: View {
                         .help(model.persistenceWarning)
                         .accessibilityLabel(model.persistenceWarning)
                 }
-                if demo {
-                    Text("DEMO")
-                        .foregroundStyle(MonitorColor.copper)
-                        .help("DEMO · 静态示例数据")
-                } else if let sampledAt = model.lastChecked {
-                    let seconds = max(0, Int(date.timeIntervalSince(sampledAt)))
-                    let stale = model.isStale(at: date)
-                    let compactStatus = workspaceExpanded || previewActions == nil
-                    Text(
-                        compactStatus
-                            ? "\(stale ? "过期 · " : "")\(seconds)s 前"
-                            : "\(stale ? "已过期 · " : "")\(seconds) 秒前采样"
-                    )
-                    .monospacedDigit()
-                    .foregroundStyle(stale ? MonitorColor.copper : MonitorColor.secondary)
-                    .help(model.connectionMessage)
-                } else if model.isWaitingToRetry {
-                    HStack(spacing: 4) {
-                        Text(model.connectionMessage)
-                            .foregroundStyle(MonitorColor.copper)
-                            .truncationMode(.tail)
-                            .help(model.connectionMessage)
-                        Button("重试") { model.connectSelected?() }
-                            .buttonStyle(.plain)
-                            .underline()
-                            .foregroundStyle(MonitorColor.mint)
-                            .fixedSize()
-                            .help("立即重新连接")
-                    }
-                } else {
-                    Text(model.connecting ? "连接中…" : "未监控")
-                        .foregroundStyle(MonitorColor.secondary)
-                        .help(model.connectionMessage)
-                }
+                PanelFooterTimestamp(
+                    model: model,
+                    compactStatus: workspaceExpanded || previewActions == nil
+                )
                 if previewActions == nil && !workspaceExpanded && !isStandardWindow {
                     Button { model.updatePreferences { $0.compact.toggle() } } label: {
                         HStack(spacing: 3) {
@@ -807,6 +789,113 @@ struct PanelView: View {
     }
     private func demoPoints(_ values: [Double]) -> [MetricPoint] {
         HostState.demoSparklinePoints(values, stepSeconds: 3)
+    }
+}
+
+struct PanelHeaderStatusDot: View {
+    var model: HostState
+    var terminalExpanded: Bool = false
+
+    static func shouldRunPeriodicTimer(for model: HostState) -> Bool {
+        model.isMonitoring && !model.isDemo
+    }
+
+    var body: some View {
+        if Self.shouldRunPeriodicTimer(for: model) {
+            TimelineView(.periodic(from: .now, by: 2.0)) { context in
+                dot(at: context.date)
+            }
+        } else {
+            dot(at: nil)
+        }
+    }
+
+    private func dot(at date: Date?) -> some View {
+        let label = model.isDemo ? "演示数据" : model.connectionMessage
+        let helpText = terminalExpanded ? "\(cleanLabel(model.title)) · \(label)" : label
+        return Circle()
+            .fill(statusColor(at: date))
+            .frame(width: 6, height: 6)
+            .help(helpText)
+            .accessibilityLabel(label)
+    }
+
+    private func statusColor(at date: Date?) -> Color {
+        if model.isDemo { return MonitorColor.copper }
+        if model.connecting { return MonitorColor.copper }
+        if model.isMonitoring {
+            guard let date else { return MonitorColor.mint }
+            return model.isStale(at: date) ? MonitorColor.copper : MonitorColor.mint
+        }
+        return .gray
+    }
+}
+
+struct PanelFooterTimestamp: View {
+    var model: HostState
+    var compactStatus: Bool
+
+    static func shouldRunPeriodicTimer(for model: HostState) -> Bool {
+        model.isMonitoring && !model.isDemo
+    }
+
+    var body: some View {
+        if model.isDemo {
+            Text("DEMO")
+                .foregroundStyle(MonitorColor.copper)
+                .help("DEMO · 静态示例数据")
+        } else if Self.shouldRunPeriodicTimer(for: model) {
+            TimelineView(.periodic(from: .now, by: 2.0)) { context in
+                liveLabel(at: context.date)
+            }
+        } else if model.isWaitingToRetry {
+            HStack(spacing: 4) {
+                Text(model.connectionMessage)
+                    .foregroundStyle(MonitorColor.copper)
+                    .truncationMode(.tail)
+                    .help(model.connectionMessage)
+                Button("重试") { model.connectSelected?() }
+                    .buttonStyle(.plain)
+                    .underline()
+                    .foregroundStyle(MonitorColor.mint)
+                    .fixedSize()
+                    .help("立即重新连接")
+            }
+        } else if model.connecting {
+            Text("连接中…")
+                .foregroundStyle(MonitorColor.secondary)
+                .help(model.connectionMessage)
+        } else if let sampledAt = model.lastChecked {
+            let timeText = sampledAt.formatted(date: .omitted, time: .shortened)
+            Text(compactStatus ? "过期 · \(timeText)" : "已过期 · \(timeText) 采样")
+                .monospacedDigit()
+                .foregroundStyle(MonitorColor.copper)
+                .help(model.connectionMessage)
+        } else {
+            Text("未监控")
+                .foregroundStyle(MonitorColor.secondary)
+                .help(model.connectionMessage)
+        }
+    }
+
+    @ViewBuilder
+    private func liveLabel(at date: Date) -> some View {
+        if let sampledAt = model.lastChecked {
+            let seconds = max(0, Int(date.timeIntervalSince(sampledAt)))
+            let stale = model.isStale(at: date)
+            Text(
+                compactStatus
+                    ? "\(stale ? "过期 · " : "")\(seconds)s 前"
+                    : "\(stale ? "已过期 · " : "")\(seconds) 秒前采样"
+            )
+            .monospacedDigit()
+            .foregroundStyle(stale ? MonitorColor.copper : MonitorColor.secondary)
+            .help(model.connectionMessage)
+        } else {
+            Text("监控中")
+                .foregroundStyle(MonitorColor.secondary)
+                .help(model.connectionMessage)
+        }
     }
 }
 

@@ -8,6 +8,7 @@ private typealias Color = SwiftUI.Color
 struct SSHTerminalPane: View {
     let session: SSHTerminalSession
     private let canvasState: SSHTerminalSession.CanvasViewState
+    private let splitContainer: TerminalSplitContainer
     let hostState: HostState
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
@@ -53,6 +54,7 @@ struct SSHTerminalPane: View {
     ) {
         self.session = session
         self.canvasState = session.canvasState
+        self.splitContainer = session.splitContainer
         self.hostState = hostState
         self.tabs = tabs
         self.availableServers = availableServers
@@ -73,6 +75,9 @@ struct SSHTerminalPane: View {
         self.showsTrafficLightInset = showsTrafficLightInset
     }
 
+    private var activePaneSession: SSHTerminalSession {
+        splitContainer.activeSession(fallback: session)
+    }
     private var effectiveTabs: [SSHTerminalSession] {
         tabs.isEmpty ? [session] : tabs
     }
@@ -97,7 +102,24 @@ struct SSHTerminalPane: View {
         isDark ? Color(red: 0.16, green: 0.19, blue: 0.22) : Color(red: 0.92, green: 0.94, blue: 0.96)
     }
 
+    private func connectPane(_ target: SSHTerminalSession) {
+        splitContainer.focus(target.id)
+        if target === session && !splitContainer.hasSplits {
+            connect()
+            return
+        }
+        if target.isDemo {
+            target.showPreview()
+            target.terminal.window?.makeFirstResponder(target.terminal)
+        } else if let window = target.terminal.window ?? session.terminal.window {
+            target.activate(in: window, focus: true)
+        } else {
+            target.start(focusOnConnect: true)
+        }
+    }
+
     var body: some View {
+        let focusedPane = activePaneSession
         ZStack {
             TerminalGlass(isDark: isDark)
                 .equatable()
@@ -105,6 +127,8 @@ struct SSHTerminalPane: View {
             VStack(spacing: 0) {
                 TerminalTopToolbar(
                     session: session,
+                    activeSession: focusedPane,
+                    splitContainer: splitContainer,
                     workspaceHostID: hostState.server.id,
                     effectiveTabs: effectiveTabs,
                     availableServers: availableServers,
@@ -124,7 +148,7 @@ struct SSHTerminalPane: View {
                     addSameServerTab: addSameServerTab,
                     openTabInCurrentDirectory: openTabInCurrentDirectory ?? { _ in },
                     openServerTab: openServerTab,
-                    connect: connect,
+                    connect: { connectPane(focusedPane) },
                     collapse: collapse,
                     isStandardWindow: isStandardWindow,
                     showsTrafficLightInset: showsTrafficLightInset
@@ -132,7 +156,7 @@ struct SSHTerminalPane: View {
                 .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
 
                 TerminalMultilinePasteSlot(
-                    session: session,
+                    session: focusedPane,
                     isDark: isDark,
                     secondary: secondary,
                     mint: mint,
@@ -140,29 +164,55 @@ struct SSHTerminalPane: View {
                 )
 
                 ZStack(alignment: .bottomTrailing) {
-                    if canvasState.hasStarted {
-                        TerminalEmulatorSurface(sessionID: session.id, view: session.terminal)
+                    if splitContainer.hasSplits, let rootNode = splitContainer.rootNode {
+                        TerminalSplitTreeView(
+                            node: rootNode,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if focusedPane.hasStarted || canvasState.hasStarted {
+                        TerminalEmulatorSurface(sessionID: focusedPane.id, view: focusedPane.terminal)
                             .equatable()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        TerminalFloatingOverlayPills(
+                            session: focusedPane,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connect: { connectPane(focusedPane) }
+                        )
                     } else {
                         emptyState
-                    }
 
-                    TerminalFloatingOverlayPills(
-                        session: session,
-                        isDark: isDark,
-                        primaryText: primaryText,
-                        mint: mint,
-                        pillBackground: pillBackground,
-                        lineSeparator: lineSeparator,
-                        reduceMotion: reduceMotion,
-                        connect: connect
-                    )
+                        TerminalFloatingOverlayPills(
+                            session: session,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connect: connect
+                        )
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 TerminalBottomStatusBar(
-                    session: session,
+                    session: focusedPane,
+                    splitPaneCount: splitContainer.paneCount,
                     hostState: hostState,
                     monitorCollapsed: monitorCollapsed,
                     isDark: isDark,
@@ -240,6 +290,8 @@ struct SSHTerminalPane: View {
 
 private struct TerminalTopToolbar: View {
     let session: SSHTerminalSession
+    let activeSession: SSHTerminalSession
+    let splitContainer: TerminalSplitContainer
     let workspaceHostID: UUID
     let effectiveTabs: [SSHTerminalSession]
     let availableServers: [ServerDefinition]
@@ -445,23 +497,25 @@ private struct TerminalTopToolbar: View {
             lineSeparator.frame(width: 1, height: 14)
 
             HStack(spacing: 2) {
-                if !session.isDemo && session.status != .connected && session.status != .preview {
+                if !activeSession.isDemo && activeSession.status != .connected && activeSession.status != .preview {
                     TerminalConnectionActionButton(
-                        session: session,
+                        session: activeSession,
                         mint: mint,
                         secondary: secondary,
                         connect: connect
                     )
                 }
 
-                Button(action: session.findInOutput) {
+                Button(action: activeSession.findInOutput) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(secondary)
                 }
                 .buttonStyle(MonitorControlStyle(icon: true))
-                .disabled(!session.hasStarted)
+                .disabled(!activeSession.hasStarted)
                 .help("查找输出（⌘F）")
                 .accessibilityLabel("查找终端输出")
+
+                splitMenu
 
                 Button(action: toggleSFTP) {
                     Image(systemName: sftpExpanded ? "folder.fill" : "folder")
@@ -491,12 +545,60 @@ private struct TerminalTopToolbar: View {
         .frame(height: 38)
     }
 
+    private var splitMenu: some View {
+        Menu {
+            Button {
+                _ = splitContainer.split(axis: .horizontal, from: activeSession.id)
+            } label: {
+                Label("向右分屏  ⌘D", systemImage: "rectangle.split.2x1")
+            }
+            .disabled(!splitContainer.canSplit)
+
+            Button {
+                _ = splitContainer.split(axis: .vertical, from: activeSession.id)
+            } label: {
+                Label("向下分屏  ⌘⇧D", systemImage: "rectangle.split.1x2")
+            }
+            .disabled(!splitContainer.canSplit)
+
+            if splitContainer.hasSplits {
+                Divider()
+                Button {
+                    splitContainer.focusNextPane()
+                } label: {
+                    Label("聚焦下一分屏  ⌥⌘→", systemImage: "arrow.right.square")
+                }
+                Button {
+                    splitContainer.focusPreviousPane()
+                } label: {
+                    Label("聚焦上一分屏  ⌥⌘←", systemImage: "arrow.left.square")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    _ = splitContainer.closePane(activeSession.id)
+                } label: {
+                    Label("关闭当前分屏  ⌘W", systemImage: "xmark.rectangle")
+                }
+            }
+        } label: {
+            Image(systemName: "rectangle.split.2x1")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(splitContainer.hasSplits ? mint : secondary)
+                .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("终端分屏（⌘D 向右分屏 / ⌘⇧D 向下分屏）")
+        .accessibilityLabel("终端分屏菜单")
+    }
+
     private var appearanceMenu: some View {
         Menu {
-            if session.status == .connected || session.status == .connecting {
-                let statusPrefix = session.status == .connecting ? "正在连接" : "已连接"
-                let linkKind = session.connectionModeLabel
-                let rttSuffix = session.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
+            if activeSession.status == .connected || activeSession.status == .connecting {
+                let statusPrefix = activeSession.status == .connecting ? "正在连接" : "已连接"
+                let linkKind = activeSession.connectionModeLabel
+                let rttSuffix = activeSession.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
                 Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")
                 Button {
                     openTabInCurrentDirectory(session.id)
@@ -504,17 +606,21 @@ private struct TerminalTopToolbar: View {
                     Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
                 }
                 Button(role: .destructive) {
-                    session.stop()
+                    if splitContainer.hasSplits {
+                        activeSession.stopSinglePane()
+                    } else {
+                        session.stop()
+                    }
                 } label: {
-                    Label(session.isPeerDirect ? "断开当前直连连接" : "断开当前 SSH 连接", systemImage: "bolt.slash")
+                    Label(activeSession.isPeerDirect ? "断开当前直连连接" : "断开当前 SSH 连接", systemImage: "bolt.slash")
                 }
                 Divider()
-            } else if !session.isDemo {
+            } else if !activeSession.isDemo {
                 Button(action: connect) {
                     Label("重新连接终端", systemImage: "bolt.fill")
                 }
                 Divider()
-            } else if session.status == .preview {
+            } else if activeSession.status == .preview {
                 Button {
                     openTabInCurrentDirectory(session.id)
                 } label: {
@@ -553,6 +659,12 @@ private struct TerminalTopToolbar: View {
             Button("放大字号  ⌘+") { session.changeFont(by: 1) }
             Button("缩小字号  ⌘−") { session.changeFont(by: -1) }
             Button("恢复默认字号 (\(Int(SSHTerminalAppearance.defaultFontSize))pt)  ⌘0", action: session.resetFont)
+            Toggle("GPU 硬件加速渲染 (Metal)", isOn: Binding(
+                get: { session.metalRendererEnabled },
+                set: { enabled in
+                    session.setMetalRendererEnabled(enabled)
+                }
+            ))
             Divider()
             Menu("交互与剪贴板") {
                 Toggle("将 Option 作为 Meta 键", isOn: Binding(
@@ -816,6 +928,7 @@ private struct TerminalFloatingOverlayPills: View {
 
 private struct TerminalBottomStatusBar: View {
     let session: SSHTerminalSession
+    var splitPaneCount: Int = 1
     let hostState: HostState
     let monitorCollapsed: Bool
     let isDark: Bool
@@ -862,6 +975,17 @@ private struct TerminalBottomStatusBar: View {
 
             HStack(spacing: 8) {
                 foregroundActivityStatusPill
+
+                if splitPaneCount > 1 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.system(size: 8.5, weight: .medium))
+                        Text("\(splitPaneCount) 分屏")
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(mint.opacity(0.9))
+                    .fixedSize(horizontal: true, vertical: false)
+                }
 
                 if session.historyOffset > 0 {
                     Text("历史 · 距最新 \(session.historyOffset) 行")
@@ -1612,6 +1736,338 @@ private struct SSHLightningStatusIndicator: View {
     }
 }
 
+private struct TerminalSplitTreeView: View {
+    let node: SplitNode
+    let splitContainer: TerminalSplitContainer
+    let isDark: Bool
+    let primaryText: Color
+    let secondary: Color
+    let mint: Color
+    let pillBackground: Color
+    let lineSeparator: Color
+    let reduceMotion: Bool
+    let connectPane: (SSHTerminalSession) -> Void
+
+    @State private var dragStartRatio: CGFloat?
+
+    var body: some View {
+        switch node {
+        case .leaf(let paneSession):
+            let isFocused = (splitContainer.focusedSessionID == paneSession.id)
+            ZStack(alignment: .bottomTrailing) {
+                if paneSession.hasStarted {
+                    TerminalEmulatorSurface(sessionID: paneSession.id, view: paneSession.terminal)
+                        .equatable()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 20, weight: .light))
+                            .foregroundStyle(secondary)
+                        Text("连接到 " + cleanLabel(paneSession.server.displayName))
+                            .font(.system(size: 12, weight: .medium))
+                        Button(paneSession.isDemo ? "预览分屏" : (paneSession.isPeerDirect ? "打开直连分屏" : "连接 SSH")) {
+                            connectPane(paneSession)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(mint)
+                        .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        splitContainer.focus(paneSession.id)
+                    }
+                }
+
+                TerminalFloatingOverlayPills(
+                    session: paneSession,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    mint: mint,
+                    pillBackground: pillBackground,
+                    lineSeparator: lineSeparator,
+                    reduceMotion: reduceMotion,
+                    connect: { connectPane(paneSession) }
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(isFocused ? mint.opacity(isDark ? 0.72 : 0.82) : Color.clear)
+                    .frame(height: 1.5)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                Rectangle()
+                    .strokeBorder(isFocused ? mint.opacity(isDark ? 0.24 : 0.30) : Color.clear, lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
+            .clipped()
+
+        case .split(let splitID, let axis, let first, let second, let ratio):
+            GeometryReader { geo in
+                let totalSpan = max(1, (axis == .horizontal ? geo.size.width : geo.size.height) - 1)
+                let firstSpan = max(0, floor(totalSpan * ratio))
+                let secondSpan = max(0, totalSpan - firstSpan)
+
+                if axis == .horizontal {
+                    HStack(spacing: 0) {
+                        TerminalSplitTreeView(
+                            node: first,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: firstSpan, height: geo.size.height)
+
+                        TerminalSplitDividerView(
+                            axis: .horizontal,
+                            mint: mint,
+                            lineSeparator: lineSeparator,
+                            onDragStart: { dragStartRatio = ratio },
+                            onDragDelta: { delta in
+                                let base = dragStartRatio ?? ratio
+                                splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                            },
+                            onDragEnd: {
+                                dragStartRatio = nil
+                                for pane in splitContainer.panes { pane.refreshDimensions() }
+                            },
+                            onDoubleClickReset: {
+                                dragStartRatio = nil
+                                splitContainer.resetRatio(splitID: splitID)
+                            }
+                        )
+                        .zIndex(4)
+
+                        TerminalSplitTreeView(
+                            node: second,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: secondSpan, height: geo.size.height)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        TerminalSplitTreeView(
+                            node: first,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: geo.size.width, height: firstSpan)
+
+                        TerminalSplitDividerView(
+                            axis: .vertical,
+                            mint: mint,
+                            lineSeparator: lineSeparator,
+                            onDragStart: { dragStartRatio = ratio },
+                            onDragDelta: { delta in
+                                let base = dragStartRatio ?? ratio
+                                splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                            },
+                            onDragEnd: {
+                                dragStartRatio = nil
+                                for pane in splitContainer.panes { pane.refreshDimensions() }
+                            },
+                            onDoubleClickReset: {
+                                dragStartRatio = nil
+                                splitContainer.resetRatio(splitID: splitID)
+                            }
+                        )
+                        .zIndex(4)
+
+                        TerminalSplitTreeView(
+                            node: second,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(width: geo.size.width, height: secondSpan)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct TerminalSplitDividerView: View {
+    let axis: SplitAxis
+    let mint: Color
+    let lineSeparator: Color
+    let onDragStart: () -> Void
+    let onDragDelta: (CGFloat) -> Void
+    let onDragEnd: () -> Void
+    let onDoubleClickReset: () -> Void
+
+    @State private var hovered = false
+    @State private var dragging = false
+
+    var body: some View {
+        let activeColor = (dragging || hovered) ? mint.opacity(dragging ? 0.85 : 0.48) : lineSeparator
+        Rectangle()
+            .fill(activeColor)
+            .frame(width: axis == .horizontal ? 1 : nil, height: axis == .vertical ? 1 : nil)
+            .overlay {
+                SplitDividerHandleRepresentable(
+                    axis: axis,
+                    onHoverChanged: { hovered = $0 },
+                    onDragStart: {
+                        dragging = true
+                        onDragStart()
+                    },
+                    onDragDelta: onDragDelta,
+                    onDragEnd: {
+                        dragging = false
+                        onDragEnd()
+                    },
+                    onDoubleClick: onDoubleClickReset
+                )
+                .frame(width: axis == .horizontal ? 8 : nil, height: axis == .vertical ? 8 : nil)
+            }
+            .help(axis == .horizontal ? "左右拖动调整分屏宽度（双击恢复均分）" : "上下拖动调整分屏高度（双击恢复均分）")
+    }
+}
+
+private struct SplitDividerHandleRepresentable: NSViewRepresentable {
+    let axis: SplitAxis
+    let onHoverChanged: (Bool) -> Void
+    let onDragStart: () -> Void
+    let onDragDelta: (CGFloat) -> Void
+    let onDragEnd: () -> Void
+    let onDoubleClick: () -> Void
+
+    func makeNSView(context: Context) -> SplitDividerGrabNSView {
+        let view = SplitDividerGrabNSView()
+        view.axis = axis
+        view.onHoverChanged = onHoverChanged
+        view.onDragStart = onDragStart
+        view.onDragDelta = onDragDelta
+        view.onDragEnd = onDragEnd
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: SplitDividerGrabNSView, context: Context) {
+        if nsView.axis != axis {
+            nsView.axis = axis
+            nsView.window?.invalidateCursorRects(for: nsView)
+        }
+        nsView.onHoverChanged = onHoverChanged
+        nsView.onDragStart = onDragStart
+        nsView.onDragDelta = onDragDelta
+        nsView.onDragEnd = onDragEnd
+        nsView.onDoubleClick = onDoubleClick
+    }
+}
+
+private final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
+    var axis: SplitAxis = .horizontal
+    var onHoverChanged: ((Bool) -> Void)?
+    var onDragStart: (() -> Void)?
+    var onDragDelta: ((CGFloat) -> Void)?
+    var onDragEnd: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    private var tracking: NSTrackingArea?
+    private var startScreenPoint: NSPoint?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    private var targetCursor: NSCursor {
+        axis == .horizontal ? .resizeLeftRight : .resizeUpDown
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: targetCursor)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .mouseEnteredAndExited, .cursorUpdate, .activeAlways],
+            owner: self
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        targetCursor.set()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHoverChanged?(true)
+        targetCursor.push()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if startScreenPoint == nil {
+            onHoverChanged?(false)
+            NSCursor.pop()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            startScreenPoint = nil
+            onDoubleClick?()
+            return
+        }
+        startScreenPoint = NSEvent.mouseLocation
+        onDragStart?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = startScreenPoint else { return }
+        let current = NSEvent.mouseLocation
+        // Screen Y increases upward while SwiftUI VStack Y increases downward.
+        let delta = axis == .horizontal ? (current.x - start.x) : (start.y - current.y)
+        onDragDelta?(delta)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard startScreenPoint != nil else { return }
+        startScreenPoint = nil
+        onDragEnd?()
+        let local = convert(event.locationInWindow, from: nil)
+        if !bounds.contains(local) {
+            onHoverChanged?(false)
+            NSCursor.pop()
+        }
+    }
+}
+
 private struct TerminalEmulatorSurface: View, Equatable {
     let sessionID: UUID
     let view: SSHShellView
@@ -1639,6 +2095,7 @@ private struct TerminalEmulator: NSViewRepresentable {
 
 private final class TerminalContainer: NSView, FloatingDragExcluding {
     private static let horizontalInset: CGFloat = 12
+    private static let compactHorizontalInset: CGFloat = 6
     private static let verticalInset: CGFloat = 4
     private var terminal: SSHShellView
     init(terminal: SSHShellView) {
@@ -1659,9 +2116,10 @@ private final class TerminalContainer: NSView, FloatingDragExcluding {
     override func layout() {
         super.layout()
         guard !terminal.geometrySuspended else { return }
-        let insetBounds = bounds.insetBy(dx: Self.horizontalInset, dy: Self.verticalInset)
-        let targetFrame = (insetBounds.width >= 200 && insetBounds.height >= 80) ? insetBounds : bounds
-        if targetFrame.width >= 200, targetFrame.height >= 80, terminal.frame != targetFrame {
+        let dx = bounds.width >= 224 ? Self.horizontalInset : Self.compactHorizontalInset
+        let insetBounds = bounds.insetBy(dx: dx, dy: Self.verticalInset)
+        let targetFrame = (insetBounds.width >= 60 && insetBounds.height >= 36) ? insetBounds : bounds
+        if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
             terminal.frame = targetFrame
         }
     }

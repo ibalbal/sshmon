@@ -19,9 +19,13 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     @Published private(set) var cooldownSeconds: Double = 300
     @Published private(set) var sshBypassTUNEnabled: Bool = true
     var policyDidChange: (() -> Void)?
+    var onSelectHostNotification: ((UUID) -> Void)?
     let isDemo: Bool
     private let defaults = UserDefaults.standard
     nonisolated static let sshBypassTUNKey = "network.sshBypassTun.v1"
+    nonisolated private static var canUseUserNotificationCenter: Bool {
+        Bundle.main.bundlePath.hasSuffix(".app")
+    }
 
     nonisolated static func preferredSSHBypassTUNEnabled(defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: sshBypassTUNKey) as? Bool ?? true
@@ -38,9 +42,13 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
         consecutiveSamples = min(60, max(2, defaults.object(forKey: "alerts.samples.v1") as? Int ?? 5))
         cooldownSeconds = min(3600, max(60, defaults.object(forKey: "alerts.cooldown.v1") as? Double ?? 300))
         sshBypassTUNEnabled = Self.preferredSSHBypassTUNEnabled(defaults: defaults)
-        UNUserNotificationCenter.current().delegate = self
+        if Self.canUseUserNotificationCenter {
+            UNUserNotificationCenter.current().delegate = self
+        }
         refreshLoginStatus()
-        Task { await refreshNotificationStatus() }
+        if Self.canUseUserNotificationCenter {
+            Task { await refreshNotificationStatus() }
+        }
     }
 
     func setCPUThreshold(_ value: Double) { guard !isDemo else { return }; cpuThreshold = min(100, max(1, value)); defaults.set(cpuThreshold, forKey: "alerts.cpu.v1"); policyDidChange?() }
@@ -59,9 +67,12 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
         if !enabled {
             notificationsEnabled = false; defaults.set(false, forKey: "alerts.enabled.v1")
             notificationMessage = "通知已关闭；面板内仍可查看阈值状态。"
-            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            if Self.canUseUserNotificationCenter {
+                UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            }
             policyDidChange?(); return
         }
+        guard Self.canUseUserNotificationCenter else { return }
         notificationBusy = true
         Task {
             defer { notificationBusy = false }
@@ -80,7 +91,7 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     }
 
     func refreshNotificationStatus() async {
-        guard !isDemo else { return }
+        guard !isDemo, Self.canUseUserNotificationCenter else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         guard !notificationBusy else { return }
         if settings.authorizationStatus == .denied {
@@ -95,7 +106,7 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     }
 
     func deliverNotification(hostID: UUID, hostName: String, title: String, body: String) async {
-        guard notificationsEnabled, !isDemo else { return }
+        guard notificationsEnabled, !isDemo, Self.canUseUserNotificationCenter else { return }
         let content = UNMutableNotificationContent()
         content.title = "\(cleanLabel(hostName)) · \(title)"
         content.body = body; content.sound = .default
@@ -103,6 +114,16 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
         do {
             try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sshmon.\(hostID).\(UUID())", content: content, trigger: nil))
         } catch { notificationMessage = "通知未能发送：\(cleanLabel(error.localizedDescription))" }
+    }
+
+    func handleNotificationUserInfo(_ userInfo: [AnyHashable: Any]) {
+        if let hostID = userInfo["hostID"] as? UUID {
+            onSelectHostNotification?(hostID)
+            return
+        }
+        guard let rawHostID = userInfo["hostID"] as? String,
+              let hostID = UUID(uuidString: rawHostID) else { return }
+        onSelectHostNotification?(hostID)
     }
 
     func refreshLoginStatus() {
@@ -133,4 +154,13 @@ final class RuntimeOptions: NSObject, ObservableObject, UNUserNotificationCenter
     }
     func openLoginSettings() { guard !isDemo else { return }; SMAppService.openSystemSettingsLoginItems() }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
+        let rawHostID = response.notification.request.content.userInfo["hostID"] as? String
+        await MainActor.run {
+            if let rawHostID {
+                self.handleNotificationUserInfo(["hostID": rawHostID])
+            }
+        }
+    }
 }

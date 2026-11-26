@@ -226,6 +226,61 @@ extension SSHSFTPPane {
         .background(MonitorColor.copper.opacity(0.10))
     }
 
+    var externalEditsStrip: some View {
+        let items = session.activeExternalEdits
+        let isAnySyncing = items.contains(where: \.isSyncing)
+        let totalSynced = items.reduce(0) { $0 + $1.syncedCount }
+        return HStack(spacing: 6) {
+            if isAnySyncing {
+                ProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(MonitorColor.mint)
+            }
+
+            if items.count == 1, let single = items.first {
+                Text("外部编辑：\(cleanLabel(single.fileName)) · " + (single.syncedCount > 0 ? "已回传 \(single.syncedCount) 次" : "保存自动回传"))
+                    .font(.system(size: 9.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button("停止") {
+                    session.stopExternalEdit(single.id)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 9.5))
+                .foregroundStyle(MonitorColor.secondary)
+                .help("停止监听该本地编辑文件的保存回传")
+            } else {
+                Text("外部编辑监听 (\(items.count)) · 已回传 \(totalSynced) 次")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Menu("管理") {
+                    ForEach(items) { item in
+                        Button("停止「\(item.fileName)」(已回传 \(item.syncedCount) 次)") {
+                            session.stopExternalEdit(item.id)
+                        }
+                    }
+                    Divider()
+                    Button("全部停止监听") {
+                        session.stopAllExternalEdits()
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .font(.system(size: 9.5))
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 25)
+        .background(MonitorColor.mint.opacity(0.09))
+    }
+
     // MARK: - In-Pane Quick Text Viewer / Editor
 
     @ViewBuilder
@@ -410,11 +465,13 @@ extension SSHSFTPPane {
                         SFTPEntryRow(
                             entry: entry,
                             isSelected: session.selectedPaths.contains(entry.path),
+                            isExternallyEdited: session.activeExternalEdits.contains(where: { $0.remotePath == entry.path }),
                             onSelect: {
                                 listFocused = true
                                 toggleSelection(for: entry)
                             },
                             onActivate: { activateEntry(entry) },
+                            onQuickLook: { session.toggleQuickLook(for: entry) },
                             onQuickEdit: { session.openTextEditor(for: entry) },
                             onDownload: {
                                 session.promptAndDownload(entries: [entry], in: NSApp.keyWindow)
@@ -502,9 +559,29 @@ extension SSHSFTPPane {
     func entryContextMenu(for entry: SFTPDirectoryEntry) -> some View {
         if entry.navigatesAsDirectory {
             Button("打开目录") { session.navigate(to: entry.path) }
-        } else if (entry.size ?? 0) <= SSHSFTPClient.maxEditableTextBytes {
-            Button("快速查看 / 编辑文本…") {
-                session.openTextEditor(for: entry)
+        } else {
+            Button("快速预览 (空格)") {
+                session.toggleQuickLook(for: entry)
+            }
+            if (entry.size ?? 0) <= SSHSFTPClient.maxEditableTextBytes {
+                Button("快速查看 / 编辑文本…") {
+                    session.openTextEditor(for: entry)
+                }
+            }
+            if (entry.size ?? 0) <= SFTPExternalEditManager.maxExternalEditBytes {
+                Divider()
+                Button("用本机默认应用编辑（保存自动回传）") {
+                    Task { _ = await session.openInExternalEditor(entry) }
+                }
+                Button("选择本机应用打开编辑…") {
+                    session.promptOpenWithApplicationAndEdit(entry, in: NSApp.keyWindow)
+                }
+                if let watched = session.activeExternalEdits.first(where: { $0.remotePath == entry.path }) {
+                    Button("停止自动回传监听" + (watched.syncedCount > 0 ? "（已回传 \(watched.syncedCount) 次）" : "")) {
+                        session.stopExternalEdit(watched.id)
+                    }
+                }
+                Divider()
             }
         }
         Button(entry.navigatesAsDirectory ? "下载文件夹…" : "下载文件…") {
@@ -690,8 +767,16 @@ extension SSHSFTPPane {
                     return .handled
                 }
             case .space:
+                guard pendingDeleteEntries.isEmpty, session.pendingUploadConflict == nil else {
+                    return .ignored
+                }
                 if let first = selectedEntries.first, !first.navigatesAsDirectory {
-                    session.openTextEditor(for: first)
+                    session.toggleQuickLook(for: first)
+                    return .handled
+                }
+            case .escape:
+                if session.isQuickLookVisible {
+                    session.closeQuickLook()
                     return .handled
                 }
             default:
@@ -699,6 +784,15 @@ extension SSHSFTPPane {
             }
         }
         return .ignored
+    }
+
+    func handleSelectionChangedForQuickLook() {
+        guard session.isQuickLookVisible,
+              let first = selectedEntries.first,
+              !first.navigatesAsDirectory else {
+            return
+        }
+        session.updateQuickLookIfVisible(for: first)
     }
 
     func stepSelection(by delta: Int) {

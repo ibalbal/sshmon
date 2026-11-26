@@ -493,3 +493,111 @@ func TestContainerSocketCacheAnd30sUnreachableBackoffAndStatsTimeout(t *testing.
 		t.Fatalf("expected recovery after 30s backoff window, got %+v (calls=%v)", f5, calls)
 	}
 }
+
+func TestDarwinTemperatureCurationMillidegreesAndBounds(t *testing.T) {
+	raw := []darwinRawTempSensor{
+		{Product: "PMU tdie1", Celsius: 44.0},
+		{Product: "PMU tdie2", Celsius: 46.0},
+		{Product: "pACC MTR Temp Sensor0", Celsius: 52.4},
+		{Product: "pACC MTR Temp Sensor1", Celsius: 53.6},
+		{Product: "eACC MTR Temp Sensor0", Celsius: 39.2},
+		{Product: "GPU MTR Temp Sensor1", Celsius: 48.0},
+		{Product: "ANE MTR Temp Sensor1", Celsius: 41.5},
+		{Product: "NAND CH0 temp", Celsius: 36.25},
+		{Product: "gas gauge battery", Celsius: 31.0},
+		// Out-of-range / bogus HID readings must be discarded:
+		{Product: "Bogus Zero", Celsius: 0.0},
+		{Product: "Bogus Cold", Celsius: 5.0},
+		{Product: "Bogus Hot", Celsius: 145.0},
+		{Product: "Bogus NaN", Celsius: math.NaN()},
+	}
+
+	got := curateDarwinTemperatures(raw)
+	if len(got) == 0 || len(got) > 8 {
+		t.Fatalf("expected 1..8 curated sensors, got %d: %+v", len(got), got)
+	}
+	if got[0].ID != "soc_avg" || got[0].Device != "apple_silicon" || got[0].Label != "SoC 平均" {
+		t.Fatalf("expected primary sensor to be SoC 平均 (apple_silicon), got %+v", got[0])
+	}
+
+	byID := make(map[string]SM2RawTemperature, len(got))
+	for _, s := range got {
+		byID[s.ID] = s
+	}
+	// pACC mean = (52.4 + 53.6) / 2 = 53.0 °C -> "53000" millidegrees
+	if byID["cpu_pcore"].Value != "53000" || byID["cpu_pcore"].Device != "apple_silicon" {
+		t.Fatalf("expected cpu_pcore=53000 (apple_silicon), got %+v", byID["cpu_pcore"])
+	}
+	// NAND = 36.25 °C -> "36250" millidegrees
+	if byID["nand_flash"].Value != "36250" {
+		t.Fatalf("expected nand_flash=36250, got %+v", byID["nand_flash"])
+	}
+	// GPU = 48.0 °C -> "48000" millidegrees
+	if byID["gpu_core"].Value != "48000" {
+		t.Fatalf("expected gpu_core=48000, got %+v", byID["gpu_core"])
+	}
+
+	// All-invalid sensors return nil
+	if invalid := curateDarwinTemperatures([]darwinRawTempSensor{{Product: "bad", Celsius: -5}, {Product: "hot", Celsius: 200}}); len(invalid) != 0 {
+		t.Fatalf("expected nil for out-of-range sensors, got %+v", invalid)
+	}
+}
+
+func TestDarwinZeroSubprocessCgoBasicMetrics(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin-only live cgo metrics verification")
+	}
+
+	// Verify cgo load, memory+pressure, and network in-process readers when CGO_ENABLED=1
+	if _, _, cgoActive := readDarwinMachCPUTicks(); !cgoActive {
+		t.Skip("CGO_ENABLED=0; skipping live cgo reader assertions")
+	}
+
+	load, ok := readDarwinLoadAvg()
+	if !ok || len(strings.Fields(load)) != 3 {
+		t.Fatalf("expected 3 loadavg fields from libc getloadavg, got ok=%v load=%q", ok, load)
+	}
+
+	memLines, pressure, ok := readDarwinMemoryAndPressure(16384)
+	if !ok || len(memLines) != 5 {
+		t.Fatalf("expected 5 memory lines from Mach host_statistics64, got ok=%v lines=%v", ok, memLines)
+	}
+	memPct, memOK := parseMemoryUsedPercent(memLines)
+	if !memOK || memPct <= 0 || memPct > 100 {
+		t.Fatalf("expected valid memory used percent from Mach VM counters, got ok=%v pct=%v lines=%v", memOK, memPct, memLines)
+	}
+	if pressure != 1 && pressure != 2 && pressure != 4 {
+		t.Fatalf("expected kern.memorystatus_vm_pressure_level in {1,2,4}, got %d", pressure)
+	}
+
+	netLines, ok := readDarwinNetworkLines()
+	if !ok || len(netLines) == 0 {
+		t.Fatalf("expected non-empty AF_LINK network lines from getifaddrs, got ok=%v lines=%v", ok, netLines)
+	}
+	hasLo0 := false
+	for _, nl := range netLines {
+		if strings.HasPrefix(nl, "lo0: ") {
+			hasLo0 = true
+			if len(strings.Fields(nl)) != 17 {
+				t.Fatalf("expected 17 tokens (iface: + 16 counters), got %q", nl)
+			}
+		}
+	}
+	if !hasLo0 {
+		t.Fatalf("expected lo0 in getifaddrs network lines, got %v", netLines)
+	}
+
+	// Optional IOKit checks (gracefully tolerate Seatbelt/VM environments where IOKit properties are masked)
+	if temps, tOK := readDarwinTemperatures(); tOK {
+		for _, temp := range temps {
+			if temp.Value == "" || temp.Label == "" {
+				t.Fatalf("unexpected empty temperature field: %+v", temp)
+			}
+		}
+	}
+	if gpuPct, _, gOK := readDarwinGPUStats(); gOK {
+		if gpuPct < 0 || gpuPct > 100 {
+			t.Fatalf("expected GPU utilization in 0..100, got %v", gpuPct)
+		}
+	}
+}
