@@ -176,6 +176,32 @@ type controlAuthReq struct {
 	DeviceName string `json:"deviceName"`
 }
 
+func writeControlLoginError(w http.ResponseWriter, err error) {
+	status := http.StatusBadRequest
+	msg := "internal error"
+	if err != nil && err.Error() != "" {
+		msg = err.Error()
+	}
+	var apiErr *ServerAPIError
+	if errors.As(err, &apiErr) && apiErr != nil {
+		switch apiErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+			status = apiErr.StatusCode
+		}
+		if apiErr.Message != "" {
+			msg = apiErr.Message
+		}
+		if apiErr.TOTPRequired {
+			writeControlJSON(w, status, map[string]any{
+				"error":        msg,
+				"totpRequired": true,
+			})
+			return
+		}
+	}
+	writeControlJSON(w, status, map[string]string{"error": msg})
+}
+
 func (d *Daemon) handleControlLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
@@ -188,7 +214,7 @@ func (d *Daemon) handleControlLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := d.authenticate(r.Context(), false, req.ServerURL, req.Username, req.Password, req.TOTPCode, req.DeviceName)
 	if err != nil {
-		writeControlError(w, http.StatusBadRequest, err)
+		writeControlLoginError(w, err)
 		return
 	}
 	writeControlJSON(w, http.StatusOK, st)

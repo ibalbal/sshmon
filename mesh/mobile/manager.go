@@ -699,12 +699,19 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		}
 		ok := code >= 200 && code < 300
 		errMsg := ""
+		totpRequired := false
 		if !ok {
 			var errEnv struct {
-				Error string `json:"error"`
+				Error        string `json:"error"`
+				TOTPRequired bool   `json:"totpRequired"`
 			}
-			if json.Unmarshal(respBody, &errEnv) == nil && errEnv.Error != "" {
-				errMsg = errEnv.Error
+			if json.Unmarshal(respBody, &errEnv) == nil {
+				totpRequired = errEnv.TOTPRequired
+				if errEnv.Error != "" {
+					errMsg = errEnv.Error
+				} else {
+					errMsg = strings.TrimSpace(string(respBody))
+				}
 			} else {
 				errMsg = strings.TrimSpace(string(respBody))
 			}
@@ -715,17 +722,34 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		} else {
 			bodyVal = string(respBody)
 		}
-		raw, _ := json.Marshal(map[string]any{
+		outEnv := map[string]any{
 			"ok":         ok,
 			"statusCode": code,
 			"body":       bodyVal,
 			"error":      errMsg,
-		})
+		}
+		if totpRequired {
+			outEnv["totpRequired"] = true
+		}
+		raw, _ := json.Marshal(outEnv)
 		return string(raw)
 
 	case "login":
 		b, err := eng.LoginWithTOTP(ctx, req.ServerURL, req.Username, req.Password, req.TOTPCode, req.DeviceName)
 		if err != nil {
+			var apiErr *ServerAPIError
+			if errors.As(err, &apiErr) && apiErr != nil && apiErr.TOTPRequired {
+				msg := apiErr.Message
+				if msg == "" {
+					msg = err.Error()
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"ok":           false,
+					"error":        msg,
+					"totpRequired": true,
+				})
+				return string(raw)
+			}
 			return jsonErrorString(err)
 		}
 		return jsonOKString(map[string]any{"bundle": b})

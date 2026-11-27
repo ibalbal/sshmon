@@ -117,6 +117,12 @@ func normalizeMeshServerURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
+// ServerAPIError aliases netd.ServerAPIError so structured server errors (statusCode, totpRequired)
+// propagate uniformly across both direct mobile auth and embedded netd control handlers.
+type ServerAPIError = netd.ServerAPIError
+
+var passwordNewlineReplacer = strings.NewReplacer("\r", "", "\n", "")
+
 func (e *MeshMobileEngine) doJSON(ctx context.Context, serverURL, bearer, method, path string, reqBody any, respOut any) error {
 	var body io.Reader
 	if reqBody != nil {
@@ -149,12 +155,24 @@ func (e *MeshMobileEngine) doJSON(ctx context.Context, serverURL, bearer, method
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var errEnv struct {
-			Error string `json:"error"`
+			Error        string `json:"error"`
+			TOTPRequired bool   `json:"totpRequired"`
 		}
-		if json.Unmarshal(rawResp, &errEnv) == nil && errEnv.Error != "" {
-			return errors.New(errEnv.Error)
+		if json.Unmarshal(rawResp, &errEnv) == nil && (errEnv.Error != "" || errEnv.TOTPRequired) {
+			msg := errEnv.Error
+			if msg == "" {
+				msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
+			}
+			return &ServerAPIError{
+				StatusCode:   resp.StatusCode,
+				Message:      msg,
+				TOTPRequired: errEnv.TOTPRequired,
+			}
 		}
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawResp)))
+		return &ServerAPIError{
+			StatusCode: resp.StatusCode,
+			Message:    fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawResp))),
+		}
 	}
 	if respOut != nil && len(bytes.TrimSpace(rawResp)) > 0 {
 		if err := json.Unmarshal(rawResp, respOut); err != nil {
@@ -300,6 +318,7 @@ func (e *MeshMobileEngine) authenticate(ctx context.Context, isRegister bool, se
 		return nil, err
 	}
 	username = strings.TrimSpace(username)
+	password = passwordNewlineReplacer.Replace(password)
 	if username == "" || password == "" {
 		return nil, errors.New("请输入账号与密码")
 	}

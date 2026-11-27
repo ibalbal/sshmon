@@ -188,11 +188,20 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	var user UserModel
 	if err := s.db.Where("username = ?", username).First(&user).Error; err != nil {
-		if s.authLimiter != nil {
-			s.authLimiter.RecordLoginFailure(clientIP, username, now)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			var matches []UserModel
+			if ciErr := s.db.Where("LOWER(username) = LOWER(?)", username).Limit(2).Find(&matches).Error; ciErr == nil && len(matches) == 1 {
+				user = matches[0]
+				err = nil
+			}
 		}
-		writeError(w, http.StatusUnauthorized, "invalid username or password")
-		return
+		if err != nil {
+			if s.authLimiter != nil {
+				s.authLimiter.RecordLoginFailure(clientIP, username, now)
+			}
+			writeError(w, http.StatusUnauthorized, "invalid username or password")
+			return
+		}
 	}
 
 	ok, err := VerifyPassword(req.Password, user.PasswordHash)

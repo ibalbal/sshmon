@@ -11,7 +11,15 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
     case malformedHTTPResponse
     case responseTooLarge
     case apiError(statusCode: Int, message: String)
+    case totpRequired(statusCode: Int, message: String)
     case decodingFailed(String)
+
+    public var isTOTPRequired: Bool {
+        if case .totpRequired = self {
+            return true
+        }
+        return false
+    }
 
     public var errorDescription: String? {
         switch self {
@@ -29,7 +37,7 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
             return "组网守护进程返回了无效的响应格式。"
         case .responseTooLarge:
             return "组网守护进程响应超出安全大小限制。"
-        case .apiError(_, let message):
+        case .apiError(_, let message), .totpRequired(_, let message):
             return message
         case .decodingFailed(let detail):
             return "无法解析组网数据：\(detail)"

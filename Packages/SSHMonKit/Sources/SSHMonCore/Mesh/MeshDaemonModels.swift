@@ -219,5 +219,20 @@ public struct MeshOKResponse: Codable, Equatable, Sendable {
 
 public struct MeshAPIErrorResponse: Codable, Equatable, Sendable {
     public var error: String
-    public init(error: String) { self.error = error }
+    public var totpRequired: Bool
+
+    public init(error: String, totpRequired: Bool = false) {
+        self.error = error
+        self.totpRequired = totpRequired
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case error, totpRequired
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        error = try c.decode(String.self, forKey: .error)
+        totpRequired = try c.decodeIfPresent(Bool.self, forKey: .totpRequired) ?? false
+    }
 }

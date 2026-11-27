@@ -2138,6 +2138,15 @@ func (d *Daemon) refreshNATProbe(ctx context.Context, serverURL string) (proto.N
 		}
 	}
 
+	if d.magicsock == nil {
+		d.stateMu.RLock()
+		nat := d.selfNAT
+		cands := append([]proto.CandidateEndpoint(nil), d.selfEndpoints...)
+		subnets := append([]string(nil), d.selfLANSubnets...)
+		d.stateMu.RUnlock()
+		return nat, cands, subnets
+	}
+
 	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	nat, cands, subnets := d.magicsock.ProbeNATWithOptions(probeCtx, s1, s2, opts)
 	cancel()
@@ -2150,11 +2159,28 @@ func (d *Daemon) refreshNATProbe(ctx context.Context, serverURL string) (proto.N
 	return nat, cands, subnets
 }
 
+var passwordNewlineReplacer = strings.NewReplacer("\r", "", "\n", "")
+
+// ServerAPIError represents a structured HTTP error response returned by the coordination server.
+type ServerAPIError struct {
+	StatusCode   int
+	Message      string
+	TOTPRequired bool
+}
+
+func (e *ServerAPIError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
 func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, username, password, totpCode, deviceName string) (proto.DaemonStatus, error) {
 	normURL, err := normalizeServerURL(serverURL)
 	if err != nil {
 		return d.BuildStatus(), err
 	}
+	password = passwordNewlineReplacer.Replace(password)
 	endpoint := "/api/v1/auth/login"
 	if isRegister {
 		endpoint = "/api/v1/auth/register"
@@ -2221,8 +2247,10 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 	}
 
 	d.stopSignalLoop()
-	d.magicsock.DisconnectRelay()
-	d.magicsock.SetBypassTUN(false)
+	if d.magicsock != nil {
+		d.magicsock.DisconnectRelay()
+		d.magicsock.SetBypassTUN(false)
+	}
 
 	d.connMu.Lock()
 	for _, entry := range d.activeConns {
@@ -2376,11 +2404,15 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 		}
 		idCopy := *d.identity
 		d.stateMu.Unlock()
-		d.magicsock.SetSelfNodeID(registered.ID)
+		if d.magicsock != nil {
+			d.magicsock.SetSelfNodeID(registered.ID)
+		}
 		_ = saveIdentity(d.cfg.StateDir, &idCopy)
 	}
 
-	d.magicsock.ConfigureRelay(serverURL, token, d.SelfNodeID())
+	if d.magicsock != nil {
+		d.magicsock.ConfigureRelay(serverURL, token, d.SelfNodeID())
+	}
 
 	if err := d.refreshDirectoryFromServer(ctx); err != nil {
 		return err
@@ -2554,12 +2586,24 @@ func (d *Daemon) doServerJSONWithStatus(ctx context.Context, serverURL, bearerTo
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var errEnv struct {
-			Error string `json:"error"`
+			Error        string `json:"error"`
+			TOTPRequired bool   `json:"totpRequired"`
 		}
-		if json.Unmarshal(respBytes, &errEnv) == nil && errEnv.Error != "" {
-			return resp.StatusCode, errors.New(errEnv.Error)
+		if json.Unmarshal(respBytes, &errEnv) == nil && (errEnv.Error != "" || errEnv.TOTPRequired) {
+			msg := errEnv.Error
+			if msg == "" {
+				msg = fmt.Sprintf("server HTTP %d", resp.StatusCode)
+			}
+			return resp.StatusCode, &ServerAPIError{
+				StatusCode:   resp.StatusCode,
+				Message:      msg,
+				TOTPRequired: errEnv.TOTPRequired,
+			}
 		}
-		return resp.StatusCode, fmt.Errorf("server HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return resp.StatusCode, &ServerAPIError{
+			StatusCode: resp.StatusCode,
+			Message:    fmt.Sprintf("server HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes))),
+		}
 	}
 	if respOut != nil && len(bytes.TrimSpace(respBytes)) > 0 {
 		if err := json.Unmarshal(respBytes, respOut); err != nil {
@@ -2616,7 +2660,9 @@ func (d *Daemon) runSignalLoop(ctx context.Context) {
 		serverURL, token, err := d.ensureFreshToken(ctx)
 		if err == nil {
 			selfID := d.SelfNodeID()
-			d.magicsock.ConfigureRelay(serverURL, token, selfID)
+			if d.magicsock != nil {
+				d.magicsock.ConfigureRelay(serverURL, token, selfID)
+			}
 
 			q := url.Values{}
 			q.Set("nodeId", selfID)

@@ -320,12 +320,20 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
                 throw MeshIPCError.decodingFailed(SSHOutputSanitizer.clean(error.localizedDescription))
             }
         } else {
-            if let apiErr = try? JSONDecoder().decode(MeshAPIErrorResponse.self, from: parsed.body),
-               !apiErr.error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw MeshIPCError.apiError(
-                    statusCode: parsed.statusCode,
-                    message: String(SSHOutputSanitizer.clean(apiErr.error).prefix(512))
-                )
+            if let apiErr = try? JSONDecoder().decode(MeshAPIErrorResponse.self, from: parsed.body) {
+                let cleaned = String(SSHOutputSanitizer.clean(apiErr.error).prefix(512))
+                if apiErr.totpRequired {
+                    throw MeshIPCError.totpRequired(
+                        statusCode: parsed.statusCode,
+                        message: cleaned.isEmpty ? "请输入两步验证码" : cleaned
+                    )
+                }
+                if !apiErr.error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    throw MeshIPCError.apiError(
+                        statusCode: parsed.statusCode,
+                        message: cleaned
+                    )
+                }
             }
             let fallback = String(decoding: parsed.body.prefix(512), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
