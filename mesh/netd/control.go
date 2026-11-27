@@ -123,6 +123,9 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/bridge/metrics", d.handleBridgeMetrics)
 	mux.HandleFunc("/v1/bridge/pty", d.handleBridgePTY)
 	mux.HandleFunc("/v1/bridge/sftp", d.handleBridgeSFTP)
+
+	// Built-in native SSH engine endpoints & hijacked stream bridges
+	d.registerNativeSSHRoutes(mux)
 }
 
 func writeControlJSON(w http.ResponseWriter, code int, v any) {

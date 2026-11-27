@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import QuartzCore
 
 final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
     var axis: SplitAxis = .horizontal
@@ -71,7 +72,11 @@ final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
         // Screen Y increases upward while SwiftUI VStack Y increases downward.
         let delta = axis == .horizontal ? (current.x - start.x) : (start.y - current.y)
         targetCursor.set()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         onDragDelta?(delta)
+        window?.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.commit()
     }
 
     override func mouseUp(with event: NSEvent) {

@@ -51,12 +51,18 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     public var peerNodeID: String?
     public var isPeerSelfHost: Bool
     public var tunBypassPolicy: SSHTUNBypassPolicy
+    public var sshEngineMode: SSHEngineMode
+    public var portForwards: [SSHPortForwardRule]
+    public var privateKeyBookmarkBase64: String?
 
     public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
                 username: String = "", authentication: AuthenticationMethod = .agent,
                 privateKeyPath: String = "", usesSSHConfig: Bool = true, connectionTimeoutSeconds: Int = 30,
                 jumpChannelID: UUID? = nil, peerNodeID: String? = nil, isPeerSelfHost: Bool = false,
-                tunBypassPolicy: SSHTUNBypassPolicy = .inherit) {
+                tunBypassPolicy: SSHTUNBypassPolicy = .inherit,
+                sshEngineMode: SSHEngineMode = .native,
+                portForwards: [SSHPortForwardRule] = [],
+                privateKeyBookmarkBase64: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -70,10 +76,21 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         self.peerNodeID = peerNodeID
         self.isPeerSelfHost = isPeerSelfHost
         self.tunBypassPolicy = tunBypassPolicy
+        self.sshEngineMode = sshEngineMode
+        self.portForwards = portForwards
+        self.privateKeyBookmarkBase64 = privateKeyBookmarkBase64
+    }
+
+    public static func keychainPrivateKeyPath(for serverID: UUID) -> String {
+        "keychain://server/\(serverID.uuidString.lowercased())"
+    }
+
+    public var usesKeychainPrivateKey: Bool {
+        privateKeyPath.hasPrefix("keychain://")
     }
 
     enum CodingKeys: CodingKey {
-        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost, tunBypassPolicy
+        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost, tunBypassPolicy, sshEngineMode, portForwards, privateKeyBookmarkBase64
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,6 +109,16 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         peerNodeID = (decodedPeer?.isEmpty == false) ? decodedPeer : nil
         isPeerSelfHost = try c.decodeIfPresent(Bool.self, forKey: .isPeerSelfHost) ?? false
         tunBypassPolicy = try c.decodeIfPresent(SSHTUNBypassPolicy.self, forKey: .tunBypassPolicy) ?? .inherit
+        if let decodedEngineMode = try c.decodeIfPresent(SSHEngineMode.self, forKey: .sshEngineMode) {
+            sshEngineMode = decodedEngineMode
+        } else if authentication == .agent && usesSSHConfig && privateKeyPath.isEmpty && jumpChannelID == nil && peerNodeID == nil {
+            sshEngineMode = .systemOpenSSH
+        } else {
+            sshEngineMode = .native
+        }
+        portForwards = try c.decodeIfPresent([SSHPortForwardRule].self, forKey: .portForwards) ?? []
+        let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
+        privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
     }
 
     public var displayName: String {
@@ -141,7 +168,11 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
             if peerNodeID != nil { return "通过组网设备连接时请输入目标服务器用户名。" }
             return "直接连接时请输入 Linux 用户名。"
         }
-        if authentication == .privateKey && privateKeyPath.isEmpty { return "请选择私钥文件。" }
+        if authentication == .privateKey
+            && privateKeyPath.isEmpty
+            && (privateKeyBookmarkBase64?.isEmpty ?? true) {
+            return "请选择私钥文件。"
+        }
         return nil
     }
 }
@@ -172,7 +203,10 @@ extension ServerDefinition {
             peerNodeID: peerNodeID,
             meshControlSocket: meshControlSocket,
             netdURL: netdURL,
-            bypassTUN: effectiveBypass
+            bypassTUN: effectiveBypass,
+            engineMode: sshEngineMode,
+            portForwards: portForwards,
+            privateKeyBookmarkBase64: privateKeyBookmarkBase64
         )
         result.jumpChannelID = jumpChannelID; result.jumpHost = jumpHost
         return result

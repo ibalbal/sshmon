@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"sshmon/mesh/sshcore"
 )
 
 type TransportMode string
@@ -46,14 +47,15 @@ type SSHJumpEndpoint struct {
 }
 
 type SSHConnectConfig struct {
-	Identifier     string           `json:"identifier"`
-	Host           string           `json:"host"`
-	Port           int              `json:"port"`
-	TimeoutSeconds int              `json:"timeoutSeconds"`
-	Transport      TransportMode    `json:"transport"`
-	Auth           SSHAuthConfig    `json:"auth"`
-	Jump           *SSHJumpEndpoint `json:"jump,omitempty"`
-	PeerNodeID     string           `json:"peerNodeId,omitempty"`
+	Identifier      string           `json:"identifier"`
+	Host            string           `json:"host"`
+	Port            int              `json:"port"`
+	TimeoutSeconds  int              `json:"timeoutSeconds"`
+	Transport       TransportMode    `json:"transport"`
+	Auth            SSHAuthConfig    `json:"auth"`
+	Jump            *SSHJumpEndpoint `json:"jump,omitempty"`
+	PeerNodeID      string           `json:"peerNodeId,omitempty"`
+	PromptSessionID string           `json:"promptSessionId,omitempty"`
 }
 
 // SubnetDialerFunc opens a fail-closed TCP stream through a Mesh connector node (SUBNET_TCP).
@@ -71,94 +73,12 @@ func dialTCP(ctx context.Context, addr string, timeout time.Duration) (net.Conn,
 }
 
 type SSHClientSession struct {
-	client     *ssh.Client
-	rawConn    net.Conn
-	jumpClient *ssh.Client
-	jumpConn   net.Conn
+	pooled    *sshcore.PooledClient
+	ownedPool *sshcore.Pool
+	client    *ssh.Client
 
 	closeOnce sync.Once
-	stopKeep  chan struct{}
-}
-
-func buildAuthMethods(auth SSHAuthConfig) ([]ssh.AuthMethod, error) {
-	method := strings.TrimSpace(auth.Method)
-	if method == "" {
-		method = "automatic"
-	}
-
-	var out []ssh.AuthMethod
-	parseKey := func() (ssh.Signer, error) {
-		pemBytes := []byte(strings.TrimSpace(auth.PrivateKeyPEM))
-		if len(pemBytes) == 0 {
-			return nil, errors.New("missing private key PEM")
-		}
-		if auth.Passphrase != "" {
-			signer, err := ssh.ParsePrivateKeyWithPassphrase(pemBytes, []byte(auth.Passphrase))
-			if err != nil {
-				// Fall back to unencrypted parse if key wasn't actually encrypted
-				if plain, perr := ssh.ParsePrivateKey(pemBytes); perr == nil {
-					return plain, nil
-				}
-				return nil, fmt.Errorf("解析私钥或口令失败: %w", err)
-			}
-			return signer, nil
-		}
-		signer, err := ssh.ParsePrivateKey(pemBytes)
-		if err != nil {
-			var pmErr *ssh.PassphraseMissingError
-			if errors.As(err, &pmErr) {
-				return nil, ErrPassphraseRequired
-			}
-			return nil, fmt.Errorf("解析私钥失败: %w", err)
-		}
-		return signer, nil
-	}
-
-	addPasswordMethods := func(pw string) {
-		out = append(out, ssh.Password(pw))
-		out = append(out, ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) ([]string, error) {
-			if len(questions) == 0 {
-				return nil, nil
-			}
-			answers := make([]string, len(questions))
-			for i := range questions {
-				answers[i] = pw
-			}
-			return answers, nil
-		}))
-	}
-
-	switch method {
-	case "privateKey":
-		signer, err := parseKey()
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ssh.PublicKeys(signer))
-
-	case "password":
-		if auth.Password == "" {
-			return nil, fmt.Errorf("%w: 缺少 SSH 登录密码", ErrAuthFailed)
-		}
-		addPasswordMethods(auth.Password)
-
-	default: // "automatic"
-		if strings.TrimSpace(auth.PrivateKeyPEM) != "" {
-			signer, err := parseKey()
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, ssh.PublicKeys(signer))
-		}
-		if auth.Password != "" {
-			addPasswordMethods(auth.Password)
-		}
-	}
-
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%w: 未提供密码或私钥", ErrAuthFailed)
-	}
-	return out, nil
+	closedCh  chan struct{}
 }
 
 func normalizePort(port int) int {
@@ -178,55 +98,104 @@ func normalizeTimeout(sec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-func handshakeSSH(ctx context.Context, rawConn net.Conn, addr string, username string, authMethods []ssh.AuthMethod, hkCallback ssh.HostKeyCallback, timeout time.Duration) (*ssh.Client, error) {
-	sshCfg := &ssh.ClientConfig{
-		User:            strings.TrimSpace(username),
-		Auth:            authMethods,
-		HostKeyCallback: hkCallback,
-		Timeout:         timeout,
+func resolveTransportMode(cfg SSHConnectConfig) TransportMode {
+	if cfg.Transport != "" {
+		return cfg.Transport
 	}
-
-	type result struct {
-		client *ssh.Client
-		err    error
+	if cfg.Jump != nil {
+		return TransportJump
 	}
-	ch := make(chan result, 1)
-	if dl, ok := ctx.Deadline(); ok {
-		_ = rawConn.SetDeadline(dl)
-	} else {
-		_ = rawConn.SetDeadline(time.Now().Add(timeout))
+	if strings.TrimSpace(cfg.PeerNodeID) != "" {
+		return TransportMeshSubnet
 	}
-
-	go func() {
-		cc, chans, reqs, err := ssh.NewClientConn(rawConn, addr, sshCfg)
-		if err != nil {
-			ch <- result{err: err}
-			return
-		}
-		_ = rawConn.SetDeadline(time.Time{})
-		ch <- result{client: ssh.NewClient(cc, chans, reqs)}
-	}()
-
-	select {
-	case <-ctx.Done():
-		_ = rawConn.Close()
-		return nil, ctx.Err()
-	case res := <-ch:
-		if res.err != nil {
-			_ = rawConn.Close()
-			if errors.Is(res.err, ErrHostTrustFailed) || errors.Is(res.err, ErrHostKeyChanged) {
-				return nil, res.err
-			}
-			if strings.Contains(res.err.Error(), "unable to authenticate") {
-				return nil, fmt.Errorf("%w: %v", ErrAuthFailed, res.err)
-			}
-			return nil, res.err
-		}
-		return res.client, nil
-	}
+	return TransportDirect
 }
 
-// ConnectSSH establishes an authenticated SSH connection via Direct TCP, Jump Host, or Mesh SUBNET_TCP.
+func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, TransportMode, error) {
+	host := strings.TrimSpace(cfg.Host)
+	user := strings.TrimSpace(cfg.Auth.Username)
+	if host == "" || strings.HasPrefix(host, "-") {
+		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 服务器地址无效", ErrInvalidConfig)
+	}
+	if user == "" || strings.HasPrefix(user, "-") {
+		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: SSH 用户名不能为空", ErrInvalidConfig)
+	}
+
+	transport := resolveTransportMode(cfg)
+	req := sshcore.ConnectionRequest{
+		ServerID:       strings.TrimSpace(cfg.Identifier),
+		Host:           host,
+		Port:           normalizePort(cfg.Port),
+		Username:       user,
+		AuthMethod:     strings.TrimSpace(cfg.Auth.Method),
+		Password:       cfg.Auth.Password,
+		PrivateKeyPEM:  cfg.Auth.PrivateKeyPEM,
+		Passphrase:     cfg.Auth.Passphrase,
+		TimeoutSeconds: cfg.TimeoutSeconds,
+	}
+
+	switch transport {
+	case TransportDirect:
+		// Direct TCP
+	case TransportJump:
+		if cfg.Jump == nil {
+			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 未提供跳板机配置", ErrInvalidConfig)
+		}
+		jHost := strings.TrimSpace(cfg.Jump.Host)
+		jUser := strings.TrimSpace(cfg.Jump.Auth.Username)
+		if jHost == "" || jUser == "" {
+			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 跳板机地址与用户名不能为空", ErrInvalidConfig)
+		}
+		req.Jump = &sshcore.JumpConfig{
+			Host:          jHost,
+			Port:          normalizePort(cfg.Jump.Port),
+			Username:      jUser,
+			AuthMethod:    strings.TrimSpace(cfg.Jump.Auth.Method),
+			Password:      cfg.Jump.Auth.Password,
+			PrivateKeyPEM: cfg.Jump.Auth.PrivateKeyPEM,
+			Passphrase:    cfg.Jump.Auth.Passphrase,
+		}
+	case TransportMeshSubnet:
+		peerID := strings.TrimSpace(cfg.PeerNodeID)
+		if peerID == "" {
+			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少组网出口节点 ID", ErrInvalidConfig)
+		}
+		req.PeerNodeID = peerID
+	default:
+		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 不支持的传输模式 %q", ErrInvalidConfig, transport)
+	}
+
+	return req, transport, nil
+}
+
+func mapSSHCoreError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrHostTrustFailed) || errors.Is(err, ErrHostKeyChanged) ||
+		errors.Is(err, ErrInvalidConfig) || errors.Is(err, ErrPassphraseRequired) || errors.Is(err, ErrAuthFailed) {
+		return err
+	}
+	if errors.Is(err, sshcore.ErrPassphraseRequired) {
+		return ErrPassphraseRequired
+	}
+	if errors.Is(err, sshcore.ErrInvalidRequest) {
+		return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	if errors.Is(err, sshcore.ErrHostKeyChanged) {
+		return fmt.Errorf("%w: %v", ErrHostKeyChanged, err)
+	}
+	if errors.Is(err, sshcore.ErrHostKeyUnknown) || errors.Is(err, sshcore.ErrHostTrustRejected) {
+		return fmt.Errorf("%w: %v", ErrHostTrustFailed, err)
+	}
+	if errors.Is(err, sshcore.ErrAuthFailed) {
+		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
+	}
+	return err
+}
+
+// ConnectSSH establishes an authenticated SSH connection via Direct TCP, Jump Host, or Mesh SUBNET_TCP
+// backed by the shared pure-Go sshcore engine.
 func ConnectSSH(
 	ctx context.Context,
 	cfg SSHConnectConfig,
@@ -234,192 +203,117 @@ func ConnectSSH(
 	prompt HostKeyPromptFunc,
 	subnetDialer SubnetDialerFunc,
 ) (*SSHClientSession, error) {
-	host := strings.TrimSpace(cfg.Host)
-	user := strings.TrimSpace(cfg.Auth.Username)
-	if host == "" || strings.HasPrefix(host, "-") {
-		return nil, fmt.Errorf("%w: 服务器地址无效", ErrInvalidConfig)
-	}
-	if user == "" || strings.HasPrefix(user, "-") {
-		return nil, fmt.Errorf("%w: SSH 用户名不能为空", ErrInvalidConfig)
-	}
+	return ConnectSSHWithPool(ctx, nil, cfg, trustStore, prompt, nil, cfg.PromptSessionID, subnetDialer)
+}
 
-	port := normalizePort(cfg.Port)
-	timeout := normalizeTimeout(cfg.TimeoutSeconds)
-	targetAddr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-
-	targetAuth, err := buildAuthMethods(cfg.Auth)
+// ConnectSSHWithPool acquires a multiplexed SSH connection from pool (when non-nil) so iOS
+// collector and terminal tabs share one transport and support 2FA keyboard-interactive prompts.
+func ConnectSSHWithPool(
+	ctx context.Context,
+	pool *sshcore.Pool,
+	cfg SSHConnectConfig,
+	trustStore *HostKeyTrustStore,
+	prompt HostKeyPromptFunc,
+	broker *sshcore.PromptBroker,
+	promptSessionID string,
+	subnetDialer SubnetDialerFunc,
+) (*SSHClientSession, error) {
+	req, transport, err := toSSHCoreRequest(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if transport == TransportMeshSubnet && subnetDialer == nil {
+		return nil, errors.New("组网引擎未就绪，无法建立 SUBNET_TCP 隧道")
 	}
 
 	if trustStore == nil {
 		trustStore, _ = NewHostKeyTrustStore("")
 	}
+	timeout := normalizeTimeout(cfg.TimeoutSeconds)
 
-	transport := cfg.Transport
-	if transport == "" {
-		if cfg.Jump != nil {
-			transport = TransportJump
-		} else if strings.TrimSpace(cfg.PeerNodeID) != "" {
-			transport = TransportMeshSubnet
-		} else {
-			transport = TransportDirect
+	var jumpViaID string
+	if cfg.Jump != nil {
+		jumpViaID = strings.TrimSpace(cfg.Jump.ID)
+		if jumpViaID == "" {
+			jumpViaID = net.JoinHostPort(strings.TrimSpace(cfg.Jump.Host), fmt.Sprintf("%d", normalizePort(cfg.Jump.Port)))
 		}
 	}
 
-	dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
-	defer cancelDial()
-
-	var (
-		rawConn    net.Conn
-		jumpConn   net.Conn
-		jumpClient *ssh.Client
-		scopeKey   string
-	)
-
-	switch transport {
-	case TransportDirect:
-		rawConn, err = dialTCP(dialCtx, targetAddr, timeout)
-		if err != nil {
-			return nil, fmt.Errorf("连接 %s 失败: %w", targetAddr, err)
+	opts := sshcore.DialOptions{
+		DirectDial: func(dctx context.Context, addr string) (net.Conn, error) {
+			return dialTCP(dctx, addr, timeout)
+		},
+		CustomHostKeyCallback: func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error {
+			targetAddr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", normalizePort(port)))
+			var scopeKey string
+			if isJump {
+				scopeKey = MakeScopeKey(TransportDirect, "", host, port)
+			} else {
+				switch transport {
+				case TransportJump:
+					scopeKey = MakeScopeKey(TransportJump, jumpViaID, host, port)
+				case TransportMeshSubnet:
+					scopeKey = MakeScopeKey(TransportMeshSubnet, strings.TrimSpace(cfg.PeerNodeID), host, port)
+				default:
+					scopeKey = MakeScopeKey(TransportDirect, "", host, port)
+				}
+			}
+			cb := trustStore.Callback(scopeKey, targetAddr, isJump, prompt)
+			return cb(hostname, remote, key)
+		},
+	}
+	if subnetDialer != nil {
+		opts.MeshSubnetDial = func(dctx context.Context, peerNodeID, targetAddr string) (net.Conn, error) {
+			return subnetDialer(dctx, peerNodeID, targetAddr)
 		}
-		scopeKey = MakeScopeKey(TransportDirect, "", host, port)
-
-	case TransportJump:
-		if cfg.Jump == nil {
-			return nil, fmt.Errorf("%w: 未提供跳板机配置", ErrInvalidConfig)
-		}
-		jHost := strings.TrimSpace(cfg.Jump.Host)
-		jUser := strings.TrimSpace(cfg.Jump.Auth.Username)
-		if jHost == "" || jUser == "" {
-			return nil, fmt.Errorf("%w: 跳板机地址与用户名不能为空", ErrInvalidConfig)
-		}
-		jPort := normalizePort(cfg.Jump.Port)
-		jAddr := net.JoinHostPort(jHost, fmt.Sprintf("%d", jPort))
-		jAuth, jerr := buildAuthMethods(cfg.Jump.Auth)
-		if jerr != nil {
-			return nil, fmt.Errorf("跳板认证配置错误: %w", jerr)
-		}
-
-		jumpConn, err = dialTCP(dialCtx, jAddr, timeout)
-		if err != nil {
-			return nil, fmt.Errorf("连接跳板机 %s 失败: %w", jAddr, err)
-		}
-		jScope := MakeScopeKey(TransportDirect, "", jHost, jPort)
-		jCallback := trustStore.Callback(jScope, jAddr, true, prompt)
-		jumpClient, err = handshakeSSH(dialCtx, jumpConn, jAddr, jUser, jAuth, jCallback, timeout)
-		if err != nil {
-			return nil, fmt.Errorf("跳板机 SSH 握手失败: %w", err)
-		}
-
-		// Fail-closed tunnel through jumpClient (never falls back to local network!)
-		rawConn, err = jumpClient.DialContext(dialCtx, "tcp", targetAddr)
-		if err != nil {
-			_ = jumpClient.Close()
-			return nil, fmt.Errorf("经跳板机转发至 %s 失败: %w", targetAddr, err)
-		}
-		jumpID := strings.TrimSpace(cfg.Jump.ID)
-		if jumpID == "" {
-			jumpID = jAddr
-		}
-		scopeKey = MakeScopeKey(TransportJump, jumpID, host, port)
-
-	case TransportMeshSubnet:
-		peerID := strings.TrimSpace(cfg.PeerNodeID)
-		if peerID == "" {
-			return nil, fmt.Errorf("%w: 缺少组网出口节点 ID", ErrInvalidConfig)
-		}
-		if subnetDialer == nil {
-			return nil, errors.New("组网引擎未就绪，无法建立 SUBNET_TCP 隧道")
-		}
-		// Fail-closed tunnel through Mesh connector peer
-		rawConn, err = subnetDialer(dialCtx, peerID, targetAddr)
-		if err != nil {
-			return nil, fmt.Errorf("经组网节点 %s 连接内网 %s 失败: %w", peerID, targetAddr, err)
-		}
-		scopeKey = MakeScopeKey(TransportMeshSubnet, peerID, host, port)
-
-	default:
-		return nil, fmt.Errorf("%w: 不支持的传输模式 %q", ErrInvalidConfig, transport)
+	}
+	if broker != nil && strings.TrimSpace(promptSessionID) != "" {
+		opts.Broker = broker
+		opts.PromptSessionID = strings.TrimSpace(promptSessionID)
 	}
 
-	targetCallback := trustStore.Callback(scopeKey, targetAddr, false, prompt)
-	// Note: when prompt blocks waiting for user host-key confirmation, avoid timing out the outer handshake prematurely.
-	hsCtx, cancelHS := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancelHS()
-	client, err := handshakeSSH(hsCtx, rawConn, targetAddr, user, targetAuth, targetCallback, timeout)
+	var ownedPool *sshcore.Pool
+	activePool := pool
+	if activePool == nil {
+		ownedPool = sshcore.NewPool()
+		ownedPool.SetIdleTTL(0)
+		activePool = ownedPool
+	}
+
+	pooled, err := activePool.Acquire(ctx, req, opts)
 	if err != nil {
-		if jumpClient != nil {
-			_ = jumpClient.Close()
+		if ownedPool != nil {
+			ownedPool.Close()
 		}
-		return nil, err
+		return nil, mapSSHCoreError(err)
 	}
 
-	sess := &SSHClientSession{
-		client:     client,
-		rawConn:    rawConn,
-		jumpClient: jumpClient,
-		jumpConn:   jumpConn,
-		stopKeep:   make(chan struct{}),
-	}
-	go sess.keepaliveLoop()
-	return sess, nil
+	return &SSHClientSession{
+		pooled:    pooled,
+		ownedPool: ownedPool,
+		client:    pooled.Client(),
+		closedCh:  make(chan struct{}),
+	}, nil
 }
 
-func (s *SSHClientSession) keepaliveLoop() {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-	missed := 0
-	for {
-		select {
-		case <-s.stopKeep:
-			return
-		case <-ticker.C:
-			done := make(chan error, 1)
-			go func() {
-				_, _, err := s.client.SendRequest("keepalive@openssh.com", true, nil)
-				done <- err
-			}()
-			select {
-			case err := <-done:
-				if err != nil {
-					_ = s.Close()
-					return
-				}
-				missed = 0
-			case <-time.After(8 * time.Second):
-				missed++
-				if missed >= 2 {
-					_ = s.Close()
-					return
-				}
-			case <-s.stopKeep:
-				return
-			}
-		}
+func (s *SSHClientSession) Client() *ssh.Client {
+	if s == nil {
+		return nil
 	}
+	return s.client
 }
 
 func (s *SSHClientSession) Close() error {
-	var firstErr error
 	s.closeOnce.Do(func() {
-		close(s.stopKeep)
-		if s.client != nil {
-			if err := s.client.Close(); err != nil {
-				firstErr = err
-			}
+		close(s.closedCh)
+		if s.pooled != nil {
+			s.pooled.Release()
 		}
-		if s.rawConn != nil {
-			_ = s.rawConn.Close()
-		}
-		if s.jumpClient != nil {
-			_ = s.jumpClient.Close()
-		}
-		if s.jumpConn != nil {
-			_ = s.jumpConn.Close()
+		if s.ownedPool != nil {
+			s.ownedPool.Close()
 		}
 	})
-	return firstErr
+	return nil
 }
 
 // RunCommand executes a shell script via `LC_ALL=C sh -s` with script piped over stdin.
@@ -458,12 +352,96 @@ func (s *SSHClientSession) RunCommand(ctx context.Context, script string) (strin
 	}
 }
 
+type boundedByteBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf bytes.Buffer
+}
+
+func newBoundedByteBuffer(maxBytes int) *boundedByteBuffer {
+	return &boundedByteBuffer{max: maxBytes}
+}
+
+func (b *boundedByteBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.max - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = b.buf.Write(p[:rem])
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *boundedByteBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(b.buf.String())
+}
+
+func startCollectorSession(client *ssh.Client, script string) (*ssh.Session, io.Reader, *boundedByteBuffer, error) {
+	sess, err := client.NewSession()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	stdout, err := sess.StdoutPipe()
+	if err != nil {
+		_ = sess.Close()
+		return nil, nil, nil, err
+	}
+	stderrPipe, err := sess.StderrPipe()
+	if err != nil {
+		_ = sess.Close()
+		return nil, nil, nil, err
+	}
+	stdin, err := sess.StdinPipe()
+	if err != nil {
+		_ = sess.Close()
+		return nil, nil, nil, err
+	}
+	if err := sess.Start("LC_ALL=C sh -s"); err != nil {
+		_ = sess.Close()
+		return nil, nil, nil, err
+	}
+
+	errBuf := newBoundedByteBuffer(8 * 1024)
+	go func() {
+		_, _ = io.Copy(errBuf, stderrPipe)
+	}()
+	go func() {
+		_, _ = io.WriteString(stdin, script)
+		if !strings.HasSuffix(script, "\n") {
+			_, _ = io.WriteString(stdin, "\n")
+		}
+		_ = stdin.Close()
+	}()
+	return sess, stdout, errBuf, nil
+}
+
 // StreamCollector runs basicScript (and optional slowScript on a second multiplexed SSH channel)
 // and emits every SM2 line via onLine until ctx is cancelled or the primary stream ends.
 func (s *SSHClientSession) StreamCollector(ctx context.Context, basicScript, slowScript string, onLine func(line string)) error {
-	if strings.TrimSpace(basicScript) == "" {
+	return s.StreamCollectorWithDetail(ctx, basicScript, slowScript, strings.TrimSpace(slowScript) != "", nil, onLine)
+}
+
+// StreamCollectorWithDetail runs basicScript continuously and dynamically starts or hibernates
+// slowScript on a second multiplexed SSH session on the same pooled *ssh.Client whenever detailCh toggles.
+func (s *SSHClientSession) StreamCollectorWithDetail(
+	ctx context.Context,
+	basicScript, slowScript string,
+	detailInitiallyActive bool,
+	detailCh <-chan bool,
+	onLine func(line string),
+) error {
+	basicScript = strings.TrimSpace(basicScript)
+	if basicScript == "" {
 		return errors.New("basic collector script is empty")
 	}
+	slowScript = strings.TrimSpace(slowScript)
+
 	var emitMu sync.Mutex
 	emit := func(line string) {
 		if onLine == nil {
@@ -474,59 +452,141 @@ func (s *SSHClientSession) StreamCollector(ctx context.Context, basicScript, slo
 		emitMu.Unlock()
 	}
 
-	runChannel := func(chCtx context.Context, script string) error {
-		sess, err := s.client.NewSession()
-		if err != nil {
-			return err
-		}
-		defer sess.Close()
-
-		stdout, err := sess.StdoutPipe()
-		if err != nil {
-			return err
-		}
-		stdin, err := sess.StdinPipe()
-		if err != nil {
-			return err
-		}
-		if err := sess.Start("LC_ALL=C sh -s"); err != nil {
-			return err
-		}
-		go func() {
-			_, _ = io.WriteString(stdin, script)
-			_ = stdin.Close()
-		}()
-
-		watchDone := make(chan struct{})
-		defer close(watchDone)
-		go func() {
-			select {
-			case <-chCtx.Done():
-				_ = sess.Close()
-			case <-watchDone:
-			}
-		}()
-
-		if err := readBoundedLines(stdout, 2*1024*1024, func(line string) {
-			if strings.HasPrefix(line, "SM2\t") {
-				emit(line)
-			}
-		}); err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		return sess.Wait()
-	}
-
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 
-	if strings.TrimSpace(slowScript) != "" {
+	basicSess, basicOut, basicErrBuf, err := startCollectorSession(s.client, basicScript)
+	if err != nil {
+		return err
+	}
+	defer basicSess.Close()
+
+	var (
+		slowMu   sync.Mutex
+		slowSess *ssh.Session
+		slowGen  uint64
+		stopped  bool
+	)
+
+	stopSlow := func() {
+		slowMu.Lock()
+		sess := slowSess
+		slowSess = nil
+		slowGen++
+		slowMu.Unlock()
+		if sess != nil {
+			_ = sess.Close()
+		}
+	}
+
+	startSlow := func() {
+		if slowScript == "" {
+			return
+		}
+		slowMu.Lock()
+		if stopped || slowSess != nil {
+			slowMu.Unlock()
+			return
+		}
+		slowGen++
+		gen := slowGen
+		slowMu.Unlock()
+
+		sess, slowOut, _, serr := startCollectorSession(s.client, slowScript)
+		if serr != nil {
+			return
+		}
+		slowMu.Lock()
+		if stopped || slowGen != gen {
+			slowMu.Unlock()
+			_ = sess.Close()
+			return
+		}
+		slowSess = sess
+		slowMu.Unlock()
+
 		go func() {
-			_ = runChannel(runCtx, slowScript)
+			defer func() {
+				_ = sess.Close()
+				slowMu.Lock()
+				if slowSess == sess {
+					slowSess = nil
+				}
+				slowMu.Unlock()
+			}()
+			_ = readBoundedLines(slowOut, 2*1024*1024, func(line string) {
+				if strings.HasPrefix(line, "SM2\t") {
+					emit(line)
+				}
+			})
+			_ = sess.Wait()
 		}()
 	}
 
-	return runChannel(runCtx, basicScript)
+	defer func() {
+		slowMu.Lock()
+		stopped = true
+		slowMu.Unlock()
+		stopSlow()
+	}()
+
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+	go func() {
+		select {
+		case <-runCtx.Done():
+			_ = basicSess.Close()
+			stopSlow()
+		case <-s.closedCh:
+			_ = basicSess.Close()
+			stopSlow()
+		case <-watchDone:
+		}
+	}()
+
+	if detailInitiallyActive && slowScript != "" {
+		startSlow()
+	}
+
+	if detailCh != nil {
+		go func() {
+			for {
+				select {
+				case active, ok := <-detailCh:
+					if !ok {
+						return
+					}
+					if active {
+						go startSlow()
+					} else {
+						stopSlow()
+					}
+				case <-runCtx.Done():
+					return
+				case <-s.closedCh:
+					return
+				case <-watchDone:
+					return
+				}
+			}
+		}()
+	}
+
+	readErr := readBoundedLines(basicOut, 2*1024*1024, func(line string) {
+		if strings.HasPrefix(line, "SM2\t") {
+			emit(line)
+		}
+	})
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		return readErr
+	}
+	waitErr := basicSess.Wait()
+	if waitErr != nil && runCtx.Err() == nil {
+		if errText := basicErrBuf.String(); errText != "" {
+			return fmt.Errorf("%v: %s", waitErr, errText)
+		}
+	}
+	return waitErr
 }
 
 func readBoundedLines(r io.Reader, maxLineBytes int, onLine func(string)) error {
@@ -649,7 +709,7 @@ func (s *SSHClientSession) OpenPTY(ctx context.Context, cols, rows int, term str
 		select {
 		case <-ctx.Done():
 			_ = ts.Close()
-		case <-s.stopKeep:
+		case <-s.closedCh:
 			_ = ts.Close()
 		}
 	}()

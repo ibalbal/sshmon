@@ -272,6 +272,9 @@ extension TerminalView {
         if newCols != terminal.cols || newRows != terminal.rows {
             selection.active = false
             terminal.resize (cols: newCols, rows: newRows)
+            if terminal.displayBuffer.yDisp >= terminal.displayBuffer.yBase {
+                terminal.userScrolling = false
+            }
             #if os(macOS)
             subRowPixelOffset = 0
             pendingFrameHasErase = false

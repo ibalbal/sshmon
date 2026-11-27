@@ -259,7 +259,7 @@ extension SSHTerminalSession {
         if status == .connected && terminal.acceptsShellInput {
             let payload = execute ? "\(sanitized)\r" : sanitized
             if execute { recordSubmittedCommandLine("$ \(sanitized)") }
-            terminal.send(source: terminal, data: Array(payload.utf8)[...])
+            terminal.sendSessionBytes(Array(payload.utf8))
             terminal.window?.makeFirstResponder(terminal)
         } else {
             queuedCommandAfterConnect = (sanitized, execute)
@@ -277,7 +277,7 @@ extension SSHTerminalSession {
             guard let self, self.status == .connected, self.terminal.acceptsShellInput else { return }
             let payload = exec ? "\(cmd)\r" : cmd
             if exec { self.recordSubmittedCommandLine("$ \(cmd)") }
-            self.terminal.send(source: self.terminal, data: Array(payload.utf8)[...])
+            self.terminal.sendSessionBytes(Array(payload.utf8))
             self.terminal.window?.makeFirstResponder(self.terminal)
         }
     }
@@ -292,7 +292,7 @@ extension SSHTerminalSession {
         }
         guard status == .connected && terminal.acceptsShellInput else { return }
         let escaped = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' "
-        terminal.send(source: terminal, data: Array(escaped.utf8)[...])
+        terminal.sendSessionBytes(Array(escaped.utf8))
         terminal.window?.makeFirstResponder(terminal)
     }
 }

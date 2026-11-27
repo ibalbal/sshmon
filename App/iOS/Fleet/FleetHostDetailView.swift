@@ -24,10 +24,21 @@ struct MobileHostDetailView: View {
     @State private var historySamples: [BasicHistorySample] = []
     @State private var scrubbedDate: Date?
 
+    private enum LiveStreamPromptModal: Identifiable {
+        case hostKey(MobilePromptEvent), interactive(MobileSSHPromptItem)
+        var id: String {
+            switch self {
+            case .hostKey(let p): return "host:\(p.id)"
+            case .interactive(let item): return "ssh:\(item.promptId)"
+            }
+        }
+    }
+
     @State private var isLiveStreaming = false
     @State private var liveStreamStatus = "按需建立加密实时流查看容器与进程"
     @State private var liveMetrics: LinuxMetricsSnapshot?
-    @State private var livePrompt: MobilePromptEvent?
+    @State private var livePromptModal: LiveStreamPromptModal?
+    @State private var lastLivePromptDismissedAt: Date?
     @State private var liveStreamTask: Task<Void, Never>?
     @State private var showingConfigureSSH = false
     @State private var showingDeleteConfirm = false
@@ -175,10 +186,19 @@ struct MobileHostDetailView: View {
             model.setHostDetailVisible(false)
             stopLiveStream()
         }
-        .sheet(item: $livePrompt) { prompt in
-            HostKeyVerificationModal(prompt: prompt) { approved in
-                MobileBridgeClient.shared.respondToPrompt(promptID: prompt.id, approved: approved)
-                livePrompt = nil
+        .sheet(item: $livePromptModal) { modal in
+            switch modal {
+            case .hostKey(let prompt):
+                HostKeyVerificationModal(prompt: prompt) { approved in
+                    MobileBridgeClient.shared.respondToPrompt(promptID: prompt.id, approved: approved)
+                    lastLivePromptDismissedAt = Date(); livePromptModal = nil
+                }
+            case .interactive(let item):
+                TwoFactorPromptModal(
+                    prompt: item,
+                    onSubmit: { respondLiveSSHPrompt(item, accepted: true, secret: $0) },
+                    onCancel: { respondLiveSSHPrompt(item, accepted: false, secret: "") }
+                )
             }
         }
         .sheet(isPresented: $showingConfigureSSH) {
@@ -277,7 +297,17 @@ struct MobileHostDetailView: View {
                 if Task.isCancelled { break }
                 switch event {
                 case .connecting: liveStreamStatus = "正在握手认证…"
-                case .prompt(let p): livePrompt = p; liveStreamStatus = "请确认服务器主机密钥指纹"
+                case .prompt(let p): livePromptModal = .hostKey(p); liveStreamStatus = "请确认服务器主机密钥指纹"
+                case .sshPrompt(let item):
+                    if let dismissed = lastLivePromptDismissedAt {
+                        let elapsed = Date().timeIntervalSince(dismissed)
+                        if elapsed < 0.4 {
+                            try? await Task.sleep(for: .milliseconds(Int((0.4 - elapsed) * 1000)))
+                        }
+                    }
+                    guard !Task.isCancelled else { break }
+                    livePromptModal = .interactive(item)
+                    liveStreamStatus = item.isOneTimeCode ? "请完成二次验证 (2FA / OTP)" : "请完成交互式身份认证"
                 case .snapshot(let snap):
                     liveMetrics = snap
                     liveStreamStatus = "实时采集中 · #\(snap.sequence)"
@@ -290,10 +320,13 @@ struct MobileHostDetailView: View {
         }
     }
 
+    private func respondLiveSSHPrompt(_ item: MobileSSHPromptItem, accepted: Bool, secret: String) {
+        lastLivePromptDismissedAt = Date(); livePromptModal = nil
+        Task { try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: item.promptId, accepted: accepted, secret: secret) }
+    }
+
     private func stopLiveStream() {
-        liveStreamTask?.cancel()
-        liveStreamTask = nil
-        isLiveStreaming = false
+        liveStreamTask?.cancel(); liveStreamTask = nil; isLiveStreaming = false
     }
 
     private func loadDemoDeepSnapshot() {

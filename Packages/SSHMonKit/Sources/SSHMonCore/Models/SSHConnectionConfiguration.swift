@@ -25,6 +25,13 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var netdURL: URL?
     /// Runtime-only outer transport flag: bypasses local TUN proxy via physical NIC without touching remote shell.
     public var bypassTUN: Bool
+    public var engineMode: SSHEngineMode
+    public var portForwards: [SSHPortForwardRule]
+    public var privateKeyBookmarkBase64: String?
+    /// Runtime-only in-memory overrides; deliberately excluded from Codable encoding.
+    public var passwordOverride: String?
+    public var privateKeyPEMOverride: String?
+    public var passphraseOverride: String?
     // Runtime-only, constructed from an authenticated, app-owned jump master.
     public var jumpUsesSavedCredentials: Bool?
     public var knownHostsPath: String?
@@ -35,7 +42,13 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
                 identityFile: String? = nil, usesSSHConfig: Bool = true, useSavedCredentials: Bool = true,
                 allowsAuthenticationInteraction: Bool = true, connectionTimeoutSeconds: Int = 30,
                 peerNodeID: String? = nil, meshControlSocket: String? = nil, netdURL: URL? = nil,
-                bypassTUN: Bool = false) {
+                bypassTUN: Bool = false,
+                engineMode: SSHEngineMode = .native,
+                portForwards: [SSHPortForwardRule] = [],
+                passwordOverride: String? = nil,
+                privateKeyPEMOverride: String? = nil,
+                passphraseOverride: String? = nil,
+                privateKeyBookmarkBase64: String? = nil) {
         self.identifier = identifier; self.host = host; self.username = username
         self.port = port; self.authentication = authentication; self.identityFile = identityFile
         self.useSavedCredentials = useSavedCredentials
@@ -45,10 +58,16 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.jumpChannelID = nil; self.jumpHost = nil; self.jumpProxyCommand = nil
         self.peerNodeID = peerNodeID; self.meshControlSocket = meshControlSocket; self.netdURL = netdURL
         self.bypassTUN = bypassTUN
+        self.engineMode = engineMode
+        self.portForwards = portForwards
+        self.privateKeyBookmarkBase64 = privateKeyBookmarkBase64
+        self.passwordOverride = passwordOverride
+        self.privateKeyPEMOverride = privateKeyPEMOverride
+        self.passphraseOverride = passphraseOverride
         self.jumpUsesSavedCredentials = nil; self.knownHostsPath = nil
     }
 
-    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost, peerNodeID }
+    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost, peerNodeID, engineMode, portForwards, privateKeyBookmarkBase64 }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         identifier = try c.decodeIfPresent(String.self, forKey: .identifier) ?? UUID().uuidString
@@ -65,7 +84,12 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         jumpChannelID = try c.decodeIfPresent(UUID.self, forKey: .jumpChannelID)
         jumpHost = try c.decodeIfPresent(SSHJumpChannel.self, forKey: .jumpHost)
         peerNodeID = try c.decodeIfPresent(String.self, forKey: .peerNodeID)
+        engineMode = try c.decodeIfPresent(SSHEngineMode.self, forKey: .engineMode) ?? .native
+        portForwards = try c.decodeIfPresent([SSHPortForwardRule].self, forKey: .portForwards) ?? []
+        let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
+        privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
         meshControlSocket = nil; netdURL = nil; bypassTUN = false
+        passwordOverride = nil; privateKeyPEMOverride = nil; passphraseOverride = nil
         jumpProxyCommand = nil; jumpUsesSavedCredentials = nil; knownHostsPath = nil
     }
 }
@@ -132,7 +156,10 @@ public enum SSHConfigurationValidator {
         }
         if let port = value.port, !(1...65535).contains(port) { throw SSHError.invalidConfiguration("端口范围为 1–65535。") }
         guard (5...300).contains(value.connectionTimeoutSeconds) else { throw SSHError.invalidConfiguration("SSH 超时应为 5–300 秒。") }
-        if value.authentication == .privateKey && (value.identityFile?.isEmpty ?? true) {
+        if value.authentication == .privateKey
+            && (value.identityFile?.isEmpty ?? true)
+            && (value.privateKeyPEMOverride?.isEmpty ?? true)
+            && (value.privateKeyBookmarkBase64?.isEmpty ?? true) {
             throw SSHError.invalidConfiguration("请选择 SSH 私钥文件。")
         }
         if let path = value.identityFile, path.contains("\0") || path.contains("\n") || path.contains("\r") {

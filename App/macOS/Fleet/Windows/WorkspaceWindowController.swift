@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import SSHMonCore
 
@@ -333,10 +334,21 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         persistFrame()
     }
 
+    func windowDidResize(_ notification: Notification) {
+        guard contentInstalled, !applyingFrame else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        window.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.commit()
+    }
+
     func windowDidEndLiveResize(_ notification: Notification) {
         guard let activeState = model.states[currentHostID] else { return }
         let baseMonitorWidth = customMonitorWidth ?? activeState.preferences.width
         if let terminalSession {
+            for pane in terminalSession.splitContainer.panes {
+                pane.terminal.flushPendingWindowSizeIfNeeded()
+            }
             terminalWidth = ServerDetailLayout.terminalWidthBudget(
                 windowWidth: window.frame.width,
                 monitorWidth: monitorCollapsed ? 0 : baseMonitorWidth,

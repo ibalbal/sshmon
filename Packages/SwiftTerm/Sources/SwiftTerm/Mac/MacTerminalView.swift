@@ -366,12 +366,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         wantsLayer = true
         layerContentsPlacement = .topLeft
         layerContentsRedrawPolicy = .duringViewResize
+        self.layer?.isOpaque = !clearsDefaultBackground
         self.layer?.actions = [
             "bounds": NSNull(),
             "position": NSNull(),
             "contents": NSNull(),
             "backgroundColor": NSNull(),
-            "sublayers": NSNull()
+            "sublayers": NSNull(),
+            "contentsScale": NSNull()
         ]
         isBigSur = ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 11, minorVersion: 0, patchVersion: 0))
         if isBigSur {
@@ -420,9 +422,35 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
     }
 
+    private func resolvedMetalClearColor() -> MTLClearColor {
+        if clearsDefaultBackground {
+            return MTLClearColorMake(0, 0, 0, 0)
+        }
+        guard let bg = _nativeBg else {
+            return MTLClearColorMake(0, 0, 0, 1)
+        }
+        let rgb = bg.usingColorSpace(.deviceRGB) ?? bg
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 1
+        rgb.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return MTLClearColorMake(Double(r), Double(g), Double(b), Double(a))
+    }
+
+    func syncMetalViewAppearance() {
+        guard let mtkView = metalView else { return }
+        let isOpaqueSurface = !clearsDefaultBackground
+        mtkView.presentsWithTransaction = true
+        mtkView.clearColor = resolvedMetalClearColor()
+        mtkView.layer?.isOpaque = isOpaqueSurface
+        mtkView.layer?.backgroundColor = isOpaqueSurface ? (_nativeBg?.cgColor ?? NSColor.black.cgColor) : NSColor.clear.cgColor
+    }
+
     private func updateMetalRenderer(enabled: Bool) throws {
         if enabled {
             if metalView != nil {
+                syncMetalViewAppearance()
                 return
             }
             guard let device = MTLCreateSystemDefaultDevice() else {
@@ -430,12 +458,16 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             }
             let mtkView = MTKView(frame: bounds, device: device)
             mtkView.wantsLayer = true
+            mtkView.presentsWithTransaction = true
             mtkView.layerContentsPlacement = .topLeft
             mtkView.layerContentsRedrawPolicy = .duringViewResize
             mtkView.layer?.actions = [
                 "bounds": NSNull(),
                 "position": NSNull(),
-                "contents": NSNull()
+                "contents": NSNull(),
+                "backgroundColor": NSNull(),
+                "sublayers": NSNull(),
+                "contentsScale": NSNull()
             ]
             mtkView.autoresizingMask = [.width, .height]
             mtkView.isPaused = true
@@ -453,6 +485,8 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             }
             metalView = mtkView
             metalRenderer = renderer
+            syncMetalViewAppearance()
+            markMetalDirtyRange(nil)
             needsDisplay = false
             mtkView.setNeedsDisplay(mtkView.bounds)
         } else {
@@ -461,7 +495,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             metalRenderer = nil
             updateCursorPosition()
             caretView?.updateCursorStyle()
-            needsDisplay = true
+            setNeedsDisplay(bounds)
         }
     }
 #endif
@@ -563,7 +597,11 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     func setupOptions ()
     {
         setupOptions (width: getEffectiveWidth (size: bounds.size), height: bounds.height)
+        layer?.isOpaque = !clearsDefaultBackground
         layer?.backgroundColor = clearsDefaultBackground ? NSColor.clear.cgColor : nativeBackgroundColor.cgColor
+        #if canImport(MetalKit)
+        syncMetalViewAppearance()
+        #endif
     }
 
     /// This controls whether the backspace should send ^? or ^H, the default is ^?
@@ -600,11 +638,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             settingBg = true
             _nativeBg = newValue
             terminal.backgroundColor = nativeBackgroundColor.getTerminalColor ()
+            layer?.isOpaque = !clearsDefaultBackground
             if clearsDefaultBackground {
                 layer?.backgroundColor = NSColor.clear.cgColor
             } else {
                 layer?.backgroundColor = nativeBackgroundColor.cgColor
             }
+            #if canImport(MetalKit)
+            syncMetalViewAppearance()
+            #endif
             rowRenderCache.removeAll(keepingCapacity: true)
             settingBg = false
         }
@@ -614,15 +656,19 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// while `nativeBackgroundColor` remains an opaque semantic surface color for inverse video, dim blending, and previews.
     public var clearsDefaultBackground: Bool = false {
         didSet {
+            layer?.isOpaque = !clearsDefaultBackground
             if clearsDefaultBackground {
                 layer?.backgroundColor = NSColor.clear.cgColor
                 disableFullRedrawOnAnyChanges = false
                 if layer?.contentsFormat == .RGBA8Uint {
                     layer?.contentsFormat = .automatic
                 }
-            } else {
-                layer?.backgroundColor = nativeBackgroundColor.cgColor
+            } else if let bg = _nativeBg {
+                layer?.backgroundColor = bg.cgColor
             }
+            #if canImport(MetalKit)
+            syncMetalViewAppearance()
+            #endif
             colorsChanged()
         }
     }
@@ -887,11 +933,6 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     override open func draw (_ dirtyRect: NSRect) {
-#if canImport(MetalKit)
-        if metalView != nil {
-            return
-        }
-#endif
         guard let currentContext = getCurrentGraphicsContext() else {
             return
         }
@@ -899,7 +940,16 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         currentContext.clip(to: dirtyRect)
         if clearsDefaultBackground {
             currentContext.clear(dirtyRect)
+        } else if let bg = _nativeBg {
+            currentContext.setFillColor(bg.cgColor)
+            currentContext.fill(dirtyRect)
         }
+#if canImport(MetalKit)
+        if metalView != nil {
+            currentContext.restoreGState()
+            return
+        }
+#endif
         drawTerminalContents (dirtyRect: dirtyRect, context: currentContext, bufferOffset: terminal.displayBuffer.yDisp)
         drawMarkedTextOverlay(in: currentContext)
         currentContext.restoreGState()
@@ -932,21 +982,19 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         updateScrollerFrame()
         updateProgressBarFrame()
         guard cellDimension != nil else { return }
-        let gridChanged = processSizeChange(newSize: bounds.size)
+        _ = processSizeChange(newSize: bounds.size)
 #if canImport(MetalKit)
         if useMetalRenderer {
             if let mtkView = metalView {
                 mtkView.frame = bounds
             }
-            if gridChanged {
-                markMetalDirtyRange(nil)
-            }
+            markMetalDirtyRange(nil)
             requestMetalDisplay()
         } else {
-            needsDisplay = true
+            setNeedsDisplay(bounds)
         }
 #else
-        needsDisplay = true
+        setNeedsDisplay(bounds)
 #endif
         updateCursorPosition()
     }

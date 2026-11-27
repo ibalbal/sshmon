@@ -34,12 +34,24 @@ read_local_setting() {
 
 dev_team="$(read_local_setting DEVELOPMENT_TEAM)"
 app_group="$(read_local_setting SSHMON_APP_GROUP)"
+mas_build_raw="$(read_local_setting SSHMON_MAS_BUILD)"
+mas_build=1
+if [[ -n "$mas_build_raw" ]]; then
+  case "$(printf '%s' "$mas_build_raw" | tr '[:upper:]' '[:lower:]')" in
+    no|0|false|off) mas_build=0 ;;
+  esac
+fi
+if [[ "$mas_build" -eq 1 ]]; then
+  mas_build_flag="YES"
+else
+  mas_build_flag="NO"
+fi
 has_valid_app_group=0
 if [[ -n "$app_group" && "$app_group" != *'$'* && ! "$app_group" =~ [[:space:]] ]]; then
   has_valid_app_group=1
 fi
 
-CONFIGURATION="$xcode_cfg" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH="${ONLY_ACTIVE_ARCH:-YES}" bash scripts/build-xcode.sh
+CONFIGURATION="$xcode_cfg" SSHMON_MAS_BUILD="$mas_build_flag" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH="${ONLY_ACTIVE_ARCH:-YES}" bash scripts/build-xcode.sh
 
 built_app="$PWD/.build/XcodeDerivedData/Build/Products/$xcode_cfg/SSH Mon.app"
 app_dir="${APP_OUTPUT:-$PWD/build/SSH Mon.app}"
@@ -63,6 +75,9 @@ if [[ "$has_valid_app_group" -eq 1 ]]; then
   fi
 else
   rm -rf "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
+  if [[ "$mas_build" -eq 1 ]]; then
+    app_entitlements="$PWD/Config/macOS.entitlements"
+  fi
 fi
 
 resolve_codesign_identity() {
@@ -106,7 +121,11 @@ strip_package_frameworks_rpaths() {
 
 rm -f "$app_dir/Contents/MacOS/"*.debug.dylib "$app_dir/Contents/MacOS/"*.__preview.dylib
 strip_package_frameworks_rpaths "$app_dir/Contents/MacOS/SSHMonApp"
-strip_package_frameworks_rpaths "$app_dir/Contents/Helpers/SSHMonAskpass"
+if [[ "$mas_build" -eq 1 ]]; then
+  rm -rf "$app_dir/Contents/Helpers"
+else
+  strip_package_frameworks_rpaths "$app_dir/Contents/Helpers/SSHMonAskpass"
+fi
 strip_package_frameworks_rpaths "$app_dir/Contents/PlugIns/SSHMonWidget.appex/Contents/MacOS/SSHMonWidget"
 
 sign_identity="$(resolve_codesign_identity)"
@@ -124,14 +143,23 @@ else
   printf '%s\n' "Warning: ad-hoc codesign (-); set CODESIGN_IDENTITY or Config/Local.xcconfig DEVELOPMENT_TEAM for stable identity." >&2
 fi
 
-codesign "${sign_args[@]}" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
-if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
-  codesign "${sign_args[@]}" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
+if [[ "$mas_build" -eq 0 ]]; then
+  if [[ -f "$app_dir/Contents/Helpers/SSHMonAskpass" ]]; then
+    codesign "${sign_args[@]}" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+  fi
+  if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
+    codesign "${sign_args[@]}" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
+  fi
 fi
 if [[ -d "$app_dir/Contents/PlugIns/SSHMonWidget.appex" && -n "$widget_entitlements" && -f "$widget_entitlements" ]]; then
   codesign "${sign_args[@]}" --entitlements "$widget_entitlements" --identifier com.sshmon.mac.widgets "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
 fi
-if [[ -n "$app_entitlements" && -f "$app_entitlements" ]]; then
+if [[ "$mas_build" -eq 1 ]]; then
+  if [[ -z "$app_entitlements" || ! -f "$app_entitlements" ]]; then
+    app_entitlements="$PWD/Config/macOS.entitlements"
+  fi
+  codesign "${sign_args[@]}" --entitlements "$app_entitlements" --identifier com.sshmon.mac "$app_dir"
+elif [[ -n "$app_entitlements" && -f "$app_entitlements" ]]; then
   codesign "${sign_args[@]}" --entitlements "$app_entitlements" --identifier com.sshmon.mac "$app_dir"
 else
   codesign "${sign_args[@]}" --identifier com.sshmon.mac "$app_dir"

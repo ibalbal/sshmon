@@ -61,7 +61,18 @@ final class AuthenticationPresenter: NSObject, NSWindowDelegate {
         let view = AuthenticationView(request: request) { [weak self] response in self?.finish(id: id, response: response) }
         let controller = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: controller)
-        window.title = request.kind == .hostTrust ? "核对服务器身份" : "SSH 安全认证"
+        switch request.kind {
+        case .hostTrust:
+            window.title = request.isHostKeyChanged ? "警告：服务器主机密钥已变更" : "核对服务器身份"
+        case .oneTimeCode:
+            if let title = request.promptTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                window.title = title
+            } else {
+                window.title = "双重验证（2FA / 验证码）"
+            }
+        default:
+            window.title = "SSH 安全认证"
+        }
         window.styleMask = [.titled, .closable]; window.delegate = self
         window.appearance = AppAppearanceStore.shared.value.nativeAppearance
         window.level = .modalPanel; window.isReleasedWhenClosed = false

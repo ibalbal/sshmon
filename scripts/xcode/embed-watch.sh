@@ -45,6 +45,9 @@ if [[ -z "$source_app" ]]; then
   )
   if [[ -n "${CODE_SIGNING_ALLOWED:-}" ]]; then
     extra_args+=("CODE_SIGNING_ALLOWED=$CODE_SIGNING_ALLOWED")
+    if [[ "$CODE_SIGNING_ALLOWED" == "NO" ]]; then
+      extra_args+=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
+    fi
   fi
   if [[ -n "${DEVELOPMENT_TEAM:-}" ]]; then
     extra_args+=("DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM")
@@ -57,7 +60,14 @@ if [[ -z "$source_app" ]]; then
       -disableAutomaticPackageResolution
     )
   fi
-  SWIFTPM_MODULECACHE_OVERRIDE="$watch_module_cache" \
+  /usr/bin/env -i \
+    PATH="$PATH" \
+    HOME="${HOME:-}" \
+    USER="${USER:-}" \
+    LOGNAME="${LOGNAME:-}" \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    CFFIXED_USER_HOME="${CFFIXED_USER_HOME:-}" \
+    SWIFTPM_MODULECACHE_OVERRIDE="$watch_module_cache" \
     /usr/bin/xcrun xcodebuild \
       -project "$PROJECT_FILE_PATH" \
       -scheme SSHMonWatch \

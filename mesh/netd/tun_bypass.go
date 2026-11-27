@@ -11,9 +11,23 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
+
+var inProcessSandboxMode atomic.Bool
+
+// SetInProcessSandboxMode enables App-Sandbox-safe networking (zero external routing/DNS subprocesses,
+// graceful fallback to standard net.Dialer when IP_BOUND_IF or routing inspection is restricted).
+func SetInProcessSandboxMode(enabled bool) {
+	inProcessSandboxMode.Store(enabled)
+}
+
+// IsInProcessSandboxMode reports whether in-process App Sandbox mode has been activated.
+func IsInProcessSandboxMode() bool {
+	return inProcessSandboxMode.Load()
+}
 
 var (
 	fakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
@@ -1196,6 +1210,11 @@ func dialContextBypassTUN(ctx context.Context, network, addr string, bypass bool
 		lastErr = derr
 	}
 	return nil, lastErr
+}
+
+// DialDirectBypassTUN dials a direct TCP connection bypassing proxy TUN interfaces on supported platforms.
+func DialDirectBypassTUN(ctx context.Context, addr string) (net.Conn, error) {
+	return dialContextBypassTUN(ctx, "tcp", addr, true)
 }
 
 // RunDirectDial implements `sshmon-netd direct-dial --target <host:port> [--timeout 30]`.

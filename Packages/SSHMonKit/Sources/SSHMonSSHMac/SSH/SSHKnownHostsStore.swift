@@ -1,4 +1,5 @@
 #if os(macOS)
+import CryptoKit
 import Foundation
 import SSHMonCore
 
@@ -77,6 +78,100 @@ public enum SSHKnownHostsStore {
             try? FileManager.default.removeItem(at: backup)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         }
+    }
+
+    /// Sandbox-safe pure-Swift host key reset (supports both plain and OpenSSH `|1|salt|hmac` hashed lines).
+    public static func resetHostTrustPureSwift(
+        for configuration: SSHConnectionConfiguration,
+        appFile: URL = defaultKnownHostsURL
+    ) throws {
+        var targets: [String] = []
+        if let alias = SSHArguments.hostKeyAlias(configuration) {
+            targets.append(alias)
+        }
+        let host = configuration.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !host.isEmpty {
+            let port = configuration.port ?? 22
+            if port == 22 {
+                targets.append(host)
+            }
+            targets.append("[\(host)]:\(port)")
+        }
+        try removeEntriesPureSwift(targets: targets, in: appFile)
+    }
+
+    public static func removeEntriesPureSwift(targets: [String], in fileURL: URL) throws {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        let values = try? fileURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+        guard values?.isSymbolicLink != true else { return }
+
+        let targetSet = Set(targets.map { $0.lowercased() }.filter { !$0.isEmpty && !$0.hasPrefix("-") })
+        guard !targetSet.isEmpty else { return }
+
+        let rawContent = try String(contentsOf: fileURL, encoding: .utf8)
+        var keptLines: [String] = []
+        var modified = false
+
+        for line in rawContent.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let str = String(line)
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") {
+                keptLines.append(str)
+                continue
+            }
+            let fields = trimmed.split(maxSplits: 2, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
+            guard fields.count >= 3 else {
+                keptLines.append(str)
+                continue
+            }
+            let hostField = String(fields[0])
+            let remainingHosts = hostField.split(separator: ",").map(String.init).filter { token in
+                !knownHostTokenMatches(token, targets: targetSet)
+            }
+            if remainingHosts.isEmpty {
+                modified = true
+                continue
+            }
+            if remainingHosts.count != hostField.split(separator: ",").count {
+                modified = true
+                let rebuilt = ([remainingHosts.joined(separator: ",")] + fields.dropFirst().map(String.init)).joined(separator: " ")
+                keptLines.append(rebuilt)
+            } else {
+                keptLines.append(str)
+            }
+        }
+
+        guard modified else { return }
+        while keptLines.last == "" { keptLines.removeLast() }
+        let output = keptLines.isEmpty ? "" : keptLines.joined(separator: "\n") + "\n"
+        let tempURL = fileURL.deletingLastPathComponent().appendingPathComponent(".\(fileURL.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+        try Data(output.utf8).write(to: tempURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
+        _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: tempURL)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+
+    private static func knownHostTokenMatches(_ token: String, targets: Set<String>) -> Bool {
+        if targets.contains(token.lowercased()) {
+            return true
+        }
+        // OpenSSH hashed hostname format: |1|<base64-salt>|<base64-hmac-sha1>
+        if token.hasPrefix("|1|") {
+            let parts = token.split(separator: "|", omittingEmptySubsequences: false)
+            guard parts.count == 4,
+                  let salt = Data(base64Encoded: String(parts[2])),
+                  let expectedHash = Data(base64Encoded: String(parts[3])) else {
+                return false
+            }
+            let key = SymmetricKey(data: salt)
+            for target in targets {
+                let mac = HMAC<Insecure.SHA1>.authenticationCode(for: Data(target.utf8), using: key)
+                if Data(mac) == expectedHash {
+                    return true
+                }
+            }
+        }
+        return false
     }
 }
 #endif

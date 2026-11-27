@@ -110,6 +110,7 @@ struct ServerInspectorRouteSection: View {
                     )
                 }
             } else {
+                #if !SSHMON_MAS
                 SettingsCardDivider()
                 SettingsInspectorRow("复用 ~/.ssh/config", subtitle: "自动匹配 Host 别名与端口") {
                     HStack(spacing: 6) {
@@ -125,6 +126,16 @@ struct ServerInspectorRouteSection: View {
                             .controlSize(.small)
                     }
                 }
+                #else
+                SettingsCardDivider()
+                SettingsInspectorRow("跳板通道", subtitle: "需要经堡垒机中转时可创建复用跳板") {
+                    Button(model.jumpChannels.isEmpty ? "新建跳板…" : "管理跳板…") {
+                        model.settingsRoute = .channels
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                #endif
             }
 
             SettingsCardDivider()

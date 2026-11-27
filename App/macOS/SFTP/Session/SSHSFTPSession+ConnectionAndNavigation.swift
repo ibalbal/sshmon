@@ -100,86 +100,166 @@ extension SSHSFTPSession {
                 var warning = false
                 var sharedMux = false
 
-                if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
-                    guard MeshNodeIDValidator.isValid(peerNodeID) else {
-                        throw SSHError.invalidConfiguration("组网节点标识格式无效。")
-                    }
-                    let ready = await self.ensureMeshDaemonReady()
-                    let resolvedNetdURL = self.netdURLProvider()
-                    let resolvedControlSocket = self.meshControlSocketProvider()
-                    guard ready,
-                          let netdURL = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netdURL.path),
-                          let controlSocket = resolvedControlSocket, !controlSocket.isEmpty else {
-                        throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
-                    }
-                    do {
-                        connectedClient = try await SSHSFTPClient.connectPeerDirect(
-                            peerNodeID: peerNodeID,
-                            netdURL: netdURL,
-                            controlSocket: controlSocket
-                        )
-                    } catch SFTPError.localMeshDaemonOutdated {
-                        self.statusMessage = "正在升级本地组网守护进程…"
-                        let restarted = await self.restartMeshDaemon()
-                        let refreshedNetd = self.netdURLProvider() ?? netdURL
-                        let refreshedSocket = self.meshControlSocketProvider() ?? controlSocket
-                        guard restarted else {
-                            throw SFTPError.localMeshDaemonOutdated
+                let preferInProcess: Bool
+                #if SSHMON_MAS
+                preferInProcess = true
+                #else
+                preferInProcess = self.isPeerDirect || self.server.sshEngineMode == .native
+                #endif
+
+                if preferInProcess && !SSHInProcessCoreRegistry.shared.isAvailable {
+                    _ = await self.ensureMeshDaemonReady()
+                }
+
+                if preferInProcess && SSHInProcessCoreRegistry.shared.isAvailable {
+                    if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
+                        guard MeshNodeIDValidator.isValid(peerNodeID) else {
+                            throw SSHError.invalidConfiguration("组网节点标识格式无效。")
                         }
-                        connectedClient = try await SSHSFTPClient.connectPeerDirect(
-                            peerNodeID: peerNodeID,
-                            netdURL: refreshedNetd,
-                            controlSocket: refreshedSocket
+                        connectedClient = try await SSHSFTPClient.connectPeerDirectInProcess(peerNodeID: peerNodeID)
+                        sharedMux = false
+                    } else {
+                        let directBypassTUN = self.server.peerNodeID == nil
+                            && self.server.tunBypassPolicy.resolvesToBypass(globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled())
+                        let presenter = self.presenter
+                        let scope = self.authenticationScope
+                        let allowSaved = self.useSavedCredentials()
+                        var configuration = self.server.sshConfiguration(
+                            useSavedCredentials: allowSaved,
+                            jumpHost: self.jumpHost,
+                            netdURL: nil,
+                            meshControlSocket: nil,
+                            bypassTUN: directBypassTUN
                         )
+                        configuration.engineMode = .native
+                        configuration.jumpUsesSavedCredentials = allowSaved
+                        let result = try await SSHSFTPClient.connectInProcess(
+                            configuration: configuration
+                        ) { request in
+                            await presenter.respond(to: request, hostID: scope)
+                        }
+                        connectedClient = result.client
+                        warning = result.credentialWarning
+                        sharedMux = true
                     }
-                } else if let reusableConnection = self.activeTerminalProvider?()?.activeInteractiveConnection,
-                          let reused = try? await SSHSFTPClient.connectReusing(existingConnection: reusableConnection) {
-                    // Instant zero-prompt attachment onto the active terminal's ControlMaster!
-                    connectedClient = reused
-                    sharedMux = true
                 } else {
-                    guard let helper = SSHAppSupport.helperURL() else {
-                        throw SSHError.helperUnavailable
-                    }
-                    var resolvedNetdURL: URL?
-                    var resolvedControlSocket: String?
-                    if self.server.peerNodeID != nil {
+                    #if SSHMON_MAS
+                    throw InProcessSSHError.backendUnavailable
+                    #else
+                    if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
+                        guard MeshNodeIDValidator.isValid(peerNodeID) else {
+                            throw SSHError.invalidConfiguration("组网节点标识格式无效。")
+                        }
                         let ready = await self.ensureMeshDaemonReady()
-                        resolvedNetdURL = self.netdURLProvider()
-                        resolvedControlSocket = self.meshControlSocketProvider()
+                        let resolvedNetdURL = self.netdURLProvider()
+                        let resolvedControlSocket = self.meshControlSocketProvider()
                         guard ready,
-                              let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
-                              let sock = resolvedControlSocket, !sock.isEmpty else {
+                              let netdURL = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netdURL.path),
+                              let controlSocket = resolvedControlSocket, !controlSocket.isEmpty else {
                             throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
                         }
-                    }
-                    var directBypassTUN = false
-                    if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
-                        for: self.server, globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled(),
-                        netdProvider: { self.netdURLProvider() }) {
-                        resolvedNetdURL = candidateNetd
-                        directBypassTUN = true
-                    }
-                    let presenter = self.presenter
-                    let scope = self.authenticationScope
-                    let allowSaved = self.useSavedCredentials()
-                    var configuration = self.server.sshConfiguration(
-                        useSavedCredentials: allowSaved,
-                        jumpHost: self.jumpHost,
-                        netdURL: resolvedNetdURL,
-                        meshControlSocket: resolvedControlSocket,
-                        bypassTUN: directBypassTUN
-                    )
-                    configuration.jumpUsesSavedCredentials = allowSaved
+                        do {
+                            connectedClient = try await SSHSFTPClient.connectPeerDirect(
+                                peerNodeID: peerNodeID,
+                                netdURL: netdURL,
+                                controlSocket: controlSocket
+                            )
+                        } catch SFTPError.localMeshDaemonOutdated {
+                            self.statusMessage = "正在升级本地组网守护进程…"
+                            let restarted = await self.restartMeshDaemon()
+                            let refreshedNetd = self.netdURLProvider() ?? netdURL
+                            let refreshedSocket = self.meshControlSocketProvider() ?? controlSocket
+                            guard restarted else {
+                                throw SFTPError.localMeshDaemonOutdated
+                            }
+                            connectedClient = try await SSHSFTPClient.connectPeerDirect(
+                                peerNodeID: peerNodeID,
+                                netdURL: refreshedNetd,
+                                controlSocket: refreshedSocket
+                            )
+                        }
+                    } else if self.server.sshEngineMode == .native {
+                        let ready = await self.ensureMeshDaemonReady()
+                        let resolvedNetdURL = self.netdURLProvider() ?? SSHAppSupport.netdURL()
+                        let resolvedControlSocket = self.meshControlSocketProvider()
+                        guard ready,
+                              let netdURL = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netdURL.path),
+                              let controlSocket = resolvedControlSocket, !controlSocket.isEmpty else {
+                            throw SSHError.localPreparationFailed("内建原生 SSH 引擎守护进程（sshmon-netd）尚未就绪。")
+                        }
+                        let directBypassTUN = self.server.peerNodeID == nil
+                            && self.server.tunBypassPolicy.resolvesToBypass(globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled())
+                        let presenter = self.presenter
+                        let scope = self.authenticationScope
+                        let allowSaved = self.useSavedCredentials()
+                        var configuration = self.server.sshConfiguration(
+                            useSavedCredentials: allowSaved,
+                            jumpHost: self.jumpHost,
+                            netdURL: netdURL,
+                            meshControlSocket: controlSocket,
+                            bypassTUN: directBypassTUN
+                        )
+                        configuration.jumpUsesSavedCredentials = allowSaved
+                        let result = try await SSHSFTPClient.connectNativeSSH(
+                            configuration: configuration,
+                            netdURL: netdURL,
+                            controlSocket: controlSocket
+                        ) { request in
+                            await presenter.respond(to: request, hostID: scope)
+                        }
+                        connectedClient = result.client
+                        warning = result.credentialWarning
+                        sharedMux = true
+                    } else if let reusableConnection = self.activeTerminalProvider?()?.activeInteractiveConnection,
+                              let reused = try? await SSHSFTPClient.connectReusing(existingConnection: reusableConnection) {
+                        // Instant zero-prompt attachment onto the active terminal's ControlMaster!
+                        connectedClient = reused
+                        sharedMux = true
+                    } else {
+                        guard let helper = SSHAppSupport.helperURL() else {
+                            throw SSHError.helperUnavailable
+                        }
+                        var resolvedNetdURL: URL?
+                        var resolvedControlSocket: String?
+                        if self.server.peerNodeID != nil {
+                            let ready = await self.ensureMeshDaemonReady()
+                            resolvedNetdURL = self.netdURLProvider()
+                            resolvedControlSocket = self.meshControlSocketProvider()
+                            guard ready,
+                                  let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
+                                  let sock = resolvedControlSocket, !sock.isEmpty else {
+                                throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
+                            }
+                        }
+                        var directBypassTUN = false
+                        if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
+                            for: self.server, globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled(),
+                            netdProvider: { self.netdURLProvider() }) {
+                            resolvedNetdURL = candidateNetd
+                            directBypassTUN = true
+                        }
+                        let presenter = self.presenter
+                        let scope = self.authenticationScope
+                        let allowSaved = self.useSavedCredentials()
+                        var configuration = self.server.sshConfiguration(
+                            useSavedCredentials: allowSaved,
+                            jumpHost: self.jumpHost,
+                            netdURL: resolvedNetdURL,
+                            meshControlSocket: resolvedControlSocket,
+                            bypassTUN: directBypassTUN
+                        )
+                        configuration.jumpUsesSavedCredentials = allowSaved
 
-                    let result = try await SSHSFTPClient.connect(
-                        configuration: configuration,
-                        helperURL: helper
-                    ) { request in
-                        await presenter.respond(to: request, hostID: scope)
+                        let result = try await SSHSFTPClient.connect(
+                            configuration: configuration,
+                            helperURL: helper
+                        ) { request in
+                            await presenter.respond(to: request, hostID: scope)
+                        }
+                        connectedClient = result.client
+                        warning = result.credentialWarning
                     }
-                    connectedClient = result.client
-                    warning = result.credentialWarning
+                    #endif
                 }
                 guard !Task.isCancelled, self.generation == currentGen else {
                     connectedClient.close()

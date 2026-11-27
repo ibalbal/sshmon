@@ -12,6 +12,7 @@ extension MeshNetworkView {
         ) {
             EmptyView()
         } content: {
+            #if !SSHMON_MAS
             if shareAllowPTY {
                 SettingsCallout(
                     text: "高危风险提示：包含「本机直连终端」将允许兑换方获取你当前系统的交互式 Shell 与文件读写权限，请仅向完全可信对象签发单次限时共享码。",
@@ -19,17 +20,20 @@ extension MeshNetworkView {
                     tint: MonitorColor.copper
                 )
             }
+            #endif
 
             SettingsInspectorGroup("开放能力") {
                 SettingsInspectorRow("包含本机实时监控") {
                     Toggle("包含本机实时监控", isOn: $shareAllowMetrics)
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
+                #if !SSHMON_MAS
                 SettingsCardDivider()
                 SettingsInspectorRow("包含本机直连终端", subtitle: "高权限 · 授予交互式 Shell") {
                     Toggle("包含本机直连终端", isOn: $shareAllowPTY)
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
+                #endif
                 SettingsCardDivider()
                 SettingsInspectorRow("共享内网范围") {
                     Picker("共享内网范围", selection: $shareSubnetMode) {
@@ -82,10 +86,16 @@ extension MeshNetworkView {
                         allowedRules: shareSubnetMode == .customList ? MeshSubnetPolicy.parseRules(shareSubnetRulesText) : []
                     )
                     Task {
+                        let effectiveAllowPTY: Bool
+                        #if SSHMON_MAS
+                        effectiveAllowPTY = false
+                        #else
+                        effectiveAllowPTY = shareAllowPTY
+                        #endif
                         await mesh.createShare(
                             note: shareNote,
                             allowHostMetrics: shareAllowMetrics,
-                            allowHostPTY: shareAllowPTY,
+                            allowHostPTY: effectiveAllowPTY,
                             subnetPolicy: policy,
                             maxUses: shareMaxUses,
                             expiresInSeconds: shareExpiresInSeconds

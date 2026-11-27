@@ -170,9 +170,9 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     // MARK: - HTTP-over-Unix-Socket Transport
 
-    private struct EmptyBody: Encodable {}
+    struct EmptyBody: Encodable {}
 
-    private func request<Body: Encodable, Response: Decodable & Sendable>(
+    func request<Body: Encodable, Response: Decodable & Sendable>(
         method: String,
         path: String,
         body: Body?,

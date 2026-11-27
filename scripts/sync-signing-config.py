@@ -21,9 +21,7 @@ is_mobile_or_watch = bool(
 local = ROOT / "Config" / "Local.xcconfig"
 local_text = local.read_text(encoding="utf-8") if local.exists() else ""
 
-def local_override(key: str) -> tuple[bool, str]:
-    if key in os.environ:
-        return True, os.environ[key].strip()
+def local_file_override(key: str) -> tuple[bool, str]:
     for line in local_text.splitlines():
         line = line.partition("//")[0]
         match = re.fullmatch(r"\s*" + key + r"\s*=\s*(.*?)\s*", line)
@@ -31,11 +29,29 @@ def local_override(key: str) -> tuple[bool, str]:
             return True, match.group(1).strip().strip('"')
     return False, ""
 
+def local_override(key: str) -> tuple[bool, str]:
+    if key in os.environ:
+        return True, os.environ[key].strip()
+    return local_file_override(key)
+
 def local_setting(key: str) -> str:
     return local_override(key)[1]
 
 def is_disabled_flag(raw: str) -> bool:
     return raw.strip().upper() in ("NO", "0", "FALSE", "OFF")
+
+MACOS_MAS_ENTITLEMENTS: dict[str, object] = {
+    "com.apple.security.app-sandbox": True,
+    "com.apple.security.network.client": True,
+    "com.apple.security.network.server": True,
+    "com.apple.security.files.user-selected.read-write": True,
+    "com.apple.security.files.bookmarks.app-scope": True,
+}
+
+has_mas_build, mas_build_raw = local_override("SSHMON_MAS_BUILD")
+mas_build = not (has_mas_build and is_disabled_flag(mas_build_raw))
+local_has_mas_build, local_mas_build_raw = local_file_override("SSHMON_MAS_BUILD")
+local_mas_disabled = local_has_mas_build and is_disabled_flag(local_mas_build_raw)
 
 team, group = local_setting("DEVELOPMENT_TEAM"), local_setting("SSHMON_APP_GROUP")
 if group and (not re.fullmatch(r"[A-Z0-9]{10}", team) or not group.startswith(team + ".") or "$" in group):
@@ -53,18 +69,25 @@ entitlement_directory.mkdir(parents=True, exist_ok=True)
 signing_xcconfig = entitlement_directory / "Signing.xcconfig"
 signing_lines: list[str] = []
 
-for name, sandbox in [("macOS", False), ("macOSWidget", True)]:
-    baseline = {"com.apple.security.app-sandbox": True} if sandbox else {}
-    values = dict(baseline)
-    if group:
-        values["com.apple.security.application-groups"] = [group]
-    (entitlement_directory / f"{name}.entitlements").write_bytes(plistlib.dumps(values))
-
+macos_entitlements: dict[str, object] = dict(MACOS_MAS_ENTITLEMENTS) if mas_build else {}
 if group:
-    signing_lines.extend([
-        "SSHMON_APP_ENTITLEMENTS = .build/XcodeConfig/macOS.entitlements",
-        "SSHMON_WIDGET_ENTITLEMENTS = .build/XcodeConfig/macOSWidget.entitlements",
-    ])
+    macos_entitlements["com.apple.security.application-groups"] = [group]
+(entitlement_directory / "macOS.entitlements").write_bytes(plistlib.dumps(macos_entitlements))
+
+widget_entitlements: dict[str, object] = {"com.apple.security.app-sandbox": True}
+if group:
+    widget_entitlements["com.apple.security.application-groups"] = [group]
+(entitlement_directory / "macOSWidget.entitlements").write_bytes(plistlib.dumps(widget_entitlements))
+
+if not mas_build:
+    signing_lines.append("SSHMON_MAS_BUILD = NO")
+elif local_mas_disabled:
+    signing_lines.append("SSHMON_MAS_BUILD = YES")
+
+if group or not mas_build:
+    signing_lines.append("SSHMON_APP_ENTITLEMENTS = .build/XcodeConfig/macOS.entitlements")
+if group:
+    signing_lines.append("SSHMON_WIDGET_ENTITLEMENTS = .build/XcodeConfig/macOSWidget.entitlements")
 
 has_ios_group, ios_group = local_override("SSHMON_IOS_GROUP")
 has_ios_push, ios_push = local_override("SSHMON_IOS_PUSH")

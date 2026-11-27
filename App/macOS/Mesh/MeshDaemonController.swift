@@ -70,6 +70,7 @@ final class MeshDaemonController {
 
     @ObservationIgnored let client: any MeshIPCClientProtocol
     @ObservationIgnored let usesInjectedIPCClient: Bool
+    @ObservationIgnored let usesInProcessEngine: Bool
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let autoLaunchDaemon: Bool
     @ObservationIgnored let netdURLProvider: (@Sendable () -> URL?)?
@@ -108,8 +109,28 @@ final class MeshDaemonController {
         self.stateDirectory = customStateDirectory
             ?? appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
         self.controlSocketPath = customSocketPath ?? "/tmp/sm-mesh-\(getuid())/control.sock"
-        self.usesInjectedIPCClient = (ipcClient != nil)
-        self.client = ipcClient ?? MeshIPCClient(socketPath: self.controlSocketPath)
+        if let ipcClient {
+            self.usesInjectedIPCClient = true
+            self.usesInProcessEngine = false
+            self.client = ipcClient
+        } else if SSHInProcessCoreRegistry.shared.isAvailable {
+            self.usesInjectedIPCClient = false
+            self.usesInProcessEngine = true
+            self.client = InProcessMeshIPCClient()
+        } else {
+            #if SSHMON_MAS
+            if !isDemo && autoLaunchDaemon {
+                _ = MacInProcessCoreBridge.bootstrapIfNeeded(stateDirectory: customStateDirectory)
+            }
+            self.usesInjectedIPCClient = false
+            self.usesInProcessEngine = true
+            self.client = InProcessMeshIPCClient()
+            #else
+            self.usesInjectedIPCClient = false
+            self.usesInProcessEngine = false
+            self.client = MeshIPCClient(socketPath: self.controlSocketPath)
+            #endif
+        }
 
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")
         self.serverURLInput = (savedURL?.isEmpty == false) ? savedURL! : Self.defaultServerURL

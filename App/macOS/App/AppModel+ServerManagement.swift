@@ -93,6 +93,10 @@ extension AppModel {
                 return
             }
             panels.removeValue(forKey: server.id)?.hide()
+            if !isDemo {
+                try? CredentialsStore(allowInteraction: false).deleteSSHPrivateKey(for: server.id)
+                clearCachedKeychainPublicKey(for: server.id)
+            }
             states[server.id]?.connectionState.onLowFrequencyChange = nil
             connections.removeValue(forKey: server.id)
             states.removeValue(forKey: server.id)

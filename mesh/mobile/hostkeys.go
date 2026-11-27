@@ -142,6 +142,31 @@ func (s *HostKeyTrustStore) Reset(scopeKey string) error {
 	return s.saveLocked()
 }
 
+// ResetByHostPort removes all trusted host keys matching host:port across direct, jump, and peer scopes.
+func (s *HostKeyTrustStore) ResetByHostPort(host string, port int) (int, error) {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return 0, nil
+	}
+	normPort := normalizePort(port)
+	target := net.JoinHostPort(h, fmt.Sprintf("%d", normPort))
+	suffix := ":" + target
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	for k, v := range s.keys {
+		if strings.HasSuffix(strings.ToLower(k), suffix) || strings.EqualFold(strings.TrimSpace(v.Target), target) {
+			delete(s.keys, k)
+			removed++
+		}
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	return removed, s.saveLocked()
+}
+
 func (s *HostKeyTrustStore) List() []TrustedHostKey {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

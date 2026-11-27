@@ -4,6 +4,7 @@ import SSHMonCore
 struct ServerFleetWorkspaceView: View {
     var model: AppModel
     let onAddServer: () -> Void
+    let onImportSSHConfig: () -> Void
     let onEditServer: (UUID) -> Void
     let onReviewHostKey: (UUID) -> Void
     let onRequestResetTrust: (ServerDefinition) -> Void
@@ -84,7 +85,21 @@ struct ServerFleetWorkspaceView: View {
             } actions: {
                 HStack(spacing: 8) {
                     SettingsSearchInput(text: $serverQuery, placeholder: "搜索…")
-                        .frame(width: 152)
+                        .frame(width: 140)
+
+                    Button {
+                        onImportSSHConfig()
+                    } label: {
+                        HStack(spacing: 4.5) {
+                            Image(systemName: "doc.badge.plus")
+                                .font(.system(size: 11, weight: .medium))
+                            Text("导入 ~/.ssh/config")
+                        }
+                    }
+                    .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                    .fixedSize()
+                    .disabled(model.isUpdatingServers || model.isShuttingDown)
+                    .help("按需授权 ~/.ssh 并批量导入主机配置")
 
                     Button {
                         serverQuery = ""
@@ -178,17 +193,32 @@ struct ServerFleetWorkspaceView: View {
     }
 
     private var emptyFleetCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let subtitle: String = {
+            #if SSHMON_MAS
+            return "通过内建原生 SSH 引擎或组网通道只读采集实时指标，远端服务器无需安装 Agent。"
+            #else
+            return "通过内建原生 SSH、系统 OpenSSH 或组网通道只读采集实时指标，远端服务器无需安装 Agent。"
+            #endif
+        }()
+        return VStack(alignment: .leading, spacing: 12) {
             Text("尚未添加任何服务器")
                 .font(.system(size: 14, weight: .semibold))
-            Text("通过系统标准 OpenSSH 或组网通道只读采集实时指标，远端服务器无需安装 Agent。")
+            Text(subtitle)
                 .font(.system(size: 12))
                 .foregroundStyle(MonitorColor.secondary)
-            Button(action: onAddServer) {
-                Label("添加第一台服务器", systemImage: "plus")
+            HStack(spacing: 8) {
+                Button(action: onAddServer) {
+                    Label("添加第一台服务器", systemImage: "plus")
+                }
+                .buttonStyle(SettingsPrimaryButtonStyle())
+                .fixedSize()
+
+                Button(action: onImportSSHConfig) {
+                    Label("导入 ~/.ssh/config", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(SettingsNeutralButtonStyle())
+                .fixedSize()
             }
-            .buttonStyle(SettingsPrimaryButtonStyle())
-            .fixedSize()
         }
         .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)

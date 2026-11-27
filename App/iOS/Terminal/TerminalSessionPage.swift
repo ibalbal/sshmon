@@ -20,15 +20,37 @@ struct TerminalSessionPage: View {
         }
     }
 
-    private var activePrompt: Binding<MobilePromptEvent?> {
+    private enum SessionAuthModal: Identifiable {
+        case hostTrust(MobilePromptEvent)
+        case interactive(MobileSSHPromptItem)
+
+        var id: String {
+            switch self {
+            case .hostTrust(let p): return "host:\(p.id)"
+            case .interactive(let item): return "ssh:\(item.promptId)"
+            }
+        }
+    }
+
+    private var activeModal: Binding<SessionAuthModal?> {
         Binding(
             get: {
-                guard isActive, case .awaitingHostTrust(let p) = session.phase else { return nil }
-                return p
+                guard isActive else { return nil }
+                switch session.phase {
+                case .awaitingHostTrust(let p): return .hostTrust(p)
+                case .awaitingInteractivePrompt(let item): return .interactive(item)
+                default: return nil
+                }
             },
             set: { newVal in
-                if newVal == nil, case .awaitingHostTrust = session.phase {
+                guard newVal == nil else { return }
+                switch session.phase {
+                case .awaitingHostTrust:
                     session.respondHostTrust(approved: false)
+                case .awaitingInteractivePrompt:
+                    session.respondInteractivePrompt(accepted: false)
+                default:
+                    break
                 }
             }
         )
@@ -164,9 +186,28 @@ struct TerminalSessionPage: View {
         }
         .sensoryFeedback(.warning, trigger: disconnectWarningTrigger)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: fontBoundaryTrigger)
-        .sheet(item: activePrompt) { prompt in
-            HostKeyVerificationModal(prompt: prompt) { approved in
-                session.respondHostTrust(approved: approved)
+        .sheet(item: activeModal) { modal in
+            switch modal {
+            case .hostTrust(let prompt):
+                HostKeyVerificationModal(prompt: prompt) { approved in
+                    session.respondHostTrust(approved: approved)
+                }
+            case .interactive(let item):
+                if item.isHostKeyPrompt {
+                    HostKeyVerificationModal(prompt: item.asMobilePromptEvent) { approved in
+                        session.respondInteractivePrompt(accepted: approved, remember: approved)
+                    }
+                } else {
+                    TwoFactorPromptModal(
+                        prompt: item,
+                        onSubmit: { secret in
+                            session.respondInteractivePrompt(accepted: true, secret: secret)
+                        },
+                        onCancel: {
+                            session.respondInteractivePrompt(accepted: false)
+                        }
+                    )
+                }
             }
         }
         .alert(

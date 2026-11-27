@@ -78,7 +78,7 @@ package enum SSHArguments {
         case .privateKey:
             arguments += ["-o", "PreferredAuthentications=publickey", "-o", "IdentitiesOnly=yes"]
         }
-        if let path = value.identityFile, !path.isEmpty {
+        if let path = value.identityFile, !path.isEmpty, !path.hasPrefix("keychain://") {
             arguments += ["-i", NSString(string: path).expandingTildeInPath]
         }
         // Only the fixed command crosses the remote shell boundary. Script bytes

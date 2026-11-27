@@ -7,6 +7,13 @@ extension MeshNetworkView {
     var policyTabContent: some View {
         let refreshToken = mesh.policyRefreshToken
         return VStack(alignment: .leading, spacing: 16) {
+            #if SSHMON_MAS
+            SettingsCallout(
+                text: "App Store 沙盒安全模式：支持组网 P2P 加密直连、内网穿透入口与 Apple Watch 云端同步；本机系统 Shell PTY 宿主机托管已按沙盒规范自动关闭。",
+                icon: "lock.shield",
+                tint: MonitorColor.secondary
+            )
+            #else
             if mesh.status.selfPolicy.allowHostPTY {
                 SettingsCallout(
                     text: "高权限提示：本机直连终端已开启，账号下已审批设备无需 SSH 密码即可进入本机 Shell。若设备遗失或无需远端排障，建议随时关闭。",
@@ -20,6 +27,7 @@ extension MeshNetworkView {
                     tint: MonitorColor.secondary
                 )
             }
+            #endif
 
             SettingsInspectorGroup("本机远程访问授信") {
                 SettingsInspectorRow("允许受信设备查看本机监控", subtitle: "无需开启系统 SSH 服务（SSHD），只读查看 CPU、内存、网络与磁盘状态") {
@@ -37,6 +45,7 @@ extension MeshNetworkView {
                     .disabled(mesh.isBusy)
                 }
 
+                #if !SSHMON_MAS
                 SettingsCardDivider()
 
                 SettingsInspectorRow("允许受信设备打开本机直连终端", subtitle: "默认关闭；开启时需验证当前 Mac Touch ID 或管理员密码") {
@@ -53,6 +62,7 @@ extension MeshNetworkView {
                     .controlSize(.small)
                     .disabled(mesh.isBusy)
                 }
+                #endif
             }
             .id(refreshToken)
 

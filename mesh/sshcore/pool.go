@@ -1,0 +1,818 @@
+package sshcore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	defaultPoolIdleTTL           = 60 * time.Second
+	defaultPoolKeepaliveInterval = 15 * time.Second
+	defaultKeepaliveTimeout      = 8 * time.Second
+)
+
+// bannerSniffConn wraps a net.Conn to capture the server's SSH version banner line (SSH-2.0-...)
+// during initial reads without consuming bytes from ssh.NewClientConn.
+type bannerSniffConn struct {
+	net.Conn
+	mu          sync.Mutex
+	buf         []byte
+	done        bool
+	version     string
+	clearOnLine bool
+}
+
+func newBannerSniffConn(c net.Conn, clearDeadlineOnBanner bool) *bannerSniffConn {
+	return &bannerSniffConn{
+		Conn:        c,
+		clearOnLine: clearDeadlineOnBanner,
+	}
+}
+
+func (b *bannerSniffConn) Read(p []byte) (int, error) {
+	n, err := b.Conn.Read(p)
+	if n > 0 {
+		b.mu.Lock()
+		if !b.done {
+			for i := 0; i < n; i++ {
+				ch := p[i]
+				if ch == '\n' {
+					line := strings.TrimSpace(string(b.buf))
+					if strings.HasPrefix(line, "SSH-") {
+						b.version = line
+						b.done = true
+						if b.clearOnLine {
+							_ = b.Conn.SetDeadline(time.Time{})
+						}
+						break
+					}
+					b.buf = b.buf[:0]
+				} else if len(b.buf) < 512 {
+					b.buf = append(b.buf, ch)
+				}
+			}
+		}
+		b.mu.Unlock()
+	}
+	return n, err
+}
+
+func (b *bannerSniffConn) ServerVersion() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.version
+}
+
+type dialedSSH struct {
+	client             *ssh.Client
+	rawConn            net.Conn
+	jumpClient         *ssh.Client
+	jumpConn           net.Conn
+	serverVersion      string
+	hostKeyAlgorithm   string
+	hostKeyFingerprint string
+}
+
+func (d *dialedSSH) closeAll() {
+	if d == nil {
+		return
+	}
+	if d.client != nil {
+		_ = d.client.Close()
+	}
+	if d.rawConn != nil {
+		_ = d.rawConn.Close()
+	}
+	if d.jumpClient != nil {
+		_ = d.jumpClient.Close()
+	}
+	if d.jumpConn != nil {
+		_ = d.jumpConn.Close()
+	}
+}
+
+func dialTransport(ctx context.Context, addr string, timeout time.Duration, bypassTUN bool, peerNodeID string, opts DialOptions) (net.Conn, error) {
+	peerID := strings.TrimSpace(peerNodeID)
+	if peerID != "" {
+		if opts.MeshSubnetDial == nil {
+			return nil, errors.New("mesh subnet dialer is not configured")
+		}
+		// Fail-closed: never fall back to local TCP when peerNodeId is specified.
+		return opts.MeshSubnetDial(ctx, peerID, addr)
+	}
+	if bypassTUN && opts.BypassTUNDial != nil {
+		return opts.BypassTUNDial(ctx, addr)
+	}
+	if opts.DirectDial != nil {
+		return opts.DirectDial(ctx, addr)
+	}
+	dialer := &net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: 15 * time.Second,
+	}
+	return dialer.DialContext(ctx, "tcp", addr)
+}
+
+func handshakeSSH(
+	ctx context.Context,
+	rawConn net.Conn,
+	addr string,
+	username string,
+	authMethods []ssh.AuthMethod,
+	hkCallback ssh.HostKeyCallback,
+	timeout time.Duration,
+	hasInteractiveBroker bool,
+) (*ssh.Client, string, error) {
+	sniffer := newBannerSniffConn(rawConn, hasInteractiveBroker)
+	if dl, ok := ctx.Deadline(); ok {
+		_ = rawConn.SetDeadline(dl)
+	} else {
+		_ = rawConn.SetDeadline(time.Now().Add(timeout))
+	}
+
+	sshTimeout := timeout
+	if hasInteractiveBroker && sshTimeout < 3*time.Minute {
+		sshTimeout = 3 * time.Minute
+	}
+	sshCfg := &ssh.ClientConfig{
+		User:            strings.TrimSpace(username),
+		Auth:            authMethods,
+		HostKeyCallback: hkCallback,
+		Timeout:         sshTimeout,
+	}
+
+	type hsResult struct {
+		client *ssh.Client
+		err    error
+	}
+	ch := make(chan hsResult, 1)
+	go func() {
+		cc, chans, reqs, err := ssh.NewClientConn(sniffer, addr, sshCfg)
+		if err != nil {
+			ch <- hsResult{err: err}
+			return
+		}
+		_ = rawConn.SetDeadline(time.Time{})
+		ch <- hsResult{client: ssh.NewClient(cc, chans, reqs)}
+	}()
+
+	select {
+	case <-ctx.Done():
+		_ = rawConn.Close()
+		return nil, sniffer.ServerVersion(), ctx.Err()
+	case res := <-ch:
+		ver := sniffer.ServerVersion()
+		if res.err != nil {
+			_ = rawConn.Close()
+			return nil, ver, classifyHandshakeError(res.err)
+		}
+		if ver == "" && res.client != nil {
+			ver = string(res.client.ServerVersion())
+		}
+		return res.client, ver, nil
+	}
+}
+
+func classifyHandshakeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrHostKeyChanged) ||
+		errors.Is(err, ErrHostKeyUnknown) ||
+		errors.Is(err, ErrHostTrustRejected) ||
+		errors.Is(err, ErrPassphraseRequired) ||
+		errors.Is(err, ErrPromptCancelled) ||
+		errors.Is(err, ErrPromptTimedOut) ||
+		errors.Is(err, ErrAuthFailed) {
+		return err
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "unable to authenticate") || strings.Contains(msg, "no supported methods remain") {
+		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
+	}
+	return err
+}
+
+func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions) (*dialedSSH, error) {
+	if err := validateHostAndUser(req.Host, req.Username); err != nil {
+		return nil, err
+	}
+	host := strings.TrimSpace(req.Host)
+	port := normalizePort(req.Port)
+	user := strings.TrimSpace(req.Username)
+	timeout := normalizeTimeout(req.TimeoutSeconds)
+	targetAddr := net.JoinHostPort(host, strconv.Itoa(port))
+
+	targetAuth, cleanupTargetAuth, err := buildAuthMethods(ctx, authSpec{
+		Host:           host,
+		Port:           port,
+		Username:       user,
+		AuthMethod:     req.AuthMethod,
+		Password:       req.Password,
+		PrivateKeyPath: req.PrivateKeyPath,
+		PrivateKeyPEM:  req.PrivateKeyPEM,
+		Passphrase:     req.Passphrase,
+	}, opts.Broker, opts.PromptSessionID, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupTargetAuth()
+
+	var (
+		rawConn    net.Conn
+		jumpConn   net.Conn
+		jumpClient *ssh.Client
+	)
+
+	dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
+	defer cancelDial()
+
+	if req.Jump != nil && strings.TrimSpace(req.Jump.Host) != "" {
+		if err := validateHostAndUser(req.Jump.Host, req.Jump.Username); err != nil {
+			return nil, fmt.Errorf("jump host invalid: %w", err)
+		}
+		jHost := strings.TrimSpace(req.Jump.Host)
+		jPort := normalizePort(req.Jump.Port)
+		jUser := strings.TrimSpace(req.Jump.Username)
+		jAddr := net.JoinHostPort(jHost, strconv.Itoa(jPort))
+
+		jAuth, cleanupJAuth, jErr := buildAuthMethods(ctx, authSpec{
+			Host:           jHost,
+			Port:           jPort,
+			Username:       jUser,
+			AuthMethod:     req.Jump.AuthMethod,
+			Password:       req.Jump.Password,
+			PrivateKeyPath: req.Jump.PrivateKeyPath,
+			PrivateKeyPEM:  req.Jump.PrivateKeyPEM,
+			Passphrase:     req.Jump.Passphrase,
+		}, opts.Broker, opts.PromptSessionID, nil, false)
+		if jErr != nil {
+			return nil, fmt.Errorf("jump auth setup: %w", jErr)
+		}
+		defer cleanupJAuth()
+
+		jumpConn, err = dialTransport(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, opts)
+		if err != nil {
+			return nil, fmt.Errorf("dial jump host %s: %w", jAddr, err)
+		}
+
+		jHK := buildHostKeyCallback(ctx, true, jHost, jPort, jUser, req.KnownHostsPath, opts, nil)
+		hsCtx := ctx
+		var cancelJHS context.CancelFunc
+		if opts.Broker == nil {
+			hsCtx, cancelJHS = context.WithTimeout(ctx, timeout)
+		} else {
+			hsCtx, cancelJHS = context.WithTimeout(ctx, 3*time.Minute)
+		}
+		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
+		cancelJHS()
+		if err != nil {
+			_ = jumpConn.Close()
+			return nil, fmt.Errorf("jump host handshake %s: %w", jAddr, err)
+		}
+
+		// Fail-closed tunnel through jump host; never falls back to local network.
+		tunnelCtx, cancelTunnel := context.WithTimeout(ctx, timeout)
+		rawConn, err = jumpClient.DialContext(tunnelCtx, "tcp", targetAddr)
+		cancelTunnel()
+		if err != nil {
+			_ = jumpClient.Close()
+			return nil, fmt.Errorf("jump tunnel to %s: %w", targetAddr, err)
+		}
+	} else {
+		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, opts)
+		if err != nil {
+			return nil, fmt.Errorf("dial %s: %w", targetAddr, err)
+		}
+	}
+
+	var seenAlgo, seenFP string
+	targetHK := buildHostKeyCallback(ctx, false, host, port, user, req.KnownHostsPath, opts, func(algo, fp string) {
+		seenAlgo = algo
+		seenFP = fp
+	})
+
+	hsCtx := ctx
+	var cancelHS context.CancelFunc
+	if opts.Broker == nil {
+		hsCtx, cancelHS = context.WithTimeout(ctx, timeout)
+	} else {
+		hsCtx, cancelHS = context.WithTimeout(ctx, 3*time.Minute)
+	}
+	client, serverVer, err := handshakeSSH(hsCtx, rawConn, targetAddr, user, targetAuth, targetHK, timeout, opts.Broker != nil)
+	cancelHS()
+	if err != nil {
+		if jumpClient != nil {
+			_ = jumpClient.Close()
+		}
+		return nil, err
+	}
+
+	return &dialedSSH{
+		client:             client,
+		rawConn:            rawConn,
+		jumpClient:         jumpClient,
+		jumpConn:           jumpConn,
+		serverVersion:      serverVer,
+		hostKeyAlgorithm:   seenAlgo,
+		hostKeyFingerprint: seenFP,
+	}, nil
+}
+
+// hashSecret returns a short SHA-256 hex digest so pool fingerprints distinguish credentials without retaining plaintext.
+func hashSecret(s string) string {
+	if s == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:12])
+}
+
+func normalizedServerKey(req ConnectionRequest) string {
+	if sid := strings.TrimSpace(req.ServerID); sid != "" {
+		return sid
+	}
+	return fmt.Sprintf("%s@%s:%d", strings.TrimSpace(req.Username), strings.ToLower(strings.TrimSpace(req.Host)), normalizePort(req.Port))
+}
+
+// ConnectionFingerprint returns a normalized deterministic key identifying one multiplexed SSH transport.
+func ConnectionFingerprint(req ConnectionRequest) string {
+	var parts []string
+	parts = append(parts,
+		"srv="+strings.TrimSpace(req.ServerID),
+		"host="+strings.ToLower(strings.TrimSpace(req.Host)),
+		"port="+strconv.Itoa(normalizePort(req.Port)),
+		"user="+strings.TrimSpace(req.Username),
+		"auth="+normalizeAuthMethod(req.AuthMethod),
+		"kp="+ExpandPath(req.PrivateKeyPath),
+		"kpem="+hashSecret(strings.TrimSpace(req.PrivateKeyPEM)),
+		"pw="+hashSecret(req.Password),
+		"kh="+ExpandPath(req.KnownHostsPath),
+		"bypass="+strconv.FormatBool(req.BypassTUN),
+		"peer="+strings.TrimSpace(req.PeerNodeID),
+	)
+	if req.Jump != nil && strings.TrimSpace(req.Jump.Host) != "" {
+		parts = append(parts,
+			"jhost="+strings.ToLower(strings.TrimSpace(req.Jump.Host)),
+			"jport="+strconv.Itoa(normalizePort(req.Jump.Port)),
+			"juser="+strings.TrimSpace(req.Jump.Username),
+			"jauth="+normalizeAuthMethod(req.Jump.AuthMethod),
+			"jkp="+ExpandPath(req.Jump.PrivateKeyPath),
+			"jkpem="+hashSecret(strings.TrimSpace(req.Jump.PrivateKeyPEM)),
+			"jpw="+hashSecret(req.Jump.Password),
+		)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
+	return hex.EncodeToString(sum[:])
+}
+
+type poolEntry struct {
+	fingerprint string
+	serverKey   string
+	dialed      *dialedSSH
+
+	mu          sync.Mutex
+	refCount    int
+	idleTimer   *time.Timer
+	closed      bool
+	lastAliveNs atomic.Int64
+	stopKeep    chan struct{}
+	closeOnce   sync.Once
+}
+
+func (e *poolEntry) markAlive() {
+	e.lastAliveNs.Store(time.Now().UnixNano())
+}
+
+func (e *poolEntry) lastAlive() time.Time {
+	ns := e.lastAliveNs.Load()
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
+}
+
+func (e *poolEntry) closeUnderlying() {
+	e.closeOnce.Do(func() {
+		e.mu.Lock()
+		e.closed = true
+		if e.idleTimer != nil {
+			e.idleTimer.Stop()
+			e.idleTimer = nil
+		}
+		e.mu.Unlock()
+		close(e.stopKeep)
+		e.dialed.closeAll()
+	})
+}
+
+func (e *poolEntry) checkAlive(ctx context.Context, timeout time.Duration) (int64, error) {
+	if timeout <= 0 {
+		timeout = defaultKeepaliveTimeout
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	start := time.Now()
+	errCh := make(chan error, 1)
+	go func() {
+		_, _, err := e.dialed.client.SendRequest("keepalive@openssh.com", true, nil)
+		errCh <- err
+	}()
+	select {
+	case <-checkCtx.Done():
+		return 0, checkCtx.Err()
+	case err := <-errCh:
+		if err != nil {
+			return 0, err
+		}
+		e.markAlive()
+		return time.Since(start).Milliseconds(), nil
+	}
+}
+
+type inFlightDial struct {
+	done chan struct{}
+}
+
+// PooledClient is a ref-counted handle to a shared multiplexed *ssh.Client.
+type PooledClient struct {
+	pool        *Pool
+	entry       *poolEntry
+	releaseOnce sync.Once
+}
+
+// Client returns the underlying multiplexed *ssh.Client.
+func (pc *PooledClient) Client() *ssh.Client {
+	if pc == nil || pc.entry == nil || pc.entry.dialed == nil {
+		return nil
+	}
+	return pc.entry.dialed.client
+}
+
+// ServerVersion returns the SSH server version banner observed during handshake.
+func (pc *PooledClient) ServerVersion() string {
+	if pc == nil || pc.entry == nil || pc.entry.dialed == nil {
+		return ""
+	}
+	return pc.entry.dialed.serverVersion
+}
+
+// HostKeyAlgorithm returns the verified host key algorithm.
+func (pc *PooledClient) HostKeyAlgorithm() string {
+	if pc == nil || pc.entry == nil || pc.entry.dialed == nil {
+		return ""
+	}
+	return pc.entry.dialed.hostKeyAlgorithm
+}
+
+// HostKeyFingerprint returns the verified SHA256 host key fingerprint.
+func (pc *PooledClient) HostKeyFingerprint() string {
+	if pc == nil || pc.entry == nil || pc.entry.dialed == nil {
+		return ""
+	}
+	return pc.entry.dialed.hostKeyFingerprint
+}
+
+// Release decrements the ref count for this pooled connection.
+func (pc *PooledClient) Release() {
+	if pc == nil || pc.pool == nil || pc.entry == nil {
+		return
+	}
+	pc.releaseOnce.Do(func() {
+		pc.pool.releaseEntry(pc.entry)
+	})
+}
+
+// Invalidate closes and evicts this pooled connection so the next Acquire dials fresh.
+func (pc *PooledClient) Invalidate() {
+	if pc == nil || pc.pool == nil || pc.entry == nil {
+		return
+	}
+	pc.pool.evictEntry(pc.entry)
+	pc.Release()
+}
+
+// Pool manages ref-counted multiplexed *ssh.Client connections with keepalive and serverId lookup.
+type Pool struct {
+	mu                sync.Mutex
+	entries           map[string]*poolEntry
+	byServer          map[string]map[string]*poolEntry
+	dialing           map[string]*inFlightDial
+	idleTTL           time.Duration
+	keepaliveInterval time.Duration
+	closed            bool
+}
+
+// NewPool creates a new multiplexed SSH client pool.
+func NewPool() *Pool {
+	return &Pool{
+		entries:           make(map[string]*poolEntry),
+		byServer:          make(map[string]map[string]*poolEntry),
+		dialing:           make(map[string]*inFlightDial),
+		idleTTL:           defaultPoolIdleTTL,
+		keepaliveInterval: defaultPoolKeepaliveInterval,
+	}
+}
+
+// SetIdleTTL configures how long an unreferenced pooled client stays warm before closing.
+func (p *Pool) SetIdleTTL(d time.Duration) {
+	p.mu.Lock()
+	if d >= 0 {
+		p.idleTTL = d
+	}
+	p.mu.Unlock()
+}
+
+// SetKeepaliveInterval configures the background keepalive@openssh.com probe interval.
+func (p *Pool) SetKeepaliveInterval(d time.Duration) {
+	p.mu.Lock()
+	if d > 0 {
+		p.keepaliveInterval = d
+	}
+	p.mu.Unlock()
+}
+
+// Acquire returns a ref-counted pooled *ssh.Client matching req, dialing if needed and coalescing concurrent dials.
+func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOptions) (*PooledClient, error) {
+	if err := validateHostAndUser(req.Host, req.Username); err != nil {
+		return nil, err
+	}
+	fp := ConnectionFingerprint(req)
+	srvKey := normalizedServerKey(req)
+
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return nil, errors.New("SSH connection pool is closed")
+		}
+		if entry, ok := p.entries[fp]; ok {
+			entry.mu.Lock()
+			alive := !entry.closed
+			if alive {
+				entry.refCount++
+				if entry.idleTimer != nil {
+					entry.idleTimer.Stop()
+					entry.idleTimer = nil
+				}
+			}
+			entry.mu.Unlock()
+			p.mu.Unlock()
+
+			if !alive {
+				p.evictEntry(entry)
+				continue
+			}
+
+			// Verify liveness if idle for >5 seconds before handing out cached transport.
+			if time.Since(entry.lastAlive()) > 5*time.Second {
+				if _, err := entry.checkAlive(ctx, 3*time.Second); err != nil {
+					p.evictEntry(entry)
+					p.releaseEntry(entry)
+					continue
+				}
+			}
+			return &PooledClient{pool: p, entry: entry}, nil
+		}
+
+		if inf, ok := p.dialing[fp]; ok {
+			p.mu.Unlock()
+			select {
+			case <-inf.done:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+
+		inf := &inFlightDial{done: make(chan struct{})}
+		p.dialing[fp] = inf
+		p.mu.Unlock()
+
+		dialed, err := dialSSHClient(ctx, req, opts)
+
+		p.mu.Lock()
+		delete(p.dialing, fp)
+		close(inf.done)
+
+		if err != nil {
+			p.mu.Unlock()
+			return nil, err
+		}
+		if p.closed {
+			p.mu.Unlock()
+			dialed.closeAll()
+			return nil, errors.New("SSH connection pool is closed")
+		}
+
+		entry := &poolEntry{
+			fingerprint: fp,
+			serverKey:   srvKey,
+			dialed:      dialed,
+			refCount:    1,
+			stopKeep:    make(chan struct{}),
+		}
+		entry.markAlive()
+		p.entries[fp] = entry
+		if p.byServer[srvKey] == nil {
+			p.byServer[srvKey] = make(map[string]*poolEntry)
+		}
+		p.byServer[srvKey][fp] = entry
+		kaInterval := p.keepaliveInterval
+		p.mu.Unlock()
+
+		go p.keepaliveLoop(entry, kaInterval)
+		return &PooledClient{pool: p, entry: entry}, nil
+	}
+}
+
+// ActiveClient returns a ref-counted handle to an existing active connection for serverID without dialing.
+func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
+	sid := strings.TrimSpace(serverID)
+	if sid == "" {
+		return nil, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	set := p.byServer[sid]
+	var chosen *poolEntry
+	for _, entry := range set {
+		entry.mu.Lock()
+		isClosed := entry.closed
+		refs := entry.refCount
+		entry.mu.Unlock()
+		if isClosed {
+			continue
+		}
+		if chosen == nil || refs > chosen.refCount || entry.lastAlive().After(chosen.lastAlive()) {
+			chosen = entry
+		}
+	}
+	if chosen == nil {
+		return nil, false
+	}
+	chosen.mu.Lock()
+	if chosen.closed {
+		chosen.mu.Unlock()
+		return nil, false
+	}
+	chosen.refCount++
+	if chosen.idleTimer != nil {
+		chosen.idleTimer.Stop()
+		chosen.idleTimer = nil
+	}
+	chosen.mu.Unlock()
+	return &PooledClient{pool: p, entry: chosen}, true
+}
+
+// MeasureRTT measures round-trip latency on the active pooled SSH connection for serverID via keepalive@openssh.com.
+func (p *Pool) MeasureRTT(ctx context.Context, serverID string, timeout time.Duration) (int64, error) {
+	pc, ok := p.ActiveClient(serverID)
+	if !ok {
+		return 0, fmt.Errorf("%w: %s", ErrNotConnected, strings.TrimSpace(serverID))
+	}
+	defer pc.Release()
+
+	rttMs, err := pc.entry.checkAlive(ctx, timeout)
+	if err != nil {
+		pc.Invalidate()
+		return 0, err
+	}
+	return rttMs, nil
+}
+
+// Disconnect closes and removes all pooled SSH connections associated with serverID.
+func (p *Pool) Disconnect(serverID string) int {
+	sid := strings.TrimSpace(serverID)
+	if sid == "" {
+		return 0
+	}
+	p.mu.Lock()
+	set := p.byServer[sid]
+	var toClose []*poolEntry
+	for fp, entry := range set {
+		delete(p.entries, fp)
+		toClose = append(toClose, entry)
+	}
+	delete(p.byServer, sid)
+	p.mu.Unlock()
+
+	for _, entry := range toClose {
+		entry.closeUnderlying()
+	}
+	return len(toClose)
+}
+
+// ActiveCount returns the total number of live pooled connections (useful for diagnostics and tests).
+func (p *Pool) ActiveCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.entries)
+}
+
+// Close terminates all pooled connections and prevents further acquisitions.
+func (p *Pool) Close() {
+	p.mu.Lock()
+	p.closed = true
+	var toClose []*poolEntry
+	for _, entry := range p.entries {
+		toClose = append(toClose, entry)
+	}
+	p.entries = make(map[string]*poolEntry)
+	p.byServer = make(map[string]map[string]*poolEntry)
+	p.mu.Unlock()
+
+	for _, entry := range toClose {
+		entry.closeUnderlying()
+	}
+}
+
+func (p *Pool) releaseEntry(entry *poolEntry) {
+	p.mu.Lock()
+	ttl := p.idleTTL
+	p.mu.Unlock()
+
+	entry.mu.Lock()
+	if entry.refCount > 0 {
+		entry.refCount--
+	}
+	shouldStartIdle := entry.refCount == 0 && !entry.closed
+	if shouldStartIdle {
+		if ttl <= 0 {
+			entry.mu.Unlock()
+			p.evictEntry(entry)
+			return
+		}
+		if entry.idleTimer != nil {
+			entry.idleTimer.Stop()
+		}
+		entry.idleTimer = time.AfterFunc(ttl, func() {
+			entry.mu.Lock()
+			stillIdle := entry.refCount == 0 && !entry.closed
+			entry.mu.Unlock()
+			if stillIdle {
+				p.evictEntry(entry)
+			}
+		})
+	}
+	entry.mu.Unlock()
+}
+
+func (p *Pool) evictEntry(entry *poolEntry) {
+	p.mu.Lock()
+	if cur, ok := p.entries[entry.fingerprint]; ok && cur == entry {
+		delete(p.entries, entry.fingerprint)
+	}
+	if set := p.byServer[entry.serverKey]; set != nil {
+		if cur, ok := set[entry.fingerprint]; ok && cur == entry {
+			delete(set, entry.fingerprint)
+		}
+		if len(set) == 0 {
+			delete(p.byServer, entry.serverKey)
+		}
+	}
+	p.mu.Unlock()
+
+	entry.closeUnderlying()
+}
+
+func (p *Pool) keepaliveLoop(entry *poolEntry, interval time.Duration) {
+	if interval <= 0 {
+		interval = defaultPoolKeepaliveInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	missed := 0
+	for {
+		select {
+		case <-entry.stopKeep:
+			return
+		case <-ticker.C:
+			_, err := entry.checkAlive(context.Background(), defaultKeepaliveTimeout)
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					missed++
+					if missed < 2 {
+						continue
+					}
+				}
+				p.evictEntry(entry)
+				return
+			}
+			missed = 0
+		}
+	}
+}

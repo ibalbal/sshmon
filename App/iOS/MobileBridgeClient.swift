@@ -100,6 +100,29 @@ public struct MobileBridgeSSHConfig: Codable, Sendable {
     public var auth: MobileBridgeSSHAuth
     public var jump: MobileBridgeJumpEndpoint?
     public var peerNodeId: String?
+    public var promptSessionId: String?
+
+    public init(
+        identifier: String,
+        host: String,
+        port: Int,
+        timeoutSeconds: Int,
+        transport: MobileChannelTransport,
+        auth: MobileBridgeSSHAuth,
+        jump: MobileBridgeJumpEndpoint? = nil,
+        peerNodeId: String? = nil,
+        promptSessionId: String? = nil
+    ) {
+        self.identifier = identifier
+        self.host = host
+        self.port = port
+        self.timeoutSeconds = timeoutSeconds
+        self.transport = transport
+        self.auth = auth
+        self.jump = jump
+        self.peerNodeId = peerNodeId
+        self.promptSessionId = promptSessionId
+    }
 }
 
 struct MobileCollectorStartPayload: Codable, Sendable {
@@ -154,6 +177,20 @@ public final class MobileBridgeClient: Sendable {
         guard let ptr = body() else { return #"{"ok":false,"error":"bridge returned null"}"# }
         defer { SMMobile_FreeString(ptr) }
         return String(cString: ptr)
+    }
+
+    func invokeEncodedMeshCallRaw<Req: Encodable>(_ request: Req) async throws -> Data {
+        try initializeIfNeeded()
+        let reqData = try JSONEncoder().encode(request)
+        let reqString = String(decoding: reqData, as: UTF8.self)
+        let rawResp = await Task.detached(priority: .userInitiated) { () -> String in
+            guard let ptr = reqString.withCString({ SMMobile_MeshCall($0) }) else {
+                return #"{"ok":false,"error":"null bridge response"}"#
+            }
+            defer { SMMobile_FreeString(ptr) }
+            return String(cString: ptr)
+        }.value
+        return Data(rawResp.utf8)
     }
 
     private func meshRPC(_ payload: [String: Any]) async throws -> Data {
@@ -283,6 +320,7 @@ public final class MobileBridgeClient: Sendable {
     public enum CollectorStreamEvent: Sendable {
         case connecting
         case prompt(MobilePromptEvent)
+        case sshPrompt(MobileSSHPromptItem)
         case snapshot(LinuxMetricsSnapshot)
         case error(String)
         case stopped
@@ -304,9 +342,13 @@ public final class MobileBridgeClient: Sendable {
                     return
                 }
 
+                let promptSID = transport == .meshPeer ? nil : "ios-col-\(UUID().uuidString.lowercased())"
+                var resolvedSSH = sshConfig
+                resolvedSSH.promptSessionId = promptSID
+
                 let payload = MobileCollectorStartPayload(
                     transport: transport,
-                    ssh: sshConfig,
+                    ssh: resolvedSSH,
                     peerNodeId: peerNodeID,
                     basicScript: transport == .meshPeer ? nil : RemoteCollectorScript.basic,
                     slowScript: (transport == .meshPeer || !includeSlow) ? nil : RemoteCollectorScript.slow
@@ -320,10 +362,26 @@ public final class MobileBridgeClient: Sendable {
                 let handle = reqStr.withCString { SMMobile_StartCollector($0) }
                 continuation.yield(.connecting)
 
+                var promptPoller: Task<Void, Never>?
+                if let promptSID {
+                    promptPoller = Task.detached(priority: .utility) {
+                        while !Task.isCancelled {
+                            guard let items = try? await self.pollSSHPrompts(sessionID: promptSID, timeoutMs: 1200) else {
+                                try? await Task.sleep(for: .milliseconds(250))
+                                continue
+                            }
+                            for item in items where !Task.isCancelled {
+                                continuation.yield(.sshPrompt(item))
+                            }
+                        }
+                    }
+                }
+
                 var decoder = LinuxFrameDecoder()
                 var processor = LinuxMetricsProcessor()
 
                 defer {
+                    promptPoller?.cancel()
                     SMMobile_StopCollector(handle)
                 }
 
@@ -339,6 +397,8 @@ public final class MobileBridgeClient: Sendable {
                         continuation.yield(.prompt(prompt))
                     }
                     if let lines = poll.lines, !lines.isEmpty {
+                        promptPoller?.cancel()
+                        promptPoller = nil
                         let chunk = lines.joined(separator: "\n") + "\n"
                         if let frames = try? decoder.append(Data(chunk.utf8)) {
                             var latest: LinuxMetricsSnapshot?

@@ -296,9 +296,9 @@ extension SSHShellView {
             .replacingOccurrences(of: "\n", with: "\r")
         if bracketed {
             let payload = "\u{1b}[200~\(normalized)\u{1b}[201~"
-            send(source: self, data: Array(payload.utf8)[...])
+            sendSessionBytes(Array(payload.utf8))
         } else {
-            send(source: self, data: Array(normalized.utf8)[...])
+            sendSessionBytes(Array(normalized.utf8))
         }
         window?.makeFirstResponder(self)
     }

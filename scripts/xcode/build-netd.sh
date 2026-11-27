@@ -5,6 +5,17 @@ set -euo pipefail
 if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then
   exit 0
 fi
+
+mas_build_raw="$(printf '%s' "${SSHMON_MAS_BUILD:-YES}" | tr '[:lower:]' '[:upper:]')"
+if [[ "$mas_build_raw" != "NO" && "$mas_build_raw" != "0" && "$mas_build_raw" != "FALSE" && "$mas_build_raw" != "OFF" ]]; then
+  if [[ -n "${TARGET_BUILD_DIR:-}" && -n "${CONTENTS_FOLDER_PATH:-}" ]]; then
+    helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+    rm -rf "$helper_dir"
+  fi
+  echo "note: SSHMON_MAS_BUILD=YES — skipping sshmon-netd and removing Contents/Helpers for Mac App Store sandbox compliance"
+  exit 0
+fi
+
 [[ -f "$SRCROOT/mesh/netd/cmd/sshmon-netd/main.go" ]] || exit 0
 
 # shellcheck source=go-env.sh

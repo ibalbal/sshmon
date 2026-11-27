@@ -1,15 +1,23 @@
 package mobile
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/crypto/ssh"
+	"sshmon/mesh/netd"
+	"sshmon/mesh/sshcore"
 )
 
 type PromptEvent struct {
@@ -25,11 +33,18 @@ type pendingPrompt struct {
 
 // CollectorStartRequest configures either an SSH collector (direct/jump/mesh_subnet) or a Mesh PEER_METRICS stream.
 type CollectorStartRequest struct {
-	Transport  TransportMode    `json:"transport"`
-	SSH        SSHConnectConfig `json:"ssh"`
-	PeerNodeID string           `json:"peerNodeId,omitempty"`
-	Basic      string           `json:"basicScript,omitempty"`
-	Slow       string           `json:"slowScript,omitempty"`
+	Transport             TransportMode              `json:"transport,omitempty"`
+	SSH                   SSHConnectConfig           `json:"ssh,omitempty"`
+	Connection            *sshcore.ConnectionRequest `json:"connection,omitempty"`
+	PeerNodeID            string                     `json:"peerNodeId,omitempty"`
+	IsPeerSelfHost        bool                       `json:"isPeerSelfHost,omitempty"`
+	Script                string                     `json:"script,omitempty"`
+	Basic                 string                     `json:"basicScript,omitempty"`
+	Slow                  string                     `json:"slowScript,omitempty"`
+	DetailInitiallyActive *bool                      `json:"detailInitiallyActive,omitempty"`
+	PromptSessionID       string                     `json:"promptSessionId,omitempty"`
+	SessionID             string                     `json:"sessionId,omitempty"`
+	TimeoutSeconds        int                        `json:"timeoutSeconds,omitempty"`
 }
 
 type CollectorPollResponse struct {
@@ -51,16 +66,22 @@ type collectorSession struct {
 	promptDelivered bool
 	errMsg          string
 	sshSes          *SSHClientSession
+	detailActive    bool
+	detailCh        chan bool
 }
 
 // TerminalOpenRequest configures an interactive PTY shell across any of the 4 channels.
 type TerminalOpenRequest struct {
-	Transport  TransportMode    `json:"transport"`
-	SSH        SSHConnectConfig `json:"ssh"`
-	PeerNodeID string           `json:"peerNodeId,omitempty"`
-	Cols       int              `json:"cols"`
-	Rows       int              `json:"rows"`
-	Term       string           `json:"term,omitempty"`
+	Transport       TransportMode              `json:"transport,omitempty"`
+	SSH             SSHConnectConfig           `json:"ssh,omitempty"`
+	Connection      *sshcore.ConnectionRequest `json:"connection,omitempty"`
+	PeerNodeID      string                     `json:"peerNodeId,omitempty"`
+	IsPeerSelfHost  bool                       `json:"isPeerSelfHost,omitempty"`
+	PromptSessionID string                     `json:"promptSessionId,omitempty"`
+	SessionID       string                     `json:"sessionId,omitempty"`
+	Cols            int                        `json:"cols"`
+	Rows            int                        `json:"rows"`
+	Term            string                     `json:"term,omitempty"`
 }
 
 type TerminalMetaEvent struct {
@@ -85,21 +106,105 @@ type terminalHandle struct {
 }
 
 type BridgeManager struct {
-	mu       sync.Mutex
-	stateDir string
-	engine   *MeshMobileEngine
-
-	nextID     atomic.Int64
-	collectors sync.Map // int64 -> *collectorSession
-	terminals  sync.Map // int64 -> *terminalHandle
-	prompts    sync.Map // string -> *pendingPrompt
+	mu              sync.Mutex
+	stateDir        string
+	engine          *MeshMobileEngine
+	pool            *sshcore.Pool
+	forwards        *sshcore.ForwardManager
+	sshBroker       *sshcore.PromptBroker
+	knownHostsPaths map[string]struct{}
+	nextID          atomic.Int64
+	collectors      sync.Map // int64 -> *collectorSession
+	terminals       sync.Map // int64 -> *terminalHandle
+	prompts         sync.Map // string -> *pendingPrompt
 }
 
 var GlobalBridge = &BridgeManager{}
 
+func (m *BridgeManager) sshPool() *sshcore.Pool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pool == nil {
+		m.pool = sshcore.NewPool()
+	}
+	return m.pool
+}
+
+func (m *BridgeManager) sshForwards() *sshcore.ForwardManager {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pool == nil {
+		m.pool = sshcore.NewPool()
+	}
+	if m.forwards == nil {
+		m.forwards = sshcore.NewForwardManager(m.pool)
+	}
+	return m.forwards
+}
+
+func (m *BridgeManager) sshPrompts() *sshcore.PromptBroker {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sshBroker == nil {
+		m.sshBroker = sshcore.NewPromptBroker()
+	}
+	return m.sshBroker
+}
+
+func (m *BridgeManager) recordKnownHostsPath(p string) {
+	expanded := sshcore.ExpandPath(p)
+	if expanded == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.knownHostsPaths == nil {
+		m.knownHostsPaths = make(map[string]struct{})
+	}
+	m.knownHostsPaths[expanded] = struct{}{}
+	m.mu.Unlock()
+}
+
+func (m *BridgeManager) candidateKnownHostsPaths(extra string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(p string) {
+		p = sshcore.ExpandPath(p)
+		if p == "" {
+			return
+		}
+		if _, ok := seen[p]; !ok {
+			seen[p] = struct{}{}
+			out = append(out, p)
+		}
+	}
+	add(extra)
+	m.mu.Lock()
+	stateDir := m.stateDir
+	for p := range m.knownHostsPaths {
+		add(p)
+	}
+	m.mu.Unlock()
+	if stateDir != "" {
+		add(filepath.Join(stateDir, "known_hosts"))
+		if parent := filepath.Dir(stateDir); parent != "" && parent != stateDir {
+			add(filepath.Join(parent, "known_hosts"))
+		}
+	}
+	return out
+}
+
 func (m *BridgeManager) Init(stateDir string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.pool == nil {
+		m.pool = sshcore.NewPool()
+	}
+	if m.forwards == nil {
+		m.forwards = sshcore.NewForwardManager(m.pool)
+	}
+	if m.sshBroker == nil {
+		m.sshBroker = sshcore.NewPromptBroker()
+	}
 	if m.engine != nil && m.stateDir == stateDir {
 		return nil
 	}
@@ -125,19 +230,59 @@ func (m *BridgeManager) getEngine() (*MeshMobileEngine, error) {
 	return eng, nil
 }
 
+func (m *BridgeManager) getEngineOrNil() *MeshMobileEngine {
+	m.mu.Lock()
+	eng := m.engine
+	m.mu.Unlock()
+	return eng
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
 type meshCallEnvelope struct {
-	Action      string             `json:"action"`
-	ServerURL   string             `json:"serverUrl,omitempty"`
-	Username    string             `json:"username,omitempty"`
-	Password    string             `json:"password,omitempty"`
-	DeviceName  string             `json:"deviceName,omitempty"`
-	Bundle      *AuthSessionBundle `json:"bundle,omitempty"`
-	PeerID      string             `json:"peerId,omitempty"`
-	Code        string             `json:"code,omitempty"`
-	ScopeKey    string             `json:"scopeKey,omitempty"`
-	Target      string             `json:"target,omitempty"`
-	KeyType     string             `json:"keyType,omitempty"`
-	Fingerprint string             `json:"fingerprint,omitempty"`
+	Action          string                     `json:"action"`
+	ServerURL       string                     `json:"serverUrl,omitempty"`
+	Username        string                     `json:"username,omitempty"`
+	Password        string                     `json:"password,omitempty"`
+	TOTPCode        string                     `json:"totpCode,omitempty"`
+	DeviceName      string                     `json:"deviceName,omitempty"`
+	Bundle          *AuthSessionBundle         `json:"bundle,omitempty"`
+	PeerID          string                     `json:"peerId,omitempty"`
+	NodeID          string                     `json:"nodeId,omitempty"`
+	Code            string                     `json:"code,omitempty"`
+	ScopeKey        string                     `json:"scopeKey,omitempty"`
+	Target          string                     `json:"target,omitempty"`
+	KeyType         string                     `json:"keyType,omitempty"`
+	Fingerprint     string                     `json:"fingerprint,omitempty"`
+	ServerID        string                     `json:"serverId,omitempty"`
+	Host            string                     `json:"host,omitempty"`
+	Port            int                        `json:"port,omitempty"`
+	KnownHostsPath  string                     `json:"knownHostsPath,omitempty"`
+	Connection      *sshcore.ConnectionRequest `json:"connection,omitempty"`
+	Rules           []sshcore.PortForwardRule  `json:"rules,omitempty"`
+	Comment         string                     `json:"comment,omitempty"`
+	SavePath        string                     `json:"savePath,omitempty"`
+	Overwrite       bool                       `json:"overwrite,omitempty"`
+	PublicKey       string                     `json:"publicKey,omitempty"`
+	PublicKeyLine   string                     `json:"publicKeyLine,omitempty"`
+	SessionID       string                     `json:"sessionId,omitempty"`
+	PromptSessionID string                     `json:"promptSessionId,omitempty"`
+	TimeoutSeconds  int                        `json:"timeoutSeconds,omitempty"`
+	TimeoutMs       int                        `json:"timeoutMs,omitempty"`
+	PromptID        string                     `json:"promptId,omitempty"`
+	Accepted        bool                       `json:"accepted,omitempty"`
+	Secret          string                     `json:"secret,omitempty"`
+	Remember        bool                       `json:"remember,omitempty"`
+	Method          string                     `json:"method,omitempty"`
+	Path            string                     `json:"path,omitempty"`
+	Body            json.RawMessage            `json:"body,omitempty"`
 }
 
 func jsonErrorString(err error) string {
@@ -161,11 +306,368 @@ func jsonOKString(payload map[string]any) string {
 	return string(raw)
 }
 
+func (m *BridgeManager) buildMobileSSHCoreDialOpts(
+	ctx context.Context,
+	eng *MeshMobileEngine,
+	connReq sshcore.ConnectionRequest,
+	promptSessionID string,
+) sshcore.DialOptions {
+	timeout := normalizeTimeout(connReq.TimeoutSeconds)
+	sid := strings.TrimSpace(promptSessionID)
+	var broker *sshcore.PromptBroker
+	if sid != "" {
+		broker = m.sshPrompts()
+	}
+
+	m.recordKnownHostsPath(connReq.KnownHostsPath)
+
+	var trustStore *HostKeyTrustStore
+	if eng != nil {
+		trustStore = eng.TrustStore()
+	}
+	if trustStore == nil {
+		trustStore, _ = NewHostKeyTrustStore("")
+	}
+
+	transport := TransportDirect
+	var viaID string
+	if connReq.Jump != nil && strings.TrimSpace(connReq.Jump.Host) != "" {
+		transport = TransportJump
+		viaID = net.JoinHostPort(strings.TrimSpace(connReq.Jump.Host), fmt.Sprintf("%d", normalizePort(connReq.Jump.Port)))
+	} else if strings.TrimSpace(connReq.PeerNodeID) != "" {
+		transport = TransportMeshSubnet
+		viaID = strings.TrimSpace(connReq.PeerNodeID)
+	}
+
+	directDial := func(dctx context.Context, addr string) (net.Conn, error) {
+		return dialTCP(dctx, addr, timeout)
+	}
+	bypassDial := netd.DialDirectBypassTUN
+	if tcpDialHook != nil {
+		bypassDial = directDial
+	}
+
+	knownHostsPath := strings.TrimSpace(connReq.KnownHostsPath)
+	opts := sshcore.DialOptions{
+		DirectDial:      directDial,
+		BypassTUNDial:   bypassDial,
+		Broker:          broker,
+		PromptSessionID: sid,
+		CustomHostKeyCallback: func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error {
+			normPort := normalizePort(port)
+			targetAddr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", normPort))
+			var scopeKey string
+			if isJump {
+				scopeKey = MakeScopeKey(TransportDirect, "", host, normPort)
+			} else {
+				scopeKey = MakeScopeKey(transport, viaID, host, normPort)
+			}
+			fp := ssh.FingerprintSHA256(key)
+			algo := key.Type()
+
+			existing, found := trustStore.Lookup(scopeKey)
+			if found && existing.Fingerprint == fp {
+				return nil
+			}
+			changed := found
+			if !found && knownHostsPath != "" {
+				matched, fileChanged := sshcore.CheckKnownHostsFile(knownHostsPath, host, normPort, remote, key)
+				if matched {
+					_ = trustStore.Trust(scopeKey, targetAddr, algo, fp)
+					return nil
+				}
+				if fileChanged {
+					changed = true
+				}
+			}
+
+			if broker == nil {
+				if changed {
+					if found {
+						return fmt.Errorf("%w: %s (%s -> %s)", sshcore.ErrHostKeyChanged, targetAddr, existing.Fingerprint, fp)
+					}
+					return fmt.Errorf("%w: %s (%s %s)", sshcore.ErrHostKeyChanged, targetAddr, algo, fp)
+				}
+				return fmt.Errorf("%w: %s (%s %s)", sshcore.ErrHostKeyUnknown, targetAddr, algo, fp)
+			}
+			kind := sshcore.PromptHostKeyUnknown
+			title := "验证服务器主机指纹"
+			promptText := fmt.Sprintf("The authenticity of host '%s' can't be established.\n%s key fingerprint is %s.\nAre you sure you want to continue connecting?", targetAddr, algo, fp)
+			if changed {
+				kind = sshcore.PromptHostKeyChanged
+				title = "警告：服务器主机密钥已变更"
+				promptText = fmt.Sprintf("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED for '%s'!\nPresented %s key fingerprint: %s.\nAccept new host key?", targetAddr, algo, fp)
+			}
+			resp, err := broker.Ask(ctx, sshcore.PromptItem{
+				SessionID:   sid,
+				Kind:        kind,
+				Host:        host,
+				Port:        normPort,
+				Username:    connReq.Username,
+				Algorithm:   algo,
+				Fingerprint: fp,
+				Title:       title,
+				PromptText:  promptText,
+				Echo:        true,
+			})
+			if err != nil {
+				return err
+			}
+			if !resp.Accepted {
+				if changed {
+					return fmt.Errorf("%w: %s", sshcore.ErrHostKeyChanged, targetAddr)
+				}
+				return fmt.Errorf("%w: %s", sshcore.ErrHostTrustRejected, targetAddr)
+			}
+			if err := trustStore.Trust(scopeKey, targetAddr, algo, fp); err != nil {
+				return err
+			}
+			if knownHostsPath != "" {
+				_ = sshcore.UpsertKnownHostLine(knownHostsPath, host, normPort, key, changed)
+			}
+			return nil
+		},
+	}
+	if eng != nil {
+		opts.MeshSubnetDial = eng.DialSubnetTCP
+	}
+	return opts
+}
+
 func (m *BridgeManager) MeshCall(reqJSON string) string {
 	var req meshCallEnvelope
 	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
 		return jsonErrorString(fmt.Errorf("解析请求失败: %w", err))
 	}
+
+	engOrNil := m.getEngineOrNil()
+
+	// Actions that do not require an active Mesh login (and work purely on sshcore + local trust store).
+	switch req.Action {
+	case "generateSSHKey":
+		pair, err := sshcore.GenerateEd25519KeyPair(req.Comment, req.SavePath, req.Overwrite)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		raw, _ := json.Marshal(struct {
+			OK bool `json:"ok"`
+			sshcore.GeneratedKeyPair
+		}{
+			OK:               true,
+			GeneratedKeyPair: pair,
+		})
+		return string(raw)
+
+	case "pollSSHPrompts":
+		sid := firstNonEmpty(req.SessionID, req.PromptSessionID)
+		timeoutMs := req.TimeoutMs
+		if timeoutMs <= 0 {
+			timeoutMs = 5000
+		}
+		if timeoutMs > 30000 {
+			timeoutMs = 30000
+		}
+		items := m.sshPrompts().Poll(context.Background(), sid, time.Duration(timeoutMs)*time.Millisecond)
+		if items == nil {
+			items = []sshcore.PromptItem{}
+		}
+		return jsonOKString(map[string]any{"prompts": items})
+
+	case "respondSSHPrompt":
+		if strings.TrimSpace(req.PromptID) == "" {
+			return jsonErrorString(errors.New("promptId is required"))
+		}
+		accepted := m.sshPrompts().Respond(sshcore.PromptResponse{
+			PromptID: strings.TrimSpace(req.PromptID),
+			Accepted: req.Accepted,
+			Secret:   req.Secret,
+			Remember: req.Remember,
+		})
+		raw, _ := json.Marshal(map[string]any{"ok": accepted})
+		return string(raw)
+
+	case "testSSH":
+		var connReq sshcore.ConnectionRequest
+		if req.Connection != nil {
+			connReq = *req.Connection
+		} else if err := json.Unmarshal([]byte(reqJSON), &connReq); err != nil {
+			return jsonErrorString(fmt.Errorf("解析测试连接参数失败: %w", err))
+		}
+		if req.TimeoutSeconds > 0 && connReq.TimeoutSeconds <= 0 {
+			connReq.TimeoutSeconds = req.TimeoutSeconds
+		}
+		sid := firstNonEmpty(req.PromptSessionID, req.SessionID)
+		opTimeout := normalizeTimeout(connReq.TimeoutSeconds) + 10*time.Second
+		if sid != "" && opTimeout < 3*time.Minute {
+			opTimeout = 3 * time.Minute
+		}
+		opCtx, cancelOp := context.WithTimeout(context.Background(), opTimeout)
+		defer cancelOp()
+		if sid != "" {
+			defer m.sshPrompts().CancelSession(sid)
+		}
+		report := sshcore.TestConnection(opCtx, connReq, m.buildMobileSSHCoreDialOpts(opCtx, engOrNil, connReq, sid))
+		raw, _ := json.Marshal(report)
+		return string(raw)
+
+	case "deploySSHKey":
+		var connReq sshcore.ConnectionRequest
+		if req.Connection != nil {
+			connReq = *req.Connection
+		} else if err := json.Unmarshal([]byte(reqJSON), &connReq); err != nil {
+			return jsonErrorString(fmt.Errorf("解析部署公钥参数失败: %w", err))
+		}
+		pubLine := firstNonEmpty(req.PublicKey, req.PublicKeyLine)
+		sid := firstNonEmpty(req.PromptSessionID, req.SessionID)
+		opTimeout := normalizeTimeout(connReq.TimeoutSeconds) + 15*time.Second
+		if sid != "" && opTimeout < 3*time.Minute {
+			opTimeout = 3 * time.Minute
+		}
+		opCtx, cancelOp := context.WithTimeout(context.Background(), opTimeout)
+		defer cancelOp()
+		if sid != "" {
+			defer m.sshPrompts().CancelSession(sid)
+		}
+		res, _ := sshcore.DeployPublicKeyWithPool(opCtx, m.sshPool(), connReq, pubLine, m.buildMobileSSHCoreDialOpts(opCtx, engOrNil, connReq, sid))
+		raw, _ := json.Marshal(res)
+		return string(raw)
+
+	case "measureSSHRTT":
+		sid := strings.TrimSpace(req.ServerID)
+		if sid == "" {
+			raw, _ := json.Marshal(map[string]any{
+				"ok":       false,
+				"serverId": "",
+				"rttMs":    int64(0),
+				"error":    "serverId is required",
+			})
+			return string(raw)
+		}
+		timeout := 5 * time.Second
+		if req.TimeoutMs > 0 {
+			timeout = time.Duration(req.TimeoutMs) * time.Millisecond
+			if timeout > 30*time.Second {
+				timeout = 30 * time.Second
+			}
+		}
+		rttCtx, cancelRTT := context.WithTimeout(context.Background(), timeout+time.Second)
+		defer cancelRTT()
+		rttMs, err := m.sshPool().MeasureRTT(rttCtx, sid, timeout)
+		if err != nil {
+			raw, _ := json.Marshal(map[string]any{
+				"ok":       false,
+				"serverId": sid,
+				"rttMs":    int64(0),
+				"error":    err.Error(),
+			})
+			return string(raw)
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"ok":       true,
+			"serverId": sid,
+			"rttMs":    rttMs,
+			"error":    "",
+		})
+		return string(raw)
+
+	case "syncPortForwards":
+		sid := strings.TrimSpace(req.ServerID)
+		if sid == "" && req.Connection != nil {
+			sid = strings.TrimSpace(req.Connection.ServerID)
+		}
+		if sid == "" {
+			return jsonErrorString(errors.New("serverId is required"))
+		}
+		promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID)
+		opTimeout := 30 * time.Second
+		if req.Connection != nil {
+			opTimeout = normalizeTimeout(req.Connection.TimeoutSeconds) + 15*time.Second
+		}
+		if promptSID != "" && opTimeout < 3*time.Minute {
+			opTimeout = 3 * time.Minute
+		}
+		opCtx, cancelOp := context.WithTimeout(context.Background(), opTimeout)
+		defer cancelOp()
+		if promptSID != "" {
+			defer m.sshPrompts().CancelSession(promptSID)
+		}
+		var dialOpts sshcore.DialOptions
+		if req.Connection != nil {
+			dialOpts = m.buildMobileSSHCoreDialOpts(opCtx, engOrNil, *req.Connection, promptSID)
+		}
+		statuses, err := m.sshForwards().SyncForwards(opCtx, sid, req.Connection, req.Rules, dialOpts)
+		if statuses == nil {
+			statuses = []sshcore.PortForwardStatus{}
+		}
+		resp := map[string]any{
+			"ok":       err == nil,
+			"serverId": sid,
+			"statuses": statuses,
+			"error":    "",
+		}
+		if err != nil {
+			resp["error"] = err.Error()
+		}
+		raw, _ := json.Marshal(resp)
+		return string(raw)
+
+	case "listPortForwards":
+		sid := strings.TrimSpace(req.ServerID)
+		statuses := m.sshForwards().ListForwards(sid)
+		if statuses == nil {
+			statuses = []sshcore.PortForwardStatus{}
+		}
+		return jsonOKString(map[string]any{
+			"serverId": sid,
+			"statuses": statuses,
+		})
+
+	case "disconnectSSH":
+		sid := strings.TrimSpace(req.ServerID)
+		if sid == "" {
+			return jsonErrorString(errors.New("serverId is required"))
+		}
+		m.sshForwards().CloseServer(sid)
+		closed := m.sshPool().Disconnect(sid)
+		return jsonOKString(map[string]any{
+			"closed": closed,
+		})
+
+	case "resetKnownHost":
+		host := strings.TrimSpace(req.Host)
+		if host == "" {
+			return jsonErrorString(errors.New("host is required"))
+		}
+		port := normalizePort(req.Port)
+		totalRemoved := 0
+		if engOrNil != nil && engOrNil.TrustStore() != nil {
+			removed, err := engOrNil.TrustStore().ResetByHostPort(host, port)
+			if err != nil {
+				return jsonErrorString(err)
+			}
+			totalRemoved += removed
+		}
+		for _, khPath := range m.candidateKnownHostsPaths(req.KnownHostsPath) {
+			removed, err := sshcore.RemoveKnownHost(khPath, host, port)
+			if err != nil {
+				return jsonErrorString(err)
+			}
+			totalRemoved += removed
+		}
+		return jsonOKString(map[string]any{
+			"removed": totalRemoved,
+		})
+
+	case "listKnownHosts":
+		entries := []TrustedHostKey{}
+		if engOrNil != nil && engOrNil.TrustStore() != nil {
+			entries = engOrNil.TrustStore().List()
+		}
+		return jsonOKString(map[string]any{
+			"entries": entries,
+		})
+	}
+
 	eng, err := m.getEngine()
 	if err != nil {
 		return jsonErrorString(err)
@@ -175,15 +677,52 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 	defer cancel()
 
 	switch req.Action {
+	case "meshControl":
+		timeout := 20 * time.Second
+		if req.TimeoutSeconds > 0 {
+			timeout = normalizeTimeout(req.TimeoutSeconds)
+		}
+		cctx, ccancel := context.WithTimeout(context.Background(), timeout)
+		defer ccancel()
+		code, respBody, err := eng.DispatchControlHTTP(cctx, req.Method, req.Path, req.Body)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		ok := code >= 200 && code < 300
+		errMsg := ""
+		if !ok {
+			var errEnv struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(respBody, &errEnv) == nil && errEnv.Error != "" {
+				errMsg = errEnv.Error
+			} else {
+				errMsg = strings.TrimSpace(string(respBody))
+			}
+		}
+		var bodyVal any
+		if len(bytes.TrimSpace(respBody)) > 0 && json.Valid(respBody) {
+			bodyVal = json.RawMessage(respBody)
+		} else {
+			bodyVal = string(respBody)
+		}
+		raw, _ := json.Marshal(map[string]any{
+			"ok":         ok,
+			"statusCode": code,
+			"body":       bodyVal,
+			"error":      errMsg,
+		})
+		return string(raw)
+
 	case "login":
-		b, err := eng.Login(ctx, req.ServerURL, req.Username, req.Password, req.DeviceName)
+		b, err := eng.LoginWithTOTP(ctx, req.ServerURL, req.Username, req.Password, req.TOTPCode, req.DeviceName)
 		if err != nil {
 			return jsonErrorString(err)
 		}
 		return jsonOKString(map[string]any{"bundle": b})
 
 	case "register":
-		b, err := eng.Register(ctx, req.ServerURL, req.Username, req.Password, req.DeviceName)
+		b, err := eng.RegisterWithTOTP(ctx, req.ServerURL, req.Username, req.Password, req.TOTPCode, req.DeviceName)
 		if err != nil {
 			return jsonErrorString(err)
 		}
@@ -224,7 +763,8 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		return jsonOKString(map[string]any{"status": st})
 
 	case "pingPeer":
-		ps, err := eng.PingPeer(ctx, req.PeerID)
+		peerID := firstNonEmpty(req.PeerID, req.NodeID)
+		ps, err := eng.PingPeer(ctx, peerID)
 		if err != nil {
 			return jsonErrorString(err)
 		}
@@ -309,9 +849,11 @@ func (m *BridgeManager) StartCollector(reqJSON string) int64 {
 	id := m.nextID.Add(1)
 	ctx, cancel := context.WithCancel(context.Background())
 	cs := &collectorSession{
-		ctx:    ctx,
-		cancel: cancel,
-		state:  "connecting",
+		ctx:          ctx,
+		cancel:       cancel,
+		state:        "connecting",
+		detailActive: true,
+		detailCh:     make(chan bool, 1),
 	}
 	cs.cond = sync.NewCond(&cs.mu)
 	m.collectors.Store(id, cs)
@@ -325,18 +867,41 @@ func (m *BridgeManager) StartCollector(reqJSON string) int64 {
 		cs.mu.Unlock()
 		return id
 	}
+	if req.DetailInitiallyActive != nil {
+		cs.mu.Lock()
+		cs.detailActive = *req.DetailInitiallyActive
+		cs.mu.Unlock()
+	}
 
 	go m.runCollector(cs, req)
 	return id
 }
 
-func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartRequest) {
-	eng, err := m.getEngine()
-	if err != nil {
-		cs.setError(err)
-		return
+// SetCollectorDetail toggles the slow detail channel live for an active in-process collector handle.
+// Returns true if the handle exists, false otherwise.
+func (m *BridgeManager) SetCollectorDetail(handle int64, detailActive bool) bool {
+	val, ok := m.collectors.Load(handle)
+	if !ok {
+		return false
 	}
+	cs := val.(*collectorSession)
+	cs.mu.Lock()
+	cs.detailActive = detailActive
+	if cs.detailCh != nil {
+		select {
+		case <-cs.detailCh:
+		default:
+		}
+		select {
+		case cs.detailCh <- detailActive:
+		default:
+		}
+	}
+	cs.mu.Unlock()
+	return true
+}
 
+func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartRequest) {
 	onLine := func(line string) {
 		cs.mu.Lock()
 		if len(cs.lines) < 512 {
@@ -353,8 +918,18 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 		cs.mu.Unlock()
 	}
 
-	if req.Transport == TransportMeshPeer {
-		err = eng.StreamPeerMetrics(cs.ctx, req.PeerNodeID, onLine)
+	if req.Transport == TransportMeshPeer || req.IsPeerSelfHost {
+		eng, err := m.getEngine()
+		if err != nil {
+			cs.setError(err)
+			return
+		}
+		var connPeerID string
+		if req.Connection != nil {
+			connPeerID = req.Connection.PeerNodeID
+		}
+		peerID := firstNonEmpty(req.PeerNodeID, req.SSH.PeerNodeID, connPeerID)
+		err = eng.StreamPeerMetrics(cs.ctx, peerID, onLine)
 		if err != nil && cs.ctx.Err() == nil {
 			cs.setError(err)
 			return
@@ -363,35 +938,78 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 		return
 	}
 
-	sshCfg := req.SSH
-	if sshCfg.Transport == "" {
-		sshCfg.Transport = req.Transport
-	}
-	if sshCfg.PeerNodeID == "" && req.PeerNodeID != "" {
-		sshCfg.PeerNodeID = req.PeerNodeID
-	}
+	basicScript := firstNonEmpty(req.Basic, req.Script)
+	eng := m.getEngineOrNil()
 
-	promptFn := func(check HostKeyCheck) (bool, error) {
-		return m.waitPrompt(cs.ctx, check, func(ev PromptEvent) {
-			cs.mu.Lock()
-			cs.prompt = &ev
-			cs.promptDelivered = false
-			cs.state = "prompt"
-			cs.cond.Broadcast()
-			cs.mu.Unlock()
-		}, func() {
-			cs.mu.Lock()
-			cs.prompt = nil
-			cs.promptDelivered = false
-			if cs.state == "prompt" {
-				cs.state = "connecting"
+	var sshSes *SSHClientSession
+	var err error
+	if req.Connection != nil {
+		connReq := *req.Connection
+		if req.TimeoutSeconds > 0 && connReq.TimeoutSeconds <= 0 {
+			connReq.TimeoutSeconds = req.TimeoutSeconds
+		}
+		if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
+			connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
+		}
+		promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, req.SSH.PromptSessionID)
+		pc, aerr := m.sshPool().Acquire(cs.ctx, connReq, m.buildMobileSSHCoreDialOpts(cs.ctx, eng, connReq, promptSID))
+		if promptSID != "" {
+			m.sshPrompts().CancelSession(promptSID)
+		}
+		if aerr != nil {
+			err = aerr
+		} else {
+			sshSes = &SSHClientSession{
+				pooled:   pc,
+				client:   pc.Client(),
+				closedCh: make(chan struct{}),
 			}
-			cs.cond.Broadcast()
-			cs.mu.Unlock()
-		})
-	}
+		}
+	} else {
+		if eng == nil {
+			cs.setError(errors.New("移动桥接引擎尚未初始化"))
+			return
+		}
+		sshCfg := req.SSH
+		if sshCfg.Transport == "" {
+			sshCfg.Transport = req.Transport
+		}
+		if sshCfg.PeerNodeID == "" && req.PeerNodeID != "" {
+			sshCfg.PeerNodeID = req.PeerNodeID
+		}
+		promptSID := firstNonEmpty(sshCfg.PromptSessionID, req.PromptSessionID, req.SessionID)
 
-	sshSes, err := ConnectSSH(cs.ctx, sshCfg, eng.TrustStore(), promptFn, eng.DialSubnetTCP)
+		promptFn := func(check HostKeyCheck) (bool, error) {
+			return m.waitPrompt(cs.ctx, check, func(ev PromptEvent) {
+				cs.mu.Lock()
+				cs.prompt = &ev
+				cs.promptDelivered = false
+				cs.state = "prompt"
+				cs.cond.Broadcast()
+				cs.mu.Unlock()
+			}, func() {
+				cs.mu.Lock()
+				cs.prompt = nil
+				cs.promptDelivered = false
+				if cs.state == "prompt" {
+					cs.state = "connecting"
+				}
+				cs.cond.Broadcast()
+				cs.mu.Unlock()
+			})
+		}
+
+		sshSes, err = ConnectSSHWithPool(
+			cs.ctx,
+			m.sshPool(),
+			sshCfg,
+			eng.TrustStore(),
+			promptFn,
+			m.sshPrompts(),
+			promptSID,
+			eng.DialSubnetTCP,
+		)
+	}
 	if err != nil {
 		if cs.ctx.Err() == nil {
 			cs.setError(err)
@@ -406,17 +1024,240 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 	if cs.state == "connecting" {
 		cs.state = "streaming"
 	}
+	initialDetail := cs.detailActive
+	detailCh := cs.detailCh
 	cs.cond.Broadcast()
 	cs.mu.Unlock()
 
 	defer sshSes.Close()
 
-	err = sshSes.StreamCollector(cs.ctx, req.Basic, req.Slow, onLine)
+	err = sshSes.StreamCollectorWithDetail(cs.ctx, basicScript, req.Slow, initialDetail, detailCh, onLine)
 	if err != nil && cs.ctx.Err() == nil {
 		cs.setError(err)
 		return
 	}
 	cs.setStopped()
+}
+
+// ============================================================================
+// One-Shot Script Execution (Bounded, Pooled *ssh.Client)
+// ============================================================================
+
+const maxInProcessExecOutputBytes = 4 * 1024 * 1024
+
+type execScriptRequest struct {
+	Connection      *sshcore.ConnectionRequest `json:"connection,omitempty"`
+	SSH             *SSHConnectConfig          `json:"ssh,omitempty"`
+	Script          string                     `json:"script"`
+	PromptSessionID string                     `json:"promptSessionId,omitempty"`
+	SessionID       string                     `json:"sessionId,omitempty"`
+	TimeoutSeconds  int                        `json:"timeoutSeconds,omitempty"`
+}
+
+type ExecScriptResponse struct {
+	OK       bool   `json:"ok"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	ExitCode int    `json:"exitCode"`
+	Error    string `json:"error"`
+}
+
+func marshalExecScriptResp(resp ExecScriptResponse) string {
+	raw, _ := json.Marshal(resp)
+	return string(raw)
+}
+
+// ExecScript executes a bounded one-shot script over `LC_ALL=C sh -s` reusing the pooled *ssh.Client.
+func (m *BridgeManager) ExecScript(reqJSON string) string {
+	var req execScriptRequest
+	if err := json.Unmarshal([]byte(reqJSON), &req); err != nil {
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			ExitCode: 255,
+			Error:    fmt.Sprintf("解析执行参数失败: %v", err),
+		})
+	}
+	if strings.TrimSpace(req.Script) == "" {
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			ExitCode: 1,
+			Error:    "script is empty",
+		})
+	}
+
+	var connReq sshcore.ConnectionRequest
+	var sshPromptSID string
+	if req.Connection != nil {
+		connReq = *req.Connection
+	} else if req.SSH != nil {
+		converted, _, err := toSSHCoreRequest(*req.SSH)
+		if err != nil {
+			return marshalExecScriptResp(ExecScriptResponse{
+				OK:       false,
+				ExitCode: 255,
+				Error:    err.Error(),
+			})
+		}
+		connReq = converted
+		sshPromptSID = req.SSH.PromptSessionID
+	} else {
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			ExitCode: 255,
+			Error:    "connection configuration is required",
+		})
+	}
+
+	timeoutSec := req.TimeoutSeconds
+	if timeoutSec <= 0 {
+		timeoutSec = 120
+	} else if timeoutSec < 3 {
+		timeoutSec = 3
+	} else if timeoutSec > 600 {
+		timeoutSec = 600
+	}
+	promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, sshPromptSID)
+	execCtx, cancelExec := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
+	defer cancelExec()
+	if promptSID != "" {
+		defer m.sshPrompts().CancelSession(promptSID)
+	}
+
+	eng := m.getEngineOrNil()
+	pc, err := m.sshPool().Acquire(execCtx, connReq, m.buildMobileSSHCoreDialOpts(execCtx, eng, connReq, promptSID))
+	if err != nil {
+		code := 255
+		if execCtx.Err() != nil {
+			code = 124
+		}
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			ExitCode: code,
+			Error:    err.Error(),
+		})
+	}
+	defer pc.Release()
+
+	sess, err := pc.Client().NewSession()
+	if err != nil {
+		pc.Invalidate()
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			ExitCode: 255,
+			Error:    err.Error(),
+		})
+	}
+	defer sess.Close()
+
+	stdoutPipe, err := sess.StdoutPipe()
+	if err != nil {
+		return marshalExecScriptResp(ExecScriptResponse{OK: false, ExitCode: 255, Error: err.Error()})
+	}
+	stderrPipe, err := sess.StderrPipe()
+	if err != nil {
+		return marshalExecScriptResp(ExecScriptResponse{OK: false, ExitCode: 255, Error: err.Error()})
+	}
+	stdinPipe, err := sess.StdinPipe()
+	if err != nil {
+		return marshalExecScriptResp(ExecScriptResponse{OK: false, ExitCode: 255, Error: err.Error()})
+	}
+	if err := sess.Start("LC_ALL=C sh -s"); err != nil {
+		return marshalExecScriptResp(ExecScriptResponse{OK: false, ExitCode: 255, Error: err.Error()})
+	}
+
+	go func() {
+		_, _ = io.WriteString(stdinPipe, req.Script)
+		if !strings.HasSuffix(req.Script, "\n") {
+			_, _ = io.WriteString(stdinPipe, "\n")
+		}
+		_ = stdinPipe.Close()
+	}()
+
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-execCtx.Done():
+			_ = sess.Close()
+		case <-stopWatch:
+		}
+	}()
+
+	var (
+		outBuf        bytes.Buffer
+		errBuf        bytes.Buffer
+		totalBytes    atomic.Int64
+		limitExceeded atomic.Bool
+		pumpWG        sync.WaitGroup
+	)
+	pump := func(dst *bytes.Buffer, rd io.Reader) {
+		defer pumpWG.Done()
+		buf := make([]byte, 32*1024)
+		for {
+			n, rerr := rd.Read(buf)
+			if n > 0 {
+				if totalBytes.Add(int64(n)) > maxInProcessExecOutputBytes {
+					limitExceeded.Store(true)
+					_ = sess.Close()
+					return
+				}
+				_, _ = dst.Write(buf[:n])
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}
+	pumpWG.Add(2)
+	go pump(&outBuf, stdoutPipe)
+	go pump(&errBuf, stderrPipe)
+	pumpWG.Wait()
+
+	waitErr := sess.Wait()
+	if limitExceeded.Load() {
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			Stdout:   outBuf.String(),
+			Stderr:   errBuf.String(),
+			ExitCode: 1,
+			Error:    "command output exceeded limit",
+		})
+	}
+	if execCtx.Err() != nil {
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			Stdout:   outBuf.String(),
+			Stderr:   errBuf.String(),
+			ExitCode: 124,
+			Error:    execCtx.Err().Error(),
+		})
+	}
+	if waitErr != nil {
+		var ee *ssh.ExitError
+		if errors.As(waitErr, &ee) {
+			return marshalExecScriptResp(ExecScriptResponse{
+				OK:       true,
+				Stdout:   outBuf.String(),
+				Stderr:   errBuf.String(),
+				ExitCode: ee.ExitStatus(),
+				Error:    "",
+			})
+		}
+		return marshalExecScriptResp(ExecScriptResponse{
+			OK:       false,
+			Stdout:   outBuf.String(),
+			Stderr:   errBuf.String(),
+			ExitCode: 255,
+			Error:    waitErr.Error(),
+		})
+	}
+	return marshalExecScriptResp(ExecScriptResponse{
+		OK:       true,
+		Stdout:   outBuf.String(),
+		Stderr:   errBuf.String(),
+		ExitCode: 0,
+		Error:    "",
+	})
 }
 
 func (cs *collectorSession) setError(err error) {
@@ -540,12 +1381,6 @@ func (th *terminalHandle) pushMeta(ev TerminalMetaEvent) {
 }
 
 func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest) {
-	eng, err := m.getEngine()
-	if err != nil {
-		th.pushMeta(TerminalMetaEvent{State: "error", Error: err.Error()})
-		return
-	}
-
 	th.mu.Lock()
 	cols := th.pendingCols
 	rows := th.pendingRows
@@ -559,9 +1394,20 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 
 	var ts *TerminalSession
 	var sshSes *SSHClientSession
+	var err error
 
-	if req.Transport == TransportMeshPeer {
-		ts, err = eng.OpenPeerPTY(th.ctx, req.PeerNodeID, cols, rows, req.Term)
+	if req.Transport == TransportMeshPeer || req.IsPeerSelfHost {
+		eng, eerr := m.getEngine()
+		if eerr != nil {
+			th.pushMeta(TerminalMetaEvent{State: "error", Error: eerr.Error()})
+			return
+		}
+		var connPeerID string
+		if req.Connection != nil {
+			connPeerID = req.Connection.PeerNodeID
+		}
+		peerID := firstNonEmpty(req.PeerNodeID, req.SSH.PeerNodeID, connPeerID)
+		ts, err = eng.OpenPeerPTY(th.ctx, peerID, cols, rows, req.Term)
 		if err != nil {
 			if th.ctx.Err() == nil {
 				th.pushMeta(TerminalMetaEvent{State: "error", Error: err.Error()})
@@ -569,21 +1415,57 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 			return
 		}
 	} else {
-		sshCfg := req.SSH
-		if sshCfg.Transport == "" {
-			sshCfg.Transport = req.Transport
-		}
-		if sshCfg.PeerNodeID == "" && req.PeerNodeID != "" {
-			sshCfg.PeerNodeID = req.PeerNodeID
-		}
+		eng := m.getEngineOrNil()
+		if req.Connection != nil {
+			connReq := *req.Connection
+			if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
+				connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
+			}
+			promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, req.SSH.PromptSessionID)
+			pc, aerr := m.sshPool().Acquire(th.ctx, connReq, m.buildMobileSSHCoreDialOpts(th.ctx, eng, connReq, promptSID))
+			if promptSID != "" {
+				m.sshPrompts().CancelSession(promptSID)
+			}
+			if aerr != nil {
+				err = aerr
+			} else {
+				sshSes = &SSHClientSession{
+					pooled:   pc,
+					client:   pc.Client(),
+					closedCh: make(chan struct{}),
+				}
+			}
+		} else {
+			if eng == nil {
+				th.pushMeta(TerminalMetaEvent{State: "error", Error: "移动桥接引擎尚未初始化"})
+				return
+			}
+			sshCfg := req.SSH
+			if sshCfg.Transport == "" {
+				sshCfg.Transport = req.Transport
+			}
+			if sshCfg.PeerNodeID == "" && req.PeerNodeID != "" {
+				sshCfg.PeerNodeID = req.PeerNodeID
+			}
+			promptSID := firstNonEmpty(sshCfg.PromptSessionID, req.PromptSessionID, req.SessionID)
 
-		promptFn := func(check HostKeyCheck) (bool, error) {
-			return m.waitPrompt(th.ctx, check, func(ev PromptEvent) {
-				th.pushMeta(TerminalMetaEvent{State: "prompt", Prompt: &ev})
-			}, nil)
-		}
+			promptFn := func(check HostKeyCheck) (bool, error) {
+				return m.waitPrompt(th.ctx, check, func(ev PromptEvent) {
+					th.pushMeta(TerminalMetaEvent{State: "prompt", Prompt: &ev})
+				}, nil)
+			}
 
-		sshSes, err = ConnectSSH(th.ctx, sshCfg, eng.TrustStore(), promptFn, eng.DialSubnetTCP)
+			sshSes, err = ConnectSSHWithPool(
+				th.ctx,
+				m.sshPool(),
+				sshCfg,
+				eng.TrustStore(),
+				promptFn,
+				m.sshPrompts(),
+				promptSID,
+				eng.DialSubnetTCP,
+			)
+		}
 		if err != nil {
 			if th.ctx.Err() == nil {
 				th.pushMeta(TerminalMetaEvent{State: "error", Error: err.Error()})

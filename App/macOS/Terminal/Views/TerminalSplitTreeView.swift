@@ -128,7 +128,10 @@ struct TerminalSplitTreeView: View {
                             onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
                             onDragDelta: { delta in
                                 let base = dragStartRatio ?? ratio
-                                splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                                var tx = Transaction(); tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                                }
                             },
                             onDragEnd: {
                                 endInteractiveSplitResize()
@@ -176,7 +179,10 @@ struct TerminalSplitTreeView: View {
                             onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
                             onDragDelta: { delta in
                                 let base = dragStartRatio ?? ratio
-                                splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                                var tx = Transaction(); tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                                }
                             },
                             onDragEnd: {
                                 endInteractiveSplitResize()

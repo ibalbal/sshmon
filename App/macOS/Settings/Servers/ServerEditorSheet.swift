@@ -41,9 +41,7 @@ struct ServerEditorSheet: View {
     }
 
     private static func makeInitialDraft(for model: AppModel) -> ServerDefinition {
-        if let existing = model.selectedServer {
-            return existing
-        }
+        if let existing = model.selectedServer { return existing }
         var fresh = ServerDefinition(authentication: .password, usesSSHConfig: false)
         if let peerID = model.pendingPeerNodeIDForNewServer {
             fresh.peerNodeID = peerID
@@ -56,6 +54,7 @@ struct ServerEditorSheet: View {
     private var editingExisting: Bool { model.selectedServer != nil }
     private var busy: Bool { model.connecting || model.isShuttingDown || model.isManagingCredentials }
     private var isSelectedServerOnline: Bool { ServerFleetStatus.isSelectedServerOnline(in: model) }
+    private var isPeerSelf: Bool { draft.isPeerSelfHost && draft.peerNodeID != nil }
 
     private var preparedDraft: ServerDefinition {
         var value = draft
@@ -97,11 +96,8 @@ struct ServerEditorSheet: View {
     var body: some View {
         SettingsModalSheet(
             title: editingExisting ? cleanLabel(model.selectedServer?.displayName ?? draft.displayName) : "添加服务器",
-            width: 540,
-            onClose: {
-                clearPassword()
-                onClose()
-            }
+            width: 560,
+            onClose: { clearPassword(); onClose() }
         ) {
             if editingExisting {
                 Text(isSelectedServerOnline ? "运行中" : (model.connecting ? "连接中" : "未连接"))
@@ -132,10 +128,11 @@ struct ServerEditorSheet: View {
                     hostKeyChangedInspectorCard
                     ServerInspectorSecuritySection(
                         model: model,
-                        draft: draft,
+                        draft: preparedDraft,
                         editingExisting: editingExisting,
                         busy: busy,
                         hasTypedPassword: !password.isEmpty,
+                        password: password,
                         onRequestResetTrust: onRequestResetTrust,
                         onRequestForgetCredentials: onRequestForgetCredentials,
                         onRequestDeleteServer: onRequestDeleteServer
@@ -143,7 +140,17 @@ struct ServerEditorSheet: View {
                 }
             }
         } footer: {
-            stickyFooter
+            ServerEditorFooterBar(
+                model: model,
+                editingExisting: editingExisting,
+                isSelectedServerOnline: isSelectedServerOnline,
+                isDraftDirty: isDraftDirty,
+                busy: busy,
+                validation: validation,
+                saveFeedback: saveFeedback,
+                onSaveOnly: { save(connect: false) },
+                onSaveAndConnect: { save(connect: true) }
+            )
         }
         .onAppear { loadDraft() }
         .onDisappear { clearPassword() }
@@ -193,6 +200,7 @@ struct ServerEditorSheet: View {
                 peerSelfSection(peerID: peerID)
             } else {
                 ServerInspectorRouteSection(model: model, draft: $draft, invalidInput: invalidInput)
+                ServerInspectorEngineSection(draft: $draft)
             }
 
             ServerInspectorAuthSection(
@@ -203,6 +211,11 @@ struct ServerEditorSheet: View {
                 editingExisting: editingExisting,
                 invalidInput: invalidInput
             )
+
+            if !isPeerSelf {
+                ServerInspectorDiagnosticCard(model: model, draft: preparedDraft, password: password)
+                ServerInspectorPortForwardsSection(model: model, draft: $draft, editingExisting: editingExisting)
+            }
 
             if !model.credentialMessage.isEmpty {
                 SettingsCallout(text: model.credentialMessage, icon: "key.fill", tint: MonitorColor.mint)
@@ -215,7 +228,7 @@ struct ServerEditorSheet: View {
 
     @ViewBuilder
     private var hostKeyChangedInspectorCard: some View {
-        if editingExisting && model.hostKeyChanged && !(draft.isPeerSelfHost && draft.peerNodeID != nil) {
+        if editingExisting && model.hostKeyChanged && !isPeerSelf {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
                     Image(systemName: "exclamationmark.shield.fill")
@@ -233,12 +246,8 @@ struct ServerEditorSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer(minLength: 0)
-                    Button("清除旧指纹并重新核对…", role: .destructive) {
-                        onRequestResetTrust(draft)
-                    }
-                    .controlSize(.small)
-                    .fixedSize()
-                    .disabled(busy)
+                    Button("清除旧指纹并重新核对…", role: .destructive) { onRequestResetTrust(draft) }
+                        .controlSize(.small).fixedSize().disabled(busy)
                 }
             }
             .padding(12)
@@ -265,31 +274,14 @@ struct ServerEditorSheet: View {
                         text: peerStatus?.node.online == true ? "\(cleanLabel(peerLabel)) · 在线" : cleanLabel(peerLabel),
                         tint: peerStatus?.node.online == true ? MonitorColor.mint : MonitorColor.secondary
                     )
-                    Button("组网…") { model.settingsRoute = .mesh }
-                        .controlSize(.small)
-                        .fixedSize()
+                    Button("组网…") { model.settingsRoute = .mesh }.controlSize(.small).fixedSize()
                 }
             }
             SettingsCardDivider()
             SettingsInspectorRow("显示名称") {
-                SettingsTextInput(title: "例如：办公室 Mac mini", text: $draft.name)
-                    .frame(width: 192)
+                SettingsTextInput(title: "例如：办公室 Mac mini", text: $draft.name).frame(width: 192)
             }
         }
-    }
-
-    private var stickyFooter: some View {
-        ServerEditorFooterBar(
-            model: model,
-            editingExisting: editingExisting,
-            isSelectedServerOnline: isSelectedServerOnline,
-            isDraftDirty: isDraftDirty,
-            busy: busy,
-            validation: validation,
-            saveFeedback: saveFeedback,
-            onSaveOnly: { save(connect: false) },
-            onSaveAndConnect: { save(connect: true) }
-        )
     }
 
     private func loadDraft() {
@@ -317,6 +309,12 @@ struct ServerEditorSheet: View {
             else if !(5...300).contains(server.connectionTimeoutSeconds) { invalidInput = .timeout }
             else if (!server.usesSSHConfig || server.jumpChannelID != nil || server.peerNodeID != nil) && !server.isPeerSelfHost && server.username.isEmpty { invalidInput = .username }
             else { invalidInput = .privateKey }
+            return
+        }
+        if let forwardError = server.portForwards.first(where: { $0.enabled && $0.validationMessage != nil })?.validationMessage {
+            connectionSubTab = .auth
+            if model.settingsRoute == .hostPanel { model.settingsRoute = .connection }
+            validation = "端口转发规则无效：\(forwardError)"
             return
         }
         guard password.utf8.count <= 1_023, !password.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {

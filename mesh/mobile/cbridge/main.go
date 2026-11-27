@@ -59,9 +59,39 @@ func SMMobile_PollCollector(handle C.int64_t, timeoutMs C.int32_t) *C.char {
 	return makeCString(res)
 }
 
+//export SMMobile_SetCollectorDetail
+func SMMobile_SetCollectorDetail(handle C.int64_t, detailActive C.int32_t) C.int32_t {
+	if mobile.GlobalBridge.SetCollectorDetail(int64(handle), detailActive != 0) {
+		return 1
+	}
+	return 0
+}
+
 //export SMMobile_StopCollector
 func SMMobile_StopCollector(handle C.int64_t) {
 	mobile.GlobalBridge.StopCollector(int64(handle))
+}
+
+//export SMMobile_ExecScript
+func SMMobile_ExecScript(reqJSON *C.char) *C.char {
+	res := mobile.GlobalBridge.ExecScript(C.GoString(reqJSON))
+	return makeCString(res)
+}
+
+//export SMMobile_OpenSFTPFD
+func SMMobile_OpenSFTPFD(reqJSON *C.char, outErrJSON **C.char) C.int32_t {
+	if outErrJSON != nil {
+		*outErrJSON = nil
+	}
+	fd, err := mobile.GlobalBridge.OpenSFTPFD(C.GoString(reqJSON))
+	if err != nil {
+		if outErrJSON != nil {
+			raw, _ := json.Marshal(map[string]string{"error": err.Error()})
+			*outErrJSON = makeCString(string(raw))
+		}
+		return -1
+	}
+	return C.int32_t(fd)
 }
 
 //export SMMobile_OpenTerminal

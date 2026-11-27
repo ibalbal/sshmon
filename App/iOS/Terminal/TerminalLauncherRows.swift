@@ -42,7 +42,7 @@ struct TerminalActiveSessionRow: View {
     private func phaseDotColor(_ phase: MobileTerminalSessionController.ConnectionPhase) -> Color {
         switch phase {
         case .connected: return MobilePalette.pulse
-        case .connecting, .awaitingHostTrust: return MobilePalette.amber
+        case .connecting, .awaitingHostTrust, .awaitingInteractivePrompt: return MobilePalette.amber
         case .exited, .failed: return MobilePalette.coral
         }
     }
@@ -52,6 +52,7 @@ struct TerminalActiveSessionRow: View {
         case .connected: return "已连接"
         case .connecting: return "连接中"
         case .awaitingHostTrust: return "待确认主机指纹"
+        case .awaitingInteractivePrompt(let p): return p.isOneTimeCode ? "待完成二次验证" : "待输入验证信息"
         case .exited(let code): return "已断开（退出码 \(code)）"
         case .failed: return "连接已断开"
         }

@@ -1,17 +1,47 @@
 import Foundation
 
 public struct SSHAuthenticationRequest: Identifiable, Sendable {
-    public enum Kind: String, Codable, Sendable { case hostTrust, password, privateKeyPassphrase, challenge }
+    public enum Kind: String, Codable, Sendable { case hostTrust, password, privateKeyPassphrase, challenge, oneTimeCode }
     public let id: UUID
     public let kind: Kind
     public let prompt: String
     public let fingerprint: String?
     public let target: String
     public let isJumpHost: Bool
+    public let promptTitle: String?
+    public let instruction: String?
+    public let promptText: String?
+    public let echo: Bool
+    public let hostKeyAlgorithm: String?
+    public let isHostKeyChanged: Bool
     public var canRemember: Bool { kind == .password || kind == .privateKeyPassphrase }
 
-    public init(id: UUID = UUID(), kind: Kind, prompt: String, fingerprint: String? = nil, target: String = "", isJumpHost: Bool = false) {
-        self.id = id; self.kind = kind; self.prompt = prompt; self.fingerprint = fingerprint; self.target = target; self.isJumpHost = isJumpHost
+    public init(
+        id: UUID = UUID(),
+        kind: Kind,
+        prompt: String,
+        fingerprint: String? = nil,
+        target: String = "",
+        isJumpHost: Bool = false,
+        promptTitle: String? = nil,
+        instruction: String? = nil,
+        promptText: String? = nil,
+        echo: Bool = false,
+        hostKeyAlgorithm: String? = nil,
+        isHostKeyChanged: Bool = false
+    ) {
+        self.id = id
+        self.kind = kind
+        self.prompt = prompt
+        self.fingerprint = fingerprint
+        self.target = target
+        self.isJumpHost = isJumpHost
+        self.promptTitle = promptTitle
+        self.instruction = instruction
+        self.promptText = promptText
+        self.echo = echo
+        self.hostKeyAlgorithm = hostKeyAlgorithm
+        self.isHostKeyChanged = isHostKeyChanged
     }
 }
 

@@ -187,7 +187,7 @@ private struct SessionTabItem: View {
 
     private var isConnecting: Bool {
         switch session.phase {
-        case .connecting, .awaitingHostTrust: return true
+        case .connecting, .awaitingHostTrust, .awaitingInteractivePrompt: return true
         default: return false
         }
     }
@@ -195,7 +195,7 @@ private struct SessionTabItem: View {
     private var dotColor: Color {
         switch session.phase {
         case .connected: return MobilePalette.pulse
-        case .connecting, .awaitingHostTrust: return MobilePalette.amber
+        case .connecting, .awaitingHostTrust, .awaitingInteractivePrompt: return MobilePalette.amber
         case .exited, .failed: return MobilePalette.coral
         }
     }

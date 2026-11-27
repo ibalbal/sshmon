@@ -108,7 +108,7 @@ func newMetricsCollector() *metricsCollector {
 	}
 
 	kernel := ""
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "ios" {
 		kernel = sanitizeSingleLine(runCmdQuick("uname", "-r"))
 	}
 	c := &metricsCollector{

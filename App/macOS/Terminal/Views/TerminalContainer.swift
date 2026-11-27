@@ -20,14 +20,18 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     }
 
     required init?(coder: NSCoder) { nil }
+    override var isOpaque: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
     func syncBackgroundColor() {
+        layer?.isOpaque = true
         layer?.actions = [
             "bounds": NSNull(),
             "position": NSNull(),
+            "contents": NSNull(),
             "backgroundColor": NSNull(),
-            "sublayers": NSNull()
+            "sublayers": NSNull(),
+            "contentsScale": NSNull()
         ]
         layer?.backgroundColor = terminal.nativeBackgroundColor.cgColor
     }
@@ -59,9 +63,6 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
             CATransaction.setDisableActions(true)
             terminal.frame = targetFrame
             CATransaction.commit()
-            if inLiveResize || terminal.inLiveResize || terminal.isInteractiveDividerResizing {
-                terminal.displayIfNeeded()
-            }
         }
     }
 

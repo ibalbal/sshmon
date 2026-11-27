@@ -27,6 +27,7 @@ public final class MobileTerminalSessionController: Identifiable {
     public enum ConnectionPhase: Equatable {
         case connecting
         case awaitingHostTrust(MobilePromptEvent)
+        case awaitingInteractivePrompt(MobileSSHPromptItem)
         case connected
         case exited(Int)
         case failed(String)
@@ -55,12 +56,14 @@ public final class MobileTerminalSessionController: Identifiable {
     public var pendingMultilinePaste: (text: String, lineCount: Int)?
     public var isAutoReconnectingAfterBackground: Bool = false
     @ObservationIgnored private var hostTrustRejected = false
+    @ObservationIgnored private var interactivePromptRejected = false
+    @ObservationIgnored private var lastModalDismissedAt: Date?
 
     /// True only for transport-level drops that are safe to auto-recover after the app returns
     /// to the foreground. Live sessions, still-connecting sessions, explicit shell exits and
     /// user-rejected host keys are never touched.
     public var isDroppedConnection: Bool {
-        if case .failed = phase { return !hostTrustRejected }
+        if case .failed = phase { return !hostTrustRejected && !interactivePromptRejected }
         return false
     }
     @ObservationIgnored public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
@@ -149,6 +152,7 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored private let delegateBridge = ViewDelegateBridge()
     @ObservationIgnored private var handle: Int64 = 0
     @ObservationIgnored private var readerTask: Task<Void, Never>?
+    @ObservationIgnored private var promptPollTask: Task<Void, Never>?
     @ObservationIgnored private let outputCoalescer = OutputCoalescer()
 
     public init(
@@ -185,6 +189,7 @@ public final class MobileTerminalSessionController: Identifiable {
     public func start() {
         stop()
         hostTrustRejected = false
+        interactivePromptRejected = false
         phase = .connecting
 
         do {
@@ -194,9 +199,15 @@ public final class MobileTerminalSessionController: Identifiable {
             return
         }
 
+        let promptSID = transport == .meshPeer
+            ? nil
+            : "ios-term-\(id.uuidString.lowercased())-\(UUID().uuidString.prefix(8))"
+        var resolvedSSH = sshConfig
+        resolvedSSH.promptSessionId = promptSID
+
         let payload = MobileTerminalOpenPayload(
             transport: transport,
-            ssh: sshConfig,
+            ssh: resolvedSSH,
             peerNodeId: peerNodeID,
             cols: currentCols,
             rows: currentRows,
@@ -209,6 +220,10 @@ public final class MobileTerminalSessionController: Identifiable {
         let reqStr = String(decoding: reqData, as: UTF8.self)
         let newHandle = reqStr.withCString { SMMobile_OpenTerminal($0) }
         self.handle = newHandle
+
+        if let promptSID {
+            startPromptPolling(sessionID: promptSID)
+        }
 
         let coalescer = outputCoalescer
         readerTask = Task.detached(priority: .userInteractive) { [weak self] in
@@ -258,6 +273,7 @@ public final class MobileTerminalSessionController: Identifiable {
     private func handleMeta(_ meta: MobileTerminalMetaPayload) -> Bool {
         switch meta.state {
         case "connected":
+            stopPromptPolling()
             phase = .connected
             isAutoReconnectingAfterBackground = false
             return false
@@ -267,6 +283,7 @@ public final class MobileTerminalSessionController: Identifiable {
             }
             return false
         case "exited":
+            stopPromptPolling()
             let code = meta.exitCode ?? 0
             if let err = meta.error, !err.isEmpty, code != 0 {
                 phase = .failed(err)
@@ -276,6 +293,7 @@ public final class MobileTerminalSessionController: Identifiable {
             terminalView.feed(Data("\r\n\u{001B}[90m[会话已结束，退出码 \(code)]\u{001B}[0m\r\n".utf8))
             return true
         case "error":
+            stopPromptPolling()
             let msg = meta.error ?? "终端连接失败"
             phase = .failed(msg)
             terminalView.feed(Data("\r\n\u{001B}[31m[连接错误] \(msg)\u{001B}[0m\r\n".utf8))
@@ -288,8 +306,32 @@ public final class MobileTerminalSessionController: Identifiable {
     public func respondHostTrust(approved: Bool) {
         guard case .awaitingHostTrust(let prompt) = phase else { return }
         hostTrustRejected = !approved
+        lastModalDismissedAt = Date()
         phase = approved ? .connecting : .failed("已拒绝信任主机指纹")
         MobileBridgeClient.shared.respondToPrompt(promptID: prompt.id, approved: approved)
+    }
+
+    public func respondInteractivePrompt(accepted: Bool, secret: String = "", remember: Bool = false) {
+        guard case .awaitingInteractivePrompt(let prompt) = phase else { return }
+        interactivePromptRejected = !accepted
+        lastModalDismissedAt = Date()
+        phase = accepted ? .connecting : .failed("已取消交互式验证")
+        let pid = prompt.promptId
+        Task { try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: pid, accepted: accepted, secret: secret, remember: remember) }
+    }
+
+    private func startPromptPolling(sessionID: String) {
+        stopPromptPolling()
+        promptPollTask = MobileBridgeClient.shared.makeSSHPromptPollingTask(
+            sessionID: sessionID,
+            lastDismissedAt: { [weak self] in self?.lastModalDismissedAt },
+            onPrompt: { [weak self] item in self?.phase = .awaitingInteractivePrompt(item) }
+        )
+    }
+
+    private func stopPromptPolling() {
+        promptPollTask?.cancel()
+        promptPollTask = nil
     }
 
     public func sendData(_ data: Data) {
@@ -316,6 +358,13 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     public func stop() {
+        if case .awaitingInteractivePrompt(let pending) = phase {
+            let pid = pending.promptId
+            Task {
+                try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: pid, accepted: false)
+            }
+        }
+        stopPromptPolling()
         readerTask?.cancel()
         readerTask = nil
         outputCoalescer.reset()

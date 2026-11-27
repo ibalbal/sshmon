@@ -404,6 +404,25 @@ public final class BufferLine: CustomDebugStringConvertible {
         return 0
     }
 
+    /// Returns the cell count excluding trailing empty cells (`code == 0`) and trailing unstyled
+    /// ASCII spaces (`code == 32` with default attributes and no OSC 8 payload), used on the final
+    /// row of a logical paragraph during width reflow so shell `PROMPT_SP` / TUI space-padding does
+    /// not wrap into phantom blank continuation rows when narrowing.
+    func getReflowTrimmedLength () -> Int
+    {
+        for i in (0..<dataSize).reversed() {
+            let cell = data [i]
+            if cell.code == 0 {
+                continue
+            }
+            if cell.code == 32 && cell.attribute == CharData.defaultAttr && !cell.hasPayload {
+                continue
+            }
+            return i + Int(cell.width)
+        }
+        return 0
+    }
+
     /// Copies a range of CharData elements from another bufferline into this one
     /// - Parameters:
     ///  - src: the buffer line to copy from

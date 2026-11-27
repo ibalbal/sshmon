@@ -27,6 +27,7 @@ public final class SSHSFTPClient: @unchecked Sendable {
     let writeLock = NSLock()
     var nextRequestID: UInt32 = 1
     var closed = false
+    var handlesClosed = false
     var handshakeCompleted = false
     var supportsPosixRename = false
     var handshakeWaiter: CheckedContinuation<(UInt8, Data), Error>?
@@ -45,6 +46,8 @@ public final class SSHSFTPClient: @unchecked Sendable {
         self.process = process
         self.ownedConnection = ownedConnection
         _ = fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(writeHandle.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         startReaderLoop()
     }
 
@@ -311,9 +314,20 @@ public final class SSHSFTPClient: @unchecked Sendable {
 
     public func close() {
         failAllPending(with: SFTPError.disconnected)
-        try? writeHandle.close()
-        try? readHandle.close()
-        try? errorHandle?.close()
+        let shouldCloseHandles = lock.withLock { () -> Bool in
+            if handlesClosed { return false }
+            handlesClosed = true
+            return true
+        }
+        if shouldCloseHandles {
+            let readFD = readHandle.fileDescriptor
+            if readFD >= 0 {
+                _ = Darwin.shutdown(readFD, SHUT_RDWR)
+            }
+            try? writeHandle.close()
+            try? readHandle.close()
+            try? errorHandle?.close()
+        }
         if let process, process.isRunning {
             process.terminate()
         }

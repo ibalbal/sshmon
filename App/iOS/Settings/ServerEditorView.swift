@@ -105,6 +105,26 @@ struct ServerEditorSheet: View {
                             SecureField("私钥口令 Passphrase（选填）", text: $passphrase)
                         }
                     }
+                    ServerKeyVaultSection(
+                        authMethod: $authMethod,
+                        privateKeyPEM: $privateKeyPEM,
+                        passphrase: $passphrase,
+                        draftPassword: password,
+                        serverLabel: name.isEmpty ? host : name,
+                        makeDeployConnection: { overridePwd in
+                            let trimmedOverride = overridePwd?.trimmingCharacters(in: .newlines) ?? ""
+                            if !trimmedOverride.isEmpty {
+                                return buildNativeSSHConnection(overrideAuthMethod: "password", overridePassword: trimmedOverride)
+                            }
+                            return buildNativeSSHConnection(overrideAuthMethod: "automatic", overridePassword: nil)
+                        }
+                    )
+
+                    ServerConnectionTestSection(
+                        makeConnection: {
+                            buildNativeSSHConnection()
+                        }
+                    )
                 }
 
                 if !errorText.isEmpty {
@@ -171,10 +191,13 @@ struct ServerEditorSheet: View {
             authentication: authMethod,
             privateKeyPath: authMethod == .privateKey ? "keychain://inline" : "",
             usesSSHConfig: false,
-            connectionTimeoutSeconds: 30,
+            connectionTimeoutSeconds: existing?.connectionTimeoutSeconds ?? 30,
             jumpChannelID: channelKind == "jump" ? jumpID : nil,
             peerNodeID: (channelKind == "mesh_subnet" || isPeerSelf) ? peerNodeID.trimmingCharacters(in: .whitespaces) : nil,
-            isPeerSelfHost: isPeerSelf
+            isPeerSelfHost: isPeerSelf,
+            tunBypassPolicy: existing?.tunBypassPolicy ?? .inherit,
+            sshEngineMode: existing?.sshEngineMode ?? .native,
+            portForwards: existing?.portForwards ?? []
         )
 
         do {
@@ -183,5 +206,70 @@ struct ServerEditorSheet: View {
         } catch {
             errorText = error.localizedDescription
         }
+    }
+
+    private func buildNativeSSHConnection(
+        overrideAuthMethod: String? = nil,
+        overridePassword: String? = nil
+    ) -> Result<MobileNativeSSHConnectionPayload, MobileBridgeError> {
+        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let portNum = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 22
+
+        guard !trimmedHost.isEmpty, !trimmedUser.isEmpty else {
+            return .failure(.message("请先填写主机地址与 SSH 用户名。"))
+        }
+        guard (1...65535).contains(portNum) else {
+            return .failure(.message("端口号应在 1–65535 之间。"))
+        }
+
+        var jumpPayload: MobileNativeSSHJumpPayload?
+        if channelKind == "jump" {
+            guard let jid = jumpID,
+                  let jump = fleetStore.jumpChannels.first(where: { $0.id == jid }) else {
+                return .failure(.message("请先选择一个已配置的跳板机通道。"))
+            }
+            let jSec = MobileKeychainStore.shared.readJumpSecrets(jumpID: jump.id)
+            jumpPayload = MobileNativeSSHJumpPayload(
+                host: jump.host,
+                port: jump.port,
+                username: jump.username,
+                authMethod: jump.authentication.rawValue,
+                password: jSec.password,
+                privateKeyPEM: jSec.privateKeyPEM,
+                passphrase: jSec.passphrase
+            )
+        }
+
+        var resolvedPeerNodeID: String?
+        if channelKind == "mesh_subnet" {
+            let pid = peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !pid.isEmpty else {
+                return .failure(.message("请先选择或填写用于内网穿透的组网节点 ID。"))
+            }
+            resolvedPeerNodeID = pid
+        }
+
+        let effectiveAuthMethod = overrideAuthMethod ?? (authMethod == .privateKey ? "privateKey" : "password")
+        let effectivePassword = overridePassword ?? password
+        let includePrivateKey = effectiveAuthMethod != "password"
+        let serverID = (existing?.id ?? prefillID ?? UUID()).uuidString
+
+        return .success(
+            MobileNativeSSHConnectionPayload(
+                serverId: serverID,
+                host: trimmedHost,
+                port: portNum,
+                username: trimmedUser,
+                authMethod: effectiveAuthMethod,
+                password: effectivePassword,
+                privateKeyPEM: includePrivateKey ? privateKeyPEM : nil,
+                passphrase: includePrivateKey ? passphrase : nil,
+                timeoutSeconds: min(existing?.connectionTimeoutSeconds ?? 15, 30),
+                bypassTUN: false,
+                peerNodeId: resolvedPeerNodeID,
+                jump: jumpPayload
+            )
+        )
     }
 }

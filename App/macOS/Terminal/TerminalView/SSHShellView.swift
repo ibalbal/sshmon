@@ -12,7 +12,44 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         let paletteIsDark: Bool
     }
 
+    struct InProcessTerminalCallbacks {
+        var isRunning: () -> Bool
+        var sendData: ([UInt8]) -> Void
+        var resize: (Int, Int) -> Void
+        var terminate: () -> Void
+    }
+
+    var inProcessCallbacks: InProcessTerminalCallbacks?
     var appliedColorKey: AppliedColorKey?
+
+    var isSessionRunning: Bool {
+        process.running || (inProcessCallbacks?.isRunning() == true)
+    }
+
+    func stopActiveSession() {
+        if let callbacks = inProcessCallbacks {
+            inProcessCallbacks = nil
+            callbacks.terminate()
+        }
+        if process.running {
+            terminate()
+        }
+    }
+
+    func sendSessionBytes(_ data: ArraySlice<UInt8>) {
+        guard acceptsShellInput, !data.isEmpty else { return }
+        send(source: self, data: data)
+    }
+
+    func sendSessionBytes(_ bytes: [UInt8]) {
+        guard !bytes.isEmpty else { return }
+        sendSessionBytes(bytes[...])
+    }
+
+    func receiveInProcessOutput(_ bytes: [UInt8]) {
+        guard !bytes.isEmpty else { return }
+        dataReceived(slice: bytes[...])
+    }
     var acceptsShellInput = true
     var viewportChanged: ((Int, Bool) -> Void)?
     var selectionDidChange: ((Bool) -> Void)?
@@ -89,6 +126,8 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     static let winSizeCoalesceIntervalNs: UInt64 = 45_000_000
+    static let liveResizeNormalWinSizeDebounceNs: UInt64 = 160_000_000
+    static let liveResizeAlternateWinSizeDebounceNs: UInt64 = 95_000_000
     static let liveResizeHUDAutoHideDelay: DispatchTimeInterval = .milliseconds(450)
 
     let resizeWorkItems = ResizeWorkItemBox()
@@ -99,6 +138,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var isInteractiveDividerResizing = false {
         didSet {
             if oldValue && !isInteractiveDividerResizing {
+                flushPendingWindowSizeIfNeeded()
                 scheduleLiveResizeHUDAutoHide()
             }
         }
@@ -321,10 +361,13 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        if acceptsShellInput {
-            outgoingDataObserver?(data)
-            super.send(source: source, data: data)
+        guard acceptsShellInput else { return }
+        outgoingDataObserver?(data)
+        if let cb = inProcessCallbacks, cb.isRunning() {
+            cb.sendData(Array(data))
+            return
         }
+        super.send(source: source, data: data)
     }
 
     override func clipboardCopy(source: TerminalView, content: Data) {

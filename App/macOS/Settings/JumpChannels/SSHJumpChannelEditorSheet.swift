@@ -234,7 +234,7 @@ struct SSHJumpChannelEditorSheet: View {
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
         picker.showsHiddenFiles = true
-        picker.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        picker.directoryURL = model.defaultSSHDirectoryURL()
         picker.presentNonBlocking { response in
             guard response == .OK, let url = picker.url else { return }
             draft.identityFile = url.path
@@ -253,6 +253,31 @@ struct SSHJumpChannelEditorSheet: View {
         testTask = Task {
             defer { if testScope == scope { testing = false; testConnection = nil } }
             do {
+                if !SSHInProcessCoreRegistry.shared.isAvailable {
+                    _ = await model.meshController.ensureDaemonRunningIfNeeded(silent: true)
+                }
+                if let inProcess = try? InProcessSSHClient.current() {
+                    var config = channel.configuration()
+                    config.engineMode = .native
+                    let report = try await inProcess.testConnection(
+                        configuration: config,
+                        credentialStore: CredentialsStore(allowInteraction: true),
+                        interaction: { request in await model.presenter.respond(to: request, hostID: scope) },
+                        timeout: 30
+                    )
+                    guard !Task.isCancelled, testScope == scope else { return }
+                    if report.ok || report.authenticated {
+                        testSucceeded = true
+                        testResult = "跳板 SSH 认证通过（耗时 \(report.totalMs) ms）。现在可在「服务器集群」中将内网主机绑定到此通道。"
+                    } else {
+                        testSucceeded = false
+                        testResult = SSHOutputSanitizer.clean(report.error.isEmpty ? "跳板机认证失败。" : report.error)
+                    }
+                    return
+                }
+                #if SSHMON_MAS
+                throw InProcessSSHError.backendUnavailable
+                #else
                 guard let helper = SSHAppSupport.helperURL() else { throw SSHError.helperUnavailable }
                 let transport = try SSHInteractiveConnection(configuration: channel.configuration(), helperURL: helper) { request in
                     await model.presenter.respond(to: request, hostID: scope)
@@ -265,6 +290,7 @@ struct SSHJumpChannelEditorSheet: View {
                 testResult = result.credentialWarning
                     ? "跳板 SSH 认证通过（凭据未能写入钥匙串）。内网目标可达性将在连接具体服务器时验证。"
                     : "跳板 SSH 认证通过。现在可在「服务器集群」中将内网主机绑定到此通道。"
+                #endif
             } catch {
                 guard !Task.isCancelled, testScope == scope else { return }
                 testConnection?.cancel()

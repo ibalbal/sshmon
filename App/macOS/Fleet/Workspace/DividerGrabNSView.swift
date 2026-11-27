@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 final class DividerGrabNSView: NSView, FloatingDragExcluding {
     var onHoverChanged: ((Bool) -> Void)?
@@ -63,7 +64,11 @@ final class DividerGrabNSView: NSView, FloatingDragExcluding {
         guard let startX = startScreenX else { return }
         let delta = NSEvent.mouseLocation.x - startX
         NSCursor.resizeLeftRight.set()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         onDragDelta?(delta)
+        window?.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.commit()
     }
 
     override func mouseUp(with event: NSEvent) {

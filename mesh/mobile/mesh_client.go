@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,7 @@ func NewMeshMobileEngine(stateDir string) (*MeshMobileEngine, error) {
 	if stateDir == "" {
 		return nil, errors.New("stateDir is required")
 	}
+	netd.SetInProcessSandboxMode(true)
 	if err := netd.EnsureSecureDir(stateDir); err != nil {
 		return nil, err
 	}
@@ -69,6 +71,16 @@ func NewMeshMobileEngine(stateDir string) (*MeshMobileEngine, error) {
 		httpClient: &http.Client{Timeout: 12 * time.Second},
 		trustStore: ts,
 	}, nil
+}
+
+func defaultInProcessDeviceName() string {
+	if runtime.GOOS == "ios" {
+		return "iPhone"
+	}
+	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
+		return strings.TrimSpace(h)
+	}
+	return "Mac"
 }
 
 func (e *MeshMobileEngine) TrustStore() *HostKeyTrustStore {
@@ -176,6 +188,61 @@ func (e *MeshMobileEngine) writeSessionFile(bundle *AuthSessionBundle) error {
 	return netd.WriteSecureFile(sessionPath, raw)
 }
 
+func (e *MeshMobileEngine) startFreshDaemonLocked() (*netd.Daemon, error) {
+	d, err := netd.NewDaemon(netd.Config{
+		StateDir:         e.stateDir,
+		ControlSocket:    "",
+		SandboxInProcess: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if runtime.GOOS == "ios" {
+		// Mobile client node never exposes inbound host metrics, inbound PTY, or subnet forwarding.
+		_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+			AllowHostMetrics: false,
+			AllowHostPTY:     false,
+			ActAsConnector:   false,
+			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+		})
+	}
+	if err := d.Start(); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	e.daemon = d
+	return d, nil
+}
+
+// EnsureDaemon lazily initializes and starts the in-process netd.Daemon without creating any Unix socket.
+func (e *MeshMobileEngine) EnsureDaemon() (*netd.Daemon, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.daemon != nil {
+		return e.daemon, nil
+	}
+	return e.startFreshDaemonLocked()
+}
+
+func (e *MeshMobileEngine) getDaemonForPeer() (*netd.Daemon, error) {
+	e.mu.Lock()
+	if e.daemon != nil {
+		d := e.daemon
+		e.mu.Unlock()
+		return d, nil
+	}
+	// On macOS in-process mode, if a persisted session.json exists from a prior run, lazily resume daemon.
+	if runtime.GOOS != "ios" {
+		if _, err := os.Stat(filepath.Join(e.stateDir, "session.json")); err == nil {
+			d, serr := e.startFreshDaemonLocked()
+			e.mu.Unlock()
+			return d, serr
+		}
+	}
+	e.mu.Unlock()
+	return nil, nil
+}
+
 func (e *MeshMobileEngine) restartDaemonLocked(ctx context.Context, bundle *AuthSessionBundle) (*netd.Daemon, error) {
 	if e.daemon != nil {
 		_ = e.daemon.Close()
@@ -185,19 +252,22 @@ func (e *MeshMobileEngine) restartDaemonLocked(ctx context.Context, bundle *Auth
 		return nil, err
 	}
 	d, err := netd.NewDaemon(netd.Config{
-		StateDir:      e.stateDir,
-		ControlSocket: "",
+		StateDir:         e.stateDir,
+		ControlSocket:    "",
+		SandboxInProcess: true,
 	})
 	if err != nil {
 		return nil, err
 	}
-	// Mobile client node never exposes inbound host metrics, inbound PTY, or subnet forwarding.
-	_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
-		AllowHostMetrics: false,
-		AllowHostPTY:     false,
-		ActAsConnector:   false,
-		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
-	})
+	if runtime.GOOS == "ios" {
+		// Mobile client node never exposes inbound host metrics, inbound PTY, or subnet forwarding.
+		_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+			AllowHostMetrics: false,
+			AllowHostPTY:     false,
+			ActAsConnector:   false,
+			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+		})
+	}
 	if bundle != nil && bundle.ServerPublicKey != "" {
 		if spk, perr := netd.DecodeEd25519PublicKey(bundle.ServerPublicKey); perr == nil {
 			d.SetServerPublicKey(spk)
@@ -224,7 +294,7 @@ func (e *MeshMobileEngine) restartDaemonLocked(ctx context.Context, bundle *Auth
 	return d, nil
 }
 
-func (e *MeshMobileEngine) authenticate(ctx context.Context, isRegister bool, serverURL, username, password, deviceName string) (*AuthSessionBundle, error) {
+func (e *MeshMobileEngine) authenticate(ctx context.Context, isRegister bool, serverURL, username, password, totpCode, deviceName string) (*AuthSessionBundle, error) {
 	normURL, err := normalizeMeshServerURL(serverURL)
 	if err != nil {
 		return nil, err
@@ -234,7 +304,7 @@ func (e *MeshMobileEngine) authenticate(ctx context.Context, isRegister bool, se
 		return nil, errors.New("请输入账号与密码")
 	}
 	if strings.TrimSpace(deviceName) == "" {
-		deviceName = "iPhone"
+		deviceName = defaultInProcessDeviceName()
 	}
 	route := "/api/v1/auth/login"
 	if isRegister {
@@ -244,6 +314,7 @@ func (e *MeshMobileEngine) authenticate(ctx context.Context, isRegister bool, se
 	if err := e.doJSON(ctx, normURL, "", http.MethodPost, route, proto.AuthRequest{
 		Username: username,
 		Password: password,
+		TOTPCode: strings.TrimSpace(totpCode),
 	}, &authResp); err != nil {
 		return nil, err
 	}
@@ -269,11 +340,19 @@ func (e *MeshMobileEngine) authenticate(ctx context.Context, isRegister bool, se
 }
 
 func (e *MeshMobileEngine) Login(ctx context.Context, serverURL, username, password, deviceName string) (*AuthSessionBundle, error) {
-	return e.authenticate(ctx, false, serverURL, username, password, deviceName)
+	return e.authenticate(ctx, false, serverURL, username, password, "", deviceName)
+}
+
+func (e *MeshMobileEngine) LoginWithTOTP(ctx context.Context, serverURL, username, password, totpCode, deviceName string) (*AuthSessionBundle, error) {
+	return e.authenticate(ctx, false, serverURL, username, password, totpCode, deviceName)
 }
 
 func (e *MeshMobileEngine) Register(ctx context.Context, serverURL, username, password, deviceName string) (*AuthSessionBundle, error) {
-	return e.authenticate(ctx, true, serverURL, username, password, deviceName)
+	return e.authenticate(ctx, true, serverURL, username, password, "", deviceName)
+}
+
+func (e *MeshMobileEngine) RegisterWithTOTP(ctx context.Context, serverURL, username, password, totpCode, deviceName string) (*AuthSessionBundle, error) {
+	return e.authenticate(ctx, true, serverURL, username, password, totpCode, deviceName)
 }
 
 // RestoreSession resumes an authenticated Mesh session using Keychain-stored tokens from Swift.
@@ -284,7 +363,7 @@ func (e *MeshMobileEngine) RestoreSession(ctx context.Context, bundle AuthSessio
 	}
 	bundle.ServerURL = normURL
 	if strings.TrimSpace(bundle.DeviceName) == "" {
-		bundle.DeviceName = "iPhone"
+		bundle.DeviceName = defaultInProcessDeviceName()
 	}
 
 	// Refresh JWT proactively if expiring within 90s
@@ -458,9 +537,10 @@ func (e *MeshMobileEngine) RedeemShare(ctx context.Context, serverURL, code stri
 
 // DialSubnetTCP opens a fail-closed SUBNET_TCP stream over P2P QUIC or Zero-Knowledge Relay.
 func (e *MeshMobileEngine) DialSubnetTCP(ctx context.Context, peerID, targetAddr string) (net.Conn, error) {
-	e.mu.Lock()
-	d := e.daemon
-	e.mu.Unlock()
+	d, derr := e.getDaemonForPeer()
+	if derr != nil {
+		return nil, derr
+	}
 	if d == nil {
 		return nil, errors.New("组网引擎未登录，无法建立内网穿透连接")
 	}
@@ -481,11 +561,89 @@ func (e *MeshMobileEngine) DialSubnetTCP(ctx context.Context, peerID, targetAddr
 	}, nil
 }
 
+// OpenPeerSFTP opens a zero-sshd PEER_SFTP stream directly to a Mesh node.
+func (e *MeshMobileEngine) OpenPeerSFTP(ctx context.Context, peerID string) (io.ReadWriteCloser, error) {
+	d, derr := e.getDaemonForPeer()
+	if derr != nil {
+		return nil, derr
+	}
+	if d == nil {
+		return nil, errors.New("组网引擎未登录，无法建立节点直连 SFTP")
+	}
+	stream, _, err := d.OpenPeerStream(ctx, strings.TrimSpace(peerID), proto.StreamOpenRequest{
+		Kind: proto.StreamPeerSFTP,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+// DispatchControlHTTP executes a local /v1/* control request directly against the embedded netd.Daemon
+// in-process with zero Unix sockets and zero child processes.
+func (e *MeshMobileEngine) DispatchControlHTTP(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete:
+	default:
+		return 0, nil, fmt.Errorf("unsupported meshControl HTTP method %q", method)
+	}
+	path = strings.TrimSpace(path)
+	if !strings.HasPrefix(path, "/v1/") {
+		return 0, nil, fmt.Errorf("meshControl path must start with /v1/, got %q", path)
+	}
+	if strings.HasPrefix(path, "/v1/bridge/") || strings.HasPrefix(path, "/v1/ssh/bridge/") {
+		return 0, nil, errors.New("hijacked bridge endpoints are not supported via meshControl")
+	}
+	d, err := e.EnsureDaemon()
+	if err != nil {
+		return 0, nil, err
+	}
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://inprocess"+path, bodyReader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := &inMemResponseWriter{header: make(http.Header)}
+	d.ControlHandler().ServeHTTP(rec, req)
+	code := rec.code
+	if code == 0 {
+		code = http.StatusOK
+	}
+	return code, rec.body.Bytes(), nil
+}
+
+type inMemResponseWriter struct {
+	header http.Header
+	code   int
+	body   bytes.Buffer
+}
+
+func (w *inMemResponseWriter) Header() http.Header { return w.header }
+func (w *inMemResponseWriter) WriteHeader(statusCode int) {
+	if w.code == 0 {
+		w.code = statusCode
+	}
+}
+func (w *inMemResponseWriter) Write(p []byte) (int, error) {
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return w.body.Write(p)
+}
+
 // StreamPeerMetrics streams live SM2 frames directly from a peer node without sshd.
 func (e *MeshMobileEngine) StreamPeerMetrics(ctx context.Context, peerID string, onLine func(line string)) error {
-	e.mu.Lock()
-	d := e.daemon
-	e.mu.Unlock()
+	d, derr := e.getDaemonForPeer()
+	if derr != nil {
+		return derr
+	}
 	if d == nil {
 		return errors.New("组网引擎未登录，无法拉取节点实时采集流")
 	}
@@ -520,9 +678,10 @@ func (e *MeshMobileEngine) StreamPeerMetrics(ctx context.Context, peerID string,
 
 // OpenPeerPTY opens an interactive zero-sshd PEER_PTY shell to a Mesh node.
 func (e *MeshMobileEngine) OpenPeerPTY(ctx context.Context, peerID string, cols, rows int, term string) (*TerminalSession, error) {
-	e.mu.Lock()
-	d := e.daemon
-	e.mu.Unlock()
+	d, derr := e.getDaemonForPeer()
+	if derr != nil {
+		return nil, derr
+	}
 	if d == nil {
 		return nil, errors.New("组网引擎未登录，无法建立节点直连终端")
 	}

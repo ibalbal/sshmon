@@ -175,6 +175,9 @@ struct CacheSignature: Hashable {
     let fontName: String
     let fontSize: Double
     let isAltBuffer: Bool
+    let clearsDefaultBg: Bool
+    let bgColorSIMD: SIMD4<Float>
+    let fgColorSIMD: SIMD4<Float>
     let kittyStamp: KittyCacheStamp
 }
 
@@ -212,7 +215,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     private var atlasResetHandled = false
     private var cursorBlinkTimer: Timer?
     private var cursorBlinkOn = true
-    private let frameSemaphore = DispatchSemaphore(value: 1)
+    private let frameSemaphore = DispatchSemaphore(value: 3)
+    private var lastPresentedDrawableSize: CGSize = .zero
     private var pendingRedraw = false
     private let redrawLock = NSLock()
 #if DEBUG
@@ -317,16 +321,25 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             }
         }
 #endif
-        if frameSemaphore.wait(timeout: .now()) != .success {
-            markPendingRedraw()
-            return
-        }
         guard let terminalView = terminalView else {
-            frameSemaphore.signal()
             return
         }
         let scale = terminalView.backingScaleFactor()
-        view.drawableSize = CGSize(width: view.bounds.width * scale, height: view.bounds.height * scale)
+        let targetDrawableSize = CGSize(
+            width: max(1, round(view.bounds.width * scale)),
+            height: max(1, round(view.bounds.height * scale))
+        )
+        let isDrawableResize = targetDrawableSize != lastPresentedDrawableSize
+        let waitTimeout: DispatchTime = (isDrawableResize && view.presentsWithTransaction)
+            ? (.now() + .milliseconds(16))
+            : .now()
+        if frameSemaphore.wait(timeout: waitTimeout) != .success {
+            markPendingRedraw()
+            return
+        }
+        if view.drawableSize != targetDrawableSize {
+            view.drawableSize = targetDrawableSize
+        }
         let cursorStyle = terminalView.terminal.options.cursorStyle
         let shouldBlink = isBlinkStyle(cursorStyle) && !terminalView.terminal.displayCursorHidden
         updateCursorBlinkTimer(shouldBlink: shouldBlink)
@@ -385,11 +398,15 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             debugLastLogTime = now
         }
 #endif
-        let bgColor = colorToSIMD(terminalView.nativeBackgroundColor)
-        passDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(Double(bgColor.x),
-                                                                         Double(bgColor.y),
-                                                                         Double(bgColor.z),
-                                                                         Double(bgColor.w))
+        if terminalView.clearsDefaultBackground {
+            passDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+        } else {
+            let bgColor = colorToSIMD(terminalView.nativeBackgroundColor)
+            passDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(Double(bgColor.x),
+                                                                             Double(bgColor.y),
+                                                                             Double(bgColor.z),
+                                                                             Double(bgColor.w))
+        }
         passDescriptor.colorAttachments[0].loadAction = .clear
 
 #if canImport(os)
@@ -522,9 +539,17 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             os_signpost(.begin, log: MetalTerminalRenderer.profileLog, name: "Metal.Commit", signpostID: commitID)
         }
 #endif
-        commandBuffer.present(drawable)
-        bufferPool.commit(commandBuffer: commandBuffer)
-        commandBuffer.commit()
+        if view.presentsWithTransaction {
+            bufferPool.commit(commandBuffer: commandBuffer)
+            commandBuffer.commit()
+            commandBuffer.waitUntilScheduled()
+            drawable.present()
+        } else {
+            commandBuffer.present(drawable)
+            bufferPool.commit(commandBuffer: commandBuffer)
+            commandBuffer.commit()
+        }
+        lastPresentedDrawableSize = targetDrawableSize
 #if canImport(os)
         if MetalTerminalRenderer.profileEnabled {
             os_signpost(.end, log: MetalTerminalRenderer.profileLog, name: "Metal.Commit", signpostID: commitID)
@@ -611,6 +636,9 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                                        fontName: terminalView.fontSet.normal.fontName,
                                        fontSize: Double(terminalView.fontSet.normal.pointSize),
                                        isAltBuffer: isAltBuffer,
+                                       clearsDefaultBg: terminalView.clearsDefaultBackground,
+                                       bgColorSIMD: colorToSIMD(terminalView.nativeBackgroundColor),
+                                       fgColorSIMD: colorToSIMD(terminalView.nativeForegroundColor),
                                        kittyStamp: kittyStamp)
         let signatureChanged = signature != cacheSignature
         if signatureChanged {

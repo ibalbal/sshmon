@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import SSHMonCore
+import SSHMonSSHMac
 
 struct ServerInspectorAuthSection: View {
     var model: AppModel
@@ -14,6 +15,7 @@ struct ServerInspectorAuthSection: View {
         VStack(alignment: .leading, spacing: 12) {
             if !(draft.isPeerSelfHost && draft.peerNodeID != nil) {
                 authenticationGroup
+                ServerInspectorKeyVaultSection(model: model, draft: $draft, password: password)
             }
             sessionRecoveryGroup
         }
@@ -21,7 +23,14 @@ struct ServerInspectorAuthSection: View {
 
     private var authenticationGroup: some View {
         let optionalInConfig = draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil
-        return SettingsInspectorGroup("身份认证 (OpenSSH)") {
+        let authTitle: String = {
+            #if SSHMON_MAS
+            return "身份认证（内建引擎）"
+            #else
+            return draft.sshEngineMode == .native ? "身份认证（原生引擎）" : "身份认证 (OpenSSH)"
+            #endif
+        }()
+        return SettingsInspectorGroup(authTitle) {
             SettingsSegmentedBar(
                 options: [
                     (label: "账号密码", value: AuthenticationMethod.password),
@@ -69,25 +78,47 @@ struct ServerInspectorAuthSection: View {
             } else if draft.authentication == .privateKey {
                 SettingsCardDivider()
 
-                SettingsInspectorRow("私钥路径") {
-                    HStack(spacing: 6) {
-                        SettingsTextInput(
-                            title: "~/.ssh/id_ed25519",
-                            text: $draft.privateKeyPath,
-                            monospaced: true,
-                            invalid: invalidInput == .privateKey
-                        )
-                        .frame(width: 130)
+                if draft.usesKeychainPrivateKey {
+                    SettingsInspectorRow("私钥来源") {
+                        HStack(spacing: 8) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "key.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(MonitorColor.mint)
+                                SettingsTagPill(text: "钥匙串内建私钥", tint: MonitorColor.mint)
+                            }
+                            Button("更换本地文件…") { choosePrivateKey() }
+                                .controlSize(.small)
+                                .fixedSize()
+                        }
+                    }
 
-                        Button("选择…") { choosePrivateKey() }
-                            .controlSize(.small)
-                            .fixedSize()
+                    SettingsNote(text: "私钥已安全存储在 macOS 钥匙串中，沙盒内免磁盘授权即可持久连接。", icon: "lock.shield")
+                } else {
+                    SettingsInspectorRow("私钥路径") {
+                        HStack(spacing: 6) {
+                            SettingsTextInput(
+                                title: "~/.ssh/id_ed25519",
+                                text: $draft.privateKeyPath,
+                                monospaced: true,
+                                invalid: invalidInput == .privateKey
+                            )
+                            .frame(width: 130)
+
+                            Button("选择…") { choosePrivateKey() }
+                                .controlSize(.small)
+                                .fixedSize()
+                        }
+                    }
+
+                    if draft.privateKeyBookmarkBase64 != nil {
+                        SettingsNote(text: "已为该私钥文件保存安全作用域书签；加密口令首次连接时可存入钥匙串。", icon: "checkmark.shield")
+                    } else {
+                        SettingsNote(text: "点击「选择…」授权本地私钥文件，或直接在下方生成钥匙串 Ed25519 密钥。", icon: "lock.shield")
                     }
                 }
-
-                SettingsNote(text: "原地引用私钥；加密口令首次连接时可选择存入钥匙串。", icon: "lock.shield")
             } else {
-                SettingsNote(text: "自动使用当前会话 ssh-agent 密钥或 ~/.ssh/config IdentityFile。", icon: "lock.shield")
+                SettingsNote(text: "自动使用当前会话 ssh-agent 密钥或可用身份凭据。", icon: "lock.shield")
             }
         }
     }
@@ -155,10 +186,11 @@ struct ServerInspectorAuthSection: View {
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
         picker.showsHiddenFiles = true
-        picker.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        picker.directoryURL = model.defaultSSHDirectoryURL()
         picker.presentNonBlocking { response in
             guard response == .OK, let url = picker.url else { return }
             draft.privateKeyPath = url.path
+            draft.privateKeyBookmarkBase64 = try? CredentialsStore.makeSecurityScopedBookmarkBase64(for: url)
         }
     }
 }

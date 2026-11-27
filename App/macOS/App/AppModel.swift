@@ -47,6 +47,7 @@ final class AppModel {
     var terminalSessions: [SSHTerminalSession] = []
     var sftpSessions: [UUID: SSHSFTPSession] = [:]
     var activeTerminalByHost: [UUID: UUID] = [:]
+    var portForwardStatusesByServer: [UUID: [SSHPortForwardStatus]] = [:]
     @ObservationIgnored var nextTerminalInstanceByHost: [UUID: Int] = [:]
     @ObservationIgnored private var lastMeshStatusSignature: String?
     @ObservationIgnored var strip: MultiHostStripController?
@@ -83,6 +84,9 @@ final class AppModel {
          initialServers: [ServerDefinition]? = nil) {
         self.isDemo = isDemo
         self.defaults = customDefaults
+        if !isDemo && autoLaunchMeshDaemon && customMeshController == nil {
+            MacInProcessCoreBridge.bootstrapIfNeeded()
+        }
         panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : customDefaults)
         defaultPanelPreferences = panelPreferences.defaultPreferences
         services = MonitoringServices(isDemo: isDemo, sharedDirectory: sharedDirectory)
@@ -274,7 +278,13 @@ final class AppModel {
             self.panelPreferencesRevision &+= 1
         }
         state.persistenceWarning = services.persistenceWarning
-        let connection = ConnectionController(model: state, presenter: presenter)
+        let connection = ConnectionController(
+            model: state,
+            presenter: presenter,
+            onPortForwardStatusesChanged: { [weak self] serverID, statuses in
+                self?.portForwardStatusesByServer[serverID] = statuses
+            }
+        )
         let panel = FloatingPanelController(model: state)
         panel.hostStateProvider = { [weak self] hostID in self?.states[hostID] }
         panel.availableServersProvider = { [weak self] in self?.orderedDockServers ?? [] }
@@ -369,6 +379,7 @@ final class AppModel {
         sftpSessions.removeAll()
         activeTerminalByHost.removeAll()
         nextTerminalInstanceByHost.removeAll()
+        portForwardStatusesByServer.removeAll()
         pendingPasswords.discardAll()
         pendingPasswordsRevision &+= 1
         for state in states.values { state.isShuttingDown = true }

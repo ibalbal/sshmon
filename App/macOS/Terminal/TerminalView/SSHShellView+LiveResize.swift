@@ -5,7 +5,7 @@ import SwiftTerm
 
 extension SSHShellView {
     var isPtyRunningForWinSize: Bool {
-        process.running || simulateRunningProcessForWinSizeTesting
+        process.running || (inProcessCallbacks?.isRunning() == true) || simulateRunningProcessForWinSizeTesting
     }
 
     func applyPtyWindowSizeNow() {
@@ -14,7 +14,9 @@ extension SSHShellView {
         guard isPtyRunningForWinSize else { return }
         lastWinSizeSentNs = DispatchTime.now().uptimeNanoseconds
         var size = getWindowSize()
-        if process.running {
+        if let cb = inProcessCallbacks, cb.isRunning() {
+            cb.resize(Int(size.ws_col), Int(size.ws_row))
+        } else if process.running {
             _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: process.childfd, windowSize: &size)
         }
         winSizeApplyCountForTesting &+= 1
@@ -38,18 +40,46 @@ extension SSHShellView {
         }
     }
 
+    var isInInteractiveLiveResize: Bool {
+        inLiveResize || isInteractiveDividerResizing || (window?.inLiveResize == true)
+    }
+
     func handleTerminalSizeChanged(newCols: Int, newRows: Int) {
         processDelegate?.sizeChanged(source: self, newCols: newCols, newRows: newRows)
-        if inLiveResize || isInteractiveDividerResizing {
+        if scrollbackDistance != lastNotifiedScrollback {
+            notifyViewport()
+        }
+        let interactiveResize = isInInteractiveLiveResize
+        if interactiveResize {
             showLiveResizeHUD(cols: newCols, rows: newRows)
         }
         guard isPtyRunningForWinSize else { return }
+
+        if interactiveResize {
+            // Trailing quiet-period debounce (iTerm2 pattern): while the user actively drags the
+            // window border or column/split divider, local SwiftTerm reflows at 60/120fps on every
+            // frame while PTY SIGWINCH is deferred until motion pauses (or drag ends via flush),
+            // preventing delayed remote zsh/prompt/CLI cursor-up + ESC[J redraws from fighting local reflow.
+            resizeWorkItems.pendingWinSize?.cancel()
+            let debounceNs = isAlternateScreen
+                ? Self.liveResizeAlternateWinSizeDebounceNs
+                : Self.liveResizeNormalWinSizeDebounceNs
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.resizeWorkItems.pendingWinSize = nil
+                self.applyPtyWindowSizeNow()
+            }
+            resizeWorkItems.pendingWinSize = item
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + .nanoseconds(Int(debounceNs)),
+                execute: item
+            )
+            return
+        }
+
         let nowNs = DispatchTime.now().uptimeNanoseconds
         let elapsedNs = nowNs >= lastWinSizeSentNs ? (nowNs - lastWinSizeSentNs) : Self.winSizeCoalesceIntervalNs
-        if !inLiveResize
-            && !isInteractiveDividerResizing
-            && elapsedNs >= Self.winSizeCoalesceIntervalNs
-            && resizeWorkItems.pendingWinSize == nil {
+        if elapsedNs >= Self.winSizeCoalesceIntervalNs && resizeWorkItems.pendingWinSize == nil {
             applyPtyWindowSizeNow()
             return
         }

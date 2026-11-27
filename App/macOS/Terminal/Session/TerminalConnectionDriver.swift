@@ -8,14 +8,16 @@ import SSHMonSSHMac
 final class TerminalConnectionDriver {
     let server: ServerDefinition
     let jumpHost: SSHJumpChannel?
-    private let presenter: AuthenticationPresenter
-    private let authenticationScope = UUID()
-    private let useSavedCredentials: () -> Bool
+    let presenter: AuthenticationPresenter
+    let authenticationScope = UUID()
+    let useSavedCredentials: () -> Bool
     private let netdURLProvider: () -> URL?
     private let meshControlSocketProvider: () -> String?
     private let ensureMeshDaemonReady: () async -> Bool
 
     private(set) var connection: SSHInteractiveConnection?
+    private(set) var nativeHandle: NativeSSHTerminalSessionHandle?
+    var inProcessSession: InProcessSSHTerminalSession?
     private(set) var generation = UUID()
     private(set) var ptySessionID = UUID().uuidString.lowercased()
     private var connectTask: Task<Void, Never>?
@@ -55,11 +57,13 @@ final class TerminalConnectionDriver {
         stopLatencyMonitoring()
         presenter.cancel(hostID: authenticationScope)
         terminal.acceptsShellInput = false
-        if terminal.process.running {
-            terminal.terminate()
-        }
+        terminal.stopActiveSession()
+        inProcessSession?.close()
+        inProcessSession = nil
         connection?.cancel()
         connection = nil
+        nativeHandle?.cancel()
+        nativeHandle = nil
     }
 
     func stopLatencyMonitoring() {
@@ -69,8 +73,12 @@ final class TerminalConnectionDriver {
     }
 
     func disconnectActiveConnection() {
+        inProcessSession?.close()
+        inProcessSession = nil
         connection?.cancel()
         connection = nil
+        nativeHandle?.cancel()
+        nativeHandle = nil
     }
 
     func startConnection(
@@ -79,7 +87,8 @@ final class TerminalConnectionDriver {
         allowsAuthenticationInteraction: Bool = true,
         syncViewportBeforeStart: @escaping @MainActor () -> Void,
         onConnected: @escaping @MainActor (_ credentialWarning: Bool) -> Void,
-        onFailed: @escaping @MainActor (_ errorMessage: String) -> Void
+        onFailed: @escaping @MainActor (_ errorMessage: String) -> Void,
+        onDisconnected: (@MainActor (_ exitCode: Int32, _ errorMessage: String?) -> Void)? = nil
     ) {
         let current = UUID()
         generation = current
@@ -89,6 +98,37 @@ final class TerminalConnectionDriver {
         connectTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
+                let preferInProcess: Bool
+                #if SSHMON_MAS
+                preferInProcess = true
+                #else
+                preferInProcess = self.isPeerDirect || self.server.sshEngineMode == .native
+                #endif
+
+                if preferInProcess {
+                    if !SSHInProcessCoreRegistry.shared.isAvailable {
+                        _ = await self.ensureMeshDaemonReady()
+                    }
+                    guard !Task.isCancelled, self.generation == current else { return }
+                    if SSHInProcessCoreRegistry.shared.isAvailable {
+                        try self.startInProcessConnection(
+                            generation: current,
+                            terminal: terminal,
+                            focusOnConnect: focusOnConnect,
+                            allowsAuthenticationInteraction: allowsAuthenticationInteraction,
+                            syncViewportBeforeStart: syncViewportBeforeStart,
+                            onConnected: onConnected,
+                            onFailed: onFailed,
+                            onDisconnected: onDisconnected
+                        )
+                        return
+                    }
+                    #if SSHMON_MAS
+                    throw InProcessSSHError.backendUnavailable
+                    #endif
+                }
+
+                #if !SSHMON_MAS
                 if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
                     guard MeshNodeIDValidator.isValid(peerNodeID) else {
                         throw SSHError.invalidConfiguration("组网节点标识格式无效。")
@@ -115,6 +155,67 @@ final class TerminalConnectionDriver {
                         environment: environment
                     )
                     guard terminal.process.running else { throw SSHError.connectionFailed }
+                    onConnected(false)
+                    if focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
+                    return
+                }
+
+                if self.server.sshEngineMode == .native {
+                    let ready = await self.ensureMeshDaemonReady()
+                    let resolvedNetdURL = self.netdURLProvider() ?? SSHAppSupport.netdURL()
+                    let resolvedControlSocket = self.meshControlSocketProvider()
+                    guard ready,
+                          let netdURL = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netdURL.path),
+                          let controlSocket = resolvedControlSocket, !controlSocket.isEmpty else {
+                        throw SSHError.localPreparationFailed("内建原生 SSH 引擎守护进程（sshmon-netd）尚未就绪。")
+                    }
+                    let directBypassTUN = self.server.peerNodeID == nil
+                        && self.server.tunBypassPolicy.resolvesToBypass(globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled())
+                    let allowSaved = self.useSavedCredentials()
+                    var configuration = self.server.sshConfiguration(
+                        useSavedCredentials: allowSaved,
+                        allowsAuthenticationInteraction: allowsAuthenticationInteraction,
+                        jumpHost: self.jumpHost,
+                        netdURL: netdURL,
+                        meshControlSocket: controlSocket,
+                        bypassTUN: directBypassTUN
+                    )
+                    configuration.jumpUsesSavedCredentials = allowSaved
+                    syncViewportBeforeStart()
+                    let initialCols = max(20, terminal.getTerminal().cols)
+                    let initialRows = max(5, terminal.getTerminal().rows)
+                    let presenter = self.presenter
+                    let scope = self.authenticationScope
+                    let launch = try await NativeSSHTerminalLauncher.prepare(
+                        configuration: configuration,
+                        netdURL: netdURL,
+                        controlSocket: controlSocket,
+                        cols: initialCols,
+                        rows: initialRows,
+                        credentialStore: CredentialsStore(allowInteraction: allowsAuthenticationInteraction)
+                    ) { request in
+                        guard allowsAuthenticationInteraction else { return .requireUserInteraction }
+                        return await presenter.respond(to: request, hostID: scope)
+                    }
+                    guard !Task.isCancelled, self.generation == current else {
+                        launch.handle.cancel()
+                        return
+                    }
+                    self.nativeHandle = launch.handle
+                    syncViewportBeforeStart()
+                    let envArray = launch.environment
+                        .sorted { $0.key < $1.key }
+                        .map { "\($0.key)=\($0.value)" }
+                    terminal.startProcess(
+                        executable: launch.executablePath,
+                        args: launch.arguments,
+                        environment: envArray
+                    )
+                    guard terminal.process.running else {
+                        launch.handle.cancel()
+                        self.nativeHandle = nil
+                        throw SSHError.connectionFailed
+                    }
                     onConnected(false)
                     if focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
                     return
@@ -166,10 +267,12 @@ final class TerminalConnectionDriver {
                 guard terminal.process.running else { throw SSHError.connectionFailed }
                 onConnected(launch.credentialWarning)
                 if focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
+                #endif
             } catch {
                 guard !Task.isCancelled, self.generation == current else { return }
                 self.stopLatencyMonitoring()
                 self.disconnectActiveConnection()
+                terminal.inProcessCallbacks = nil
                 terminal.acceptsShellInput = false
                 let cleaned = SSHOutputSanitizer.clean(error.localizedDescription)
                 onFailed(cleaned)
@@ -207,17 +310,24 @@ final class TerminalConnectionDriver {
 
                 var measured: Int?
                 var measuredLinkType: MeshLinkType?
-                if let peerNodeID = self.server.peerNodeID,
-                   let sock = self.meshControlSocketProvider(),
-                   !sock.isEmpty {
-                    if let runtime = try? await MeshIPCClient(socketPath: sock).pingPeer(nodeID: peerNodeID, timeout: 3) {
-                        measuredLinkType = runtime.linkType
-                        if runtime.rttMillis > 0 {
-                            measured = Int(runtime.rttMillis)
+                if let peerNodeID = self.server.peerNodeID {
+                    if SSHInProcessCoreRegistry.shared.isAvailable {
+                        if let runtime = try? await InProcessMeshIPCClient().pingPeer(nodeID: peerNodeID, timeout: 3) {
+                            measuredLinkType = runtime.linkType
+                            if runtime.rttMillis > 0 { measured = Int(runtime.rttMillis) }
+                        }
+                    } else if let sock = self.meshControlSocketProvider(), !sock.isEmpty {
+                        if let runtime = try? await MeshIPCClient(socketPath: sock).pingPeer(nodeID: peerNodeID, timeout: 3) {
+                            measuredLinkType = runtime.linkType
+                            if runtime.rttMillis > 0 { measured = Int(runtime.rttMillis) }
                         }
                     }
                 }
-                if measured == nil, let activeConn = self.connection {
+                if measured == nil, let activeInProcess = self.inProcessSession {
+                    measured = await activeInProcess.measureRTT()
+                } else if measured == nil, let activeHandle = self.nativeHandle {
+                    measured = await activeHandle.measureRTT()
+                } else if measured == nil, let activeConn = self.connection {
                     measured = await activeConn.measureRoundTripLatencyMilliseconds()
                 }
                 guard !Task.isCancelled, self.generation == expectedGen, isConnected() else { return }
@@ -234,12 +344,54 @@ final class TerminalConnectionDriver {
     ) {
         guard isConnected() else { return }
         if isPeerDirect {
-            // `sshmon-netd attach-pty` transparently reconnects and resumes the remote PTY session
-            // while the local attach process stays alive; only treat it as broken if it exited.
-            guard !terminal.process.running else { return }
+            guard !terminal.isSessionRunning else { return }
             stopLatencyMonitoring()
             terminal.acceptsShellInput = false
             onBroken("网络变化或休眠导致直连终端中断，按回车重连。")
+            return
+        }
+        if let activeInProcess = inProcessSession {
+            let expectedGeneration = generation
+            wakeCheckTask?.cancel()
+            wakeCheckTask = Task { @MainActor [weak self] in
+                if settleDelay > .zero {
+                    do { try await Task.sleep(for: settleDelay) } catch { return }
+                }
+                guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
+                let rttAlive = (await activeInProcess.measureRTT(timeoutMs: 3_000)) != nil
+                guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
+                let alive = rttAlive && terminal.isSessionRunning
+                guard !alive else { return }
+                self.stopLatencyMonitoring()
+                terminal.acceptsShellInput = false
+                terminal.stopActiveSession()
+                self.disconnectActiveConnection()
+                onBroken("网络变化或休眠导致会话中断，按回车重连。")
+            }
+            return
+        }
+        if let activeHandle = nativeHandle {
+            let expectedGeneration = generation
+            wakeCheckTask?.cancel()
+            wakeCheckTask = Task { @MainActor [weak self] in
+                if settleDelay > .zero {
+                    do {
+                        try await Task.sleep(for: settleDelay)
+                    } catch {
+                        return
+                    }
+                }
+                guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
+                let rttAlive = (await activeHandle.measureRTT(timeoutMs: 3_000)) != nil
+                guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
+                let alive = rttAlive && terminal.isSessionRunning
+                guard !alive else { return }
+                self.stopLatencyMonitoring()
+                terminal.acceptsShellInput = false
+                terminal.stopActiveSession()
+                self.disconnectActiveConnection()
+                onBroken("网络变化或休眠导致会话中断，按回车重连。")
+            }
             return
         }
         guard let currentConnection = connection else { return }
@@ -256,11 +408,11 @@ final class TerminalConnectionDriver {
             guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
             let muxAlive = await currentConnection.checkAlive()
             guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-            let alive = muxAlive && terminal.process.running
+            let alive = muxAlive && terminal.isSessionRunning
             guard !alive else { return }
             self.stopLatencyMonitoring()
             terminal.acceptsShellInput = false
-            if terminal.process.running { terminal.terminate() }
+            terminal.stopActiveSession()
             self.disconnectActiveConnection()
             onBroken("网络变化或休眠导致会话中断，按回车重连。")
         }

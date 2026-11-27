@@ -1,0 +1,193 @@
+import Foundation
+import SSHMonCore
+import SSHMonMobileCore
+import SSHMonSSHMac
+
+final class MacInProcessCoreBridge: SSHInProcessCoreBackend, @unchecked Sendable {
+    static let shared = MacInProcessCoreBridge()
+
+    private let lock = NSLock()
+    private var initializedStateDirectory: String?
+
+    private init() {}
+
+    static func defaultStateDirectory() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("SSHMon/mesh-inproc", isDirectory: true)
+    }
+
+    @discardableResult
+    static func bootstrapIfNeeded(stateDirectory: URL? = nil) -> Bool {
+        if stateDirectory == nil,
+           let existing = SSHInProcessCoreRegistry.shared.backend,
+           !(existing is MacInProcessCoreBridge) {
+            return true
+        }
+        let targetURL = stateDirectory ?? defaultStateDirectory()
+        do {
+            try shared.initialize(stateDirectory: targetURL.path)
+            SSHInProcessCoreRegistry.shared.backend = shared
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - SSHInProcessCoreBackend
+
+    func initialize(stateDirectory: String) throws {
+        lock.lock()
+        if initializedStateDirectory == stateDirectory {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+
+        let fm = FileManager.default
+        let dirURL = URL(fileURLWithPath: stateDirectory, isDirectory: true)
+        try fm.createDirectory(
+            at: dirURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dirURL.path)
+
+        let raw = consumeCString {
+            stateDirectory.withCString { SMMobile_Init($0) }
+        }
+        struct InitResponse: Decodable {
+            var ok: Bool?
+            var error: String?
+        }
+        if let decoded = try? JSONDecoder().decode(InitResponse.self, from: Data(raw.utf8)),
+           decoded.ok == false {
+            throw InProcessSSHError.bridgeError(decoded.error ?? "内建进程内 SSH 引擎初始化失败。")
+        }
+
+        lock.lock()
+        initializedStateDirectory = stateDirectory
+        lock.unlock()
+    }
+
+    func meshCall(requestJSON: String) -> String {
+        consumeCString {
+            requestJSON.withCString { SMMobile_MeshCall($0) }
+        }
+    }
+
+    func respondPrompt(promptID: String, approved: Bool) -> Bool {
+        promptID.withCString { SMMobile_RespondPrompt($0, approved ? 1 : 0) } != 0
+    }
+
+    func startCollector(requestJSON: String) -> Int64 {
+        requestJSON.withCString { SMMobile_StartCollector($0) }
+    }
+
+    func pollCollector(handle: Int64, timeoutMs: Int32) -> String {
+        consumeCString {
+            SMMobile_PollCollector(handle, timeoutMs)
+        }
+    }
+
+    func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool {
+        SMMobile_SetCollectorDetail(handle, detailActive ? 1 : 0) != 0
+    }
+
+    func stopCollector(handle: Int64) {
+        SMMobile_StopCollector(handle)
+    }
+
+    func execScript(requestJSON: String) -> String {
+        consumeCString {
+            requestJSON.withCString { SMMobile_ExecScript($0) }
+        }
+    }
+
+    func openTerminal(requestJSON: String) -> Int64 {
+        requestJSON.withCString { SMMobile_OpenTerminal($0) }
+    }
+
+    func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent {
+        var outBytes: UnsafeMutablePointer<UInt8>?
+        var outLen: Int32 = 0
+        var outMeta: UnsafeMutablePointer<CChar>?
+
+        let kind = SMMobile_ReadTerminal(handle, timeoutMs, &outBytes, &outLen, &outMeta)
+        defer {
+            if let outBytes {
+                SMMobile_FreeBytes(UnsafeMutableRawPointer(outBytes))
+            }
+            if let outMeta {
+                SMMobile_FreeString(outMeta)
+            }
+        }
+
+        switch kind {
+        case 1:
+            if let outBytes, outLen > 0 {
+                return .data(Array(UnsafeBufferPointer(start: outBytes, count: Int(outLen))))
+            }
+            return .timeout
+        case 2:
+            if let outMeta {
+                return .metaJSON(String(cString: outMeta))
+            }
+            return .timeout
+        default:
+            return .timeout
+        }
+    }
+
+    func writeTerminal(handle: Int64, data: [UInt8]) -> Int32 {
+        guard !data.isEmpty else { return 0 }
+        return data.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return 0 }
+            return SMMobile_WriteTerminal(handle, base, Int32(buffer.count))
+        }
+    }
+
+    func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32 {
+        SMMobile_ResizeTerminal(handle, cols, rows)
+    }
+
+    func closeTerminal(handle: Int64) {
+        SMMobile_CloseTerminal(handle)
+    }
+
+    func openSFTPFD(requestJSON: String) throws -> Int32 {
+        var errPtr: UnsafeMutablePointer<CChar>?
+        let fd = requestJSON.withCString { SMMobile_OpenSFTPFD($0, &errPtr) }
+        defer {
+            if let errPtr {
+                SMMobile_FreeString(errPtr)
+            }
+        }
+        if fd >= 0 {
+            return fd
+        }
+        var message = "打开进程内 SFTP 通道失败。"
+        if let errPtr {
+            let raw = String(cString: errPtr)
+            struct ErrorPayload: Decodable { var error: String? }
+            if let decoded = try? JSONDecoder().decode(ErrorPayload.self, from: Data(raw.utf8)),
+               let err = decoded.error, !err.isEmpty {
+                message = err
+            } else if !raw.isEmpty {
+                message = raw
+            }
+        }
+        throw InProcessSSHError.bridgeError(message)
+    }
+
+    // MARK: - Helpers
+
+    private func consumeCString(_ call: () -> UnsafeMutablePointer<CChar>?) -> String {
+        guard let ptr = call() else {
+            return #"{"ok":false,"error":"bridge returned null"}"#
+        }
+        defer { SMMobile_FreeString(ptr) }
+        return String(cString: ptr)
+    }
+}

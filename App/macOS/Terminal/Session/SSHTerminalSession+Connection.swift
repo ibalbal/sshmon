@@ -141,6 +141,16 @@ extension SSHTerminalSession {
                         self.scheduleAutoReconnect(nextAttempt: self.autoReconnectAttempt + 1)
                     }
                 }
+            },
+            onDisconnected: { [weak self] exitCode, errorMessage in
+                guard let self else { return }
+                self.processTerminated(source: self.terminal, exitCode: exitCode)
+                if exitCode != 0, let errorMessage, !errorMessage.isEmpty {
+                    let cleaned = SSHOutputSanitizer.clean(errorMessage)
+                    if !cleaned.isEmpty {
+                        self.message = cleaned
+                    }
+                }
             }
         )
     }
@@ -273,7 +283,7 @@ extension SSHTerminalSession {
                 guard self.terminal.acceptsShellInput, !self.terminal.isAlternateScreen, !self.isStreamingOutput else { continue }
                 let idleEnough = self.terminal.lastUserTypingAt.map { ContinuousClock.now - $0 >= .seconds(55) } ?? true
                 if idleEnough {
-                    self.terminal.send(source: self.terminal, data: [0x00][...])
+                    self.terminal.sendSessionBytes([0x00])
                 }
             }
         }

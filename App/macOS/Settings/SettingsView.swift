@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var pendingTrustResetServer: ServerDefinition?
     @State private var pendingDeleteServer: ServerDefinition?
     @State private var editorPresented: Bool
+    @State private var sshConfigImportPresented = false
     @State private var accountSheetPresented = false
     @State private var connectionSubTab: ConnectionSubTab = .auth
     @State private var addServerResetRevision = 0
@@ -153,6 +154,7 @@ struct SettingsView: View {
             ServerFleetWorkspaceView(
                 model: model,
                 onAddServer: addServer,
+                onImportSSHConfig: { sshConfigImportPresented = true },
                 onEditServer: openServerEditor,
                 onReviewHostKey: { id in
                     connectionSubTab = .auth
@@ -194,8 +196,17 @@ struct SettingsView: View {
                 )
                 .transition(.opacity)
             }
+
+            if sshConfigImportPresented {
+                SSHConfigImportSheet(
+                    model: model,
+                    onClose: { sshConfigImportPresented = false }
+                )
+                .transition(.opacity)
+            }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: editorPresented)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: sshConfigImportPresented)
     }
 
     private func openServerEditor(_ id: UUID) {

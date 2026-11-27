@@ -37,6 +37,7 @@ type Config struct {
 	STUNAddr2             string        // Optional override; defaults to <serverHost>:3479
 	MetricsInterval       time.Duration // Defaults to 1s (QUIC PEER_METRICS stream)
 	SignalMetricsInterval time.Duration // Defaults to 15s (/ws/signal scalar piggyback)
+	SandboxInProcess      bool          // App Sandbox in-process bridge mode: zero child-process helpers & AllowHostPTY disabled by default
 }
 
 type peerConnEntry struct {
@@ -170,6 +171,7 @@ type Daemon struct {
 	revokedShares map[string]bool
 	grantStreams  map[uint64]*activeGrantStream
 	ptyManager    *ptySessionManager
+	sshManager    *NativeSSHManager
 
 	sigMu               sync.Mutex
 	sigWriteMu          sync.Mutex
@@ -207,6 +209,11 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	id, pub, priv, err := loadOrCreateIdentity(cfg.StateDir)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.SandboxInProcess {
+		SetInProcessSandboxMode(true)
+		// Sandboxed in-process bridge keeps inbound host PTY disabled by default unless explicitly enabled at runtime.
+		id.SelfPolicy.AllowHostPTY = false
 	}
 	sess, err := loadSession(cfg.StateDir)
 	if err != nil {
@@ -249,6 +256,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		revokedShares:       make(map[string]bool),
 		grantStreams:        make(map[uint64]*activeGrantStream),
 		ptyManager:          newPTYSessionManager(),
+		sshManager:          NewNativeSSHManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
 	}
 	d.httpTransport = &http.Transport{
@@ -415,6 +423,9 @@ func (d *Daemon) Close() error {
 
 		if d.ptyManager != nil {
 			d.ptyManager.CloseAll()
+		}
+		if d.sshManager != nil {
+			d.sshManager.Close()
 		}
 
 		if d.quicListener != nil {

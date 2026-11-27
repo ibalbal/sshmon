@@ -14,7 +14,11 @@ int32_t SMMobile_RespondPrompt(const char* promptID, int32_t approved);
 
 int64_t SMMobile_StartCollector(const char* reqJSON);
 char* SMMobile_PollCollector(int64_t handle, int32_t timeoutMs);
+int32_t SMMobile_SetCollectorDetail(int64_t handle, int32_t detailActive);
 void SMMobile_StopCollector(int64_t handle);
+
+char* SMMobile_ExecScript(const char* reqJSON);
+int32_t SMMobile_OpenSFTPFD(const char* reqJSON, char** outErrJSON);
 
 int64_t SMMobile_OpenTerminal(const char* reqJSON);
 int32_t SMMobile_ReadTerminal(int64_t handle, int32_t timeoutMs, uint8_t** outBytes, int32_t* outLen, char** outMetaJSON);

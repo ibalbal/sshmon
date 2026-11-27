@@ -182,11 +182,15 @@ final class GlyphAtlas {
         nextY = 0
         rowHeight = 0
         data = Array(repeating: UInt8(0), count: size * size * bytesPerPixel)
-        data.withUnsafeBytes { raw in
-            texture.replace(region: MTLRegionMake2D(0, 0, size, size),
-                            mipmapLevel: 0,
-                            withBytes: raw.baseAddress!,
-                            bytesPerRow: size * bytesPerPixel)
+        if let freshTexture = GlyphAtlas.makeTexture(device: device, size: size, format: format) {
+            texture = freshTexture
+        } else {
+            data.withUnsafeBytes { raw in
+                texture.replace(region: MTLRegionMake2D(0, 0, size, size),
+                                mipmapLevel: 0,
+                                withBytes: raw.baseAddress!,
+                                bytesPerRow: size * bytesPerPixel)
+            }
         }
     }
 

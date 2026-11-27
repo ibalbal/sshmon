@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/build"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -744,5 +746,109 @@ func TestDarwinConcurrentNetworkAndHIDThermalCollection(t *testing.T) {
 
 	for err := range errCh {
 		t.Fatal(err)
+	}
+}
+
+func TestIOSBuildTagsExcludeMacOSCgoAndSelectIOSStubs(t *testing.T) {
+	cases := []struct {
+		name        string
+		goos        string
+		goarch      string
+		cgoEnabled  bool
+		wantGoFile  string
+		wantCgoFile string
+		forbidFiles []string
+		wantZeroCgo bool
+	}{
+		{
+			name:        "ios_arm64_cgo",
+			goos:        "ios",
+			goarch:      "arm64",
+			cgoEnabled:  true,
+			wantGoFile:  "metrics_ios.go",
+			forbidFiles: []string{"metrics_darwin.go", "metrics_nocgo.go", "tun_bypass_darwin.go"},
+			wantZeroCgo: true,
+		},
+		{
+			name:        "ios_amd64_sim_cgo",
+			goos:        "ios",
+			goarch:      "amd64",
+			cgoEnabled:  true,
+			wantGoFile:  "metrics_ios.go",
+			forbidFiles: []string{"metrics_darwin.go", "metrics_nocgo.go", "tun_bypass_darwin.go"},
+			wantZeroCgo: true,
+		},
+		{
+			name:        "ios_arm64_nocgo",
+			goos:        "ios",
+			goarch:      "arm64",
+			cgoEnabled:  false,
+			wantGoFile:  "metrics_ios.go",
+			forbidFiles: []string{"metrics_darwin.go", "metrics_nocgo.go", "tun_bypass_darwin.go"},
+			wantZeroCgo: true,
+		},
+		{
+			name:        "darwin_arm64_cgo",
+			goos:        "darwin",
+			goarch:      "arm64",
+			cgoEnabled:  true,
+			wantCgoFile: "metrics_darwin.go",
+			forbidFiles: []string{"metrics_ios.go", "metrics_nocgo.go"},
+		},
+		{
+			name:        "darwin_arm64_nocgo",
+			goos:        "darwin",
+			goarch:      "arm64",
+			cgoEnabled:  false,
+			wantGoFile:  "metrics_nocgo.go",
+			forbidFiles: []string{"metrics_darwin.go", "metrics_ios.go"},
+			wantZeroCgo: true,
+		},
+		{
+			name:        "linux_amd64_cgo",
+			goos:        "linux",
+			goarch:      "amd64",
+			cgoEnabled:  true,
+			wantGoFile:  "metrics_nocgo.go",
+			forbidFiles: []string{"metrics_darwin.go", "metrics_ios.go"},
+			wantZeroCgo: true,
+		},
+		{
+			name:        "windows_amd64_cgo",
+			goos:        "windows",
+			goarch:      "amd64",
+			cgoEnabled:  true,
+			wantGoFile:  "metrics_nocgo.go",
+			forbidFiles: []string{"metrics_darwin.go", "metrics_ios.go"},
+			wantZeroCgo: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bctx := build.Default
+			bctx.GOOS = tc.goos
+			bctx.GOARCH = tc.goarch
+			bctx.CgoEnabled = tc.cgoEnabled
+
+			pkg, err := bctx.ImportDir(".", 0)
+			if err != nil {
+				t.Fatalf("ImportDir(%s/%s cgo=%v) failed: %v", tc.goos, tc.goarch, tc.cgoEnabled, err)
+			}
+			if tc.wantZeroCgo && len(pkg.CgoFiles) != 0 {
+				t.Fatalf("expected 0 CgoFiles on %s/%s (cgo=%v), got %v", tc.goos, tc.goarch, tc.cgoEnabled, pkg.CgoFiles)
+			}
+			if tc.wantGoFile != "" && !slices.Contains(pkg.GoFiles, tc.wantGoFile) {
+				t.Fatalf("expected GoFiles to contain %q on %s/%s (cgo=%v), got %v", tc.wantGoFile, tc.goos, tc.goarch, tc.cgoEnabled, pkg.GoFiles)
+			}
+			if tc.wantCgoFile != "" && !slices.Contains(pkg.CgoFiles, tc.wantCgoFile) {
+				t.Fatalf("expected CgoFiles to contain %q on %s/%s (cgo=%v), got %v", tc.wantCgoFile, tc.goos, tc.goarch, tc.cgoEnabled, pkg.CgoFiles)
+			}
+			for _, forbid := range tc.forbidFiles {
+				if slices.Contains(pkg.GoFiles, forbid) || slices.Contains(pkg.CgoFiles, forbid) {
+					t.Fatalf("forbidden file %q matched on %s/%s (cgo=%v): GoFiles=%v CgoFiles=%v", forbid, tc.goos, tc.goarch, tc.cgoEnabled, pkg.GoFiles, pkg.CgoFiles)
+				}
+			}
+		})
 	}
 }

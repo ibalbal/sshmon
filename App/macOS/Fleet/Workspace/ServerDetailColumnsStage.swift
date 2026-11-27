@@ -235,56 +235,44 @@ struct ServerDetailColumnsStage: View {
         left: WorkspaceColumn, right: WorkspaceColumn, deltaX: CGFloat, availableWidth: CGFloat,
         showMonitor: Bool, hasTerminal: Bool, hasSFTP: Bool
     ) {
-        let minMon: CGFloat = 210
-        let maxMon: CGFloat = 440
-        let minSFTP = ServerDetailLayout.minimumSFTPWidth
-        let minTerm = ServerDetailLayout.minimumTerminalWidth
-
-        switch (left, right) {
-        case (.monitor, .terminal):
-            let maxAllowed = min(maxMon, max(minMon, availableWidth - (hasSFTP ? dragStartSFTPWidth : 0) - minTerm))
-            let nextMon = min(maxAllowed, max(minMon, dragStartMonitorWidth + deltaX))
-            presentation.applyInteractiveColumnWidths(monitorWidth: nextMon)
-        case (.terminal, .monitor):
-            let maxAllowed = min(maxMon, max(minMon, availableWidth - (hasSFTP ? dragStartSFTPWidth : 0) - minTerm))
-            let nextMon = min(maxAllowed, max(minMon, dragStartMonitorWidth - deltaX))
-            presentation.applyInteractiveColumnWidths(monitorWidth: nextMon)
-        case (.terminal, .sftp):
-            let monUsed = showMonitor ? dragStartMonitorWidth : 0
-            let maxAllowed = max(minSFTP, availableWidth - monUsed - minTerm)
-            let nextSFTP = min(maxAllowed, max(minSFTP, dragStartSFTPWidth - deltaX))
-            presentation.applyInteractiveColumnWidths(sftpWidth: nextSFTP)
-        case (.sftp, .terminal):
-            let monUsed = showMonitor ? dragStartMonitorWidth : 0
-            let maxAllowed = max(minSFTP, availableWidth - monUsed - minTerm)
-            let nextSFTP = min(maxAllowed, max(minSFTP, dragStartSFTPWidth + deltaX))
-            presentation.applyInteractiveColumnWidths(sftpWidth: nextSFTP)
-        case (.monitor, .sftp):
-            if hasTerminal {
-                let pairTotal = dragStartMonitorWidth + dragStartSFTPWidth
-                let nextMon = min(min(maxMon, pairTotal - minSFTP), max(minMon, dragStartMonitorWidth + deltaX))
-                let nextSFTP = max(minSFTP, pairTotal - nextMon)
-                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
-            } else {
-                let maxAllowedMon = min(maxMon, max(minMon, availableWidth - minSFTP))
-                let nextMon = min(maxAllowedMon, max(minMon, dragStartMonitorWidth + deltaX))
-                let nextSFTP = max(minSFTP, availableWidth - nextMon)
-                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
+        var tx = Transaction(); tx.disablesAnimations = true
+        withTransaction(tx) {
+            let minMon: CGFloat = 210, maxMon: CGFloat = 440
+            let minSFTP = ServerDetailLayout.minimumSFTPWidth, minTerm = ServerDetailLayout.minimumTerminalWidth
+            switch (left, right) {
+            case (.monitor, .terminal):
+                let maxAllowed = min(maxMon, max(minMon, availableWidth - (hasSFTP ? dragStartSFTPWidth : 0) - minTerm))
+                presentation.applyInteractiveColumnWidths(monitorWidth: min(maxAllowed, max(minMon, dragStartMonitorWidth + deltaX)))
+            case (.terminal, .monitor):
+                let maxAllowed = min(maxMon, max(minMon, availableWidth - (hasSFTP ? dragStartSFTPWidth : 0) - minTerm))
+                presentation.applyInteractiveColumnWidths(monitorWidth: min(maxAllowed, max(minMon, dragStartMonitorWidth - deltaX)))
+            case (.terminal, .sftp):
+                let maxAllowed = max(minSFTP, availableWidth - (showMonitor ? dragStartMonitorWidth : 0) - minTerm)
+                presentation.applyInteractiveColumnWidths(sftpWidth: min(maxAllowed, max(minSFTP, dragStartSFTPWidth - deltaX)))
+            case (.sftp, .terminal):
+                let maxAllowed = max(minSFTP, availableWidth - (showMonitor ? dragStartMonitorWidth : 0) - minTerm)
+                presentation.applyInteractiveColumnWidths(sftpWidth: min(maxAllowed, max(minSFTP, dragStartSFTPWidth + deltaX)))
+            case (.monitor, .sftp):
+                if hasTerminal {
+                    let pairTotal = dragStartMonitorWidth + dragStartSFTPWidth
+                    let nextMon = min(min(maxMon, pairTotal - minSFTP), max(minMon, dragStartMonitorWidth + deltaX))
+                    presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: max(minSFTP, pairTotal - nextMon))
+                } else {
+                    let nextMon = min(min(maxMon, max(minMon, availableWidth - minSFTP)), max(minMon, dragStartMonitorWidth + deltaX))
+                    presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: max(minSFTP, availableWidth - nextMon))
+                }
+            case (.sftp, .monitor):
+                if hasTerminal {
+                    let pairTotal = dragStartMonitorWidth + dragStartSFTPWidth
+                    let nextSFTP = min(pairTotal - minMon, max(minSFTP, dragStartSFTPWidth + deltaX))
+                    presentation.applyInteractiveColumnWidths(monitorWidth: min(maxMon, max(minMon, pairTotal - nextSFTP)), sftpWidth: nextSFTP)
+                } else {
+                    let nextMon = min(min(maxMon, max(minMon, availableWidth - minSFTP)), max(minMon, dragStartMonitorWidth - deltaX))
+                    presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: max(minSFTP, availableWidth - nextMon))
+                }
+            default:
+                break
             }
-        case (.sftp, .monitor):
-            if hasTerminal {
-                let pairTotal = dragStartMonitorWidth + dragStartSFTPWidth
-                let nextSFTP = min(pairTotal - minMon, max(minSFTP, dragStartSFTPWidth + deltaX))
-                let nextMon = min(maxMon, max(minMon, pairTotal - nextSFTP))
-                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
-            } else {
-                let maxAllowedMon = min(maxMon, max(minMon, availableWidth - minSFTP))
-                let nextMon = min(maxAllowedMon, max(minMon, dragStartMonitorWidth - deltaX))
-                let nextSFTP = max(minSFTP, availableWidth - nextMon)
-                presentation.applyInteractiveColumnWidths(monitorWidth: nextMon, sftpWidth: nextSFTP)
-            }
-        default:
-            break
         }
     }
 

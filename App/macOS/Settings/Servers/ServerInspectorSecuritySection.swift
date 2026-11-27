@@ -7,6 +7,7 @@ struct ServerInspectorSecuritySection: View {
     let editingExisting: Bool
     let busy: Bool
     let hasTypedPassword: Bool
+    var password: String = ""
     let onRequestResetTrust: (ServerDefinition) -> Void
     let onRequestForgetCredentials: (ServerDefinition) -> Void
     let onRequestDeleteServer: (ServerDefinition) -> Void
@@ -53,6 +54,8 @@ struct ServerInspectorSecuritySection: View {
                         .disabled(model.servers.first(where: { $0.id == draft.id }) != draft || model.isShuttingDown || model.isManagingCredentials)
                     }
                 }
+
+                ServerInspectorDiagnosticCard(model: model, draft: draft, password: password)
             }
 
             if !model.diagnostic.isEmpty {

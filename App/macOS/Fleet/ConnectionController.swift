@@ -6,11 +6,24 @@ import SSHMonSSHMac
 final class ConnectionController {
     private weak var model: HostState?
     private let presenter: AuthenticationPresenter
+    private let onPortForwardStatusesChanged: ((UUID, [SSHPortForwardStatus]) -> Void)?
     private var coordinator: SSHCoordinator?
     private var retryTask: Task<Void, Never>?
     private var retryToken = UUID()
     private var retry = ReconnectPolicy()
-    init(model: HostState, presenter: AuthenticationPresenter) { self.model = model; self.presenter = presenter }
+    private var activeNativeControlSocket: String?
+    private var activeUsesInProcess = false
+    private var didSyncPortForwardsForAttempt = false
+
+    init(
+        model: HostState,
+        presenter: AuthenticationPresenter,
+        onPortForwardStatusesChanged: ((UUID, [SSHPortForwardStatus]) -> Void)? = nil
+    ) {
+        self.model = model
+        self.presenter = presenter
+        self.onPortForwardStatusesChanged = onPortForwardStatusesChanged
+    }
 
     func connect(automatic: Bool = false, password: PasswordSubmission? = nil) {
         guard let model, !model.connecting, !model.isMonitoring, !model.isShuttingDown, !model.isDemo else { return }
@@ -23,13 +36,27 @@ final class ConnectionController {
         let server = model.server
         guard server.validationMessage == nil else { model.diagnostic = server.validationMessage ?? "配置无效"; retry.stopManually(); return }
         let isPeerDirect = server.isPeerSelfHost && server.peerNodeID != nil
+        let usesNativeEngine: Bool
+        #if SSHMON_MAS
+        usesNativeEngine = !isPeerDirect
+        #else
+        usesNativeEngine = !isPeerDirect && server.sshEngineMode == .native
+        #endif
+        let preferInProcess: Bool
+        #if SSHMON_MAS
+        preferInProcess = true
+        #else
+        preferInProcess = isPeerDirect || usesNativeEngine
+        #endif
         let helper: URL
-        if isPeerDirect {
+        if isPeerDirect || usesNativeEngine || preferInProcess {
             helper = SSHAppSupport.helperURL() ?? Bundle.main.bundleURL
         } else {
             guard let askpass = SSHAppSupport.helperURL() else { model.diagnostic = "请使用完整 App 包运行。"; retry.stopManually(); return }
             helper = askpass
         }
+        didSyncPortForwardsForAttempt = false
+        activeUsesInProcess = false
         let coordinator = SSHCoordinator(helperURL: helper, credentialStore: CredentialsStore(allowInteraction: !automatic))
         self.coordinator = coordinator
         let useSaved = model.useSavedCredentials
@@ -69,19 +96,43 @@ final class ConnectionController {
             do {
                 var resolvedNetdURL: URL?
                 var resolvedControlSocket: String?
-                if server.peerNodeID != nil {
+                var runInProcess = false
+                if preferInProcess {
+                    if !SSHInProcessCoreRegistry.shared.isAvailable {
+                        _ = await (model?.ensureMeshDaemonReady?() ?? true)
+                    }
+                    runInProcess = SSHInProcessCoreRegistry.shared.isAvailable
+                    #if SSHMON_MAS
+                    guard runInProcess else {
+                        throw InProcessSSHError.backendUnavailable
+                    }
+                    #endif
+                }
+                if !runInProcess && (server.peerNodeID != nil || usesNativeEngine) {
                     let daemonReady = await (model?.ensureMeshDaemonReady?() ?? true)
                     resolvedNetdURL = model?.netdURLProvider?() ?? SSHAppSupport.netdURL()
                     resolvedControlSocket = model?.meshControlSocketProvider?()
                     guard daemonReady, let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
                           let sock = resolvedControlSocket, !sock.isEmpty else {
-                        throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
+                        let reason = usesNativeEngine
+                            ? "内建原生 SSH 引擎守护进程（sshmon-netd）尚未就绪。"
+                            : "本地组网守护进程（sshmon-netd）尚未就绪。"
+                        throw SSHError.localPreparationFailed(reason)
                     }
                 }
+                self?.activeUsesInProcess = runInProcess
+                self?.activeNativeControlSocket = (!runInProcess && usesNativeEngine) ? resolvedControlSocket : nil
                 let releaseHandshake = try await SSHHandshakeLimiter.shared.acquire(scope: handshakeScope)
                 defer { releaseHandshake() }
                 let result: SSHCommandResult
-                if isPeerDirect, let peerNodeID = server.peerNodeID, let netdURL = resolvedNetdURL, let controlSocket = resolvedControlSocket {
+                if runInProcess, isPeerDirect, let peerNodeID = server.peerNodeID {
+                    result = try await coordinator.monitorPeerSelfInProcess(
+                        peerNodeID: peerNodeID,
+                        timeoutSeconds: server.connectionTimeoutSeconds,
+                        onFirstFrame: { releaseHandshake() },
+                        onSnapshot: { mailbox.yield($0) }
+                    )
+                } else if isPeerDirect, let peerNodeID = server.peerNodeID, let netdURL = resolvedNetdURL, let controlSocket = resolvedControlSocket {
                     result = try await coordinator.monitorPeerSelf(
                         netdURL: netdURL,
                         controlSocket: controlSocket,
@@ -92,7 +143,12 @@ final class ConnectionController {
                     )
                 } else {
                     var directBypassTUN = false
-                    if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
+                    if usesNativeEngine || runInProcess {
+                        directBypassTUN = server.peerNodeID == nil
+                            && server.tunBypassPolicy.resolvesToBypass(
+                                globalEnabled: model?.sshBypassTUNProvider?() ?? RuntimeOptions.preferredSSHBypassTUNEnabled()
+                            )
+                    } else if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
                         for: server, globalEnabled: model?.sshBypassTUNProvider?() ?? RuntimeOptions.preferredSSHBypassTUNEnabled(),
                         netdProvider: { model?.netdURLProvider?() }) {
                         resolvedNetdURL = candidateNetd
@@ -102,14 +158,36 @@ final class ConnectionController {
                         useSavedCredentials: password == nil && useSaved,
                         allowsAuthenticationInteraction: !automatic,
                         jumpHost: jumpHost,
-                        netdURL: resolvedNetdURL,
-                        meshControlSocket: resolvedControlSocket,
+                        netdURL: runInProcess ? nil : resolvedNetdURL,
+                        meshControlSocket: runInProcess ? nil : resolvedControlSocket,
                         bypassTUN: directBypassTUN
                     )
+                    if runInProcess {
+                        configuration.engineMode = .native
+                    }
                     configuration.jumpUsesSavedCredentials = useSaved
+                    let enabledValidForwards = server.portForwards.filter { $0.enabled && $0.validationMessage == nil }
+                    let forwardSyncSocket = (!runInProcess && usesNativeEngine) ? resolvedControlSocket : nil
+                    let forwardSyncInProcess = runInProcess
+                    let forwardSyncConfig = configuration
                     result = try await coordinator.monitor(configuration: configuration,
                         detailInitiallyActive: initialDetailVisible,
-                        onFirstFrame: { releaseHandshake() },
+                        onFirstFrame: { [weak self] in
+                            releaseHandshake()
+                            guard (forwardSyncInProcess || usesNativeEngine), !enabledValidForwards.isEmpty else { return }
+                            Task { @MainActor [weak self] in
+                                guard let self, !self.didSyncPortForwardsForAttempt,
+                                      let currentModel = self.model, currentModel.connectionGeneration == generation else { return }
+                                self.didSyncPortForwardsForAttempt = true
+                                self.syncNativePortForwards(
+                                    serverID: server.id,
+                                    useInProcess: forwardSyncInProcess,
+                                    socketPath: forwardSyncSocket,
+                                    configuration: forwardSyncConfig,
+                                    rules: server.portForwards
+                                )
+                            }
+                        },
                         onSnapshot: { mailbox.yield($0) }, interaction: { request in
                             // Background reconnect can use already approved Keychain/agent
                             // credentials, but never repeatedly opens authentication windows.
@@ -193,8 +271,13 @@ final class ConnectionController {
         }
     }
     func disconnect() {
+        disconnectInternal(disconnectPool: false)
+    }
+
+    private func disconnectInternal(disconnectPool: Bool) {
         retry.stopManually(); retryToken = UUID(); retryTask?.cancel(); retryTask = nil
         model?.isWaitingToRetry = false
+        clearNativePortForwardsIfNeeded(disconnectPool: disconnectPool)
         cancelOwnedSession()
     }
     func suspend() {
@@ -246,9 +329,82 @@ final class ConnectionController {
         guard let model else { return }
         model.isShuttingDown = true
         let pending = model.connectionTask
-        disconnect()
+        disconnectInternal(disconnectPool: true)
         if let coordinator { await coordinator.cancel() }
         await pending?.value
+    }
+
+    private func syncNativePortForwards(
+        serverID: UUID,
+        useInProcess: Bool,
+        socketPath: String?,
+        configuration: SSHConnectionConfiguration,
+        rules: [SSHPortForwardRule]
+    ) {
+        let callback = onPortForwardStatusesChanged
+        Task {
+            let statuses: [SSHPortForwardStatus]?
+            if useInProcess, let client = try? InProcessSSHClient.current() {
+                statuses = try? await client.syncPortForwards(
+                    serverID: serverID.uuidString,
+                    configuration: configuration,
+                    rules: rules,
+                    credentialStore: CredentialsStore(allowInteraction: false),
+                    interaction: nil
+                )
+            } else if let socketPath, !socketPath.isEmpty {
+                let client = NativeSSHClient(socketPath: socketPath)
+                statuses = try? await client.syncPortForwards(
+                    serverID: serverID.uuidString,
+                    configuration: configuration,
+                    rules: rules,
+                    credentialStore: CredentialsStore(allowInteraction: false),
+                    interaction: nil
+                )
+            } else {
+                statuses = nil
+            }
+            if let statuses {
+                await MainActor.run {
+                    callback?(serverID, statuses)
+                }
+            }
+        }
+    }
+
+    private func clearNativePortForwardsIfNeeded(disconnectPool: Bool) {
+        guard let model,
+              !model.isDemo,
+              !(model.server.isPeerSelfHost && model.server.peerNodeID != nil) else { return }
+        let useInProcess = activeUsesInProcess || SSHInProcessCoreRegistry.shared.isAvailable
+        guard useInProcess || model.server.sshEngineMode == .native else { return }
+        let hadForwards = didSyncPortForwardsForAttempt || !model.server.portForwards.isEmpty
+        didSyncPortForwardsForAttempt = false
+        let serverID = model.server.id
+        if hadForwards || disconnectPool {
+            onPortForwardStatusesChanged?(serverID, [])
+        }
+        guard disconnectPool || hadForwards else { return }
+        if useInProcess, let client = try? InProcessSSHClient.current() {
+            Task {
+                if disconnectPool {
+                    try? await client.disconnect(serverID: serverID.uuidString)
+                } else if hadForwards {
+                    _ = try? await client.syncPortForwards(serverID: serverID.uuidString, configuration: nil, rules: [])
+                }
+            }
+            return
+        }
+        let sock = activeNativeControlSocket ?? model.meshControlSocketProvider?()
+        guard let sock, !sock.isEmpty else { return }
+        Task {
+            let client = NativeSSHClient(socketPath: sock)
+            if disconnectPool {
+                try? await client.disconnect(serverID: serverID.uuidString)
+            } else if hadForwards {
+                _ = try? await client.syncPortForwards(serverID: serverID.uuidString, configuration: nil, rules: [])
+            }
+        }
     }
     func setDetailActive(_ active: Bool) {
         model?.isDetailVisible = active

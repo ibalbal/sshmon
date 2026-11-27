@@ -10,6 +10,21 @@ extension MeshDaemonController {
     @discardableResult
     func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
+        if usesInProcessEngine {
+            if !SSHInProcessCoreRegistry.shared.isAvailable {
+                guard autoLaunchDaemon,
+                      MacInProcessCoreBridge.bootstrapIfNeeded(stateDirectory: stateDirectory) else {
+                    if !silent {
+                        setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true)
+                    }
+                    return false
+                }
+            }
+            if let reachable = try? await client.status(timeout: 2.0) {
+                applyStatus(reachable)
+            }
+            return true
+        }
         if let reachable = try? await client.status(timeout: 1.2) {
             let expectedNetdURL = netdURLProvider?() ?? SSHAppSupport.netdURL()
             let runningBinaryMismatchesBundle: Bool = {
@@ -183,11 +198,15 @@ extension MeshDaemonController {
     @discardableResult
     func restartDaemonForBridgeUpgrade() async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
+        if usesInProcessEngine {
+            return await ensureDaemonRunningIfNeeded(silent: true)
+        }
         await stopExistingDaemonForUpgrade(reportedPID: status.pid)
         return await ensureDaemonRunningIfNeeded(silent: true)
     }
 
     func stopExistingDaemonForUpgrade(reportedPID: Int) async {
+        guard !usesInProcessEngine else { return }
         let socketPath = controlSocketPath
         let kernelPID = MeshIPCClient.resolveListeningDaemonPID(socketPath: socketPath)
         let candidatePID: pid_t? = {

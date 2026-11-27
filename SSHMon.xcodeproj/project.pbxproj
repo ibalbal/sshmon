@@ -453,6 +453,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = CC38F201C91DC10C29493C4A /* Build configuration list for PBXNativeTarget "SSHMonApp" */;
 			buildPhases = (
+				4B91D0F7A63E2C815D0F9B24 /* Build Go SSHMonCoreMac */,
 				6BBD49794731DF99EF6B490E /* Sources */,
 				D26AD25E7154909E8680EE5F /* Frameworks */,
 				84DF6C4633CADE2AC9909327 /* Resources */,
@@ -620,11 +621,33 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/sshmon-netd",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "/bin/bash \"$SRCROOT/scripts/xcode/build-netd.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		4B91D0F7A63E2C815D0F9B24 /* Build Go SSHMonCoreMac */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/xcode/build-mac-core.sh",
+				"$(SRCROOT)/scripts/xcode/go-env.sh",
+			);
+			name = "Build Go SSHMonCoreMac";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/libSSHMonCoreMac.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/scripts/xcode/build-mac-core.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
 		5A1E7C0D9B2F4A6E8C3D1B72 /* Embed Watch Content (SSHMON_EMBED_WATCH) */ = {
@@ -796,12 +819,18 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Config/CBridge/SSHMonMobileCore",
+				);
 				ONLY_ACTIVE_ARCH = NO;
 				OTHER_SWIFT_FLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.tests;
 				PRODUCT_NAME = SSHMonAppTests;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(SSHMON_MAS_SWIFT_FLAGS_$(SSHMON_MAS_BUILD))";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Config/CBridge/SSHMonMobileCore";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SSH Mon.app/Contents/MacOS/SSHMonApp";
@@ -1022,20 +1051,37 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_APP_ENTITLEMENTS)";
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_APP_SANDBOX = NO;
+				ENABLE_APP_SANDBOX = "$(SSHMON_MAS_BUILD)";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				EXECUTABLE_NAME = SSHMonApp;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Config/CBridge/SSHMonMobileCore",
+				);
 				INFOPLIST_FILE = "Config/macOS-Info.plist";
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-force_load",
+					"$(DERIVED_FILE_DIR)/libSSHMonCoreMac.a",
+					"-lresolv",
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					IOKit,
+					"-framework",
+					Security,
+				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
 				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac;
 				PRODUCT_MODULE_NAME = SSHMonApp;
 				PRODUCT_NAME = "SSH Mon";
 				SDKROOT = macosx;
 				SKIP_INSTALL = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG $(SSHMON_MAS_SWIFT_FLAGS_$(SSHMON_MAS_BUILD))";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Config/CBridge/SSHMonMobileCore";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 			};
@@ -1073,13 +1119,18 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Config/CBridge/SSHMonMobileCore",
+				);
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
 				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.tests;
 				PRODUCT_NAME = SSHMonAppTests;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG $(SSHMON_MAS_SWIFT_FLAGS_$(SSHMON_MAS_BUILD))";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Config/CBridge/SSHMonMobileCore";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SSH Mon.app/Contents/MacOS/SSHMonApp";
@@ -1201,18 +1252,36 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_APP_ENTITLEMENTS)";
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_APP_SANDBOX = NO;
+				ENABLE_APP_SANDBOX = "$(SSHMON_MAS_BUILD)";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				EXECUTABLE_NAME = SSHMonApp;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Config/CBridge/SSHMonMobileCore",
+				);
 				INFOPLIST_FILE = "Config/macOS-Info.plist";
 				ONLY_ACTIVE_ARCH = NO;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-force_load",
+					"$(DERIVED_FILE_DIR)/libSSHMonCoreMac.a",
+					"-lresolv",
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					IOKit,
+					"-framework",
+					Security,
+				);
 				OTHER_SWIFT_FLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac;
 				PRODUCT_MODULE_NAME = SSHMonApp;
 				PRODUCT_NAME = "SSH Mon";
 				SDKROOT = macosx;
 				SKIP_INSTALL = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(SSHMON_MAS_SWIFT_FLAGS_$(SSHMON_MAS_BUILD))";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/Config/CBridge/SSHMonMobileCore";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
 			};
