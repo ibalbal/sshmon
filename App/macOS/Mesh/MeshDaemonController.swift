@@ -253,13 +253,14 @@ final class MeshDaemonController {
     }
 
     static func linkBadgeText(for peer: MeshPeerRuntimeStatus) -> String {
-        if peer.keyConflict { return "公钥变更已阻断" }
-        if peer.node.pendingApproval { return "待审批隔离" }
-        guard peer.node.online else { return "离线" }
+        let lang = AppLanguageStore.shared
+        if peer.keyConflict { return lang.tr("公钥变更已阻断") }
+        if peer.node.pendingApproval { return lang.tr("待审批隔离") }
+        guard peer.node.online else { return lang.tr("离线") }
         switch peer.linkType {
-        case .direct: return "已直连 · \(max(1, peer.rttMillis)) ms"
-        case .relay: return "中继连通 · \(max(1, peer.rttMillis)) ms"
-        case .disconnected: return "未激活"
+        case .direct: return lang.trFormat("已直连 · %lld ms", max(1, peer.rttMillis))
+        case .relay: return lang.trFormat("中继连通 · %lld ms", max(1, peer.rttMillis))
+        case .disconnected: return lang.tr("未激活")
         }
     }
 

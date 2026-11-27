@@ -113,19 +113,21 @@ extension SSHTerminalSession {
         if !isDemo {
             terminal.linkStatusSummaryProvider = { [weak self] in
                 guard let self, self.status == .connected || self.status == .connecting else { return nil }
+                let lang = AppLanguageStore.shared
                 if case .upgrading = self.directUpgradePhase {
-                    let upgradingLabel = String(localized: "正在升级协议…")
-                    return (String(localized: "当前链路：\(self.localizedLinkModeText) · \(upgradingLabel)"), false)
+                    let upgradingLabel = lang.tr("正在升级协议…")
+                    return (lang.trFormat("当前链路：%@ · %@", self.localizedLinkModeText, upgradingLabel), false)
                 }
                 let rtt = self.latencyMilliseconds.map { " · \($0) ms" } ?? ""
-                return (String(localized: "当前链路：\(self.localizedLinkModeText)\(rtt)"), self.isRelayFallback)
+                return (lang.trFormat("当前链路：%@%@", self.localizedLinkModeText, rtt), self.isRelayFallback)
             }
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
+                let lang = AppLanguageStore.shared
                 if self.status == .connected || self.status == .connecting {
-                    return (self.isPeerDirect ? "断开直连终端" : "断开 SSH", { [weak self] in self?.stopSinglePane() })
+                    return (lang.tr(self.isPeerDirect ? "断开直连终端" : "断开 SSH"), { [weak self] in self?.stopSinglePane() })
                 } else {
-                    return ("重新连接", { [weak self] in self?.start(focusOnConnect: true) })
+                    return (lang.tr("重新连接"), { [weak self] in self?.start(focusOnConnect: true) })
                 }
             }
         }
@@ -339,11 +341,12 @@ extension SSHTerminalSession {
     }
 
     var localizedLinkModeText: String {
+        let lang = AppLanguageStore.shared
         switch linkDisplayKind {
-        case .meshDirect: return String(localized: "已直连")
-        case .meshRelay: return String(localized: "中继连通")
-        case .jumpSSH: return String(localized: "跳板 SSH")
-        case .directSSH: return String(localized: "SSH 直连")
+        case .meshDirect: return lang.tr("已直连")
+        case .meshRelay: return lang.tr("中继连通")
+        case .jumpSSH: return lang.tr("跳板 SSH")
+        case .directSSH: return lang.tr("SSH 直连")
         }
     }
 
@@ -396,7 +399,7 @@ extension SSHTerminalSession {
                 guard !Task.isCancelled, self.directUpgradeToken == token else { return }
                 self.directUpgradePhase = .idle
             } else {
-                let fallbackText = outcome.fallbackReason ?? String(localized: "当前网络暂不支持直连，已保持稳定中继")
+                let fallbackText = outcome.fallbackReason ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
                 self.directUpgradePhase = .fallback(fallbackText)
                 try? await Task.sleep(for: .milliseconds(4_500))
                 guard !Task.isCancelled, self.directUpgradeToken == token else { return }

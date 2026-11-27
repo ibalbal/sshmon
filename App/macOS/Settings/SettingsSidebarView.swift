@@ -142,7 +142,7 @@ struct SettingsSidebarView: View {
 
     private func sidebarRow(
         symbol: String,
-        title: String,
+        title: LocalizedStringKey,
         count: String?,
         selected: Bool,
         hasAlert: Bool,

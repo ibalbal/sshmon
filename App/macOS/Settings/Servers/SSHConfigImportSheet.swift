@@ -174,7 +174,7 @@ struct SSHConfigImportSheet: View {
                         SettingsTagPill(text: "含私钥", tint: MonitorColor.mint)
                     }
                     if let jump = entry.proxyJump, !jump.isEmpty {
-                        SettingsTagPill(text: "Jump: \(cleanLabel(jump))", tint: MonitorColor.copper)
+                        SettingsTagPill(text: "跳板: \(cleanLabel(jump))", tint: MonitorColor.copper)
                     }
                 }
                 Text(cleanLabel(endpoint))
@@ -246,18 +246,19 @@ struct SSHConfigImportSheet: View {
     }
 
     private func performImport() {
+        let lang = AppLanguageStore.shared
         let outcome = model.importSSHConfigHosts(entries, selectedIDs: selectedIDs)
         if outcome.added > 0 {
             let keyNote = outcome.keysImportedToKeychain > 0
-                ? "（其中 \(outcome.keysImportedToKeychain) 个私钥已安全导入钥匙串）"
+                ? lang.trFormat("（其中 %lld 个私钥已安全导入钥匙串）", outcome.keysImportedToKeychain)
                 : ""
-            importSummary = (true, "已成功导入 \(outcome.added) 台服务器\(keyNote)。")
+            importSummary = (true, lang.trFormat("已成功导入 %lld 台服务器%@。", outcome.added, keyNote))
             selectedIDs.removeAll()
             if outcome.skipped == 0 {
                 onClose()
             }
         } else {
-            importSummary = (false, "所选主机均已存在，未新增重复配置。")
+            importSummary = (false, lang.tr("所选主机均已存在，未新增重复配置。"))
         }
     }
 }

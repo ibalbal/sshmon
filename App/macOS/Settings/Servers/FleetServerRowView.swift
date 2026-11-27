@@ -46,28 +46,30 @@ struct FleetServerRowView: View {
     }
 
     private var anomalyPillText: String? {
-        if state.hostKeyChanged { return String(localized: "指纹变更") }
+        let lang = AppLanguageStore.shared
+        if state.hostKeyChanged { return lang.tr("指纹变更") }
         if !state.alertMessage.isEmpty {
-            return state.alertMessage.contains("演示") ? String(localized: "负载偏高") : cleanLabel(state.alertMessage)
+            return state.alertMessage.contains("演示") ? lang.tr("负载偏高") : cleanLabel(state.alertMessage)
         }
-        if cpuWarn { return String(localized: "CPU 持续偏高") }
-        if memWarn { return String(localized: "内存偏高") }
+        if cpuWarn { return lang.tr("CPU 持续偏高") }
+        if memWarn { return lang.tr("内存偏高") }
         return nil
     }
 
     private var secondaryMetaLine: String {
         if case .fallback(let reason) = upgradePhase { return reason }
+        let lang = AppLanguageStore.shared
         let base: String
         if isPeerSelf {
             if let peer = boundMeshPeer, peer.node.online {
                 let rttPart = peer.rttMillis > 0 ? " · \(peer.rttMillis) ms" : ""
                 switch peer.linkType {
-                case .direct: base = String(localized: "组网直连 · 免 SSHD") + rttPart
-                case .relay: base = String(localized: "组网中继 · 免 SSHD") + rttPart
-                case .disconnected: base = String(localized: "组网节点 · 免 SSHD")
+                case .direct: base = lang.tr("组网直连 · 免 SSHD") + rttPart
+                case .relay: base = lang.tr("组网中继 · 免 SSHD") + rttPart
+                case .disconnected: base = lang.tr("组网节点 · 免 SSHD")
                 }
             } else {
-                base = String(localized: "组网节点 · 免 SSHD")
+                base = lang.tr("组网节点 · 免 SSHD")
             }
         } else if let demo = demoProfile {
             base = demo.endpoint.replacingOccurrences(of: ":22", with: "")
@@ -79,22 +81,22 @@ struct FleetServerRowView: View {
         }
 
         if let jump = model.jumpChannel(for: server) {
-            return "\(base) · " + String(localized: "经\(cleanLabel(jump.displayName))")
+            return "\(base) · " + lang.trFormat("经%@", cleanLabel(jump.displayName))
         } else if server.jumpChannelID != nil {
-            return "\(base) · " + String(localized: "跳板缺失")
+            return "\(base) · " + lang.tr("跳板缺失")
         } else if !isPeerSelf, let peerID = server.peerNodeID {
             let peer = boundMeshPeer
             let peerName = cleanLabel(peer?.node.displayName ?? peerID)
             if let peer, peer.node.online {
                 switch peer.linkType {
-                case .direct: return "\(base) · " + String(localized: "经\(peerName)（已直连）")
-                case .relay: return "\(base) · " + String(localized: "经\(peerName)（中继）")
-                case .disconnected: return "\(base) · " + String(localized: "经\(peerName)")
+                case .direct: return "\(base) · " + lang.trFormat("经%@（已直连）", peerName)
+                case .relay: return "\(base) · " + lang.trFormat("经%@（中继）", peerName)
+                case .disconnected: return "\(base) · " + lang.trFormat("经%@", peerName)
                 }
             }
-            return "\(base) · " + String(localized: "经\(peerName)")
+            return "\(base) · " + lang.trFormat("经%@", peerName)
         } else if server.usesSSHConfig && server.host != "demo.invalid" {
-            return "\(base) · " + String(localized: "SSH 配置")
+            return "\(base) · " + lang.tr("SSH 配置")
         }
         return base
     }
@@ -222,7 +224,7 @@ struct FleetServerRowView: View {
                 guard !Task.isCancelled, upgradeToken == token else { return }
                 upgradePhase = .idle
             } else {
-                upgradePhase = .fallback(outcome.fallbackReason ?? String(localized: "当前网络暂不支持直连，已保持稳定中继"))
+                upgradePhase = .fallback(outcome.fallbackReason ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继"))
                 try? await Task.sleep(for: .milliseconds(4_500))
                 guard !Task.isCancelled, upgradeToken == token else { return }
                 upgradePhase = .idle

@@ -214,11 +214,11 @@ struct ServerFleetWorkspaceView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                     #if SSHMON_MAS
-                    Text("通过内建原生 SSH 引擎或组网通道只读采集实时指标，远端服务器无需安装 Agent。")
+                    Text("通过内建原生 SSH 引擎或组网通道只读采集实时指标，远端服务器无需安装代理程序。")
                         .font(.system(size: 12))
                         .foregroundStyle(MonitorColor.secondary)
                     #else
-                    Text("通过内建原生 SSH、系统 OpenSSH 或组网通道只读采集实时指标，远端服务器无需安装 Agent。")
+                    Text("通过内建原生 SSH、系统 OpenSSH 或组网通道只读采集实时指标，远端服务器无需安装代理程序。")
                         .font(.system(size: 12))
                         .foregroundStyle(MonitorColor.secondary)
                     #endif

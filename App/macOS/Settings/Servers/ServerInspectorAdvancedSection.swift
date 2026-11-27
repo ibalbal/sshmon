@@ -1,5 +1,6 @@
 import SwiftUI
 import SSHMonCore
+import SSHMonShared
 
 enum AdvancedSummaryTone: Equatable {
     case accent
@@ -65,34 +66,34 @@ struct ServerInspectorAdvancedSection: View {
         var pills: [AdvancedSummaryPill] = []
 
         if hasValidationIssue(in: draft) {
-            pills.append(AdvancedSummaryPill(id: "invalid", text: "⚠ 配置待修正", tone: .warning))
+            pills.append(AdvancedSummaryPill(id: "invalid", text: L10n.tr("⚠ 配置待修正"), tone: .warning))
         }
         if !isPeerSelf && !draft.portForwards.isEmpty {
             let enabledCount = draft.portForwards.filter(\.enabled).count
             let count = enabledCount > 0 ? enabledCount : draft.portForwards.count
             pills.append(AdvancedSummaryPill(
                 id: "forwards",
-                text: "⇄ \(count) 条转发",
+                text: L10n.format("⇄ %lld 条转发", count),
                 tone: enabledCount > 0 ? .accent : .info
             ))
         }
         if restoreAtLaunch {
-            pills.append(AdvancedSummaryPill(id: "restore", text: "自启恢复", tone: .accent))
+            pills.append(AdvancedSummaryPill(id: "restore", text: L10n.tr("自启恢复"), tone: .accent))
         }
         if !isPeerSelf && draft.peerNodeID == nil {
             switch draft.tunBypassPolicy {
             case .inherit:
                 break
             case .bypass:
-                pills.append(AdvancedSummaryPill(id: "tun", text: "绕过 TUN", tone: .info))
+                pills.append(AdvancedSummaryPill(id: "tun", text: L10n.tr("绕过 TUN"), tone: .info))
             case .allowTUN:
-                pills.append(AdvancedSummaryPill(id: "tun", text: "允许 TUN", tone: .info))
+                pills.append(AdvancedSummaryPill(id: "tun", text: L10n.tr("允许 TUN"), tone: .info))
             }
         }
         if !isPeerSelf && draft.connectionTimeoutSeconds != 30 && (5...300).contains(draft.connectionTimeoutSeconds) {
             pills.append(AdvancedSummaryPill(
                 id: "timeout",
-                text: "超时 \(draft.connectionTimeoutSeconds)s",
+                text: L10n.format("超时 %llds", draft.connectionTimeoutSeconds),
                 tone: .info
             ))
         }

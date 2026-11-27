@@ -205,10 +205,11 @@ struct SSHJumpChannelsView: View {
 
     private func authSummary(channel: SSHJumpChannel, identity: SSHIdentityProfile?) -> String {
         if let identity { return identity.authentication.title }
+        let lang = AppLanguageStore.shared
         switch channel.authentication {
-        case .password: return "账号密码"
-        case .privateKey: return channel.usesKeychainPrivateKey ? "钥匙串私钥" : "SSH 私钥"
-        case .automatic: return "SSH 代理"
+        case .password: return lang.tr("账号密码")
+        case .privateKey: return lang.tr(channel.usesKeychainPrivateKey ? "钥匙串私钥" : "SSH 私钥")
+        case .automatic: return lang.tr("SSH 代理")
         }
     }
 }

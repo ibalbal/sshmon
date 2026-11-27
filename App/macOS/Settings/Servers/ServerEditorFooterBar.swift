@@ -13,7 +13,7 @@ struct ServerEditorFooterBar: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var primarySaveCTATitle: String {
+    private var primarySaveCTATitle: LocalizedStringKey {
         if isSelectedServerOnline { return "保存并重连" }
         return editingExisting ? "保存并监控" : "添加并监控"
     }
@@ -96,7 +96,7 @@ struct ServerEditorFooterBar: View {
             } else {
                 Image(systemName: "checkmark.shield.fill")
                     .foregroundStyle(MonitorColor.mint)
-                Text(editingExisting ? "钥匙串已保护" : "只读免 Agent")
+                Text(editingExisting ? "钥匙串已保护" : "只读免代理")
                     .foregroundStyle(MonitorColor.secondary)
             }
         }

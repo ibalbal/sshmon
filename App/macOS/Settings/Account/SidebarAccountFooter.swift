@@ -9,14 +9,14 @@ struct SidebarAccountFooter: View {
 
     private var displayName: String {
         let raw = cleanLabel(mesh.status.user?.username ?? "")
-        return raw.isEmpty ? "已登录账号" : raw
+        return raw.isEmpty ? AppLanguageStore.shared.tr("已登录账号") : raw
     }
 
     private var initialLetter: String {
         String(displayName.prefix(1)).uppercased()
     }
 
-    private var subtitleText: String {
+    private var subtitleText: LocalizedStringKey {
         guard mesh.status.loggedIn else {
             return "组网互联与跨端同步"
         }
@@ -87,7 +87,7 @@ struct SidebarAccountFooter: View {
                 }
 
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text(mesh.status.loggedIn ? displayName : "登录 / 注册账号")
+                    (mesh.status.loggedIn ? Text(verbatim: displayName) : Text("登录 / 注册账号"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)

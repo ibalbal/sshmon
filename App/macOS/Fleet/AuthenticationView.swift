@@ -61,7 +61,7 @@ struct AuthenticationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label(headerTitle, systemImage: headerSymbol)
+            Label(LocalizedStringKey(headerTitle), systemImage: headerSymbol)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(request.kind == .hostTrust && request.isHostKeyChanged ? Color.orange : Color.primary)
 
@@ -93,6 +93,7 @@ struct AuthenticationView: View {
                 plainFieldFocused = true
             }
         }
+        .environment(\.locale, AppLanguageStore.shared.resolvedLocale)
     }
 
     @ViewBuilder
@@ -153,13 +154,13 @@ struct AuthenticationView: View {
         let forcePlainEcho = (request.kind == .oneTimeCode && request.echo)
         HStack(spacing: 8) {
             if forcePlainEcho || revealSecret {
-                TextField(inputPlaceholder, text: $secret)
+                TextField(LocalizedStringKey(inputPlaceholder), text: $secret)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 13, design: .monospaced))
                     .focused($plainFieldFocused)
                     .onSubmit { submit() }
             } else {
-                PasteableSecureField(inputPlaceholder, text: $secret, onSubmit: submit, autofocus: true)
+                PasteableSecureField(AppLanguageStore.shared.tr(inputPlaceholder), text: $secret, onSubmit: submit, autofocus: true)
                     .frame(height: 24)
             }
             if !forcePlainEcho {
@@ -182,7 +183,7 @@ struct AuthenticationView: View {
                     UserDefaults.standard.set(next, forKey: Self.rememberDefaultsKey)
                 }
         }
-        Text(footerHintText)
+        Text(LocalizedStringKey(footerHintText))
             .font(.caption)
             .foregroundStyle(.secondary)
     }

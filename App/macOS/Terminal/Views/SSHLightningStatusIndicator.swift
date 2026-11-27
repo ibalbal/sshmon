@@ -88,7 +88,7 @@ struct SSHLightningStatusIndicator: View {
                     .foregroundStyle(ms.map { latencyTint(for: $0) } ?? secondary.opacity(0.75))
                     .lineLimit(1)
                     .frame(width: 44, alignment: .trailing)
-                    .help(ms.map { String(localized: "终端实时往返延迟：\($0) ms") } ?? String(localized: "正在测量终端往返延迟…"))
+                    .help(ms.map { AppLanguageStore.shared.trFormat("终端实时往返延迟：%lld ms", $0) } ?? AppLanguageStore.shared.tr("正在测量终端往返延迟…"))
 
                 Text("·")
                     .foregroundStyle(secondary.opacity(0.55))

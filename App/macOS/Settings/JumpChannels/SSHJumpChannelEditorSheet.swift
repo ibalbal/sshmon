@@ -48,7 +48,7 @@ struct SSHJumpChannelEditorSheet: View {
     private var busy: Bool { model.isUpdatingServers || model.isShuttingDown || testing }
     private var existing: Bool { model.jumpChannels.contains { $0.id == draft.id } }
     private var boundCount: Int { model.channelUseCount(draft.id) }
-    private var modalTitle: String { existing ? cleanLabel(draft.displayName) : "新建跳板通道" }
+    private var modalTitle: String { existing ? cleanLabel(draft.displayName) : AppLanguageStore.shared.tr("新建跳板通道") }
 
     private var prepared: SSHJumpChannel {
         var value = draft

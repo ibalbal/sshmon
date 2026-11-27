@@ -36,20 +36,21 @@ struct ServerInspectorRouteSection: View {
     }
 
     private var currentRouteLabel: String {
-        if let jumpID = draft.jumpChannelID {
+        let lang = AppLanguageStore.shared
+        if draft.jumpChannelID != nil {
             if let jump = resolvedJumpChannel {
-                return "跳板 · \(cleanLabel(jump.displayName))"
+                return lang.trFormat("跳板 · %@", cleanLabel(jump.displayName))
             }
-            return "跳板不可用（请重选）"
+            return lang.tr("跳板不可用（请重选）")
         }
         if let peerID = draft.peerNodeID {
             if let peer = model.meshController.peer(for: peerID) {
-                let stateNote = peer.node.online ? "在线" : "离线"
-                return "组网 · \(cleanLabel(peer.node.displayName)) (\(stateNote))"
+                let stateNote = lang.tr(peer.node.online ? "在线" : "离线")
+                return lang.trFormat("组网 · %@ (%@)", cleanLabel(peer.node.displayName), stateNote)
             }
-            return "组网 · \(peerID)"
+            return lang.trFormat("组网 · %@", peerID)
         }
-        return "直接连接"
+        return lang.tr("直接连接")
     }
 
     private var currentRouteSymbol: String {
@@ -77,7 +78,7 @@ struct ServerInspectorRouteSection: View {
     var body: some View {
         let isAliasMode = draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil
         let hostTrimmed = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let namePlaceholder = hostTrimmed.isEmpty ? "选填，默认显示主机地址" : "选填，默认 \(hostTrimmed)"
+        let namePlaceholder: LocalizedStringKey = hostTrimmed.isEmpty ? "选填，默认显示主机地址" : "选填，默认 \(hostTrimmed)"
 
         return SettingsInspectorGroup("目标与访问通道", badge: parsedEndpointNotice ?? routeBadgeText) {
             SettingsInspectorRow(

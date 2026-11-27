@@ -113,7 +113,7 @@ struct LinkTopologyView: View {
             HStack(spacing: 4.5) {
                 Image(systemName: nodeSymbol(for: node.role, health: node.health))
                     .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(tint)
-                Text(cleanLabel(node.title))
+                Text(LocalizedStringKey(cleanLabel(node.title)))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(node.health == .unreachable ? SettingsPalette.tertiaryText : MonitorColor.text)
                     .lineLimit(1).truncationMode(.middle)
@@ -124,10 +124,10 @@ struct LinkTopologyView: View {
                     }.buttonStyle(.plain).help("编辑此通道配置")
                 }
             }
-            Text(cleanLabel(node.subtitle))
+            Text(LocalizedStringKey(cleanLabel(node.subtitle)))
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(SettingsPalette.tertiaryText).lineLimit(1).truncationMode(.middle)
             if let badge = node.badge, !badge.isEmpty {
-                Text(cleanLabel(badge)).font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).lineLimit(1)
+                Text(LocalizedStringKey(cleanLabel(badge))).font(.system(size: 9.5, weight: .medium)).foregroundStyle(tint).lineLimit(1)
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
@@ -266,10 +266,11 @@ struct LinkTopologyView: View {
         return liveRTTMillis != nil ? MonitorColor.mint : MonitorColor.secondary
     }
     private func headerBadgeText(isTesting: Bool, report: SSHConnectionProbeReport?, errorMessage: String?, liveRTTMillis: Int?) -> String? {
-        if isTesting { return "正在探测…" }
-        if errorMessage != nil { return "探测未通过" }
-        if let report { return (report.ok || report.authenticated) ? "连通 · \(max(1, report.totalMs)) ms" : "阻断 · \(stageShortLabel(report.failedStageKind))" }
-        return liveRTTMillis.flatMap { $0 > 0 ? "实时 · \($0) ms" : nil }
+        let lang = AppLanguageStore.shared
+        if isTesting { return lang.tr("正在探测…") }
+        if errorMessage != nil { return lang.tr("探测未通过") }
+        if let report { return (report.ok || report.authenticated) ? lang.trFormat("连通 · %lld ms", max(1, report.totalMs)) : lang.trFormat("阻断 · %@", stageShortLabel(report.failedStageKind)) }
+        return liveRTTMillis.flatMap { $0 > 0 ? lang.trFormat("实时 · %lld ms", $0) : nil }
     }
     private func borderTint(isTesting: Bool, report: SSHConnectionProbeReport?, errorMessage: String?) -> Color {
         if isTesting { return MonitorColor.blue.opacity(0.35) }
@@ -278,7 +279,8 @@ struct LinkTopologyView: View {
         return SettingsPalette.cardBorder
     }
     private func stageShortLabel(_ kind: SSHProbeStageKind?) -> String {
-        switch kind { case .tcp: "外层 TCP"; case .jumpAuth: "跳板认证"; case .jumpForward: "内网转发"; case .jump: "跳板链路"; case .handshake: "SSH 握手"; case .hostKey: "指纹校验"; case .auth: "目标认证"; case .probe: "远端环境"; default: "连接异常" }
+        let lang = AppLanguageStore.shared
+        switch kind { case .tcp: return lang.tr("外层 TCP"); case .jumpAuth: return lang.tr("跳板认证"); case .jumpForward: return lang.tr("内网转发"); case .jump: return lang.tr("跳板链路"); case .handshake: return lang.tr("SSH 握手"); case .hostKey: return lang.tr("指纹校验"); case .auth: return lang.tr("目标认证"); case .probe: return lang.tr("远端环境"); default: return lang.tr("连接异常") }
     }
     private func stageTitle(_ stage: SSHConnectionProbeStage) -> String {
         stage.kind == .unknown ? (stage.label.isEmpty ? stage.name : cleanLabel(stage.label)) : stageShortLabel(stage.kind)
@@ -286,14 +288,15 @@ struct LinkTopologyView: View {
     private func localizedFaultSummary(report: SSHConnectionProbeReport?, errorMessage: String?) -> String? {
         if let errorMessage, !errorMessage.isEmpty { return cleanLabel(errorMessage) }
         guard let report, !report.ok else { return nil }
+        let lang = AppLanguageStore.shared
         let err = cleanLabel(report.error)
         switch report.failedStageKind {
-        case .tcp: return "第 1 跳网络不通：\(err.isEmpty ? "无法建立外层 TCP 连接。" : err)"
-        case .jumpAuth: return "跳板机认证未通过：\(err.isEmpty ? "跳板机拒绝了凭据或主机指纹。" : err)"
-        case .jumpForward: return "第 2 跳内网转发受阻：\(err.isEmpty ? "跳板机已登录，但无法连通内网目标。" : err)"
-        case .hostKey: return "主机密钥指纹拦截：\(err.isEmpty ? "目标服务器指纹未获信任或已变更。" : err)"
-        case .auth: return "目标服务器认证失败：\(err.isEmpty ? "目标服务器拒绝了当前登录凭据。" : err)"
-        default: return err.isEmpty ? "链路探测未通过。" : err
+        case .tcp: return lang.trFormat("第 1 跳网络不通：%@", err.isEmpty ? lang.tr("无法建立外层 TCP 连接。") : err)
+        case .jumpAuth: return lang.trFormat("跳板机认证未通过：%@", err.isEmpty ? lang.tr("跳板机拒绝了凭据或主机指纹。") : err)
+        case .jumpForward: return lang.trFormat("第 2 跳内网转发受阻：%@", err.isEmpty ? lang.tr("跳板机已登录，但无法连通内网目标。") : err)
+        case .hostKey: return lang.trFormat("主机密钥指纹拦截：%@", err.isEmpty ? lang.tr("目标服务器指纹未获信任或已变更。") : err)
+        case .auth: return lang.trFormat("目标服务器认证失败：%@", err.isEmpty ? lang.tr("目标服务器拒绝了当前登录凭据。") : err)
+        default: return err.isEmpty ? lang.tr("链路探测未通过。") : err
         }
     }
 }

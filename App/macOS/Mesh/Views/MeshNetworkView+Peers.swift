@@ -24,6 +24,7 @@ extension MeshNetworkView {
     }
 
     var thisMacStatusCard: some View {
+        let lang = AppLanguageStore.shared
         let localName = cleanLabel(MeshDaemonController.defaultDeviceName())
         let policy = mesh.status.selfPolicy
         var capabilityLabels: [String] = [policy.allowHostMetrics ? "本机监控已开放" : "本机监控关闭"]
@@ -32,8 +33,8 @@ extension MeshNetworkView {
         #endif
         if policy.actAsConnector { capabilityLabels.append("内网入口已开启") }
 
-        let statusSummary = mesh.status.signalConnected
-            ? "组网在线 · 节点 \(shortNodeID(mesh.status.selfNodeId)) · \(mesh.status.selfNatType.displayTitle)"
+        let statusSummary: LocalizedStringKey = mesh.status.signalConnected
+            ? "组网在线 · 节点 \(shortNodeID(mesh.status.selfNodeId)) · \(lang.tr(mesh.status.selfNatType.displayTitle))"
             : "正在重连协调服务器… · 节点 \(shortNodeID(mesh.status.selfNodeId))"
 
         return HStack(spacing: 12) {
@@ -55,7 +56,7 @@ extension MeshNetworkView {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
-                    Text(localName.isEmpty ? "当前 Mac" : localName)
+                    (localName.isEmpty ? Text("当前 Mac") : Text(verbatim: localName))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
@@ -79,7 +80,7 @@ extension MeshNetworkView {
 
             HStack(spacing: 6) {
                 ForEach(capabilityLabels, id: \.self) { badge in
-                    Text(badge)
+                    Text(LocalizedStringKey(badge))
                         .font(.system(size: 10.5))
                         .foregroundStyle(MonitorColor.secondary)
                         .padding(.horizontal, 7)
@@ -222,11 +223,12 @@ extension MeshNetworkView {
         let upgradeFeedback = peerUpgradeFeedback[node.id]
         let alreadyAddedSelf = model.servers.contains { $0.peerNodeID == node.id && $0.isPeerSelfHost }
 
-        let ownerText = node.isSharedWithMe ? "来自 @\(cleanLabel(node.ownerUsername))" : "我的设备"
+        let lang = AppLanguageStore.shared
+        let ownerText = node.isSharedWithMe ? lang.trFormat("来自 @%@", cleanLabel(node.ownerUsername)) : lang.tr("我的设备")
         let caps = [
-            node.allowHostMetrics ? "可监控" : nil,
-            node.allowHostPTY ? "可终端" : nil,
-            node.canActAsSubnetEntry ? (!node.lanSubnets.isEmpty ? "内网 \(node.lanSubnets[0])" : "内网入口") : nil
+            node.allowHostMetrics ? lang.tr("可监控") : nil,
+            node.allowHostPTY ? lang.tr("可终端") : nil,
+            node.canActAsSubnetEntry ? (!node.lanSubnets.isEmpty ? lang.trFormat("内网 %@", node.lanSubnets[0]) : lang.tr("内网入口")) : nil
         ].compactMap { $0 }.joined(separator: " · ")
 
         let cleanLinkText = MeshDaemonController.linkBadgeText(for: peer)
@@ -333,7 +335,8 @@ extension MeshNetworkView {
                 try? await Task.sleep(for: .milliseconds(2_200))
                 if case .succeeded = peerUpgradeFeedback[nodeID] { peerUpgradeFeedback.removeValue(forKey: nodeID) }
             } else {
-                let notice = outcome.message ?? "当前网络暂不支持直连，已保持稳定中继"
+                let notice = outcome.message.map { AppLanguageStore.shared.tr($0) }
+                    ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
                 peerUpgradeFeedback[nodeID] = .fallback(notice)
                 try? await Task.sleep(for: .milliseconds(4_500))
                 if case .fallback = peerUpgradeFeedback[nodeID] { peerUpgradeFeedback.removeValue(forKey: nodeID) }

@@ -6,12 +6,13 @@ import SSHMonSSHMac
 struct SSHIdentitiesView: View {
     enum IdentityFilter: String, CaseIterable {
         case all, privateKey, password, agent
-        var title: String {
+        @MainActor var title: String {
+            let lang = AppLanguageStore.shared
             switch self {
-            case .all: return "全部"
-            case .privateKey: return "SSH 密钥"
-            case .password: return "账号密码"
-            case .agent: return "SSH 代理"
+            case .all: return lang.tr("全部")
+            case .privateKey: return lang.tr("SSH 密钥")
+            case .password: return lang.tr("账号密码")
+            case .agent: return lang.tr("SSH 代理")
             }
         }
     }
@@ -302,7 +303,8 @@ struct SSHIdentitiesView: View {
     }
 
     private func secondaryLine(for item: SSHIdentityProfile) -> String {
-        let userPart = item.username.isEmpty ? "未预设默认账号" : "账号: \(item.username)"
+        let lang = AppLanguageStore.shared
+        let userPart = item.username.isEmpty ? lang.tr("未预设默认账号") : lang.trFormat("账号: %@", item.username)
         if item.authentication == .privateKey {
             if let fp = item.fingerprint, !fp.isEmpty { return "\(userPart)  ·  \(fp)" }
             if !item.usesKeychainPrivateKey, !item.privateKeyPath.isEmpty { return "\(userPart)  ·  \(item.privateKeyPath)" }
@@ -311,8 +313,9 @@ struct SSHIdentitiesView: View {
     }
 
     private func usageSummaryText(_ counts: (servers: Int, jumpChannels: Int)) -> String {
-        if counts.servers > 0 && counts.jumpChannels > 0 { return "关联 \(counts.servers) 台服务器 · \(counts.jumpChannels) 条跳板" }
-        if counts.servers > 0 { return "关联 \(counts.servers) 台服务器" }
-        return counts.jumpChannels > 0 ? "关联 \(counts.jumpChannels) 条跳板" : "未关联"
+        let lang = AppLanguageStore.shared
+        if counts.servers > 0 && counts.jumpChannels > 0 { return lang.trFormat("关联 %lld 台服务器 · %lld 条跳板", counts.servers, counts.jumpChannels) }
+        if counts.servers > 0 { return lang.trFormat("关联 %lld 台服务器", counts.servers) }
+        return counts.jumpChannels > 0 ? lang.trFormat("关联 %lld 条跳板", counts.jumpChannels) : lang.tr("未关联")
     }
 }

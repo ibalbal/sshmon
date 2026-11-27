@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonShared
 
 public enum AuthenticationMethod: String, Codable, CaseIterable, Sendable {
     case password
@@ -7,9 +8,9 @@ public enum AuthenticationMethod: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .password: return "账号密码"
-        case .privateKey: return "SSH 私钥"
-        case .agent: return "SSH 配置 / Agent"
+        case .password: return L10n.tr("账号密码")
+        case .privateKey: return L10n.tr("SSH 私钥")
+        case .agent: return L10n.tr("SSH 代理")
         }
     }
 }
@@ -21,9 +22,9 @@ public enum SSHTUNBypassPolicy: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .inherit: return "跟随全局"
-        case .bypass: return "绕过 TUN 直连"
-        case .allowTUN: return "允许走系统 TUN"
+        case .inherit: return L10n.tr("跟随全局")
+        case .bypass: return L10n.tr("绕过 TUN 直连")
+        case .allowTUN: return L10n.tr("允许走系统 TUN")
         }
     }
 

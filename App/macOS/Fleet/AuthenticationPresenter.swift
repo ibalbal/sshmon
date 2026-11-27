@@ -79,7 +79,6 @@ final class AuthenticationPresenter: NSObject, NSWindowDelegate {
         guard window == nil, let id = queue.active?.id, let value = pending[id] else { return }
         let request = value.request
         let view = AuthenticationView(request: request) { [weak self] response in self?.finish(id: id, response: response) }
-            .withAppLanguageEnvironment()
         let controller = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: controller)
         window.title = resolvedWindowTitle(for: request)

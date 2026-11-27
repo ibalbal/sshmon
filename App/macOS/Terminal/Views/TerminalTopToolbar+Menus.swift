@@ -53,9 +53,7 @@ extension TerminalTopToolbar {
     var appearanceMenu: some View {
         Menu {
             if activeSession.status == .connected || activeSession.status == .connecting {
-                let statusPrefix = activeSession.status == .connecting
-                    ? String(localized: "正在连接")
-                    : String(localized: "已连接")
+                let statusPrefix = AppLanguageStore.shared.tr(activeSession.status == .connecting ? "正在连接" : "已连接")
                 let linkKind = activeSession.localizedLinkModeText
                 let rttSuffix = activeSession.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
                 Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")

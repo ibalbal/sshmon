@@ -42,7 +42,7 @@ struct SSHIdentityEditorSheet: View {
     private var existing: Bool { model.identities.contains { $0.id == draft.id } }
     private var usage: (servers: Int, jumpChannels: Int) { model.identityUsageCounts(draft.id) }
     private var busy: Bool { model.isUpdatingServers || model.isShuttingDown || isGeneratingKey }
-    private var sheetTitle: String { existing ? cleanLabel(draft.displayName.isEmpty ? "编辑身份凭证" : draft.displayName) : "新建身份凭证" }
+    private var sheetTitle: String { existing ? cleanLabel(draft.displayName.isEmpty ? AppLanguageStore.shared.tr("编辑身份凭证") : draft.displayName) : AppLanguageStore.shared.tr("新建身份凭证") }
 
     var body: some View {
         Group {

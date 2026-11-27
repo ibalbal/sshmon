@@ -89,7 +89,8 @@ extension SSHShellView {
         if shouldForwardRightClickToRemote(with: event) {
             return nil
         }
-        let menu = NSMenu(title: "终端")
+        let tr: (String) -> String = { AppLanguageStore.shared.tr($0) }
+        let menu = NSMenu(title: tr("终端"))
         menu.autoenablesItems = false
 
         let selectedText = hasSelection ? (getSelection() ?? "") : ""
@@ -100,13 +101,13 @@ extension SSHShellView {
         if bounds.width > 0 && bounds.height > 0,
            let rawLink = linkText(at: event),
            let validURL = Self.validatedWebURL(rawLink) {
-            let openLinkItem = NSMenuItem(title: "打开链接", action: #selector(contextOpenLink(_:)), keyEquivalent: "")
+            let openLinkItem = NSMenuItem(title: tr("打开链接"), action: #selector(contextOpenLink(_:)), keyEquivalent: "")
             openLinkItem.target = self
             openLinkItem.representedObject = validURL
             openLinkItem.isEnabled = true
             menu.addItem(openLinkItem)
 
-            let copyLinkItem = NSMenuItem(title: "复制链接地址", action: #selector(contextCopyLink(_:)), keyEquivalent: "")
+            let copyLinkItem = NSMenuItem(title: tr("复制链接地址"), action: #selector(contextCopyLink(_:)), keyEquivalent: "")
             copyLinkItem.target = self
             copyLinkItem.representedObject = validURL.absoluteString
             copyLinkItem.isEnabled = true
@@ -115,12 +116,12 @@ extension SSHShellView {
             menu.addItem(.separator())
         }
 
-        let copyItem = NSMenuItem(title: "复制", action: #selector(copy(_:)), keyEquivalent: "c")
+        let copyItem = NSMenuItem(title: tr("复制"), action: #selector(copy(_:)), keyEquivalent: "c")
         copyItem.target = self
         copyItem.isEnabled = canCopySelection
         menu.addItem(copyItem)
 
-        let pasteItem = NSMenuItem(title: "粘贴", action: #selector(paste(_:)), keyEquivalent: "v")
+        let pasteItem = NSMenuItem(title: tr("粘贴"), action: #selector(paste(_:)), keyEquivalent: "v")
         pasteItem.target = self
         pasteItem.isEnabled = acceptsShellInput && hasClipboardText
         menu.addItem(pasteItem)
@@ -130,19 +131,19 @@ extension SSHShellView {
             || clipboardText.contains("\u{1b}[201~")
             || clipboardText.contains("\u{009b}201~")
         if acceptsShellInput && hasClipboardText && clipboardHasMultilineOrEscape {
-            let directPasteItem = NSMenuItem(title: "直接粘贴（跳过多行确认）", action: #selector(contextPasteDirectly(_:)), keyEquivalent: "")
+            let directPasteItem = NSMenuItem(title: tr("直接粘贴（跳过多行确认）"), action: #selector(contextPasteDirectly(_:)), keyEquivalent: "")
             directPasteItem.target = self
             directPasteItem.isEnabled = true
             menu.addItem(directPasteItem)
         }
 
-        let selectAllItem = NSMenuItem(title: "全选", action: #selector(selectAll(_:)), keyEquivalent: "a")
+        let selectAllItem = NSMenuItem(title: tr("全选"), action: #selector(selectAll(_:)), keyEquivalent: "a")
         selectAllItem.target = self
         selectAllItem.isEnabled = true
         menu.addItem(selectAllItem)
 
         if canCopySelection {
-            let clearSelectionItem = NSMenuItem(title: "清除选区", action: #selector(contextClearSelection(_:)), keyEquivalent: "")
+            let clearSelectionItem = NSMenuItem(title: tr("清除选区"), action: #selector(contextClearSelection(_:)), keyEquivalent: "")
             clearSelectionItem.target = self
             clearSelectionItem.isEnabled = true
             menu.addItem(clearSelectionItem)
@@ -150,17 +151,17 @@ extension SSHShellView {
 
         menu.addItem(.separator())
 
-        let findItem = NSMenuItem(title: "查找输出…", action: #selector(contextFindInOutput(_:)), keyEquivalent: "f")
+        let findItem = NSMenuItem(title: tr("查找输出…"), action: #selector(contextFindInOutput(_:)), keyEquivalent: "f")
         findItem.target = self
         findItem.isEnabled = true
         menu.addItem(findItem)
 
-        let clearItem = NSMenuItem(title: "清屏", action: #selector(contextClearScreen(_:)), keyEquivalent: "k")
+        let clearItem = NSMenuItem(title: tr("清屏"), action: #selector(contextClearScreen(_:)), keyEquivalent: "k")
         clearItem.target = self
         clearItem.isEnabled = true
         menu.addItem(clearItem)
 
-        let resetItem = NSMenuItem(title: "重置终端状态（修复卡死/鼠标乱码）", action: #selector(contextResetTerminalState(_:)), keyEquivalent: "")
+        let resetItem = NSMenuItem(title: tr("重置终端状态（修复卡死/鼠标乱码）"), action: #selector(contextResetTerminalState(_:)), keyEquivalent: "")
         resetItem.target = self
         resetItem.isEnabled = true
         menu.addItem(resetItem)
@@ -171,7 +172,7 @@ extension SSHShellView {
             menu.addItem(.separator())
             if splitRightRequested != nil {
                 let splitRightItem = NSMenuItem(
-                    title: "向右分屏 (⌘D)",
+                    title: tr("向右分屏 (⌘D)"),
                     action: #selector(sshmonSplitRight(_:)),
                     keyEquivalent: ""
                 )
@@ -181,7 +182,7 @@ extension SSHShellView {
             }
             if splitDownRequested != nil {
                 let splitDownItem = NSMenuItem(
-                    title: "向下分屏 (⌘⇧D)",
+                    title: tr("向下分屏 (⌘⇧D)"),
                     action: #selector(sshmonSplitDown(_:)),
                     keyEquivalent: ""
                 )
@@ -191,7 +192,7 @@ extension SSHShellView {
             }
             if isCurrentlySplit, closeSplitPaneRequested != nil {
                 let closeSplitItem = NSMenuItem(
-                    title: "关闭当前分屏",
+                    title: tr("关闭当前分屏"),
                     action: #selector(contextCloseSplitPane(_:)),
                     keyEquivalent: ""
                 )
@@ -201,7 +202,7 @@ extension SSHShellView {
             }
             if newTabInCurrentDirectoryRequested != nil {
                 let newTabInDirItem = NSMenuItem(
-                    title: "在当前路径新开标签页",
+                    title: tr("在当前路径新开标签页"),
                     action: #selector(contextOpenNewTabInCurrentDirectory(_:)),
                     keyEquivalent: ""
                 )
@@ -211,7 +212,7 @@ extension SSHShellView {
             }
             if newTabRequested != nil {
                 let newTabItem = NSMenuItem(
-                    title: "新建同主机标签页",
+                    title: tr("新建同主机标签页"),
                     action: #selector(contextOpenNewTab(_:)),
                     keyEquivalent: "t"
                 )
@@ -221,7 +222,7 @@ extension SSHShellView {
             }
             if openSFTPRequested != nil {
                 let sftpItem = NSMenuItem(
-                    title: "打开 SFTP 文件管理",
+                    title: tr("打开 SFTP 文件管理"),
                     action: #selector(contextOpenSFTP(_:)),
                     keyEquivalent: ""
                 )
@@ -233,37 +234,37 @@ extension SSHShellView {
 
         menu.addItem(.separator())
 
-        let copyOnSelectItem = NSMenuItem(title: "划选松手自动复制", action: #selector(contextToggleCopyOnSelect(_:)), keyEquivalent: "")
+        let copyOnSelectItem = NSMenuItem(title: tr("划选松手自动复制"), action: #selector(contextToggleCopyOnSelect(_:)), keyEquivalent: "")
         copyOnSelectItem.target = self
         copyOnSelectItem.state = copyOnSelectEnabled ? .on : .off
         copyOnSelectItem.isEnabled = true
         menu.addItem(copyOnSelectItem)
 
-        let osc52Item = NSMenuItem(title: "允许远程写入剪贴板 (OSC 52)", action: #selector(contextToggleAllowOSC52(_:)), keyEquivalent: "")
+        let osc52Item = NSMenuItem(title: tr("允许远程写入剪贴板 (OSC 52)"), action: #selector(contextToggleAllowOSC52(_:)), keyEquivalent: "")
         osc52Item.target = self
         osc52Item.state = allowOSC52ClipboardEnabled ? .on : .off
         osc52Item.isEnabled = true
         menu.addItem(osc52Item)
 
-        let mouseReportingItem = NSMenuItem(title: "向远程上报鼠标事件（关闭可在 tmux/vim 直接划选）", action: #selector(contextToggleMouseReporting(_:)), keyEquivalent: "")
+        let mouseReportingItem = NSMenuItem(title: tr("向远程上报鼠标事件（关闭可在 tmux/vim 直接划选）"), action: #selector(contextToggleMouseReporting(_:)), keyEquivalent: "")
         mouseReportingItem.target = self
         mouseReportingItem.state = allowMouseReporting ? .on : .off
         mouseReportingItem.isEnabled = true
         menu.addItem(mouseReportingItem)
 
-        let rightClickMouseItem = NSMenuItem(title: "右键透传给远程应用（Shift+右键仍弹菜单）", action: #selector(contextToggleRightClickMouseReporting(_:)), keyEquivalent: "")
+        let rightClickMouseItem = NSMenuItem(title: tr("右键透传给远程应用（Shift+右键仍弹菜单）"), action: #selector(contextToggleRightClickMouseReporting(_:)), keyEquivalent: "")
         rightClickMouseItem.target = self
         rightClickMouseItem.state = allowRightClickMouseReporting ? .on : .off
         rightClickMouseItem.isEnabled = true
         menu.addItem(rightClickMouseItem)
 
-        let optionMetaItem = NSMenuItem(title: "将 Option 作为 Meta 键", action: #selector(contextToggleOptionAsMeta(_:)), keyEquivalent: "")
+        let optionMetaItem = NSMenuItem(title: tr("将 Option 作为 Meta 键"), action: #selector(contextToggleOptionAsMeta(_:)), keyEquivalent: "")
         optionMetaItem.target = self
         optionMetaItem.state = optionAsMetaKey ? .on : .off
         optionMetaItem.isEnabled = true
         menu.addItem(optionMetaItem)
 
-        let metalItem = NSMenuItem(title: "GPU 硬件加速渲染 (Metal)", action: #selector(contextToggleMetalRenderer(_:)), keyEquivalent: "")
+        let metalItem = NSMenuItem(title: tr("GPU 硬件加速渲染 (Metal)"), action: #selector(contextToggleMetalRenderer(_:)), keyEquivalent: "")
         metalItem.target = self
         metalItem.state = metalRendererEnabled ? .on : .off
         metalItem.isEnabled = true
@@ -279,7 +280,7 @@ extension SSHShellView {
                 menu.addItem(statusItem)
                 if linkSummary.isRelay, upgradePeerDirectRequested != nil {
                     let upgradeItem = NSMenuItem(
-                        title: String(localized: "升级直连"),
+                        title: AppLanguageStore.shared.tr("升级直连"),
                         action: #selector(contextUpgradePeerDirect(_:)),
                         keyEquivalent: ""
                     )

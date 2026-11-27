@@ -59,7 +59,7 @@ struct MeshNetworkView: View {
                             Text(mesh.status.signalConnected ? "\(mesh.onlinePeerCount) 台远端设备在线" : "重连服务器中…")
                                 .foregroundStyle(mesh.status.signalConnected ? MonitorColor.secondary : MonitorColor.copper)
                             Text("·").foregroundStyle(SettingsPalette.tertiaryText)
-                            Text(mesh.status.selfNatType.displayTitle).foregroundStyle(SettingsPalette.tertiaryText)
+                            Text(LocalizedStringKey(mesh.status.selfNatType.displayTitle)).foregroundStyle(SettingsPalette.tertiaryText)
                         } else {
                             Text("端到端加密直连  ·  无需公网 IP 或配置 SSH 服务（SSHD）")
                                 .foregroundStyle(MonitorColor.secondary)
@@ -246,7 +246,7 @@ struct MeshNetworkView: View {
         }
     }
 
-    private func onboardingFeatureRow(_ symbol: String, _ title: String, _ detail: String) -> some View {
+    private func onboardingFeatureRow(_ symbol: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: symbol)
                 .font(.system(size: 12.5, weight: .medium))

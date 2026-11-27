@@ -186,7 +186,7 @@ extension AppModel {
             }
             session.onPerformDirectUpgrade = { [weak self] in
                 guard let self else {
-                    return (false, nil, String(localized: "暂无法升级直连，已继续保持当前连接"))
+                    return (false, nil, AppLanguageStore.shared.tr("暂无法升级直连，已继续保持当前连接"))
                 }
                 return await self.performPeerDirectUpgrade(nodeID: peerNodeID)
             }
@@ -343,9 +343,9 @@ extension AppModel {
     // MARK: - Mesh Direct Upgrade Coordination
 
     func performPeerDirectUpgrade(nodeID: String) async -> (isDirect: Bool, rttMillis: Int?, fallbackReason: String?) {
-        await meshController.upgradePeerDirect(nodeID: nodeID)
+        let outcome = await meshController.performDirectUpgrade(nodeID: nodeID)
         let updatedPeer = meshController.peer(for: nodeID)
-        let resolvedRTT: Int? = {
+        let resolvedRTT: Int? = outcome.rttMillis ?? {
             guard let ms = updatedPeer?.rttMillis, ms > 0 else { return nil }
             return Int(ms)
         }()
@@ -356,13 +356,12 @@ extension AppModel {
                 rttMillis: resolvedRTT
             )
         }
-        if updatedPeer?.linkType == .direct {
+        if outcome.isDirect || updatedPeer?.linkType == .direct {
             return (true, resolvedRTT, nil)
         }
-        if meshController.bannerIsError && !meshController.bannerMessage.isEmpty {
-            return (false, resolvedRTT, String(localized: "暂无法升级直连，已继续保持当前连接"))
-        }
-        return (false, resolvedRTT, String(localized: "当前网络暂不支持直连，已保持稳定中继"))
+        let reason = outcome.message.map { AppLanguageStore.shared.tr($0) }
+            ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
+        return (false, resolvedRTT, reason)
     }
 
     func syncMeshLinkStatusToTerminalSessions(
