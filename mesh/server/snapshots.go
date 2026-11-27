@@ -672,8 +672,19 @@ func (s *Server) handleGetSnapshots(w http.ResponseWriter, r *http.Request) {
 	s.snapshots.RecordViewerPoll(user.ID, now)
 	s.signal.NotifyUserMetricsRate(user.ID, fastSyncIntervalSeconds)
 
+	excludeNodeID := strings.TrimSpace(r.URL.Query().Get("excludeNodeId"))
+	if excludeNodeID == "" {
+		excludeNodeID = strings.TrimSpace(r.Header.Get("X-SSHMon-Node-ID"))
+	}
+
 	merged := s.snapshots.listUserHosts(user.ID)
-	authorizedNodes := s.buildAuthorizedNodesForUser(user.ID, "", false)
+	if excludeNodeID != "" {
+		excludedHostUUID := NodeHostUUID(excludeNodeID)
+		if existing, ok := merged[excludedHostUUID]; ok && existing.source == "netd" {
+			delete(merged, excludedHostUUID)
+		}
+	}
+	authorizedNodes := s.buildAuthorizedNodesForUser(user.ID, excludeNodeID, false)
 
 	for i := range authorizedNodes {
 		n := &authorizedNodes[i]

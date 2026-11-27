@@ -74,36 +74,82 @@ extension MeshDaemonController {
         }
     }
 
-    func upgradePeerDirect(nodeID: String) async {
-        guard !pingingNodeIDs.contains(nodeID) else { return }
-        pingingNodeIDs.insert(nodeID)
-        defer { pingingNodeIDs.remove(nodeID) }
+    @discardableResult
+    func performDirectUpgrade(nodeID: String) async -> (isDirect: Bool, rttMillis: Int?, message: String?) {
+        let trimmedID = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else { return (false, nil, nil) }
+        if upgradingNodeIDs.contains(trimmedID) {
+            let existing = peer(for: trimmedID)
+            let existingRTT = existing.flatMap { $0.rttMillis > 0 ? Int($0.rttMillis) : nil }
+            return (existing?.linkType == .direct, existingRTT, nil)
+        }
+
+        upgradingNodeIDs.insert(trimmedID)
+        defer { upgradingNodeIDs.remove(trimmedID) }
 
         if isDemo {
-            try? await Task.sleep(for: .milliseconds(200))
-            if let index = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
+            try? await Task.sleep(for: .milliseconds(220))
+            if let index = status.peers.firstIndex(where: { $0.node.id == trimmedID }) {
                 status.peers[index].linkType = .direct
                 status.peers[index].rttMillis = 6
             }
-            setBanner("演示模式：已切换至 P2P 直连。", isError: false)
-            return
+            let message = "演示模式：已切换至点对点直连 · 6 ms"
+            setBanner(message, isError: false)
+            return (true, 6, message)
         }
 
         do {
-            let updatedPeer = try await client.upgradePeerDirect(nodeID: nodeID)
-            if let index = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
+            let updatedPeer = try await client.upgradePeerDirect(nodeID: trimmedID)
+            if let index = status.peers.firstIndex(where: { $0.node.id == trimmedID }) {
                 status.peers[index] = updatedPeer
             } else {
                 await refreshStatusSilently()
             }
+            let rtt = updatedPeer.rttMillis > 0 ? Int(updatedPeer.rttMillis) : nil
             if updatedPeer.linkType == .direct {
-                let rtt = updatedPeer.rttMillis > 0 ? "（\(updatedPeer.rttMillis) ms）" : ""
-                setBanner("已成功打通 P2P 直连\(rtt)。", isError: false)
+                let rttSuffix = rtt.map { " · \($0) ms" } ?? ""
+                let message = "已切换至点对点直连\(rttSuffix)"
+                setBanner(message, isError: false)
+                return (true, rtt, message)
             } else {
-                setBanner("本次打洞未建立直连，仍通过安全中继保持连通（后台将持续尝试直连）。", isError: false)
+                let message = "当前网络暂不支持直连，已保持稳定中继"
+                setBanner(message, isError: false)
+                return (false, rtt, message)
             }
         } catch {
-            setBanner("切换 P2P 直连失败：\(cleanLabel(error.localizedDescription))", isError: true)
+            let fallback = "暂无法升级直连，已继续保持当前连接"
+            let detail = cleanLabel(error.localizedDescription)
+            setBanner(detail.isEmpty ? fallback : "\(fallback)（\(detail)）", isError: false)
+            return (false, nil, fallback)
+        }
+    }
+
+    func upgradePeerDirect(nodeID: String) async {
+        _ = await performDirectUpgrade(nodeID: nodeID)
+    }
+
+    func hideStaleLocalNode(nodeID: String) {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        hiddenStaleNodeIDs.insert(trimmed)
+        if !isDemo {
+            defaults.set(Array(hiddenStaleNodeIDs).sorted(), forKey: Self.hiddenStaleNodesDefaultsKey)
+        }
+    }
+
+    func quarantineAndHideStaleLocalNode(nodeID: String) async {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        hideStaleLocalNode(nodeID: trimmed)
+        guard !isDemo else {
+            setBanner("演示模式：已隐藏该历史离线记录。", isError: false)
+            return
+        }
+        if let next = try? await client.approveNode(nodeID: trimmed, approved: false) {
+            applyStatus(next)
+            setBanner("已隔离并隐藏该历史离线本机记录。", isError: false)
+        } else {
+            setBanner("已从列表隐藏该历史离线本机记录。", isError: false)
         }
     }
 
@@ -111,7 +157,7 @@ extension MeshDaemonController {
         if isDemo {
             status.netPrefs = nextPrefs
             status.portMapStatus = nextPrefs.enablePortMap ? "upnp: 203.0.113.8:51820" : "disabled"
-            setBanner("演示模式：已更新 P2P 直连与穿透策略。", isError: false)
+            setBanner("演示模式：已更新直连与穿透策略。", isError: false)
             return
         }
 
@@ -124,7 +170,7 @@ extension MeshDaemonController {
         do {
             let next = try await client.updateNetPreferences(nextPrefs)
             applyStatus(next)
-            setBanner("P2P 直连与加速策略已生效。", isError: false)
+            setBanner("点对点直连与加速策略已生效。", isError: false)
         } catch {
             setBanner("更新网络策略失败：\(cleanLabel(error.localizedDescription))", isError: true)
             policyRefreshToken &+= 1
@@ -144,11 +190,17 @@ extension MeshDaemonController {
         isBusy = true
         defer { isBusy = false }
         guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        markServerSyncStarted()
         do {
             let next = try await client.refreshPeers()
             applyStatus(next)
+            onPeersUpdatedForSync?()
+            if onPeersUpdatedForSync == nil, case .syncing = serverSyncState {
+                resetServerSyncState()
+            }
             setBanner("已同步最新组网设备与授权列表。", isError: false)
         } catch {
+            resetServerSyncState()
             setBanner(cleanLabel(error.localizedDescription), isError: true)
         }
     }
@@ -167,6 +219,9 @@ extension MeshDaemonController {
         do {
             let next = try await client.approveNode(nodeID: nodeID, approved: approved)
             applyStatus(next)
+            if approved {
+                onPeersUpdatedForSync?()
+            }
             setBanner(approved ? "已批准该设备接入组网。" : "已将该设备移入待审批隔离。", isError: false)
         } catch {
             setBanner(cleanLabel(error.localizedDescription), isError: true)
@@ -329,6 +384,7 @@ extension MeshDaemonController {
         isBusy = true
         defer { isBusy = false }
         guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        markServerSyncStarted()
         do {
             let grant = try await client.redeemShare(serverURL: validServer, code: parsed.code)
             redeemCodeInput = ""
@@ -337,8 +393,13 @@ extension MeshDaemonController {
             } else {
                 await refreshStatusSilently()
             }
+            onPeersUpdatedForSync?()
+            if onPeersUpdatedForSync == nil, case .syncing = serverSyncState {
+                resetServerSyncState()
+            }
             setBanner("接入成功！已获得来自 @\(cleanLabel(grant.ownerUsername)) 的节点「\(cleanLabel(grant.nodeName))」访问权限。", isError: false)
         } catch {
+            resetServerSyncState()
             setBanner(cleanLabel(error.localizedDescription), isError: true)
         }
     }
@@ -353,7 +414,8 @@ extension MeshDaemonController {
                 await self?.redeemShareInput(link.serverURL != nil ? "sshmon://share/\(link.code)?server=\(link.serverURL!)" : link.code)
             }
         } else {
-            setBanner("已自动填入共享码 \(link.code)，请先登录你的组网账号后点击「立即接入」。", isError: false)
+            setBanner("已暂存共享码 \(link.code)，请先登录账号以完成自动接入。", isError: false)
+            presentAccountSheet(registerMode: false)
         }
     }
 }

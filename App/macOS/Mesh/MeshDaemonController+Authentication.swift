@@ -11,7 +11,7 @@ extension MeshDaemonController {
         password: String,
         totpCode: String = "",
         deviceName: String,
-        origin: TOTPChallengeOrigin = .unspecified
+        origin: TOTPChallengeOrigin = .sidebarAccountSheet
     ) async {
         let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanPassword = PasteableSecureField.sanitize(password)
@@ -78,9 +78,22 @@ extension MeshDaemonController {
                 )
             serverURLInput = validServer
             cancelTOTPChallenge()
+            markServerSyncStarted()
             applyStatus(next)
+            onPeersUpdatedForSync?()
             triggerLocalNetworkAuthorizationIfNeeded()
             setBanner(isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。", isError: false)
+
+            Task { [weak self] in
+                guard let self, !self.isDemo, !self.isShuttingDown, self.status.loggedIn else { return }
+                if let refreshed = try? await self.client.refreshPeers(), !self.isShuttingDown {
+                    self.applyStatus(refreshed)
+                    self.onPeersUpdatedForSync?()
+                }
+                if self.onPeersUpdatedForSync == nil, case .syncing = self.serverSyncState {
+                    self.resetServerSyncState()
+                }
+            }
         } catch {
             let rawMessage = cleanLabel(error.localizedDescription)
             let msg = rawMessage.isEmpty ? "身份验证失败，请稍后重试。" : rawMessage
@@ -121,7 +134,7 @@ extension MeshDaemonController {
         fallbackUsername: String = "",
         fallbackPassword: String = "",
         fallbackDeviceName: String = "",
-        origin: TOTPChallengeOrigin = .unspecified
+        origin: TOTPChallengeOrigin = .sidebarAccountSheet
     ) async {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -178,6 +191,7 @@ extension MeshDaemonController {
 
     func logout() async {
         cancelTOTPChallenge()
+        resetServerSyncState()
         if isDemo {
             status.loggedIn = false
             status.signalConnected = false

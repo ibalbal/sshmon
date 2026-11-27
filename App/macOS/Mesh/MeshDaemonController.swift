@@ -13,8 +13,19 @@ import SSHMonSSHMac
 final class MeshDaemonController {
     enum TOTPChallengeOrigin: Equatable, Sendable {
         case unspecified
-        case meshCenter
         case sidebarAccountSheet
+    }
+
+    enum LocalNodeRelation: Equatable, Sendable {
+        case remote
+        case exactSelf
+        case staleLocalGhost
+    }
+
+    enum ServerSyncState: Equatable, Sendable {
+        case idle
+        case syncing
+        case synced(addedCount: Int, totalRemoteCount: Int)
     }
 
     struct PendingTOTPContext: Equatable {
@@ -27,19 +38,29 @@ final class MeshDaemonController {
     private static let legacyDefaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
     static let snapshotSyncDefaultsKey = "mesh.sync-snapshots.v1"
+    static let hiddenStaleNodesDefaultsKey = "mesh.hidden-stale-nodes.v1"
     static let maxDaemonLogBytes: Int64 = 2 * 1_024 * 1_024
 
     var status: MeshDaemonStatus
     var isBusy = false
     var pingingNodeIDs: Set<String> = []
+    var upgradingNodeIDs: Set<String> = []
     var bannerMessage = ""
     var bannerIsError = false
+
+    // Unified bottom-left account sheet presentation state
+    var isAccountSheetPresented = false
+    var accountSheetRegisterMode = false
+
     var totpRequiredForLogin = false
     var isTOTPModalPresented = false
     var totpModalError = ""
     var pendingTOTPUsername = ""
     var totpChallengeOrigin: TOTPChallengeOrigin = .unspecified
     var latestCreatedShare: MeshShareCodeInfo?
+    var serverSyncState: ServerSyncState = .idle
+    var hiddenStaleNodeIDs: Set<String> = []
+
     var serverURLInput: String {
         didSet {
             if !isDemo {
@@ -76,6 +97,9 @@ final class MeshDaemonController {
             updateSnapshotSyncLoop()
         }
     }
+
+    @ObservationIgnored var onPeersUpdatedForSync: (@MainActor () -> Void)?
+    @ObservationIgnored var syncFeedbackClearTask: Task<Void, Never>?
 
     let isDemo: Bool
     let stateDirectory: URL
@@ -124,30 +148,48 @@ final class MeshDaemonController {
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support", isDirectory: true)
-        self.stateDirectory = customStateDirectory
-            ?? appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
-        self.controlSocketPath = customSocketPath ?? "/tmp/sm-mesh-\(getuid())/control.sock"
+        let resolvedSocketPath = customSocketPath ?? "/tmp/sm-mesh-\(getuid())/control.sock"
+        self.controlSocketPath = resolvedSocketPath
+
+        let resolvedInjected: Bool
+        let resolvedInProcess: Bool
+        let resolvedClient: any MeshIPCClientProtocol
         if let ipcClient {
-            self.usesInjectedIPCClient = true
-            self.usesInProcessEngine = false
-            self.client = ipcClient
+            resolvedInjected = true
+            resolvedInProcess = false
+            resolvedClient = ipcClient
         } else if SSHInProcessCoreRegistry.shared.isAvailable {
-            self.usesInjectedIPCClient = false
-            self.usesInProcessEngine = true
-            self.client = InProcessMeshIPCClient()
+            resolvedInjected = false
+            resolvedInProcess = true
+            resolvedClient = InProcessMeshIPCClient()
         } else {
             #if SSHMON_MAS
             if !isDemo && autoLaunchDaemon {
                 _ = MacInProcessCoreBridge.bootstrapIfNeeded(stateDirectory: customStateDirectory)
             }
-            self.usesInjectedIPCClient = false
-            self.usesInProcessEngine = true
-            self.client = InProcessMeshIPCClient()
+            resolvedInjected = false
+            resolvedInProcess = true
+            resolvedClient = InProcessMeshIPCClient()
             #else
-            self.usesInjectedIPCClient = false
-            self.usesInProcessEngine = false
-            self.client = MeshIPCClient(socketPath: self.controlSocketPath)
+            resolvedInjected = false
+            resolvedInProcess = false
+            resolvedClient = MeshIPCClient(socketPath: resolvedSocketPath)
             #endif
+        }
+        self.usesInjectedIPCClient = resolvedInjected
+        self.usesInProcessEngine = resolvedInProcess
+        self.client = resolvedClient
+
+        if let customStateDirectory {
+            self.stateDirectory = customStateDirectory
+        } else if resolvedInProcess {
+            let inprocDir = MacInProcessCoreBridge.defaultStateDirectory()
+            if !isDemo {
+                MacInProcessCoreBridge.migrateLegacyMeshStateIfNeeded(into: inprocDir)
+            }
+            self.stateDirectory = inprocDir
+        } else {
+            self.stateDirectory = appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
         }
 
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -161,6 +203,9 @@ final class MeshDaemonController {
         }
         self.preventSleepWhenConnector = isDemo ? true : (defaults.object(forKey: "mesh.prevent-sleep-connector.v1") as? Bool ?? false)
         self.cloudSnapshotSyncEnabled = isDemo ? true : (defaults.object(forKey: Self.snapshotSyncDefaultsKey) as? Bool ?? true)
+        if !isDemo {
+            self.hiddenStaleNodeIDs = Set(defaults.stringArray(forKey: Self.hiddenStaleNodesDefaultsKey) ?? [])
+        }
 
         if let ownerAuthenticator {
             self.ownerAuthenticator = ownerAuthenticator
@@ -185,29 +230,36 @@ final class MeshDaemonController {
         }
     }
 
+    func presentAccountSheet(registerMode: Bool = false) {
+        accountSheetRegisterMode = registerMode
+        isAccountSheetPresented = true
+    }
+
+    func dismissAccountSheet() {
+        isAccountSheetPresented = false
+    }
+
     var onlinePeerCount: Int {
-        status.peers.filter { $0.node.online }.count
+        remotePeers.filter { $0.node.online }.count
     }
 
     func peer(for nodeID: String) -> MeshPeerRuntimeStatus? {
-        status.peers.first { $0.node.id == nodeID }
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !status.selfNodeId.isEmpty && trimmed == status.selfNodeId {
+            return nil
+        }
+        return status.peers.first { $0.node.id == trimmed && nodeRelation($0.node) != .exactSelf }
     }
 
     static func linkBadgeText(for peer: MeshPeerRuntimeStatus) -> String {
-        if peer.keyConflict {
-            return "🔴 公钥变更已阻断"
-        }
-        if peer.node.pendingApproval {
-            return "🟠 待审批隔离"
-        }
+        if peer.keyConflict { return "公钥变更已阻断" }
+        if peer.node.pendingApproval { return "待审批隔离" }
         guard peer.node.online else { return "离线" }
         switch peer.linkType {
-        case .direct:
-            return "🟢 P2P 直连 · \(max(1, peer.rttMillis))ms"
-        case .relay:
-            return "🟡 加密中继 · \(max(1, peer.rttMillis))ms"
-        case .disconnected:
-            return "未激活"
+        case .direct: return "已直连 · \(max(1, peer.rttMillis)) ms"
+        case .relay: return "中继连通 · \(max(1, peer.rttMillis)) ms"
+        case .disconnected: return "未激活"
         }
     }
 
@@ -222,14 +274,20 @@ final class MeshDaemonController {
             await self.refreshStatusSilently()
             if self.status.loggedIn {
                 self.triggerLocalNetworkAuthorizationIfNeeded()
+                self.markServerSyncStarted()
+                self.onPeersUpdatedForSync?()
+                if let refreshed = try? await self.client.refreshPeers(), !self.isShuttingDown {
+                    self.applyStatus(refreshed)
+                    self.onPeersUpdatedForSync?()
+                }
+                if self.onPeersUpdatedForSync == nil, case .syncing = self.serverSyncState {
+                    self.resetServerSyncState()
+                }
             }
             self.updatePollingLoop()
         }
     }
 
-    /// Triggers macOS 15+ Local Network Privacy registration for the parent .app bundle so the
-    /// child `sshmon-netd` helper can send LAN UDP hole-punch/QUIC datagrams without hitting
-    /// `EHOSTUNREACH` (`sendto: no route to host`).
     func triggerLocalNetworkAuthorizationIfNeeded() {
         guard !isDemo, !usesInjectedIPCClient else { return }
         LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
@@ -287,23 +345,41 @@ final class MeshDaemonController {
             let latest = try await client.status(timeout: 3)
             applyStatus(latest)
         } catch {
-            if status.running {
-                status.running = false
-            }
+            if status.running { status.running = false }
             updateSleepAssertion()
         }
     }
 
     func applyStatus(_ next: MeshDaemonStatus) {
-        if status != next {
-            status = next
+        var sanitized = next
+        let selfID = next.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selfPub = next.selfPublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !selfID.isEmpty || !selfPub.isEmpty {
+            sanitized.peers.removeAll { entry in
+                let nid = entry.node.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                let npub = entry.node.publicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (!selfID.isEmpty && nid == selfID)
+                    || (!selfPub.isEmpty && !npub.isEmpty && npub == selfPub)
+            }
         }
-        if !next.serverUrl.isEmpty && serverURLInput.isEmpty {
-            serverURLInput = next.serverUrl
+
+        let wasLoggedIn = status.loggedIn
+        let prevSelfID = status.selfNodeId
+        let prevPeerSig = status.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.keyConflict):\($0.node.displayName)" }
+        let nextPeerSig = sanitized.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.keyConflict):\($0.node.displayName)" }
+
+        if status != sanitized { status = sanitized }
+        if !sanitized.serverUrl.isEmpty && serverURLInput.isEmpty {
+            serverURLInput = sanitized.serverUrl
         }
+        if !sanitized.loggedIn { resetServerSyncState() }
         updateSleepAssertion()
         updatePollingLoop()
         updateSnapshotSyncLoop()
+
+        if sanitized.loggedIn && (!wasLoggedIn || prevSelfID != sanitized.selfNodeId || prevPeerSig != nextPeerSig) {
+            onPeersUpdatedForSync?()
+        }
     }
 
     func setBanner(_ text: String, isError: Bool) {
@@ -313,7 +389,6 @@ final class MeshDaemonController {
 
     static func defaultDeviceName() -> String {
         let localized = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !localized.isEmpty { return localized }
-        return ProcessInfo.processInfo.hostName
+        return localized.isEmpty ? ProcessInfo.processInfo.hostName : localized
     }
 }
