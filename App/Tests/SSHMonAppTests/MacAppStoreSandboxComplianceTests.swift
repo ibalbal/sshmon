@@ -298,6 +298,38 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         } catch MeshIPCError.daemonUnavailable {}
     }
 
+    @MainActor
+    func testRealInProcessGoBridgeMeshControlRoundTripAndDefaultServerURL() async throws {
+        // Verify default server URL & legacy https://mesh.sshmon.app migration
+        XCTAssertEqual(MeshDaemonController.defaultServerURL, "https://api.sshmon.com")
+        let suiteName = "sshmon.test.defaulturl.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set("https://mesh.sshmon.app", forKey: "mesh.server-url.v1")
+        let migrated = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, defaults: defaults)
+        XCTAssertEqual(migrated.serverURLInput, "https://api.sshmon.com")
+        migrated.shutdown()
+
+        // Verify REAL Go C-bridge (libSSHMonCoreMac.a) <-> Swift InProcessMeshIPCClient round-trip (NO mock!)
+        let tmpState = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sm-live-inproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpState) }
+        try MacInProcessCoreBridge.shared.initialize(stateDirectory: tmpState.path)
+
+        let liveClient = InProcessMeshIPCClient(backend: MacInProcessCoreBridge.shared)
+        let status = try await liveClient.status(timeout: 5)
+        XCTAssertTrue(status.running)
+        XCTAssertFalse(status.selfPolicy.allowHostPTY)
+
+        // Exercise POST/PUT with JSON request body string -> Go meshControl unwrap -> Go nested JSON object response
+        let updated = try await liveClient.updateSelfPolicy(
+            MeshNodeSelfPolicy(allowHostMetrics: false, allowHostPTY: false, actAsConnector: false),
+            timeout: 5
+        )
+        XCTAssertTrue(updated.running)
+        XCTAssertFalse(updated.selfPolicy.allowHostMetrics)
+    }
+
     // MARK: - 4. Mac App Store Build Flags & Apple Privacy Manifest Integrity
 
     func testMacAppStoreBuildFlagsAndPrivacyManifestIntegrity() throws {

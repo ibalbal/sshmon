@@ -13,7 +13,7 @@ namespace SSHMon.Core.Mesh;
 /// </summary>
 public sealed class MeshDaemonController : IAsyncDisposable
 {
-    public const string DefaultServerUrl = "https://mesh.sshmon.app";
+    public const string DefaultServerUrl = "https://api.sshmon.com";
     public const string LocalDevServerUrl = "http://127.0.0.1:8090";
 
     private readonly IMeshIpcClient _client;

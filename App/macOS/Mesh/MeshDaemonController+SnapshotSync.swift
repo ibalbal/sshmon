@@ -204,12 +204,12 @@ extension MeshDaemonController {
             ),
             linkType: .relay,
             rttMillis: 29,
-            remoteAddr: "wss://mesh.sshmon.app/relay"
+            remoteAddr: "wss://api.sshmon.com/relay"
         )
         let demoShare = MeshShareCodeInfo(
             id: "share-demo-1",
             code: "SM-8K2P-9X4A",
-            shareUrl: "sshmon://share/SM-8K2P-9X4A?server=https://mesh.sshmon.app",
+            shareUrl: "sshmon://share/SM-8K2P-9X4A?server=https://api.sshmon.com",
             nodeId: "node-mac-studio-local",
             nodeName: "Mac Studio 控制台",
             ownerUserId: "user-demo-1",

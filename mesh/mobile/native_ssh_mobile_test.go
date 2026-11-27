@@ -896,6 +896,24 @@ func TestInProcessMeshCallRTTPortForwardsDisconnectResetKnownHostAndSandboxPolic
 	if ctrlResp.Body.SelfPolicy.AllowHostPTY {
 		t.Fatal("expected AllowHostPTY to be disabled by default on macOS sandboxed in-process bridge")
 	}
+
+	// 6. meshControl accepts JSON-string-encoded request bodies (exact Swift InProcessSSHClient wire shape)
+	strBodyReq, _ := json.Marshal(map[string]any{
+		"action": "meshControl",
+		"method": "PUT",
+		"path":   "/v1/self-policy",
+		"body":   `{"allowHostMetrics":false,"allowHostPty":false,"actAsConnector":false}`,
+	})
+	putRaw := mgr.MeshCall(string(strBodyReq))
+	var putResp struct {
+		OK         bool               `json:"ok"`
+		StatusCode int                `json:"statusCode"`
+		Body       proto.DaemonStatus `json:"body"`
+		Error      string             `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(putRaw), &putResp); err != nil || !putResp.OK || putResp.StatusCode != 200 {
+		t.Fatalf("meshControl PUT /v1/self-policy with string body failed: raw=%s err=%v", putRaw, err)
+	}
 	// Cleanly close embedded daemon
 	if eng := mgr.getEngineOrNil(); eng != nil {
 		_ = eng.Close()

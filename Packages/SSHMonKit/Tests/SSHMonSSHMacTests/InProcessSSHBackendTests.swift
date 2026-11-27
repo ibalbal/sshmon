@@ -98,6 +98,15 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertTrue(ctrl.ok)
         XCTAssertEqual(ctrl.statusCode, 200)
 
+        // Verify InProcessMeshControlResponse decodes nested JSON object body (Go json.RawMessage shape)
+        let nestedGoPayload = #"{"ok":true,"statusCode":200,"body":{"loggedIn":true,"serverUrl":"https://mesh.example.com","peers":[]},"error":""}"#
+        let decodedNested = try MeshJSON.makeDecoder().decode(InProcessMeshControlResponse.self, from: Data(nestedGoPayload.utf8))
+        XCTAssertTrue(decodedNested.ok)
+        XCTAssertEqual(decodedNested.statusCode, 200)
+        let decodedStatus = try MeshJSON.makeDecoder().decode(MeshDaemonStatus.self, from: Data(decodedNested.body.utf8))
+        XCTAssertTrue(decodedStatus.loggedIn)
+        XCTAssertEqual(decodedStatus.serverUrl, "https://mesh.example.com")
+
         // testConnection + deployPublicKey with PromptBridge (hostTrust + password + OTP)
         let store = InMemoryInProcessCredentials()
         let tempDir = URL(fileURLWithPath: "/tmp/sm-inproc-\(UUID().uuidString.prefix(8))", isDirectory: true)

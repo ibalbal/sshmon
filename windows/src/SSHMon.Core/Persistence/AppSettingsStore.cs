@@ -62,7 +62,7 @@ public sealed record AppSettings
     public AlertRulesConfig AlertRules { get; init; } = new();
 
     [JsonPropertyName("meshServerUrl")]
-    public string MeshServerUrl { get; init; } = "https://mesh.sshmon.app";
+    public string MeshServerUrl { get; init; } = "https://api.sshmon.com";
 
     [JsonPropertyName("cloudSnapshotSyncEnabled")]
     public bool CloudSnapshotSyncEnabled { get; init; } = true;
@@ -203,7 +203,9 @@ public sealed record AppSettings
             HostPanelOverrides = overrides,
             DockPreferences = (DockPreferences ?? new MonitorDockPreferences()).Sanitize(),
             AlertRules = (AlertRules ?? new AlertRulesConfig()).Sanitize(),
-            MeshServerUrl = string.IsNullOrWhiteSpace(MeshServerUrl) ? "https://mesh.sshmon.app" : MeshServerUrl.Trim(),
+            MeshServerUrl = string.IsNullOrWhiteSpace(MeshServerUrl) || string.Equals(MeshServerUrl.Trim(), "https://mesh.sshmon.app", StringComparison.OrdinalIgnoreCase)
+                ? "https://api.sshmon.com"
+                : MeshServerUrl.Trim(),
             DetachedHostIds = DetachedHostIds is null ? [] : DetachedHostIds.Distinct().ToList(),
             TerminalThemeId = string.IsNullOrWhiteSpace(TerminalThemeId) ? "adaptive" : TerminalThemeId.Trim(),
             TerminalFontFamily = string.IsNullOrWhiteSpace(TerminalFontFamily) ? "auto" : TerminalFontFamily.Trim(),

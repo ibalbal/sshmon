@@ -684,7 +684,16 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		}
 		cctx, ccancel := context.WithTimeout(context.Background(), timeout)
 		defer ccancel()
-		code, respBody, err := eng.DispatchControlHTTP(cctx, req.Method, req.Path, req.Body)
+		reqBodyBytes := bytes.TrimSpace(req.Body)
+		if len(reqBodyBytes) > 0 && reqBodyBytes[0] == '"' {
+			var unwrapped string
+			if uerr := json.Unmarshal(reqBodyBytes, &unwrapped); uerr == nil {
+				reqBodyBytes = []byte(unwrapped)
+			}
+		} else if bytes.Equal(reqBodyBytes, []byte("null")) {
+			reqBodyBytes = nil
+		}
+		code, respBody, err := eng.DispatchControlHTTP(cctx, req.Method, req.Path, reqBodyBytes)
 		if err != nil {
 			return jsonErrorString(err)
 		}

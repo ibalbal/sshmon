@@ -12,7 +12,7 @@ namespace SSHMon.App.Dialogs;
 
 public partial class AccountDialog : Window
 {
-    private const string DefaultMeshServerUrl = "https://mesh.sshmon.app";
+    private const string DefaultMeshServerUrl = "https://api.sshmon.com";
     private const string LocalMeshServerUrl = "http://127.0.0.1:8090";
 
     private readonly IAppShellBridge _bridge;

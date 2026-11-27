@@ -269,7 +269,7 @@
                         Content="默认"
                         Padding="6,1"
                         FontSize="10.5"
-                        ToolTip="填入官方默认地址 https://mesh.sshmon.app"
+                        ToolTip="填入官方默认地址 https://api.sshmon.com"
                         Click="OnPresetDefaultServerUrlClick"/>
                 <Button Style="{StaticResource SubtleButtonStyle}"
                         Content="本地"
@@ -282,7 +282,7 @@
             </Grid>
             <TextBox x:Name="AuthServerUrlBox"
                      Style="{StaticResource FluentTextBoxStyle}"
-                     Text="https://mesh.sshmon.app"
+                     Text="https://api.sshmon.com"
                      Margin="0,0,0,10"
                      TextChanged="OnAuthServerUrlChanged"
                      KeyDown="OnAuthInputKeyDown"/>

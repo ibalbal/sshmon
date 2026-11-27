@@ -174,7 +174,7 @@ extension MeshNetworkView {
         SettingsInspectorGroup("登录协调服务器") {
             SettingsInspectorRow("服务器地址") {
                 HStack(spacing: 6) {
-                    SettingsTextInput(title: "https://mesh.sshmon.app", text: $mesh.serverURLInput, monospaced: true)
+                    SettingsTextInput(title: "https://api.sshmon.com", text: $mesh.serverURLInput, monospaced: true)
                         .frame(width: 240)
                     Button("默认") { mesh.serverURLInput = MeshDaemonController.defaultServerURL }
                         .buttonStyle(SettingsNeutralButtonStyle(compact: true))

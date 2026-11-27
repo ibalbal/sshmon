@@ -118,7 +118,7 @@ struct SidebarAccountModalSheet: View {
         SettingsInspectorGroup("协调服务器与身份认证") {
             SettingsInspectorRow("服务器地址") {
                 HStack(spacing: 6) {
-                    SettingsTextInput(title: "https://mesh.sshmon.app", text: $mesh.serverURLInput, monospaced: true)
+                    SettingsTextInput(title: "https://api.sshmon.com", text: $mesh.serverURLInput, monospaced: true)
                         .frame(width: 210)
                     Button("默认") { mesh.serverURLInput = MeshDaemonController.defaultServerURL }
                         .buttonStyle(SettingsNeutralButtonStyle(compact: true))

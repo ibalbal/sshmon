@@ -11,7 +11,9 @@ struct AccountSettingsView: View {
     private let initialReloginMode: Bool
     private let dismissOnAuthSuccess: Bool
 
-    @State private var serverURLInput = ""
+    private static let defaultServerURL = "https://api.sshmon.com"
+
+    @State private var serverURLInput = AccountSettingsView.defaultServerURL
     @State private var usernameInput = ""
     @State private var passwordInput = ""
     @State private var isRegisterMode = false
@@ -208,12 +210,12 @@ struct AccountSettingsView: View {
         if usernameInput.isEmpty {
             usernameInput = bundle.user.username
         }
-        if serverURLInput.isEmpty {
+        if serverURLInput.isEmpty || serverURLInput == Self.defaultServerURL {
             let host = WatchEndpoint.displayHost(from: bundle.serverUrl)
             let isIPv4 = host.split(separator: ":").first.map { part in
                 part.split(separator: ".").count == 4 && part.allSatisfy({ $0.isNumber || $0 == "." })
             } ?? false
-            serverURLInput = isIPv4 ? "https://" : (host.isEmpty ? "https://" : "https://\(host)")
+            serverURLInput = isIPv4 ? "https://" : (host.isEmpty ? Self.defaultServerURL : "https://\(host)")
         }
         isRegisterMode = false
     }

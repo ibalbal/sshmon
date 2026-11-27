@@ -11,7 +11,8 @@ import SSHMonSSHMac
 @MainActor
 @Observable
 final class MeshDaemonController {
-    static let defaultServerURL = "https://mesh.sshmon.app"
+    static let defaultServerURL = "https://api.sshmon.com"
+    private static let legacyDefaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
     static let snapshotSyncDefaultsKey = "mesh.sync-snapshots.v1"
     static let maxDaemonLogBytes: Int64 = 2 * 1_024 * 1_024
@@ -132,8 +133,15 @@ final class MeshDaemonController {
             #endif
         }
 
-        let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")
-        self.serverURLInput = (savedURL?.isEmpty == false) ? savedURL! : Self.defaultServerURL
+        let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let savedURL, !savedURL.isEmpty, savedURL.caseInsensitiveCompare(Self.legacyDefaultServerURL) != .orderedSame {
+            self.serverURLInput = savedURL
+        } else {
+            self.serverURLInput = Self.defaultServerURL
+            if !isDemo, savedURL?.caseInsensitiveCompare(Self.legacyDefaultServerURL) == .orderedSame {
+                defaults.set(Self.defaultServerURL, forKey: "mesh.server-url.v1")
+            }
+        }
         self.preventSleepWhenConnector = isDemo ? true : (defaults.object(forKey: "mesh.prevent-sleep-connector.v1") as? Bool ?? false)
         self.cloudSnapshotSyncEnabled = isDemo ? true : (defaults.object(forKey: Self.snapshotSyncDefaultsKey) as? Bool ?? true)
 
