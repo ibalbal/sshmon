@@ -41,6 +41,12 @@ extension AppModel {
 
     func save(server: ServerDefinition, connect: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
         guard !isUpdatingServers, !isShuttingDown else { return }
+        if server.isPeerSelfHost, let peerID = server.peerNodeID, isSelfPeerNodeID(peerID) {
+            return
+        }
+        if server.isPeerSelfHost, let peerID = server.peerNodeID {
+            clearPeerDismissedFromAutoSync(peerID)
+        }
         pendingPeerNodeIDForNewServer = nil
         isUpdatingServers = true
         Task {
@@ -64,13 +70,16 @@ extension AppModel {
             persist()
             isUpdatingServers = false
             meshController.notifyServerStateChanged()
-            showDock(focus: server.id)
+            if reveal { showDock(focus: server.id) }
             if connect { start(server.id) }
         }
     }
 
     func delete(server: ServerDefinition) {
         guard !isUpdatingServers, !isShuttingDown else { return }
+        if server.isPeerSelfHost, let peerID = server.peerNodeID {
+            markPeerDismissedFromAutoSync(peerID)
+        }
         pendingPasswords.discard(for: server.id)
         pendingPasswordsRevision &+= 1
         isUpdatingServers = true

@@ -12,9 +12,7 @@ struct SidebarAccountModalSheet: View {
     @State private var deviceName = MeshDaemonController.defaultDeviceName()
 
     var presentsTwoFactorModal: Bool {
-        !mesh.status.loggedIn
-            && mesh.isTOTPModalPresented
-            && mesh.totpChallengeOrigin != .meshCenter
+        !mesh.status.loggedIn && mesh.isTOTPModalPresented
     }
 
     var body: some View {
@@ -35,19 +33,29 @@ struct SidebarAccountModalSheet: View {
             }
         }
         .onAppear {
+            model.installMeshServerSyncHooksIfNeeded()
+            if !mesh.status.loggedIn {
+                isRegisterMode = mesh.accountSheetRegisterMode
+            }
             mesh.clearBanner()
+        }
+        .onChange(of: mesh.accountSheetRegisterMode) { _, nextRegisterMode in
+            if !mesh.status.loggedIn {
+                isRegisterMode = nextRegisterMode
+            }
         }
         .onChange(of: mesh.status.loggedIn) { wasLoggedIn, isLoggedIn in
             if !wasLoggedIn && isLoggedIn {
                 password = ""
                 mesh.clearBanner()
+                mesh.dismissAccountSheet()
                 onClose()
             }
         }
         .onDisappear {
             password = ""
             mesh.clearBanner()
-            if mesh.totpChallengeOrigin == .sidebarAccountSheet && mesh.isTOTPModalPresented {
+            if mesh.isTOTPModalPresented {
                 mesh.cancelTOTPChallenge()
             }
         }
@@ -76,7 +84,6 @@ struct SidebarAccountModalSheet: View {
                     username: $username,
                     password: $password,
                     deviceName: $deviceName,
-                    showsInlineSubmitRow: false,
                     onSubmit: submitLogin
                 )
             }
@@ -90,6 +97,14 @@ struct SidebarAccountModalSheet: View {
                     .disabled(mesh.isBusy)
 
                     Spacer()
+
+                    Button {
+                        Task { await mesh.refreshPeers() }
+                    } label: {
+                        Text(mesh.isBusy ? "同步中…" : "同步设备")
+                    }
+                    .buttonStyle(SettingsNeutralButtonStyle())
+                    .disabled(mesh.isBusy)
 
                     Button("打开组网中心") {
                         model.settingsRoute = .mesh
@@ -133,7 +148,7 @@ struct SidebarAccountModalSheet: View {
                     Circle()
                         .fill(mesh.status.signalConnected ? MonitorColor.mint : MonitorColor.copper)
                         .frame(width: 6.5, height: 6.5)
-                    Text(mesh.status.signalConnected ? "已连接 · \(mesh.onlinePeerCount) 台在线节点" : "重连中…")
+                    Text(mesh.status.signalConnected ? "已连接 · \(mesh.onlinePeerCount) 台远端节点在线" : "重连中…")
                         .font(.system(size: 12))
                         .foregroundStyle(mesh.status.signalConnected ? MonitorColor.text : MonitorColor.copper)
                 }
@@ -159,9 +174,10 @@ struct SidebarAccountModalSheet: View {
 
     private func closeSheet() {
         mesh.clearBanner()
-        if mesh.totpChallengeOrigin == .sidebarAccountSheet && mesh.isTOTPModalPresented {
+        if mesh.isTOTPModalPresented {
             mesh.cancelTOTPChallenge()
         }
+        mesh.dismissAccountSheet()
         onClose()
     }
 

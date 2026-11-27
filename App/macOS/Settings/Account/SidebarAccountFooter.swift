@@ -16,8 +16,42 @@ struct SidebarAccountFooter: View {
         String(displayName.prefix(1)).uppercased()
     }
 
+    private var subtitleText: String {
+        guard mesh.status.loggedIn else {
+            return "组网互联与跨端同步"
+        }
+        switch mesh.serverSyncState {
+        case .syncing:
+            return "正在同步服务器…"
+        case .synced(let addedCount, let totalCount):
+            if addedCount > 0 {
+                return "✓ 已同步 \(addedCount) 台设备"
+            }
+            return totalCount > 0 ? "✓ 已同步 \(totalCount) 台远端设备" : "✓ 设备列表已同步"
+        case .idle:
+            return mesh.status.signalConnected ? "组网在线 · \(mesh.onlinePeerCount) 节点" : "重连服务器中…"
+        }
+    }
+
+    private var subtitleColor: Color {
+        guard mesh.status.loggedIn else {
+            return SettingsPalette.tertiaryText
+        }
+        switch mesh.serverSyncState {
+        case .syncing:
+            return MonitorColor.secondary
+        case .synced:
+            return MonitorColor.mint
+        case .idle:
+            return mesh.status.signalConnected ? MonitorColor.secondary : MonitorColor.copper
+        }
+    }
+
     var body: some View {
-        Button(action: onOpenAccount) {
+        Button {
+            mesh.presentAccountSheet(registerMode: false)
+            onOpenAccount()
+        } label: {
             HStack(spacing: 9) {
                 ZStack(alignment: .bottomTrailing) {
                     if mesh.status.loggedIn {
@@ -58,18 +92,18 @@ struct SidebarAccountFooter: View {
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
 
-                    Text(
-                        mesh.status.loggedIn
-                            ? (mesh.status.signalConnected ? "组网在线 · \(mesh.onlinePeerCount) 节点" : "重连服务器中…")
-                            : "组网互联与跨端同步"
-                    )
-                    .font(.system(size: 10))
-                    .foregroundStyle(
-                        mesh.status.loggedIn
-                            ? (mesh.status.signalConnected ? MonitorColor.secondary : MonitorColor.copper)
-                            : SettingsPalette.tertiaryText
-                    )
-                    .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if mesh.status.loggedIn, case .syncing = mesh.serverSyncState {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.72)
+                                .frame(width: 10, height: 10)
+                        }
+                        Text(subtitleText)
+                            .font(.system(size: 10))
+                            .foregroundStyle(subtitleColor)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -91,8 +125,9 @@ struct SidebarAccountFooter: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-        .help(mesh.status.loggedIn ? "查看账号状态、切换或退出登录" : "点击登录或注册 SSH Mon 组网与云同步账号")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: mesh.serverSyncState)
+        .help(mesh.status.loggedIn ? "查看账号状态、同步或退出登录" : "点击登录或注册 SSH Mon 组网与云同步账号")
         .accessibilityLabel(mesh.status.loggedIn ? "当前已登录账号 \(displayName)" : "登录或注册账号")
     }
 }

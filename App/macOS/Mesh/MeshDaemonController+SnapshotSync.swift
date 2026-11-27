@@ -3,6 +3,94 @@ import SSHMonCore
 import SSHMonSSHMac
 
 extension MeshDaemonController {
+    // MARK: - Server Sync Feedback & Self-Node Relation
+
+    func markServerSyncStarted() {
+        guard !isDemo else { return }
+        syncFeedbackClearTask?.cancel()
+        syncFeedbackClearTask = nil
+        serverSyncState = .syncing
+    }
+
+    func completeServerSync(addedCount: Int, totalRemoteCount: Int) {
+        syncFeedbackClearTask?.cancel()
+        syncFeedbackClearTask = nil
+        guard status.loggedIn else {
+            serverSyncState = .idle
+            return
+        }
+        if addedCount > 0 || serverSyncState == .syncing {
+            serverSyncState = .synced(addedCount: addedCount, totalRemoteCount: totalRemoteCount)
+            syncFeedbackClearTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(3_200))
+                guard !Task.isCancelled, let self else { return }
+                if case .synced = self.serverSyncState {
+                    self.serverSyncState = .idle
+                }
+                self.syncFeedbackClearTask = nil
+            }
+        }
+    }
+
+    func resetServerSyncState() {
+        syncFeedbackClearTask?.cancel()
+        syncFeedbackClearTask = nil
+        serverSyncState = .idle
+    }
+
+    func nodeRelation(_ node: MeshNodeInfo) -> LocalNodeRelation {
+        let selfID = status.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selfPub = status.selfPublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nodeID = node.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nodePub = node.publicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if (!selfID.isEmpty && nodeID == selfID) || (!selfPub.isEmpty && !nodePub.isEmpty && nodePub == selfPub) {
+            return .exactSelf
+        }
+
+        let osLower = node.osType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !isDemo, !node.isSharedWithMe, !node.online, (osLower == "darwin" || osLower == "macos") {
+            let localHost = Self.normalizedHostToken(ProcessInfo.processInfo.hostName)
+            let nodeHost = Self.normalizedHostToken(node.hostname)
+            if !localHost.isEmpty && !nodeHost.isEmpty && nodeHost == localHost {
+                return .staleLocalGhost
+            }
+            if nodeHost.isEmpty {
+                let localDisplay = cleanLabel(Self.defaultDeviceName()).trimmingCharacters(in: .whitespacesAndNewlines)
+                let nodeDisplay = cleanLabel(node.displayName).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !localDisplay.isEmpty && nodeDisplay.caseInsensitiveCompare(localDisplay) == .orderedSame {
+                    return .staleLocalGhost
+                }
+            }
+        }
+        return .remote
+    }
+
+    func isSelfOrStaleLocalNode(_ node: MeshNodeInfo) -> Bool {
+        nodeRelation(node) != .remote
+    }
+
+    var remotePeers: [MeshPeerRuntimeStatus] {
+        status.peers.filter { nodeRelation($0.node) == .remote }
+    }
+
+    var staleLocalPeers: [MeshPeerRuntimeStatus] {
+        status.peers.filter {
+            nodeRelation($0.node) == .staleLocalGhost && !hiddenStaleNodeIDs.contains($0.node.id)
+        }
+    }
+
+    static func normalizedHostToken(_ raw: String) -> String {
+        var token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for suffix in [".local.", ".local", ".lan.", ".lan", ".home.arpa.", ".home.arpa"] {
+            if token.hasSuffix(suffix) {
+                token.removeLast(suffix.count)
+                break
+            }
+        }
+        return token
+    }
+
     // MARK: - Plan A Adaptive Cloud Snapshot Sync
 
     var isSnapshotSyncActive: Bool {
@@ -77,6 +165,8 @@ extension MeshDaemonController {
     }
 
     func cancelSnapshotSyncTasks() {
+        syncFeedbackClearTask?.cancel()
+        syncFeedbackClearTask = nil
         snapshotDebounceTask?.cancel()
         snapshotDebounceTask = nil
         syncSleepTask?.cancel()

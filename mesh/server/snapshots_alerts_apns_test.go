@@ -1063,3 +1063,113 @@ func TestPureClientNodeFilteringAndSnapshotNameEmojiBidiSanitization(t *testing.
 		t.Fatalf("expected only reported SSH host after disabling Mac AllowHostMetrics, got %+v", afterDisable.Hosts)
 	}
 }
+
+func TestGetSnapshotsExcludesCallerSelfNodeWhileKeepingReportedSSHHosts(t *testing.T) {
+	e := newTestEnv(t)
+	alice := registerTestUser(t, e, "alice-self-filter", "Password123!")
+
+	macAID := uuid.NewString()
+	macBID := uuid.NewString()
+
+	var macANode proto.NodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", alice.AccessToken, proto.RegisterNodeRequest{
+		NodeID:    macAID,
+		Name:      "This Mac Studio",
+		Hostname:  "mac-studio.local",
+		OSType:    "darwin",
+		PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		Policy:    proto.NodeSelfPolicy{AllowHostMetrics: true},
+	}, &macANode); code != http.StatusOK {
+		t.Fatalf("register macA failed: %d", code)
+	}
+
+	var macBNode proto.NodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", alice.AccessToken, proto.RegisterNodeRequest{
+		NodeID:    macBID,
+		Name:      "Remote Mac mini",
+		Hostname:  "remote-mini.local",
+		OSType:    "darwin",
+		PublicKey: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+		Policy:    proto.NodeSelfPolicy{AllowHostMetrics: true},
+	}, &macBNode); code != http.StatusOK {
+		t.Fatalf("register macB failed: %d", code)
+	}
+
+	wsA := dialTestSignal(t, e, alice.AccessToken, macAID)
+	_ = wsA.waitType(t, "peers_snapshot", 2*time.Second)
+	wsB := dialTestSignal(t, e, alice.AccessToken, macBID)
+	_ = wsB.waitType(t, "peers_snapshot", 2*time.Second)
+
+	cpuVal := 22.5
+	if err := wsA.conn.WriteJSON(proto.SignalEnvelope{
+		Type:    "metrics",
+		Metrics: &proto.NodeMetricsPayload{CPUPercent: &cpuVal},
+	}); err != nil {
+		t.Fatalf("wsA write metrics: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, ok := e.srv.SnapshotPool().getHostWithSource(alice.User.ID, NodeHostUUID(macAID)); ok {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	reportedSSHID := uuid.NewString()
+	ts := proto.EpochMillis(time.Now().UnixMilli())
+	sshCPU := 41.0
+	if code := e.doJSON(http.MethodPost, "/api/v1/snapshots/report", alice.AccessToken, proto.SnapshotReportRequest{
+		SourceNodeID: macAID,
+		Hosts: []proto.ScalarHostSnapshot{
+			{
+				HostID:     reportedSSHID,
+				Name:       "Prod Linux",
+				Status:     proto.SnapshotStatusConnected,
+				SampledAt:  &ts,
+				CPUPercent: &sshCPU,
+			},
+		},
+	}, nil); code != http.StatusOK {
+		t.Fatalf("report SSH snapshot failed: %d", code)
+	}
+
+	// 1. Default GET /v1/snapshots (mobile/watch viewers) preserves all 3 hosts for backward compatibility.
+	var fullCatalog proto.WatchCatalog
+	if code := e.doJSON(http.MethodGet, "/v1/snapshots", alice.AccessToken, nil, &fullCatalog); code != http.StatusOK {
+		t.Fatalf("GET /v1/snapshots failed: %d", code)
+	}
+	if len(fullCatalog.Hosts) != 3 {
+		t.Fatalf("expected 3 hosts without excludeNodeId, got %d: %+v", len(fullCatalog.Hosts), fullCatalog.Hosts)
+	}
+
+	// 2. Querying with ?excludeNodeId=<macAID> excludes caller's self netd node while keeping remote node + reported SSH host.
+	var filteredCatalog proto.WatchCatalog
+	if code := e.doJSON(http.MethodGet, "/v1/snapshots?excludeNodeId="+macAID, alice.AccessToken, nil, &filteredCatalog); code != http.StatusOK {
+		t.Fatalf("GET /v1/snapshots?excludeNodeId failed: %d", code)
+	}
+	if len(filteredCatalog.Hosts) != 2 {
+		t.Fatalf("expected 2 hosts with excludeNodeId, got %d: %+v", len(filteredCatalog.Hosts), filteredCatalog.Hosts)
+	}
+	for _, h := range filteredCatalog.Hosts {
+		if h.HostID == NodeHostUUID(macAID) {
+			t.Fatalf("caller self node %s leaked into filtered catalog: %+v", macAID, h)
+		}
+	}
+
+	// 3. Header X-SSHMon-Node-ID also excludes caller self node.
+	req, _ := http.NewRequest(http.MethodGet, e.baseURL+"/v1/snapshots", nil)
+	req.Header.Set("Authorization", "Bearer "+alice.AccessToken)
+	req.Header.Set("X-SSHMon-Node-ID", macAID)
+	resp, err := e.httpCli.Do(req)
+	if err != nil {
+		t.Fatalf("GET /v1/snapshots with X-SSHMon-Node-ID failed: %v", err)
+	}
+	defer resp.Body.Close()
+	var headerFiltered proto.WatchCatalog
+	if err := json.NewDecoder(resp.Body).Decode(&headerFiltered); err != nil {
+		t.Fatalf("decode headerFiltered catalog: %v", err)
+	}
+	if len(headerFiltered.Hosts) != 2 {
+		t.Fatalf("expected 2 hosts via X-SSHMon-Node-ID header, got %d: %+v", len(headerFiltered.Hosts), headerFiltered.Hosts)
+	}
+}

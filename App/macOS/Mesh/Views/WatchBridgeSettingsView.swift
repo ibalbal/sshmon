@@ -77,8 +77,8 @@ struct WatchBridgeSettingsView: View {
                         .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                     }
                 } else {
-                    Button("前往组网中心登录…") {
-                        model.settingsRoute = .mesh
+                    Button("去登录…") {
+                        model.meshController.presentAccountSheet(registerMode: false)
                     }
                     .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                 }

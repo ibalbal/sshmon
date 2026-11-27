@@ -2,14 +2,13 @@ import Foundation
 import SwiftUI
 import SSHMonCore
 
-/// Shared vertical login & registration form used across `MeshNetworkView` and `SidebarAccountModalSheet`.
+/// Unified vertical login & registration form presented inside `SidebarAccountModalSheet`.
 struct MeshAuthFormSection: View {
     @Bindable var mesh: MeshDaemonController
     @Binding var isRegisterMode: Bool
     @Binding var username: String
     @Binding var password: String
     @Binding var deviceName: String
-    var showsInlineSubmitRow: Bool = false
     let onSubmit: () -> Void
 
     @State private var showConnectionOptions: Bool
@@ -21,7 +20,6 @@ struct MeshAuthFormSection: View {
         username: Binding<String>,
         password: Binding<String>,
         deviceName: Binding<String>,
-        showsInlineSubmitRow: Bool = false,
         onSubmit: @escaping () -> Void
     ) {
         self.mesh = mesh
@@ -29,7 +27,6 @@ struct MeshAuthFormSection: View {
         self._username = username
         self._password = password
         self._deviceName = deviceName
-        self.showsInlineSubmitRow = showsInlineSubmitRow
         self.onSubmit = onSubmit
         let trimmed = mesh.serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
         self._showConnectionOptions = State(
@@ -88,30 +85,6 @@ struct MeshAuthFormSection: View {
                 SettingsCardDivider()
 
                 connectionOptionsDisclosure
-
-                if showsInlineSubmitRow {
-                    SettingsCardDivider()
-
-                    HStack(spacing: 10) {
-                        Text(
-                            isRegisterMode
-                                ? "密码至少 8 位 · 本机自动生成 Ed25519 密钥对，私钥永不上传。"
-                                : "QUIC TLS 1.3 双向公钥绑定 · 私钥永不离开本机。"
-                        )
-                        .font(.system(size: 11))
-                        .foregroundStyle(SettingsPalette.tertiaryText)
-                        .lineLimit(1)
-
-                        Spacer(minLength: 8)
-
-                        Button(mesh.isBusy ? "正在验证…" : (isRegisterMode ? "注册并接入" : "登录并接入")) {
-                            onSubmit()
-                        }
-                        .buttonStyle(SettingsPrimaryButtonStyle())
-                        .disabled(mesh.isBusy)
-                    }
-                    .padding(.top, 2)
-                }
             }
             .padding(.vertical, 3)
         }

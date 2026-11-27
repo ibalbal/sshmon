@@ -45,6 +45,7 @@ extension AppModel {
         if !isDemo {
             GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
             GlobalHotKeyCenter.shared.setEnabled(globalHotKeyEnabled)
+            installMeshServerSyncHooksIfNeeded()
             meshController.bootstrapIfAvailable()
             for id in restoreHostIDs { start(id, automatic: true) }
         }
@@ -91,15 +92,18 @@ extension AppModel {
     }
 
     func addOrSelectPeerSelfServer(_ node: MeshNodeInfo) {
+        guard !meshController.isSelfOrStaleLocalNode(node) else {
+            meshController.setBanner("当前设备为本机节点，无需作为远端服务器加入列表。", isError: false)
+            return
+        }
+        clearPeerDismissedFromAutoSync(node.id)
         if let existing = servers.first(where: { $0.peerNodeID == node.id && $0.isPeerSelfHost }) {
             selectedID = existing.id
-            showDock(focus: existing.id)
-            if states[existing.id]?.isMonitoring != true && states[existing.id]?.connecting != true {
-                start(existing.id)
-            }
+            settingsRoute = .connection
             return
         }
         let server = ServerDefinition(
+            id: isDemo ? UUID() : MeshPeerServerUUID.uuid(forNodeID: node.id),
             name: node.displayName,
             host: "peer.local",
             port: 22,
@@ -109,7 +113,7 @@ extension AppModel {
             peerNodeID: node.id,
             isPeerSelfHost: true
         )
-        save(server: server, connect: true)
+        save(server: server, connect: false, reveal: false)
     }
 
     func beginAddingServerViaPeer(_ peerNodeID: String) {

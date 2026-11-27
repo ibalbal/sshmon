@@ -211,12 +211,12 @@ extension MeshNetworkView {
                 SettingsCardDivider()
 
                 SettingsInspectorRow(
-                    "仅允许 P2P 直连（禁用服务器中继）",
+                    "仅允许点对点直连（禁用服务器中继）",
                     subtitle: mesh.status.udpRelayActive
-                        ? "当前高速 UDP 中继兜底就绪；开启本项后若打洞失败将直接报错，绝不占用服务器中继带宽"
-                        : "开启后若打洞失败将直接提示错误，绝不回落消耗协调服务器中继带宽"
+                        ? "当前高速 UDP 中继兜底就绪；开启本项后若无法建立直连将直接报错，绝不占用服务器中继带宽"
+                        : "开启后若无法建立直连将直接提示错误，绝不回落消耗协调服务器中继带宽"
                 ) {
-                    Toggle("仅允许 P2P 直连", isOn: Binding(
+                    Toggle("仅允许点对点直连", isOn: Binding(
                         get: { mesh.status.netPrefs.directOnly },
                         set: { enabled in
                             var next = mesh.status.netPrefs
@@ -238,13 +238,13 @@ extension MeshNetworkView {
     var portMapSubtitle: String {
         let status = mesh.status.portMapStatus.trimmingCharacters(in: .whitespacesAndNewlines)
         if !mesh.status.netPrefs.enablePortMap || status == "disabled" {
-            return "已关闭；仅依赖 STUN 双向打洞建立直连"
+            return "已关闭；仅依赖 STUN 地址协商建立点对点直连"
         }
         if status.hasPrefix("upnp:") || status.hasPrefix("natpmp:") || status.hasPrefix("pcp:") {
-            return "已自动映射本机加密 UDP 端口（\(status)），显著提升跨网 P2P 直连率"
+            return "已自动映射本机加密 UDP 端口（\(status)），显著提升跨网直连成功率"
         }
         if status == "unavailable" {
-            return "当前路由器未开启 UPnP/NAT-PMP，已静默跳过并自动使用 STUN 打洞"
+            return "当前路由器未开启 UPnP/NAT-PMP，已静默跳过并自动使用 STUN 协商直连"
         }
         return "默认开启，仅映射本机单条加密 UDP 端口，不修改路由器管理密码或全局配置"
     }

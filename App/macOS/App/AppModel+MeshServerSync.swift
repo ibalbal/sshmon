@@ -1,0 +1,251 @@
+import CryptoKit
+import Foundation
+import SSHMonCore
+import SSHMonSSHMac
+
+/// Deterministic UUIDv5 (SHA-1 OID namespace `"sshmon-node:" + nodeID`) matching
+/// `mesh/server/snapshots.go:NodeHostUUID` and iOS `DeterministicNodeUUID`.
+enum MeshPeerServerUUID {
+    private static let oidNamespaceBytes: [UInt8] = [
+        0x6b, 0xa7, 0xb8, 0x12, 0x9d, 0xad, 0x11, 0xd1,
+        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+    ]
+
+    static func uuid(forNodeID rawNodeID: String) -> UUID {
+        let trimmed = rawNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let direct = UUID(uuidString: trimmed) {
+            return direct
+        }
+        var input = oidNamespaceBytes
+        input.append(contentsOf: ("sshmon-node:" + trimmed).utf8)
+        let digest = Array(Insecure.SHA1.hash(data: Data(input)))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+    }
+}
+
+extension AppModel {
+    // MARK: - Silent Mesh Peer-to-Server Sync & Self-Node Purge
+
+    static let dismissedAutoSyncPeersDefaultsKey = "mesh.dismissed-auto-peers.v1"
+
+    var dismissedAutoSyncPeerIDs: Set<String> {
+        get {
+            guard !isDemo else { return [] }
+            return Set(defaults.stringArray(forKey: Self.dismissedAutoSyncPeersDefaultsKey) ?? [])
+        }
+        set {
+            guard !isDemo else { return }
+            defaults.set(Array(newValue).sorted(), forKey: Self.dismissedAutoSyncPeersDefaultsKey)
+        }
+    }
+
+    func markPeerDismissedFromAutoSync(_ nodeID: String) {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isDemo else { return }
+        var next = dismissedAutoSyncPeerIDs
+        if next.insert(trimmed).inserted {
+            dismissedAutoSyncPeerIDs = next
+        }
+    }
+
+    func clearPeerDismissedFromAutoSync(_ nodeID: String) {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isDemo else { return }
+        var next = dismissedAutoSyncPeerIDs
+        if next.remove(trimmed) != nil {
+            dismissedAutoSyncPeerIDs = next
+        }
+    }
+
+    /// Idempotently wires `meshController.onPeersUpdatedForSync` to `AppModel` so login, 2FA,
+    /// cold-start session restore, and share redemption automatically purge local self-entries
+    /// and silently populate authorized remote Mesh nodes into `servers`.
+    func installMeshServerSyncHooksIfNeeded() {
+        if meshController.onPeersUpdatedForSync == nil {
+            meshController.onPeersUpdatedForSync = { [weak self] in
+                self?.reconcileMeshPeerServers()
+            }
+        }
+        purgeSelfServersFromFleet()
+        if !isDemo && meshController.status.loggedIn {
+            reconcileMeshPeerServers()
+        }
+    }
+
+    func isSelfPeerNodeID(_ rawPeerNodeID: String) -> Bool {
+        let trimmed = rawPeerNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let selfID = meshController.status.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !selfID.isEmpty && trimmed == selfID {
+            return true
+        }
+        if let rawMatch = meshController.status.peers.first(where: { $0.node.id == trimmed }) {
+            return meshController.isSelfOrStaleLocalNode(rawMatch.node)
+        }
+        return false
+    }
+
+    /// Removes any historical self-node (or offline stale local ghost) records that were
+    /// previously added to `servers` as connectable `isPeerSelfHost` entries.
+    @discardableResult
+    func purgeSelfServersFromFleet() -> Int {
+        guard !isShuttingDown, !isUpdatingServers else { return 0 }
+        let selfID = meshController.status.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selfDeterministicUUID = selfID.isEmpty ? nil : MeshPeerServerUUID.uuid(forNodeID: selfID)
+
+        let staleOrSelfServers = servers.filter { server in
+            guard server.isPeerSelfHost else { return false }
+            if let selfDeterministicUUID, server.id == selfDeterministicUUID {
+                return true
+            }
+            guard let peerID = server.peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !peerID.isEmpty else {
+                return false
+            }
+            if !selfID.isEmpty && peerID == selfID {
+                return true
+            }
+            if let entry = meshController.status.peers.first(where: { $0.node.id == peerID }),
+               meshController.isSelfOrStaleLocalNode(entry.node),
+               states[server.id]?.isMonitoring != true {
+                return true
+            }
+            return false
+        }
+
+        guard !staleOrSelfServers.isEmpty else { return 0 }
+
+        for target in staleOrSelfServers {
+            discardTerminal(for: target.id)
+            connections[target.id]?.disconnect()
+            let removedConn = connections.removeValue(forKey: target.id)
+            panels.removeValue(forKey: target.id)?.hide()
+            states[target.id]?.connectionState.onLowFrequencyChange = nil
+            states.removeValue(forKey: target.id)
+            lastObservedHostStatus.removeValue(forKey: target.id)
+            servers.removeAll { $0.id == target.id }
+            detachedHostIDs.remove(target.id)
+            restoreHostIDs.remove(target.id)
+            panelPreferences.remove(hostID: target.id)
+            updateDockPreferences {
+                $0.favorites.remove(target.id)
+                $0.rotationExcluded.remove(target.id)
+                $0.order.removeAll { $0 == target.id }
+                if $0.selectedHostID == target.id { $0.selectedHostID = nil }
+            }
+            if !isDemo {
+                defaults.removeObject(forKey: "panel.frame.\(target.id).v1")
+                defaults.removeObject(forKey: "panel.visible.\(target.id)")
+            }
+            let targetID = target.id
+            Task { [weak self] in
+                await removedConn?.shutdown()
+                _ = await self?.services.removeHost(hostID: targetID)
+            }
+        }
+
+        if !isDemo {
+            persistDetachedPanels()
+            defaults.set(restoreHostIDs.map(\.uuidString).sorted(), forKey: "monitoring.restore-hosts.v1")
+        }
+        if let currentSelected = selectedID, !servers.contains(where: { $0.id == currentSelected }) {
+            selectedID = servers.first?.id
+        }
+        panelPreferencesRevision &+= 1
+        persist()
+        synchronizeStripIfNeeded()
+        return staleOrSelfServers.count
+    }
+
+    /// Silently reconciles authorized remote Mesh peers into `servers` WITHOUT starting
+    /// background monitoring collection (`start(...)` is strictly never called here) and
+    /// WITHOUT popping open floating panels or dock overlays.
+    func reconcileMeshPeerServers() {
+        guard !isDemo, !isShuttingDown else { return }
+        if isUpdatingServers {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(180))
+                self?.reconcileMeshPeerServers()
+            }
+            return
+        }
+
+        _ = purgeSelfServersFromFleet()
+        guard meshController.status.loggedIn else { return }
+
+        let eligiblePeers = meshController.remotePeers.filter { peer in
+            let node = peer.node
+            return !node.pendingApproval
+                && !peer.keyConflict
+                && !meshController.isSelfOrStaleLocalNode(node)
+                && (node.allowHostMetrics || node.allowHostPTY)
+        }
+
+        let dismissed = dismissedAutoSyncPeerIDs
+        var addedCount = 0
+        var didMutate = false
+
+        for peer in eligiblePeers {
+            let node = peer.node
+            if let existingIndex = servers.firstIndex(where: { $0.isPeerSelfHost && $0.peerNodeID == node.id }) {
+                let trimmedExisting = servers[existingIndex].name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanNodeDisplay = cleanLabel(node.displayName).trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedExisting.isEmpty && !cleanNodeDisplay.isEmpty {
+                    servers[existingIndex].name = cleanNodeDisplay
+                    states[servers[existingIndex].id]?.updateServer(servers[existingIndex])
+                    didMutate = true
+                }
+                continue
+            }
+
+            guard !dismissed.contains(node.id) else { continue }
+
+            var serverID = MeshPeerServerUUID.uuid(forNodeID: node.id)
+            if servers.contains(where: { $0.id == serverID }) {
+                serverID = UUID()
+            }
+
+            let syncedServer = ServerDefinition(
+                id: serverID,
+                name: cleanLabel(node.displayName),
+                host: "peer.local",
+                port: 22,
+                username: "",
+                authentication: .agent,
+                usesSSHConfig: false,
+                peerNodeID: node.id,
+                isPeerSelfHost: true
+            )
+
+            // Register session in idle/disconnected state; NEVER auto-start monitoring collection!
+            createSession(syncedServer, existing: true)
+            lastObservedHostStatus[syncedServer.id] = "disconnected"
+            servers.append(syncedServer)
+            addedCount += 1
+            didMutate = true
+        }
+
+        if selectedID == nil, let firstID = servers.first?.id {
+            selectedID = firstID
+        }
+
+        if didMutate {
+            persist()
+            notifyLowFrequencyStateChanged()
+            refreshDetailVisibility()
+        }
+
+        meshController.completeServerSync(
+            addedCount: addedCount,
+            totalRemoteCount: eligiblePeers.count
+        )
+    }
+}
