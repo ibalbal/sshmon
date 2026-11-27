@@ -26,8 +26,19 @@ struct SettingsSidebarView: View {
                     action: onSelectFleet
                 )
 
+                let identitiesActive = model.settingsRoute == .identities
+                sidebarRow(
+                    symbol: "person.badge.key",
+                    title: "身份凭证",
+                    count: model.identities.isEmpty ? nil : "\(model.identities.count)",
+                    selected: identitiesActive,
+                    hasAlert: false
+                ) {
+                    onSelectRoute(.identities)
+                }
+
                 let meshActive = model.settingsRoute == .mesh
-                let peerCount = model.meshController.status.peers.count
+                let peerCount = model.meshController.remotePeers.count
                 sidebarRow(
                     symbol: "network.badge.shield.half.filled",
                     title: "组网与协作",

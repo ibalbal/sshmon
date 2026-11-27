@@ -54,8 +54,6 @@ struct ServerInspectorSecuritySection: View {
                         .disabled(model.servers.first(where: { $0.id == draft.id }) != draft || model.isShuttingDown || model.isManagingCredentials)
                     }
                 }
-
-                ServerInspectorDiagnosticCard(model: model, draft: draft, password: password)
             }
 
             if !model.diagnostic.isEmpty {
@@ -90,6 +88,73 @@ struct ServerInspectorSecuritySection: View {
                         .disabled(busy)
                     }
                 }
+            }
+        }
+    }
+}
+
+struct ServerHostKeyChangedBannerCard: View {
+    let draft: ServerDefinition
+    let busy: Bool
+    let onRequestResetTrust: (ServerDefinition) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "exclamationmark.shield.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(MonitorColor.copper)
+                Text("主机密钥已变化（安全拦截）")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(MonitorColor.copper)
+                Spacer(minLength: 4)
+                SettingsTagPill(text: "需核对", tint: MonitorColor.copper)
+            }
+            Text("远端 SSH 指纹与历史记录不一致。确认重装无误后，请清除旧指纹并重连核对新 SHA256 指纹。")
+                .font(.system(size: 11))
+                .foregroundStyle(MonitorColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer(minLength: 0)
+                Button("清除旧指纹并重新核对…", role: .destructive) { onRequestResetTrust(draft) }
+                    .controlSize(.small).fixedSize().disabled(busy)
+            }
+        }
+        .padding(12)
+        .background(MonitorColor.copper.opacity(0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(MonitorColor.copper.opacity(0.26), lineWidth: 1)
+        }
+    }
+}
+
+struct ServerPeerSelfInspectorCard: View {
+    var model: AppModel
+    let peerID: String
+    @Binding var name: String
+
+    var body: some View {
+        let peerStatus = model.meshController.peer(for: peerID)
+        let peerLabel = peerStatus?.node.displayName ?? peerID
+        return SettingsInspectorGroup("组网本机直连配置", badge: "免 sshd") {
+            SettingsCallout(
+                text: "通过 SSH Mon 加密 QUIC 通道直连对端电脑本机，无需开启系统 sshd 或配置 SSH 密码。",
+                icon: "network.badge.shield.half.filled",
+                tint: MonitorColor.mint
+            )
+            SettingsInspectorRow("绑定节点", subtitle: peerStatus.map { MeshDaemonController.linkBadgeText(for: $0) } ?? peerID) {
+                HStack(spacing: 6) {
+                    SettingsTagPill(
+                        text: peerStatus?.node.online == true ? "\(cleanLabel(peerLabel)) · 在线" : cleanLabel(peerLabel),
+                        tint: peerStatus?.node.online == true ? MonitorColor.mint : MonitorColor.secondary
+                    )
+                    Button("组网…") { model.settingsRoute = .mesh }.controlSize(.small).fixedSize()
+                }
+            }
+            SettingsCardDivider()
+            SettingsInspectorRow("显示名称") {
+                SettingsTextInput(title: "例如：\(cleanLabel(peerLabel))", text: $name).frame(width: 192)
             }
         }
     }

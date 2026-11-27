@@ -24,8 +24,8 @@ final class MeshAppTests: XCTestCase {
         let directPeer = try XCTUnwrap(mesh.status.peers.first { $0.linkType == .direct })
         let relayPeer = try XCTUnwrap(mesh.status.peers.first { $0.linkType == .relay })
 
-        XCTAssertEqual(MeshDaemonController.linkBadgeText(for: directPeer), "🟢 P2P 直连 · 5ms")
-        XCTAssertEqual(MeshDaemonController.linkBadgeText(for: relayPeer), "🟡 加密中继 · 29ms")
+        XCTAssertEqual(MeshDaemonController.linkBadgeText(for: directPeer), "已直连 · 5 ms")
+        XCTAssertEqual(MeshDaemonController.linkBadgeText(for: relayPeer), "中继连通 · 29 ms")
         XCTAssertEqual(mesh.onlinePeerCount, 2)
     }
 
@@ -255,6 +255,170 @@ final class MeshAppTests: XCTestCase {
 
         await model.meshController.logout()
         hosting.layoutSubtreeIfNeeded()
+    }
+
+    @MainActor
+    func testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration() async throws {
+        _ = NSApplication.shared
+        let suiteName = "com.sshmon.tests.servereditor.\(UUID().uuidString)"
+        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let sharedDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sm-editor-shared-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: sharedDir) }
+
+        let model = AppModel(
+            isDemo: false,
+            sharedDirectory: sharedDir,
+            autoLaunchMeshDaemon: false,
+            customDefaults: testDefaults,
+            initialServers: []
+        )
+
+        // 1. Unified account modal state via MeshDaemonController
+        XCTAssertFalse(model.meshController.isAccountSheetPresented)
+        model.meshController.presentAccountSheet(registerMode: true)
+        XCTAssertTrue(model.meshController.isAccountSheetPresented)
+        XCTAssertTrue(model.meshController.accountSheetRegisterMode)
+        model.meshController.dismissAccountSheet()
+        XCTAssertFalse(model.meshController.isAccountSheetPresented)
+
+        // 2. Identity creation + ServerEditorSheet.makeInitialDraft default selection
+        let savedIdentity = try model.saveIdentity(
+            SSHIdentityProfile(
+                name: "生产通用密钥",
+                username: "ubuntu",
+                authentication: .privateKey,
+                privateKeyPath: SSHIdentityProfile.keychainPrivateKeyPath(for: UUID()),
+                publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey ubuntu@prod",
+                fingerprint: "SHA256:TestFingerprint123"
+            ),
+            credentialStore: nil
+        )
+        XCTAssertEqual(model.identities.count, 1)
+
+        model.selectServer(nil)
+        let freshDraft = ServerEditorSheet.makeInitialDraft(for: model)
+        XCTAssertEqual(freshDraft.identityID, savedIdentity.id)
+        XCTAssertEqual(freshDraft.username, "ubuntu")
+        XCTAssertEqual(freshDraft.authentication, .privateKey)
+
+        // 3. Manual sync validation requires mandatory identity name
+        let missingNameErr = IdentityCredentialSelectorSection.validateManualSync(
+            identityID: nil,
+            saveAsIdentity: true,
+            newIdentityName: "   "
+        )
+        XCTAssertEqual(missingNameErr?.field, .newIdentityName)
+        XCTAssertNil(IdentityCredentialSelectorSection.validateManualSync(
+            identityID: nil,
+            saveAsIdentity: true,
+            newIdentityName: "运维 root 账号"
+        ))
+
+        // 4. Smart Summary Pills for collapsible Advanced section + new-server restoreAtLaunch
+        var customDraft = ServerDefinition(
+            name: "prod-db",
+            host: "10.0.1.20",
+            port: 22,
+            username: "ubuntu",
+            authentication: .privateKey,
+            usesSSHConfig: false,
+            connectionTimeoutSeconds: 60,
+            tunBypassPolicy: .bypass,
+            portForwards: [
+                SSHPortForwardRule(enabled: true, label: "PG", kind: .local, bindHost: "127.0.0.1", bindPort: 15432, targetHost: "127.0.0.1", targetPort: 5432)
+            ],
+            identityID: savedIdentity.id
+        )
+        let defaultPills = ServerInspectorAdvancedSection.summaryPills(
+            for: ServerDefinition(host: "10.0.1.20", username: "ubuntu", usesSSHConfig: false),
+            restoreAtLaunch: false,
+            supportsSystemOpenSSH: false
+        )
+        XCTAssertTrue(defaultPills.isEmpty)
+
+        let customPills = ServerInspectorAdvancedSection.summaryPills(
+            for: customDraft,
+            restoreAtLaunch: true,
+            supportsSystemOpenSSH: true
+        )
+        XCTAssertEqual(customPills.map(\.id), ["forwards", "restore", "tun", "timeout"])
+        XCTAssertTrue(customPills.contains { $0.text == "⇄ 1 条转发" })
+        XCTAssertTrue(customPills.contains { $0.text == "自启恢复" })
+
+        customDraft.connectionTimeoutSeconds = 2
+        XCTAssertTrue(ServerInspectorAdvancedSection.hasValidationIssue(in: customDraft))
+        customDraft.connectionTimeoutSeconds = 60
+
+        // New server restoreAtLaunch persists even before async session creation completes
+        model.applyRestoreAtLaunchPreference(hostID: customDraft.id, enabled: true)
+        model.save(server: customDraft, connect: false, reveal: false)
+        for _ in 0..<50 where model.isUpdatingServers {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(model.restoreHostIDs.contains(customDraft.id))
+
+        // 5. Export & import archive round-trips identities + jumpChannels + servers cleanly
+        let jump = SSHJumpChannel(
+            name: "BJ Bastion",
+            host: "203.0.113.5",
+            port: 2222,
+            username: "",
+            authentication: .privateKey,
+            identityFile: savedIdentity.privateKeyPath,
+            identityID: savedIdentity.id
+        )
+        model.saveJumpChannel(jump)
+        for _ in 0..<50 where model.isUpdatingServers {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let exportedData = try model.exportConfigurationData()
+        let restoredSuite = "com.sshmon.tests.servereditor.restore.\(UUID().uuidString)"
+        let restoredDefaults = try XCTUnwrap(UserDefaults(suiteName: restoredSuite))
+        defer { restoredDefaults.removePersistentDomain(forName: restoredSuite) }
+
+        let targetModel = AppModel(
+            isDemo: false,
+            sharedDirectory: sharedDir,
+            autoLaunchMeshDaemon: false,
+            customDefaults: restoredDefaults,
+            initialServers: []
+        )
+        let firstImport = try targetModel.importConfigurationData(exportedData)
+        XCTAssertEqual(firstImport.addedIdentities, 1)
+        XCTAssertEqual(firstImport.addedChannels, 1)
+        XCTAssertEqual(firstImport.addedServers, 1)
+        XCTAssertEqual(targetModel.identities.first?.name, "生产通用密钥")
+        XCTAssertEqual(targetModel.servers.first?.identityID, savedIdentity.id)
+        XCTAssertEqual(targetModel.jumpChannels.first?.identityID, savedIdentity.id)
+
+        let secondImport = try targetModel.importConfigurationData(exportedData)
+        XCTAssertEqual(secondImport.addedIdentities, 0)
+        XCTAssertEqual(secondImport.addedChannels, 0)
+        XCTAssertEqual(secondImport.addedServers, 0)
+
+        // 6. SettingsView renders .identities route and Add/Edit ServerEditorSheet cleanly
+        let rect = NSRect(x: 0, y: 0, width: 1040, height: 780)
+        let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        model.settingsRoute = .identities
+        let hosting = NSHostingView(rootView: SettingsView(model: model))
+        hosting.frame = rect
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(hosting.fittingSize.width, 0)
+
+        model.settingsRoute = .connection
+        model.selectServer(customDraft.id)
+        hosting.layoutSubtreeIfNeeded()
+
+        await model.shutdown()
+        await targetModel.shutdown()
     }
 
     @MainActor

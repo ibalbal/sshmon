@@ -1,7 +1,13 @@
 import SwiftUI
 import SSHMonCore
+import SSHMonSSHMac
 
 struct ServerEditorSheet: View {
+    private struct NestedJumpSheetItem: Identifiable {
+        let id = UUID()
+        let channel: SSHJumpChannel
+    }
+
     var model: AppModel
     @Binding var connectionSubTab: ConnectionSubTab
     let addServerResetRevision: Int
@@ -13,40 +19,47 @@ struct ServerEditorSheet: View {
 
     @State private var draft: ServerDefinition
     @State private var password = ""
-    @State private var rememberPassword = false
+    @State private var passphrase = ""
+    @State private var rememberPassword = true
+    @State private var saveAsIdentity = false
+    @State private var newIdentityName = ""
+    @State private var restoreAtLaunch: Bool
+    @State private var advancedExpanded = false
+    @State private var nestedJumpSheet: NestedJumpSheetItem?
+    @State private var pendingSavedJumpChannel: SSHJumpChannel?
     @State private var validation: String?
     @State private var invalidInput: ConnectionInput?
+    @State private var invalidSelectorField: IdentitySelectorInvalidField?
     @State private var saveFeedback: ConnectionSaveFeedback = .idle
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
-        model: AppModel,
-        connectionSubTab: Binding<ConnectionSubTab>,
-        addServerResetRevision: Int,
-        onClose: @escaping () -> Void,
-        onSaved: @escaping () -> Void,
+        model: AppModel, connectionSubTab: Binding<ConnectionSubTab>, addServerResetRevision: Int,
+        onClose: @escaping () -> Void, onSaved: @escaping () -> Void,
         onRequestResetTrust: @escaping (ServerDefinition) -> Void,
         onRequestForgetCredentials: @escaping (ServerDefinition) -> Void,
         onRequestDeleteServer: @escaping (ServerDefinition) -> Void
     ) {
-        self.model = model
-        self._connectionSubTab = connectionSubTab
-        self.addServerResetRevision = addServerResetRevision
-        self.onClose = onClose
-        self.onSaved = onSaved
+        self.model = model; self._connectionSubTab = connectionSubTab
+        self.addServerResetRevision = addServerResetRevision; self.onClose = onClose; self.onSaved = onSaved
         self.onRequestResetTrust = onRequestResetTrust
         self.onRequestForgetCredentials = onRequestForgetCredentials
         self.onRequestDeleteServer = onRequestDeleteServer
         self._draft = State(initialValue: Self.makeInitialDraft(for: model))
+        self._restoreAtLaunch = State(initialValue: model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false)
     }
 
-    private static func makeInitialDraft(for model: AppModel) -> ServerDefinition {
+    static func makeInitialDraft(for model: AppModel) -> ServerDefinition {
         if let existing = model.selectedServer { return existing }
         var fresh = ServerDefinition(authentication: .password, usesSSHConfig: false)
         if let peerID = model.pendingPeerNodeIDForNewServer {
-            fresh.peerNodeID = peerID
-            fresh.isPeerSelfHost = false
-            fresh.usesSSHConfig = false
+            fresh.peerNodeID = peerID; fresh.isPeerSelfHost = false; fresh.usesSSHConfig = false
+        }
+        if let firstIdentity = model.identities.first {
+            fresh.identityID = firstIdentity.id; fresh.authentication = firstIdentity.authentication
+            fresh.privateKeyPath = firstIdentity.privateKeyPath
+            fresh.privateKeyBookmarkBase64 = firstIdentity.privateKeyBookmarkBase64
+            let defaultUser = firstIdentity.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !defaultUser.isEmpty { fresh.username = defaultUser }
         }
         return fresh
     }
@@ -55,16 +68,30 @@ struct ServerEditorSheet: View {
     private var busy: Bool { model.connecting || model.isShuttingDown || model.isManagingCredentials }
     private var isSelectedServerOnline: Bool { ServerFleetStatus.isSelectedServerOnline(in: model) }
     private var isPeerSelf: Bool { draft.isPeerSelfHost && draft.peerNodeID != nil }
+    private var persistedRestoreAtLaunch: Bool {
+        model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false
+    }
 
     private var preparedDraft: ServerDefinition {
         var value = draft
+        value.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
         value.host = value.host.trimmingCharacters(in: .whitespacesAndNewlines)
         value.username = value.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.privateKeyPath = value.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let linked = model.identity(for: value.identityID) {
+            value.authentication = linked.authentication
+            value.privateKeyPath = linked.privateKeyPath
+            value.privateKeyBookmarkBase64 = linked.privateKeyBookmarkBase64
+            if value.username.isEmpty {
+                value.username = linked.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
         return value
     }
 
     private var isDraftDirty: Bool {
-        if !password.isEmpty { return true }
+        if !password.isEmpty || !passphrase.isEmpty || saveAsIdentity { return true }
+        if restoreAtLaunch != persistedRestoreAtLaunch { return true }
         guard let selected = model.selectedServer else { return false }
         return preparedDraft != selected
     }
@@ -80,14 +107,9 @@ struct ServerEditorSheet: View {
             get: { activeInspectorTab },
             set: { next in
                 switch next {
-                case .connection:
-                    connectionSubTab = .auth
-                    model.settingsRoute = .connection
-                case .panel:
-                    model.settingsRoute = .hostPanel
-                case .security:
-                    connectionSubTab = .security
-                    model.settingsRoute = .connection
+                case .connection: connectionSubTab = .auth; model.settingsRoute = .connection
+                case .panel: model.settingsRoute = .hostPanel
+                case .security: connectionSubTab = .security; model.settingsRoute = .connection
                 }
             }
         )
@@ -97,7 +119,7 @@ struct ServerEditorSheet: View {
         SettingsModalSheet(
             title: editingExisting ? cleanLabel(model.selectedServer?.displayName ?? draft.displayName) : "添加服务器",
             width: 560,
-            onClose: { clearPassword(); onClose() }
+            onClose: { clearSecrets(); onClose() }
         ) {
             if editingExisting {
                 Text(isSelectedServerOnline ? "运行中" : (model.connecting ? "连接中" : "未连接"))
@@ -120,19 +142,15 @@ struct ServerEditorSheet: View {
             case .connection:
                 connectionTabContent
             case .panel:
-                if editingExisting {
-                    ServerInspectorPanelSection(model: model)
-                }
+                if editingExisting { ServerInspectorPanelSection(model: model) }
             case .security:
                 VStack(alignment: .leading, spacing: 12) {
-                    hostKeyChangedInspectorCard
+                    if editingExisting && model.hostKeyChanged && !isPeerSelf {
+                        ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
+                    }
                     ServerInspectorSecuritySection(
-                        model: model,
-                        draft: preparedDraft,
-                        editingExisting: editingExisting,
-                        busy: busy,
-                        hasTypedPassword: !password.isEmpty,
-                        password: password,
+                        model: model, draft: preparedDraft, editingExisting: editingExisting,
+                        busy: busy, hasTypedPassword: !password.isEmpty,
                         onRequestResetTrust: onRequestResetTrust,
                         onRequestForgetCredentials: onRequestForgetCredentials,
                         onRequestDeleteServer: onRequestDeleteServer
@@ -141,47 +159,51 @@ struct ServerEditorSheet: View {
             }
         } footer: {
             ServerEditorFooterBar(
-                model: model,
-                editingExisting: editingExisting,
-                isSelectedServerOnline: isSelectedServerOnline,
-                isDraftDirty: isDraftDirty,
-                busy: busy,
-                validation: validation,
-                saveFeedback: saveFeedback,
-                onSaveOnly: { save(connect: false) },
-                onSaveAndConnect: { save(connect: true) }
+                model: model, editingExisting: editingExisting, isSelectedServerOnline: isSelectedServerOnline,
+                isDraftDirty: isDraftDirty, busy: busy, validation: validation, saveFeedback: saveFeedback,
+                onSaveOnly: { save(connect: false) }, onSaveAndConnect: { save(connect: true) }
+            )
+        }
+        .sheet(item: $nestedJumpSheet) { item in
+            SSHJumpChannelEditorSheet(
+                model: model, initialChannel: item.channel, embeddedInSystemSheet: true,
+                onClose: { nestedJumpSheet = nil }, onSaved: { nestedJumpSheet = nil },
+                onSavedChannel: { saved in
+                    pendingSavedJumpChannel = saved
+                    draft.jumpChannelID = saved.id
+                    draft.peerNodeID = nil
+                    draft.isPeerSelfHost = false
+                    draft.usesSSHConfig = false
+                    nestedJumpSheet = nil
+                }
             )
         }
         .onAppear { loadDraft() }
-        .onDisappear { clearPassword() }
+        .onDisappear { clearSecrets() }
         .onChange(of: model.selectedID) { _, _ in loadDraft() }
         .onChange(of: addServerResetRevision) { _, _ in loadDraft() }
         .onChange(of: model.pendingPeerNodeIDForNewServer) { _, peerID in
             if peerID != nil && model.selectedServer == nil { loadDraft() }
         }
-        .onChange(of: draft.authentication) { _, _ in clearPassword() }
-        .onChange(of: draft.host) { _, _ in clearPassword() }
-        .onChange(of: draft.username) { _, _ in clearPassword() }
-        .onChange(of: draft.port) { _, _ in clearPassword() }
-        .onChange(of: draft.jumpChannelID) { _, value in
-            clearPassword()
-            if value != nil { draft.usesSSHConfig = false }
-        }
-        .onChange(of: draft.peerNodeID) { _, value in
-            clearPassword()
-            if value != nil { draft.usesSSHConfig = false }
-        }
+        .onChange(of: draft.jumpChannelID) { _, value in if value != nil { draft.usesSSHConfig = false } }
+        .onChange(of: draft.peerNodeID) { _, value in if value != nil { draft.usesSSHConfig = false } }
         .onChange(of: draft) { _, _ in
             validation = nil; invalidInput = nil
+            if invalidSelectorField != .newIdentityName { invalidSelectorField = nil }
             if case .saved = saveFeedback, preparedDraft != model.selectedServer { saveFeedback = .idle }
         }
+        .onChange(of: newIdentityName) { _, _ in
+            if invalidSelectorField == .newIdentityName { validation = nil; invalidSelectorField = nil }
+        }
         .onChange(of: password) { _, value in
-            if invalidInput == .password { validation = nil; invalidInput = nil }
+            if invalidInput == .password || invalidSelectorField == .password {
+                validation = nil; invalidInput = nil; invalidSelectorField = nil
+            }
             if !value.isEmpty, case .saved = saveFeedback { saveFeedback = .idle }
         }
         .onChange(of: model.isUpdatingServers) { _, updating in
             guard !updating, case .saving(let id) = saveFeedback else { return }
-            if let server = model.selectedServer, server.id == id, server == preparedDraft {
+            if let server = model.selectedServer, server.id == id {
                 draft = server; saveFeedback = .saved(id)
             } else { saveFeedback = .idle }
         }
@@ -194,140 +216,126 @@ struct ServerEditorSheet: View {
 
     private var connectionTabContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            hostKeyChangedInspectorCard
-
-            if draft.isPeerSelfHost, let peerID = draft.peerNodeID {
-                peerSelfSection(peerID: peerID)
+            if editingExisting && model.hostKeyChanged && !isPeerSelf {
+                ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
+            }
+            if isPeerSelf, let peerID = draft.peerNodeID {
+                ServerPeerSelfInspectorCard(model: model, peerID: peerID, name: $draft.name)
             } else {
-                ServerInspectorRouteSection(model: model, draft: $draft, invalidInput: invalidInput)
-                ServerInspectorEngineSection(draft: $draft)
+                ServerInspectorRouteSection(
+                    model: model, draft: $draft, password: password, invalidInput: invalidInput,
+                    pendingJumpChannel: pendingSavedJumpChannel,
+                    onCreateJumpChannel: { nestedJumpSheet = NestedJumpSheetItem(channel: SSHJumpChannel()) },
+                    onEditJumpChannel: { channel in nestedJumpSheet = NestedJumpSheetItem(channel: channel) }
+                )
+                ServerInspectorAuthSection(
+                    model: model, draft: $draft, password: $password, passphrase: $passphrase,
+                    rememberPassword: $rememberPassword, saveAsIdentity: $saveAsIdentity,
+                    newIdentityName: $newIdentityName, editingExisting: editingExisting,
+                    invalidField: invalidSelectorField,
+                    onDeployPublicKey: { pubKey in
+                        try await model.deploySSHPublicKey(
+                            draft: preparedDraft, publicKey: pubKey, password: password.isEmpty ? nil : password
+                        )
+                    }
+                )
             }
-
-            ServerInspectorAuthSection(
-                model: model,
-                draft: $draft,
-                password: $password,
-                rememberPassword: $rememberPassword,
-                editingExisting: editingExisting,
-                invalidInput: invalidInput
+            ServerInspectorAdvancedSection(
+                model: model, draft: $draft, restoreAtLaunch: $restoreAtLaunch,
+                isExpanded: $advancedExpanded, editingExisting: editingExisting, invalidInput: invalidInput
             )
-
-            if !isPeerSelf {
-                ServerInspectorDiagnosticCard(model: model, draft: preparedDraft, password: password)
-                ServerInspectorPortForwardsSection(model: model, draft: $draft, editingExisting: editingExisting)
-            }
-
             if !model.credentialMessage.isEmpty {
                 SettingsCallout(text: model.credentialMessage, icon: "key.fill", tint: MonitorColor.mint)
             }
-            if !model.diagnostic.isEmpty {
+            if !model.diagnostic.isEmpty && !editingExisting {
                 SettingsDiagnosticView(title: model.connectionMessage, detail: model.diagnostic)
             }
         }
     }
 
-    @ViewBuilder
-    private var hostKeyChangedInspectorCard: some View {
-        if editingExisting && model.hostKeyChanged && !isPeerSelf {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 7) {
-                    Image(systemName: "exclamationmark.shield.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(MonitorColor.copper)
-                    Text("主机密钥已变化（安全拦截）")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(MonitorColor.copper)
-                    Spacer(minLength: 4)
-                    SettingsTagPill(text: "需核对", tint: MonitorColor.copper)
-                }
-                Text("远端 SSH 指纹与历史记录不一致。确认重装无误后，请清除旧指纹并重连核对新 SHA256 指纹。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer(minLength: 0)
-                    Button("清除旧指纹并重新核对…", role: .destructive) { onRequestResetTrust(draft) }
-                        .controlSize(.small).fixedSize().disabled(busy)
-                }
-            }
-            .padding(12)
-            .background(MonitorColor.copper.opacity(0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(MonitorColor.copper.opacity(0.26), lineWidth: 1)
-            }
-        }
-    }
-
-    private func peerSelfSection(peerID: String) -> some View {
-        let peerStatus = model.meshController.peer(for: peerID)
-        let peerLabel = peerStatus?.node.displayName ?? peerID
-        return SettingsInspectorGroup("组网本机直连配置", badge: "免 sshd") {
-            SettingsCallout(
-                text: "通过 SSH Mon 加密 QUIC 通道直连对端电脑本机，无需开启系统 sshd 或配置 SSH 密码。",
-                icon: "network.badge.shield.half.filled",
-                tint: MonitorColor.mint
-            )
-            SettingsInspectorRow("绑定节点", subtitle: peerStatus.map { MeshDaemonController.linkBadgeText(for: $0) } ?? peerID) {
-                HStack(spacing: 6) {
-                    SettingsTagPill(
-                        text: peerStatus?.node.online == true ? "\(cleanLabel(peerLabel)) · 在线" : cleanLabel(peerLabel),
-                        tint: peerStatus?.node.online == true ? MonitorColor.mint : MonitorColor.secondary
-                    )
-                    Button("组网…") { model.settingsRoute = .mesh }.controlSize(.small).fixedSize()
-                }
-            }
-            SettingsCardDivider()
-            SettingsInspectorRow("显示名称") {
-                SettingsTextInput(title: "例如：办公室 Mac mini", text: $draft.name).frame(width: 192)
-            }
-        }
-    }
-
     private func loadDraft() {
-        clearPassword()
-        validation = nil
-        invalidInput = nil
+        clearSecrets()
+        saveAsIdentity = false; newIdentityName = ""; pendingSavedJumpChannel = nil
+        validation = nil; invalidInput = nil; invalidSelectorField = nil; advancedExpanded = false
         switch saveFeedback { case .saving: break; default: saveFeedback = .idle }
         draft = Self.makeInitialDraft(for: model)
+        restoreAtLaunch = model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false
     }
 
-    private func clearPassword() {
-        password = ""
-        rememberPassword = false
+    private func clearSecrets() { password = ""; passphrase = ""; rememberPassword = true }
+
+    private func ensureConnectionTab() {
+        connectionSubTab = .auth
+        if model.settingsRoute == .hostPanel { model.settingsRoute = .connection }
     }
 
     private func save(connect: Bool) {
-        let server = preparedDraft
-        validation = server.validationMessage
-        invalidInput = nil
-        guard validation == nil else {
-            connectionSubTab = .auth
-            if model.settingsRoute == .hostPanel { model.settingsRoute = .connection }
-            if (!server.isPeerSelfHost && server.host.isEmpty) || server.host.hasPrefix("-") || server.host.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) { invalidInput = .host }
-            else if !(1...65535).contains(server.port) { invalidInput = .port }
-            else if !(5...300).contains(server.connectionTimeoutSeconds) { invalidInput = .timeout }
-            else if (!server.usesSSHConfig || server.jumpChannelID != nil || server.peerNodeID != nil) && !server.isPeerSelfHost && server.username.isEmpty { invalidInput = .username }
-            else { invalidInput = .privateKey }
+        validation = nil; invalidInput = nil; invalidSelectorField = nil
+        if !isPeerSelf,
+           let syncErr = IdentityCredentialSelectorSection.validateManualSync(
+               identityID: draft.identityID, saveAsIdentity: saveAsIdentity, newIdentityName: newIdentityName
+           ) {
+            ensureConnectionTab(); validation = syncErr.message; invalidSelectorField = syncErr.field; return
+        }
+
+        var server = preparedDraft
+        if let err = server.validationMessage {
+            ensureConnectionTab(); validation = err
+            if (!server.isPeerSelfHost && server.host.isEmpty) || server.host.hasPrefix("-")
+                || server.host.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) {
+                invalidInput = .host
+            } else if !(1...65535).contains(server.port) {
+                invalidInput = .port
+            } else if !(5...300).contains(server.connectionTimeoutSeconds) {
+                invalidInput = .timeout; advancedExpanded = true
+            } else if err.contains("用户名") {
+                invalidInput = .username; invalidSelectorField = .username
+            } else {
+                invalidInput = .privateKey; invalidSelectorField = .privateKey
+            }
             return
         }
+
         if let forwardError = server.portForwards.first(where: { $0.enabled && $0.validationMessage != nil })?.validationMessage {
-            connectionSubTab = .auth
-            if model.settingsRoute == .hostPanel { model.settingsRoute = .connection }
-            validation = "端口转发规则无效：\(forwardError)"
-            return
+            ensureConnectionTab(); advancedExpanded = true
+            validation = "端口转发规则无效：\(forwardError)"; return
         }
-        guard password.utf8.count <= 1_023, !password.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {
-            connectionSubTab = .auth
-            if model.settingsRoute == .hostPanel { model.settingsRoute = .connection }
-            validation = "密码过长或包含 SSH 密码输入不支持的换行字符。"
-            invalidInput = .password
-            return
+
+        if !password.isEmpty, (password.utf8.count > 1_023 || password.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" })) {
+            ensureConnectionTab(); validation = "密码过长或包含 SSH 密码输入不支持的换行字符。"
+            invalidInput = .password; invalidSelectorField = .password; return
         }
-        let submission = (!server.isPeerSelfHost && draft.authentication == .password && !password.isEmpty)
-            ? PasswordSubmission(host: server.host, username: server.username, password: password, remember: rememberPassword) : nil
-        clearPassword()
+        if !passphrase.isEmpty, (passphrase.utf8.count > 1_023 || passphrase.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" })) {
+            ensureConnectionTab(); validation = "私钥口令过长或包含不支持的控制字符。"
+            invalidSelectorField = .privateKey; return
+        }
+
+        if !isPeerSelf && server.identityID == nil && saveAsIdentity {
+            do {
+                let created = try model.createIdentityFromManualInput(
+                    name: newIdentityName, username: server.username, authentication: server.authentication,
+                    privateKeyPath: server.privateKeyPath, privateKeyBookmarkBase64: server.privateKeyBookmarkBase64,
+                    password: password.isEmpty ? nil : password, passphrase: passphrase.isEmpty ? nil : passphrase,
+                    existingKeychainServerID: server.id
+                )
+                server.identityID = created.id; server.authentication = created.authentication
+                server.privateKeyPath = created.privateKeyPath; server.privateKeyBookmarkBase64 = created.privateKeyBookmarkBase64
+            } catch {
+                ensureConnectionTab(); validation = SSHOutputSanitizer.clean(error.localizedDescription)
+                invalidSelectorField = .newIdentityName; return
+            }
+        } else if !isPeerSelf && server.identityID == nil && !model.isDemo
+                    && server.authentication == .privateKey && !passphrase.isEmpty {
+            try? CredentialsStore(allowInteraction: true)
+                .saveConfigurationPassphrase(passphrase, for: server.sshConfiguration())
+        }
+
+        let submission = (!server.isPeerSelfHost && server.identityID == nil && server.authentication == .password && !password.isEmpty)
+            ? PasswordSubmission(host: server.host, username: server.username, password: password, remember: rememberPassword)
+            : nil
+        clearSecrets()
         saveFeedback = .saving(server.id)
+        model.applyRestoreAtLaunchPreference(hostID: server.id, enabled: restoreAtLaunch)
         model.save(server: server, connect: connect, password: submission)
         onSaved()
     }

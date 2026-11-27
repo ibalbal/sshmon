@@ -173,6 +173,13 @@ final class AppModel {
             self?.collectScalarHostSnapshots() ?? []
         }
         observeMeshStatus()
+        installMeshServerSyncHooksIfNeeded()
+    }
+
+    func applyRestoreAtLaunchPreference(hostID: UUID, enabled: Bool) {
+        if enabled { restoreHostIDs.insert(hostID) } else { restoreHostIDs.remove(hostID) }
+        guard !isDemo else { return }
+        defaults.set(restoreHostIDs.map(\.uuidString).sorted(), forKey: "monitoring.restore-hosts.v1")
     }
 
     private func observeMeshStatus() {

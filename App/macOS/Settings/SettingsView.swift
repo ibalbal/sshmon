@@ -28,6 +28,9 @@ struct SettingsView: View {
 
     private var onlineCount: Int { ServerFleetStatus.onlineCount(in: model) }
     private var attentionCount: Int { ServerFleetStatus.attentionCount(in: model) }
+    private var isAccountModalVisible: Bool {
+        accountSheetPresented || model.meshController.isAccountSheetPresented
+    }
 
     var body: some View {
         ZStack {
@@ -53,11 +56,16 @@ struct SettingsView: View {
                         editorPresented = false
                         model.showGlobalSettings(page: page)
                     },
-                    onOpenAccount: { accountSheetPresented = true }
+                    onOpenAccount: {
+                        accountSheetPresented = true
+                        model.meshController.presentAccountSheet()
+                    }
                 )
                 Rectangle().fill(SettingsPalette.divider).frame(width: 1)
                 Group {
-                    if model.settingsRoute == .mesh {
+                    if model.settingsRoute == .identities {
+                        SSHIdentitiesView(model: model)
+                    } else if model.settingsRoute == .mesh {
                         MeshNetworkView(model: model, mesh: model.meshController)
                     } else if model.settingsRoute == .channels {
                         SSHJumpChannelsView(model: model)
@@ -71,16 +79,19 @@ struct SettingsView: View {
                 .background(SettingsPalette.canvas)
             }
 
-            if accountSheetPresented {
+            if isAccountModalVisible {
                 SidebarAccountModalSheet(
                     model: model,
                     mesh: model.meshController,
-                    onClose: { accountSheetPresented = false }
+                    onClose: {
+                        accountSheetPresented = false
+                        model.meshController.dismissAccountSheet()
+                    }
                 )
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: accountSheetPresented)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isAccountModalVisible)
         .frame(minWidth: 780, minHeight: 560)
         .foregroundStyle(MonitorColor.text)
         .tint(MonitorColor.mint)

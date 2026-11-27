@@ -4,40 +4,29 @@ import SSHMonCore
 struct ServerInspectorRouteSection: View {
     var model: AppModel
     @Binding var draft: ServerDefinition
+    var password: String = ""
     let invalidInput: ConnectionInput?
+    var pendingJumpChannel: SSHJumpChannel? = nil
+    let onCreateJumpChannel: () -> Void
+    let onEditJumpChannel: (SSHJumpChannel) -> Void
 
-    private var routeSelection: Binding<RouteSelection> {
-        Binding(
-            get: {
-                if let jumpID = draft.jumpChannelID { return .jump(jumpID) }
-                if let peerID = draft.peerNodeID { return .meshPeer(peerID) }
-                return .direct
-            },
-            set: { selection in
-                switch selection {
-                case .direct:
-                    draft.jumpChannelID = nil
-                    draft.peerNodeID = nil
-                    draft.isPeerSelfHost = false
-                case .jump(let jumpID):
-                    draft.jumpChannelID = jumpID
-                    draft.peerNodeID = nil
-                    draft.isPeerSelfHost = false
-                    draft.usesSSHConfig = false
-                case .meshPeer(let peerID):
-                    draft.jumpChannelID = nil
-                    draft.peerNodeID = peerID
-                    draft.isPeerSelfHost = false
-                    draft.usesSSHConfig = false
-                }
-            }
-        )
-    }
+    @State private var parsedEndpointNotice: String?
 
     private var eligibleMeshPeers: [MeshPeerRuntimeStatus] {
-        model.meshController.status.peers.filter {
+        model.meshController.remotePeers.filter {
             $0.node.canActAsSubnetEntry || $0.node.id == draft.peerNodeID
         }
+    }
+
+    private var resolvedJumpChannel: SSHJumpChannel? {
+        guard let jumpID = draft.jumpChannelID else { return nil }
+        if let found = model.jumpChannels.first(where: { $0.id == jumpID }) {
+            return found
+        }
+        if let pendingJumpChannel, pendingJumpChannel.id == jumpID {
+            return pendingJumpChannel
+        }
+        return nil
     }
 
     private var routeBadgeText: String {
@@ -46,162 +35,217 @@ struct ServerInspectorRouteSection: View {
         return draft.usesSSHConfig ? "SSH Config" : "直连"
     }
 
+    private var currentRouteLabel: String {
+        if let jumpID = draft.jumpChannelID {
+            if let jump = resolvedJumpChannel {
+                return "跳板 · \(cleanLabel(jump.displayName))"
+            }
+            return "跳板不可用（请重选）"
+        }
+        if let peerID = draft.peerNodeID {
+            if let peer = model.meshController.peer(for: peerID) {
+                let stateNote = peer.node.online ? "在线" : "离线"
+                return "组网 · \(cleanLabel(peer.node.displayName)) (\(stateNote))"
+            }
+            return "组网 · \(peerID)"
+        }
+        return "直接连接"
+    }
+
+    private var currentRouteSymbol: String {
+        if draft.jumpChannelID != nil { return "point.3.connected.trianglepath.dotted" }
+        if draft.peerNodeID != nil { return "network" }
+        return "bolt.horizontal.fill"
+    }
+
+    private var effectiveTopologyDraft: ServerDefinition {
+        var copy = draft
+        copy.host = copy.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.username = copy.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.privateKeyPath = copy.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let linked = model.identity(for: copy.identityID) {
+            copy.authentication = linked.authentication
+            copy.privateKeyPath = linked.privateKeyPath
+            copy.privateKeyBookmarkBase64 = linked.privateKeyBookmarkBase64
+            if copy.username.isEmpty {
+                copy.username = linked.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return copy
+    }
+
     var body: some View {
-        SettingsInspectorGroup("网络路由与目标端点", badge: routeBadgeText) {
-            SettingsInspectorRow("访问通道") {
-                Picker("服务器访问通道", selection: routeSelection) {
-                    Text("直接连接").tag(RouteSelection.direct)
-                    if !model.jumpChannels.isEmpty {
-                        Divider()
-                        ForEach(model.jumpChannels) { channel in
-                            Text("跳板 · \(cleanLabel(channel.displayName))").tag(RouteSelection.jump(channel.id))
-                        }
-                    }
-                    if let missingJump = draft.jumpChannelID, !model.jumpChannels.contains(where: { $0.id == missingJump }) {
-                        Text("跳板不可用（请重选）").tag(RouteSelection.jump(missingJump))
-                    }
-                    if !eligibleMeshPeers.isEmpty {
-                        Divider()
-                        ForEach(eligibleMeshPeers) { peer in
-                            let stateNote = peer.node.online ? "在线" : "离线"
-                            Text("组网 · \(cleanLabel(peer.node.displayName)) (\(stateNote))")
-                                .tag(RouteSelection.meshPeer(peer.node.id))
-                        }
-                    }
-                    if let missingPeer = draft.peerNodeID, !eligibleMeshPeers.contains(where: { $0.node.id == missingPeer }) {
-                        Text("组网 · \(missingPeer)").tag(RouteSelection.meshPeer(missingPeer))
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 192)
-            }
+        let isAliasMode = draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil
+        let hostTrimmed = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let namePlaceholder = hostTrimmed.isEmpty ? "选填，默认显示主机地址" : "选填，默认 \(hostTrimmed)"
 
-            if let jumpID = draft.jumpChannelID {
-                if let jump = model.jumpChannels.first(where: { $0.id == jumpID }) {
-                    routeChainBanner(
-                        hopName: cleanLabel(jump.displayName),
-                        tint: MonitorColor.blue,
-                        manageTitle: "跳板…"
-                    ) {
-                        model.settingsRoute = .channels
-                    }
-                } else {
-                    SettingsCallout(
-                        text: "所选跳板通道已不存在，请重选有效通道或改回直接连接。",
-                        icon: "exclamationmark.triangle.fill",
-                        tint: MonitorColor.copper
-                    )
-                }
-            } else if let peerID = draft.peerNodeID {
-                if let peer = model.meshController.peer(for: peerID) {
-                    routeChainBanner(
-                        hopName: cleanLabel(peer.node.displayName),
-                        tint: MonitorColor.mint,
-                        manageTitle: "组网…"
-                    ) {
-                        model.settingsRoute = .mesh
-                    }
-                } else {
-                    SettingsCallout(
-                        text: "绑定的组网节点（\(peerID)）暂未在线，连接时将通过本地守护进程安全校验。",
-                        icon: "network.badge.shield.half.filled",
-                        tint: MonitorColor.copper
-                    )
-                }
-            } else {
-                #if !SSHMON_MAS
-                SettingsCardDivider()
-                SettingsInspectorRow("复用 ~/.ssh/config", subtitle: "自动匹配 Host 别名与端口") {
-                    HStack(spacing: 6) {
-                        Button(model.jumpChannels.isEmpty ? "新建跳板…" : "跳板…") {
-                            model.settingsRoute = .channels
-                        }
-                        .controlSize(.mini)
-                        .fixedSize()
-
-                        Toggle("复用 ~/.ssh/config", isOn: $draft.usesSSHConfig)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                }
-                #else
-                SettingsCardDivider()
-                SettingsInspectorRow("跳板通道", subtitle: "需要经堡垒机中转时可创建复用跳板") {
-                    Button(model.jumpChannels.isEmpty ? "新建跳板…" : "管理跳板…") {
-                        model.settingsRoute = .channels
-                    }
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-                #endif
-            }
-
-            SettingsCardDivider()
-
-            SettingsInspectorRow("显示名称") {
-                SettingsTextInput(title: "选填，如 prod-01", text: $draft.name)
-                    .frame(width: 192)
-            }
-
-            SettingsCardDivider()
-
-            let isAliasMode = draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil
-            SettingsInspectorRow(isAliasMode ? "Host / 端口" : "内网地址 / 端口") {
+        return SettingsInspectorGroup("目标与访问通道", badge: parsedEndpointNotice ?? routeBadgeText) {
+            SettingsInspectorRow(
+                isAliasMode ? "Host / 端口" : "连接地址 / 端口",
+                subtitle: isAliasMode ? "匹配 ~/.ssh/config 中的 Host 别名" : "支持粘贴 user@host:port 自动拆分"
+            ) {
                 HStack(spacing: 6) {
                     SettingsTextInput(
-                        title: isAliasMode ? "SSH Host 别名" : "IP 或域名",
+                        title: isAliasMode ? "SSH Host 别名" : "IP、域名或 user@host:port",
                         text: $draft.host,
                         monospaced: true,
                         invalid: invalidInput == .host
                     )
-                    .frame(width: 132)
+                    .frame(width: 154)
 
                     SettingsPortInput(value: $draft.port, invalid: invalidInput == .port)
                         .frame(width: 54)
                 }
             }
+
+            SettingsCardDivider()
+
+            SettingsInspectorRow("显示名称") {
+                SettingsTextInput(title: namePlaceholder, text: $draft.name)
+                    .frame(width: 214)
+            }
+
+            SettingsCardDivider()
+
+            SettingsInspectorRow("访问通道") {
+                HStack(spacing: 6) {
+                    Menu {
+                        Button {
+                            selectDirectRoute()
+                        } label: {
+                            HStack {
+                                Text("直接连接")
+                                if draft.jumpChannelID == nil && draft.peerNodeID == nil {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+
+                        if !model.jumpChannels.isEmpty {
+                            Divider()
+                            ForEach(model.jumpChannels) { channel in
+                                Button {
+                                    selectJumpRoute(channel.id)
+                                } label: {
+                                    HStack {
+                                        Text("跳板 · \(cleanLabel(channel.displayName))")
+                                        if draft.jumpChannelID == channel.id {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !eligibleMeshPeers.isEmpty {
+                            Divider()
+                            ForEach(eligibleMeshPeers) { peer in
+                                let stateNote = peer.node.online ? "在线" : "离线"
+                                Button {
+                                    selectMeshRoute(peer.node.id)
+                                } label: {
+                                    HStack {
+                                        Text("组网 · \(cleanLabel(peer.node.displayName)) (\(stateNote))")
+                                        if draft.peerNodeID == peer.node.id {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Divider()
+                        Button(action: onCreateJumpChannel) {
+                            Label("新建跳板通道…", systemImage: "plus")
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: currentRouteSymbol)
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(currentRouteLabel)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .frame(width: resolvedJumpChannel != nil ? 156 : 204, alignment: .leading)
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+
+                    if let jump = resolvedJumpChannel {
+                        Button("编辑…") {
+                            onEditJumpChannel(jump)
+                        }
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help("编辑当前选中的跳板通道")
+                    }
+                }
+            }
+
+            if draft.jumpChannelID != nil && resolvedJumpChannel == nil {
+                SettingsCallout(
+                    text: "所选跳板通道已不存在，请重选有效通道或改回直接连接。",
+                    icon: "exclamationmark.triangle.fill",
+                    tint: MonitorColor.copper
+                )
+            } else if let peerID = draft.peerNodeID, model.meshController.peer(for: peerID) == nil {
+                SettingsCallout(
+                    text: "绑定的组网节点（\(peerID)）暂未在线，连接时将通过本地守护进程安全校验。",
+                    icon: "network.badge.shield.half.filled",
+                    tint: MonitorColor.copper
+                )
+            }
+
+            SettingsCardDivider()
+
+            ServerLinkTopologySection(
+                model: model,
+                draft: effectiveTopologyDraft,
+                password: password,
+                onEditMiddleHop: resolvedJumpChannel.map { jump in { onEditJumpChannel(jump) } }
+            )
+            .padding(.top, 2)
+        }
+        .onChange(of: draft.host) { _, next in
+            handleHostSmartParse(next)
         }
     }
 
-    private func routeChainBanner(hopName: String, tint: Color, manageTitle: String, action: @escaping () -> Void) -> some View {
-        let targetText = draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "目标内网"
-            : "\(draft.host.trimmingCharacters(in: .whitespacesAndNewlines)):\(String(draft.port))"
-        return HStack(spacing: 5) {
-            Image(systemName: "laptopcomputer")
-                .font(.system(size: 10.5))
-                .foregroundStyle(MonitorColor.secondary)
-            Text("Mac")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-            Text("──▶")
-                .font(.system(size: 9.5, design: .monospaced))
-                .foregroundStyle(tint)
-            Text(hopName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
-                .lineLimit(1)
-            Text("──▶")
-                .font(.system(size: 9.5, design: .monospaced))
-                .foregroundStyle(tint)
-            Text(targetText)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(MonitorColor.text.opacity(0.9))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            Button(manageTitle, action: action)
-                .buttonStyle(.link)
-                .font(.system(size: 10.5, weight: .medium))
-                .fixedSize()
+    private func selectDirectRoute() {
+        draft.jumpChannelID = nil
+        draft.peerNodeID = nil
+        draft.isPeerSelfHost = false
+    }
+
+    private func selectJumpRoute(_ id: UUID) {
+        draft.jumpChannelID = id
+        draft.peerNodeID = nil
+        draft.isPeerSelfHost = false
+        draft.usesSSHConfig = false
+    }
+
+    private func selectMeshRoute(_ nodeID: String) {
+        draft.jumpChannelID = nil
+        draft.peerNodeID = nodeID
+        draft.isPeerSelfHost = false
+        draft.usesSSHConfig = false
+    }
+
+    private func handleHostSmartParse(_ raw: String) {
+        guard let parsed = SSHConnectionStringParser.parseIfComposite(raw) else { return }
+        draft.host = parsed.host
+        if let port = parsed.port { draft.port = port }
+        if let user = parsed.username, !user.isEmpty { draft.username = user }
+        if let keyFile = parsed.identityFile, !keyFile.isEmpty, draft.identityID == nil {
+            draft.privateKeyPath = keyFile
+            draft.authentication = .privateKey
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: SettingsMetrics.fieldRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: SettingsMetrics.fieldRadius, style: .continuous)
-                .strokeBorder(tint.opacity(0.24), lineWidth: 1)
+        parsedEndpointNotice = "✓ 已解析连接串"
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if parsedEndpointNotice == "✓ 已解析连接串" {
+                parsedEndpointNotice = nil
+            }
         }
     }
 }
