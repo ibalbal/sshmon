@@ -50,8 +50,11 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
         pb.clearContents()
-        pb.setString("Argon2Secret!99\r\n", forType: .string)
+        let wrotePB = pb.setString("Argon2Secret!99\r\n", forType: .string)
         secureField.pasteboard = pb
+        if !wrotePB || pb.string(forType: .string) == nil {
+            secureField.pasteboardStringProvider = { "Argon2Secret!99\r\n" }
+        }
         secureField.pastePassword(nil)
         XCTAssertEqual(secureField.stringValue, "Argon2Secret!99")
         XCTAssertEqual(box.text, "Argon2Secret!99")
@@ -256,8 +259,11 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
         pb.clearContents()
-        pb.setString(" 482-910 \r\n", forType: .string)
+        let wrotePB = pb.setString(" 482-910 \r\n", forType: .string)
         otpField.pasteboard = pb
+        if !wrotePB || pb.string(forType: .string) == nil {
+            otpField.pasteboardStringProvider = { " 482-910 \r\n" }
+        }
         otpField.pasteCode(nil)
 
         for _ in 0..<50 {

@@ -7,16 +7,24 @@ public struct InProcessMeshControlResponse: Codable, Equatable, Sendable {
     public var statusCode: Int
     public var body: String
     public var error: String
+    public var totpRequired: Bool
 
-    public init(ok: Bool = false, statusCode: Int = 0, body: String = "", error: String = "") {
+    public init(
+        ok: Bool = false,
+        statusCode: Int = 0,
+        body: String = "",
+        error: String = "",
+        totpRequired: Bool = false
+    ) {
         self.ok = ok
         self.statusCode = statusCode
         self.body = body
         self.error = error
+        self.totpRequired = totpRequired
     }
 
     enum CodingKeys: String, CodingKey {
-        case ok, statusCode, body, error
+        case ok, statusCode, body, error, totpRequired
     }
 
     public init(from decoder: Decoder) throws {
@@ -24,6 +32,7 @@ public struct InProcessMeshControlResponse: Codable, Equatable, Sendable {
         ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
         statusCode = try c.decodeIfPresent(Int.self, forKey: .statusCode) ?? 0
         error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+        totpRequired = try c.decodeIfPresent(Bool.self, forKey: .totpRequired) ?? false
         if try !c.contains(.body) || c.decodeNil(forKey: .body) {
             body = ""
         } else if let str = try? c.decode(String.self, forKey: .body) {

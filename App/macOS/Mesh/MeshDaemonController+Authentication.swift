@@ -160,14 +160,8 @@ extension MeshDaemonController {
         if error is MeshTOTPChallengeError {
             return true
         }
-        if error is MeshIPCError {
-            let mirror = Mirror(reflecting: error)
-            if mirror.children.first?.label == "totpRequired" {
-                return true
-            }
-            if String(describing: error).hasPrefix("totpRequired") {
-                return true
-            }
+        if let ipcError = error as? MeshIPCError, ipcError.isTOTPRequired {
+            return true
         }
         let msg = cleanedMessage ?? cleanLabel(error.localizedDescription)
         let lower = msg.lowercased()

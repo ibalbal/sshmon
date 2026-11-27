@@ -125,6 +125,7 @@ struct PasteableSecureField: NSViewRepresentable {
 
     final class SecureEditor: NSSecureTextField {
         var pasteboard: NSPasteboard = .general
+        var pasteboardStringProvider: (() -> String?)?
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -163,7 +164,7 @@ struct PasteableSecureField: NSViewRepresentable {
         @objc func pastePassword(_ sender: Any?) {
             guard isEnabled, isEditable else { return }
             window?.makeFirstResponder(self)
-            if let raw = pasteboard.string(forType: .string) {
+            if let raw = pasteboardStringProvider?() ?? pasteboard.string(forType: .string) {
                 let clean = PasteableSecureField.sanitize(raw)
                 if let textView = currentEditor() as? NSTextView {
                     textView.insertText(clean, replacementRange: textView.selectedRange())

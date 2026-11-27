@@ -198,6 +198,7 @@ struct MeshOTPPinInput: View {
 
     final class OTPCaptureField: NSTextField {
         var pasteboard: NSPasteboard = .general
+        var pasteboardStringProvider: (() -> String?)?
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -234,7 +235,7 @@ struct MeshOTPPinInput: View {
         @objc func pasteCode(_ sender: Any?) {
             guard isEnabled, isEditable else { return }
             window?.makeFirstResponder(self)
-            guard let raw = pasteboard.string(forType: .string) else { return }
+            guard let raw = pasteboardStringProvider?() ?? pasteboard.string(forType: .string) else { return }
             let pasted = MeshOTPPinInput.sanitizeDigits(raw)
             guard !pasted.isEmpty else { return }
             let current = MeshOTPPinInput.sanitizeDigits(stringValue)

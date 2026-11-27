@@ -202,7 +202,7 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
         let statusCode = response.statusCode > 0 ? response.statusCode : 500
         if let payload = try? JSONDecoder().decode(ControlErrorPayload.self, from: bodyData) {
             let cleanedError = SSHOutputSanitizer.clean(payload.error ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if payload.totpRequired == true {
+            if response.totpRequired || payload.totpRequired == true {
                 let message = cleanedError.isEmpty
                     ? "该账号已开启两步验证，请输入 6 位动态验证码。"
                     : String(cleanedError.prefix(512))
@@ -218,6 +218,13 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
         let fallback = response.error.isEmpty
             ? response.body.trimmingCharacters(in: .whitespacesAndNewlines)
             : response.error
+        if response.totpRequired {
+            let cleanedFallback = SSHOutputSanitizer.clean(fallback).trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = cleanedFallback.isEmpty
+                ? "该账号已开启两步验证，请输入 6 位动态验证码。"
+                : String(cleanedFallback.prefix(512))
+            throw MeshTOTPChallengeError(statusCode: statusCode, message: message)
+        }
         throw MeshIPCError.apiError(
             statusCode: statusCode,
             message: fallback.isEmpty ? "请求失败（HTTP \(statusCode)）" : String(SSHOutputSanitizer.clean(fallback).prefix(512))
