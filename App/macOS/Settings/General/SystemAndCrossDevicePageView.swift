@@ -6,6 +6,7 @@ struct SystemAndCrossDevicePageView: View {
     var meshController: MeshDaemonController
     var options: RuntimeOptions
     private var localNetworkService = LocalNetworkPermissionService.shared
+    private var languageStore = AppLanguageStore.shared
 
     init(model: AppModel, meshController: MeshDaemonController, options: RuntimeOptions) {
         self.model = model
@@ -23,6 +24,31 @@ struct SystemAndCrossDevicePageView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    SettingsSection(
+                        title: "界面语言",
+                        subtitle: nil,
+                        badge: nil
+                    ) {
+                        SettingsRow(
+                            title: "应用显示语言",
+                            subtitle: "切换后立即应用于管理控制台、菜单栏、监控坞与终端状态栏，无需重启应用。",
+                            icon: "globe"
+                        ) {
+                            SettingsSegmentedBar(
+                                options: [
+                                    (label: "跟随系统", value: AppLanguage.system),
+                                    (label: "简体中文", value: AppLanguage.zhHans),
+                                    (label: "English", value: AppLanguage.en)
+                                ],
+                                selection: Binding(
+                                    get: { languageStore.value },
+                                    set: { languageStore.set($0) }
+                                )
+                            )
+                            .frame(width: 248)
+                        }
+                    }
+
                     WatchBridgeSettingsView(model: model, meshController: meshController)
 
                     SettingsSection(

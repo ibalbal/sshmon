@@ -3,7 +3,7 @@ import SwiftUI
 /// Precision recessed segmented bar with elevated thumb pill, keyboard focus, and Reduce Motion support.
 struct SettingsSegmentedBar<Value: Hashable>: View {
     private struct SegmentItem: View {
-        let label: String
+        let labelText: Text
         let isSelected: Bool
         let reduceMotion: Bool
         let action: () -> Void
@@ -13,7 +13,7 @@ struct SettingsSegmentedBar<Value: Hashable>: View {
 
         var body: some View {
             Button(action: action) {
-                Text(label)
+                labelText
                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? MonitorColor.text : (hovered ? MonitorColor.text.opacity(0.88) : MonitorColor.secondary))
                     .lineLimit(1)
@@ -51,28 +51,39 @@ struct SettingsSegmentedBar<Value: Hashable>: View {
         }
     }
 
-    let options: [(label: String, value: Value)]
+    private let items: [(labelText: Text, value: Value)]
     @Binding var selection: Value
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(options: [(label: LocalizedStringKey, value: Value)], selection: Binding<Value>) {
+        self.items = options.map { (labelText: Text($0.label), value: $0.value) }
+        self._selection = selection
+    }
+
+    @_disfavoredOverload
     init(options: [(label: String, value: Value)], selection: Binding<Value>) {
-        self.options = options
+        self.items = options.map { (labelText: Text(LocalizedStringKey($0.label)), value: $0.value) }
+        self._selection = selection
+    }
+
+    init(verbatim options: [(label: String, value: Value)], selection: Binding<Value>) {
+        self.items = options.map { (labelText: Text(verbatim: $0.label), value: $0.value) }
         self._selection = selection
     }
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(options.enumerated()), id: \.element.value) { _, option in
+            ForEach(Array(items.enumerated()), id: \.element.value) { _, item in
                 SegmentItem(
-                    label: option.label,
-                    isSelected: selection == option.value,
+                    labelText: item.labelText,
+                    isSelected: selection == item.value,
                     reduceMotion: reduceMotion
                 ) {
                     if reduceMotion {
-                        selection = option.value
+                        selection = item.value
                     } else {
                         withAnimation(.easeOut(duration: 0.14)) {
-                            selection = option.value
+                            selection = item.value
                         }
                     }
                 }

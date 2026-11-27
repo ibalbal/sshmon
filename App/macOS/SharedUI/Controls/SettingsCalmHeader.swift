@@ -1,16 +1,37 @@
 import SwiftUI
 
 struct SettingsCalmHeader<Subtitle: View, Actions: View>: View {
-    let title: String
+    private let titleText: Text
     @ViewBuilder var subtitle: Subtitle
     @ViewBuilder var actions: Actions
 
+    init(
+        title: LocalizedStringKey,
+        @ViewBuilder subtitle: () -> Subtitle,
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
+    ) {
+        self.titleText = Text(title)
+        self.subtitle = subtitle()
+        self.actions = actions()
+    }
+
+    @_disfavoredOverload
     init(
         title: String,
         @ViewBuilder subtitle: () -> Subtitle,
         @ViewBuilder actions: () -> Actions = { EmptyView() }
     ) {
-        self.title = title
+        self.titleText = Text(LocalizedStringKey(title))
+        self.subtitle = subtitle()
+        self.actions = actions()
+    }
+
+    init(
+        verbatim title: String,
+        @ViewBuilder subtitle: () -> Subtitle,
+        @ViewBuilder actions: () -> Actions = { EmptyView() }
+    ) {
+        self.titleText = Text(verbatim: title)
         self.subtitle = subtitle()
         self.actions = actions()
     }
@@ -18,7 +39,7 @@ struct SettingsCalmHeader<Subtitle: View, Actions: View>: View {
     var body: some View {
         HStack(alignment: .lastTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title)
+                titleText
                     .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(MonitorColor.text)
                     .lineLimit(1)

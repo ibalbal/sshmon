@@ -168,7 +168,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         )
         let container = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
         container.autoresizesSubviews = true
-        let hosting = NSHostingView(rootView: view.ignoresSafeArea(.container, edges: .top))
+        let hosting = NSHostingView(rootView: view.ignoresSafeArea(.container, edges: .top).withAppLanguageEnvironment())
         hosting.safeAreaRegions = []
         hosting.sizingOptions = []
         hosting.frame = container.bounds
@@ -270,11 +270,12 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     }
 
     func updateWindowTitle() {
-        let hostTitle = model.states[currentHostID].map { cleanLabel($0.title) } ?? "终端工作台"
+        let lang = AppLanguageStore.shared
+        let hostTitle = model.states[currentHostID].map { cleanLabel($0.title) } ?? lang.tr("终端工作台")
         if openTabs.count > 1 {
-            window.title = "\(hostTitle)（\(openTabs.count) 个标签）— SSH Mon"
+            window.title = lang.trFormat("%@（%lld 个标签）— SSH Mon", hostTitle, openTabs.count)
         } else if terminalSession != nil && sftpSession != nil {
-            window.title = "\(hostTitle) · 终端与 SFTP — SSH Mon"
+            window.title = lang.trFormat("%@ · 终端与 SFTP — SSH Mon", hostTitle)
         } else if sftpSession != nil {
             window.title = "\(hostTitle) · SFTP — SSH Mon"
         } else {
@@ -293,13 +294,14 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             cleanupOwnedSessions()
             return true
         }
+        let lang = AppLanguageStore.shared
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "关闭工作台并断开 \(activeCount) 个活跃连接？"
-        alert.informativeText = "关闭此窗口将断开窗口内所有终端会话。如需暂时隐藏并保持连接，请点击左上角黄色按钮最小化到程序坞。"
-        let closeButton = alert.addButton(withTitle: "断开并关闭")
+        alert.messageText = lang.trFormat("关闭工作台并断开 %lld 个活跃连接？", activeCount)
+        alert.informativeText = lang.tr("关闭此窗口将断开窗口内所有终端会话。如需暂时隐藏并保持连接，请点击左上角黄色按钮最小化到程序坞。")
+        let closeButton = alert.addButton(withTitle: lang.tr("断开并关闭"))
         closeButton.hasDestructiveAction = true
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: lang.tr("取消"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             self.forceCloseAndDisconnect()

@@ -193,31 +193,64 @@ struct ServerFleetWorkspaceView: View {
     }
 
     private var emptyFleetCard: some View {
-        let subtitle: String = {
-            #if SSHMON_MAS
-            return "通过内建原生 SSH 引擎或组网通道只读采集实时指标，远端服务器无需安装 Agent。"
-            #else
-            return "通过内建原生 SSH、系统 OpenSSH 或组网通道只读采集实时指标，远端服务器无需安装 Agent。"
-            #endif
-        }()
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("尚未添加任何服务器")
-                .font(.system(size: 14, weight: .semibold))
-            Text(subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(MonitorColor.secondary)
-            HStack(spacing: 8) {
-                Button(action: onAddServer) {
-                    Label("添加第一台服务器", systemImage: "plus")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(SettingsPalette.subtleFill)
+                        .frame(width: 34, height: 34)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(SettingsPalette.cardBorder, lineWidth: 1)
+                        }
+                    Image(systemName: "server.rack")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MonitorColor.mint)
                 }
-                .buttonStyle(SettingsPrimaryButtonStyle())
-                .fixedSize()
+                .accessibilityHidden(true)
 
-                Button(action: onImportSSHConfig) {
-                    Label("导入 ~/.ssh/config", systemImage: "doc.badge.plus")
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text("尚未添加任何服务器")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MonitorColor.text)
+                    #if SSHMON_MAS
+                    Text("通过内建原生 SSH 引擎或组网通道只读采集实时指标，远端服务器无需安装 Agent。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MonitorColor.secondary)
+                    #else
+                    Text("通过内建原生 SSH、系统 OpenSSH 或组网通道只读采集实时指标，远端服务器无需安装 Agent。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MonitorColor.secondary)
+                    #endif
                 }
-                .buttonStyle(SettingsNeutralButtonStyle())
-                .fixedSize()
+            }
+
+            HStack(spacing: 7) {
+                Text(verbatim: "⌘N")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75)
+                    }
+                Text("使用右上角「添加服务器」或「导入 ~/.ssh/config」开始配置。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(MonitorColor.secondary)
+            }
+
+            if !model.meshController.status.loggedIn {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.crop.circle.badge.checkmark")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                        .accessibilityHidden(true)
+                    Text("已在其他设备接入组网？登录左下角账号即可自动同步远端服务器列表。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                }
             }
         }
         .padding(22)

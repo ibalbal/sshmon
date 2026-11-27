@@ -24,13 +24,43 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     var statusBarObservationActive = false
     var statusBarDebounceWorkItem: DispatchWorkItem?
     var statusBarStaleTimer: Timer?
+    private var languageObserver: NSObjectProtocol?
 
     func configureForTesting(model: AppModel, observeStatusBar: Bool = false) {
         self.model = model
+        installLanguageObserverIfNeeded()
         installMainMenu()
         if observeStatusBar {
             observeStatusBarUpdates()
         }
+    }
+
+    func installLanguageObserverIfNeeded() {
+        guard languageObserver == nil else { return }
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: AppLanguageStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleLanguageDidChange()
+            }
+        }
+    }
+
+    private func handleLanguageDidChange() {
+        guard !terminationPending else { return }
+        if NSApp.mainMenu?.identifier == Self.mainMenuIdentifier {
+            installMainMenu()
+        }
+        refreshStatusItemIcon()
+        if let menu = statusItem?.menu {
+            rebuildMenu(menu)
+        }
+        for workspace in model?.workspaceWindows ?? [] {
+            workspace.updateWindowTitle()
+        }
+        model?.presenter.refreshWindowTitle()
     }
 
     func installPreferencesAppleEventHandler() {
@@ -57,6 +87,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             return
         }
         installPreferencesAppleEventHandler()
+        installLanguageObserverIfNeeded()
         installMainMenu()
         DispatchQueue.main.async { [weak self] in
             guard let self, self.model != nil else { return }
@@ -113,6 +144,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard model != nil else { return }
+        AppLanguageStore.shared.refreshSystemLanguageIfNeeded()
         if NSApp.mainMenu?.identifier != Self.mainMenuIdentifier {
             installMainMenu()
         }
@@ -245,7 +277,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     @objc func openSettings() {
         guard let model else { return }
         if settingsWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(model: model).ignoresSafeArea(.container, edges: .top))
+            let root = SettingsView(model: model)
+                .ignoresSafeArea(.container, edges: .top)
+                .withAppLanguageEnvironment()
+            let hosting = NSHostingController(rootView: root)
             hosting.safeAreaRegions = []
             let window = NSWindow(contentViewController: hosting)
             window.title = "SSH Mon"

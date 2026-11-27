@@ -2,16 +2,32 @@ import AppKit
 import SwiftUI
 
 struct SettingsDiagnosticView: View {
-    let title: String
+    private let titleText: Text
     let detail: String
     @State private var expanded = false
     @State private var copied = false
+
+    init(title: LocalizedStringKey, detail: String) {
+        self.titleText = Text(title)
+        self.detail = detail
+    }
+
+    @_disfavoredOverload
+    init(title: String, detail: String) {
+        self.titleText = Text(LocalizedStringKey(title))
+        self.detail = detail
+    }
+
+    init(verbatim title: String, detail: String) {
+        self.titleText = Text(verbatim: title)
+        self.detail = detail
+    }
 
     var body: some View {
         SettingsSection(title: "连接诊断日志", subtitle: "输出已自动过滤敏感凭据。") {
             DisclosureGroup(isExpanded: $expanded) {
                 ScrollView {
-                    Text(detail)
+                    Text(verbatim: detail)
                         .font(.system(size: 11, design: .monospaced))
                         .textSelection(.enabled)
                         .foregroundStyle(MonitorColor.secondary)
@@ -27,9 +43,13 @@ struct SettingsDiagnosticView: View {
                 .padding(.top, 8)
             } label: {
                 HStack(spacing: 10) {
-                    Label(title, systemImage: "terminal")
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
+                    Label {
+                        titleText
+                    } icon: {
+                        Image(systemName: "terminal")
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
                     Spacer(minLength: 6)
                     Button {
                         NSPasteboard.general.clearContents()
@@ -43,7 +63,7 @@ struct SettingsDiagnosticView: View {
                     .controlSize(.small)
                     .fixedSize()
                     .tint(copied ? MonitorColor.mint : nil)
-                    .help("复制已脱敏的连接诊断")
+                    .help(Text("复制已脱敏的连接诊断"))
                 }
             }
         }

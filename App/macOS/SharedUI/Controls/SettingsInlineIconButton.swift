@@ -5,11 +5,54 @@ struct SettingsInlineIconButton: View {
     let symbol: String
     var tint: Color? = nil
     var active: Bool = false
-    let help: String
+    private let helpLabel: Text
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
+
+    init(
+        symbol: String,
+        tint: Color? = nil,
+        active: Bool = false,
+        help: LocalizedStringKey,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.tint = tint
+        self.active = active
+        self.helpLabel = Text(help)
+        self.action = action
+    }
+
+    @_disfavoredOverload
+    init(
+        symbol: String,
+        tint: Color? = nil,
+        active: Bool = false,
+        help: String,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.tint = tint
+        self.active = active
+        self.helpLabel = Text(LocalizedStringKey(help))
+        self.action = action
+    }
+
+    init(
+        symbol: String,
+        tint: Color? = nil,
+        active: Bool = false,
+        verbatimHelp help: String,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.tint = tint
+        self.active = active
+        self.helpLabel = Text(verbatim: help)
+        self.action = action
+    }
 
     var body: some View {
         Button(action: action) {
@@ -40,8 +83,8 @@ struct SettingsInlineIconButton: View {
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.42)
-        .help(help)
-        .accessibilityLabel(help)
+        .help(helpLabel)
+        .accessibilityLabel(helpLabel)
         .onHover { hovered = enabled && $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: hovered)
     }
