@@ -183,6 +183,16 @@ extension InProcessSSHClient {
             requestKind: SSHAuthenticationRequest.Kind,
             targetConfig: SSHConnectionConfiguration
         ) -> String {
+            if let identityID = targetConfig.identityID {
+                switch requestKind {
+                case .password:
+                    return CredentialsStore.identityPasswordReference(for: identityID)
+                case .privateKeyPassphrase:
+                    return CredentialsStore.identityPassphraseReference(for: identityID)
+                default:
+                    break
+                }
+            }
             switch requestKind {
             case .password:
                 return SSHCredentialReference.make(targetConfig, prompt: NativeSSHConnectionPayload.canonicalPasswordPrompt(for: targetConfig))

@@ -6,34 +6,39 @@ import SSHMonSSHMac
 struct SSHJumpChannelEditorSheet: View {
     var model: AppModel
     let initialChannel: SSHJumpChannel
+    var embeddedInSystemSheet: Bool = false
     let onClose: () -> Void
     let onSaved: () -> Void
-    let onRequestDelete: (SSHJumpChannel) -> Void
-    let onRequestForgetCredentials: (SSHJumpChannel) -> Void
-    let onRequestResetTrust: (SSHJumpChannel) -> Void
+    var onSavedChannel: ((SSHJumpChannel) -> Void)? = nil
+    var onRequestDelete: (SSHJumpChannel) -> Void = { _ in }
+    var onRequestForgetCredentials: (SSHJumpChannel) -> Void = { _ in }
+    var onRequestResetTrust: (SSHJumpChannel) -> Void = { _ in }
 
     @State private var draft: SSHJumpChannel
+    @State private var manualPassword = ""
+    @State private var manualPassphrase = ""
+    @State private var saveAsIdentity = false
+    @State private var newIdentityName = ""
+    @State private var parsedEndpointNotice: String?
     @State private var validation: String?
+    @State private var invalidSelectorField: IdentitySelectorInvalidField?
+    @State private var invalidHost = false
     @State private var testing = false
-    @State private var testResult = ""
-    @State private var testSucceeded = false
+    @State private var probeReport: SSHConnectionProbeReport?
+    @State private var probeError: String?
     @State private var testTask: Task<Void, Never>?
-    @State private var testConnection: SSHInteractiveConnection?
-    @State private var testScope = UUID()
 
     init(
-        model: AppModel,
-        initialChannel: SSHJumpChannel,
-        onClose: @escaping () -> Void,
-        onSaved: @escaping () -> Void,
-        onRequestDelete: @escaping (SSHJumpChannel) -> Void,
-        onRequestForgetCredentials: @escaping (SSHJumpChannel) -> Void,
-        onRequestResetTrust: @escaping (SSHJumpChannel) -> Void
+        model: AppModel, initialChannel: SSHJumpChannel = SSHJumpChannel(),
+        embeddedInSystemSheet: Bool = false, onClose: @escaping () -> Void,
+        onSaved: @escaping () -> Void = {}, onSavedChannel: ((SSHJumpChannel) -> Void)? = nil,
+        onRequestDelete: @escaping (SSHJumpChannel) -> Void = { _ in },
+        onRequestForgetCredentials: @escaping (SSHJumpChannel) -> Void = { _ in },
+        onRequestResetTrust: @escaping (SSHJumpChannel) -> Void = { _ in }
     ) {
-        self.model = model
-        self.initialChannel = initialChannel
-        self.onClose = onClose
-        self.onSaved = onSaved
+        self.model = model; self.initialChannel = initialChannel
+        self.embeddedInSystemSheet = embeddedInSystemSheet; self.onClose = onClose
+        self.onSaved = onSaved; self.onSavedChannel = onSavedChannel
         self.onRequestDelete = onRequestDelete
         self.onRequestForgetCredentials = onRequestForgetCredentials
         self.onRequestResetTrust = onRequestResetTrust
@@ -42,271 +47,227 @@ struct SSHJumpChannelEditorSheet: View {
 
     private var busy: Bool { model.isUpdatingServers || model.isShuttingDown || testing }
     private var existing: Bool { model.jumpChannels.contains { $0.id == draft.id } }
+    private var boundCount: Int { model.channelUseCount(draft.id) }
+    private var modalTitle: String { existing ? cleanLabel(draft.displayName) : "新建跳板通道" }
+
     private var prepared: SSHJumpChannel {
         var value = draft
         value.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
         value.host = value.host.trimmingCharacters(in: .whitespacesAndNewlines)
         value.username = value.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        value.identityFile = value.identityFile.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let linked = model.identity(for: value.identityID) {
+            value.authentication = linked.sshAuthenticationMethod
+            value.identityFile = linked.privateKeyPath
+            value.privateKeyBookmarkBase64 = linked.privateKeyBookmarkBase64
+            if value.username.isEmpty { value.username = linked.username.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
         return value
     }
 
     var body: some View {
-        SettingsModalSheet(
-            title: existing ? cleanLabel(draft.displayName) : "新建跳板通道",
-            width: 520,
-            onClose: {
-                stopTest()
-                onClose()
-            }
-        ) {
-            EmptyView()
-        } content: {
-            SettingsInspectorGroup("跳板端点参数") {
-                SettingsInspectorRow("通道名称") {
-                    SettingsTextInput(title: "如 北京生产堡垒", text: $draft.name)
-                        .frame(width: 210)
-                }
-
-                SettingsCardDivider()
-
-                SettingsInspectorRow("跳板地址 / 端口") {
-                    HStack(spacing: 6) {
-                        SettingsTextInput(title: "公网 IP 或域名", text: $draft.host, monospaced: true)
-                            .frame(width: 150)
-                        SettingsPortInput(value: $draft.port)
-                            .frame(width: 54)
+        Group {
+            if embeddedInSystemSheet {
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Text(modalTitle).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Button { stopTest(); clearSecrets(); onClose() } label: {
+                            Image(systemName: "xmark").font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(MonitorColor.secondary).frame(width: 24, height: 24)
+                                .background(SettingsPalette.subtleFill, in: Circle())
+                        }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
                     }
+                    .padding(.horizontal, 20).frame(height: 50).background(SettingsPalette.toolbar)
+                    .overlay(alignment: .bottom) { Rectangle().fill(SettingsPalette.divider).frame(height: 1) }
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) { editorContent }
+                            .padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
+                    }.frame(maxHeight: 480).background(SettingsPalette.canvas)
+
+                    footerBar
+                }.frame(width: 548).foregroundStyle(MonitorColor.text)
+            } else {
+                SettingsModalSheet(title: modalTitle, width: 548, onClose: { stopTest(); clearSecrets(); onClose() }) {
+                    EmptyView()
+                } content: {
+                    editorContent
+                } footer: {
+                    footerBar
                 }
             }
-            .disabled(busy)
-
-            SettingsInspectorGroup("认证方式 (OpenSSH)") {
-                SettingsSegmentedBar(
-                    options: [
-                        (label: "账号密码", value: SSHAuthenticationMethod.password),
-                        (label: "SSH 私钥", value: SSHAuthenticationMethod.privateKey),
-                        (label: "Agent", value: SSHAuthenticationMethod.automatic)
-                    ],
-                    selection: $draft.authentication
-                )
-
-                SettingsCardDivider()
-
-                SettingsInspectorRow("用户名") {
-                    SettingsTextInput(title: "例如 relay / ops", text: $draft.username, monospaced: true)
-                        .frame(width: 210)
-                }
-
-                if draft.authentication == .privateKey {
-                    SettingsCardDivider()
-
-                    SettingsInspectorRow("私钥路径") {
-                        HStack(spacing: 6) {
-                            SettingsTextInput(title: "~/.ssh/id_ed25519", text: $draft.identityFile, monospaced: true)
-                                .frame(width: 148)
-                            Button("选择…") { chooseKey() }
-                                .controlSize(.small)
-                                .fixedSize()
-                        }
-                    }
-                }
-
-                SettingsNote(
-                    text: "密码或口令在测试或首次连接时安全弹出并可存入钥匙串；绝不把目标主机密码发给跳板。",
-                    icon: "key.horizontal"
-                )
-            }
-            .disabled(busy)
-
-            if model.channelUseCount(draft.id) > 0 {
-                SettingsCallout(
-                    text: "当前有 \(model.channelUseCount(draft.id)) 台服务器绑定此通道。保存修改会自动断开已关联会话，重连后生效。",
-                    icon: "arrow.triangle.2.circlepath",
-                    tint: MonitorColor.copper
-                )
-            }
-
-            if !testResult.isEmpty {
-                SettingsCallout(
-                    text: testResult,
-                    icon: testing ? "network" : (testSucceeded ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"),
-                    tint: testing ? MonitorColor.secondary : (testSucceeded ? MonitorColor.mint : MonitorColor.copper)
-                )
-            }
-        } footer: {
-            footerBar
         }
-        .onChange(of: initialChannel) { _, next in
-            stopTest()
-            draft = next
-            validation = nil
-            testResult = ""
-            testSucceeded = false
-        }
-        .onChange(of: draft) { _, _ in
-            validation = nil
-            testResult = ""
-            testSucceeded = false
-        }
+        .onChange(of: initialChannel) { _, next in resetForChannel(next) }
         .onDisappear { stopTest() }
+    }
+
+    @ViewBuilder
+    private var editorContent: some View {
+        SettingsInspectorGroup("跳板端点参数", badge: parsedEndpointNotice) {
+            SettingsInspectorRow("通道名称", subtitle: "选填，留空默认使用跳板地址") {
+                SettingsTextInput(title: "如 北京生产堡垒", text: $draft.name).frame(width: 210)
+            }
+            SettingsCardDivider()
+            SettingsInspectorRow("跳板地址 / 端口", subtitle: "支持粘贴 user@host:port 自动拆分") {
+                HStack(spacing: 6) {
+                    SettingsTextInput(title: "IP、域名或 user@host:port", text: $draft.host, monospaced: true, invalid: invalidHost).frame(width: 154)
+                    SettingsPortInput(value: $draft.port).frame(width: 54)
+                }
+            }
+        }
+        .disabled(busy)
+        .onChange(of: draft.host) { _, next in handleHostSmartParse(next); clearStaleDiagnosis() }
+        .onChange(of: draft.port) { _, _ in clearStaleDiagnosis() }
+
+        IdentityCredentialSelectorSection(
+            model: model, title: "跳板身份凭证",
+            identityID: $draft.identityID, username: $draft.username, sshAuthentication: $draft.authentication,
+            privateKeyPath: $draft.identityFile, privateKeyBookmarkBase64: $draft.privateKeyBookmarkBase64,
+            password: $manualPassword, passphrase: $manualPassphrase,
+            saveAsIdentity: $saveAsIdentity, newIdentityName: $newIdentityName,
+            editingExisting: existing, usernamePlaceholder: "例如 relay / ops",
+            invalidField: invalidSelectorField, ownerJumpIDForKeygen: draft.id, ownerDisplayName: draft.displayName
+        )
+        .disabled(busy)
+        .onChange(of: draft.username) { _, _ in clearStaleDiagnosis() }
+        .onChange(of: draft.identityID) { _, _ in clearStaleDiagnosis() }
+        .onChange(of: newIdentityName) { _, _ in
+            if invalidSelectorField == .newIdentityName { validation = nil; invalidSelectorField = nil }
+        }
+
+        let graph = model.buildJumpEditorTopology(draft: prepared, boundCount: boundCount, report: probeReport, isTesting: testing)
+        LinkTopologyView(mode: .inlineRoute(
+            nodes: graph.nodes, edges: graph.edges, isTesting: testing,
+            liveRTTMillis: model.probeState(forJumpChannel: draft.id).rttMilliseconds,
+            report: probeReport, errorMessage: probeError,
+            onRunProbe: test, onCancelProbe: stopTest, onEditMiddleHop: nil
+        ))
+
+        if boundCount > 0 {
+            SettingsCallout(text: "当前有 \(boundCount) 台服务器绑定此通道。保存修改会自动断开已关联会话，重连后生效。", icon: "arrow.triangle.2.circlepath", tint: MonitorColor.copper)
+        }
     }
 
     private var footerBar: some View {
         VStack(spacing: 0) {
             if let validation {
                 HStack(spacing: 7) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(MonitorColor.copper)
-                    Text(validation)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(MonitorColor.copper)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(MonitorColor.copper)
+                    Text(validation).font(.system(size: 11.5, weight: .medium)).foregroundStyle(MonitorColor.copper)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(MonitorColor.copper.opacity(0.09))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(MonitorColor.copper.opacity(0.25)).frame(height: 1)
-                }
+                .padding(.horizontal, 18).padding(.vertical, 8).background(MonitorColor.copper.opacity(0.09))
+                .overlay(alignment: .top) { Rectangle().fill(MonitorColor.copper.opacity(0.25)).frame(height: 1) }
             }
-
             HStack(spacing: 8) {
                 if existing {
                     Menu {
-                        Button("重置跳板主机指纹…") { onRequestResetTrust(draft) }
-                            .disabled(model.isDemo || !model.jumpChannels.contains(prepared))
-                        Button("清除保存的凭据…", role: .destructive) { onRequestForgetCredentials(draft) }
-                            .disabled(model.isDemo || !model.jumpChannels.contains(prepared))
+                        Button("重置跳板主机指纹…") { onRequestResetTrust(draft) }.disabled(model.isDemo)
+                        Button("清除保存的凭据…", role: .destructive) { onRequestForgetCredentials(draft) }.disabled(model.isDemo)
                         Divider()
-                        Button("删除此通道…", role: .destructive) { onRequestDelete(draft) }
-                            .disabled(model.channelUseCount(draft.id) > 0)
-                    } label: {
-                        Text("维护")
-                            .font(.system(size: 12))
-                    }
-                    .menuStyle(.borderedButton)
-                    .controlSize(.regular)
-                    .fixedSize()
-                    .disabled(busy)
+                        Button("删除此通道…", role: .destructive) { onRequestDelete(draft) }.disabled(boundCount > 0)
+                    } label: { Text("维护").font(.system(size: 12)) }
+                    .menuStyle(.borderedButton).controlSize(.regular).fixedSize().disabled(busy)
                 }
-
                 Spacer(minLength: 8)
-
                 if testing {
                     ProgressView().controlSize(.small)
-                    Button("取消") { stopTest() }
-                        .controlSize(.regular)
-                        .fixedSize()
-                } else if existing {
-                    Button("测试认证") { test() }
-                        .controlSize(.regular)
-                        .fixedSize()
-                        .disabled(busy || model.isDemo || !model.jumpChannels.contains(prepared))
+                    Button("取消", action: stopTest).controlSize(.regular).fixedSize()
+                } else {
+                    Button("测试连接", action: test).controlSize(.regular).fixedSize().disabled(busy)
                 }
-
-                Button(model.isUpdatingServers ? "保存中…" : (existing ? "保存修改" : "创建通道")) {
-                    validation = prepared.validationMessage
-                    if validation == nil {
-                        draft = prepared
-                        model.saveJumpChannel(prepared)
-                        onSaved()
-                    }
-                }
-                .buttonStyle(SettingsPrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .fixedSize()
-                .disabled(busy)
+                Button(model.isUpdatingServers ? "保存中…" : (existing ? "保存修改" : "创建通道"), action: saveChannel)
+                    .buttonStyle(SettingsPrimaryButtonStyle()).keyboardShortcut(.defaultAction).fixedSize().disabled(busy)
             }
-            .padding(.horizontal, 18)
-            .frame(height: 48)
-            .background(SettingsPalette.toolbar)
-            .overlay(alignment: .top) {
-                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
-            }
+            .padding(.horizontal, 18).frame(height: 48).background(SettingsPalette.toolbar)
+            .overlay(alignment: .top) { Rectangle().fill(SettingsPalette.divider).frame(height: 1) }
         }
     }
 
-    private func chooseKey() {
-        let picker = NSOpenPanel()
-        picker.title = "选择跳板 SSH 私钥"
-        picker.canChooseDirectories = false
-        picker.allowsMultipleSelection = false
-        picker.showsHiddenFiles = true
-        picker.directoryURL = model.defaultSSHDirectoryURL()
-        picker.presentNonBlocking { response in
-            guard response == .OK, let url = picker.url else { return }
-            draft.identityFile = url.path
+    private func handleHostSmartParse(_ raw: String) {
+        guard let parsed = SSHConnectionStringParser.parseIfComposite(raw) else { return }
+        draft.host = parsed.host
+        if let port = parsed.port { draft.port = port }
+        if let user = parsed.username, !user.isEmpty { draft.username = user }
+        if let keyFile = parsed.identityFile, !keyFile.isEmpty, draft.identityID == nil {
+            draft.identityFile = keyFile; draft.authentication = .privateKey
         }
+        parsedEndpointNotice = "✓ 已解析连接串"
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if parsedEndpointNotice == "✓ 已解析连接串" { parsedEndpointNotice = nil }
+        }
+    }
+
+    private func saveChannel() {
+        validation = nil; invalidHost = false; invalidSelectorField = nil
+        if let syncErr = IdentityCredentialSelectorSection.validateManualSync(identityID: draft.identityID, saveAsIdentity: saveAsIdentity, newIdentityName: newIdentityName) {
+            validation = syncErr.message; invalidSelectorField = syncErr.field; return
+        }
+        var candidate = prepared
+        if let err = candidate.validationMessage {
+            validation = err
+            if candidate.host.isEmpty || err.contains("地址") { invalidHost = true }
+            else if err.contains("用户名") { invalidSelectorField = .username }
+            else { invalidSelectorField = .privateKey }
+            return
+        }
+        if candidate.identityID == nil && saveAsIdentity {
+            let method: AuthenticationMethod = candidate.authentication == .password ? .password : (candidate.authentication == .privateKey ? .privateKey : .agent)
+            do {
+                let created = try model.createIdentityFromManualInput(
+                    name: newIdentityName, username: candidate.username, authentication: method,
+                    privateKeyPath: candidate.identityFile, privateKeyBookmarkBase64: candidate.privateKeyBookmarkBase64,
+                    password: manualPassword.isEmpty ? nil : manualPassword,
+                    passphrase: manualPassphrase.isEmpty ? nil : manualPassphrase, existingKeychainJumpID: candidate.id
+                )
+                candidate.identityID = created.id; candidate.authentication = created.sshAuthenticationMethod
+                candidate.identityFile = created.privateKeyPath; candidate.privateKeyBookmarkBase64 = created.privateKeyBookmarkBase64
+            } catch {
+                validation = SSHOutputSanitizer.clean(error.localizedDescription); invalidSelectorField = .newIdentityName; return
+            }
+        } else if candidate.identityID == nil {
+            model.saveManualJumpChannelSecrets(for: candidate, password: manualPassword.isEmpty ? nil : manualPassword, passphrase: manualPassphrase.isEmpty ? nil : manualPassphrase)
+        }
+        draft = candidate; clearSecrets()
+        model.saveJumpChannel(candidate)
+        onSavedChannel?(candidate); onSaved()
     }
 
     private func test() {
-        validation = prepared.validationMessage
-        guard validation == nil else { return }
-        testing = true
-        testSucceeded = false
-        testResult = "正在连接并验证跳板机 SSH 身份…"
+        validation = nil; invalidHost = false; invalidSelectorField = nil
         let channel = prepared
-        let scope = UUID()
-        testScope = scope
+        if let msg = channel.validationMessage {
+            validation = msg
+            if channel.host.isEmpty || msg.contains("地址") { invalidHost = true }
+            else if msg.contains("用户名") { invalidSelectorField = .username }
+            else { invalidSelectorField = .privateKey }
+            return
+        }
+        stopTest(); testing = true; probeReport = nil; probeError = nil
+        let pw = manualPassword.isEmpty ? nil : manualPassword
+        let pp = manualPassphrase.isEmpty ? nil : manualPassphrase
         testTask = Task {
-            defer { if testScope == scope { testing = false; testConnection = nil } }
+            defer { testing = false }
             do {
-                if !SSHInProcessCoreRegistry.shared.isAvailable {
-                    _ = await model.meshController.ensureDaemonRunningIfNeeded(silent: true)
-                }
-                if let inProcess = try? InProcessSSHClient.current() {
-                    var config = channel.configuration()
-                    config.engineMode = .native
-                    let report = try await inProcess.testConnection(
-                        configuration: config,
-                        credentialStore: CredentialsStore(allowInteraction: true),
-                        interaction: { request in await model.presenter.respond(to: request, hostID: scope) },
-                        timeout: 30
-                    )
-                    guard !Task.isCancelled, testScope == scope else { return }
-                    if report.ok || report.authenticated {
-                        testSucceeded = true
-                        testResult = "跳板 SSH 认证通过（耗时 \(report.totalMs) ms）。现在可在「服务器集群」中将内网主机绑定到此通道。"
-                    } else {
-                        testSucceeded = false
-                        testResult = SSHOutputSanitizer.clean(report.error.isEmpty ? "跳板机认证失败。" : report.error)
-                    }
-                    return
-                }
-                #if SSHMON_MAS
-                throw InProcessSSHError.backendUnavailable
-                #else
-                guard let helper = SSHAppSupport.helperURL() else { throw SSHError.helperUnavailable }
-                let transport = try SSHInteractiveConnection(configuration: channel.configuration(), helperURL: helper) { request in
-                    await model.presenter.respond(to: request, hostID: scope)
-                }
-                testConnection = transport
-                let result = try await transport.connect()
-                transport.cancel()
-                guard !Task.isCancelled, testScope == scope else { return }
-                testSucceeded = true
-                testResult = result.credentialWarning
-                    ? "跳板 SSH 认证通过（凭据未能写入钥匙串）。内网目标可达性将在连接具体服务器时验证。"
-                    : "跳板 SSH 认证通过。现在可在「服务器集群」中将内网主机绑定到此通道。"
-                #endif
+                let res = try await model.probeJumpChannel(channel, manualPassword: pw, manualPassphrase: pp, allowInteraction: true)
+                if !Task.isCancelled { probeReport = res }
             } catch {
-                guard !Task.isCancelled, testScope == scope else { return }
-                testConnection?.cancel()
-                testSucceeded = false
-                testResult = SSHOutputSanitizer.clean(error.localizedDescription)
+                if !Task.isCancelled { probeError = SSHOutputSanitizer.clean(error.localizedDescription) }
             }
         }
     }
 
-    private func stopTest() {
-        testTask?.cancel()
-        testTask = nil
-        testConnection?.cancel()
-        testConnection = nil
-        model.presenter.cancel(hostID: testScope)
-        testScope = UUID()
-        testing = false
+    private func stopTest() { testTask?.cancel(); testTask = nil; model.cancelJumpChannelProbe(draft.id); testing = false }
+    private func clearStaleDiagnosis() {
+        validation = nil; invalidHost = false
+        if invalidSelectorField != .newIdentityName { invalidSelectorField = nil }
+        if !testing { probeReport = nil; probeError = nil }
     }
+    private func resetForChannel(_ next: SSHJumpChannel) {
+        stopTest(); clearSecrets(); draft = next; saveAsIdentity = false; newIdentityName = ""
+        validation = nil; invalidHost = false; invalidSelectorField = nil; probeReport = nil; probeError = nil
+    }
+    private func clearSecrets() { manualPassword = ""; manualPassphrase = "" }
 }

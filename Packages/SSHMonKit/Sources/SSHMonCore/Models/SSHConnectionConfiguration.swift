@@ -28,6 +28,9 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var engineMode: SSHEngineMode
     public var portForwards: [SSHPortForwardRule]
     public var privateKeyBookmarkBase64: String?
+    public var identityID: UUID?
+    /// Runtime-resolved identity profile metadata when bound to `identityID`.
+    public var identityProfile: SSHIdentityProfile?
     /// Runtime-only in-memory overrides; deliberately excluded from Codable encoding.
     public var passwordOverride: String?
     public var privateKeyPEMOverride: String?
@@ -48,7 +51,9 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
                 passwordOverride: String? = nil,
                 privateKeyPEMOverride: String? = nil,
                 passphraseOverride: String? = nil,
-                privateKeyBookmarkBase64: String? = nil) {
+                privateKeyBookmarkBase64: String? = nil,
+                identityID: UUID? = nil,
+                identityProfile: SSHIdentityProfile? = nil) {
         self.identifier = identifier; self.host = host; self.username = username
         self.port = port; self.authentication = authentication; self.identityFile = identityFile
         self.useSavedCredentials = useSavedCredentials
@@ -61,13 +66,15 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.engineMode = engineMode
         self.portForwards = portForwards
         self.privateKeyBookmarkBase64 = privateKeyBookmarkBase64
+        self.identityID = identityID
+        self.identityProfile = identityProfile
         self.passwordOverride = passwordOverride
         self.privateKeyPEMOverride = privateKeyPEMOverride
         self.passphraseOverride = passphraseOverride
         self.jumpUsesSavedCredentials = nil; self.knownHostsPath = nil
     }
 
-    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost, peerNodeID, engineMode, portForwards, privateKeyBookmarkBase64 }
+    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost, peerNodeID, engineMode, portForwards, privateKeyBookmarkBase64, identityID }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         identifier = try c.decodeIfPresent(String.self, forKey: .identifier) ?? UUID().uuidString
@@ -88,6 +95,8 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         portForwards = try c.decodeIfPresent([SSHPortForwardRule].self, forKey: .portForwards) ?? []
         let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
         privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
+        identityID = try c.decodeIfPresent(UUID.self, forKey: .identityID)
+        identityProfile = nil
         meshControlSocket = nil; netdURL = nil; bypassTUN = false
         passwordOverride = nil; privateKeyPEMOverride = nil; passphraseOverride = nil
         jumpProxyCommand = nil; jumpUsesSavedCredentials = nil; knownHostsPath = nil
@@ -103,22 +112,109 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
     public var username: String
     public var authentication: SSHAuthenticationMethod
     public var identityFile: String
-    public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
-                username: String = "", authentication: SSHAuthenticationMethod = .password, identityFile: String = "") {
-        self.id = id; self.name = name; self.host = host; self.port = port
-        self.username = username; self.authentication = authentication; self.identityFile = identityFile
+    public var identityID: UUID?
+    public var privateKeyBookmarkBase64: String?
+
+    public init(
+        id: UUID = UUID(),
+        name: String = "",
+        host: String = "",
+        port: Int = 22,
+        username: String = "",
+        authentication: SSHAuthenticationMethod = .password,
+        identityFile: String = "",
+        identityID: UUID? = nil,
+        privateKeyBookmarkBase64: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.host = host
+        self.port = port
+        self.username = username
+        self.authentication = authentication
+        self.identityFile = identityFile
+        self.identityID = identityID
+        self.privateKeyBookmarkBase64 = (privateKeyBookmarkBase64?.isEmpty == false) ? privateKeyBookmarkBase64 : nil
     }
-    public var displayName: String { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? host : name }
-    public func configuration(useSavedCredentials: Bool = true, allowsInteraction: Bool = true, timeout: Int = 30) -> SSHConnectionConfiguration {
-        SSHConnectionConfiguration(identifier: "jump:" + id.uuidString, host: host, username: username, port: port,
-            authentication: authentication, identityFile: authentication == .privateKey && !identityFile.isEmpty ? identityFile : nil,
-            usesSSHConfig: false, useSavedCredentials: useSavedCredentials,
-            allowsAuthenticationInteraction: allowsInteraction, connectionTimeoutSeconds: timeout)
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, host, port, username, authentication, identityFile, identityID, privateKeyBookmarkBase64
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        host = try c.decode(String.self, forKey: .host)
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 22
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        authentication = try c.decodeIfPresent(SSHAuthenticationMethod.self, forKey: .authentication) ?? .password
+        identityFile = try c.decodeIfPresent(String.self, forKey: .identityFile) ?? ""
+        identityID = try c.decodeIfPresent(UUID.self, forKey: .identityID)
+        let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
+        privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
+    }
+
+    public static func keychainPrivateKeyPath(for channelID: UUID) -> String {
+        "keychain://jump/\(channelID.uuidString.lowercased())"
+    }
+
+    public var usesKeychainPrivateKey: Bool {
+        identityFile.lowercased().hasPrefix("keychain://")
+    }
+
+    public var displayName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? host : name
+    }
+
+    public func configuration(
+        useSavedCredentials: Bool = true,
+        allowsInteraction: Bool = true,
+        timeout: Int = 30,
+        identity: SSHIdentityProfile? = nil
+    ) -> SSHConnectionConfiguration {
+        let resolvedIdentity = identity ?? identityID.flatMap { SSHIdentityRegistry.shared.profile(for: $0) }
+        let effectiveAuth = resolvedIdentity?.sshAuthenticationMethod ?? authentication
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveUser: String
+        if !trimmedUser.isEmpty {
+            effectiveUser = trimmedUser
+        } else {
+            effectiveUser = resolvedIdentity?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        let rawKeyPath = resolvedIdentity.map(\.privateKeyPath) ?? identityFile
+        let effectiveKeyFile = (effectiveAuth == .privateKey && !rawKeyPath.isEmpty) ? rawKeyPath : nil
+        let effectiveBookmark = resolvedIdentity?.privateKeyBookmarkBase64 ?? privateKeyBookmarkBase64
+
+        return SSHConnectionConfiguration(
+            identifier: "jump:" + id.uuidString,
+            host: host,
+            username: effectiveUser.isEmpty ? nil : effectiveUser,
+            port: port,
+            authentication: effectiveAuth,
+            identityFile: effectiveKeyFile,
+            usesSSHConfig: false,
+            useSavedCredentials: useSavedCredentials,
+            allowsAuthenticationInteraction: allowsInteraction,
+            connectionTimeoutSeconds: timeout,
+            privateKeyBookmarkBase64: effectiveBookmark,
+            identityID: identityID,
+            identityProfile: resolvedIdentity
+        )
+    }
+
     public var validationMessage: String? {
-        guard !username.isEmpty else { return "请输入跳板用户名。" }
-        do { try SSHConfigurationValidator.validate(configuration()); return nil }
-        catch { return error.localizedDescription }
+        let resolvedIdentity = identityID.flatMap { SSHIdentityRegistry.shared.profile(for: $0) }
+        let effectiveUser = username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (resolvedIdentity?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !effectiveUser.isEmpty else { return "请输入跳板用户名。" }
+        do {
+            try SSHConfigurationValidator.validate(configuration(identity: resolvedIdentity))
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 }
 
@@ -156,10 +252,13 @@ public enum SSHConfigurationValidator {
         }
         if let port = value.port, !(1...65535).contains(port) { throw SSHError.invalidConfiguration("端口范围为 1–65535。") }
         guard (5...300).contains(value.connectionTimeoutSeconds) else { throw SSHError.invalidConfiguration("SSH 超时应为 5–300 秒。") }
+        let resolvedIdentity = value.identityProfile ?? value.identityID.flatMap { SSHIdentityRegistry.shared.profile(for: $0) }
+        let hasIdentityKey = resolvedIdentity.map { !$0.privateKeyPath.isEmpty || !($0.privateKeyBookmarkBase64?.isEmpty ?? true) } ?? false
         if value.authentication == .privateKey
             && (value.identityFile?.isEmpty ?? true)
             && (value.privateKeyPEMOverride?.isEmpty ?? true)
-            && (value.privateKeyBookmarkBase64?.isEmpty ?? true) {
+            && (value.privateKeyBookmarkBase64?.isEmpty ?? true)
+            && !hasIdentityKey {
             throw SSHError.invalidConfiguration("请选择 SSH 私钥文件。")
         }
         if let path = value.identityFile, path.contains("\0") || path.contains("\n") || path.contains("\r") {

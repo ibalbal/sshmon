@@ -108,7 +108,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			Detail:     fmt.Sprintf("已连接到跳板机 %s", jAddr),
 		})
 
-		// Stage 2: Jump SSH handshake + tunnel dial
+		// Stage 2: Jump SSH handshake + authentication
 		jumpStart := time.Now()
 		jAuth, cleanupJAuth, jErr := buildAuthMethods(ctx, authSpec{
 			Host:           jHost,
@@ -121,15 +121,16 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			Passphrase:     req.Jump.Passphrase,
 		}, opts.Broker, opts.PromptSessionID, nil, false)
 		if jErr != nil {
-			report.JumpConnectMs = time.Since(jumpStart).Milliseconds()
+			jumpAuthMs := time.Since(jumpStart).Milliseconds()
+			report.JumpConnectMs = jumpAuthMs
 			report.Stages = append(report.Stages, ProbeStage{
-				Name:       "jump",
-				Label:      "跳板机隧道",
+				Name:       "jumpAuth",
+				Label:      "跳板机认证",
 				Status:     "failed",
-				DurationMs: report.JumpConnectMs,
+				DurationMs: jumpAuthMs,
 				Detail:     jErr.Error(),
 			})
-			return finalize("jump", jErr)
+			return finalize("jumpAuth", jErr)
 		}
 		defer cleanupJAuth()
 
@@ -143,37 +144,48 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		}
 		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
 		cancelJHS()
+		jumpAuthMs := time.Since(jumpStart).Milliseconds()
 		if err != nil {
-			report.JumpConnectMs = time.Since(jumpStart).Milliseconds()
+			report.JumpConnectMs = jumpAuthMs
 			report.Stages = append(report.Stages, ProbeStage{
-				Name:       "jump",
-				Label:      "跳板机隧道",
+				Name:       "jumpAuth",
+				Label:      "跳板机认证",
 				Status:     "failed",
-				DurationMs: report.JumpConnectMs,
+				DurationMs: jumpAuthMs,
 				Detail:     err.Error(),
 			})
-			return finalize("jump", err)
+			return finalize("jumpAuth", err)
 		}
+		report.Stages = append(report.Stages, ProbeStage{
+			Name:       "jumpAuth",
+			Label:      "跳板机认证",
+			Status:     "ok",
+			DurationMs: jumpAuthMs,
+			Detail:     fmt.Sprintf("跳板机 %s@%s 认证通过", jUser, jAddr),
+		})
 
+		// Stage 3: Inner TCP forward tunnel through authenticated jump host
+		jumpFwdStart := time.Now()
 		tunCtx, cancelTun := context.WithTimeout(ctx, timeout)
 		rawConn, err = jumpClient.DialContext(tunCtx, "tcp", targetAddr)
 		cancelTun()
+		jumpFwdMs := time.Since(jumpFwdStart).Milliseconds()
 		report.JumpConnectMs = time.Since(jumpStart).Milliseconds()
 		if err != nil {
 			report.Stages = append(report.Stages, ProbeStage{
-				Name:       "jump",
-				Label:      "跳板机隧道",
+				Name:       "jumpForward",
+				Label:      "内网隧道转发",
 				Status:     "failed",
-				DurationMs: report.JumpConnectMs,
+				DurationMs: jumpFwdMs,
 				Detail:     fmt.Sprintf("经跳板机转发至 %s 失败: %v", targetAddr, err),
 			})
-			return finalize("jump", err)
+			return finalize("jumpForward", err)
 		}
 		report.Stages = append(report.Stages, ProbeStage{
-			Name:       "jump",
-			Label:      "跳板机隧道",
+			Name:       "jumpForward",
+			Label:      "内网隧道转发",
 			Status:     "ok",
-			DurationMs: report.JumpConnectMs,
+			DurationMs: jumpFwdMs,
 			Detail:     fmt.Sprintf("经 %s 建立至 %s 的隧道", jAddr, targetAddr),
 		})
 	} else {

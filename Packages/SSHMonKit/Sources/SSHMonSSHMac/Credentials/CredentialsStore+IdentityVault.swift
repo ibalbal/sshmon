@@ -1,0 +1,142 @@
+#if os(macOS)
+import Foundation
+import SSHMonCore
+
+public extension CredentialsStoring {
+    func saveIdentityPrivateKey(_ pem: String, for identityID: UUID) throws {
+        try save(pem, reference: CredentialsStore.identityPrivateKeyReference(for: identityID))
+    }
+
+    func readIdentityPrivateKey(for identityID: UUID) throws -> String? {
+        try read(reference: CredentialsStore.identityPrivateKeyReference(for: identityID))
+    }
+
+    func deleteIdentityPrivateKey(for identityID: UUID) throws {
+        try delete(reference: CredentialsStore.identityPrivateKeyReference(for: identityID))
+    }
+
+    func saveIdentityPassword(_ password: String, for identityID: UUID) throws {
+        try save(password, reference: CredentialsStore.identityPasswordReference(for: identityID))
+    }
+
+    func readIdentityPassword(for identityID: UUID) throws -> String? {
+        try read(reference: CredentialsStore.identityPasswordReference(for: identityID))
+    }
+
+    func deleteIdentityPassword(for identityID: UUID) throws {
+        try delete(reference: CredentialsStore.identityPasswordReference(for: identityID))
+    }
+
+    func saveIdentityPassphrase(_ passphrase: String, for identityID: UUID) throws {
+        try save(passphrase, reference: CredentialsStore.identityPassphraseReference(for: identityID))
+    }
+
+    func readIdentityPassphrase(for identityID: UUID) throws -> String? {
+        try read(reference: CredentialsStore.identityPassphraseReference(for: identityID))
+    }
+
+    func deleteIdentityPassphrase(for identityID: UUID) throws {
+        try delete(reference: CredentialsStore.identityPassphraseReference(for: identityID))
+    }
+
+    func deleteAllIdentitySecrets(for identityID: UUID) throws {
+        try deleteIdentityPrivateKey(for: identityID)
+        try deleteIdentityPassword(for: identityID)
+        try deleteIdentityPassphrase(for: identityID)
+    }
+
+    func saveJumpPrivateKey(_ pem: String, for channelID: UUID) throws {
+        try save(pem, reference: CredentialsStore.jumpPrivateKeyReference(for: channelID))
+    }
+
+    func readJumpPrivateKey(for channelID: UUID) throws -> String? {
+        try read(reference: CredentialsStore.jumpPrivateKeyReference(for: channelID))
+    }
+
+    func deleteJumpPrivateKey(for channelID: UUID) throws {
+        try delete(reference: CredentialsStore.jumpPrivateKeyReference(for: channelID))
+    }
+
+    func saveConfigurationPassword(_ password: String, for configuration: SSHConnectionConfiguration) throws {
+        let ref = SSHCredentialReference.make(
+            configuration,
+            prompt: NativeSSHConnectionPayload.canonicalPasswordPrompt(for: configuration)
+        )
+        try save(password, reference: ref)
+    }
+
+    func saveConfigurationPassphrase(_ passphrase: String, for configuration: SSHConnectionConfiguration) throws {
+        let ref = SSHCredentialReference.make(
+            configuration,
+            prompt: NativeSSHConnectionPayload.canonicalPassphrasePrompt(for: configuration)
+        )
+        try save(passphrase, reference: ref)
+    }
+}
+
+public extension CredentialsStore {
+    static func identityPrivateKeyReference(for identityID: UUID) -> String {
+        "sshkey:identity:\(identityID.uuidString.lowercased())"
+    }
+
+    static func identityPasswordReference(for identityID: UUID) -> String {
+        "identity:password:\(identityID.uuidString.lowercased())"
+    }
+
+    static func identityPassphraseReference(for identityID: UUID) -> String {
+        "identity:passphrase:\(identityID.uuidString.lowercased())"
+    }
+
+    static func jumpPrivateKeyReference(for channelID: UUID) -> String {
+        "sshkey:jump:\(channelID.uuidString.lowercased())"
+    }
+
+    static func identityID(fromKeychainPrivateKeyPath path: String) -> UUID? {
+        let prefix = "keychain://identity/"
+        guard path.lowercased().hasPrefix(prefix) else { return nil }
+        let suffix = String(path.dropFirst(prefix.count))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
+        return UUID(uuidString: suffix)
+    }
+
+    static func jumpChannelID(fromKeychainPrivateKeyPath path: String) -> UUID? {
+        let prefix = "keychain://jump/"
+        guard path.lowercased().hasPrefix(prefix) else { return nil }
+        let suffix = String(path.dropFirst(prefix.count))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
+        return UUID(uuidString: suffix)
+    }
+
+    static func resolveIdentityOrKeychainPEM(
+        for configuration: SSHConnectionConfiguration,
+        credentialStore: (any CredentialsStoring)?
+    ) -> String? {
+        if let override = configuration.privateKeyPEMOverride, !override.isEmpty {
+            return override
+        }
+
+        if let store = credentialStore {
+            if let identityID = configuration.identityID,
+               let pem = try? store.readIdentityPrivateKey(for: identityID),
+               !pem.isEmpty {
+                return pem
+            }
+
+            if let rawPath = configuration.identityFile {
+                if let pathIdentityID = identityID(fromKeychainPrivateKeyPath: rawPath),
+                   let pem = try? store.readIdentityPrivateKey(for: pathIdentityID),
+                   !pem.isEmpty {
+                    return pem
+                }
+                if let channelID = jumpChannelID(fromKeychainPrivateKeyPath: rawPath),
+                   let pem = try? store.readJumpPrivateKey(for: channelID),
+                   !pem.isEmpty {
+                    return pem
+                }
+            }
+        }
+
+        return resolvePrivateKeyPEM(for: configuration, credentialStore: credentialStore)
+    }
+}
+#endif

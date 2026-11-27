@@ -54,6 +54,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     public var sshEngineMode: SSHEngineMode
     public var portForwards: [SSHPortForwardRule]
     public var privateKeyBookmarkBase64: String?
+    public var identityID: UUID?
 
     public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
                 username: String = "", authentication: AuthenticationMethod = .agent,
@@ -62,7 +63,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
                 tunBypassPolicy: SSHTUNBypassPolicy = .inherit,
                 sshEngineMode: SSHEngineMode = .native,
                 portForwards: [SSHPortForwardRule] = [],
-                privateKeyBookmarkBase64: String? = nil) {
+                privateKeyBookmarkBase64: String? = nil,
+                identityID: UUID? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -79,6 +81,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         self.sshEngineMode = sshEngineMode
         self.portForwards = portForwards
         self.privateKeyBookmarkBase64 = privateKeyBookmarkBase64
+        self.identityID = identityID
     }
 
     public static func keychainPrivateKeyPath(for serverID: UUID) -> String {
@@ -90,7 +93,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: CodingKey {
-        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost, tunBypassPolicy, sshEngineMode, portForwards, privateKeyBookmarkBase64
+        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost, tunBypassPolicy, sshEngineMode, portForwards, privateKeyBookmarkBase64, identityID
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -119,6 +122,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         portForwards = try c.decodeIfPresent([SSHPortForwardRule].self, forKey: .portForwards) ?? []
         let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
         privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
+        identityID = try c.decodeIfPresent(UUID.self, forKey: .identityID)
     }
 
     public var displayName: String {
@@ -134,6 +138,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
             && authentication == other.authentication && privateKeyPath == other.privateKeyPath
             && usesSSHConfig == other.usesSSHConfig && jumpChannelID == other.jumpChannelID
             && peerNodeID == other.peerNodeID && isPeerSelfHost == other.isPeerSelfHost
+            && identityID == other.identityID
     }
 
     public var validationMessage: String? {
@@ -163,14 +168,22 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         }
         guard (1...65535).contains(port) else { return "端口应为 1–65535。" }
         guard (5...300).contains(connectionTimeoutSeconds) else { return "SSH 超时应为 5–300 秒。" }
-        if (!usesSSHConfig || jumpChannelID != nil || peerNodeID != nil) && username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let resolvedIdentity = identityID.flatMap { SSHIdentityRegistry.shared.profile(for: $0) }
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveUser = trimmedUser.isEmpty
+            ? (resolvedIdentity?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : trimmedUser
+        if (!usesSSHConfig || jumpChannelID != nil || peerNodeID != nil) && effectiveUser.isEmpty {
             if jumpChannelID != nil { return "通过跳板连接时请输入目标服务器用户名。" }
             if peerNodeID != nil { return "通过组网设备连接时请输入目标服务器用户名。" }
             return "直接连接时请输入 Linux 用户名。"
         }
-        if authentication == .privateKey
-            && privateKeyPath.isEmpty
-            && (privateKeyBookmarkBase64?.isEmpty ?? true) {
+        let effectiveAuth = resolvedIdentity?.authentication ?? authentication
+        let effectiveKeyPath = resolvedIdentity.map(\.privateKeyPath) ?? privateKeyPath
+        let effectiveBookmark = resolvedIdentity?.privateKeyBookmarkBase64 ?? privateKeyBookmarkBase64
+        if effectiveAuth == .privateKey
+            && effectiveKeyPath.isEmpty
+            && (effectiveBookmark?.isEmpty ?? true) {
             return "请选择私钥文件。"
         }
         return nil
@@ -183,19 +196,28 @@ extension ServerDefinition {
                                  jumpHost: SSHJumpChannel? = nil,
                                  netdURL: URL? = nil,
                                  meshControlSocket: String? = nil,
-                                 bypassTUN: Bool = false) -> SSHConnectionConfiguration {
+                                 bypassTUN: Bool = false,
+                                 identity: SSHIdentityProfile? = nil) -> SSHConnectionConfiguration {
+        let resolvedIdentity = identity ?? identityID.flatMap { SSHIdentityRegistry.shared.profile(for: $0) }
+        let effectiveAuth = resolvedIdentity?.authentication ?? authentication
         let method: SSHAuthenticationMethod
-        switch authentication { case .password: method = .password; case .privateKey: method = .privateKey; case .agent: method = .automatic }
+        switch effectiveAuth { case .password: method = .password; case .privateKey: method = .privateKey; case .agent: method = .automatic }
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveUser = trimmedUser.isEmpty
+            ? (resolvedIdentity?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : trimmedUser
+        let effectiveKeyPath = resolvedIdentity.map(\.privateKeyPath) ?? privateKeyPath
+        let effectiveBookmark = resolvedIdentity?.privateKeyBookmarkBase64 ?? privateKeyBookmarkBase64
         // `bypassTUN` must already account for the user's own ssh config (see
         // SSHUserConfigProxyProbe); this function stays synchronous and side-effect free.
         let effectiveBypass = bypassTUN && peerNodeID == nil
         var result = SSHConnectionConfiguration(
             identifier: id.uuidString,
             host: host,
-            username: username.isEmpty ? nil : username,
+            username: effectiveUser.isEmpty ? nil : effectiveUser,
             port: usesSSHConfig && jumpChannelID == nil && peerNodeID == nil && port == 22 ? nil : port,
             authentication: method,
-            identityFile: privateKeyPath.isEmpty ? nil : privateKeyPath,
+            identityFile: effectiveKeyPath.isEmpty ? nil : effectiveKeyPath,
             usesSSHConfig: usesSSHConfig,
             useSavedCredentials: useSavedCredentials,
             allowsAuthenticationInteraction: allowsAuthenticationInteraction,
@@ -206,7 +228,9 @@ extension ServerDefinition {
             bypassTUN: effectiveBypass,
             engineMode: sshEngineMode,
             portForwards: portForwards,
-            privateKeyBookmarkBase64: privateKeyBookmarkBase64
+            privateKeyBookmarkBase64: effectiveBookmark,
+            identityID: identityID,
+            identityProfile: resolvedIdentity
         )
         result.jumpChannelID = jumpChannelID; result.jumpHost = jumpHost
         return result

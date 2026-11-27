@@ -83,43 +83,55 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
 
     public static func from(
         configuration: SSHConnectionConfiguration,
-        credentialStore: (any CredentialsStoring)? = nil
+        credentialStore: (any CredentialsStoring)? = nil,
+        identities: [SSHIdentityProfile]? = nil
     ) -> NativeSSHConnectionPayload {
-        let isKeychainKey = configuration.identityFile?.hasPrefix("keychain://") == true
-        let hasBookmark = !(configuration.privateKeyBookmarkBase64?.isEmpty ?? true)
-        let expandedKeyPath = isKeychainKey ? nil : Self.expandedKeyPath(configuration.identityFile)
+        let effectiveConfig = applyingIdentityIfNeeded(to: configuration, identities: identities)
+        let isKeychainKey = effectiveConfig.identityFile?.lowercased().hasPrefix("keychain://") == true
+        let hasBookmark = !(effectiveConfig.privateKeyBookmarkBase64?.isEmpty ?? true)
+        let expandedKeyPath = isKeychainKey ? nil : Self.expandedKeyPath(effectiveConfig.identityFile)
 
         let resolvedPrivateKeyPEM: String?
-        if let override = configuration.privateKeyPEMOverride, !override.isEmpty {
+        if let override = effectiveConfig.privateKeyPEMOverride, !override.isEmpty {
             resolvedPrivateKeyPEM = override
-        } else if isKeychainKey || hasBookmark {
-            resolvedPrivateKeyPEM = CredentialsStore.resolvePrivateKeyPEM(
-                for: configuration,
+        } else if isKeychainKey || hasBookmark || effectiveConfig.identityID != nil {
+            let candidate = CredentialsStore.resolveIdentityOrKeychainPEM(
+                for: effectiveConfig,
                 credentialStore: credentialStore
             )
+            // Only inline PEM over the wire when key comes from Keychain or Bookmark; plain local paths stay as paths unless resolved from identity vault.
+            if isKeychainKey || hasBookmark {
+                resolvedPrivateKeyPEM = candidate
+            } else if let identityID = effectiveConfig.identityID,
+                      let vaultPEM = try? credentialStore?.readIdentityPrivateKey(for: identityID),
+                      !vaultPEM.isEmpty {
+                resolvedPrivateKeyPEM = vaultPEM
+            } else {
+                resolvedPrivateKeyPEM = nil
+            }
         } else {
             resolvedPrivateKeyPEM = nil
         }
-        let wirePrivateKeyPath = (isKeychainKey || (hasBookmark && resolvedPrivateKeyPEM != nil))
+        let wirePrivateKeyPath = (isKeychainKey || resolvedPrivateKeyPEM != nil)
             ? nil
             : expandedKeyPath
 
         let resolvedPassword: String?
-        if let override = configuration.passwordOverride, !override.isEmpty {
+        if let override = effectiveConfig.passwordOverride, !override.isEmpty {
             resolvedPassword = override
-        } else if configuration.useSavedCredentials, let store = credentialStore {
-            resolvedPassword = Self.readSavedPassword(for: configuration, from: store)
+        } else if effectiveConfig.useSavedCredentials, let store = credentialStore {
+            resolvedPassword = Self.readSavedPassword(for: effectiveConfig, from: store)
         } else {
             resolvedPassword = nil
         }
 
         let resolvedPassphrase: String?
-        if let override = configuration.passphraseOverride, !override.isEmpty {
+        if let override = effectiveConfig.passphraseOverride, !override.isEmpty {
             resolvedPassphrase = override
-        } else if configuration.useSavedCredentials, let store = credentialStore {
+        } else if effectiveConfig.useSavedCredentials, let store = credentialStore {
             resolvedPassphrase = Self.readSavedPassphrase(
-                for: configuration,
-                rawKeyPath: configuration.identityFile,
+                for: effectiveConfig,
+                rawKeyPath: effectiveConfig.identityFile,
                 expandedKeyPath: expandedKeyPath,
                 from: store
             )
@@ -128,18 +140,31 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
         }
 
         let jumpPayload: NativeSSHJumpPayload?
-        if let jump = configuration.jumpHost {
-            let jumpAllowsSaved = configuration.jumpUsesSavedCredentials ?? configuration.useSavedCredentials
+        if let jump = effectiveConfig.jumpHost {
+            let jumpAllowsSaved = effectiveConfig.jumpUsesSavedCredentials ?? effectiveConfig.useSavedCredentials
+            let jumpIdentity = resolveIdentity(for: jump.identityID, explicit: nil, identities: identities)
             let jumpConfig = jump.configuration(
                 useSavedCredentials: jumpAllowsSaved,
-                allowsInteraction: configuration.allowsAuthenticationInteraction,
-                timeout: configuration.connectionTimeoutSeconds
+                allowsInteraction: effectiveConfig.allowsAuthenticationInteraction,
+                timeout: effectiveConfig.connectionTimeoutSeconds,
+                identity: jumpIdentity
             )
-            let jumpIsKeychain = jumpConfig.identityFile?.hasPrefix("keychain://") == true
+            let jumpIsKeychain = jumpConfig.identityFile?.lowercased().hasPrefix("keychain://") == true
+            let jumpHasBookmark = !(jumpConfig.privateKeyBookmarkBase64?.isEmpty ?? true)
             let jumpExpandedKey = jumpIsKeychain ? nil : Self.expandedKeyPath(jumpConfig.identityFile)
-            let jumpKeyPEM = jumpIsKeychain
-                ? CredentialsStore.resolvePrivateKeyPEM(for: jumpConfig, credentialStore: credentialStore)
-                : nil
+            let jumpKeyPEM: String?
+            if jumpIsKeychain || jumpHasBookmark {
+                jumpKeyPEM = CredentialsStore.resolveIdentityOrKeychainPEM(
+                    for: jumpConfig,
+                    credentialStore: credentialStore
+                )
+            } else if let jIdentityID = jumpConfig.identityID,
+                      let vaultPEM = try? credentialStore?.readIdentityPrivateKey(for: jIdentityID),
+                      !vaultPEM.isEmpty {
+                jumpKeyPEM = vaultPEM
+            } else {
+                jumpKeyPEM = nil
+            }
             let jumpPassword = jumpAllowsSaved
                 ? credentialStore.flatMap { Self.readSavedPassword(for: jumpConfig, from: $0) }
                 : nil
@@ -156,10 +181,10 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
             jumpPayload = NativeSSHJumpPayload(
                 host: jump.host,
                 port: jump.port,
-                username: jump.username,
-                authMethod: Self.wireAuthMethod(jump.authentication),
+                username: jumpConfig.username ?? jump.username,
+                authMethod: Self.wireAuthMethod(jumpConfig.authentication),
                 password: jumpPassword,
-                privateKeyPath: jumpIsKeychain ? nil : jumpExpandedKey,
+                privateKeyPath: (jumpIsKeychain || jumpKeyPEM != nil) ? nil : jumpExpandedKey,
                 privateKeyPEM: jumpKeyPEM,
                 passphrase: jumpPassphrase
             )
@@ -167,23 +192,65 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
             jumpPayload = nil
         }
 
-        let knownHosts = configuration.knownHostsPath ?? SSHKnownHostsStore.defaultKnownHostsURL.path
+        let knownHosts = effectiveConfig.knownHostsPath ?? SSHKnownHostsStore.defaultKnownHostsURL.path
         return NativeSSHConnectionPayload(
-            serverId: configuration.identifier,
-            host: configuration.host,
-            port: configuration.port ?? 22,
-            username: configuration.username ?? "",
-            authMethod: Self.wireAuthMethod(configuration.authentication),
+            serverId: effectiveConfig.identifier,
+            host: effectiveConfig.host,
+            port: effectiveConfig.port ?? 22,
+            username: effectiveConfig.username ?? "",
+            authMethod: Self.wireAuthMethod(effectiveConfig.authentication),
             password: resolvedPassword,
             privateKeyPath: wirePrivateKeyPath,
             privateKeyPEM: resolvedPrivateKeyPEM,
             passphrase: resolvedPassphrase,
             knownHostsPath: knownHosts,
-            timeoutSeconds: configuration.connectionTimeoutSeconds,
-            bypassTUN: configuration.bypassTUN && configuration.peerNodeID == nil,
-            peerNodeId: configuration.peerNodeID,
+            timeoutSeconds: effectiveConfig.connectionTimeoutSeconds,
+            bypassTUN: effectiveConfig.bypassTUN && effectiveConfig.peerNodeID == nil,
+            peerNodeId: effectiveConfig.peerNodeID,
             jump: jumpPayload
         )
+    }
+
+    private static func resolveIdentity(
+        for identityID: UUID?,
+        explicit: SSHIdentityProfile?,
+        identities: [SSHIdentityProfile]?
+    ) -> SSHIdentityProfile? {
+        guard let identityID else { return nil }
+        if let found = identities?.first(where: { $0.id == identityID }) {
+            return found
+        }
+        if let explicit, explicit.id == identityID {
+            return explicit
+        }
+        return SSHIdentityRegistry.shared.profile(for: identityID)
+    }
+
+    private static func applyingIdentityIfNeeded(
+        to configuration: SSHConnectionConfiguration,
+        identities: [SSHIdentityProfile]?
+    ) -> SSHConnectionConfiguration {
+        guard let identity = resolveIdentity(
+            for: configuration.identityID,
+            explicit: configuration.identityProfile,
+            identities: identities
+        ) else {
+            return configuration
+        }
+        var updated = configuration
+        updated.identityProfile = identity
+        updated.authentication = identity.sshAuthenticationMethod
+        let hostUser = configuration.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if hostUser.isEmpty {
+            let idUser = identity.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.username = idUser.isEmpty ? nil : idUser
+        } else {
+            updated.username = hostUser
+        }
+        let keyPath = identity.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.identityFile = keyPath.isEmpty ? nil : keyPath
+        updated.privateKeyBookmarkBase64 = identity.privateKeyBookmarkBase64
+        return updated
     }
 
     static func wireAuthMethod(_ method: SSHAuthenticationMethod) -> String {
@@ -218,6 +285,11 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
         for configuration: SSHConnectionConfiguration,
         from store: any CredentialsStoring
     ) -> String? {
+        if let identityID = configuration.identityID,
+           let shared = try? store.readIdentityPassword(for: identityID),
+           !shared.isEmpty {
+            return shared
+        }
         var prompts = [canonicalPasswordPrompt(for: configuration)]
         if let user = configuration.username, !user.isEmpty, !configuration.host.isEmpty {
             prompts.append("(\(user)@\(configuration.host)) Password: ")
@@ -238,6 +310,11 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
         expandedKeyPath: String?,
         from store: any CredentialsStoring
     ) -> String? {
+        if let identityID = configuration.identityID,
+           let shared = try? store.readIdentityPassphrase(for: identityID),
+           !shared.isEmpty {
+            return shared
+        }
         var prompts: [String] = []
         if let expandedKeyPath {
             prompts.append("Enter passphrase for key '\(expandedKeyPath)': ")

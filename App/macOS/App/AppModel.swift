@@ -11,6 +11,7 @@ import SSHMonShared
 final class AppModel {
     var servers: [ServerDefinition] = []
     var jumpChannels: [SSHJumpChannel] = []
+    var identities: [SSHIdentityProfile] = []
     var channelMessage = ""
     var selectedID: UUID?
     var settingsRoute: SettingsRoute = .connection
@@ -109,6 +110,12 @@ final class AppModel {
            let data = defaults.data(forKey: "ssh.jump-channels.v1"),
            let saved = try? JSONDecoder().decode([SSHJumpChannel].self, from: data) {
             jumpChannels = saved
+        }
+        if !isDemo,
+           let data = defaults.data(forKey: "ssh.identities.v1"),
+           let saved = try? JSONDecoder().decode([SSHIdentityProfile].self, from: data) {
+            identities = saved
+            SSHIdentityRegistry.shared.replaceAll(saved)
         }
         stripOpacity = defaults.object(forKey: "strip.opacity.v1") as? Double ?? 0.96
         let savedAppAppearance = defaults.string(forKey: "app.appearance.v1").flatMap(PanelAppearance.init(rawValue:))

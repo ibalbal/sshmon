@@ -9,6 +9,13 @@ final class HostState {
     let connectionState: HostConnectionState
     let telemetry: HostTelemetry
     let isDemo: Bool
+    var liveRTTMillis: Int? = nil {
+        didSet {
+            if liveRTTMillis != oldValue {
+                bumpLegacyEpochIfNeeded()
+            }
+        }
+    }
 
     @ObservationIgnored var availableServers: (() -> [ServerDefinition])?
     @ObservationIgnored var jumpHostProvider: (() -> SSHJumpChannel?)?
@@ -231,6 +238,7 @@ final class HostState {
         connectionGeneration = UUID()
         connecting = true
         isMonitoring = false
+        liveRTTMillis = nil
         if isWaitingToRetry { isWaitingToRetry = false }
         if hostKeyChanged { hostKeyChanged = false }
         connectionMessage = (server.isPeerSelfHost && server.peerNodeID != nil) ? "正在连接组网节点" : "正在连接 SSH"
@@ -308,6 +316,7 @@ final class HostState {
     func finishConnection() {
         connecting = false
         isMonitoring = false
+        liveRTTMillis = nil
         if isWaitingToRetry { isWaitingToRetry = false }
         connectionStateDidChange?(server.id)
     }
@@ -332,7 +341,7 @@ final class HostState {
     }
 
     func resetMetrics() {
-        snapshot = nil; lastChecked = nil
+        snapshot = nil; lastChecked = nil; liveRTTMillis = nil
         if hostKeyChanged { hostKeyChanged = false }
         storedHistory = []; lastHistoryRefresh = nil; alertMessage = ""
         networkName = nil; userSelectedNetwork = false; diskID = nil; volumeID = nil; temperatureID = nil

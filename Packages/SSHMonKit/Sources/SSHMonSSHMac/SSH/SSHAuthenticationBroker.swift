@@ -40,7 +40,28 @@ final class SSHAuthenticationBroker: @unchecked Sendable {
         // Unknown host confirmation without a SHA256 fingerprint is never approved.
         if request.kind == .hostTrust && request.fingerprint == nil { return SSHAskpassReply(value: nil) }
         let reference = SSHCredentialReference.make(configuration, prompt: wire.prompt)
+        let identityRef: String? = {
+            guard let identityID = configuration.identityID else { return nil }
+            switch request.kind {
+            case .password:
+                return CredentialsStore.identityPasswordReference(for: identityID)
+            case .privateKeyPassphrase:
+                return CredentialsStore.identityPassphraseReference(for: identityID)
+            default:
+                return nil
+            }
+        }()
         if request.canRemember && configuration.useSavedCredentials {
+            if let identityRef {
+                lock.lock()
+                let alreadyUsedIdentity = usedStoredReferences.contains(identityRef)
+                usedStoredReferences.insert(identityRef)
+                lock.unlock()
+                if !alreadyUsedIdentity, let saved = try? store.read(reference: identityRef), validSecret(saved) {
+                    rememberTransient(saved)
+                    return SSHAskpassReply(value: saved)
+                }
+            }
             lock.lock(); let alreadyUsed = usedStoredReferences.contains(reference)
             usedStoredReferences.insert(reference); lock.unlock()
             if !alreadyUsed, let saved = try? store.read(reference: reference), validSecret(saved) {
@@ -66,7 +87,8 @@ final class SSHAuthenticationBroker: @unchecked Sendable {
             guard request.kind != .hostTrust, validSecret(secret) else { return SSHAskpassReply(value: nil) }
             rememberTransient(secret)
             if remember && request.canRemember {
-                lock.lock(); pendingSaves[reference] = secret; lock.unlock()
+                let saveKey = identityRef ?? reference
+                lock.lock(); pendingSaves[saveKey] = secret; lock.unlock()
             }
             return SSHAskpassReply(value: secret)
         case .cancel, .requireUserInteraction:
