@@ -2,12 +2,23 @@ import SwiftUI
 
 struct SettingsSearchInput: View {
     @Binding var text: String
-    var placeholder: String
+    private let placeholderText: Text
     @FocusState private var focused: Bool
 
-    init(text: Binding<String>, placeholder: String = "搜索名称或地址") {
+    init(text: Binding<String>, placeholder: LocalizedStringKey = "搜索名称或地址") {
         self._text = text
-        self.placeholder = placeholder
+        self.placeholderText = Text(placeholder)
+    }
+
+    @_disfavoredOverload
+    init(text: Binding<String>, placeholder: String) {
+        self._text = text
+        self.placeholderText = Text(LocalizedStringKey(placeholder))
+    }
+
+    init(text: Binding<String>, verbatimPlaceholder placeholder: String) {
+        self._text = text
+        self.placeholderText = Text(verbatim: placeholder)
     }
 
     var body: some View {
@@ -15,7 +26,7 @@ struct SettingsSearchInput: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(MonitorColor.secondary)
-            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(MonitorColor.secondary.opacity(0.78)))
+            TextField("", text: $text, prompt: placeholderText.foregroundStyle(MonitorColor.secondary.opacity(0.78)))
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .focused($focused)
@@ -24,8 +35,8 @@ struct SettingsSearchInput: View {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(MonitorControlStyle(icon: true))
                     .foregroundStyle(MonitorColor.secondary)
-                    .accessibilityLabel("清除搜索")
-                    .help("清除搜索（Esc）")
+                    .accessibilityLabel(Text("清除搜索"))
+                    .help(Text("清除搜索（Esc）"))
             }
         }
         .padding(.horizontal, 8.5)

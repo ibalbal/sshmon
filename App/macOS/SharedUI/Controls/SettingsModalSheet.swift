@@ -1,13 +1,30 @@
 import SwiftUI
 
 struct SettingsModalSheet<HeaderAccessory: View, Content: View, Footer: View>: View {
-    let title: String
+    private let titleText: Text
     var width: CGFloat = 560
     let onClose: () -> Void
     @ViewBuilder var headerAccessory: HeaderAccessory
     @ViewBuilder var content: Content
     @ViewBuilder var footer: Footer
 
+    init(
+        title: LocalizedStringKey,
+        width: CGFloat = 560,
+        onClose: @escaping () -> Void,
+        @ViewBuilder headerAccessory: () -> HeaderAccessory = { EmptyView() },
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        self.titleText = Text(title)
+        self.width = width
+        self.onClose = onClose
+        self.headerAccessory = headerAccessory()
+        self.content = content()
+        self.footer = footer()
+    }
+
+    @_disfavoredOverload
     init(
         title: String,
         width: CGFloat = 560,
@@ -16,7 +33,23 @@ struct SettingsModalSheet<HeaderAccessory: View, Content: View, Footer: View>: V
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
     ) {
-        self.title = title
+        self.titleText = Text(LocalizedStringKey(title))
+        self.width = width
+        self.onClose = onClose
+        self.headerAccessory = headerAccessory()
+        self.content = content()
+        self.footer = footer()
+    }
+
+    init(
+        verbatim title: String,
+        width: CGFloat = 560,
+        onClose: @escaping () -> Void,
+        @ViewBuilder headerAccessory: () -> HeaderAccessory = { EmptyView() },
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        self.titleText = Text(verbatim: title)
         self.width = width
         self.onClose = onClose
         self.headerAccessory = headerAccessory()
@@ -32,7 +65,7 @@ struct SettingsModalSheet<HeaderAccessory: View, Content: View, Footer: View>: V
 
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Text(title)
+                    titleText
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
@@ -47,7 +80,7 @@ struct SettingsModalSheet<HeaderAccessory: View, Content: View, Footer: View>: V
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("关闭")
+                    .accessibilityLabel(Text("关闭"))
                 }
                 .padding(.horizontal, 20)
                 .frame(height: 50)

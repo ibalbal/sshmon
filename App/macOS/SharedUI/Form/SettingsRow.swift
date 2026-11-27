@@ -1,10 +1,47 @@
 import SwiftUI
 
 struct SettingsRow<Control: View>: View {
-    let title: String
-    var subtitle: String? = nil
+    private let titleText: Text
+    private let subtitleText: Text?
     var icon: String? = nil
     @ViewBuilder var control: Control
+
+    init(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey? = nil,
+        icon: String? = nil,
+        @ViewBuilder control: () -> Control
+    ) {
+        self.titleText = Text(title)
+        self.subtitleText = subtitle.map { Text($0) }
+        self.icon = icon
+        self.control = control()
+    }
+
+    @_disfavoredOverload
+    init(
+        title: String,
+        subtitle: String? = nil,
+        icon: String? = nil,
+        @ViewBuilder control: () -> Control
+    ) {
+        self.titleText = Text(LocalizedStringKey(title))
+        self.subtitleText = (subtitle?.isEmpty == false) ? subtitle.map { Text(LocalizedStringKey($0)) } : nil
+        self.icon = icon
+        self.control = control()
+    }
+
+    init(
+        verbatim title: String,
+        subtitle: String? = nil,
+        icon: String? = nil,
+        @ViewBuilder control: () -> Control
+    ) {
+        self.titleText = Text(verbatim: title)
+        self.subtitleText = (subtitle?.isEmpty == false) ? subtitle.map { Text(verbatim: $0) } : nil
+        self.icon = icon
+        self.control = control()
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -16,11 +53,11 @@ struct SettingsRow<Control: View>: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                titleText
                     .font(.system(size: 12.5, weight: .regular))
                     .foregroundStyle(MonitorColor.text)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                if let subtitleText {
+                    subtitleText
                         .font(.system(size: 11))
                         .foregroundStyle(MonitorColor.secondary)
                         .lineSpacing(1.2)

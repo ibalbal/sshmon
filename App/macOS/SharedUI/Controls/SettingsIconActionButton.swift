@@ -48,12 +48,29 @@ struct SettingsIconActionButton: View {
     }
 
     let symbol: String
-    let helpText: String
+    private let helpLabel: Text
     var active: Bool = false
     var tint: Color = MonitorColor.mint
     var disabled: Bool = false
     let action: () -> Void
 
+    init(
+        symbol: String,
+        helpText: LocalizedStringKey,
+        active: Bool = false,
+        tint: Color = MonitorColor.mint,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.helpLabel = Text(helpText)
+        self.active = active
+        self.tint = tint
+        self.disabled = disabled
+        self.action = action
+    }
+
+    @_disfavoredOverload
     init(
         symbol: String,
         helpText: String,
@@ -63,7 +80,23 @@ struct SettingsIconActionButton: View {
         action: @escaping () -> Void
     ) {
         self.symbol = symbol
-        self.helpText = helpText
+        self.helpLabel = Text(LocalizedStringKey(helpText))
+        self.active = active
+        self.tint = tint
+        self.disabled = disabled
+        self.action = action
+    }
+
+    init(
+        symbol: String,
+        verbatimHelpText helpText: String,
+        active: Bool = false,
+        tint: Color = MonitorColor.mint,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.helpLabel = Text(verbatim: helpText)
         self.active = active
         self.tint = tint
         self.disabled = disabled
@@ -78,8 +111,8 @@ struct SettingsIconActionButton: View {
         }
         .buttonStyle(ActionButtonStyle(active: active, tint: tint))
         .disabled(disabled)
-        .help(helpText)
-        .accessibilityLabel(helpText)
+        .help(helpLabel)
+        .accessibilityLabel(helpLabel)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

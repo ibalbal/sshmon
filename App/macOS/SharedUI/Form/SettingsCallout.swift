@@ -2,9 +2,28 @@ import SwiftUI
 
 /// Subtle inset callout banner for route topology, status notices, and security hints.
 struct SettingsCallout: View {
-    let text: String
+    private let messageText: Text
     var icon = "info.circle.fill"
     var tint: Color = MonitorColor.blue
+
+    init(text: LocalizedStringKey, icon: String = "info.circle.fill", tint: Color = MonitorColor.blue) {
+        self.messageText = Text(text)
+        self.icon = icon
+        self.tint = tint
+    }
+
+    @_disfavoredOverload
+    init(text: String, icon: String = "info.circle.fill", tint: Color = MonitorColor.blue) {
+        self.messageText = Text(LocalizedStringKey(text))
+        self.icon = icon
+        self.tint = tint
+    }
+
+    init(verbatim text: String, icon: String = "info.circle.fill", tint: Color = MonitorColor.blue) {
+        self.messageText = Text(verbatim: text)
+        self.icon = icon
+        self.tint = tint
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
@@ -14,7 +33,7 @@ struct SettingsCallout: View {
                 .frame(width: 15)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
-            Text(text)
+            messageText
                 .font(.system(size: 11.5))
                 .foregroundStyle(MonitorColor.text.opacity(0.88))
                 .fixedSize(horizontal: false, vertical: true)

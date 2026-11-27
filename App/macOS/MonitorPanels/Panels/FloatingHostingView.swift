@@ -2,8 +2,11 @@ import AppKit
 import SwiftUI
 
 @MainActor
-func floatingHostingView<Content: View>(rootView: Content, drag: ((Bool) -> Void)? = nil) -> NSHostingView<Content> {
-    let hosting = FloatingHostingView(rootView: rootView)
+func floatingHostingView<Content: View>(
+    rootView: Content,
+    drag: ((Bool) -> Void)? = nil
+) -> NSHostingView<AppLanguageHostedView<Content>> {
+    let hosting = FloatingHostingView(rootView: rootView.withAppLanguageEnvironment())
     hosting.dragHandler = drag
     return hosting
 }

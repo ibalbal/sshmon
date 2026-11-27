@@ -4,6 +4,10 @@ import Observation
 import SSHMonCore
 
 extension ApplicationDelegate {
+    private func statusTr(_ key: String) -> String {
+        AppLanguageStore.shared.tr(key)
+    }
+
     func createStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = item
@@ -87,9 +91,12 @@ extension ApplicationDelegate {
         let hasAlert = alertCount > 0
         let symbol = hasAlert ? "exclamationmark.triangle.fill" : "waveform.path.ecg.rectangle"
         if let button = statusItem.button {
+            let desc = hasAlert
+                ? AppLanguageStore.shared.trFormat("SSH Mon（%lld 台异常）", alertCount)
+                : "SSH Mon"
             let img = NSImage(
                 systemSymbolName: symbol,
-                accessibilityDescription: hasAlert ? "SSH Mon（\(alertCount) 台异常）" : "SSH Mon"
+                accessibilityDescription: desc
             )
             img?.isTemplate = !hasAlert
             if hasAlert {
@@ -111,12 +118,14 @@ extension ApplicationDelegate {
         let onlineCount = model.servers.filter { model.states[$0.id]?.isMonitoring == true }.count
         let headerText = model.isDemo
             ? "SSH Mon · DEMO"
-            : (model.servers.isEmpty ? "SSH Mon · 尚未添加主机" : "SSH Mon · \(onlineCount)/\(model.servers.count) 台在线")
+            : (model.servers.isEmpty
+                ? statusTr("SSH Mon · 尚未添加主机")
+                : AppLanguageStore.shared.trFormat("SSH Mon · %lld/%lld 台在线", onlineCount, model.servers.count))
         let title = NSMenuItem(title: headerText, action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
 
-        let openConsoleItem = NSMenuItem(title: "打开管理控制台…", action: #selector(openFleetConsole), keyEquivalent: "o")
+        let openConsoleItem = NSMenuItem(title: statusTr("打开管理控制台…"), action: #selector(openFleetConsole), keyEquivalent: "o")
         openConsoleItem.keyEquivalentModifierMask = [.command, .shift]
         openConsoleItem.target = self
         menu.addItem(openConsoleItem)
@@ -129,48 +138,50 @@ extension ApplicationDelegate {
                 let summary: String
                 if state?.hostKeyChanged == true || !(state?.alertMessage.isEmpty ?? true) {
                     dot = "🟠"
-                    summary = "异常"
+                    summary = statusTr("异常")
                 } else if state?.isMonitoring == true {
                     dot = "🟢"
                     let cpu = MetricFormat.percent(state?.snapshot?.cpu?.overallPercent)
                     let mem = MetricFormat.percent(state?.snapshot?.memory?.usedPercent)
-                    summary = "CPU \(cpu) · 内存 \(mem)"
+                    summary = "CPU \(cpu) · \(statusTr("内存")) \(mem)"
                 } else if state?.connecting == true {
                     dot = "🟡"
-                    summary = "连接中…"
+                    summary = statusTr("连接中…")
                 } else {
                     dot = "⚪"
-                    summary = "未连接"
+                    summary = statusTr("未连接")
                 }
 
                 let entry = NSMenuItem(title: "\(dot) \(cleanLabel(server.displayName))  —  \(summary)", action: nil, keyEquivalent: "")
                 let submenu = NSMenu()
 
-                let openTerm = NSMenuItem(title: "打开监控与终端", action: #selector(openHostTerminal(_:)), keyEquivalent: "")
+                let openTerm = NSMenuItem(title: statusTr("打开监控与终端"), action: #selector(openHostTerminal(_:)), keyEquivalent: "")
                 openTerm.target = self
                 openTerm.representedObject = server.id.uuidString
                 openTerm.isEnabled = !model.isUpdatingServers
                 submenu.addItem(openTerm)
 
-                let openTermNewWindow = NSMenuItem(title: "在新窗口打开终端", action: #selector(openHostTerminalInNewWindow(_:)), keyEquivalent: "")
+                let openTermNewWindow = NSMenuItem(title: statusTr("在新窗口打开终端"), action: #selector(openHostTerminalInNewWindow(_:)), keyEquivalent: "")
                 openTermNewWindow.target = self
                 openTermNewWindow.representedObject = server.id.uuidString
                 openTermNewWindow.isEnabled = !model.isUpdatingServers
                 submenu.addItem(openTermNewWindow)
 
-                let openFiles = NSMenuItem(title: "打开 SFTP 文件管理", action: #selector(openHostSFTP(_:)), keyEquivalent: "")
+                let openFiles = NSMenuItem(title: statusTr("打开 SFTP 文件管理"), action: #selector(openHostSFTP(_:)), keyEquivalent: "")
                 openFiles.target = self
                 openFiles.representedObject = server.id.uuidString
                 openFiles.isEnabled = !model.isUpdatingServers
                 submenu.addItem(openFiles)
 
-                let show = NSMenuItem(title: "独立显示悬浮面板", action: #selector(showHost(_:)), keyEquivalent: "")
+                let show = NSMenuItem(title: statusTr("独立显示悬浮面板"), action: #selector(showHost(_:)), keyEquivalent: "")
                 show.target = self
                 show.representedObject = server.id.uuidString
                 submenu.addItem(show)
 
                 let connect = NSMenuItem(
-                    title: state?.isMonitoring == true || state?.connecting == true ? "断开监控连接" : "开始实时监控",
+                    title: state?.isMonitoring == true || state?.connecting == true
+                        ? statusTr("断开监控连接")
+                        : statusTr("开始实时监控"),
                     action: #selector(toggleHost(_:)),
                     keyEquivalent: ""
                 )
@@ -181,7 +192,7 @@ extension ApplicationDelegate {
 
                 submenu.addItem(.separator())
 
-                let editItem = NSMenuItem(title: "编辑服务器配置…", action: #selector(editHost(_:)), keyEquivalent: "")
+                let editItem = NSMenuItem(title: statusTr("编辑服务器配置…"), action: #selector(editHost(_:)), keyEquivalent: "")
                 editItem.target = self
                 editItem.representedObject = server.id.uuidString
                 submenu.addItem(editItem)
@@ -191,24 +202,24 @@ extension ApplicationDelegate {
             }
         }
         menu.addItem(.separator())
-        let toggleWorkspace = NSMenuItem(title: "显示 / 隐藏监控工作台", action: #selector(toggleWorkspaceShortcut), keyEquivalent: "m")
+        let toggleWorkspace = NSMenuItem(title: statusTr("显示 / 隐藏监控工作台"), action: #selector(toggleWorkspaceShortcut), keyEquivalent: "m")
         toggleWorkspace.keyEquivalentModifierMask = [.command, .option]
         toggleWorkspace.target = self
         menu.addItem(toggleWorkspace)
-        addMenuItem(menu, "显示 / 隐藏独立浮窗", #selector(togglePanels))
-        addMenuItem(menu, "收纳全部浮窗到监控坞", #selector(collectPanels))
-        addMenuItem(menu, "恢复全部鼠标交互", #selector(restoreInteraction))
-        addMenuItem(menu, "重置全部位置", #selector(resetPanels))
-        addMenuItem(menu, "多服务器监控坞", #selector(toggleStrip), checked: model.stripVisible)
+        addMenuItem(menu, statusTr("显示 / 隐藏独立浮窗"), #selector(togglePanels))
+        addMenuItem(menu, statusTr("收纳全部浮窗到监控坞"), #selector(collectPanels))
+        addMenuItem(menu, statusTr("恢复全部鼠标交互"), #selector(restoreInteraction))
+        addMenuItem(menu, statusTr("重置全部位置"), #selector(resetPanels))
+        addMenuItem(menu, statusTr("多服务器监控坞"), #selector(toggleStrip), checked: model.stripVisible)
         menu.addItem(.separator())
-        addMenuItem(menu, "添加服务器…", #selector(addServer))
+        addMenuItem(menu, statusTr("添加服务器…"), #selector(addServer))
         if !model.isDemo {
-            addMenuItem(menu, "登录时自动启动", #selector(toggleLaunchAtLogin), checked: model.services.options.launchAtLogin)
-            addMenuItem(menu, "导出脱敏配置…", #selector(exportConfiguration))
-            addMenuItem(menu, "导入配置文件…", #selector(importConfiguration))
+            addMenuItem(menu, statusTr("登录时自动启动"), #selector(toggleLaunchAtLogin), checked: model.services.options.launchAtLogin)
+            addMenuItem(menu, statusTr("导出脱敏配置…"), #selector(exportConfiguration))
+            addMenuItem(menu, statusTr("导入配置文件…"), #selector(importConfiguration))
         }
-        addMenuItem(menu, "偏好设置…", #selector(openGlobalSettings), key: ",")
-        addMenuItem(menu, "退出", #selector(quit), key: "q")
+        addMenuItem(menu, statusTr("偏好设置…"), #selector(openGlobalSettings), key: ",")
+        addMenuItem(menu, statusTr("退出"), #selector(quit), key: "q")
     }
 
     private func addMenuItem(_ menu: NSMenu, _ title: String, _ action: Selector, key: String = "", checked: Bool = false) {

@@ -1,10 +1,17 @@
 import SwiftUI
 
 struct SettingsPasswordInput: View {
+    private enum PlaceholderMode {
+        case localized(String.LocalizationValue)
+        case runtimeKey(String)
+        case verbatim(String)
+    }
+
     @Binding var text: String
-    let placeholder: String
+    private let placeholderMode: PlaceholderMode
     let invalid: Bool
     let onSubmit: (() -> Void)?
+    var languageStore: AppLanguageStore = .shared
 
     @State private var secureFocused = false
     @FocusState private var plainFocused: Bool
@@ -12,14 +19,51 @@ struct SettingsPasswordInput: View {
 
     init(
         text: Binding<String>,
-        placeholder: String = "输入登录密码",
+        placeholder: String.LocalizationValue = "输入登录密码",
         invalid: Bool = false,
         onSubmit: (() -> Void)? = nil
     ) {
         self._text = text
-        self.placeholder = placeholder
+        self.placeholderMode = .localized(placeholder)
         self.invalid = invalid
         self.onSubmit = onSubmit
+    }
+
+    @_disfavoredOverload
+    init(
+        text: Binding<String>,
+        placeholder: String,
+        invalid: Bool = false,
+        onSubmit: (() -> Void)? = nil
+    ) {
+        self._text = text
+        self.placeholderMode = .runtimeKey(placeholder)
+        self.invalid = invalid
+        self.onSubmit = onSubmit
+    }
+
+    init(
+        text: Binding<String>,
+        verbatimPlaceholder placeholder: String,
+        invalid: Bool = false,
+        onSubmit: (() -> Void)? = nil
+    ) {
+        self._text = text
+        self.placeholderMode = .verbatim(placeholder)
+        self.invalid = invalid
+        self.onSubmit = onSubmit
+    }
+
+    private var resolvedPlaceholder: String {
+        switch placeholderMode {
+        case .localized(let value):
+            let localized = String(localized: value, locale: languageStore.resolvedLocale)
+            return languageStore.tr(localized)
+        case .runtimeKey(let key):
+            return languageStore.tr(key)
+        case .verbatim(let raw):
+            return raw
+        }
     }
 
     private var isFocused: Bool {
@@ -27,15 +71,16 @@ struct SettingsPasswordInput: View {
     }
 
     var body: some View {
+        let placeholderString = resolvedPlaceholder
         HStack(spacing: 6) {
             if isRevealed {
                 TextField(
-                    placeholder,
+                    "",
                     text: Binding(
                         get: { text },
                         set: { text = PasteableSecureField.sanitize($0) }
                     ),
-                    prompt: Text(placeholder).foregroundStyle(MonitorColor.secondary.opacity(0.75))
+                    prompt: Text(verbatim: placeholderString).foregroundStyle(MonitorColor.secondary.opacity(0.75))
                 )
                 .textFieldStyle(.plain)
                 .labelsHidden()
@@ -45,10 +90,10 @@ struct SettingsPasswordInput: View {
                 .focused($plainFocused)
                 .onSubmit { onSubmit?() }
                 .frame(maxWidth: .infinity, minHeight: 18)
-                .accessibilityLabel(placeholder)
+                .accessibilityLabel(Text(verbatim: placeholderString))
             } else {
                 PasteableSecureField(
-                    placeholder,
+                    placeholderString,
                     text: $text,
                     onSubmit: onSubmit,
                     bordered: false,
@@ -73,8 +118,8 @@ struct SettingsPasswordInput: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isRevealed ? "隐藏密码" : "显示密码以便核对")
-            .accessibilityLabel(isRevealed ? "隐藏密码" : "显示密码")
+            .help(isRevealed ? Text("隐藏密码") : Text("显示密码以便核对"))
+            .accessibilityLabel(isRevealed ? Text("隐藏密码") : Text("显示密码"))
         }
         .modifier(SettingsInputBorder(focused: isFocused, invalid: invalid))
         .onChange(of: invalid) { _, next in

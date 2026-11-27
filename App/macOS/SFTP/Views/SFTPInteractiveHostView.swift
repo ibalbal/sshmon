@@ -3,23 +3,40 @@ import Quartz
 import QuickLookUI
 import SwiftUI
 
+@MainActor
+final class SFTPLocalizedHostingAdapter<Content: View> {
+    fileprivate let view: NSHostingView<AppLanguageHostedView<Content>>
+    var rootView: Content {
+        didSet {
+            view.rootView = rootView.withAppLanguageEnvironment()
+        }
+    }
+
+    init(rootView: Content) {
+        self.rootView = rootView
+        self.view = NSHostingView(rootView: rootView.withAppLanguageEnvironment())
+    }
+}
+
 final class SFTPInteractiveHostView<Content: View>: NSView, FloatingDragExcluding {
-    let hosting: NSHostingView<Content>
+    let hosting: SFTPLocalizedHostingAdapter<Content>
     weak var quickLookController: SFTPQuickLookController?
     var onTargetChanged: ((Bool) -> Void)?
     var onDropFileURLs: (([URL]) -> Void)?
 
     init(rootView: Content) {
-        self.hosting = NSHostingView(rootView: rootView)
+        let adapter = SFTPLocalizedHostingAdapter(rootView: rootView)
+        self.hosting = adapter
         super.init(frame: .zero)
-        hosting.sizingOptions = []
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(hosting)
+        let hostView = adapter.view
+        hostView.sizingOptions = []
+        hostView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hostView)
         NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: bottomAnchor)
+            hostView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hostView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hostView.topAnchor.constraint(equalTo: topAnchor),
+            hostView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
         registerForDraggedTypes([.fileURL])
     }
