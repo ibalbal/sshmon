@@ -191,10 +191,23 @@ public final class MobileAppModel {
 
     // MARK: - Cross-Store Actions
 
-    public func loginOrRegister(isRegister: Bool, serverURL: String, username: String, password: String) async {
+    @discardableResult
+    public func loginOrRegister(
+        isRegister: Bool,
+        serverURL: String,
+        username: String,
+        password: String,
+        totpCode: String? = nil
+    ) async -> Bool {
         let previousURL = authStore.authBundle?.serverUrl
-        guard await authStore.loginOrRegister(isRegister: isRegister, serverURL: serverURL, username: username, password: password) != nil else {
-            return
+        guard await authStore.loginOrRegister(
+            isRegister: isRegister,
+            serverURL: serverURL,
+            username: username,
+            password: password,
+            totpCode: totpCode
+        ) != nil else {
+            return false
         }
         if previousURL != authStore.authBundle?.serverUrl {
             MobileKeychainStore.shared.clearWatchToken()
@@ -210,6 +223,7 @@ public final class MobileAppModel {
         }
         updateFleetVisibility()
         fleetStore.startPolling(immediatePoll: false)
+        return true
     }
 
     public func logout() async {

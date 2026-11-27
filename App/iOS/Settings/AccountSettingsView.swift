@@ -1,9 +1,8 @@
 import SwiftUI
+import UIKit
 import SSHMonShared
 
 struct AccountSettingsView: View {
-    private enum Field { case url, user, pass }
-
     @Environment(MobileAppModel.self) private var model
     @Environment(AuthStore.self) private var authStore
     @Environment(\.dismiss) private var dismiss
@@ -11,16 +10,17 @@ struct AccountSettingsView: View {
     private let initialReloginMode: Bool
     private let dismissOnAuthSuccess: Bool
 
-    private static let defaultServerURL = "https://api.sshmon.com"
+    static let defaultServerURL = "https://api.sshmon.com"
 
     @State private var serverURLInput = AccountSettingsView.defaultServerURL
     @State private var usernameInput = ""
     @State private var passwordInput = ""
     @State private var isRegisterMode = false
+    @State private var isPasswordVisible = false
     @State private var forceReloginForm = false
     @State private var showingLogoutConfirm = false
     @State private var showingRedeemSheet = false
-    @FocusState private var focusedField: Field?
+    @FocusState private var focusedField: AccountAuthField?
 
     init(reloginMode: Bool = false, dismissOnAuthSuccess: Bool = false) {
         self.initialReloginMode = reloginMode
@@ -28,162 +28,31 @@ struct AccountSettingsView: View {
         _forceReloginForm = State(initialValue: reloginMode)
     }
 
+    private var effectiveIsRegister: Bool {
+        isRegisterMode && !(forceReloginForm && authStore.authBundle != nil)
+    }
+
     private var urlValidation: ServerAddressValidationResult {
         WatchEndpoint.validateServerAddress(serverURLInput)
     }
 
     private var canSubmitAuth: Bool {
-        !authStore.isAuthenticating
+        let cleanPassword = MobileBridgeClient.sanitizePassword(passwordInput)
+        let passwordValid = effectiveIsRegister ? cleanPassword.count >= 8 : !cleanPassword.isEmpty
+        return !authStore.isAuthenticating
             && urlValidation.isValid
             && !usernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !passwordInput.isEmpty
+            && passwordValid
     }
 
     var body: some View {
-        Form {
+        Group {
             if let bundle = authStore.authBundle, !forceReloginForm {
-                if WatchEndpoint.isInsecurePublicHTTP(bundle.serverUrl) {
-                    Section {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(MobilePalette.amber)
-                                Text("当前服务器地址不安全，手表与小组件云端同步不可用")
-                                    .font(MobileType.footnoteMedium)
-                                    .foregroundStyle(MobilePalette.text)
-                            }
-                            Button("改用 HTTPS 重新登录") {
-                                prepareReloginFields(from: bundle)
-                                forceReloginForm = true
-                            }
-                            .font(MobileType.footnoteStrong)
-                            .foregroundStyle(MobilePalette.amber)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .listRowBackground(MobilePalette.attentionFill)
-                }
-
-                Section("当前组网账号") {
-                    detailRow("用户名", "\(bundle.user.username) (\(bundle.user.role))")
-                    detailRow("服务端点", bundle.serverUrl)
-                    detailRow(
-                        "传输加密",
-                        WatchEndpoint.isEncrypted(bundle.serverUrl) ? "已加密 (HTTPS)" : "未加密 (HTTP)",
-                        valueColor: WatchEndpoint.isEncrypted(bundle.serverUrl) ? MobilePalette.pulse : MobilePalette.amber
-                    )
-                    detailRow("连线状态", authStore.daemonStatus.signalConnected ? "在线连接" : "重连中")
-                    detailRow("互联节点", "\(authStore.daemonStatus.peers.count) 台")
-                }
-
-                Section("操作") {
-                    Button {
-                        Task {
-                            await authStore.refreshMeshPeers()
-                            await model.refreshSnapshotsOnce()
-                        }
-                    } label: {
-                        Label("刷新节点与快照", systemImage: "arrow.clockwise")
-                    }
-
-                    Button {
-                        showingRedeemSheet = true
-                    } label: {
-                        Label("兑换节点共享码", systemImage: "qrcode")
-                    }
-                }
-
-                Section {
-                    Button("退出登录", role: .destructive) {
-                        showingLogoutConfirm = true
-                    }
-                }
+                loggedInForm(bundle: bundle)
             } else {
-                Section {
-                    if forceReloginForm && authStore.authBundle != nil {
-                        HStack {
-                            Text("改用 HTTPS 重新登录")
-                                .font(MobileType.subheadlineStrong)
-                                .foregroundStyle(MobilePalette.amber)
-                            Spacer()
-                            Button("返回") {
-                                forceReloginForm = false
-                            }
-                            .font(MobileType.footnote)
-                        }
-                    } else {
-                        Picker("模式", selection: $isRegisterMode) {
-                            Text("账号登录").tag(false)
-                            Text("注册新账号").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-
-                    TextField("服务端地址 (https://api.sshmon.com)", text: $serverURLInput)
-                        .focused($focusedField, equals: .url)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .submitLabel(.next)
-                        .onSubmit { focusedField = .user }
-
-                    TextField("用户名", text: $usernameInput)
-                        .focused($focusedField, equals: .user)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .onSubmit { focusedField = .pass }
-
-                    SecureField("密码", text: $passwordInput)
-                        .focused($focusedField, equals: .pass)
-                        .submitLabel(.go)
-                        .onSubmit {
-                            if canSubmitAuth { submitAuth() }
-                        }
-                } header: {
-                    Text("服务器与凭据")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        switch urlValidation {
-                        case .empty:
-                            Text("输入域名时将自动补全 https://，局域网与 Tailscale 允许 http://。")
-                                .foregroundStyle(MobilePalette.muted)
-                        case .valid(let normalized, let autoPrepended):
-                            if autoPrepended {
-                                Text("将自动使用 \(normalized)")
-                                    .foregroundStyle(MobilePalette.secondary)
-                            }
-                        case .invalid(let reason):
-                            Label(reason, systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(MobilePalette.amber)
-                        }
-
-                        if !authStore.authErrorMessage.isEmpty {
-                            Text(authStore.authErrorMessage)
-                                .foregroundStyle(MobilePalette.coral)
-                        }
-                    }
-                    .font(MobileType.footnote)
-                }
-
-                Section {
-                    Button(action: submitAuth) {
-                        HStack {
-                            Spacer()
-                            if authStore.isAuthenticating {
-                                ProgressView()
-                                    .padding(.trailing, 6)
-                            }
-                            Text(isRegisterMode && !forceReloginForm ? "注册并接入" : "登录并同步")
-                                .font(MobileType.headline)
-                            Spacer()
-                        }
-                    }
-                    .disabled(!canSubmitAuth)
-                }
+                loggedOutScrollView
             }
         }
-        .scrollContentBackground(.hidden)
         .background(MobilePalette.groupedBackground.ignoresSafeArea())
         .navigationTitle("组网账号")
         .navigationBarTitleDisplayMode(.inline)
@@ -195,6 +64,27 @@ struct AccountSettingsView: View {
         .sheet(isPresented: $showingRedeemSheet) {
             ShareRedeemSheet()
         }
+        .sheet(
+            isPresented: Binding(
+                get: { authStore.isTOTPChallengePresented },
+                set: { presented in
+                    if !presented {
+                        authStore.cancelTOTPChallenge()
+                    }
+                }
+            )
+        ) {
+            AccountTwoFactorSheet(
+                username: usernameInput,
+                serverAddress: urlValidation.normalizedURL ?? serverURLInput,
+                onVerify: { code in
+                    await submitTwoFactorCode(code)
+                },
+                onCancel: {
+                    authStore.cancelTOTPChallenge()
+                }
+            )
+        }
         .confirmationDialog("确认退出当前账号？", isPresented: $showingLogoutConfirm, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) {
                 Task {
@@ -205,6 +95,105 @@ struct AccountSettingsView: View {
             Button("取消", role: .cancel) {}
         }
     }
+
+    // MARK: - Logged-Out / Relogin Card Layout
+
+    private var loggedOutScrollView: some View {
+        ScrollView(showsIndicators: false) {
+            AccountAuthFormCard(
+                defaultServerURL: Self.defaultServerURL,
+                serverURLInput: $serverURLInput,
+                usernameInput: $usernameInput,
+                passwordInput: $passwordInput,
+                isRegisterMode: $isRegisterMode,
+                isPasswordVisible: $isPasswordVisible,
+                isReloginBannerVisible: forceReloginForm && authStore.authBundle != nil,
+                isAuthenticating: authStore.isAuthenticating,
+                errorMessage: authStore.authErrorMessage,
+                urlValidation: urlValidation,
+                canSubmitAuth: canSubmitAuth,
+                focusedField: $focusedField,
+                onModeChanged: {
+                    authStore.authErrorMessage = ""
+                },
+                onExitRelogin: {
+                    authStore.authErrorMessage = ""
+                    forceReloginForm = false
+                },
+                onSubmit: submitAuth
+            )
+            .padding(.horizontal, MobileMetrics.horizontalPadding)
+            .padding(.top, 10)
+            .padding(.bottom, 32)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    // MARK: - Logged-In Form
+
+    private func loggedInForm(bundle: MobileAuthBundle) -> some View {
+        Form {
+            if WatchEndpoint.isInsecurePublicHTTP(bundle.serverUrl) {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(MobilePalette.amber)
+                            Text("当前服务器地址不安全，手表与小组件云端同步不可用")
+                                .font(MobileType.footnoteMedium)
+                                .foregroundStyle(MobilePalette.text)
+                        }
+                        Button("改用 HTTPS 重新登录") {
+                            prepareReloginFields(from: bundle)
+                            forceReloginForm = true
+                        }
+                        .font(MobileType.footnoteStrong)
+                        .foregroundStyle(MobilePalette.amber)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowBackground(MobilePalette.attentionFill)
+            }
+
+            Section("当前组网账号") {
+                detailRow("用户名", "\(bundle.user.username) (\(bundle.user.role))")
+                detailRow("服务端点", bundle.serverUrl)
+                detailRow(
+                    "传输加密",
+                    WatchEndpoint.isEncrypted(bundle.serverUrl) ? "已加密 (HTTPS)" : "未加密 (HTTP)",
+                    valueColor: WatchEndpoint.isEncrypted(bundle.serverUrl) ? MobilePalette.pulse : MobilePalette.amber
+                )
+                detailRow("连线状态", authStore.daemonStatus.signalConnected ? "在线连接" : "重连中")
+                detailRow("互联节点", "\(authStore.daemonStatus.peers.count) 台")
+            }
+
+            Section("操作") {
+                Button {
+                    Task {
+                        await authStore.refreshMeshPeers()
+                        await model.refreshSnapshotsOnce()
+                    }
+                } label: {
+                    Label("刷新节点与快照", systemImage: "arrow.clockwise")
+                }
+
+                Button {
+                    showingRedeemSheet = true
+                } label: {
+                    Label("兑换节点共享码", systemImage: "qrcode")
+                }
+            }
+
+            Section {
+                Button("退出登录", role: .destructive) {
+                    showingLogoutConfirm = true
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    // MARK: - Actions
 
     private func prepareReloginFields(from bundle: MobileAuthBundle) {
         if usernameInput.isEmpty {
@@ -218,6 +207,7 @@ struct AccountSettingsView: View {
             serverURLInput = isIPv4 ? "https://" : (host.isEmpty ? Self.defaultServerURL : "https://\(host)")
         }
         isRegisterMode = false
+        authStore.authErrorMessage = ""
     }
 
     private func submitAuth() {
@@ -225,19 +215,48 @@ struct AccountSettingsView: View {
             return
         }
         focusedField = nil
+        let cleanUser = usernameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPassword = MobileBridgeClient.sanitizePassword(passwordInput)
         Task {
-            await model.loginOrRegister(
-                isRegister: isRegisterMode && !forceReloginForm,
+            let succeeded = await model.loginOrRegister(
+                isRegister: effectiveIsRegister,
                 serverURL: normalizedURL,
-                username: usernameInput.trimmingCharacters(in: .whitespacesAndNewlines),
-                password: passwordInput
+                username: cleanUser,
+                password: cleanPassword
             )
-            if authStore.authBundle != nil && authStore.authErrorMessage.isEmpty {
+            if succeeded {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
                 passwordInput = ""
+                isPasswordVisible = false
                 forceReloginForm = false
                 if dismissOnAuthSuccess {
                     dismiss()
                 }
+            }
+        }
+    }
+
+    private func submitTwoFactorCode(_ code: String) async {
+        guard case .valid(let normalizedURL, _) = WatchEndpoint.validateServerAddress(serverURLInput) else {
+            return
+        }
+        let cleanUser = usernameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPassword = MobileBridgeClient.sanitizePassword(passwordInput)
+        let succeeded = await model.loginOrRegister(
+            isRegister: false,
+            serverURL: normalizedURL,
+            username: cleanUser,
+            password: cleanPassword,
+            totpCode: code
+        )
+        if succeeded {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            passwordInput = ""
+            isPasswordVisible = false
+            forceReloginForm = false
+            if dismissOnAuthSuccess {
+                try? await Task.sleep(for: .milliseconds(250))
+                dismiss()
             }
         }
     }

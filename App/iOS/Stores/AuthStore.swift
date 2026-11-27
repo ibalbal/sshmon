@@ -10,6 +10,8 @@ public final class AuthStore {
     public private(set) var daemonStatus: MeshDaemonStatus = MeshDaemonStatus()
     public private(set) var isAuthenticating: Bool = false
     public var authErrorMessage: String = ""
+    public var isTOTPChallengePresented: Bool = false
+    public var totpErrorMessage: String = ""
     public private(set) var trustedHostKeys: [MobileTrustedHostKey] = []
 
     public init() {}
@@ -75,33 +77,67 @@ public final class AuthStore {
         return refreshed.accessToken
     }
 
+    public func cancelTOTPChallenge() {
+        isTOTPChallengePresented = false
+        totpErrorMessage = ""
+    }
+
     @discardableResult
     public func loginOrRegister(
         isRegister: Bool,
         serverURL: String,
         username: String,
-        password: String
+        password: String,
+        totpCode: String? = nil
     ) async -> MobileAuthBundle? {
-        authErrorMessage = ""
+        let isStepTwo = (totpCode != nil)
+        if isStepTwo {
+            totpErrorMessage = ""
+        } else {
+            authErrorMessage = ""
+            totpErrorMessage = ""
+        }
         isAuthenticating = true
         defer { isAuthenticating = false }
 
         let devName = UIDevice.current.name
+        let cleanUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPassword = MobileBridgeClient.sanitizePassword(password)
         do {
             let bundle: MobileAuthBundle
             if isRegister {
                 bundle = try await MobileBridgeClient.shared.register(
-                    serverURL: serverURL, username: username, password: password, deviceName: devName
+                    serverURL: serverURL,
+                    username: cleanUsername,
+                    password: cleanPassword,
+                    deviceName: devName
                 )
             } else {
                 bundle = try await MobileBridgeClient.shared.login(
-                    serverURL: serverURL, username: username, password: password, deviceName: devName
+                    serverURL: serverURL,
+                    username: cleanUsername,
+                    password: cleanPassword,
+                    totpCode: totpCode,
+                    deviceName: devName
                 )
             }
+            isTOTPChallengePresented = false
+            totpErrorMessage = ""
+            authErrorMessage = ""
             updateBundle(bundle)
             return bundle
+        } catch MobileBridgeError.totpRequired where !isStepTwo && !isRegister {
+            isTOTPChallengePresented = true
+            totpErrorMessage = ""
+            authErrorMessage = ""
+            return nil
         } catch {
-            authErrorMessage = error.localizedDescription
+            if isStepTwo {
+                isTOTPChallengePresented = true
+                totpErrorMessage = error.localizedDescription
+            } else {
+                authErrorMessage = error.localizedDescription
+            }
             return nil
         }
     }
@@ -118,6 +154,9 @@ public final class AuthStore {
         MobileKeychainStore.shared.clearAuthBundle()
         authBundle = nil
         daemonStatus = MeshDaemonStatus()
+        isTOTPChallengePresented = false
+        totpErrorMessage = ""
+        authErrorMessage = ""
         pushCoordinator.markTokenUploaded(false)
     }
 

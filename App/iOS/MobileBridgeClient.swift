@@ -208,27 +208,49 @@ public final class MobileBridgeClient: Sendable {
         return Data(rawResp.utf8)
     }
 
-    private func checkOK(_ rawJSON: String) throws {
+    func checkOK(_ rawJSON: String) throws {
         struct BaseEnvelope: Decodable {
             var ok: Bool?
             var error: String?
+            var totpRequired: Bool?
         }
         let data = Data(rawJSON.utf8)
         if let env = try? JSONDecoder().decode(BaseEnvelope.self, from: data), env.ok == false {
-            throw MobileBridgeError.message(env.error ?? "操作失败")
+            let trimmed = env.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = (trimmed?.isEmpty == false) ? trimmed : nil
+            let lower = (message ?? "").lowercased()
+            let matchesTOTPFallback = lower.contains("两步验证") || lower.contains("2fa") || lower.contains("totp")
+            if env.totpRequired == true || matchesTOTPFallback {
+                throw MobileBridgeError.totpRequired(message ?? "请输入两步验证码")
+            }
+            throw MobileBridgeError.message(message ?? "操作失败")
         }
+    }
+
+    public static func sanitizePassword(_ password: String) -> String {
+        String(password.unicodeScalars.filter { $0 != "\r" && $0 != "\n" })
     }
 
     // MARK: - Mesh Auth, Peers & Host Key Store
 
-    public func login(serverURL: String, username: String, password: String, deviceName: String) async throws -> MobileAuthBundle {
-        let data = try await meshRPC([
+    public func login(
+        serverURL: String,
+        username: String,
+        password: String,
+        totpCode: String? = nil,
+        deviceName: String
+    ) async throws -> MobileAuthBundle {
+        var payload: [String: Any] = [
             "action": "login",
             "serverUrl": serverURL,
-            "username": username,
-            "password": password,
+            "username": username.trimmingCharacters(in: .whitespacesAndNewlines),
+            "password": Self.sanitizePassword(password),
             "deviceName": deviceName,
-        ])
+        ]
+        if let cleanCode = totpCode?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanCode.isEmpty {
+            payload["totpCode"] = cleanCode
+        }
+        let data = try await meshRPC(payload)
         struct Resp: Decodable { var bundle: MobileAuthBundle }
         return try MeshJSON.makeDecoder().decode(Resp.self, from: data).bundle
     }
@@ -237,8 +259,8 @@ public final class MobileBridgeClient: Sendable {
         let data = try await meshRPC([
             "action": "register",
             "serverUrl": serverURL,
-            "username": username,
-            "password": password,
+            "username": username.trimmingCharacters(in: .whitespacesAndNewlines),
+            "password": Self.sanitizePassword(password),
             "deviceName": deviceName,
         ])
         struct Resp: Decodable { var bundle: MobileAuthBundle }
@@ -432,11 +454,14 @@ public final class MobileBridgeClient: Sendable {
     }
 }
 
-public enum MobileBridgeError: Error, LocalizedError, Sendable {
+public enum MobileBridgeError: Error, LocalizedError, Equatable, Sendable {
     case message(String)
+    case totpRequired(String)
+
     public var errorDescription: String? {
         switch self {
-        case .message(let msg): return msg
+        case .message(let msg), .totpRequired(let msg):
+            return msg
         }
     }
 }
