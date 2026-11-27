@@ -279,7 +279,7 @@ extension SSHShellView {
                 menu.addItem(statusItem)
                 if linkSummary.isRelay, upgradePeerDirectRequested != nil {
                     let upgradeItem = NSMenuItem(
-                        title: "立即尝试切换 P2P 直连",
+                        title: String(localized: "升级直连"),
                         action: #selector(contextUpgradePeerDirect(_:)),
                         keyEquivalent: ""
                     )

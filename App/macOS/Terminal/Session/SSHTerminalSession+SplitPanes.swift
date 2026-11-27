@@ -113,8 +113,12 @@ extension SSHTerminalSession {
         if !isDemo {
             terminal.linkStatusSummaryProvider = { [weak self] in
                 guard let self, self.status == .connected || self.status == .connecting else { return nil }
+                if case .upgrading = self.directUpgradePhase {
+                    let upgradingLabel = String(localized: "正在升级协议…")
+                    return (String(localized: "当前链路：\(self.localizedLinkModeText) · \(upgradingLabel)"), false)
+                }
                 let rtt = self.latencyMilliseconds.map { " · \($0) ms" } ?? ""
-                return ("当前链路：\(self.connectionModeLabel)\(rtt)", self.isRelayFallback)
+                return (String(localized: "当前链路：\(self.localizedLinkModeText)\(rtt)"), self.isRelayFallback)
             }
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
@@ -241,6 +245,7 @@ extension SSHTerminalSession {
         companion.terminal.openSFTPRequested = { [weak self] in
             self?.onOpenSFTP?()
         }
+        companion.onPerformDirectUpgrade = onPerformDirectUpgrade
         companion.onUpgradePeerDirect = onUpgradePeerDirect
         companion.terminal.clipboard = terminal.clipboard
         companion.terminal.fontAdjustment = { [weak self, weak companion] amount in
@@ -315,5 +320,88 @@ extension SSHTerminalSession {
             return
         }
         onTabShortcut?(.closeCurrentTab)
+    }
+
+    // MARK: - Direct Upgrade State Machine & Localized Link Mode
+
+    var canTriggerDirectUpgrade: Bool {
+        onPerformDirectUpgrade != nil || onUpgradePeerDirect != nil
+    }
+
+    var linkDisplayKind: LinkDisplayKind {
+        if server.peerNodeID != nil {
+            return meshLinkType == .relay ? .meshRelay : .meshDirect
+        }
+        if server.jumpChannelID != nil || connectionDriver.jumpHost != nil {
+            return .jumpSSH
+        }
+        return .directSSH
+    }
+
+    var localizedLinkModeText: String {
+        switch linkDisplayKind {
+        case .meshDirect: return String(localized: "已直连")
+        case .meshRelay: return String(localized: "中继连通")
+        case .jumpSSH: return String(localized: "跳板 SSH")
+        case .directSSH: return String(localized: "SSH 直连")
+        }
+    }
+
+    func syncDirectUpgradeTerminalCallbacks() {
+        if canTriggerDirectUpgrade {
+            terminal.upgradePeerDirectRequested = { [weak self] in self?.triggerDirectUpgrade() }
+        } else {
+            terminal.upgradePeerDirectRequested = nil
+        }
+    }
+
+    func resetDirectUpgradeState() {
+        directUpgradeToken = UUID()
+        directUpgradeTask?.cancel()
+        directUpgradeTask = nil
+        if directUpgradePhase != .idle { directUpgradePhase = .idle }
+    }
+
+    func triggerDirectUpgrade() {
+        if case .upgrading = directUpgradePhase { return }
+        guard let performUpgrade = onPerformDirectUpgrade else {
+            onUpgradePeerDirect?()
+            return
+        }
+        directUpgradeTask?.cancel()
+        let token = UUID()
+        directUpgradeToken = token
+        directUpgradePhase = .upgrading
+        let startedAt = ContinuousClock.now
+
+        directUpgradeTask = Task { @MainActor [weak self] in
+            let outcome = await performUpgrade()
+            guard let self, !Task.isCancelled, self.directUpgradeToken == token else { return }
+
+            let elapsed = ContinuousClock.now - startedAt
+            if elapsed < .milliseconds(400) {
+                try? await Task.sleep(for: .milliseconds(400) - elapsed)
+            }
+            guard !Task.isCancelled, self.directUpgradeToken == token else { return }
+            guard self.status == .connected || self.status == .preview else {
+                self.directUpgradePhase = .idle
+                return
+            }
+
+            if outcome.isDirect {
+                self.meshLinkType = .direct
+                if let rtt = outcome.rttMillis, rtt > 0 { self.latencyMilliseconds = rtt }
+                self.directUpgradePhase = .succeeded(rttMillis: outcome.rttMillis ?? self.latencyMilliseconds)
+                try? await Task.sleep(for: .milliseconds(2_200))
+                guard !Task.isCancelled, self.directUpgradeToken == token else { return }
+                self.directUpgradePhase = .idle
+            } else {
+                let fallbackText = outcome.fallbackReason ?? String(localized: "当前网络暂不支持直连，已保持稳定中继")
+                self.directUpgradePhase = .fallback(fallbackText)
+                try? await Task.sleep(for: .milliseconds(4_500))
+                guard !Task.isCancelled, self.directUpgradeToken == token else { return }
+                self.directUpgradePhase = .idle
+            }
+        }
     }
 }

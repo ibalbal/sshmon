@@ -10,6 +10,20 @@ import SSHMonSSHMac
 @MainActor
 @Observable
 final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTerminalViewDelegate {
+    enum DirectUpgradePhase: Equatable, Sendable {
+        case idle
+        case upgrading
+        case succeeded(rttMillis: Int?)
+        case fallback(String)
+    }
+
+    enum LinkDisplayKind: Equatable, Sendable {
+        case meshDirect
+        case meshRelay
+        case jumpSSH
+        case directSSH
+    }
+
     let id: UUID
     let instanceNumber: Int
     let server: ServerDefinition
@@ -26,6 +40,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             tabState.status = newValue
             if newValue != oldValue {
                 TerminalActivityAssertion.shared.setActive(id, active: !isDemo && (newValue == .connecting || newValue == .connected))
+                if newValue != .connected && newValue != .preview {
+                    resetDirectUpgradeState()
+                }
                 reconcileActivityTransition()
             }
         }
@@ -64,6 +81,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var autoReconnectEnabled = true
     var antiIdleEnabled = false
     var copiedBannerVisible = false
+    var directUpgradePhase: DirectUpgradePhase = .idle
     var isAutoReconnecting = false
     var autoReconnectAttempt = 0
     var pendingMultilinePaste: PendingMultilinePaste?
@@ -147,7 +165,14 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
     var meshLinkType: MeshLinkType {
         get { tabState.meshLinkType }
-        set { if tabState.meshLinkType != newValue { tabState.meshLinkType = newValue } }
+        set {
+            if tabState.meshLinkType != newValue {
+                tabState.meshLinkType = newValue
+                if newValue == .direct, case .fallback = directUpgradePhase {
+                    resetDirectUpgradeState()
+                }
+            }
+        }
     }
 
     @ObservationIgnored let connectionDriver: TerminalConnectionDriver
@@ -180,6 +205,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var bellToken = UUID()
     @ObservationIgnored var copiedBannerTask: Task<Void, Never>?
     @ObservationIgnored var copiedBannerToken = UUID()
+    @ObservationIgnored var directUpgradeTask: Task<Void, Never>?
+    @ObservationIgnored var directUpgradeToken = UUID()
     @ObservationIgnored var autoReconnectTask: Task<Void, Never>?
     @ObservationIgnored var autoReconnectToken = UUID()
     @ObservationIgnored var antiIdleTask: Task<Void, Never>?
@@ -217,9 +244,15 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             terminal.openSFTPRequested = onOpenSFTP
         }
     }
+    @ObservationIgnored var onPerformDirectUpgrade: (() async -> (isDirect: Bool, rttMillis: Int?, fallbackReason: String?))? {
+        didSet {
+            syncDirectUpgradeTerminalCallbacks()
+            _splitContainer?.companions.forEach { $0.onPerformDirectUpgrade = onPerformDirectUpgrade }
+        }
+    }
     @ObservationIgnored var onUpgradePeerDirect: (() -> Void)? {
         didSet {
-            terminal.upgradePeerDirectRequested = onUpgradePeerDirect
+            syncDirectUpgradeTerminalCallbacks()
             _splitContainer?.companions.forEach { $0.onUpgradePeerDirect = onUpgradePeerDirect }
         }
     }

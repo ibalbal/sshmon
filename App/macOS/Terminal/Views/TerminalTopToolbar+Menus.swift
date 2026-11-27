@@ -53,10 +53,24 @@ extension TerminalTopToolbar {
     var appearanceMenu: some View {
         Menu {
             if activeSession.status == .connected || activeSession.status == .connecting {
-                let statusPrefix = activeSession.status == .connecting ? "正在连接" : "已连接"
-                let linkKind = activeSession.connectionModeLabel
+                let statusPrefix = activeSession.status == .connecting
+                    ? String(localized: "正在连接")
+                    : String(localized: "已连接")
+                let linkKind = activeSession.localizedLinkModeText
                 let rttSuffix = activeSession.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
                 Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")
+                if activeSession.isRelayFallback && activeSession.canTriggerDirectUpgrade {
+                    Button {
+                        activeSession.triggerDirectUpgrade()
+                    } label: {
+                        if case .upgrading = activeSession.directUpgradePhase {
+                            Label("正在升级协议…", systemImage: "arrow.triangle.2.circlepath")
+                        } else {
+                            Label("升级直连", systemImage: "arrow.up.right.circle")
+                        }
+                    }
+                    .disabled(activeSession.directUpgradePhase == .upgrading)
+                }
                 Button {
                     openTabInCurrentDirectory(session.id)
                 } label: {

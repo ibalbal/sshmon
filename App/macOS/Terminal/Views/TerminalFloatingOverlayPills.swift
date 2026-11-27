@@ -15,8 +15,32 @@ struct TerminalFloatingOverlayPills: View {
         !session.isDemo && session.hasStarted && (session.status == .ended || session.status == .failed)
     }
 
+    private var directFallbackNotice: String? {
+        if case .fallback(let reason) = session.directUpgradePhase {
+            return reason
+        }
+        return nil
+    }
+
     var body: some View {
         HStack(spacing: 8) {
+            if let fallbackNotice = directFallbackNotice {
+                HStack(spacing: 5.5) {
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.98, green: 0.62, blue: 0.22))
+                    Text(fallbackNotice)
+                        .lineLimit(1)
+                }
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .foregroundStyle(primaryText.opacity(0.92))
+                .background(pillBackground, in: Capsule())
+                .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
+                .transition(.opacity)
+            }
+
             if session.copiedBannerVisible {
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark")
@@ -113,7 +137,7 @@ struct TerminalFloatingOverlayPills: View {
         .padding(.bottom, 8)
         .animation(
             reduceMotion ? nil : .easeOut(duration: 0.16),
-            value: session.historyOffset > 0 || isDisconnectedAfterStart || session.copiedBannerVisible || session.isAutoReconnecting
+            value: session.historyOffset > 0 || isDisconnectedAfterStart || session.copiedBannerVisible || session.isAutoReconnecting || directFallbackNotice != nil
         )
     }
 }

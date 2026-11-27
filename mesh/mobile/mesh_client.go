@@ -3,6 +3,8 @@ package mobile
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +17,10 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
 )
@@ -51,6 +55,9 @@ type MeshMobileEngine struct {
 	daemon     *netd.Daemon
 	trustStore *HostKeyTrustStore
 	bundle     *AuthSessionBundle
+
+	upgradeSigMu sync.Mutex
+	upgradeSigCh chan struct{}
 }
 
 func NewMeshMobileEngine(stateDir string) (*MeshMobileEngine, error) {
@@ -631,11 +638,32 @@ func (e *MeshMobileEngine) DispatchControlHTTP(ctx context.Context, method, path
 	}
 	rec := &inMemResponseWriter{header: make(http.Header)}
 	d.ControlHandler().ServeHTTP(rec, req)
+	if strings.HasPrefix(path, "/v1/peers/upgrade") || strings.HasPrefix(path, "/v1/network-changed") {
+		e.notifyUpgradeSignal()
+	}
 	code := rec.code
 	if code == 0 {
 		code = http.StatusOK
 	}
 	return code, rec.body.Bytes(), nil
+}
+
+func (e *MeshMobileEngine) subscribeUpgradeSignal() <-chan struct{} {
+	e.upgradeSigMu.Lock()
+	defer e.upgradeSigMu.Unlock()
+	if e.upgradeSigCh == nil {
+		e.upgradeSigCh = make(chan struct{})
+	}
+	return e.upgradeSigCh
+}
+
+func (e *MeshMobileEngine) notifyUpgradeSignal() {
+	e.upgradeSigMu.Lock()
+	if e.upgradeSigCh != nil {
+		close(e.upgradeSigCh)
+		e.upgradeSigCh = make(chan struct{})
+	}
+	e.upgradeSigMu.Unlock()
 }
 
 type inMemResponseWriter struct {
@@ -696,6 +724,8 @@ func (e *MeshMobileEngine) StreamPeerMetrics(ctx context.Context, peerID string,
 }
 
 // OpenPeerPTY opens an interactive zero-sshd PEER_PTY shell to a Mesh node.
+// When initially established over LinkRelay, it attaches with a persistent SessionID and
+// transparently hot-migrates at 0ms onto LinkDirect as soon as the peer upgrades.
 func (e *MeshMobileEngine) OpenPeerPTY(ctx context.Context, peerID string, cols, rows int, term string) (*TerminalSession, error) {
 	d, derr := e.getDaemonForPeer()
 	if derr != nil {
@@ -711,63 +741,529 @@ func (e *MeshMobileEngine) OpenPeerPTY(ctx context.Context, peerID string, cols,
 		rows = 24
 	}
 	term = sanitizeTermName(term)
+	peerID = strings.TrimSpace(peerID)
+	sessionID := newInProcessPTYSessionID()
 
-	stream, _, err := d.OpenPeerStream(ctx, strings.TrimSpace(peerID), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY,
-		Cols: uint16(cols),
-		Rows: uint16(rows),
-		Term: term,
+	stream, resp, err := d.OpenPeerStream(ctx, peerID, proto.StreamOpenRequest{
+		Kind:      proto.StreamPeerPTY,
+		Cols:      uint16(cols),
+		Rows:      uint16(rows),
+		Term:      term,
+		SessionID: sessionID,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	fw := netd.NewPTYFrameWriter(stream)
-	ts := NewTerminalSession(
-		func(p []byte) (int, error) {
-			if err := fw.WriteData(p); err != nil {
-				return 0, err
-			}
-			return len(p), nil
+	coord := newInProcessPeerPTYCoordinator(
+		ctx,
+		e,
+		peerID,
+		sessionID,
+		uint16(cols),
+		uint16(rows),
+		term,
+		stream,
+		resp.LinkType,
+		func(openCtx context.Context, req proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error) {
+			return d.OpenPeerStream(openCtx, peerID, req)
 		},
-		func(c, r int) error {
-			return fw.WriteResize(uint16(c), uint16(r))
-		},
-		func() error {
-			return stream.Close()
+		func() proto.LinkType {
+			lt, _ := d.ActivePeerLink(peerID)
+			return lt
 		},
 	)
+	ts := NewTerminalSession(coord.Write, coord.Resize, coord.Close)
+	coord.start(ts)
+	return ts, nil
+}
 
+type peerPTYStream interface {
+	io.ReadWriteCloser
+	CancelRead(quic.StreamErrorCode)
+	SetWriteDeadline(time.Time) error
+}
+
+func newInProcessPTYSessionID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("mpty-%d", time.Now().UnixNano())
+	}
+	return "mpty-" + hex.EncodeToString(b[:])
+}
+
+func isFatalInProcessPTYError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	for _, tok := range []string{
+		"unauthorized",
+		"forbidden",
+		"revoked",
+		"denied",
+		"disabled",
+		"not allowed",
+		"different peer identity",
+		"unknown peer",
+		"has been closed",
+		"session expired",
+		"安全拦截",
+		"审批",
+	} {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+type inProcessPeerPTYCoordinator struct {
+	ctx          context.Context
+	engine       *MeshMobileEngine
+	peerID       string
+	sessionID    string
+	term         string
+	openStreamFn func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error)
+	activeLinkFn func() proto.LinkType
+
+	mu          sync.Mutex
+	cond        *sync.Cond
+	curStream   peerPTYStream
+	curFW       *netd.PTYFrameWriter
+	curLink     proto.LinkType
+	curCols     uint16
+	curRows     uint16
+	gen         uint64
+	reattaching bool
+	closed      bool
+	exited      bool
+	closedCh    chan struct{}
+}
+
+func newInProcessPeerPTYCoordinator(
+	ctx context.Context,
+	engine *MeshMobileEngine,
+	peerID, sessionID string,
+	cols, rows uint16,
+	term string,
+	initialStream peerPTYStream,
+	initialLink proto.LinkType,
+	openStreamFn func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error),
+	activeLinkFn func() proto.LinkType,
+) *inProcessPeerPTYCoordinator {
+	c := &inProcessPeerPTYCoordinator{
+		ctx:          ctx,
+		engine:       engine,
+		peerID:       peerID,
+		sessionID:    sessionID,
+		term:         term,
+		openStreamFn: openStreamFn,
+		activeLinkFn: activeLinkFn,
+		curStream:    initialStream,
+		curFW:        netd.NewPTYFrameWriter(initialStream),
+		curLink:      initialLink,
+		curCols:      cols,
+		curRows:      rows,
+		gen:          1,
+		closedCh:     make(chan struct{}),
+	}
+	c.cond = sync.NewCond(&c.mu)
+	return c
+}
+
+func (c *inProcessPeerPTYCoordinator) currentAttachment() (peerPTYStream, *netd.PTYFrameWriter, proto.LinkType) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.curStream, c.curFW, c.curLink
+}
+
+func (c *inProcessPeerPTYCoordinator) dimensions() (uint16, uint16) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.curCols, c.curRows
+}
+
+func (c *inProcessPeerPTYCoordinator) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+func (c *inProcessPeerPTYCoordinator) beginReattach() {
+	c.mu.Lock()
+	if !c.closed && !c.exited {
+		c.reattaching = true
+	}
+	c.mu.Unlock()
+}
+
+func (c *inProcessPeerPTYCoordinator) completeReattach(next peerPTYStream, linkType proto.LinkType) {
+	c.mu.Lock()
+	if c.closed || c.exited {
+		c.reattaching = false
+		c.cond.Broadcast()
+		c.mu.Unlock()
+		next.CancelRead(0)
+		_ = next.Close()
+		return
+	}
+	c.curStream = next
+	c.curFW = netd.NewPTYFrameWriter(next)
+	c.curLink = linkType
+	c.gen++
+	c.reattaching = false
+	cols, rows := c.curCols, c.curRows
+	fw := c.curFW
+	c.cond.Broadcast()
+	c.mu.Unlock()
+
+	if cols > 0 && rows > 0 && fw != nil {
+		_ = fw.WriteResize(cols, rows)
+	}
+}
+
+func (c *inProcessPeerPTYCoordinator) failReattach() {
+	c.mu.Lock()
+	c.reattaching = false
+	c.exited = true
+	c.cond.Broadcast()
+	c.mu.Unlock()
+}
+
+func (c *inProcessPeerPTYCoordinator) markExited() {
+	c.mu.Lock()
+	c.exited = true
+	c.reattaching = false
+	c.cond.Broadcast()
+	c.mu.Unlock()
+}
+
+func (c *inProcessPeerPTYCoordinator) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		c.mu.Lock()
+		for c.reattaching && !c.closed && !c.exited {
+			c.cond.Wait()
+		}
+		if c.closed || c.exited || c.curFW == nil {
+			c.mu.Unlock()
+			return 0, io.ErrClosedPipe
+		}
+		fw := c.curFW
+		gen := c.gen
+		c.mu.Unlock()
+
+		err := fw.WriteData(p)
+		if err == nil {
+			return len(p), nil
+		}
+
+		c.mu.Lock()
+		shouldRetry := !c.closed && !c.exited && (c.reattaching || c.gen != gen)
+		c.mu.Unlock()
+		if !shouldRetry {
+			return 0, err
+		}
+	}
+	return 0, io.ErrClosedPipe
+}
+
+func (c *inProcessPeerPTYCoordinator) Resize(cols, rows int) error {
+	if cols <= 0 || rows <= 0 {
+		return errors.New("invalid terminal dimensions")
+	}
+	c.mu.Lock()
+	c.curCols = uint16(cols)
+	c.curRows = uint16(rows)
+	if c.closed || c.exited {
+		c.mu.Unlock()
+		return io.ErrClosedPipe
+	}
+	if c.reattaching || c.curFW == nil {
+		// Updated dimensions will be sent automatically upon reattach completion.
+		c.mu.Unlock()
+		return nil
+	}
+	fw := c.curFW
+	c.mu.Unlock()
+
+	if err := fw.WriteResize(uint16(cols), uint16(rows)); err != nil {
+		c.mu.Lock()
+		migrating := c.reattaching && !c.closed && !c.exited
+		c.mu.Unlock()
+		if migrating {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func (c *inProcessPeerPTYCoordinator) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	c.reattaching = false
+	s := c.curStream
+	fw := c.curFW
+	alreadyExited := c.exited
+	close(c.closedCh)
+	c.cond.Broadcast()
+	c.mu.Unlock()
+
+	if s == nil {
+		return nil
+	}
+	if !alreadyExited && fw != nil && c.sessionID != "" {
+		_ = s.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+		_ = fw.WriteClose()
+	}
+	s.CancelRead(0)
+	return s.Close()
+}
+
+func (c *inProcessPeerPTYCoordinator) start(ts *TerminalSession) {
 	go func() {
-		<-ctx.Done()
-		_ = ts.Close()
+		select {
+		case <-c.ctx.Done():
+			_ = ts.Close()
+		case <-c.closedCh:
+		}
 	}()
 
-	go func() {
-		defer stream.Close()
+	go c.runStreamLoop(ts)
+}
+
+func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
+	const (
+		ptyKeepaliveInterval = 20 * time.Second
+		relayUpgradePollTick = 80 * time.Millisecond
+		maxReconnectWindow   = 2 * time.Minute
+	)
+
+	var receivedBytes uint64
+
+	for {
+		stream, fw, linkType := c.currentAttachment()
+		if stream == nil || c.isClosed() {
+			ts.Finish(0, io.EOF)
+			return
+		}
+
+		attemptDone := make(chan struct{})
+		var migrated atomic.Bool
+
+		// Periodic PTY keepalive ping while attached.
+		go func(activeStream peerPTYStream, activeFW *netd.PTYFrameWriter, done <-chan struct{}) {
+			ticker := time.NewTicker(ptyKeepaliveInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-c.closedCh:
+					return
+				case <-c.ctx.Done():
+					return
+				case <-ticker.C:
+					if err := activeFW.WritePing(); err != nil {
+						activeStream.CancelRead(0)
+						_ = activeStream.Close()
+						return
+					}
+				}
+			}
+		}(stream, fw, attemptDone)
+
+		// When attached over LinkRelay, watch for LinkDirect upgrade and trigger 0ms seamless migration.
+		if linkType == proto.LinkRelay && c.activeLinkFn != nil {
+			go func(activeStream peerPTYStream, done <-chan struct{}) {
+				triggerMigrationIfDirect := func() bool {
+					if c.activeLinkFn() != proto.LinkDirect {
+						return false
+					}
+					migrated.Store(true)
+					c.beginReattach()
+					activeStream.CancelRead(0)
+					_ = activeStream.Close()
+					return true
+				}
+				if triggerMigrationIfDirect() {
+					return
+				}
+
+				ticker := time.NewTicker(relayUpgradePollTick)
+				defer ticker.Stop()
+				for {
+					var upSig <-chan struct{}
+					if c.engine != nil {
+						upSig = c.engine.subscribeUpgradeSignal()
+					}
+					select {
+					case <-done:
+						return
+					case <-c.closedCh:
+						return
+					case <-c.ctx.Done():
+						return
+					case <-upSig:
+						if triggerMigrationIfDirect() {
+							return
+						}
+					case <-ticker.C:
+						if triggerMigrationIfDirect() {
+							return
+						}
+					}
+				}
+			}(stream, attemptDone)
+		}
+
+		var readErr error
+		var exited bool
+		var exitCode int
+
 		for {
 			ft, payload, rerr := netd.ReadPTYFrame(stream)
 			if rerr != nil {
-				ts.Finish(0, rerr)
-				return
+				readErr = rerr
+				break
 			}
 			switch ft {
 			case proto.PTYFrameData:
 				if len(payload) > 0 {
+					receivedBytes += uint64(len(payload))
 					if perr := ts.PushOutput(payload); perr != nil {
+						close(attemptDone)
+						_ = c.Close()
 						return
 					}
 				}
+			case proto.PTYFramePong:
+				// keepalive ack
+			case proto.PTYFrameMigrate:
+				migrated.Store(true)
+				c.beginReattach()
 			case proto.PTYFrameExit:
 				var exitEnv netd.PTYExitPayload
 				_ = json.Unmarshal(payload, &exitEnv)
-				ts.Finish(exitEnv.ExitCode, nil)
-				return
+				exitCode = exitEnv.ExitCode
+				exited = true
+			}
+			if exited || migrated.Load() {
+				break
 			}
 		}
-	}()
 
-	return ts, nil
+		close(attemptDone)
+		_ = stream.Close()
+
+		if exited {
+			c.markExited()
+			ts.Finish(exitCode, nil)
+			return
+		}
+		if c.isClosed() || c.ctx.Err() != nil {
+			ts.Finish(0, io.EOF)
+			return
+		}
+		if isFatalInProcessPTYError(readErr) && !migrated.Load() {
+			c.failReattach()
+			ts.Finish(0, readErr)
+			return
+		}
+
+		c.beginReattach()
+		reattached := false
+		backoff := 150 * time.Millisecond
+		disconnectStart := time.Now()
+		immediateFirstAttempt := migrated.Load()
+		if !immediateFirstAttempt && c.activeLinkFn != nil && c.activeLinkFn() == proto.LinkDirect {
+			immediateFirstAttempt = true
+		}
+
+		var lastReattachErr error
+		for !c.isClosed() && c.ctx.Err() == nil && c.openStreamFn != nil {
+			if !immediateFirstAttempt {
+				if time.Since(disconnectStart) > maxReconnectWindow {
+					break
+				}
+				timer := time.NewTimer(backoff)
+				select {
+				case <-c.closedCh:
+					timer.Stop()
+					c.failReattach()
+					ts.Finish(0, io.EOF)
+					return
+				case <-c.ctx.Done():
+					timer.Stop()
+					c.failReattach()
+					ts.Finish(0, io.EOF)
+					return
+				case <-timer.C:
+				}
+				if backoff < 2*time.Second {
+					backoff *= 2
+					if backoff > 2*time.Second {
+						backoff = 2 * time.Second
+					}
+				}
+			}
+			immediateFirstAttempt = false
+
+			cols, rows := c.dimensions()
+			reattachCtx, cancelReattach := context.WithTimeout(c.ctx, 8*time.Second)
+			nextStream, nextResp, nextErr := c.openStreamFn(reattachCtx, proto.StreamOpenRequest{
+				Kind:         proto.StreamPeerPTY,
+				Cols:         cols,
+				Rows:         rows,
+				Term:         c.term,
+				SessionID:    c.sessionID,
+				ResumeOffset: receivedBytes,
+			})
+			cancelReattach()
+
+			if nextErr != nil {
+				lastReattachErr = nextErr
+				if isFatalInProcessPTYError(nextErr) {
+					break
+				}
+				continue
+			}
+
+			if !nextResp.Resumed {
+				// Remote peer restarted or does not support persistent PTY sessions; abort cleanly.
+				_ = nextStream.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+				_ = netd.NewPTYFrameWriter(nextStream).WriteClose()
+				nextStream.CancelRead(0)
+				_ = nextStream.Close()
+				lastReattachErr = errors.New("remote PTY session expired or does not support seamless resume")
+				break
+			}
+
+			if nextResp.BaseOffset > receivedBytes {
+				receivedBytes = nextResp.BaseOffset
+			}
+			c.completeReattach(nextStream, nextResp.LinkType)
+			reattached = true
+			break
+		}
+
+		if !reattached {
+			if lastReattachErr == nil {
+				lastReattachErr = readErr
+			}
+			c.failReattach()
+			ts.Finish(0, lastReattachErr)
+			return
+		}
+	}
 }
 
 func (e *MeshMobileEngine) Close() error {
