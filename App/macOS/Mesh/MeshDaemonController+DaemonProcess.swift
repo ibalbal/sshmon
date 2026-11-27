@@ -263,6 +263,7 @@ extension MeshDaemonController {
     func shutdown() {
         guard !isShuttingDown else { return }
         isShuttingDown = true
+        cancelTOTPChallenge()
         pollTask?.cancel()
         pollTask = nil
         cancelSnapshotSyncTasks()

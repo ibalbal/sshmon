@@ -11,11 +11,53 @@ struct SidebarAccountModalSheet: View {
     @State private var password = ""
     @State private var deviceName = MeshDaemonController.defaultDeviceName()
 
+    var presentsTwoFactorModal: Bool {
+        !mesh.status.loggedIn
+            && mesh.isTOTPModalPresented
+            && mesh.totpChallengeOrigin != .meshCenter
+    }
+
     var body: some View {
+        Group {
+            if presentsTwoFactorModal {
+                MeshTwoFactorModalSheet(
+                    mesh: mesh,
+                    username: mesh.pendingTOTPUsername.isEmpty ? username : mesh.pendingTOTPUsername,
+                    onSubmitCode: { code in
+                        submitTOTPCode(code)
+                    },
+                    onCancel: {
+                        mesh.cancelTOTPChallenge()
+                    }
+                )
+            } else {
+                accountSheetContent
+            }
+        }
+        .onAppear {
+            mesh.clearBanner()
+        }
+        .onChange(of: mesh.status.loggedIn) { wasLoggedIn, isLoggedIn in
+            if !wasLoggedIn && isLoggedIn {
+                password = ""
+                mesh.clearBanner()
+                onClose()
+            }
+        }
+        .onDisappear {
+            password = ""
+            mesh.clearBanner()
+            if mesh.totpChallengeOrigin == .sidebarAccountSheet && mesh.isTOTPModalPresented {
+                mesh.cancelTOTPChallenge()
+            }
+        }
+    }
+
+    private var accountSheetContent: some View {
         SettingsModalSheet(
             title: mesh.status.loggedIn ? "账号与云同步" : (isRegisterMode ? "注册 SSH Mon 账号" : "登录 SSH Mon 账号"),
-            width: 480,
-            onClose: onClose
+            width: 460,
+            onClose: closeSheet
         ) {
             if !mesh.bannerMessage.isEmpty {
                 SettingsCallout(
@@ -28,7 +70,15 @@ struct SidebarAccountModalSheet: View {
             if mesh.status.loggedIn {
                 loggedInContent
             } else {
-                loginFormContent
+                MeshAuthFormSection(
+                    mesh: mesh,
+                    isRegisterMode: $isRegisterMode,
+                    username: $username,
+                    password: $password,
+                    deviceName: $deviceName,
+                    showsInlineSubmitRow: false,
+                    onSubmit: submitLogin
+                )
             }
         } footer: {
             HStack(spacing: 10) {
@@ -43,18 +93,18 @@ struct SidebarAccountModalSheet: View {
 
                     Button("打开组网中心") {
                         model.settingsRoute = .mesh
-                        onClose()
+                        closeSheet()
                     }
                     .buttonStyle(SettingsPrimaryButtonStyle())
                 } else {
-                    Text("自动生成本机 Ed25519 密钥对，仅注册公钥指纹")
+                    Text(isRegisterMode ? "密码至少 8 位 · 私钥永不离开本机" : "自动生成本机 Ed25519 密钥对，仅注册公钥指纹")
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsPalette.tertiaryText)
                         .lineLimit(1)
                     Spacer()
-                    Button("取消", action: onClose)
+                    Button("取消", action: closeSheet)
                         .buttonStyle(SettingsNeutralButtonStyle())
-                    Button(mesh.isBusy ? "正在连接…" : (isRegisterMode ? "注册并接入" : "登录并接入")) {
+                    Button(mesh.isBusy ? "正在验证…" : (isRegisterMode ? "注册并接入" : "登录并接入")) {
                         submitLogin()
                     }
                     .buttonStyle(SettingsPrimaryButtonStyle())
@@ -68,13 +118,6 @@ struct SidebarAccountModalSheet: View {
                 Rectangle().fill(SettingsPalette.divider).frame(height: 1)
             }
         }
-        .onChange(of: mesh.status.loggedIn) { wasLoggedIn, isLoggedIn in
-            if !wasLoggedIn && isLoggedIn {
-                password = ""
-                onClose()
-            }
-        }
-        .onDisappear { password = "" }
     }
 
     private var loggedInContent: some View {
@@ -114,42 +157,12 @@ struct SidebarAccountModalSheet: View {
         }
     }
 
-    private var loginFormContent: some View {
-        SettingsInspectorGroup("协调服务器与身份认证") {
-            SettingsInspectorRow("服务器地址") {
-                HStack(spacing: 6) {
-                    SettingsTextInput(title: "https://api.sshmon.com", text: $mesh.serverURLInput, monospaced: true)
-                        .frame(width: 210)
-                    Button("默认") { mesh.serverURLInput = MeshDaemonController.defaultServerURL }
-                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                    Button("本地") { mesh.serverURLInput = MeshDaemonController.localDevServerURL }
-                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                }
-            }
-            SettingsCardDivider()
-            SettingsInspectorRow("接入方式") {
-                SettingsSegmentedBar(
-                    options: [
-                        (label: "账号登录", value: false),
-                        (label: "注册新账号", value: true)
-                    ],
-                    selection: $isRegisterMode
-                )
-                .frame(width: 196)
-            }
-            SettingsCardDivider()
-            SettingsField(title: "用户名") {
-                SettingsTextInput(title: "admin / ops", text: $username, monospaced: true)
-                    .onSubmit { submitLogin() }
-            }
-            SettingsField(title: "密码") {
-                SettingsPasswordInput(text: $password, onSubmit: { submitLogin() })
-            }
-            SettingsField(title: "本机设备名称") {
-                SettingsTextInput(title: "MacBook Pro", text: $deviceName)
-                    .onSubmit { submitLogin() }
-            }
+    private func closeSheet() {
+        mesh.clearBanner()
+        if mesh.totpChallengeOrigin == .sidebarAccountSheet && mesh.isTOTPModalPresented {
+            mesh.cancelTOTPChallenge()
         }
+        onClose()
     }
 
     private func submitLogin() {
@@ -157,8 +170,33 @@ struct SidebarAccountModalSheet: View {
         let pass = password
         let dev = deviceName
         let register = isRegisterMode
-        Task {
-            await mesh.authenticate(isRegister: register, username: user, password: pass, deviceName: dev)
+        Task { @MainActor in
+            await mesh.authenticate(
+                isRegister: register,
+                username: user,
+                password: pass,
+                totpCode: "",
+                deviceName: dev,
+                origin: .sidebarAccountSheet
+            )
+            if mesh.status.loggedIn {
+                password = ""
+            }
+        }
+    }
+
+    private func submitTOTPCode(_ code: String) {
+        let user = username
+        let pass = password
+        let dev = deviceName
+        Task { @MainActor in
+            await mesh.submitTOTPChallenge(
+                code: code,
+                fallbackUsername: user,
+                fallbackPassword: pass,
+                fallbackDeviceName: dev,
+                origin: .sidebarAccountSheet
+            )
             if mesh.status.loggedIn {
                 password = ""
             }

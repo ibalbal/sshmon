@@ -150,6 +150,11 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     private struct EmptyBody: Encodable {}
 
+    private struct ControlErrorPayload: Decodable {
+        var error: String?
+        var totpRequired: Bool?
+    }
+
     private func request<Body: Encodable, Response: Decodable & Sendable>(
         method: String,
         path: String,
@@ -195,12 +200,20 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
         }
 
         let statusCode = response.statusCode > 0 ? response.statusCode : 500
-        if let apiErr = try? JSONDecoder().decode(MeshAPIErrorResponse.self, from: bodyData),
-           !apiErr.error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw MeshIPCError.apiError(
-                statusCode: statusCode,
-                message: String(SSHOutputSanitizer.clean(apiErr.error).prefix(512))
-            )
+        if let payload = try? JSONDecoder().decode(ControlErrorPayload.self, from: bodyData) {
+            let cleanedError = SSHOutputSanitizer.clean(payload.error ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if payload.totpRequired == true {
+                let message = cleanedError.isEmpty
+                    ? "该账号已开启两步验证，请输入 6 位动态验证码。"
+                    : String(cleanedError.prefix(512))
+                throw MeshTOTPChallengeError(statusCode: statusCode, message: message)
+            }
+            if !cleanedError.isEmpty {
+                throw MeshIPCError.apiError(
+                    statusCode: statusCode,
+                    message: String(cleanedError.prefix(512))
+                )
+            }
         }
         let fallback = response.error.isEmpty
             ? response.body.trimmingCharacters(in: .whitespacesAndNewlines)

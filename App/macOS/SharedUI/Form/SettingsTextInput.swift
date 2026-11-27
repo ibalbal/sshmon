@@ -11,6 +11,7 @@ struct SettingsTextInput: View {
         TextField(title, text: $text, prompt: Text(title).foregroundStyle(MonitorColor.secondary.opacity(0.75)))
             .textFieldStyle(.plain)
             .labelsHidden()
+            .autocorrectionDisabled(true)
             .font(.system(size: 12.5, design: monospaced ? .monospaced : .default))
             .focused($focused)
             .modifier(SettingsInputBorder(focused: focused, invalid: invalid))

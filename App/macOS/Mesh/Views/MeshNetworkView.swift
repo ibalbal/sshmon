@@ -25,8 +25,6 @@ struct MeshNetworkView: View {
     @State var isRegisterMode = false
     @State var authUsername = ""
     @State var authPassword = ""
-    @State var authTOTPCode = ""
-    @State var showTOTPField = false
     @State var authDeviceName = MeshDaemonController.defaultDeviceName()
 
     // Self subnet custom rules draft
@@ -150,9 +148,29 @@ struct MeshNetworkView: View {
                 shareCreatorSheet
                     .transition(.opacity)
             }
+
+            if mesh.isTOTPModalPresented && mesh.totpChallengeOrigin != .sidebarAccountSheet {
+                MeshTwoFactorModalSheet(
+                    mesh: mesh,
+                    username: mesh.pendingTOTPUsername.isEmpty ? authUsername : mesh.pendingTOTPUsername,
+                    onSubmitCode: { code in
+                        submitMeshTOTPCode(code)
+                    },
+                    onCancel: {
+                        mesh.cancelTOTPChallenge()
+                    }
+                )
+                .transition(.opacity)
+            }
         }
         .background(SettingsPalette.canvas)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shareCreatorPresented)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: mesh.isTOTPModalPresented)
+        .onChange(of: mesh.status.loggedIn) { _, isLoggedIn in
+            if isLoggedIn {
+                authPassword = ""
+            }
+        }
         .onAppear {
             selfCustomRulesText = MeshSubnetPolicy.formatRules(mesh.status.selfPolicy.subnetPolicy.allowedRules)
             if !mesh.redeemCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

@@ -171,77 +171,15 @@ extension MeshNetworkView {
     }
 
     var loginCard: some View {
-        SettingsInspectorGroup("登录协调服务器") {
-            SettingsInspectorRow("服务器地址") {
-                HStack(spacing: 6) {
-                    SettingsTextInput(title: "https://api.sshmon.com", text: $mesh.serverURLInput, monospaced: true)
-                        .frame(width: 240)
-                    Button("默认") { mesh.serverURLInput = MeshDaemonController.defaultServerURL }
-                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                    Button("本地") { mesh.serverURLInput = MeshDaemonController.localDevServerURL }
-                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                }
-            }
-
-            SettingsCardDivider()
-
-            SettingsInspectorRow("接入模式") {
-                SettingsSegmentedBar(
-                    options: [
-                        (label: "账号登录", value: false),
-                        (label: "注册新账号", value: true)
-                    ],
-                    selection: $isRegisterMode
-                )
-                .frame(width: 196)
-            }
-
-            SettingsCardDivider()
-
-            HStack(alignment: .top, spacing: 12) {
-                SettingsField(title: "用户名") {
-                    SettingsTextInput(title: "admin / ops", text: $authUsername, monospaced: true)
-                        .onSubmit { authenticateNow() }
-                }
-                SettingsField(title: "密码") {
-                    SettingsPasswordInput(text: $authPassword, onSubmit: { authenticateNow() })
-                }
-                SettingsField(title: "本机名称") {
-                    SettingsTextInput(title: "MacBook Pro", text: $authDeviceName)
-                        .onSubmit { authenticateNow() }
-                }
-            }
-            .padding(.top, 4)
-
-            if !isRegisterMode && (mesh.totpRequiredForLogin || showTOTPField) {
-                SettingsField(title: "两步验证码（6 位动态码或恢复码）") {
-                    SettingsTextInput(title: "123456 / ABCD-EFGH", text: $authTOTPCode, monospaced: true)
-                        .onSubmit { authenticateNow() }
-                }
-                .padding(.top, 4)
-            }
-
-            HStack {
-                Text(isRegisterMode ? "密码至少 8 位 · 本机生成独立 Ed25519 密钥对，私钥永不上传。" : "QUIC TLS 1.3 双向公钥绑定 · 私钥永不离开本机。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(SettingsPalette.tertiaryText)
-                Spacer()
-                if !isRegisterMode && !mesh.totpRequiredForLogin && !showTOTPField {
-                    Button("输入 2FA 动态码") {
-                        showTOTPField = true
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                }
-                Button(mesh.isBusy ? "正在连接…" : (isRegisterMode ? "注册并接入" : "登录并接入")) {
-                    authenticateNow()
-                }
-                .buttonStyle(SettingsPrimaryButtonStyle())
-                .disabled(mesh.isBusy)
-            }
-            .padding(.top, 6)
-        }
+        MeshAuthFormSection(
+            mesh: mesh,
+            isRegisterMode: $isRegisterMode,
+            username: $authUsername,
+            password: $authPassword,
+            deviceName: $authDeviceName,
+            showsInlineSubmitRow: true,
+            onSubmit: authenticateNow
+        )
     }
 
     var quickRedeemStrip: some View {
@@ -252,6 +190,7 @@ extension MeshNetworkView {
                 prompt: Text("输入 SM-XXXX-XXXX 快速接入他人共享设备…").foregroundStyle(SettingsPalette.tertiaryText)
             )
             .textFieldStyle(.plain)
+            .autocorrectionDisabled(true)
             .font(.system(size: 12, design: mesh.redeemCodeInput.isEmpty ? .default : .monospaced))
             .focused($inlineRedeemFocused)
             .modifier(SettingsInputBorder(focused: inlineRedeemFocused))
@@ -272,19 +211,35 @@ extension MeshNetworkView {
     func authenticateNow() {
         NSApp.keyWindow?.makeFirstResponder(nil)
         let pwd = authPassword
-        let code = authTOTPCode
         Task { @MainActor in
             await mesh.authenticate(
                 isRegister: isRegisterMode,
                 username: authUsername,
                 password: pwd,
-                totpCode: code,
-                deviceName: authDeviceName
+                totpCode: "",
+                deviceName: authDeviceName,
+                origin: .meshCenter
             )
             if mesh.status.loggedIn {
                 authPassword = ""
-                authTOTPCode = ""
-                showTOTPField = false
+            }
+        }
+    }
+
+    func submitMeshTOTPCode(_ code: String) {
+        let user = authUsername
+        let pwd = authPassword
+        let dev = authDeviceName
+        Task { @MainActor in
+            await mesh.submitTOTPChallenge(
+                code: code,
+                fallbackUsername: user,
+                fallbackPassword: pwd,
+                fallbackDeviceName: dev,
+                origin: .meshCenter
+            )
+            if mesh.status.loggedIn {
+                authPassword = ""
             }
         }
     }

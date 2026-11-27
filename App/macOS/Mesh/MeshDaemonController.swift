@@ -11,6 +11,18 @@ import SSHMonSSHMac
 @MainActor
 @Observable
 final class MeshDaemonController {
+    enum TOTPChallengeOrigin: Equatable, Sendable {
+        case unspecified
+        case meshCenter
+        case sidebarAccountSheet
+    }
+
+    struct PendingTOTPContext: Equatable {
+        var username: String
+        var password: String
+        var deviceName: String
+    }
+
     static let defaultServerURL = "https://api.sshmon.com"
     private static let legacyDefaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
@@ -23,6 +35,10 @@ final class MeshDaemonController {
     var bannerMessage = ""
     var bannerIsError = false
     var totpRequiredForLogin = false
+    var isTOTPModalPresented = false
+    var totpModalError = ""
+    var pendingTOTPUsername = ""
+    var totpChallengeOrigin: TOTPChallengeOrigin = .unspecified
     var latestCreatedShare: MeshShareCodeInfo?
     var serverURLInput: String {
         didSet {
@@ -87,6 +103,7 @@ final class MeshDaemonController {
     @ObservationIgnored var isSettingsVisible = false
     @ObservationIgnored var isShuttingDown = false
     @ObservationIgnored var sleepAssertionID: IOPMAssertionID = IOPMAssertionID(0)
+    @ObservationIgnored var pendingTOTPContext: PendingTOTPContext?
 
     init(isDemo: Bool,
          autoLaunchDaemon: Bool = true,
@@ -287,86 +304,6 @@ final class MeshDaemonController {
         updateSleepAssertion()
         updatePollingLoop()
         updateSnapshotSyncLoop()
-    }
-
-    // MARK: - Authentication
-
-    func authenticate(isRegister: Bool, username: String, password: String, totpCode: String = "", deviceName: String) async {
-        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let validServer = MeshShareLinkParser.validateServerURL(serverURLInput) else {
-            let trimmedURL = serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if trimmedURL.hasPrefix("http://") {
-                setBanner("安全拦截：公网协调服务器必须使用 https:// 加密协议（仅本机 127.0.0.1 调试允许 http://）。", isError: true)
-            } else {
-                setBanner("协调服务器地址无效，请输入完整的 https:// 服务器地址。", isError: true)
-            }
-            return
-        }
-        guard !cleanUser.isEmpty else {
-            setBanner("请输入组网账号用户名。", isError: true)
-            return
-        }
-        guard !password.isEmpty else {
-            setBanner("请输入登录密码。", isError: true)
-            return
-        }
-        if isRegister && password.count < 8 {
-            setBanner("安全策略要求：新账号密码长度至少为 8 位字符。", isError: true)
-            return
-        }
-        let resolvedDevice = deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? Self.defaultDeviceName()
-            : deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if isDemo {
-            var next = Self.makeDemoStatus()
-            next.serverUrl = validServer
-            next.user?.username = cleanUser
-            status = next
-            totpRequiredForLogin = false
-            setBanner("演示模式：已切换账号预览为 @\(cleanLabel(cleanUser))。", isError: false)
-            return
-        }
-
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
-
-        do {
-            let next = isRegister
-                ? try await client.register(serverURL: validServer, username: cleanUser, password: password, deviceName: resolvedDevice)
-                : try await client.loginWithTOTP(serverURL: validServer, username: cleanUser, password: password, totpCode: totpCode, deviceName: resolvedDevice, timeout: 20)
-            serverURLInput = validServer
-            totpRequiredForLogin = false
-            applyStatus(next)
-            triggerLocalNetworkAuthorizationIfNeeded()
-            setBanner(isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。", isError: false)
-        } catch {
-            let msg = cleanLabel(error.localizedDescription)
-            if !isRegister && (msg.contains("两步验证") || msg.contains("2FA") || msg.lowercased().contains("totp")) {
-                totpRequiredForLogin = true
-            }
-            setBanner(msg, isError: true)
-        }
-    }
-
-    func logout() async {
-        if isDemo {
-            status.loggedIn = false
-            status.signalConnected = false
-            setBanner("演示模式：已退出组网预览会话。", isError: false)
-            return
-        }
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let next = try await client.logout()
-            latestCreatedShare = nil
-            applyStatus(next)
-            setBanner("已退出组网账号并断开所有对端隧道。", isError: false)
-        } catch {
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
-        }
     }
 
     func setBanner(_ text: String, isError: Bool) {

@@ -20,14 +20,28 @@ struct PasteableSecureField: NSViewRepresentable {
         self.bordered = bordered; self.onFocusChange = onFocusChange
     }
 
+    nonisolated static func sanitize(_ raw: String) -> String {
+        guard raw.utf8.contains(0x0D) || raw.utf8.contains(0x0A) else { return raw }
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(raw.unicodeScalars.count)
+        for scalar in raw.unicodeScalars where scalar != "\r" && scalar != "\n" {
+            scalars.append(scalar)
+        }
+        return String(scalars)
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+
     func makeNSView(context: Context) -> SecureEditor {
         let field = SecureEditor()
         field.delegate = context.coordinator
         field.font = .systemFont(ofSize: NSFont.systemFontSize)
-        field.isEditable = true; field.isSelectable = true
-        field.isBezeled = bordered; field.bezelStyle = .roundedBezel
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = bordered
+        field.bezelStyle = .roundedBezel
         field.drawsBackground = bordered
+        field.configureSingleLinePasswordBehavior()
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if autofocus {
@@ -38,43 +52,83 @@ struct PasteableSecureField: NSViewRepresentable {
         }
         return field
     }
+
     func updateNSView(_ field: SecureEditor, context: Context) {
         context.coordinator.owner = self
+        field.configureSingleLinePasswordBehavior()
         field.placeholderAttributedString = NSAttributedString(string: title,
             attributes: [.foregroundColor: NSColor(name: nil) { appearance in
                 NSColor(white: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.72 : 0.38, alpha: 1)
             }])
         field.setAccessibilityLabel(title)
         field.isEnabled = isEnabled
-        if field.stringValue != text {
-            field.stringValue = text
-            field.currentEditor()?.string = text
+        let clean = Self.sanitize(text)
+        if field.stringValue != clean {
+            field.stringValue = clean
+            field.currentEditor()?.string = clean
         }
     }
+
     static func dismantleNSView(_ field: SecureEditor, coordinator: Coordinator) {
         field.stringValue = ""; field.currentEditor()?.string = ""; field.delegate = nil
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var owner: PasteableSecureField
         init(_ owner: PasteableSecureField) { self.owner = owner }
+
+        func syncText(from field: NSTextField) {
+            let raw = field.currentEditor()?.string ?? field.stringValue
+            let clean = PasteableSecureField.sanitize(raw)
+            if field.stringValue != clean {
+                field.stringValue = clean
+            }
+            if let editor = field.currentEditor(), editor.string != clean {
+                let previous = editor.selectedRange
+                editor.string = clean
+                let clamped = min(previous.location, (clean as NSString).length)
+                editor.selectedRange = NSRange(location: clamped, length: 0)
+            }
+            if owner.text != clean {
+                owner.text = clean
+            }
+        }
+
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
-            owner.text = field.stringValue
+            syncText(from: field)
         }
-        func controlTextDidBeginEditing(_ notification: Notification) { owner.onFocusChange?(true) }
-        func controlTextDidEndEditing(_ notification: Notification) { owner.onFocusChange?(false) }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            owner.onFocusChange?(true)
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            if let field = notification.object as? NSTextField {
+                syncText(from: field)
+            }
+            owner.onFocusChange?(false)
+        }
+
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             if selector == #selector(NSTextView.insertNewline(_:)), let submit = owner.onSubmit {
-                submit(); return true
+                if let field = control as? NSTextField {
+                    syncText(from: field)
+                }
+                submit()
+                return true
             }
             return false
         }
     }
 
     final class SecureEditor: NSSecureTextField {
+        var pasteboard: NSPasteboard = .general
+
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
+            configureSingleLinePasswordBehavior()
             let actions = NSMenu()
             let paste = NSMenuItem(title: "粘贴", action: #selector(pastePassword(_:)), keyEquivalent: "")
             paste.target = self; actions.addItem(paste)
@@ -82,7 +136,20 @@ struct PasteableSecureField: NSViewRepresentable {
             select.target = self; actions.addItem(select)
             menu = actions
         }
-        required init?(coder: NSCoder) { super.init(coder: coder) }
+
+        required init?(coder: NSCoder) {
+            super.init(coder: coder)
+            configureSingleLinePasswordBehavior()
+        }
+
+        func configureSingleLinePasswordBehavior() {
+            usesSingleLineMode = true
+            cell?.wraps = false
+            cell?.isScrollable = true
+            lineBreakMode = .byClipping
+            contentType = .password
+        }
+
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
             guard currentEditor() != nil, modifiers == .command else { return super.performKeyEquivalent(with: event) }
@@ -92,11 +159,26 @@ struct PasteableSecureField: NSViewRepresentable {
             default: return super.performKeyEquivalent(with: event)
             }
         }
-        @objc private func pastePassword(_ sender: Any?) {
+
+        @objc func pastePassword(_ sender: Any?) {
             guard isEnabled, isEditable else { return }
             window?.makeFirstResponder(self)
-            currentEditor()?.paste(sender)
+            if let raw = pasteboard.string(forType: .string) {
+                let clean = PasteableSecureField.sanitize(raw)
+                if let textView = currentEditor() as? NSTextView {
+                    textView.insertText(clean, replacementRange: textView.selectedRange())
+                } else {
+                    stringValue = clean
+                }
+            } else {
+                currentEditor()?.paste(sender)
+            }
+            let clean = PasteableSecureField.sanitize(currentEditor()?.string ?? stringValue)
+            if stringValue != clean { stringValue = clean }
+            if let editor = currentEditor(), editor.string != clean { editor.string = clean }
+            (delegate as? Coordinator)?.syncText(from: self)
         }
+
         @objc private func selectPassword(_ sender: Any?) {
             guard isEnabled else { return }
             window?.makeFirstResponder(self); selectText(sender)
