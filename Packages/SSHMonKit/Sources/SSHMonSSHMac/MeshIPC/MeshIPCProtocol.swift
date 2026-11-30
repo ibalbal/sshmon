@@ -66,6 +66,8 @@ public protocol MeshIPCClientProtocol: Sendable {
     func trustPeerKey(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse
     func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse
+    /// `GET /v1/host-ssh/probe?port=<n>` — checks this Mac's own loopback Remote Login (`sshd`).
+    func probeHostSSH(port: Int, timeout: TimeInterval) async throws -> MeshHostSSHProbeResult
 }
 
 public extension MeshIPCClientProtocol {
@@ -151,6 +153,15 @@ public extension MeshIPCClientProtocol {
 
     func createWatchToken() async throws -> MeshWatchTokenResponse {
         try await createWatchToken(timeout: 15)
+    }
+
+    /// Older daemons without the endpoint surface a clear unavailable error instead of guessing.
+    func probeHostSSH(port: Int, timeout: TimeInterval = 5) async throws -> MeshHostSSHProbeResult {
+        throw MeshIPCError.apiError(statusCode: 404, message: "当前组网引擎版本不支持本机 SSH 探测。")
+    }
+
+    func probeHostSSH(port: Int = MeshHostSSHPort.defaultPort) async throws -> MeshHostSSHProbeResult {
+        try await probeHostSSH(port: port, timeout: 5)
     }
 }
 #endif

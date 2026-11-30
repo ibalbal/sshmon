@@ -5,22 +5,57 @@ import SSHMonSSHMac
 extension MeshDaemonController {
     // MARK: - Self Policy, Peers & Shares
 
-    func updateSelfPolicy(_ nextPolicy: MeshNodeSelfPolicy) async {
-        let enablingPTY = nextPolicy.allowHostPTY && !status.selfPolicy.allowHostPTY
-        let enablingConnector = nextPolicy.actAsConnector && !status.selfPolicy.actAsConnector
-        if enablingPTY || enablingConnector {
-            let authReason = enablingPTY
-                ? "开启本机直连终端授信需要验证你的 Mac 管理员/登录身份"
-                : "开启本机作为局域网穿透入口需要验证你的 Mac 管理员/登录身份"
+    /// Owner-authentication reason required to apply `nextPolicy`, or `nil` when the change only
+    /// narrows exposure. Enabling `allowHostPTY` / `allowHostSSH` / `actAsConnector`, or changing the
+    /// effective Remote Login port while `allowHostSSH` stays enabled, always needs Touch ID / password.
+    static func ownerAuthenticationReason(from current: MeshNodeSelfPolicy, to next: MeshNodeSelfPolicy) -> String? {
+        if next.allowHostPTY && !current.allowHostPTY {
+            return "开启本机直连终端授信需要验证你的 Mac 管理员/登录身份"
+        }
+        if next.allowHostSSH && !current.allowHostSSH {
+            return "开启经组网隧道连接本机 SSH 需要验证你的 Mac 管理员/登录身份"
+        }
+        if next.allowHostSSH && current.allowHostSSH && next.effectiveHostSSHPort != current.effectiveHostSSHPort {
+            return "修改本机 SSH 隧道端口需要验证你的 Mac 管理员/登录身份"
+        }
+        if next.actAsConnector && !current.actAsConnector {
+            return "开启本机作为局域网穿透入口需要验证你的 Mac 管理员/登录身份"
+        }
+        return nil
+    }
+
+    func updateSelfPolicy(_ requestedPolicy: MeshNodeSelfPolicy) async {
+        let nextPolicy = requestedPolicy
+        guard nextPolicy.hostSSHPort == 0 || MeshHostSSHPort.isValid(nextPolicy.hostSSHPort) else {
+            setBanner("本机 SSH 端口应为 1–65535。", isError: true)
+            policyRefreshToken &+= 1
+            return
+        }
+        if let authReason = Self.ownerAuthenticationReason(from: status.selfPolicy, to: nextPolicy) {
+            let enablingPTY = nextPolicy.allowHostPTY && !status.selfPolicy.allowHostPTY
+            let touchesHostSSH = nextPolicy.allowHostSSH
+                && (!status.selfPolicy.allowHostSSH || nextPolicy.effectiveHostSSHPort != status.selfPolicy.effectiveHostSSHPort)
+            let deniedMessage: String
+            let cancelledMessage: String
+            if enablingPTY {
+                deniedMessage = "未通过身份验证，本机直连终端授信保持关闭。"
+                cancelledMessage = "身份验证已取消或失败，本机直连终端授信保持关闭。"
+            } else if touchesHostSSH {
+                deniedMessage = "未通过身份验证，本机 SSH 隧道设置保持不变。"
+                cancelledMessage = "身份验证已取消或失败，本机 SSH 隧道设置保持不变。"
+            } else {
+                deniedMessage = "未通过身份验证，内网穿透入口保持关闭。"
+                cancelledMessage = "身份验证已取消或失败，内网穿透入口保持关闭。"
+            }
             do {
                 let approved = try await ownerAuthenticator(authReason)
                 guard approved else {
-                    setBanner(enablingPTY ? "未通过身份验证，本机直连终端授信保持关闭。" : "未通过身份验证，内网穿透入口保持关闭。", isError: true)
+                    setBanner(deniedMessage, isError: true)
                     policyRefreshToken &+= 1
                     return
                 }
             } catch {
-                setBanner(enablingPTY ? "身份验证已取消或失败，本机直连终端授信保持关闭。" : "身份验证已取消或失败，内网穿透入口保持关闭。", isError: true)
+                setBanner(cancelledMessage, isError: true)
                 policyRefreshToken &+= 1
                 return
             }
@@ -43,9 +78,35 @@ extension MeshDaemonController {
             let next = try await client.updateSelfPolicy(nextPolicy)
             applyStatus(next)
             setBanner("本机授信与内网入口策略已更新并实时同步。", isError: false)
+            if next.selfPolicy.allowHostSSH {
+                Task { [weak self] in await self?.probeHostSSH() }
+            }
         } catch {
             setBanner(cleanLabel(error.localizedDescription), isError: true)
             policyRefreshToken &+= 1
+        }
+    }
+
+    /// Probes this Mac's own loopback Remote Login (`sshd`) via `GET /v1/host-ssh/probe`.
+    @discardableResult
+    func probeHostSSH(port explicitPort: Int? = nil) async -> MeshHostSSHProbeResult? {
+        let port = MeshHostSSHPort.effective(explicitPort ?? status.selfPolicy.hostSSHPort)
+        if isDemo {
+            let demo = MeshHostSSHProbeResult(reachable: true, port: port, banner: "SSH-2.0-OpenSSH_9.8", error: "")
+            hostSSHProbe = demo
+            return demo
+        }
+        guard !isProbingHostSSH else { return hostSSHProbe }
+        isProbingHostSSH = true
+        defer { isProbingHostSSH = false }
+        do {
+            let result = try await client.probeHostSSH(port: port, timeout: 5)
+            hostSSHProbe = result
+            return result
+        } catch {
+            let failure = MeshHostSSHProbeResult(reachable: false, port: port, banner: "", error: cleanLabel(error.localizedDescription))
+            hostSSHProbe = failure
+            return failure
         }
     }
 
@@ -258,11 +319,12 @@ extension MeshDaemonController {
     func createShare(note: String,
                      allowHostMetrics: Bool,
                      allowHostPTY: Bool,
+                     allowHostSSH: Bool = false,
                      subnetPolicy: MeshSubnetPolicy,
                      maxUses: Int,
                      expiresInSeconds: Int64) async {
-        guard allowHostMetrics || allowHostPTY || subnetPolicy.mode != .none else {
-            setBanner("请至少勾选一项共享权限（本机监控、本机终端或内网访问范围）。", isError: true)
+        guard allowHostMetrics || allowHostPTY || allowHostSSH || subnetPolicy.mode != .none else {
+            setBanner("请至少勾选一项共享权限（本机监控、本机终端、本机 SSH 或内网访问范围）。", isError: true)
             return
         }
 
@@ -280,6 +342,7 @@ extension MeshDaemonController {
                 allowHostMetrics: allowHostMetrics,
                 allowHostPTY: allowHostPTY,
                 subnetPolicy: subnetPolicy,
+                allowHostSSH: allowHostSSH,
                 maxUses: maxUses,
                 usedCount: 0,
                 maxSessions: 0,
@@ -302,7 +365,8 @@ extension MeshDaemonController {
             subnetPolicy: subnetPolicy,
             maxUses: maxUses,
             maxSessions: 0,
-            expiresInSeconds: expiresInSeconds
+            expiresInSeconds: expiresInSeconds,
+            allowHostSSH: allowHostSSH
         )
         do {
             let created = try await client.createShare(req)

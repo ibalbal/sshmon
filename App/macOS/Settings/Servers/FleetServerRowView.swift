@@ -71,6 +71,15 @@ struct FleetServerRowView: View {
             } else {
                 base = lang.tr("组网节点 · 免 SSHD")
             }
+        } else if server.usesPeerHostSSH {
+            let userPrefix = server.username.isEmpty ? "" : "\(server.username) · "
+            let portSuffix = server.port == 22 ? "" : ":\(String(server.port))"
+            let baseHostSSH = "\(userPrefix)\(lang.tr("本机 SSH 隧道"))\(portSuffix)"
+            guard let peer = boundMeshPeer, peer.node.online else { return baseHostSSH }
+            let rttPart = peer.rttMillis > 0 ? " · \(peer.rttMillis) ms" : ""
+            if peer.linkType == .direct { return "\(baseHostSSH) · \(lang.tr("已直连"))\(rttPart)" }
+            if peer.linkType == .relay { return "\(baseHostSSH) · \(lang.tr("中继"))\(rttPart)" }
+            return baseHostSSH
         } else if let demo = demoProfile {
             base = demo.endpoint.replacingOccurrences(of: ":22", with: "")
         } else if server.username.isEmpty {

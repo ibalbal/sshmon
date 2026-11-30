@@ -141,6 +141,8 @@ public struct MobileNativeSSHConnectionPayload: Codable, Sendable {
     public var timeoutSeconds: Int
     public var bypassTUN: Bool
     public var peerNodeId: String?
+    /// `"HOST_SSH"` routes via the peer's own loopback `sshd` (host/port ignored by Go); `nil` = `SUBNET_TCP`.
+    public var peerRoute: String?
     public var jump: MobileNativeSSHJumpPayload?
 
     public init(
@@ -155,6 +157,7 @@ public struct MobileNativeSSHConnectionPayload: Codable, Sendable {
         timeoutSeconds: Int = 15,
         bypassTUN: Bool = false,
         peerNodeId: String? = nil,
+        peerRoute: String? = nil,
         jump: MobileNativeSSHJumpPayload? = nil
     ) {
         self.serverId = serverId
@@ -168,6 +171,7 @@ public struct MobileNativeSSHConnectionPayload: Codable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.bypassTUN = bypassTUN
         self.peerNodeId = (peerNodeId?.isEmpty == false) ? peerNodeId : nil
+        self.peerRoute = (self.peerNodeId != nil && peerRoute?.isEmpty == false) ? peerRoute : nil
         self.jump = jump
     }
 }

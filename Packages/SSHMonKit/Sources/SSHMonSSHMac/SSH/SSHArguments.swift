@@ -25,6 +25,10 @@ package enum SSHArguments {
         func shellQuote(_ literal: String) -> String {
             "'" + literal.replacingOccurrences(of: "%", with: "%%").replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
+        if value.usesPeerHostSSH {
+            // HOST_SSH: the peer only ever dials its own loopback sshd; no client-chosen target.
+            return "\(shellQuote(netdPath)) dial-host-ssh --control-socket \(shellQuote(controlSocket)) --peer \(shellQuote(peerNodeID))"
+        }
         return "\(shellQuote(netdPath)) dial-tcp --control-socket \(shellQuote(controlSocket)) --peer \(shellQuote(peerNodeID)) --target '%h:%p'"
     }
 

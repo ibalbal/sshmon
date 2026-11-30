@@ -31,6 +31,7 @@ extension MeshNetworkView {
         #if !SSHMON_MAS
         capabilityLabels.append(policy.allowHostPTY ? "直连终端已开放" : "直连终端锁定")
         #endif
+        if policy.allowHostSSH { capabilityLabels.append("本机 SSH 已开放") }
         if policy.actAsConnector { capabilityLabels.append("内网入口已开启") }
 
         let statusSummary: LocalizedStringKey = mesh.status.signalConnected
@@ -222,12 +223,16 @@ extension MeshNetworkView {
         let upgrading = mesh.upgradingNodeIDs.contains(node.id)
         let upgradeFeedback = peerUpgradeFeedback[node.id]
         let alreadyAddedSelf = model.servers.contains { $0.peerNodeID == node.id && $0.isPeerSelfHost }
+        let alreadyAddedHostSSH = model.servers.contains { $0.peerNodeID == node.id && $0.usesPeerHostSSH }
+        // Zero-SSHD peer-self entries need monitoring or PTY; HOST_SSH-only peers get an SSH entry instead.
+        let offersPeerSelfEntry = node.allowHostPTY || (node.allowHostMetrics && !node.allowHostSSH)
 
         let lang = AppLanguageStore.shared
         let ownerText = node.isSharedWithMe ? lang.trFormat("来自 @%@", cleanLabel(node.ownerUsername)) : lang.tr("我的设备")
         let caps = [
             node.allowHostMetrics ? lang.tr("可监控") : nil,
             node.allowHostPTY ? lang.tr("可终端") : nil,
+            node.allowHostSSH ? lang.tr("本机 SSH") : nil,
             node.canActAsSubnetEntry ? (!node.lanSubnets.isEmpty ? lang.trFormat("内网 %@", node.lanSubnets[0]) : lang.tr("内网入口")) : nil
         ].compactMap { $0 }.joined(separator: " · ")
 
@@ -280,12 +285,19 @@ extension MeshNetworkView {
                     Button("批准入网") { Task { await mesh.approvePeerNode(nodeID: node.id, approved: true) } }
                         .buttonStyle(SettingsPrimaryButtonStyle()).controlSize(.small).disabled(mesh.isBusy)
                 } else {
-                    if node.allowHostMetrics || node.allowHostPTY {
+                    if offersPeerSelfEntry {
                         Button(alreadyAddedSelf ? "已在列表" : "加入列表") {
                             model.addOrSelectPeerSelfServer(node)
                         }
                         .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                         .help(alreadyAddedSelf ? "在服务器列表中定位此设备（按需手动开启监控）" : "将此远端设备加入服务器列表（默认不自动开启监控）")
+                    }
+                    if node.canUseHostSSH {
+                        Button(alreadyAddedHostSSH ? "SSH 已在列表" : "经 SSH 连接") {
+                            model.addOrSelectPeerHostSSHServer(node)
+                        }
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                        .help("经组网加密隧道连接该 Mac 的「远程登录」SSH，使用其登录账号获得完整终端与 SFTP")
                     }
                     if node.canActAsSubnetEntry {
                         Button("内网建连") { model.beginAddingServerViaPeer(node.id) }
@@ -318,29 +330,5 @@ extension MeshNetworkView {
         .frame(height: 60)
         .background(isHovered ? SettingsPalette.hover : .clear)
         .onHover { hoveredPeerID = $0 ? node.id : (hoveredPeerID == node.id ? nil : hoveredPeerID) }
-    }
-
-    private func triggerPeerDirectUpgrade(nodeID: String) {
-        guard !mesh.upgradingNodeIDs.contains(nodeID) else { return }
-        peerUpgradeFeedback.removeValue(forKey: nodeID)
-        Task { @MainActor in
-            let startedAt = ContinuousClock.now
-            let outcome = await mesh.performDirectUpgrade(nodeID: nodeID)
-            let elapsed = ContinuousClock.now - startedAt
-            if elapsed < .milliseconds(400) {
-                try? await Task.sleep(for: .milliseconds(400) - elapsed)
-            }
-            if outcome.isDirect {
-                peerUpgradeFeedback[nodeID] = .succeeded(rttMillis: outcome.rttMillis)
-                try? await Task.sleep(for: .milliseconds(2_200))
-                if case .succeeded = peerUpgradeFeedback[nodeID] { peerUpgradeFeedback.removeValue(forKey: nodeID) }
-            } else {
-                let notice = outcome.message.map { AppLanguageStore.shared.tr($0) }
-                    ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
-                peerUpgradeFeedback[nodeID] = .fallback(notice)
-                try? await Task.sleep(for: .milliseconds(4_500))
-                if case .fallback = peerUpgradeFeedback[nodeID] { peerUpgradeFeedback.removeValue(forKey: nodeID) }
-            }
-        }
     }
 }

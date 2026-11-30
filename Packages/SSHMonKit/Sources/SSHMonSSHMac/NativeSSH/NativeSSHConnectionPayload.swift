@@ -47,7 +47,11 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
     public var timeoutSeconds: Int
     public var bypassTUN: Bool
     public var peerNodeId: String?
+    /// `"HOST_SSH"` dials the peer's own loopback `sshd` via `StreamHostSSH`; `nil` keeps `SUBNET_TCP`.
+    public var peerRoute: String?
     public var jump: NativeSSHJumpPayload?
+
+    public static let hostSSHPeerRoute = "HOST_SSH"
 
     public init(
         serverId: String,
@@ -63,6 +67,7 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
         timeoutSeconds: Int = 30,
         bypassTUN: Bool = false,
         peerNodeId: String? = nil,
+        peerRoute: String? = nil,
         jump: NativeSSHJumpPayload? = nil
     ) {
         self.serverId = serverId
@@ -78,6 +83,7 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.bypassTUN = bypassTUN
         self.peerNodeId = peerNodeId
+        self.peerRoute = peerRoute
         self.jump = jump
     }
 
@@ -207,6 +213,7 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
             timeoutSeconds: effectiveConfig.connectionTimeoutSeconds,
             bypassTUN: effectiveConfig.bypassTUN && effectiveConfig.peerNodeID == nil,
             peerNodeId: effectiveConfig.peerNodeID,
+            peerRoute: effectiveConfig.usesPeerHostSSH ? Self.hostSSHPeerRoute : nil,
             jump: jumpPayload
         )
     }

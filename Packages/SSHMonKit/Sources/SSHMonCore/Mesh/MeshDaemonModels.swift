@@ -236,3 +236,38 @@ public struct MeshAPIErrorResponse: Codable, Equatable, Sendable {
         totpRequired = try c.decodeIfPresent(Bool.self, forKey: .totpRequired) ?? false
     }
 }
+
+// MARK: - HOST_SSH (macOS Remote Login) Local Probe
+
+/// Response of `GET /v1/host-ssh/probe?port=<n>`: whether this Mac's own loopback `sshd`
+/// (System Settings › General › Sharing › Remote Login) answers with an `SSH-2.0` banner.
+public struct MeshHostSSHProbeResult: Codable, Equatable, Sendable {
+    public var reachable: Bool
+    public var port: Int
+    public var banner: String
+    public var error: String
+
+    public init(reachable: Bool = false, port: Int = MeshHostSSHPort.defaultPort, banner: String = "", error: String = "") {
+        self.reachable = reachable
+        self.port = port
+        self.banner = banner
+        self.error = error
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reachable, port, banner, error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reachable = try c.decodeIfPresent(Bool.self, forKey: .reachable) ?? false
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? MeshHostSSHPort.defaultPort
+        banner = try c.decodeIfPresent(String.self, forKey: .banner) ?? ""
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+    }
+
+    /// Query path for the local control API (port is clamped to the valid range).
+    public static func probePath(port: Int) -> String {
+        "/v1/host-ssh/probe?port=\(MeshHostSSHPort.effective(port))"
+    }
+}

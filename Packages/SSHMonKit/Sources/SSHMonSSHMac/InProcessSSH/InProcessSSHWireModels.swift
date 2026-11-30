@@ -230,9 +230,14 @@ struct InProcessOpenSFTPRequest: Encodable, Sendable {
 }
 
 enum InProcessWireHelper {
+    /// Mobile/in-process `TransportMode` for the sandbox-compliant peer `HOST_SSH` tunnel.
+    static let hostSSHTransport = "mesh_host_ssh"
+
     static func transportMode(for configuration: SSHConnectionConfiguration) -> String {
         if configuration.jumpHost != nil { return "jump" }
-        if let peer = configuration.peerNodeID, !peer.isEmpty { return "mesh_subnet" }
+        if let peer = configuration.peerNodeID, !peer.isEmpty {
+            return configuration.usesPeerHostSSH ? hostSSHTransport : "mesh_subnet"
+        }
         return "direct"
     }
 

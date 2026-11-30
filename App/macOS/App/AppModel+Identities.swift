@@ -432,14 +432,17 @@ extension AppModel {
             let peer = meshController.peer(for: peerID); let online = peer?.node.online ?? false; let isDirect = peer?.linkType == .direct
             let peerRtt = (peer?.rttMillis ?? 0) > 0 ? Int(peer!.rttMillis) : nil
             let tcpFail = failedKind == .tcp; let tgtFail = failedKind != nil && !tcpFail
+            let isHostSSH = draft.usesPeerHostSSH
+            let remoteLoginLabel = AppLanguageStore.shared.tr("远程登录")
+            let hostSSHSub = effUser.isEmpty ? "\(remoteLoginLabel) :\(draft.port)" : "\(effUser)@\(remoteLoginLabel) :\(draft.port)"
             let nodes = [
                 TopologyHopNode(id: "local", role: .localMac, title: "本机 Mac", subtitle: "QUIC 组网", health: .active),
-                TopologyHopNode(id: "mesh", role: .meshGateway(online: online, isDirect: isDirect), title: peer?.node.displayName ?? peerID, subtitle: online ? "组网入口在线" : "节点当前离线", badge: isDirect ? "已直连" : (peer?.linkType == .relay ? "中继连通" : "未连接"), health: online ? (isDirect ? .healthy : .warning) : .warning),
-                TopologyHopNode(id: "target", role: .targetServer, title: draft.name.isEmpty ? (rawHost.isEmpty ? "内网目标" : rawHost) : draft.displayName, subtitle: targetAddr, badge: targetBadge, health: tcpFail ? .unreachable : (tgtFail ? .failed : (ok ? .healthy : .neutral)))
+                TopologyHopNode(id: "mesh", role: .meshGateway(online: online, isDirect: isDirect), title: peer?.node.displayName ?? peerID, subtitle: online ? (isHostSSH ? "本机 SSH 隧道在线" : "组网入口在线") : "节点当前离线", badge: isDirect ? "已直连" : (peer?.linkType == .relay ? "中继连通" : "未连接"), health: online ? (isDirect ? .healthy : .warning) : .warning),
+                TopologyHopNode(id: "target", role: .targetServer, title: draft.name.isEmpty ? (isHostSSH ? "对端本机 SSH" : (rawHost.isEmpty ? "内网目标" : rawHost)) : draft.displayName, subtitle: isHostSSH ? hostSSHSub : targetAddr, badge: targetBadge, health: tcpFail ? .unreachable : (tgtFail ? .failed : (ok ? .healthy : .neutral)))
             ]
             let edges = [
                 TopologyHopEdge(id: "e1", protocolLabel: isDirect ? "P2P" : "中继", latencyMs: peerRtt, health: !online ? .warning : (isDirect ? .healthy : .warning)),
-                TopologyHopEdge(id: "e2", protocolLabel: "子网转发", latencyMs: report?.tcpConnectMs ?? liveRTTMillis, health: isTesting ? .probing : (tcpFail ? .failed : (report != nil ? .healthy : .neutral)))
+                TopologyHopEdge(id: "e2", protocolLabel: isHostSSH ? "本机 SSH" : "子网转发", latencyMs: report?.tcpConnectMs ?? liveRTTMillis, health: isTesting ? .probing : (tcpFail ? .failed : (report != nil ? .healthy : .neutral)))
             ]
             return (nodes, edges)
         }

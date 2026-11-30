@@ -41,10 +41,10 @@ extension AppModel {
 
     func save(server: ServerDefinition, connect: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
         guard !isUpdatingServers, !isShuttingDown else { return }
-        if server.isPeerSelfHost, let peerID = server.peerNodeID, isSelfPeerNodeID(peerID) {
+        if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID, isSelfPeerNodeID(peerID) {
             return
         }
-        if server.isPeerSelfHost, let peerID = server.peerNodeID {
+        if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID {
             clearPeerDismissedFromAutoSync(peerID)
         }
         pendingPeerNodeIDForNewServer = nil
@@ -77,7 +77,7 @@ extension AppModel {
 
     func delete(server: ServerDefinition) {
         guard !isUpdatingServers, !isShuttingDown else { return }
-        if server.isPeerSelfHost, let peerID = server.peerNodeID {
+        if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID {
             markPeerDismissedFromAutoSync(peerID)
         }
         pendingPasswords.discard(for: server.id)

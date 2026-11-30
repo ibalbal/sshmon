@@ -17,9 +17,12 @@ struct SystemAndCrossDevicePageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsCalmHeader(title: "跨端协同与系统") {
-                Text("管理 iPhone 与 Apple Watch 多端实时云同步、登录自启与脱敏配置归档")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(MonitorColor.secondary)
+                HStack(spacing: 8) {
+                    Text("管理 iPhone 与 Apple Watch 多端实时云同步、登录自启与脱敏配置归档")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(MonitorColor.secondary)
+                    SSHMonEditionBadge()
+                }
             }
 
             ScrollView {

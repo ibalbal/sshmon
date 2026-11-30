@@ -88,6 +88,9 @@ final class MeshDaemonController {
     var snapshotSyncError: String = ""
     var currentSnapshotSyncIntervalSeconds: Int = MeshSnapshotReportResponse.defaultIntervalSeconds
     var policyRefreshToken: Int = 0
+    /// Latest `GET /v1/host-ssh/probe` result for this Mac's own Remote Login (`sshd`).
+    var hostSSHProbe: MeshHostSSHProbeResult?
+    var isProbingHostSSH = false
 
     @ObservationIgnored var snapshotCollector: (@MainActor () -> [MeshScalarHostSnapshot])? {
         didSet {
@@ -366,8 +369,8 @@ final class MeshDaemonController {
 
         let wasLoggedIn = status.loggedIn
         let prevSelfID = status.selfNodeId
-        let prevPeerSig = status.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.keyConflict):\($0.node.displayName)" }
-        let nextPeerSig = sanitized.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.keyConflict):\($0.node.displayName)" }
+        let prevPeerSig = status.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.node.allowHostSSH):\($0.node.hostSSHPort):\($0.keyConflict):\($0.node.displayName)" }
+        let nextPeerSig = sanitized.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.node.allowHostSSH):\($0.node.hostSSHPort):\($0.keyConflict):\($0.node.displayName)" }
 
         if status != sanitized { status = sanitized }
         if !sanitized.serverUrl.isEmpty && serverURLInput.isEmpty {

@@ -168,6 +168,10 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         try await request(method: "POST", path: "/v1/watch/token", body: EmptyBody(), timeout: timeout)
     }
 
+    public func probeHostSSH(port: Int = MeshHostSSHPort.defaultPort, timeout: TimeInterval = 5) async throws -> MeshHostSSHProbeResult {
+        try await request(method: "GET", path: MeshHostSSHProbeResult.probePath(port: port), body: Optional<EmptyBody>.none, timeout: timeout)
+    }
+
     // MARK: - HTTP-over-Unix-Socket Transport
 
     struct EmptyBody: Encodable {}

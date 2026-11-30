@@ -116,6 +116,41 @@ extension AppModel {
         save(server: server, connect: false, reveal: false)
     }
 
+    /// Adds (or selects) an SSH server entry that reaches `node`'s own Remote Login through the
+    /// sandbox-compliant `HOST_SSH` Mesh tunnel, prefilled with the peer's advisory login name.
+    func addOrSelectPeerHostSSHServer(_ node: MeshNodeInfo) {
+        guard !meshController.isSelfOrStaleLocalNode(node) else {
+            meshController.setBanner("当前设备为本机节点，无需作为远端服务器加入列表。", isError: false)
+            return
+        }
+        clearPeerDismissedFromAutoSync(node.id)
+        if let existing = servers.first(where: { $0.peerNodeID == node.id && $0.usesPeerHostSSH }) {
+            selectedID = existing.id
+            settingsRoute = .connection
+            return
+        }
+        let server = Self.makePeerHostSSHServer(for: node, id: isDemo ? UUID() : MeshPeerServerUUID.uuid(forNodeID: node.id + "#host-ssh"))
+        save(server: server, connect: false, reveal: false)
+        selectedID = server.id
+        settingsRoute = .connection
+    }
+
+    static func makePeerHostSSHServer(for node: MeshNodeInfo, id: UUID) -> ServerDefinition {
+        ServerDefinition(
+            id: id,
+            name: cleanLabel(node.displayName),
+            host: ServerDefinition.hostSSHPlaceholderHost,
+            port: node.effectiveHostSSHPort,
+            username: node.sanitizedHostSSHUser ?? "",
+            authentication: .password,
+            usesSSHConfig: false,
+            peerNodeID: node.id,
+            isPeerSelfHost: false,
+            sshEngineMode: .native,
+            peerRouteMode: .hostSSH
+        )
+    }
+
     func beginAddingServerViaPeer(_ peerNodeID: String) {
         pendingPeerNodeIDForNewServer = peerNodeID
         selectedID = nil

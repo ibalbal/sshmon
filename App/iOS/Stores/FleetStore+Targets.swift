@@ -4,7 +4,17 @@ import SSHMonPersistence
 import SSHMonShared
 
 extension FleetStore {
-    public func resolveConnectionTarget(for hostID: UUID, daemonStatus: MeshDaemonStatus) -> (
+    /// Why a connection target is being resolved: interactive shells vs. live metrics collection.
+    public enum ConnectionPurpose: Sendable {
+        case terminal
+        case metrics
+    }
+
+    public func resolveConnectionTarget(
+        for hostID: UUID,
+        daemonStatus: MeshDaemonStatus,
+        purpose: ConnectionPurpose = .terminal
+    ) -> (
         title: String,
         subtitle: String,
         transport: MobileChannelTransport,
@@ -12,26 +22,79 @@ extension FleetStore {
         peerNodeID: String?
     )? {
         if let srv = localServers.first(where: { $0.id == hostID }) {
-            return buildTarget(from: srv)
+            return buildTarget(from: srv, daemonStatus: daemonStatus)
         }
         if let peer = daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == hostID }) {
+            let node = peer.node
+            let nodeTitle = node.name.isEmpty ? (node.hostname.isEmpty ? node.id : node.hostname) : node.name
+            // Sandboxed Mac App Store peers refuse zero-SSHD PEER_PTY (`allowHostPTY=false`) but may offer
+            // the HOST_SSH tunnel into their own Remote Login. PEER_METRICS stays preferred for metrics.
+            switch purpose {
+            case .terminal:
+                if !node.allowHostPTY {
+                    guard node.canUseHostSSH else { return nil }
+                    return hostSSHTarget(forPeer: node, title: nodeTitle, daemonStatus: daemonStatus)
+                }
+            case .metrics:
+                if !node.allowHostMetrics {
+                    if node.canUseHostSSH {
+                        return hostSSHTarget(forPeer: node, title: nodeTitle, daemonStatus: daemonStatus)
+                    }
+                    guard node.allowHostPTY else { return nil }
+                }
+            }
             let dummySSH = MobileBridgeSSHConfig(
-                identifier: peer.node.id,
-                host: peer.node.hostname.isEmpty ? peer.node.id : peer.node.hostname,
+                identifier: node.id,
+                host: node.hostname.isEmpty ? node.id : node.hostname,
                 port: 22,
                 timeoutSeconds: 20,
                 transport: .meshPeer,
                 auth: MobileBridgeSSHAuth(method: "automatic", username: "peer"),
                 jump: nil,
-                peerNodeId: peer.node.id
+                peerNodeId: node.id
             )
-            let nodeTitle = peer.node.name.isEmpty ? (peer.node.hostname.isEmpty ? peer.node.id : peer.node.hostname) : peer.node.name
-            return (nodeTitle, "组网节点 · \(peer.linkType.rawValue.uppercased())", .meshPeer, dummySSH, peer.node.id)
+            return (nodeTitle, "组网节点 · \(peer.linkType.rawValue.uppercased())", .meshPeer, dummySSH, node.id)
         }
         return nil
     }
 
-    public func buildTarget(from srv: ServerDefinition) -> (
+    /// Saved `HOST_SSH` server entry (with Keychain credentials) for a peer node, if any.
+    public func savedHostSSHServer(forPeerNodeID nodeID: String) -> ServerDefinition? {
+        localServers.first { $0.usesPeerHostSSH && $0.peerNodeID == nodeID }
+    }
+
+    /// `HOST_SSH` target for a live peer. Prefers a saved server (credentials); otherwise uses the peer's
+    /// sanitized advisory login name with interactive auth. Returns `nil` when no username is known so the
+    /// caller routes the user to the server editor.
+    private func hostSSHTarget(forPeer node: MeshNodeInfo, title: String, daemonStatus: MeshDaemonStatus) -> (
+        title: String,
+        subtitle: String,
+        transport: MobileChannelTransport,
+        sshConfig: MobileBridgeSSHConfig,
+        peerNodeID: String?
+    )? {
+        if let saved = savedHostSSHServer(forPeerNodeID: node.id) {
+            return buildTarget(from: saved, daemonStatus: daemonStatus)
+        }
+        guard let user = node.sanitizedHostSSHUser else { return nil }
+        let cfg = MobileBridgeSSHConfig(
+            identifier: node.id,
+            host: ServerDefinition.hostSSHPlaceholderHost,
+            port: node.effectiveHostSSHPort,
+            timeoutSeconds: 20,
+            transport: .meshHostSSH,
+            auth: MobileBridgeSSHAuth(method: "automatic", username: user),
+            jump: nil,
+            peerNodeId: node.id
+        )
+        return (title, Self.hostSSHSubtitle(user: user, peerLabel: title), .meshHostSSH, cfg, node.id)
+    }
+
+    static func hostSSHSubtitle(user: String, peerLabel: String) -> String {
+        String(localized: "\(user)@\(peerLabel)（本机 SSH 隧道）")
+    }
+
+    public func buildTarget(from srv: ServerDefinition, daemonStatus: MeshDaemonStatus? = nil) -> (
         title: String,
         subtitle: String,
         transport: MobileChannelTransport,
@@ -60,6 +123,21 @@ extension FleetStore {
                 transport: .meshPeer, auth: auth, jump: nil, peerNodeId: peerID
             )
             return (srv.displayName, "直连（免 SSHD）· \(peerID.prefix(8))", .meshPeer, cfg, peerID)
+        }
+
+        if srv.usesPeerHostSSH, let peerID = srv.peerNodeID, !peerID.isEmpty {
+            // Go ignores host/port for HOST_SSH dialing (the peer always uses its own loopback sshd).
+            let livePeer = daemonStatus?.peers.first(where: { $0.node.id == peerID })?.node
+            let effectivePort = livePeer?.effectiveHostSSHPort ?? MeshHostSSHPort.effective(srv.port)
+            let cfg = MobileBridgeSSHConfig(
+                identifier: srv.id.uuidString, host: ServerDefinition.hostSSHPlaceholderHost,
+                port: effectivePort, timeoutSeconds: srv.connectionTimeoutSeconds,
+                transport: .meshHostSSH, auth: auth, jump: nil, peerNodeId: peerID
+            )
+            let peerLabel = livePeer?.displayName
+                ?? (srv.name.trimmingCharacters(in: .whitespaces).isEmpty ? String(peerID.prefix(8)) : srv.displayName)
+            let title = srv.name.trimmingCharacters(in: .whitespaces).isEmpty ? peerLabel : srv.displayName
+            return (title, Self.hostSSHSubtitle(user: srv.username, peerLabel: peerLabel), .meshHostSSH, cfg, peerID)
         }
 
         if let jumpID = srv.jumpChannelID, let jump = jumpChannels.first(where: { $0.id == jumpID }) {

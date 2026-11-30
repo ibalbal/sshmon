@@ -113,6 +113,7 @@ extension AppModel {
                     && $0.jumpChannelID == incoming.jumpChannelID
                     && $0.peerNodeID == incoming.peerNodeID
                     && $0.isPeerSelfHost == incoming.isPeerSelfHost
+                    && $0.peerRouteMode == incoming.peerRouteMode
                     && $0.identityID == incoming.identityID
                 )
             }

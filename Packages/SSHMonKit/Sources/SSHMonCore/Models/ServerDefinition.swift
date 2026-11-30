@@ -37,6 +37,28 @@ public enum SSHTUNBypassPolicy: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Which Mesh stream carries an SSH session to `peerNodeID` (only meaningful when
+/// `peerNodeID != nil && !isPeerSelfHost`; `isPeerSelfHost` entries always use zero-SSHD `PEER_PTY`).
+public enum MeshPeerRouteMode: String, Codable, CaseIterable, Sendable {
+    /// `SUBNET_TCP`: the peer acts as a LAN connector and dials `host:port` on its network.
+    case subnet = "SUBNET_TCP"
+    /// `HOST_SSH`: the peer pipes the stream into its OWN loopback Remote Login (`sshd`);
+    /// `host`/`port` are advisory only — the peer always dials `127.0.0.1:<its hostSSHPort>`.
+    case hostSSH = "HOST_SSH"
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = MeshPeerRouteMode(rawValue: raw.uppercased()) ?? .subnet
+    }
+
+    public var title: String {
+        switch self {
+        case .subnet: return L10n.tr("内网穿透（经组网）")
+        case .hostSSH: return L10n.tr("本机 SSH（经组网隧道）")
+        }
+    }
+}
+
 /// Connection metadata only. Credentials are deliberately excluded from persistence.
 public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
@@ -56,6 +78,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     public var portForwards: [SSHPortForwardRule]
     public var privateKeyBookmarkBase64: String?
     public var identityID: UUID?
+    /// Mesh stream kind used when `peerNodeID` is set and this is not a zero-SSHD peer-self entry.
+    public var peerRouteMode: MeshPeerRouteMode
 
     public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
                 username: String = "", authentication: AuthenticationMethod = .agent,
@@ -65,7 +89,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
                 sshEngineMode: SSHEngineMode = .native,
                 portForwards: [SSHPortForwardRule] = [],
                 privateKeyBookmarkBase64: String? = nil,
-                identityID: UUID? = nil) {
+                identityID: UUID? = nil,
+                peerRouteMode: MeshPeerRouteMode = .subnet) {
         self.id = id
         self.name = name
         self.host = host
@@ -83,6 +108,20 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         self.portForwards = portForwards
         self.privateKeyBookmarkBase64 = privateKeyBookmarkBase64
         self.identityID = identityID
+        self.peerRouteMode = peerRouteMode
+    }
+
+    /// Placeholder target host for `HOST_SSH` routes (the remote peer ignores it and dials its own loopback).
+    public static let hostSSHPlaceholderHost = "127.0.0.1"
+
+    /// SSH session to a remote Mac's own Remote Login (`sshd`) via the sandbox-compliant `HOST_SSH` Mesh tunnel.
+    public var usesPeerHostSSH: Bool {
+        peerNodeID != nil && !isPeerSelfHost && peerRouteMode == .hostSSH
+    }
+
+    /// Zero-SSHD Mesh `PEER_PTY` / `PEER_SFTP` / `PEER_METRICS` entry.
+    public var isPeerDirect: Bool {
+        isPeerSelfHost && peerNodeID != nil
     }
 
     public static func keychainPrivateKeyPath(for serverID: UUID) -> String {
@@ -94,7 +133,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: CodingKey {
-        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost, tunBypassPolicy, sshEngineMode, portForwards, privateKeyBookmarkBase64, identityID
+        case id, name, host, port, username, authentication, privateKeyPath, usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost, tunBypassPolicy, sshEngineMode, portForwards, privateKeyBookmarkBase64, identityID, peerRouteMode
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -124,6 +163,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
         privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
         identityID = try c.decodeIfPresent(UUID.self, forKey: .identityID)
+        peerRouteMode = try c.decodeIfPresent(MeshPeerRouteMode.self, forKey: .peerRouteMode) ?? .subnet
     }
 
     public var displayName: String {
@@ -139,7 +179,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
             && authentication == other.authentication && privateKeyPath == other.privateKeyPath
             && usesSSHConfig == other.usesSSHConfig && jumpChannelID == other.jumpChannelID
             && peerNodeID == other.peerNodeID && isPeerSelfHost == other.isPeerSelfHost
-            && identityID == other.identityID
+            && identityID == other.identityID && peerRouteMode == other.peerRouteMode
     }
 
     public var validationMessage: String? {
@@ -153,6 +193,26 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
             return "组网节点标识格式无效。"
         }
         let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if usesPeerHostSSH {
+            guard (1...65535).contains(port) else { return "端口应为 1–65535。" }
+            guard (5...300).contains(connectionTimeoutSeconds) else { return "SSH 超时应为 5–300 秒。" }
+            let resolvedIdentity = identityID.flatMap { SSHIdentityRegistry.shared.profile(for: $0) }
+            let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveUser = trimmedUser.isEmpty
+                ? (resolvedIdentity?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+                : trimmedUser
+            guard !effectiveUser.isEmpty else { return "请输入对端 Mac 的登录用户名（本机 SSH 隧道）。" }
+            guard !effectiveUser.hasPrefix("-"), !effectiveUser.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) else {
+                return "用户名不能以连字符开头，也不能包含空白字符。"
+            }
+            let effectiveAuth = resolvedIdentity?.authentication ?? authentication
+            let effectiveKeyPath = resolvedIdentity.map(\.privateKeyPath) ?? privateKeyPath
+            let effectiveBookmark = resolvedIdentity?.privateKeyBookmarkBase64 ?? privateKeyBookmarkBase64
+            if effectiveAuth == .privateKey && effectiveKeyPath.isEmpty && (effectiveBookmark?.isEmpty ?? true) {
+                return "请选择私钥文件。"
+            }
+            return nil
+        }
         if isPeerSelfHost && peerNodeID != nil {
             if !address.isEmpty {
                 guard !address.hasPrefix("-"), !address.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) else {
@@ -212,14 +272,15 @@ extension ServerDefinition {
         // `bypassTUN` must already account for the user's own ssh config (see
         // SSHUserConfigProxyProbe); this function stays synchronous and side-effect free.
         let effectiveBypass = bypassTUN && peerNodeID == nil
+        let hostSSH = usesPeerHostSSH
         var result = SSHConnectionConfiguration(
             identifier: id.uuidString,
-            host: host,
+            host: hostSSH ? Self.hostSSHPlaceholderHost : host,
             username: effectiveUser.isEmpty ? nil : effectiveUser,
             port: usesSSHConfig && jumpChannelID == nil && peerNodeID == nil && port == 22 ? nil : port,
             authentication: method,
             identityFile: effectiveKeyPath.isEmpty ? nil : effectiveKeyPath,
-            usesSSHConfig: usesSSHConfig,
+            usesSSHConfig: hostSSH ? false : usesSSHConfig,
             useSavedCredentials: useSavedCredentials,
             allowsAuthenticationInteraction: allowsAuthenticationInteraction,
             connectionTimeoutSeconds: connectionTimeoutSeconds,
@@ -234,6 +295,7 @@ extension ServerDefinition {
             identityProfile: resolvedIdentity
         )
         result.jumpChannelID = jumpChannelID; result.jumpHost = jumpHost
+        result.peerRouteMode = (peerNodeID != nil && !isPeerSelfHost) ? peerRouteMode : .subnet
         return result
     }
 }

@@ -24,6 +24,7 @@ struct NewTerminalSessionSheet: View {
     @State private var saveToServers: Bool = true
     @State private var aliasName: String = ""
     @State private var validationError: String = ""
+    @State private var lastAutoFilledUsername: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -36,16 +37,18 @@ struct NewTerminalSessionSheet: View {
                     }
                 }
 
-                if transport == .meshPeer || transport == .meshSubnet {
-                    Section("组网节点") {
-                        if authStore.daemonStatus.peers.isEmpty {
-                            Text("暂无在线组网节点，请先在「设置」登录组网账号。")
+                if transport.requiresPeerNode {
+                    Section {
+                        if selectablePeers.isEmpty {
+                            Text(transport == .meshHostSSH
+                                 ? LocalizedStringKey("暂无开放「本机 SSH」的组网节点。请在对端 Mac 的「组网」设置中开启本机 SSH。")
+                                 : LocalizedStringKey("暂无在线组网节点，请先在「设置」登录组网账号。"))
                                 .font(MobileType.caption)
                                 .foregroundStyle(MobilePalette.amber)
                         } else {
                             Picker("选择节点", selection: $selectedPeerID) {
                                 Text("请选择…").tag("")
-                                ForEach(authStore.daemonStatus.peers, id: \.node.id) { p in
+                                ForEach(selectablePeers, id: \.node.id) { p in
                                     let title = p.node.name.isEmpty ? p.node.hostname : p.node.name
                                     Text("\(title) (\(p.node.online ? "在线" : "离线"))").tag(p.node.id)
                                 }
@@ -54,6 +57,12 @@ struct NewTerminalSessionSheet: View {
                         TextField("或输入节点 ID", text: $selectedPeerID)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                    } header: {
+                        Text("组网节点")
+                    } footer: {
+                        if transport == .meshHostSSH {
+                            Text("经组网加密隧道连接对端 Mac 自身的「远程登录」sshd，需使用对端 Mac 的系统账户登录。")
+                        }
                     }
                 }
 
@@ -77,13 +86,21 @@ struct NewTerminalSessionSheet: View {
                 if transport != .meshPeer {
                     Section("目标主机") {
                         TextField("显示名称（选填）", text: $aliasName)
-                        TextField("IP 或域名", text: $host)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                        TextField("端口", text: $port)
-                            .keyboardType(.numberPad)
-                        TextField("用户名", text: $username)
+                        if transport == .meshHostSSH {
+                            LabeledContent("远端 sshd 端口") {
+                                Text(String(selectedPeerNode?.effectiveHostSSHPort ?? 22))
+                                    .monospacedDigit()
+                                    .foregroundStyle(MobilePalette.secondary)
+                            }
+                        } else {
+                            TextField("IP 或域名", text: $host)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                            TextField("端口", text: $port)
+                                .keyboardType(.numberPad)
+                        }
+                        TextField(transport == .meshHostSSH ? LocalizedStringKey("对端 Mac 登录用户名") : LocalizedStringKey("用户名"), text: $username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
@@ -135,27 +152,62 @@ struct NewTerminalSessionSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("连接") { connectNow() }.fontWeight(.bold) }
             }
+            .onChange(of: selectedPeerID) { _, _ in applyHostSSHPeerDefaults() }
+            .onChange(of: transport) { _, _ in applyHostSSHPeerDefaults() }
+        }
+    }
+
+    /// Peers selectable for the current transport:
+    /// - `.meshHostSSH`: peers advertising `HOST_SSH`.
+    /// - `.meshPeer`: exclude peers that only advertise `HOST_SSH` without `PEER_PTY` (PTY would be refused).
+    private var selectablePeers: [MeshPeerRuntimeStatus] {
+        let peers = authStore.daemonStatus.peers
+        switch transport {
+        case .meshHostSSH:
+            return peers.filter { $0.node.canUseHostSSH }
+        case .meshPeer:
+            return peers.filter { $0.node.allowHostPTY }
+        default:
+            return peers
+        }
+    }
+
+    private var selectedPeerNode: MeshNodeInfo? {
+        let pid = selectedPeerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pid.isEmpty else { return nil }
+        return authStore.daemonStatus.peers.first(where: { $0.node.id == pid })?.node
+    }
+
+    /// Prefills the login name from the peer's sanitized advisory `hostSSHUser`, never over a user-typed value.
+    private func applyHostSSHPeerDefaults() {
+        guard transport == .meshHostSSH, let node = selectedPeerNode,
+              let suggested = node.sanitizedHostSSHUser else { return }
+        let current = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if current.isEmpty || current == "root" || current == lastAutoFilledUsername {
+            username = suggested
+            lastAutoFilledUsername = suggested
         }
     }
 
     private func connectNow() {
         validationError = ""
+        let trimmedPeerID = selectedPeerID.trimmingCharacters(in: .whitespacesAndNewlines)
+
         if transport == .meshPeer {
-            let pid = selectedPeerID.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !pid.isEmpty else {
+            guard !trimmedPeerID.isEmpty else {
                 validationError = "请选择或输入要直连的组网节点 ID。"
                 return
             }
             let dummy = MobileBridgeSSHConfig(
-                identifier: pid, host: pid, port: 22, timeoutSeconds: 20,
+                identifier: trimmedPeerID, host: trimmedPeerID, port: 22, timeoutSeconds: 20,
                 transport: .meshPeer, auth: MobileBridgeSSHAuth(method: "automatic", username: "peer"),
-                jump: nil, peerNodeId: pid
+                jump: nil, peerNodeId: trimmedPeerID
             )
             model.openCustomTerminal(
-                title: aliasName.isEmpty ? "节点 \(pid.prefix(8))" : aliasName,
-                subtitle: "直连（免 SSHD）· \(pid)",
+                title: aliasName.isEmpty ? "节点 \(trimmedPeerID.prefix(8))" : aliasName,
+                subtitle: "直连（免 SSHD）· \(trimmedPeerID)",
                 transport: .meshPeer,
-                peerNodeID: pid,
+                peerNodeID: trimmedPeerID,
                 sshConfig: dummy,
                 presentImmediately: hostedInsideCover
             )
@@ -164,12 +216,29 @@ struct NewTerminalSessionSheet: View {
             return
         }
 
-        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isHostSSH = transport == .meshHostSSH
+        let trimmedHost = isHostSSH
+            ? ServerDefinition.hostSSHPlaceholderHost
+            : host.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let portNum = Int(port) ?? 22
-        guard !trimmedHost.isEmpty, !trimmedUser.isEmpty, (1...65535).contains(portNum) else {
-            validationError = "请填写完整的主机地址、端口与用户名。"
-            return
+        let portNum = isHostSSH
+            ? (selectedPeerNode?.effectiveHostSSHPort ?? 22)
+            : (Int(port) ?? 22)
+
+        if isHostSSH {
+            guard !trimmedPeerID.isEmpty else {
+                validationError = String(localized: "请选择开放本机 SSH 的组网节点。")
+                return
+            }
+            guard !trimmedUser.isEmpty else {
+                validationError = String(localized: "请输入对端 Mac 的登录用户名（本机 SSH 隧道）。")
+                return
+            }
+        } else {
+            guard !trimmedHost.isEmpty, !trimmedUser.isEmpty, (1...65535).contains(portNum) else {
+                validationError = "请填写完整的主机地址、端口与用户名。"
+                return
+            }
         }
 
         var jumpEndpoint: MobileBridgeJumpEndpoint?
@@ -188,14 +257,18 @@ struct NewTerminalSessionSheet: View {
             )
         }
 
-        if transport == .meshSubnet && selectedPeerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if transport == .meshSubnet && trimmedPeerID.isEmpty {
             validationError = "请选择作为内网穿透出口的组网节点。"
             return
         }
 
+        let resolvedPeerID: String? = (transport == .meshSubnet || isHostSSH) ? trimmedPeerID : nil
+        let resolvedAlias = aliasName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let peerLabel = selectedPeerNode?.displayName ?? String(trimmedPeerID.prefix(8))
+
         if saveToServers {
             let srv = ServerDefinition(
-                name: aliasName,
+                name: resolvedAlias.isEmpty && isHostSSH ? peerLabel : resolvedAlias,
                 host: trimmedHost,
                 port: portNum,
                 username: trimmedUser,
@@ -204,9 +277,14 @@ struct NewTerminalSessionSheet: View {
                 usesSSHConfig: false,
                 connectionTimeoutSeconds: 30,
                 jumpChannelID: transport == .jump ? selectedJumpID : nil,
-                peerNodeID: transport == .meshSubnet ? selectedPeerID : nil,
-                isPeerSelfHost: false
+                peerNodeID: resolvedPeerID,
+                isPeerSelfHost: false,
+                peerRouteMode: isHostSSH ? .hostSSH : .subnet
             )
+            if isHostSSH, let message = srv.validationMessage {
+                validationError = message
+                return
+            }
             try? fleetStore.upsertServer(
                 srv,
                 secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase)
@@ -228,13 +306,17 @@ struct NewTerminalSessionSheet: View {
                 password: password, privateKeyPem: privateKeyPEM, passphrase: passphrase
             ),
             jump: jumpEndpoint,
-            peerNodeId: transport == .meshSubnet ? selectedPeerID : nil
+            peerNodeId: resolvedPeerID
         )
+        let title = resolvedAlias.isEmpty ? (isHostSSH ? peerLabel : trimmedHost) : resolvedAlias
+        let subtitle = isHostSSH
+            ? FleetStore.hostSSHSubtitle(user: trimmedUser, peerLabel: peerLabel)
+            : "\(trimmedUser)@\(trimmedHost):\(portNum)"
         model.openCustomTerminal(
-            title: aliasName.isEmpty ? trimmedHost : aliasName,
-            subtitle: "\(trimmedUser)@\(trimmedHost):\(portNum)",
+            title: title,
+            subtitle: subtitle,
             transport: transport,
-            peerNodeID: transport == .meshSubnet ? selectedPeerID : nil,
+            peerNodeID: resolvedPeerID,
             sshConfig: cfg,
             presentImmediately: hostedInsideCover
         )

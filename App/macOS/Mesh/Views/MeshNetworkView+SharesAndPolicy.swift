@@ -7,9 +7,11 @@ extension MeshNetworkView {
     var policyTabContent: some View {
         let refreshToken = mesh.policyRefreshToken
         return VStack(alignment: .leading, spacing: 16) {
+            editionHeaderRow
+
             #if SSHMON_MAS
             SettingsCallout(
-                text: "App Store 沙盒安全模式：支持组网 P2P 加密直连、内网穿透入口与 Apple Watch 云端同步；本机系统 Shell PTY 宿主机托管已按沙盒规范自动关闭。",
+                text: "App Store 沙盒版：按 App Sandbox 规范，本机系统 Shell（直连终端 PTY）托管已关闭；组网 P2P 加密直连、内网穿透入口与 Apple Watch 同步照常可用。如需从 iPhone、iPad 或其他 Mac 使用本机完整终端与 SFTP，可开启下方「本机 SSH 隧道」并在系统设置中打开「远程登录」；或改用 Developer ID 完整版获得免 SSHD 的本机直连终端。",
                 icon: "lock.shield",
                 tint: MonitorColor.secondary
             )
@@ -48,7 +50,7 @@ extension MeshNetworkView {
                 #if !SSHMON_MAS
                 SettingsCardDivider()
 
-                SettingsInspectorRow("允许受信设备打开本机直连终端", subtitle: "默认关闭；开启时需验证当前 Mac Touch ID 或管理员密码") {
+                SettingsInspectorRow("允许受信设备打开本机直连终端", subtitle: "免 SSHD 直连本机 Shell（Developer ID 完整版专属）；默认关闭，开启时需验证当前 Mac Touch ID 或管理员密码") {
                     Toggle("允许打开本机直连终端", isOn: Binding(
                         get: { mesh.status.selfPolicy.allowHostPTY },
                         set: { enabled in
@@ -63,6 +65,11 @@ extension MeshNetworkView {
                     .disabled(mesh.isBusy)
                 }
                 #endif
+            }
+            .id(refreshToken)
+
+            SettingsInspectorGroup("本机 SSH 隧道（系统远程登录）") {
+                hostSSHPolicyRows
             }
             .id(refreshToken)
 

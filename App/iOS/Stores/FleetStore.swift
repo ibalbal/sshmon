@@ -295,11 +295,19 @@ public final class FleetStore {
                 return ("直连（免 SSHD）\(rateText)", "直连")
             }
             if srv.jumpChannelID != nil { return ("\(srv.host):\(srv.port)", "跳板") }
+            if srv.usesPeerHostSSH {
+                let label = daemonStatus.peers.first(where: { $0.node.id == srv.peerNodeID })?.node.displayName
+                    ?? String((srv.peerNodeID ?? "").prefix(8))
+                return (String(localized: "\(label) · 本机 SSH"), String(localized: "本机 SSH"))
+            }
             if srv.peerNodeID != nil { return ("\(srv.host) · 内网穿透", "组网") }
             let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
             return ("\(srv.host)\(rateText)", "SSH")
         }
         if let peer = daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {
+            if !peer.node.allowHostPTY && peer.node.canUseHostSSH {
+                return (String(localized: "本机 SSH（经组网）"), String(localized: "本机 SSH"))
+            }
             return ("\(peer.linkType == .direct ? "直连" : "中转")（免 SSHD）", "组网")
         }
         if isHostOffline(host) { return ("信号中断 · \(MobileFormat.relativeAge(host.sampledAt))", "离线") }
@@ -314,6 +322,8 @@ public final class FleetStore {
         if let srv = localServers.first(where: { $0.id == host.hostID }) {
             if srv.isPeerSelfHost {
                 lines.append("连接方式：加密直连（免 SSHD）")
+            } else if srv.usesPeerHostSSH {
+                lines.append(String(localized: "连接方式：本机 SSH（经组网隧道）"))
             } else {
                 let userPrefix = srv.username.isEmpty ? "" : "\(srv.username)@"
                 let portSuffix = srv.port == 22 ? "" : " -p \(srv.port)"

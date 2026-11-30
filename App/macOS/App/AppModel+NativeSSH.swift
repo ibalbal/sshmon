@@ -381,6 +381,9 @@ extension AppModel {
     private func sanitizedDraft(_ draft: ServerDefinition) -> ServerDefinition {
         var value = draft
         value.host = value.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.usesPeerHostSSH && value.host.isEmpty {
+            value.host = ServerDefinition.hostSSHPlaceholderHost
+        }
         value.username = value.username.trimmingCharacters(in: .whitespacesAndNewlines)
         value.privateKeyPath = value.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
         return value

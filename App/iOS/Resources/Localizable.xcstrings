@@ -120,6 +120,294 @@
           }
         }
       }
+    },
+    "本机 SSH" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host SSH"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机 SSH"
+          }
+        }
+      }
+    },
+    "本机 SSH（经组网）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host SSH (via Mesh)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机 SSH（经组网）"
+          }
+        }
+      }
+    },
+    "本机 SSH（经组网隧道）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host SSH (via Mesh Tunnel)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机 SSH（经组网隧道）"
+          }
+        }
+      }
+    },
+    "%@ · 本机 SSH" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Host SSH"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 本机 SSH"
+          }
+        }
+      }
+    },
+    "%@ · 本机 SSH（经组网）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Host SSH (via Mesh)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 本机 SSH（经组网）"
+          }
+        }
+      }
+    },
+    "%@@%@（本机 SSH 隧道）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@@%2$@ (Host SSH Tunnel)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@@%2$@（本机 SSH 隧道）"
+          }
+        }
+      }
+    },
+    "连接方式：本机 SSH（经组网隧道）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transport: Host SSH (via Mesh Tunnel)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接方式：本机 SSH（经组网隧道）"
+          }
+        }
+      }
+    },
+    "远端 sshd 端口" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remote sshd Port"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "远端 sshd 端口"
+          }
+        }
+      }
+    },
+    "对端 Mac 登录用户名" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remote Mac Login Username"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对端 Mac 登录用户名"
+          }
+        }
+      }
+    },
+    "组网节点（本机 SSH）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh Peer (Host SSH)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "组网节点（本机 SSH）"
+          }
+        }
+      }
+    },
+    "经组网加密隧道连接对端 Mac 自身的「远程登录」sshd，需使用对端 Mac 的系统账户登录。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connects to the remote Mac's own Remote Login (sshd) over an encrypted Mesh tunnel. Sign in with the Mac's macOS account."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "经组网加密隧道连接对端 Mac 自身的「远程登录」sshd，需使用对端 Mac 的系统账户登录。"
+          }
+        }
+      }
+    },
+    "暂无开放「本机 SSH」的组网节点。请在对端 Mac 的「组网」设置中开启本机 SSH（需启用系统「远程登录」）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Mesh peers have Host SSH enabled. Enable Host SSH in Mesh settings on the remote Mac (requires macOS Remote Login)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无开放「本机 SSH」的组网节点。请在对端 Mac 的「组网」设置中开启本机 SSH（需启用系统「远程登录」）。"
+          }
+        }
+      }
+    },
+    "暂无开放「本机 SSH」的组网节点。请在对端 Mac 的「组网」设置中开启本机 SSH。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Mesh peers have Host SSH enabled. Enable Host SSH in Mesh settings on the remote Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无开放「本机 SSH」的组网节点。请在对端 Mac 的「组网」设置中开启本机 SSH。"
+          }
+        }
+      }
+    },
+    "请选择开放本机 SSH 的组网节点。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please select a Mesh peer with Host SSH enabled."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择开放本机 SSH 的组网节点。"
+          }
+        }
+      }
+    },
+    "请输入对端 Mac 的登录用户名（本机 SSH 隧道）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please enter the login username for the remote Mac (Host SSH tunnel)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入对端 Mac 的登录用户名（本机 SSH 隧道）。"
+          }
+        }
+      }
+    },
+    "组网本机 SSH 节点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh Host SSH Peers"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "组网本机 SSH 节点"
+          }
+        }
+      }
+    },
+    "组网本机 SSH 节点 · %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh Host SSH Peers · %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "组网本机 SSH 节点 · %lld"
+          }
+        }
+      }
+    },
+    "点按节点可保存登录凭据至本机钥匙串，或点按右侧终端图标直接发起连接。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap a peer to save credentials in your local Keychain, or tap the terminal icon to connect directly."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按节点可保存登录凭据至本机钥匙串，或点按右侧终端图标直接发起连接。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

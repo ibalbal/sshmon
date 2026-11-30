@@ -57,6 +57,23 @@ struct FleetDashboardView: View {
         return fleetStore.filteredHosts.filter { !attentionIDs.contains($0.hostID) }
     }
 
+    /// Online `HOST_SSH` peers not yet covered by a cloud snapshot or saved local server entry.
+    private var unmergedHostSSHPeers: [MeshPeerRuntimeStatus] {
+        guard fleetStore.filterMode == .all else { return [] }
+        let mergedIDs = Set(fleetStore.mergedHosts.map(\.hostID))
+        let savedHostSSHPeerIDs = Set(fleetStore.localServers.filter(\.usesPeerHostSSH).compactMap(\.peerNodeID))
+        let q = fleetStore.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return authStore.daemonStatus.peers.filter { peer in
+            guard peer.node.online, peer.node.canUseHostSSH else { return false }
+            let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
+            guard !mergedIDs.contains(uuid), !savedHostSSHPeerIDs.contains(peer.node.id) else { return false }
+            if q.isEmpty { return true }
+            return peer.node.displayName.lowercased().contains(q)
+                || peer.node.hostname.lowercased().contains(q)
+                || peer.node.id.lowercased().contains(q)
+        }
+    }
+
     var body: some View {
         @Bindable var bindableModel = model
 
@@ -164,7 +181,7 @@ struct FleetDashboardView: View {
 
             if isShowingInitialSkeleton {
                 FleetSkeletonSection()
-            } else if fleetStore.filteredHosts.isEmpty {
+            } else if fleetStore.filteredHosts.isEmpty && unmergedHostSSHPeers.isEmpty {
                 Section {
                     FleetEmptyStateView(
                         onShowLogin: { showingLoginSheet = true },
@@ -211,6 +228,31 @@ struct FleetDashboardView: View {
                             FleetFilterPickerMenu(onSelect: selectFilter)
                         }
                         .textCase(nil)
+                    }
+                }
+
+                if !unmergedHostSSHPeers.isEmpty {
+                    Section {
+                        ForEach(unmergedHostSSHPeers, id: \.node.id) { peer in
+                            TerminalMeshPeerRow(peer: peer) {
+                                let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
+                                if !model.openTerminalForHost(uuid) {
+                                    prefillConfigHost = HostSnapshot(
+                                        hostID: uuid,
+                                        name: peer.node.displayName,
+                                        status: .connected,
+                                        sampledAt: Date()
+                                    )
+                                }
+                            }
+                            .listRowBackground(MobilePalette.surface)
+                            .listRowSeparatorTint(MobilePalette.line)
+                        }
+                    } header: {
+                        Text("组网本机 SSH 节点 · \(unmergedHostSSHPeers.count)")
+                            .font(MobileType.footnoteStrong)
+                            .foregroundStyle(MobilePalette.secondary)
+                            .textCase(nil)
                     }
                 }
 
@@ -268,6 +310,7 @@ struct FleetDashboardView: View {
             host: host,
             health: health,
             endpointLabel: endpoint,
+            capabilityBadge: capabilityBadge(for: host, existingServer: existingServer),
             onOpenDetail: {
                 model.dashboardPath.append(host.hostID)
             },
@@ -311,12 +354,25 @@ struct FleetDashboardView: View {
         }
     }
 
+    private func capabilityBadge(for host: HostSnapshot, existingServer: ServerDefinition?) -> LocalizedStringKey? {
+        if existingServer?.usesPeerHostSSH == true {
+            return "本机 SSH"
+        }
+        if let peer = authStore.daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }),
+           peer.node.canUseHostSSH {
+            return "本机 SSH"
+        }
+        return nil
+    }
+
     private func conciseEndpoint(for host: HostSnapshot) -> String {
         if let srv = fleetStore.localServers.first(where: { $0.id == host.hostID }) {
             if srv.isPeerSelfHost { return "组网直连" }
+            if srv.usesPeerHostSSH { return String(localized: "本机 SSH（经组网）") }
             if !srv.host.isEmpty { return srv.host }
         }
-        if authStore.daemonStatus.peers.contains(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {
+        if let peer = authStore.daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {
+            if !peer.node.allowHostPTY && peer.node.canUseHostSSH { return String(localized: "本机 SSH（经组网）") }
             return "组网直连"
         }
         if let rx = host.receiveBytesPerSecond, !fleetStore.isHostOffline(host) {
@@ -337,7 +393,7 @@ struct FleetDashboardView: View {
     private func copyHostAddress(_ host: HostSnapshot) {
         let address: String
         if let srv = fleetStore.localServers.first(where: { $0.id == host.hostID }) {
-            address = srv.host.isEmpty ? host.name : "\(srv.username)@\(srv.host):\(srv.port)"
+            address = (srv.host.isEmpty || srv.usesPeerHostSSH) ? host.name : "\(srv.username)@\(srv.host):\(srv.port)"
         } else {
             address = host.name
         }

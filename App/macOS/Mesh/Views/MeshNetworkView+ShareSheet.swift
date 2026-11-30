@@ -21,6 +21,13 @@ extension MeshNetworkView {
                 )
             }
             #endif
+            if shareAllowHostSSH {
+                SettingsCallout(
+                    text: "包含「本机 SSH」将允许兑换方经组网加密隧道连接本机「远程登录」SSH；对方仍需你的 Mac 登录账号与密码或已授权密钥，且本机需在授信策略中开启本机 SSH 隧道。",
+                    icon: "key.horizontal",
+                    tint: MonitorColor.secondary
+                )
+            }
 
             SettingsInspectorGroup("开放能力") {
                 SettingsInspectorRow("包含本机实时监控") {
@@ -34,6 +41,14 @@ extension MeshNetworkView {
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 #endif
+                SettingsCardDivider()
+                SettingsInspectorRow(
+                    "包含本机 SSH（系统远程登录）",
+                    subtitle: mesh.status.selfPolicy.allowHostSSH ? "沙盒合规 · 经组网隧道连接本机 SSH" : "需先在授信策略中开启本机 SSH 隧道"
+                ) {
+                    Toggle("包含本机 SSH", isOn: $shareAllowHostSSH)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
                 SettingsCardDivider()
                 SettingsInspectorRow("共享内网范围") {
                     Picker("共享内网范围", selection: $shareSubnetMode) {
@@ -96,11 +111,13 @@ extension MeshNetworkView {
                             note: shareNote,
                             allowHostMetrics: shareAllowMetrics,
                             allowHostPTY: effectiveAllowPTY,
+                            allowHostSSH: shareAllowHostSSH,
                             subnetPolicy: policy,
                             maxUses: shareMaxUses,
                             expiresInSeconds: shareExpiresInSeconds
                         )
                         shareNote = ""
+                        shareAllowHostSSH = false
                         shareCreatorPresented = false
                         tab = .shares
                     }
@@ -151,6 +168,7 @@ extension MeshNetworkView {
         let perms = [
             item.allowHostMetrics ? "本机监控" : nil,
             item.allowHostPTY ? "直连终端" : nil,
+            item.allowHostSSH ? "本机 SSH" : nil,
             item.subnetPolicy.mode != .none ? "内网穿透" : nil
         ].compactMap { $0 }.joined(separator: " / ")
         let notePart = item.note.isEmpty ? "" : " · \(cleanLabel(item.note))"
@@ -161,6 +179,7 @@ extension MeshNetworkView {
         [
             grant.allowHostMetrics ? "监控" : nil,
             grant.allowHostPTY ? "终端" : nil,
+            grant.allowHostSSH ? "本机 SSH" : nil,
             grant.subnetPolicy.mode != .none ? "内网通道" : nil
         ].compactMap { $0 }.joined(separator: " / ")
     }

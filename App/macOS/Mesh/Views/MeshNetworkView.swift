@@ -28,11 +28,13 @@ struct MeshNetworkView: View {
     @State var showStaleLocalNodes = false
     @State var peerUpgradeFeedback: [String: PeerUpgradeFeedback] = [:]
     @State var selfCustomRulesText = ""
+    @State var hostSSHPortText = ""
 
     // Share creation form state
     @State var shareNote = ""
     @State var shareAllowMetrics = true
     @State var shareAllowPTY = false
+    @State var shareAllowHostSSH = false
     @State var shareSubnetMode: MeshSubnetMode = .none
     @State var shareSubnetRulesText = ""
     @State var shareMaxUses: Int = 1
@@ -144,6 +146,7 @@ struct MeshNetworkView: View {
         .onAppear {
             model.installMeshServerSyncHooksIfNeeded()
             selfCustomRulesText = MeshSubnetPolicy.formatRules(mesh.status.selfPolicy.subnetPolicy.allowedRules)
+            hostSSHPortText = String(mesh.status.selfPolicy.effectiveHostSSHPort)
             if mesh.status.loggedIn && !mesh.redeemCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 tab = .shares
             }
@@ -152,6 +155,12 @@ struct MeshNetworkView: View {
         .onDisappear { mesh.setSettingsVisible(false) }
         .onChange(of: mesh.status.selfPolicy.subnetPolicy.allowedRules) { _, rules in
             selfCustomRulesText = MeshSubnetPolicy.formatRules(rules)
+        }
+        .onChange(of: mesh.status.selfPolicy.effectiveHostSSHPort) { _, port in
+            hostSSHPortText = String(port)
+        }
+        .onChange(of: mesh.policyRefreshToken) { _, _ in
+            hostSSHPortText = String(mesh.status.selfPolicy.effectiveHostSSHPort)
         }
         .onChange(of: mesh.redeemCodeInput) { _, nextValue in
             if mesh.status.loggedIn && !inlineRedeemFocused && !nextValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

@@ -108,9 +108,15 @@ struct TerminalMeshPeerRow: View {
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
                     let linkName = peer.linkType == .direct ? "P2P 直连" : "加密中转"
-                    Text("\(peer.node.osType) · \(linkName)")
-                        .font(MobileType.caption)
-                        .foregroundStyle(MobilePalette.secondary)
+                    HStack(spacing: 6) {
+                        Text("\(peer.node.osType) · \(linkName)")
+                            .font(MobileType.caption)
+                            .foregroundStyle(MobilePalette.secondary)
+                            .lineLimit(1)
+                        if peer.node.canUseHostSSH {
+                            TerminalCapabilityChip(title: "本机 SSH")
+                        }
+                    }
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -140,10 +146,15 @@ struct TerminalLocalServerRow: View {
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
-                    Text(server.isPeerSelfHost ? "组网直连 · \(server.peerNodeID ?? "")" : "\(server.username)@\(server.host):\(server.port)")
-                        .font(MobileType.caption)
-                        .foregroundStyle(MobilePalette.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(subtitle)
+                            .font(MobileType.caption)
+                            .foregroundStyle(MobilePalette.secondary)
+                            .lineLimit(1)
+                        if server.usesPeerHostSSH {
+                            TerminalCapabilityChip(title: "本机 SSH")
+                        }
+                    }
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -154,5 +165,27 @@ struct TerminalLocalServerRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var subtitle: String {
+        if server.isPeerSelfHost { return "组网直连 · \(server.peerNodeID ?? "")" }
+        if server.usesPeerHostSSH { return "\(server.username) · \(String((server.peerNodeID ?? "").prefix(8)))" }
+        return "\(server.username)@\(server.host):\(server.port)"
+    }
+}
+
+/// Small capsule tag describing a peer/server capability (e.g.「本机 SSH」).
+struct TerminalCapabilityChip: View {
+    let title: LocalizedStringKey
+
+    var body: some View {
+        Text(title)
+            .font(MobileType.footnoteStrong)
+            .foregroundStyle(MobilePalette.pulse)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(MobilePalette.pulse.opacity(0.12), in: Capsule())
+            .lineLimit(1)
+            .fixedSize()
     }
 }

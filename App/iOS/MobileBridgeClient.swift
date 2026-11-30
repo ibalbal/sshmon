@@ -46,8 +46,21 @@ public enum MobileChannelTransport: String, Codable, CaseIterable, Sendable, Ide
     case jump = "jump"
     case meshPeer = "mesh_peer"
     case meshSubnet = "mesh_subnet"
+    /// Mesh `HOST_SSH`: the peer pipes the stream into its OWN loopback Remote Login (`sshd`).
+    /// Go ignores `host`/`port` for dialing; normal SSH auth (username/password/key) applies.
+    case meshHostSSH = "mesh_host_ssh"
 
     public var id: String { rawValue }
+
+    /// Uses a Mesh peer node (`peerNodeId`) to carry the SSH session.
+    public var requiresPeerNode: Bool {
+        self == .meshPeer || self == .meshSubnet || self == .meshHostSSH
+    }
+
+    /// Wire value for `peerRoute` (`sshcore.ConnectionRequest`); `nil` keeps the default `SUBNET_TCP`.
+    public var peerRoute: String? {
+        self == .meshHostSSH ? MeshPeerRouteMode.hostSSH.rawValue : nil
+    }
 
     public var title: String {
         switch self {
@@ -55,6 +68,7 @@ public enum MobileChannelTransport: String, Codable, CaseIterable, Sendable, Ide
         case .jump: return "SSH 跳板隧道"
         case .meshPeer: return "直连（免 SSHD）"
         case .meshSubnet: return "内网穿透（经组网）"
+        case .meshHostSSH: return String(localized: "本机 SSH（经组网）")
         }
     }
 
@@ -64,6 +78,7 @@ public enum MobileChannelTransport: String, Codable, CaseIterable, Sendable, Ide
         case .jump: return "跳板机"
         case .meshPeer: return "直连"
         case .meshSubnet: return "内网穿透"
+        case .meshHostSSH: return String(localized: "本机 SSH")
         }
     }
 }
@@ -101,6 +116,8 @@ public struct MobileBridgeSSHConfig: Codable, Sendable {
     public var jump: MobileBridgeJumpEndpoint?
     public var peerNodeId: String?
     public var promptSessionId: String?
+    /// `"HOST_SSH"` for `.meshHostSSH` (redundant with `transport`, matches `sshcore` `peerRoute`); omitted otherwise.
+    public var peerRoute: String?
 
     public init(
         identifier: String,
@@ -122,6 +139,7 @@ public struct MobileBridgeSSHConfig: Codable, Sendable {
         self.jump = jump
         self.peerNodeId = peerNodeId
         self.promptSessionId = promptSessionId
+        self.peerRoute = transport.peerRoute
     }
 }
 

@@ -76,6 +76,9 @@ struct ServerEditorSheet: View {
         var value = draft
         value.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
         value.host = value.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.usesPeerHostSSH && value.host.isEmpty {
+            value.host = ServerDefinition.hostSSHPlaceholderHost
+        }
         value.username = value.username.trimmingCharacters(in: .whitespacesAndNewlines)
         value.privateKeyPath = value.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
         if let linked = model.identity(for: value.identityID) {
@@ -170,9 +173,13 @@ struct ServerEditorSheet: View {
                 onClose: { nestedJumpSheet = nil }, onSaved: { nestedJumpSheet = nil },
                 onSavedChannel: { saved in
                     pendingSavedJumpChannel = saved
+                    if draft.usesPeerHostSSH && draft.host == ServerDefinition.hostSSHPlaceholderHost {
+                        draft.host = ""
+                    }
                     draft.jumpChannelID = saved.id
                     draft.peerNodeID = nil
                     draft.isPeerSelfHost = false
+                    draft.peerRouteMode = .subnet
                     draft.usesSSHConfig = false
                     nestedJumpSheet = nil
                 }
@@ -281,7 +288,7 @@ struct ServerEditorSheet: View {
         var server = preparedDraft
         if let err = server.validationMessage {
             ensureConnectionTab(); validation = err
-            if (!server.isPeerSelfHost && server.host.isEmpty) || server.host.hasPrefix("-")
+            if (!server.isPeerSelfHost && !server.usesPeerHostSSH && server.host.isEmpty) || server.host.hasPrefix("-")
                 || server.host.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) {
                 invalidInput = .host
             } else if !(1...65535).contains(server.port) {

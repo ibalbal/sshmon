@@ -148,7 +148,13 @@ enum SSHCredentialReference {
     }
 
     static func serverPrefix(_ configuration: SSHConnectionConfiguration) -> String {
-        let scope = configuration.peerNodeID.map { configuration.identifier + "\0peer:" + $0 } ?? configuration.identifier
+        let scope: String
+        if let peerNodeID = configuration.peerNodeID {
+            let tag = configuration.usesPeerHostSSH ? "\0host-ssh:" : "\0peer:"
+            scope = configuration.identifier + tag + peerNodeID
+        } else {
+            scope = configuration.identifier
+        }
         return "v2:" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined() + ":"
     }
 
@@ -160,7 +166,7 @@ enum SSHCredentialReference {
             context += [jump.id.uuidString, jump.host, String(jump.port), jump.username, jump.authentication.rawValue, jump.identityFile]
         }
         if let peerNodeID = configuration.peerNodeID {
-            context += ["peer:" + peerNodeID]
+            context += [(configuration.usesPeerHostSSH ? "host-ssh:" : "peer:") + peerNodeID]
         }
         let value = context.joined(separator: "\0")
         return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() + ":"

@@ -34,6 +34,30 @@ enum MeshPeerServerUUID {
 extension AppModel {
     // MARK: - Silent Mesh Peer-to-Server Sync & Self-Node Purge
 
+    enum MeshSyncEntryKind: Equatable {
+        /// Zero-SSHD `PEER_PTY` / `PEER_METRICS` entry (`isPeerSelfHost`).
+        case peerSelf
+        /// SSH entry routed through the peer's own Remote Login via `HOST_SSH`.
+        case hostSSH
+    }
+
+    /// Peers offering zero-SSHD PTY (or monitoring without HOST_SSH) keep the peer-self entry;
+    /// peers that only expose their Remote Login (e.g. Mac App Store sandbox builds) get a HOST_SSH entry.
+    static func meshSyncEntryKind(for node: MeshNodeInfo) -> MeshSyncEntryKind {
+        if node.allowHostPTY { return .peerSelf }
+        if node.allowHostSSH { return .hostSSH }
+        return .peerSelf
+    }
+
+    private func fillMissingSyncedName(at index: Int, node: MeshNodeInfo) -> Bool {
+        let trimmedExisting = servers[index].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNodeDisplay = cleanLabel(node.displayName).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedExisting.isEmpty && !cleanNodeDisplay.isEmpty else { return false }
+        servers[index].name = cleanNodeDisplay
+        states[servers[index].id]?.updateServer(servers[index])
+        return true
+    }
+
     static let dismissedAutoSyncPeersDefaultsKey = "mesh.dismissed-auto-peers.v1"
 
     var dismissedAutoSyncPeerIDs: Set<String> {
@@ -102,7 +126,7 @@ extension AppModel {
         let selfDeterministicUUID = selfID.isEmpty ? nil : MeshPeerServerUUID.uuid(forNodeID: selfID)
 
         let staleOrSelfServers = servers.filter { server in
-            guard server.isPeerSelfHost else { return false }
+            guard server.isPeerSelfHost || server.usesPeerHostSSH else { return false }
             if let selfDeterministicUUID, server.id == selfDeterministicUUID {
                 return true
             }
@@ -186,7 +210,7 @@ extension AppModel {
             return !node.pendingApproval
                 && !peer.keyConflict
                 && !meshController.isSelfOrStaleLocalNode(node)
-                && (node.allowHostMetrics || node.allowHostPTY)
+                && node.offersHostAccess
         }
 
         let dismissed = dismissedAutoSyncPeerIDs
@@ -195,42 +219,63 @@ extension AppModel {
 
         for peer in eligiblePeers {
             let node = peer.node
-            if let existingIndex = servers.firstIndex(where: { $0.isPeerSelfHost && $0.peerNodeID == node.id }) {
-                let trimmedExisting = servers[existingIndex].name.trimmingCharacters(in: .whitespacesAndNewlines)
-                let cleanNodeDisplay = cleanLabel(node.displayName).trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmedExisting.isEmpty && !cleanNodeDisplay.isEmpty {
-                    servers[existingIndex].name = cleanNodeDisplay
-                    states[servers[existingIndex].id]?.updateServer(servers[existingIndex])
-                    didMutate = true
+            switch Self.meshSyncEntryKind(for: node) {
+            case .peerSelf:
+                if let existingIndex = servers.firstIndex(where: { $0.isPeerSelfHost && $0.peerNodeID == node.id }) {
+                    if fillMissingSyncedName(at: existingIndex, node: node) { didMutate = true }
+                    continue
                 }
-                continue
+                guard !dismissed.contains(node.id) else { continue }
+
+                var serverID = MeshPeerServerUUID.uuid(forNodeID: node.id)
+                if servers.contains(where: { $0.id == serverID }) {
+                    serverID = UUID()
+                }
+
+                let syncedServer = ServerDefinition(
+                    id: serverID,
+                    name: cleanLabel(node.displayName),
+                    host: "peer.local",
+                    port: 22,
+                    username: "",
+                    authentication: .agent,
+                    usesSSHConfig: false,
+                    peerNodeID: node.id,
+                    isPeerSelfHost: true
+                )
+
+                // Register session in idle/disconnected state; NEVER auto-start monitoring collection!
+                createSession(syncedServer, existing: true)
+                lastObservedHostStatus[syncedServer.id] = "disconnected"
+                servers.append(syncedServer)
+                addedCount += 1
+                didMutate = true
+
+            case .hostSSH:
+                // Sandboxed Macs (allowHostPTY == false) are reached through their own Remote Login via HOST_SSH.
+                if let existingIndex = servers.firstIndex(where: { $0.usesPeerHostSSH && $0.peerNodeID == node.id }) {
+                    if fillMissingSyncedName(at: existingIndex, node: node) { didMutate = true }
+                    let existingUser = servers[existingIndex].username.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if existingUser.isEmpty, servers[existingIndex].identityID == nil, let advisory = node.sanitizedHostSSHUser {
+                        servers[existingIndex].username = advisory
+                        states[servers[existingIndex].id]?.updateServer(servers[existingIndex])
+                        didMutate = true
+                    }
+                    continue
+                }
+                guard !dismissed.contains(node.id) else { continue }
+
+                var serverID = MeshPeerServerUUID.uuid(forNodeID: node.id + "#host-ssh")
+                if servers.contains(where: { $0.id == serverID }) {
+                    serverID = UUID()
+                }
+                let syncedServer = Self.makePeerHostSSHServer(for: node, id: serverID)
+                createSession(syncedServer, existing: true)
+                lastObservedHostStatus[syncedServer.id] = "disconnected"
+                servers.append(syncedServer)
+                addedCount += 1
+                didMutate = true
             }
-
-            guard !dismissed.contains(node.id) else { continue }
-
-            var serverID = MeshPeerServerUUID.uuid(forNodeID: node.id)
-            if servers.contains(where: { $0.id == serverID }) {
-                serverID = UUID()
-            }
-
-            let syncedServer = ServerDefinition(
-                id: serverID,
-                name: cleanLabel(node.displayName),
-                host: "peer.local",
-                port: 22,
-                username: "",
-                authentication: .agent,
-                usesSSHConfig: false,
-                peerNodeID: node.id,
-                isPeerSelfHost: true
-            )
-
-            // Register session in idle/disconnected state; NEVER auto-start monitoring collection!
-            createSession(syncedServer, existing: true)
-            lastObservedHostStatus[syncedServer.id] = "disconnected"
-            servers.append(syncedServer)
-            addedCount += 1
-            didMutate = true
         }
 
         if selectedID == nil, let firstID = servers.first?.id {

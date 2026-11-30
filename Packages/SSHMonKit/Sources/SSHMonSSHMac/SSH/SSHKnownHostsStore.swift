@@ -37,11 +37,19 @@ public enum SSHKnownHostsStore {
         if let alias = SSHArguments.hostKeyAlias(configuration) {
             targets.append(alias)
         }
-        let host = configuration.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !host.isEmpty {
-            targets.append(host)
-            let port = configuration.port ?? 22
-            targets.append("[\(host)]:\(port)")
+        if let hostSSHToken = configuration.hostSSHKnownHostToken {
+            targets.append(hostSSHToken)
+            targets.append("[\(hostSSHToken)]:22")
+            if let scopeKey = configuration.hostSSHTrustScopeKey {
+                targets.append(scopeKey)
+            }
+        } else {
+            let host = configuration.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !host.isEmpty {
+                targets.append(host)
+                let port = configuration.port ?? 22
+                targets.append("[\(host)]:\(port)")
+            }
         }
 
         try removeEntries(targets: targets, in: appFile)
@@ -89,13 +97,21 @@ public enum SSHKnownHostsStore {
         if let alias = SSHArguments.hostKeyAlias(configuration) {
             targets.append(alias)
         }
-        let host = configuration.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !host.isEmpty {
-            let port = configuration.port ?? 22
-            if port == 22 {
-                targets.append(host)
+        if let hostSSHToken = configuration.hostSSHKnownHostToken {
+            targets.append(hostSSHToken)
+            targets.append("[\(hostSSHToken)]:22")
+            if let scopeKey = configuration.hostSSHTrustScopeKey {
+                targets.append(scopeKey)
             }
-            targets.append("[\(host)]:\(port)")
+        } else {
+            let host = configuration.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !host.isEmpty {
+                let port = configuration.port ?? 22
+                if port == 22 {
+                    targets.append(host)
+                }
+                targets.append("[\(host)]:\(port)")
+            }
         }
         try removeEntriesPureSwift(targets: targets, in: appFile)
     }

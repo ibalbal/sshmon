@@ -8,12 +8,20 @@ struct MobileTerminalWorkspaceView: View {
     @Environment(TerminalStore.self) private var terminalStore
     @State private var showingNewConnectionSheet = false
     @State private var pendingPresentAfterSheet = false
+    @State private var configuringHostSSHPeer: MeshPeerRuntimeStatus?
 
     private var recentTargets: [TerminalRecentTarget] {
         var resolved: [TerminalRecentTarget] = []
         for id in terminalStore.recentHostIDs.prefix(5) {
             if let srv = fleetStore.localServers.first(where: { $0.id == id }) {
-                let sub = srv.isPeerSelfHost ? "组网直连" : "\(srv.username)@\(srv.host):\(srv.port)"
+                let sub: String
+                if srv.isPeerSelfHost {
+                    sub = "组网直连"
+                } else if srv.usesPeerHostSSH {
+                    sub = String(localized: "\(srv.username) · 本机 SSH（经组网）")
+                } else {
+                    sub = "\(srv.username)@\(srv.host):\(srv.port)"
+                }
                 resolved.append(TerminalRecentTarget(id: id, name: srv.displayName, subtitle: sub))
             } else if let host = fleetStore.mergedHosts.first(where: { $0.hostID == id }) {
                 resolved.append(TerminalRecentTarget(id: id, name: host.name, subtitle: "监控主机"))
@@ -22,8 +30,9 @@ struct MobileTerminalWorkspaceView: View {
         return resolved
     }
 
+    /// Online peers offering a shell: zero-SSHD `PEER_PTY` or the sandbox-compliant `HOST_SSH` tunnel.
     private var ptyPeers: [MeshPeerRuntimeStatus] {
-        authStore.daemonStatus.peers.filter { $0.node.online && $0.node.allowHostPTY }
+        authStore.daemonStatus.peers.filter { $0.node.online && ($0.node.allowHostPTY || $0.node.canUseHostSSH) }
     }
 
     var body: some View {
@@ -84,7 +93,10 @@ struct MobileTerminalWorkspaceView: View {
                                 ForEach(ptyPeers, id: \.node.id) { peer in
                                     TerminalMeshPeerRow(peer: peer) {
                                         let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
-                                        _ = model.openTerminalForHost(uuid)
+                                        if !model.openTerminalForHost(uuid) {
+                                            // HOST_SSH peer without a known login name: collect credentials first.
+                                            configuringHostSSHPeer = peer
+                                        }
                                     }
                                 }
                             }
@@ -129,6 +141,14 @@ struct MobileTerminalWorkspaceView: View {
                 NewTerminalSessionSheet(hostedInsideCover: false) {
                     pendingPresentAfterSheet = true
                 }
+            }
+            .sheet(item: $configuringHostSSHPeer) { peer in
+                ServerEditorSheet(
+                    existing: nil,
+                    prefillID: DeterministicNodeUUID.uuid(forNodeID: peer.node.id),
+                    prefillName: peer.node.displayName,
+                    prefillHostSSHPeerID: peer.node.id
+                )
             }
         }
     }

@@ -146,6 +146,10 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
         try await request(method: "POST", path: "/v1/watch/token", body: EmptyBody(), timeout: timeout)
     }
 
+    func probeHostSSH(port: Int = MeshHostSSHPort.defaultPort, timeout: TimeInterval = 5) async throws -> MeshHostSSHProbeResult {
+        try await request(method: "GET", path: MeshHostSSHProbeResult.probePath(port: port), body: Optional<EmptyBody>.none, timeout: timeout)
+    }
+
     // MARK: - In-Process Dispatch
 
     private struct EmptyBody: Encodable {}

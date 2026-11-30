@@ -14,7 +14,14 @@ struct ServerInspectorRouteSection: View {
 
     private var eligibleMeshPeers: [MeshPeerRuntimeStatus] {
         model.meshController.remotePeers.filter {
-            $0.node.canActAsSubnetEntry || $0.node.id == draft.peerNodeID
+            $0.node.canActAsSubnetEntry || ($0.node.id == draft.peerNodeID && !draft.usesPeerHostSSH)
+        }
+    }
+
+    /// Peers exposing their own Remote Login through the sandbox-compliant `HOST_SSH` tunnel.
+    private var hostSSHMeshPeers: [MeshPeerRuntimeStatus] {
+        model.meshController.remotePeers.filter {
+            $0.node.canUseHostSSH || ($0.node.id == draft.peerNodeID && draft.usesPeerHostSSH)
         }
     }
 
@@ -30,6 +37,7 @@ struct ServerInspectorRouteSection: View {
     }
 
     private var routeBadgeText: String {
+        if draft.usesPeerHostSSH { return "本机 SSH 隧道" }
         if draft.peerNodeID != nil { return "组网入口" }
         if draft.jumpChannelID != nil { return "SSH 跳板" }
         return draft.usesSSHConfig ? "SSH Config" : "直连"
@@ -44,6 +52,10 @@ struct ServerInspectorRouteSection: View {
             return lang.tr("跳板不可用（请重选）")
         }
         if let peerID = draft.peerNodeID {
+            if draft.usesPeerHostSSH {
+                let name = model.meshController.peer(for: peerID).map { cleanLabel($0.node.displayName) } ?? peerID
+                return lang.trFormat("本机 SSH · %@", name)
+            }
             if let peer = model.meshController.peer(for: peerID) {
                 let stateNote = lang.tr(peer.node.online ? "在线" : "离线")
                 return lang.trFormat("组网 · %@ (%@)", cleanLabel(peer.node.displayName), stateNote)
@@ -55,6 +67,7 @@ struct ServerInspectorRouteSection: View {
 
     private var currentRouteSymbol: String {
         if draft.jumpChannelID != nil { return "point.3.connected.trianglepath.dotted" }
+        if draft.usesPeerHostSSH { return "key.horizontal" }
         if draft.peerNodeID != nil { return "network" }
         return "bolt.horizontal.fill"
     }
@@ -77,13 +90,16 @@ struct ServerInspectorRouteSection: View {
 
     var body: some View {
         let isAliasMode = draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil
+        let isHostSSHRoute = draft.usesPeerHostSSH
         let hostTrimmed = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let namePlaceholder: LocalizedStringKey = hostTrimmed.isEmpty ? "选填，默认显示主机地址" : "选填，默认 \(hostTrimmed)"
 
         return SettingsInspectorGroup("目标与访问通道", badge: parsedEndpointNotice ?? routeBadgeText) {
             SettingsInspectorRow(
-                isAliasMode ? "Host / 端口" : "连接地址 / 端口",
-                subtitle: isAliasMode ? "匹配 ~/.ssh/config 中的 Host 别名" : "支持粘贴 user@host:port 自动拆分"
+                isHostSSHRoute ? "对端 SSH 端口" : (isAliasMode ? "Host / 端口" : "连接地址 / 端口"),
+                subtitle: isHostSSHRoute
+                    ? "经组网隧道连接对端 Mac 本机「远程登录」，地址固定为对端回环地址"
+                    : (isAliasMode ? "匹配 ~/.ssh/config 中的 Host 别名" : "支持粘贴 user@host:port 自动拆分")
             ) {
                 HStack(spacing: 6) {
                     SettingsTextInput(
@@ -93,6 +109,7 @@ struct ServerInspectorRouteSection: View {
                         invalid: invalidInput == .host
                     )
                     .frame(width: 154)
+                    .disabled(isHostSSHRoute)
 
                     SettingsPortInput(value: $draft.port, invalid: invalidInput == .port)
                         .frame(width: 54)
@@ -147,7 +164,23 @@ struct ServerInspectorRouteSection: View {
                                 } label: {
                                     HStack {
                                         Text("组网 · \(cleanLabel(peer.node.displayName)) (\(stateNote))")
-                                        if draft.peerNodeID == peer.node.id {
+                                        if draft.peerNodeID == peer.node.id && !draft.usesPeerHostSSH {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !hostSSHMeshPeers.isEmpty {
+                            Divider()
+                            ForEach(hostSSHMeshPeers) { peer in
+                                Button {
+                                    selectHostSSHRoute(peer.node)
+                                } label: {
+                                    HStack {
+                                        Text("本机 SSH · \(cleanLabel(peer.node.displayName))")
+                                        if draft.peerNodeID == peer.node.id && draft.usesPeerHostSSH {
                                             Image(systemName: "checkmark")
                                         }
                                     }
@@ -213,23 +246,53 @@ struct ServerInspectorRouteSection: View {
     }
 
     private func selectDirectRoute() {
+        leaveHostSSHRouteIfNeeded()
         draft.jumpChannelID = nil
         draft.peerNodeID = nil
         draft.isPeerSelfHost = false
+        draft.peerRouteMode = .subnet
     }
 
     private func selectJumpRoute(_ id: UUID) {
+        leaveHostSSHRouteIfNeeded()
         draft.jumpChannelID = id
         draft.peerNodeID = nil
         draft.isPeerSelfHost = false
+        draft.peerRouteMode = .subnet
         draft.usesSSHConfig = false
     }
 
     private func selectMeshRoute(_ nodeID: String) {
+        leaveHostSSHRouteIfNeeded()
         draft.jumpChannelID = nil
         draft.peerNodeID = nodeID
         draft.isPeerSelfHost = false
+        draft.peerRouteMode = .subnet
         draft.usesSSHConfig = false
+    }
+
+    private func selectHostSSHRoute(_ node: MeshNodeInfo) {
+        let wasHostSSH = draft.usesPeerHostSSH
+        draft.jumpChannelID = nil
+        draft.peerNodeID = node.id
+        draft.isPeerSelfHost = false
+        draft.peerRouteMode = .hostSSH
+        draft.usesSSHConfig = false
+        draft.host = ServerDefinition.hostSSHPlaceholderHost
+        if !wasHostSSH || draft.port == 22 { draft.port = node.effectiveHostSSHPort }
+        // Never overwrite a username the user already typed; only prefill a sanitized advisory login.
+        if draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, draft.identityID == nil,
+           let advisory = node.sanitizedHostSSHUser {
+            draft.username = advisory
+        }
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft.name = cleanLabel(node.displayName)
+        }
+    }
+
+    private func leaveHostSSHRouteIfNeeded() {
+        guard draft.usesPeerHostSSH else { return }
+        if draft.host == ServerDefinition.hostSSHPlaceholderHost { draft.host = "" }
     }
 
     private func handleHostSmartParse(_ raw: String) {

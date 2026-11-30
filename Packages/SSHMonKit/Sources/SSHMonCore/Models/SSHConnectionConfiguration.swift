@@ -21,6 +21,8 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var jumpChannelID: UUID?
     public var jumpHost: SSHJumpChannel?
     public var peerNodeID: String?
+    /// Mesh stream used to reach `peerNodeID` (`SUBNET_TCP` connector vs peer's own `HOST_SSH`).
+    public var peerRouteMode: MeshPeerRouteMode = .subnet
     public var meshControlSocket: String?
     public var netdURL: URL?
     /// Runtime-only outer transport flag: bypasses local TUN proxy via physical NIC without touching remote shell.
@@ -39,6 +41,31 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var jumpUsesSavedCredentials: Bool?
     public var knownHostsPath: String?
     package var jumpProxyCommand: String?
+
+    /// SSH to the peer Mac's own Remote Login through the `HOST_SSH` Mesh tunnel.
+    public var usesPeerHostSSH: Bool {
+        peerRouteMode == .hostSSH && !(peerNodeID?.isEmpty ?? true)
+    }
+
+    /// Canonical OpenSSH `known_hosts` hostname used by Go `sshcore` for `HOST_SSH` peers (`mesh-host-ssh-<nodeId>`).
+    public var hostSSHKnownHostToken: String? {
+        guard usesPeerHostSSH,
+              let peerID = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !peerID.isEmpty else {
+            return nil
+        }
+        return "mesh-host-ssh-\(peerID)"
+    }
+
+    /// Canonical `HostKeyTrustStore` scope key used by Go `sshcore` for `HOST_SSH` peers (`mesh-host-ssh:<nodeId>`).
+    public var hostSSHTrustScopeKey: String? {
+        guard usesPeerHostSSH,
+              let peerID = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !peerID.isEmpty else {
+            return nil
+        }
+        return "mesh-host-ssh:\(peerID)"
+    }
 
     public init(identifier: String = UUID().uuidString, host: String, username: String? = nil,
                 port: Int? = nil, authentication: SSHAuthenticationMethod = .automatic,
@@ -74,7 +101,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.jumpUsesSavedCredentials = nil; self.knownHostsPath = nil
     }
 
-    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost, peerNodeID, engineMode, portForwards, privateKeyBookmarkBase64, identityID }
+    enum CodingKeys: CodingKey { case identifier, host, username, port, authentication, identityFile, useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds, jumpChannelID, jumpHost, peerNodeID, engineMode, portForwards, privateKeyBookmarkBase64, identityID, peerRouteMode }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         identifier = try c.decodeIfPresent(String.self, forKey: .identifier) ?? UUID().uuidString
@@ -91,6 +118,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         jumpChannelID = try c.decodeIfPresent(UUID.self, forKey: .jumpChannelID)
         jumpHost = try c.decodeIfPresent(SSHJumpChannel.self, forKey: .jumpHost)
         peerNodeID = try c.decodeIfPresent(String.self, forKey: .peerNodeID)
+        peerRouteMode = try c.decodeIfPresent(MeshPeerRouteMode.self, forKey: .peerRouteMode) ?? .subnet
         engineMode = try c.decodeIfPresent(SSHEngineMode.self, forKey: .engineMode) ?? .native
         portForwards = try c.decodeIfPresent([SSHPortForwardRule].self, forKey: .portForwards) ?? []
         let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
@@ -272,7 +300,8 @@ public enum SSHConfigurationValidator {
             return "sshmon-" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
         }
         if let peerNodeID = value.peerNodeID {
-            let scope = ["peer:" + peerNodeID, value.identifier, value.host, String(value.port ?? 22)].joined(separator: "\0")
+            let peerScope = value.usesPeerHostSSH ? "mesh-host-ssh:" + peerNodeID : "peer:" + peerNodeID
+            let scope = [peerScope, value.identifier, value.host, String(value.port ?? 22)].joined(separator: "\0")
             return "sshmon-" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
         }
         return nil

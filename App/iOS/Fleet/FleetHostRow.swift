@@ -54,6 +54,7 @@ struct FleetHostRow: View {
     let host: HostSnapshot
     let health: HostHealth
     var endpointLabel: String? = nil
+    var capabilityBadge: LocalizedStringKey? = nil
     var now: Date = Date()
     var onOpenDetail: (() -> Void)? = nil
     var onQuickTerminal: (() -> Void)? = nil
@@ -140,10 +141,15 @@ struct FleetHostRow: View {
                     HStack(spacing: 10) {
                         HardwareLEDBadge(code: roleCode, health: health)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(host.name)
-                                .font(MobileType.headline)
-                                .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
-                                .lineLimit(2)
+                            HStack(spacing: 6) {
+                                Text(host.name)
+                                    .font(MobileType.headline)
+                                    .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
+                                    .lineLimit(2)
+                                if let capabilityBadge {
+                                    TerminalCapabilityChip(title: capabilityBadge)
+                                }
+                            }
                             if !subtitleLine.isEmpty {
                                 Text(subtitleLine)
                                     .font(MobileType.monoCaption)
@@ -169,11 +175,16 @@ struct FleetHostRow: View {
                     HardwareLEDBadge(code: roleCode, health: health)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(host.name)
-                            .font(MobileType.headline)
-                            .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        HStack(spacing: 6) {
+                            Text(host.name)
+                                .font(MobileType.headline)
+                                .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let capabilityBadge {
+                                TerminalCapabilityChip(title: capabilityBadge)
+                            }
+                        }
 
                         if !subtitleLine.isEmpty {
                             Text(subtitleLine)

@@ -58,7 +58,7 @@ struct MobileHostDetailView: View {
         title: String, subtitle: String, transport: MobileChannelTransport,
         sshConfig: MobileBridgeSSHConfig, peerNodeID: String?
     )? {
-        fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus)
+        fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .metrics)
     }
 
     private var health: HostHealth {
@@ -70,7 +70,7 @@ struct MobileHostDetailView: View {
     }
 
     private var endpointDisplay: String {
-        if let srv = localServer, !srv.host.isEmpty {
+        if let srv = localServer, !srv.host.isEmpty, !srv.usesPeerHostSSH {
             let user = srv.username.isEmpty ? "" : "\(srv.username)@"
             return "\(user)\(srv.host):\(srv.port)"
         }
@@ -275,7 +275,7 @@ struct MobileHostDetailView: View {
     private func copyHostAddress() {
         let text: String
         if let srv = localServer {
-            text = srv.host.isEmpty ? host.name : "\(srv.username)@\(srv.host):\(srv.port)"
+            text = (srv.host.isEmpty || srv.usesPeerHostSSH) ? host.name : "\(srv.username)@\(srv.host):\(srv.port)"
         } else {
             text = host.name
         }

@@ -47,27 +47,69 @@ public struct MeshSubnetPolicy: Codable, Equatable, Sendable {
     }
 }
 
+/// Default TCP port of macOS Remote Login (`sshd`) used by the `HOST_SSH` Mesh tunnel.
+public enum MeshHostSSHPort {
+    public static let defaultPort = 22
+
+    /// Mirrors Go `proto.EffectiveHostSSHPort`: `0` (absent) or out-of-range values resolve to `22`.
+    public static func effective(_ raw: Int) -> Int {
+        (1...65_535).contains(raw) ? raw : defaultPort
+    }
+
+    public static func isValid(_ raw: Int) -> Bool {
+        (1...65_535).contains(raw)
+    }
+
+    /// Accepts only `^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$` (no leading `-`, whitespace or control characters).
+    public static func sanitizedUser(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 64, trimmed == raw, let first = trimmed.unicodeScalars.first else { return nil }
+        let allowedFirst = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")
+        let allowedRest = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        guard allowedFirst.contains(first),
+              trimmed.unicodeScalars.allSatisfy({ allowedRest.contains($0) }) else { return nil }
+        return trimmed
+    }
+}
+
 public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
     public var allowHostMetrics: Bool
     public var allowHostPTY: Bool
     public var actAsConnector: Bool
     public var subnetPolicy: MeshSubnetPolicy
+    /// Sandbox-compliant `HOST_SSH` tunnel: trusted peers reach this Mac's own loopback `sshd`.
+    public var allowHostSSH: Bool
+    /// Local Remote Login port (`0` = default `22`).
+    public var hostSSHPort: Int
+    /// Advisory short login name auto-populated by the engine when `allowHostSSH` is on (unsigned, never ACL).
+    public var hostSSHUser: String
 
     public init(allowHostMetrics: Bool = true,
                 allowHostPTY: Bool = false,
                 actAsConnector: Bool = false,
-                subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy()) {
+                subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
+                allowHostSSH: Bool = false,
+                hostSSHPort: Int = 0,
+                hostSSHUser: String = "") {
         self.allowHostMetrics = allowHostMetrics
         self.allowHostPTY = allowHostPTY
         self.actAsConnector = actAsConnector
         self.subnetPolicy = subnetPolicy
+        self.allowHostSSH = allowHostSSH
+        self.hostSSHPort = hostSSHPort
+        self.hostSSHUser = hostSSHUser
     }
+
+    public var effectiveHostSSHPort: Int { MeshHostSSHPort.effective(hostSSHPort) }
 
     enum CodingKeys: String, CodingKey {
         case allowHostMetrics
         case allowHostPTY
         case actAsConnector
         case subnetPolicy
+        case allowHostSSH
+        case hostSSHPort
+        case hostSSHUser
     }
 
     public init(from decoder: Decoder) throws {
@@ -76,6 +118,25 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         allowHostPTY = try c.decodeIfPresent(Bool.self, forKey: .allowHostPTY) ?? false
         actAsConnector = try c.decodeIfPresent(Bool.self, forKey: .actAsConnector) ?? false
         subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
+        allowHostSSH = try c.decodeIfPresent(Bool.self, forKey: .allowHostSSH) ?? false
+        hostSSHPort = try c.decodeIfPresent(Int.self, forKey: .hostSSHPort) ?? 0
+        hostSSHUser = try c.decodeIfPresent(String.self, forKey: .hostSSHUser) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(allowHostMetrics, forKey: .allowHostMetrics)
+        try c.encode(allowHostPTY, forKey: .allowHostPTY)
+        try c.encode(actAsConnector, forKey: .actAsConnector)
+        try c.encode(subnetPolicy, forKey: .subnetPolicy)
+        try c.encode(allowHostSSH, forKey: .allowHostSSH)
+        // Mirrors Go `json:"hostSSHPort,omitempty"`.
+        if hostSSHPort != 0 {
+            try c.encode(hostSSHPort, forKey: .hostSSHPort)
+        }
+        if !hostSSHUser.isEmpty {
+            try c.encode(hostSSHUser, forKey: .hostSSHUser)
+        }
     }
 }
 
@@ -171,6 +232,12 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
     public var allowHostPTY: Bool
     public var actAsConnector: Bool
     public var subnetPolicy: MeshSubnetPolicy
+    /// Peer advertises the sandbox-compliant `HOST_SSH` tunnel to its own loopback `sshd`.
+    public var allowHostSSH: Bool
+    /// Peer's advertised Remote Login port (`0` = default `22`).
+    public var hostSSHPort: Int
+    /// Optional advisory macOS short login name for prefilling the SSH username (never trusted for auth).
+    public var hostSSHUser: String
     public var isSharedWithMe: Bool
     public var grantId: String?
     public var grantTicket: String?
@@ -196,6 +263,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
                 allowHostPTY: Bool = false,
                 actAsConnector: Bool = false,
                 subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
+                allowHostSSH: Bool = false,
+                hostSSHPort: Int = 0,
+                hostSSHUser: String = "",
                 isSharedWithMe: Bool = false,
                 grantId: String? = nil,
                 grantTicket: String? = nil,
@@ -220,6 +290,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         self.allowHostPTY = allowHostPTY
         self.actAsConnector = actAsConnector
         self.subnetPolicy = subnetPolicy
+        self.allowHostSSH = allowHostSSH
+        self.hostSSHPort = hostSSHPort
+        self.hostSSHUser = hostSSHUser
         self.isSharedWithMe = isSharedWithMe
         self.grantId = grantId
         self.grantTicket = grantTicket
@@ -247,6 +320,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         case allowHostPTY
         case actAsConnector
         case subnetPolicy
+        case allowHostSSH
+        case hostSSHPort
+        case hostSSHUser
         case isSharedWithMe
         case grantId
         case grantTicket
@@ -275,6 +351,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         allowHostPTY = try c.decodeIfPresent(Bool.self, forKey: .allowHostPTY) ?? false
         actAsConnector = try c.decodeIfPresent(Bool.self, forKey: .actAsConnector) ?? false
         subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
+        allowHostSSH = try c.decodeIfPresent(Bool.self, forKey: .allowHostSSH) ?? false
+        hostSSHPort = try c.decodeIfPresent(Int.self, forKey: .hostSSHPort) ?? 0
+        hostSSHUser = try c.decodeIfPresent(String.self, forKey: .hostSSHUser) ?? ""
         isSharedWithMe = try c.decodeIfPresent(Bool.self, forKey: .isSharedWithMe) ?? false
         grantId = try c.decodeIfPresent(String.self, forKey: .grantId)
         grantTicket = try c.decodeIfPresent(String.self, forKey: .grantTicket)
@@ -287,6 +366,24 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         if !trimmed.isEmpty { return trimmed }
         let hostTrimmed = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         return hostTrimmed.isEmpty ? id : hostTrimmed
+    }
+
+    public var effectiveHostSSHPort: Int { MeshHostSSHPort.effective(hostSSHPort) }
+
+    /// Advisory login name safe for prefilling an SSH username (`nil` unless `allowHostSSH` and well-formed).
+    public var sanitizedHostSSHUser: String? {
+        guard allowHostSSH else { return nil }
+        return MeshHostSSHPort.sanitizedUser(hostSSHUser)
+    }
+
+    /// Approved peer reachable through the `HOST_SSH` Mesh tunnel (full terminal / SFTP via its own `sshd`).
+    public var canUseHostSSH: Bool {
+        allowHostSSH && !pendingApproval
+    }
+
+    /// Peer is worth listing as a connectable server (monitoring, zero-SSHD PTY, or `HOST_SSH`).
+    public var offersHostAccess: Bool {
+        allowHostMetrics || allowHostPTY || allowHostSSH
     }
 
     public var canActAsSubnetEntry: Bool {
