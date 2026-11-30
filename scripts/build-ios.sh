@@ -6,12 +6,13 @@ python3 scripts/sync-signing-config.py
 
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ios-module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ios-module-cache"
+export SSHMON_SKIP_PREACTION_SYNC=1
 signing="${CODE_SIGNING_ALLOWED:-NO}"
 if [[ "$signing" == "NO" ]]; then
   export CFFIXED_USER_HOME="$PWD/.build/ios-user"
 fi
 
-arguments=("CLANG_MODULE_CACHE_PATH=$PWD/.build/ios-module-cache")
+arguments=("CLANG_MODULE_CACHE_PATH=$PWD/.build/ios-module-cache" "SSHMON_SKIP_PREACTION_SYNC=1")
 if [[ "$signing" == "NO" ]]; then
   arguments+=("OTHER_SWIFT_FLAGS=\$(inherited) -disable-sandbox")
 fi

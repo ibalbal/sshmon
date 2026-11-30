@@ -21,7 +21,11 @@ SSHMON_EMBED_WATCH = NO
 SSHMON_WATCH_SKIP_INSTALL_NO = NO
 SSHMON_WATCH_SKIP_INSTALL_YES = YES
 SSHMON_WATCH_SKIP_INSTALL = $(SSHMON_WATCH_SKIP_INSTALL_$(SSHMON_EMBED_WATCH))
-// Mac App Store App Sandbox mode (YES = MAS in-process Go engine + sandbox, NO = Direct Developer ID).
+// Dual-track macOS distribution switch (see Config/README.md):
+//   YES (default, Track A — Mac App Store Sandbox): App Sandbox enabled, in-process Go core
+//       (SSHMonMobileCore / libSSHMonCoreMac.a), zero Contents/Helpers, HOST_SSH for inbound Mac terminal.
+//   NO  (Track B — Direct Developer ID): Non-sandboxed, Hardened Runtime + notarization ready,
+//       embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass} + full zero-SSHD host PTY & System OpenSSH.
 SSHMON_MAS_BUILD = YES
 SSHMON_MAS_SWIFT_FLAGS_YES = SSHMON_MAS
 SSHMON_MAS_SWIFT_FLAGS_NO =

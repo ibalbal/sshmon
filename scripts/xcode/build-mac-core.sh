@@ -1,11 +1,16 @@
 #!/bin/bash
 # Xcode Run Script phase (SSHMonApp): builds the Go `SSHMonCoreMac` c-archive for macOS
-# into $DERIVED_FILE_DIR/libSSHMonCoreMac.a so macOS runs sshcore + Mesh 100% in-process
-# inside Mac App Store App Sandbox (zero external sshmon-netd daemon or subprocesses).
+# into $DERIVED_FILE_DIR/libSSHMonCoreMac.a (linked as SSHMonMobileCore in BOTH tracks:
+#   - Track A / MAS Sandbox (SSHMON_MAS_BUILD=YES): full in-process Mesh + NativeSSH + HOST_SSH
+#   - Track B / Direct Developer ID (SSHMON_MAS_BUILD=NO): in-process NativeSSH engine).
+# Safe to invoke inside Xcode or standalone from CLI/CI.
 set -euo pipefail
 if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then
   exit 0
 fi
+
+SRCROOT="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+DERIVED_FILE_DIR="${DERIVED_FILE_DIR:-$SRCROOT/.build/mac-core}"
 
 # shellcheck source=go-env.sh
 source "$SRCROOT/scripts/xcode/go-env.sh"
@@ -21,7 +26,11 @@ stamp="$slice_dir/mac-core.stamp"
 mkdir -p "$slice_dir"
 fingerprint="${archs}|${platform}|${min_mac}|${sdk_root}"
 
-if [[ -f "$output" && -f "$stamp" && "$(cat "$stamp")" == "$fingerprint" && -z "$(sshmon_go_sources_newer_than "$stamp")" ]]; then
+if [[ -f "$output" && -f "$stamp" \
+  && "$(cat "$stamp")" == "$fingerprint" \
+  && ! "$SRCROOT/scripts/xcode/build-mac-core.sh" -nt "$stamp" \
+  && ! "$SRCROOT/scripts/xcode/go-env.sh" -nt "$stamp" \
+  && -z "$(sshmon_go_sources_newer_than "$stamp")" ]]; then
   echo "note: SSHMonCoreMac is up to date"
   exit 0
 fi
@@ -72,5 +81,5 @@ if [[ "${#slice_libs[@]}" -eq 0 ]]; then
 elif [[ "${#slice_libs[@]}" -eq 1 ]]; then
   cp -f "${slice_libs[0]}" "$output"
 else
-  lipo -create "${slice_libs[@]}" -output "$output"
+  /usr/bin/lipo -create "${slice_libs[@]}" -output "$output"
 fi

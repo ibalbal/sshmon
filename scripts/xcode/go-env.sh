@@ -2,6 +2,9 @@
 # Shared Go toolchain discovery for Xcode Run Script phases (sourced, not executed).
 # Exports PATH, GOCACHE, GOPATH/GOMODCACHE (offline module cache when present) or GOPROXY.
 
+SRCROOT="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+export SRCROOT
+
 export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:/opt/local/bin:$HOME/go/bin:$HOME/.local/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$PATH"
 for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin /usr/local/opt/go/libexec/bin; do
   if [[ -d "$sdk_bin" ]]; then export PATH="$sdk_bin:$PATH"; fi

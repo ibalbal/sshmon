@@ -1,11 +1,38 @@
 // Copy to Config/Local.xcconfig and use your own Apple Developer team's values.
-// macOS groups use the real Team ID prefix; do not paste a placeholder Team ID.
+// Config/Local.xcconfig is gitignored and never modified by build scripts or sync-signing-config.py.
+// macOS App Groups must use your real 10-character Team ID prefix; do not paste a placeholder Team ID.
 DEVELOPMENT_TEAM = YOUR_REAL_TEAM_ID
 SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.sshmon.shared
 
-// Custom iOS & Apple Watch Bundle IDs (all 4 mobile/watch targets + WKCompanionAppBundleIdentifier
-// automatically align from SSHMON_IOS_BUNDLE_ID; Xcode Scheme Pre-Actions and build-*.sh run
-// `python3 scripts/sync-signing-config.py` automatically when entitlement overrides change):
+// -----------------------------------------------------------------------------
+// Dual-Track macOS Distribution (see Config/README.md for full build & verify guide)
+// -----------------------------------------------------------------------------
+// Track A — Mac App Store Sandbox (DEFAULT: SSHMON_MAS_BUILD = YES)
+//   - App Sandbox enabled (Config/macOS.entitlements -> com.apple.security.app-sandbox = true)
+//   - In-process Go engine (SSHMonMobileCore / libSSHMonCoreMac.a) for Mesh + NativeSSH
+//   - Zero external Contents/Helpers binaries (no sshmon-netd / SSHMonAskpass)
+//   - Uses opt-in HOST_SSH (macOS Remote Login) for inbound Mac terminal over Mesh
+//
+// Track B — Direct Developer ID (SSHMON_MAS_BUILD = NO)
+//   - Non-sandboxed (sync-signing-config.py generates .build/XcodeConfig/macOS.entitlements without app-sandbox)
+//   - Hardened Runtime + secure timestamp, ready for Developer ID signing & notarytool notarization
+//   - Embeds Contents/Helpers/sshmon-netd and Contents/Helpers/SSHMonAskpass
+//   - Full zero-SSHD host PTY + System OpenSSH + ~/.ssh/config + ssh-agent (+ in-process NativeSSH)
+//
+// Tip: You can also switch tracks per command WITHOUT editing Config/Local.xcconfig:
+//   ./scripts/build-app.sh --track direct        (or SSHMON_TRACK=direct / SSHMON_MAS_BUILD=NO)
+//   ./scripts/build-app.sh --track mas           (or SSHMON_TRACK=mas    / SSHMON_MAS_BUILD=YES)
+//
+// Uncomment the lines below to make Track B (Direct Developer ID) your local Xcode default:
+// SSHMON_MAS_BUILD = NO
+// CODE_SIGN_STYLE = Manual
+// CODE_SIGN_IDENTITY = Developer ID Application: Your Name (YOUR_REAL_TEAM_ID)
+
+// -----------------------------------------------------------------------------
+// Custom iOS & Apple Watch Bundle IDs
+// -----------------------------------------------------------------------------
+// All 4 mobile/watch targets + WKCompanionAppBundleIdentifier align from SSHMON_IOS_BUNDLE_ID.
+// Xcode Scheme Pre-Actions and build-*.sh run `python3 scripts/sync-signing-config.py` automatically:
 // SSHMON_IOS_BUNDLE_ID = com.yourname.sshmon.ios
 // SSHMON_WATCH_BUNDLE_ID = $(SSHMON_IOS_BUNDLE_ID).watchkitapp
 // SSHMON_IOS_GROUP = group.com.yourname.sshmon.ios
@@ -23,7 +50,3 @@ SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.sshmon.shared
 // SSHMON_WATCH_GROUP =
 // SSHMON_IOS_PUSH = NO
 // SSHMON_IOS_TIME_SENSITIVE = NO
-
-// Optional for direct macOS distribution: choose an installed Developer ID identity.
-// CODE_SIGN_STYLE = Manual
-// CODE_SIGN_IDENTITY = Developer ID Application: Your Name (YOUR_REAL_TEAM_ID)

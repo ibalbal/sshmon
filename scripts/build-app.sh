@@ -2,59 +2,89 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-raw_cfg="${CONFIGURATION:-debug}"
+SSHMON_ROOT="$PWD"
+# shellcheck source=lib/dual-track.sh
+source "$PWD/scripts/lib/dual-track.sh"
+
+cli_track=""
+cli_cfg=""
+cli_output=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --track)
+      [[ $# -ge 2 ]] || { echo "error: --track requires 'mas' or 'direct'." >&2; exit 1; }
+      cli_track="$2"
+      shift 2
+      ;;
+    --track=*)
+      cli_track="${1#*=}"
+      shift
+      ;;
+    --configuration)
+      [[ $# -ge 2 ]] || { echo "error: --configuration requires Debug or Release." >&2; exit 1; }
+      cli_cfg="$2"
+      shift 2
+      ;;
+    --configuration=*)
+      cli_cfg="${1#*=}"
+      shift
+      ;;
+    --output)
+      [[ $# -ge 2 ]] || { echo "error: --output requires a destination .app path." >&2; exit 1; }
+      cli_output="$2"
+      shift 2
+      ;;
+    --output=*)
+      cli_output="${1#*=}"
+      shift
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: ./scripts/build-app.sh [--track mas|direct] [--configuration Debug|Release] [--output <path>]
+
+Tracks:
+  mas    (Track A, default) App Sandbox + in-process Go core (SSHMonMobileCore), zero Contents/Helpers
+  direct (Track B)          Non-sandboxed, Hardened Runtime, embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass}
+
+Environment variables (all optional):
+  SSHMON_TRACK=mas|direct       Preferred dual-track selector
+  SSHMON_MAS_BUILD=YES|NO       Backward-compatible track selector (YES=mas, NO=direct)
+  CONFIGURATION=Debug|Release   Build configuration (default: Debug)
+  ONLY_ACTIVE_ARCH=YES|NO       Active arch only or universal (default: YES)
+  APP_OUTPUT=<path>             Destination .app path (default: build/SSH Mon.app)
+  CODESIGN_IDENTITY=<id>        Override signing identity (or CODE_SIGN_IDENTITY / Config/Local.xcconfig)
+EOF
+      exit 0
+      ;;
+    *)
+      echo "error: Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+raw_cfg="${cli_cfg:-${CONFIGURATION:-debug}}"
 if [[ "$(printf '%s' "$raw_cfg" | tr '[:upper:]' '[:lower:]')" == "release" ]]; then
   xcode_cfg="Release"
 else
   xcode_cfg="Debug"
 fi
 
-read_local_setting() {
-  local key="$1"
-  if [[ -n "${!key+x}" ]]; then
-    printf '%s' "${!key}"
-    return
-  fi
-  if [[ -f "$PWD/Config/Local.xcconfig" ]]; then
-    awk -v k="$key" '
-      {
-        sub(/\/\/.*/, "", $0)
-        if (match($0, "^[[:space:]]*" k "[[:space:]]*=")) {
-          val = substr($0, RLENGTH + 1)
-          sub(/^[[:space:]]+/, "", val)
-          sub(/[[:space:]]+$/, "", val)
-          gsub(/^"|"$/, "", val)
-          print val
-          exit
-        }
-      }
-    ' "$PWD/Config/Local.xcconfig" || true
-  fi
-}
+sshmon_resolve_track "$cli_track" "local"
 
-dev_team="$(read_local_setting DEVELOPMENT_TEAM)"
-app_group="$(read_local_setting SSHMON_APP_GROUP)"
-mas_build_raw="$(read_local_setting SSHMON_MAS_BUILD)"
-mas_build=1
-if [[ -n "$mas_build_raw" ]]; then
-  case "$(printf '%s' "$mas_build_raw" | tr '[:upper:]' '[:lower:]')" in
-    no|0|false|off) mas_build=0 ;;
-  esac
-fi
-if [[ "$mas_build" -eq 1 ]]; then
-  mas_build_flag="YES"
-else
-  mas_build_flag="NO"
-fi
+dev_team="$(sshmon_read_local_setting DEVELOPMENT_TEAM)"
+app_group="$(sshmon_read_local_setting SSHMON_APP_GROUP)"
 has_valid_app_group=0
 if [[ -n "$app_group" && "$app_group" != *'$'* && ! "$app_group" =~ [[:space:]] ]]; then
   has_valid_app_group=1
 fi
 
-CONFIGURATION="$xcode_cfg" SSHMON_MAS_BUILD="$mas_build_flag" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH="${ONLY_ACTIVE_ARCH:-YES}" bash scripts/build-xcode.sh
+CONFIGURATION="$xcode_cfg" SSHMON_TRACK="$SSHMON_TRACK" SSHMON_MAS_BUILD="$SSHMON_MAS_BUILD" \
+  CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH="${ONLY_ACTIVE_ARCH:-YES}" \
+  bash scripts/build-xcode.sh
 
 built_app="$PWD/.build/XcodeDerivedData/Build/Products/$xcode_cfg/SSH Mon.app"
-app_dir="${APP_OUTPUT:-$PWD/build/SSH Mon.app}"
+app_dir="${cli_output:-${APP_OUTPUT:-$PWD/build/SSH Mon.app}}"
 rm -rf "$app_dir"
 mkdir -p "$(dirname "$app_dir")"
 ditto "$built_app" "$app_dir"
@@ -75,7 +105,7 @@ if [[ "$has_valid_app_group" -eq 1 ]]; then
   fi
 else
   rm -rf "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
-  if [[ "$mas_build" -eq 1 ]]; then
+  if [[ "$SSHMON_MAS_BOOL" -eq 1 ]]; then
     app_entitlements="$PWD/Config/macOS.entitlements"
   fi
 fi
@@ -85,15 +115,31 @@ resolve_codesign_identity() {
     printf '%s' "$CODESIGN_IDENTITY"
     return
   fi
+  local local_identity
+  local_identity="$(sshmon_read_local_setting CODE_SIGN_IDENTITY)"
+  if [[ -n "$local_identity" && "$local_identity" != *YOUR_REAL_TEAM_ID* && "$local_identity" != *'$'* ]]; then
+    printf '%s' "$local_identity"
+    return
+  fi
   local team="$dev_team"
   local identities=""
   identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
   local chosen=""
-  if [[ -n "$team" && -n "$identities" ]]; then
-    chosen="$(printf '%s\n' "$identities" | grep -F "($team)" | grep -E '"Developer ID Application:|"Apple Development:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
-  fi
-  if [[ -z "$chosen" && -n "$identities" ]]; then
-    chosen="$(printf '%s\n' "$identities" | grep -E '"Developer ID Application:|"Apple Development:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+  if [[ -n "$identities" ]]; then
+    if [[ "$SSHMON_MAS_BOOL" -eq 0 && "$xcode_cfg" == "Release" ]]; then
+      if [[ -n "$team" ]]; then
+        chosen="$(printf '%s\n' "$identities" | grep -F "($team)" | grep -F '"Developer ID Application:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+      fi
+      if [[ -z "$chosen" ]]; then
+        chosen="$(printf '%s\n' "$identities" | grep -F '"Developer ID Application:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+      fi
+    fi
+    if [[ -z "$chosen" && -n "$team" ]]; then
+      chosen="$(printf '%s\n' "$identities" | grep -F "($team)" | grep -E '"Developer ID Application:|"Apple Development:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+    fi
+    if [[ -z "$chosen" ]]; then
+      chosen="$(printf '%s\n' "$identities" | grep -E '"Developer ID Application:|"Apple Development:' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+    fi
   fi
   printf '%s' "${chosen:--}"
 }
@@ -121,9 +167,17 @@ strip_package_frameworks_rpaths() {
 
 rm -f "$app_dir/Contents/MacOS/"*.debug.dylib "$app_dir/Contents/MacOS/"*.__preview.dylib
 strip_package_frameworks_rpaths "$app_dir/Contents/MacOS/SSHMonApp"
-if [[ "$mas_build" -eq 1 ]]; then
+if [[ "$SSHMON_MAS_BOOL" -eq 1 ]]; then
   rm -rf "$app_dir/Contents/Helpers"
 else
+  if [[ ! -x "$app_dir/Contents/Helpers/SSHMonAskpass" ]]; then
+    echo "error: Direct Developer ID track requires Contents/Helpers/SSHMonAskpass, but it is missing." >&2
+    exit 1
+  fi
+  if [[ -f "$PWD/mesh/netd/cmd/sshmon-netd/main.go" && ! -x "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
+    echo "error: Direct Developer ID track requires Contents/Helpers/sshmon-netd, but it is missing." >&2
+    exit 1
+  fi
   strip_package_frameworks_rpaths "$app_dir/Contents/Helpers/SSHMonAskpass"
 fi
 strip_package_frameworks_rpaths "$app_dir/Contents/PlugIns/SSHMonWidget.appex/Contents/MacOS/SSHMonWidget"
@@ -143,10 +197,8 @@ else
   printf '%s\n' "Warning: ad-hoc codesign (-); set CODESIGN_IDENTITY or Config/Local.xcconfig DEVELOPMENT_TEAM for stable identity." >&2
 fi
 
-if [[ "$mas_build" -eq 0 ]]; then
-  if [[ -f "$app_dir/Contents/Helpers/SSHMonAskpass" ]]; then
-    codesign "${sign_args[@]}" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
-  fi
+if [[ "$SSHMON_MAS_BOOL" -eq 0 ]]; then
+  codesign "${sign_args[@]}" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
   if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
     codesign "${sign_args[@]}" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
   fi
@@ -154,7 +206,7 @@ fi
 if [[ -d "$app_dir/Contents/PlugIns/SSHMonWidget.appex" && -n "$widget_entitlements" && -f "$widget_entitlements" ]]; then
   codesign "${sign_args[@]}" --entitlements "$widget_entitlements" --identifier com.sshmon.mac.widgets "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
 fi
-if [[ "$mas_build" -eq 1 ]]; then
+if [[ "$SSHMON_MAS_BOOL" -eq 1 ]]; then
   if [[ -z "$app_entitlements" || ! -f "$app_entitlements" ]]; then
     app_entitlements="$PWD/Config/macOS.entitlements"
   fi
@@ -164,5 +216,6 @@ elif [[ -n "$app_entitlements" && -f "$app_entitlements" ]]; then
 else
   codesign "${sign_args[@]}" --identifier com.sshmon.mac "$app_dir"
 fi
-codesign --verify --strict "$app_dir"
-printf '%s\n' "Built local development app: $app_dir"
+
+sshmon_verify_bundle_track "$app_dir" "$SSHMON_TRACK"
+printf '%s\n' "Built local macOS app (${SSHMON_TRACK_LABEL}): $app_dir"

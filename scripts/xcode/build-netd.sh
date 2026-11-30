@@ -1,17 +1,43 @@
 #!/bin/bash
-# Xcode Run Script phase (SSHMonApp): builds the universal cgo `sshmon-netd` helper into
-# Contents/Helpers and signs it for notarization (hardened runtime + secure timestamp).
+# Xcode Run Script phase (SSHMonApp):
+#   - Track A (MAS Sandbox, SSHMON_MAS_BUILD=YES): strips Contents/Helpers completely so the
+#     bundle contains zero external helper binaries (App Sandbox compliance).
+#   - Track B (Direct Developer ID, SSHMON_MAS_BUILD=NO): ensures Contents/Helpers/SSHMonAskpass
+#     is present (restoring from BUILT_PRODUCTS_DIR if a prior MAS build removed Contents/Helpers),
+#     builds the universal cgo `sshmon-netd` helper into Contents/Helpers, and signs nested helpers
+#     for notarization (hardened runtime + secure timestamp).
 set -euo pipefail
 if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then
   exit 0
 fi
 
-mas_build_raw="$(printf '%s' "${SSHMON_MAS_BUILD:-YES}" | tr '[:lower:]' '[:upper:]')"
-if [[ "$mas_build_raw" != "NO" && "$mas_build_raw" != "0" && "$mas_build_raw" != "FALSE" && "$mas_build_raw" != "OFF" ]]; then
+SRCROOT="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+
+resolve_is_mas_build() {
+  local raw="${SSHMON_MAS_BUILD:-}"
+  if [[ -z "$raw" && -n "${SSHMON_TRACK:-}" ]]; then
+    case "$(printf '%s' "$SSHMON_TRACK" | tr '[:upper:]' '[:lower:]')" in
+      direct) raw="NO" ;;
+      mas) raw="YES" ;;
+    esac
+  fi
+  local upper
+  upper="$(printf '%s' "${raw:-YES}" | tr '[:lower:]' '[:upper:]')"
+  case "$upper" in
+    NO|0|FALSE|OFF) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+slice_dir="${DERIVED_FILE_DIR:-$SRCROOT/.build}/netd-slices"
+stamp="$slice_dir/netd.stamp"
+
+if resolve_is_mas_build; then
   if [[ -n "${TARGET_BUILD_DIR:-}" && -n "${CONTENTS_FOLDER_PATH:-}" ]]; then
     helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
     rm -rf "$helper_dir"
   fi
+  rm -f "$stamp"
   echo "note: SSHMON_MAS_BUILD=YES — skipping sshmon-netd and removing Contents/Helpers for Mac App Store sandbox compliance"
   exit 0
 fi
@@ -23,17 +49,50 @@ source "$SRCROOT/scripts/xcode/go-env.sh"
 
 helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
 helper="$helper_dir/sshmon-netd"
-slice_dir="${DERIVED_FILE_DIR:-$SRCROOT/.build}/netd-slices"
-stamp="$slice_dir/netd.stamp"
+askpass_dst="$helper_dir/SSHMonAskpass"
+askpass_src="${BUILT_PRODUCTS_DIR:-}/SSHMonAskpass"
 mkdir -p "$helper_dir" "$slice_dir"
 
 signing_allowed="${CODE_SIGNING_ALLOWED:-YES}"
 sign_id="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$sign_id" ]] || sign_id="-"
+
+sign_nested_helper() {
+  local target_bin="$1"
+  local identifier="$2"
+  [[ "$signing_allowed" != "NO" ]] || return 0
+  local sign_args=(--force --sign "$sign_id" --identifier "$identifier")
+  if [[ "$sign_id" == "-" ]]; then
+    sign_args+=(--timestamp=none)
+  else
+    # Notarization requires the hardened runtime on every nested executable.
+    sign_args+=(--options runtime)
+    if [[ "${CONFIGURATION:-Debug}" == "Release" || "${ACTION:-build}" == "install" || "$sign_id" == "Developer ID"* ]]; then
+      sign_args+=(--timestamp)
+    else
+      sign_args+=(--timestamp=none)
+    fi
+  fi
+  /usr/bin/codesign "${sign_args[@]}" "$target_bin"
+}
+
+# Switching MAS -> Direct incrementally can leave Contents/Helpers absent if Xcode cached
+# the Embed SSHMonAskpass phase; restore SSHMonAskpass from BUILT_PRODUCTS_DIR if needed.
+if [[ ! -x "$askpass_dst" && -x "$askpass_src" ]]; then
+  cp -f "$askpass_src" "$askpass_dst"
+  chmod +x "$askpass_dst"
+  sign_nested_helper "$askpass_dst" "com.sshmon.mac.askpass"
+  echo "note: Restored Contents/Helpers/SSHMonAskpass for Direct Developer ID track"
+fi
+
 fingerprint="${ARCHS:-}|${CONFIGURATION:-}|${ACTION:-}|${MACOSX_DEPLOYMENT_TARGET:-}|${SDKROOT:-}|$signing_allowed|$sign_id"
 
-# Fast path: Go sources unchanged since the last signed helper -> nothing to rebuild or re-sign.
-if [[ -x "$helper" && -f "$stamp" && "$(cat "$stamp")" == "$fingerprint" && -z "$(sshmon_go_sources_newer_than "$stamp")" ]]; then
+# Fast path: Go sources and scripts unchanged since the last signed helper -> nothing to rebuild or re-sign.
+if [[ -x "$helper" && -f "$stamp" \
+  && "$(cat "$stamp")" == "$fingerprint" \
+  && ! "$SRCROOT/scripts/xcode/build-netd.sh" -nt "$stamp" \
+  && ! "$SRCROOT/scripts/xcode/go-env.sh" -nt "$stamp" \
+  && -z "$(sshmon_go_sources_newer_than "$stamp")" ]]; then
   echo "note: sshmon-netd is up to date"
   exit 0
 fi
@@ -85,19 +144,6 @@ EOF
   fi
 fi
 
-if [[ "$signing_allowed" != "NO" ]]; then
-  sign_args=(--force --sign "$sign_id" --identifier com.sshmon.mac.netd)
-  if [[ "$sign_id" == "-" ]]; then
-    sign_args+=(--timestamp=none)
-  else
-    # Notarization requires the hardened runtime on every nested executable.
-    sign_args+=(--options runtime)
-    if [[ "${CONFIGURATION:-Debug}" == "Release" || "${ACTION:-build}" == "install" || "$sign_id" == "Developer ID"* ]]; then
-      sign_args+=(--timestamp)
-    else
-      sign_args+=(--timestamp=none)
-    fi
-  fi
-  /usr/bin/codesign "${sign_args[@]}" "$helper"
-fi
+chmod +x "$helper"
+sign_nested_helper "$helper" "com.sshmon.mac.netd"
 printf '%s' "$fingerprint" > "$stamp"
