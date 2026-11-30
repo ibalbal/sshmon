@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -293,6 +294,9 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 	case proto.StreamPeerSFTP:
 		d.serveInboundSFTP(streamCtx, bs, linkType)
 
+	case proto.StreamHostSSH:
+		d.serveInboundHostSSH(streamCtx, bs, cancelStream, linkType)
+
 	case proto.StreamSubnetTCP:
 		var ticketSubnet *proto.SubnetPolicy
 		if ticketPayload != nil {
@@ -317,13 +321,17 @@ func (d *Daemon) authorizeInboundStream(
 	stream quic.Stream,
 	cancel context.CancelFunc,
 ) (*proto.GrantTicketPayload, *activeGrantStream, error) {
+	if req.Kind == proto.StreamHostSSH && strings.TrimSpace(req.Target) != "" {
+		return nil, nil, errors.New("HOST_SSH does not accept custom target")
+	}
+
 	selfPolicy := d.GetSelfPolicy()
 
 	// Step 1A: Check same-account peer verified via directory public key
 	if req.GrantTicket == "" {
 		if peer, ok := d.findSameAccountPeerByPubKey(callerPub); ok {
 			_ = peer
-			if err := checkSelfPolicyForStream(selfPolicy, req.Kind); err != nil {
+			if err := d.checkSelfPolicyForStream(selfPolicy, req.Kind); err != nil {
 				return nil, nil, err
 			}
 			return nil, nil, nil
@@ -334,7 +342,7 @@ func (d *Daemon) authorizeInboundStream(
 	if req.GrantTicket == "" {
 		// Even if GrantTicket wasn't supplied, double-check same-account peer fallback
 		if _, ok := d.findSameAccountPeerByPubKey(callerPub); ok {
-			if err := checkSelfPolicyForStream(selfPolicy, req.Kind); err != nil {
+			if err := d.checkSelfPolicyForStream(selfPolicy, req.Kind); err != nil {
 				return nil, nil, err
 			}
 			return nil, nil, nil
@@ -368,7 +376,7 @@ func (d *Daemon) authorizeInboundStream(
 	}
 
 	// Enforce BOTH SelfPolicy AND GrantTicket permissions (Dual-ACL)
-	if err := checkSelfPolicyForStream(selfPolicy, req.Kind); err != nil {
+	if err := d.checkSelfPolicyForStream(selfPolicy, req.Kind); err != nil {
 		return nil, nil, err
 	}
 	switch req.Kind {
@@ -379,6 +387,13 @@ func (d *Daemon) authorizeInboundStream(
 	case proto.StreamPeerPTY, proto.StreamPeerSFTP:
 		if !payload.AllowHostPTY {
 			return nil, nil, errors.New("grantTicket does not allow host PTY")
+		}
+	case proto.StreamHostSSH:
+		if !payload.AllowHostSSH {
+			return nil, nil, errors.New("grantTicket does not allow host SSH")
+		}
+		if payload.HostSSHPort > 0 && payload.HostSSHPort != selfPolicy.EffectiveHostSSHPort() {
+			return nil, nil, errors.New("grantTicket hostSSHPort does not match target node configuration")
 		}
 	case proto.StreamSubnetTCP:
 		if payload.SubnetPolicy.Mode == proto.SubnetNone || payload.SubnetPolicy.Mode == "" {
@@ -397,6 +412,13 @@ func (d *Daemon) authorizeInboundStream(
 	return payload, reg, nil
 }
 
+func (d *Daemon) checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind) error {
+	if d.cfg.SandboxInProcess && (kind == proto.StreamPeerPTY || kind == proto.StreamPeerSFTP) {
+		return errors.New("host PTY shell disabled in App Sandbox mode")
+	}
+	return checkSelfPolicyForStream(policy, kind)
+}
+
 func checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind) error {
 	switch kind {
 	case proto.StreamPeerMetrics:
@@ -406,6 +428,10 @@ func checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind
 	case proto.StreamPeerPTY, proto.StreamPeerSFTP:
 		if !policy.AllowHostPTY {
 			return errors.New("host PTY shell disabled by target node self-policy")
+		}
+	case proto.StreamHostSSH:
+		if runtime.GOOS == "ios" || !policy.AllowHostSSH {
+			return errors.New("host SSH tunnel disabled by target node self-policy")
 		}
 	case proto.StreamSubnetTCP:
 		if !policy.ActAsConnector || policy.SubnetPolicy.Mode == proto.SubnetNone || policy.SubnetPolicy.Mode == "" {

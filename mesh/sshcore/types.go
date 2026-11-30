@@ -33,6 +33,12 @@ const (
 	ForwardStateError   = "error"
 )
 
+// Peer routing modes for Mesh-tunneled SSH connections.
+const (
+	PeerRouteSubnetTCP = "SUBNET_TCP"
+	PeerRouteHostSSH   = "HOST_SSH"
+)
+
 // Sentinel errors for structured failure classification across macOS and iOS.
 var (
 	ErrInvalidRequest     = errors.New("invalid SSH connection request")
@@ -73,6 +79,7 @@ type ConnectionRequest struct {
 	TimeoutSeconds int         `json:"timeoutSeconds"`
 	BypassTUN      bool        `json:"bypassTUN"`
 	PeerNodeID     string      `json:"peerNodeId,omitempty"`
+	PeerRoute      string      `json:"peerRoute,omitempty"` // "" / "SUBNET_TCP" (default) | "HOST_SSH"
 	Jump           *JumpConfig `json:"jump,omitempty"`
 }
 
@@ -174,6 +181,8 @@ type DialOptions struct {
 	BypassTUNDial func(ctx context.Context, addr string) (net.Conn, error)
 	// MeshSubnetDial opens a fail-closed Mesh SUBNET_TCP stream through peerNodeID.
 	MeshSubnetDial func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error)
+	// MeshHostSSHDial opens a fail-closed Mesh HOST_SSH stream to peerNodeID's local loopback sshd.
+	MeshHostSSHDial func(ctx context.Context, peerNodeID string) (net.Conn, error)
 	// CustomHostKeyCallback overrides OpenSSH known_hosts file handling (used by iOS HostKeyTrustStore).
 	CustomHostKeyCallback func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error
 	// Broker handles interactive host key, passphrase, password, and 2FA/OTP prompts.
@@ -215,6 +224,30 @@ func normalizeAuthMethod(m string) string {
 	}
 }
 
+func NormalizePeerRoute(route string) string {
+	switch strings.ToUpper(strings.TrimSpace(route)) {
+	case PeerRouteHostSSH, "MESH_HOST_SSH":
+		return PeerRouteHostSSH
+	default:
+		return PeerRouteSubnetTCP
+	}
+}
+
+func IsHostSSHRoute(route string) bool {
+	return NormalizePeerRoute(route) == PeerRouteHostSSH
+}
+
+// HostSSHKnownHostAlias returns a lowercased, OpenSSH-safe synthetic hostname scoped to one Mesh peer
+// so distinct peers' loopback sshd host keys never collide on 127.0.0.1:22.
+func HostSSHKnownHostAlias(peerNodeID string) string {
+	return "mesh-host-ssh-" + strings.ToLower(strings.TrimSpace(peerNodeID))
+}
+
+// HostSSHScopeKey returns the canonical TrustStore scope key for a peer's HOST_SSH tunnel.
+func HostSSHScopeKey(peerNodeID string) string {
+	return "mesh-host-ssh:" + strings.ToLower(strings.TrimSpace(peerNodeID))
+}
+
 func validateHostAndUser(host, user string) error {
 	h := strings.TrimSpace(host)
 	u := strings.TrimSpace(user)
@@ -225,4 +258,35 @@ func validateHostAndUser(host, user string) error {
 		return ErrInvalidRequest
 	}
 	return nil
+}
+
+func validateConnectionRequest(req ConnectionRequest) error {
+	if IsHostSSHRoute(req.PeerRoute) {
+		peerID := strings.TrimSpace(req.PeerNodeID)
+		if peerID == "" || strings.HasPrefix(peerID, "-") || strings.ContainsAny(peerID, "\r\n\x00 \t") {
+			return ErrInvalidRequest
+		}
+		u := strings.TrimSpace(req.Username)
+		if u == "" || strings.HasPrefix(u, "-") || strings.ContainsAny(u, "\r\n\x00") {
+			return ErrInvalidRequest
+		}
+		h := strings.TrimSpace(req.Host)
+		if h != "" && (strings.HasPrefix(h, "-") || strings.ContainsAny(h, "\r\n\x00")) {
+			return ErrInvalidRequest
+		}
+		return nil
+	}
+	return validateHostAndUser(req.Host, req.Username)
+}
+
+func resolveTargetHostKeyIdentity(req ConnectionRequest) (displayHost string, khHost string, khPort int) {
+	if IsHostSSHRoute(req.PeerRoute) && (req.Jump == nil || strings.TrimSpace(req.Jump.Host) == "") {
+		display := strings.TrimSpace(req.Host)
+		if display == "" {
+			display = HostSSHScopeKey(req.PeerNodeID)
+		}
+		return display, HostSSHKnownHostAlias(req.PeerNodeID), 22
+	}
+	h := strings.TrimSpace(req.Host)
+	return h, h, normalizePort(req.Port)
 }

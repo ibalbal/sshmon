@@ -111,6 +111,26 @@ func (d *Daemon) DialPeerSubnetTCP(ctx context.Context, peerNodeID, targetAddr s
 	}, nil
 }
 
+// DialPeerHostSSH opens a fail-closed Mesh HOST_SSH stream directly to peerNodeID's local
+// loopback SSHD (configured by peerNodeID's own self-policy) and adapts it to net.Conn.
+func (d *Daemon) DialPeerHostSSH(ctx context.Context, peerNodeID string) (net.Conn, error) {
+	peerID := strings.TrimSpace(peerNodeID)
+	if peerID == "" {
+		return nil, errors.New("peerNodeId is required")
+	}
+	qstream, _, err := d.OpenPeerStream(ctx, peerID, proto.StreamOpenRequest{
+		Kind: proto.StreamHostSSH,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &peerSubnetNetConn{
+		trackedStream: qstream,
+		localAddr:     meshNetAddr("mesh-local:0"),
+		remoteAddr:    meshNetAddr(net.JoinHostPort(sshcore.HostSSHKnownHostAlias(peerID), "22")),
+	}, nil
+}
+
 type meshNetAddr string
 
 func (a meshNetAddr) Network() string { return "mesh-quic" }
@@ -128,9 +148,10 @@ func (c *peerSubnetNetConn) RemoteAddr() net.Addr { return c.remoteAddr }
 func (d *Daemon) sshDialOptions(promptSessionID string) sshcore.DialOptions {
 	mgr := d.NativeSSH()
 	opts := sshcore.DialOptions{
-		DirectDial:     mgr.directDialOverride,
-		BypassTUNDial:  DialDirectBypassTUN,
-		MeshSubnetDial: d.DialPeerSubnetTCP,
+		DirectDial:      mgr.directDialOverride,
+		BypassTUNDial:   DialDirectBypassTUN,
+		MeshSubnetDial:  d.DialPeerSubnetTCP,
+		MeshHostSSHDial: d.DialPeerHostSSH,
 	}
 	if mgr.directDialOverride != nil {
 		// In unit tests with an injected direct dialer, keep bypassTUN routed through test dialer too.
@@ -480,7 +501,12 @@ func (d *Daemon) handleSSHTicket(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusBadRequest, fmt.Errorf("unsupported ticket kind %q", kind))
 		return
 	}
-	if strings.TrimSpace(req.Connection.Host) == "" || strings.TrimSpace(req.Connection.Username) == "" {
+	if sshcore.IsHostSSHRoute(req.Connection.PeerRoute) {
+		if strings.TrimSpace(req.Connection.PeerNodeID) == "" || strings.TrimSpace(req.Connection.Username) == "" {
+			writeControlError(w, http.StatusBadRequest, errors.New("connection peerNodeId and username are required for HOST_SSH"))
+			return
+		}
+	} else if strings.TrimSpace(req.Connection.Host) == "" || strings.TrimSpace(req.Connection.Username) == "" {
 		writeControlError(w, http.StatusBadRequest, errors.New("connection host and username are required"))
 		return
 	}

@@ -151,12 +151,20 @@ func (s *HostKeyTrustStore) ResetByHostPort(host string, port int) (int, error) 
 	normPort := normalizePort(port)
 	target := net.JoinHostPort(h, fmt.Sprintf("%d", normPort))
 	suffix := ":" + target
+	var hostSSHScope string
+	if strings.HasPrefix(h, "mesh-host-ssh:") {
+		hostSSHScope = h
+	} else if strings.HasPrefix(h, "mesh-host-ssh-") {
+		hostSSHScope = "mesh-host-ssh:" + strings.TrimPrefix(h, "mesh-host-ssh-")
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	removed := 0
 	for k, v := range s.keys {
-		if strings.HasSuffix(strings.ToLower(k), suffix) || strings.EqualFold(strings.TrimSpace(v.Target), target) {
+		if strings.HasSuffix(strings.ToLower(k), suffix) ||
+			strings.EqualFold(strings.TrimSpace(v.Target), target) ||
+			(hostSSHScope != "" && (strings.EqualFold(k, hostSSHScope) || strings.EqualFold(strings.TrimSpace(v.Target), hostSSHScope))) {
 			delete(s.keys, k)
 			removed++
 		}
@@ -180,8 +188,11 @@ func (s *HostKeyTrustStore) List() []TrustedHostKey {
 	return out
 }
 
-// MakeScopeKey isolates host keys across direct, jump-tunneled, and mesh-subnet-tunneled networks.
+// MakeScopeKey isolates host keys across direct, jump-tunneled, mesh-subnet, and mesh-host-ssh networks.
 func MakeScopeKey(transport TransportMode, viaID, host string, port int) string {
+	if transport == TransportMeshHostSSH {
+		return "mesh-host-ssh:" + strings.ToLower(strings.TrimSpace(viaID))
+	}
 	if port <= 0 {
 		port = 22
 	}

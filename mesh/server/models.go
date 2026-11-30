@@ -72,6 +72,9 @@ type NodeModel struct {
 	LANSubnetsJSON   string    `gorm:"type:text"`
 	AllowHostMetrics bool      `gorm:"not null;default:false"`
 	AllowHostPTY     bool      `gorm:"not null;default:false"`
+	AllowHostSSH     bool      `gorm:"not null;default:false"`
+	HostSSHPort      int       `gorm:"not null;default:22"`
+	HostSSHUser      string    `gorm:"type:varchar(64)"`
 	ActAsConnector   bool      `gorm:"not null;default:false"`
 	SubnetPolicyJSON string    `gorm:"type:text"`
 	LastSeenAt       time.Time `gorm:"not null"`
@@ -136,10 +139,22 @@ func (n *NodeModel) SetSubnetPolicy(sp proto.SubnetPolicy) {
 	n.SubnetPolicyJSON = string(b)
 }
 
+func (n *NodeModel) EffectiveHostSSHPort() int {
+	return proto.NormalizeHostSSHPort(n.HostSSHPort)
+}
+
 func (n *NodeModel) ToProto(ownerUsername string, online bool) proto.NodeInfo {
 	nat := proto.NATType(n.NATType)
 	if nat == "" {
 		nat = proto.NATUnknown
+	}
+	hostSSHPort := 0
+	hostSSHUser := ""
+	if n.AllowHostSSH {
+		hostSSHPort = n.EffectiveHostSSHPort()
+		hostSSHUser = proto.SanitizeHostSSHUser(n.HostSSHUser)
+	} else if n.HostSSHPort > 0 {
+		hostSSHPort = n.EffectiveHostSSHPort()
 	}
 	return proto.NodeInfo{
 		ID:               n.ID,
@@ -159,6 +174,9 @@ func (n *NodeModel) ToProto(ownerUsername string, online bool) proto.NodeInfo {
 		LANSubnets:       n.LANSubnets(),
 		AllowHostMetrics: n.AllowHostMetrics,
 		AllowHostPTY:     n.AllowHostPTY,
+		AllowHostSSH:     n.AllowHostSSH,
+		HostSSHPort:      hostSSHPort,
+		HostSSHUser:      hostSSHUser,
 		ActAsConnector:   n.ActAsConnector,
 		SubnetPolicy:     n.SubnetPolicy(),
 		LastSeenAt:       n.LastSeenAt,
@@ -174,6 +192,8 @@ type ShareCodeModel struct {
 	Note             string     `gorm:"type:varchar(512)"`
 	AllowHostMetrics bool       `gorm:"not null;default:false"`
 	AllowHostPTY     bool       `gorm:"not null;default:false"`
+	AllowHostSSH     bool       `gorm:"not null;default:false"`
+	HostSSHPort      int        `gorm:"not null;default:0"`
 	SubnetPolicyJSON string     `gorm:"type:text"`
 	MaxUses          int        `gorm:"not null;default:0"`
 	UsedCount        int        `gorm:"not null;default:0"`
@@ -214,6 +234,8 @@ type ShareGrantModel struct {
 	GranteeUserID    string     `gorm:"type:varchar(64);not null;index"`
 	AllowHostMetrics bool       `gorm:"not null;default:false"`
 	AllowHostPTY     bool       `gorm:"not null;default:false"`
+	AllowHostSSH     bool       `gorm:"not null;default:false"`
+	HostSSHPort      int        `gorm:"not null;default:0"`
 	SubnetPolicyJSON string     `gorm:"type:text"`
 	MaxSessions      int        `gorm:"not null;default:0"`
 	UsedSessions     int        `gorm:"not null;default:0"`

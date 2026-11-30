@@ -530,6 +530,8 @@ func (s *Server) signGrantTicketForGrant(grant *ShareGrantModel, pubKeys []strin
 		AllowedPubKeys:   pubKeys,
 		AllowHostMetrics: grant.AllowHostMetrics,
 		AllowHostPTY:     grant.AllowHostPTY,
+		AllowHostSSH:     grant.AllowHostSSH,
+		HostSSHPort:      grant.HostSSHPort,
 		SubnetPolicy:     grant.SubnetPolicy(),
 		MaxSessions:      grant.MaxSessions,
 		IssuedAt:         now.Unix(),
@@ -599,6 +601,20 @@ func (s *Server) checkNodePairAuth(nodeAID, nodeBID string, now time.Time) (bool
 	return false, time.Time{}
 }
 
+func applyGrantHostSSHProjection(info *proto.NodeInfo, target *NodeModel, g *ShareGrantModel) {
+	targetPort := target.EffectiveHostSSHPort()
+	portMatches := g.HostSSHPort == 0 || g.HostSSHPort == targetPort
+	effective := target.AllowHostSSH && g.AllowHostSSH && portMatches
+	info.AllowHostSSH = effective
+	if effective {
+		info.HostSSHPort = targetPort
+		info.HostSSHUser = proto.SanitizeHostSSHUser(target.HostSSHUser)
+	} else {
+		info.HostSSHPort = 0
+		info.HostSSHUser = ""
+	}
+}
+
 func (s *Server) buildPeerNodeInfoForViewer(target *NodeModel, ownerUsername, viewerUserID string, now time.Time) proto.NodeInfo {
 	info := target.ToProto(ownerUsername, s.signal.IsOnline(target.ID))
 	if target.OwnerUserID == viewerUserID {
@@ -626,6 +642,7 @@ func (s *Server) buildPeerNodeInfoForViewer(target *NodeModel, ownerUsername, vi
 		info.GrantTicket = ticket
 		info.AllowHostMetrics = g.AllowHostMetrics
 		info.AllowHostPTY = g.AllowHostPTY
+		applyGrantHostSSHProjection(&info, target, g)
 		info.SubnetPolicy = sp
 		info.ActAsConnector = sp.Mode != "" && sp.Mode != proto.SubnetNone
 		return info
@@ -716,6 +733,7 @@ func (s *Server) buildAuthorizedNodesForUser(userID string, excludeNodeID string
 		info.GrantTicket = ticket
 		info.AllowHostMetrics = g.AllowHostMetrics
 		info.AllowHostPTY = g.AllowHostPTY
+		applyGrantHostSSHProjection(&info, &targetNode, g)
 		info.SubnetPolicy = sp
 		info.ActAsConnector = sp.Mode != "" && sp.Mode != proto.SubnetNone
 
@@ -797,6 +815,7 @@ func (s *Server) broadcastPeerUpdate(nodeID string) {
 		granteeView.GrantTicket = ticket
 		granteeView.AllowHostMetrics = g.AllowHostMetrics
 		granteeView.AllowHostPTY = g.AllowHostPTY
+		applyGrantHostSSHProjection(&granteeView, &node, g)
 		granteeView.SubnetPolicy = sp
 		granteeView.ActAsConnector = sp.Mode != "" && sp.Mode != proto.SubnetNone
 

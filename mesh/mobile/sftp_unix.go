@@ -79,9 +79,9 @@ func (m *BridgeManager) OpenSFTPFD(reqJSON string) (int32, error) {
 	}
 
 	eng := m.getEngineOrNil()
-	isPeerSelf := req.IsPeerSelfHost ||
+	isPeerSelf := req.Transport != TransportMeshHostSSH && (req.IsPeerSelfHost ||
 		req.Transport == TransportMeshPeer ||
-		(req.Connection == nil && req.SSH == nil && strings.TrimSpace(req.PeerNodeID) != "")
+		(req.Connection == nil && req.SSH == nil && strings.TrimSpace(req.PeerNodeID) != ""))
 
 	if isPeerSelf {
 		if eng == nil {
@@ -122,12 +122,19 @@ func (m *BridgeManager) OpenSFTPFD(reqJSON string) (int32, error) {
 	if req.Connection != nil {
 		connReq = *req.Connection
 	} else if req.SSH != nil {
-		converted, _, err := toSSHCoreRequest(*req.SSH)
+		sshCfg := *req.SSH
+		if sshCfg.Transport == "" && req.Transport != "" {
+			sshCfg.Transport = req.Transport
+		}
+		if sshCfg.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
+			sshCfg.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
+		}
+		converted, _, err := toSSHCoreRequest(sshCfg)
 		if err != nil {
 			return -1, err
 		}
 		connReq = converted
-		sshPromptSID = req.SSH.PromptSessionID
+		sshPromptSID = sshCfg.PromptSessionID
 	} else {
 		return -1, errors.New("SFTP connection configuration is required")
 	}
@@ -137,6 +144,9 @@ func (m *BridgeManager) OpenSFTPFD(reqJSON string) (int32, error) {
 	}
 	if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
 		connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
+	}
+	if req.Transport == TransportMeshHostSSH && !sshcore.IsHostSSHRoute(connReq.PeerRoute) {
+		connReq.PeerRoute = sshcore.PeerRouteHostSSH
 	}
 
 	promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, sshPromptSID)

@@ -104,6 +104,7 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/auth/register", d.handleControlRegister)
 	mux.HandleFunc("/v1/auth/logout", d.handleControlLogout)
 	mux.HandleFunc("/v1/self-policy", d.handleControlSelfPolicy)
+	mux.HandleFunc("/v1/host-ssh/probe", d.handleControlHostSSHProbe)
 	mux.HandleFunc("/v1/shares", d.handleControlCreateShare)
 	mux.HandleFunc("/v1/shares/revoke", d.handleControlRevokeShare)
 	mux.HandleFunc("/v1/grants/revoke", d.handleControlRevokeGrant)
@@ -120,6 +121,7 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 
 	// Multiplexed CLI stream bridge endpoints over Unix Domain Socket
 	mux.HandleFunc("/v1/bridge/tcp", d.handleBridgeTCP)
+	mux.HandleFunc("/v1/bridge/host-ssh", d.handleBridgeHostSSH)
 	mux.HandleFunc("/v1/bridge/metrics", d.handleBridgeMetrics)
 	mux.HandleFunc("/v1/bridge/pty", d.handleBridgePTY)
 	mux.HandleFunc("/v1/bridge/sftp", d.handleBridgeSFTP)
@@ -261,13 +263,18 @@ func (d *Daemon) handleControlSelfPolicy(w http.ResponseWriter, r *http.Request)
 		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
+	if _, err := proto.ValidateHostSSHPort(policy.HostSSHPort); err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
 	if err := d.SetSelfPolicyLocal(policy); err != nil {
 		writeControlError(w, http.StatusInternalServerError, err)
 		return
 	}
+	effective := d.GetSelfPolicy()
 	if serverURL, token, err := d.ensureFreshToken(r.Context()); err == nil {
-		signedPolicy := policy
-		if sp, serr := proto.SignNodeSelfPolicy(d.SelfNodeID(), policy, time.Now().Unix(), d.privKey); serr == nil {
+		signedPolicy := effective
+		if sp, serr := proto.SignNodeSelfPolicy(d.SelfNodeID(), effective, time.Now().Unix(), d.privKey); serr == nil {
 			signedPolicy = sp
 		}
 		var updated proto.NodeInfo
@@ -707,6 +714,33 @@ func (d *Daemon) handleBridgeTCP(w http.ResponseWriter, r *http.Request) {
 	bridgeHalfCloseBidirectional(uconn, qstream)
 }
 
+func (d *Daemon) handleBridgeHostSSH(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	peerID := strings.TrimSpace(r.URL.Query().Get("peer"))
+	if peerID == "" {
+		writeControlError(w, http.StatusBadRequest, errors.New("peer query parameter is required"))
+		return
+	}
+
+	qstream, _, err := d.OpenPeerStream(r.Context(), peerID, proto.StreamOpenRequest{
+		Kind: proto.StreamHostSSH,
+	})
+	if err != nil {
+		writeControlError(w, http.StatusBadGateway, err)
+		return
+	}
+
+	uconn, err := upgradeUnixConn(w)
+	if err != nil {
+		_ = qstream.Close()
+		return
+	}
+	bridgeHalfCloseBidirectional(uconn, qstream)
+}
+
 func (d *Daemon) handleBridgeMetrics(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
@@ -1075,6 +1109,40 @@ func RunDialTCP(ctx context.Context, controlSocket, peerID, target string, stdin
 	q.Set("target", target)
 
 	bc, err := dialControlBridge(ctx, controlSocket, "/v1/bridge/tcp?"+q.Encode())
+	if err != nil {
+		return err
+	}
+	defer bc.Close()
+
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = bc.Close()
+		case <-stopWatch:
+		}
+	}()
+
+	go func() {
+		_, _ = io.Copy(bc, stdin)
+		_ = bc.CloseWrite()
+	}()
+
+	_, err = io.Copy(stdout, bc)
+	return err
+}
+
+// RunDialHostSSH implements `sshmon-netd dial-host-ssh --control-socket <sock> --peer <nodeID>`.
+// Opens a Mesh HOST_SSH stream directly to the peer's configured loopback SSHD and bridges stdin/stdout.
+func RunDialHostSSH(ctx context.Context, controlSocket, peerID string, stdin io.Reader, stdout io.Writer) error {
+	if strings.TrimSpace(peerID) == "" {
+		return errors.New("--peer is required")
+	}
+	q := url.Values{}
+	q.Set("peer", strings.TrimSpace(peerID))
+
+	bc, err := dialControlBridge(ctx, controlSocket, "/v1/bridge/host-ssh?"+q.Encode())
 	if err != nil {
 		return err
 	}

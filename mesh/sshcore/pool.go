@@ -102,8 +102,18 @@ func (d *dialedSSH) closeAll() {
 	}
 }
 
-func dialTransport(ctx context.Context, addr string, timeout time.Duration, bypassTUN bool, peerNodeID string, opts DialOptions) (net.Conn, error) {
+func dialTransport(ctx context.Context, addr string, timeout time.Duration, bypassTUN bool, peerNodeID string, peerRoute string, opts DialOptions) (net.Conn, error) {
 	peerID := strings.TrimSpace(peerNodeID)
+	if IsHostSSHRoute(peerRoute) {
+		if peerID == "" {
+			return nil, errors.New("peerNodeId is required for HOST_SSH route")
+		}
+		if opts.MeshHostSSHDial == nil {
+			return nil, errors.New("mesh host SSH dialer is not configured")
+		}
+		// Fail-closed: NEVER use addr or fall back to SUBNET_TCP / direct TCP for HOST_SSH.
+		return opts.MeshHostSSHDial(ctx, peerID)
+	}
 	if peerID != "" {
 		if opts.MeshSubnetDial == nil {
 			return nil, errors.New("mesh subnet dialer is not configured")
@@ -205,17 +215,19 @@ func classifyHandshakeError(err error) error {
 }
 
 func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions) (*dialedSSH, error) {
-	if err := validateHostAndUser(req.Host, req.Username); err != nil {
+	if err := validateConnectionRequest(req); err != nil {
 		return nil, err
 	}
-	host := strings.TrimSpace(req.Host)
+	isHostSSH := IsHostSSHRoute(req.PeerRoute)
+	displayHost, khHost, khPort := resolveTargetHostKeyIdentity(req)
 	port := normalizePort(req.Port)
 	user := strings.TrimSpace(req.Username)
 	timeout := normalizeTimeout(req.TimeoutSeconds)
-	targetAddr := net.JoinHostPort(host, strconv.Itoa(port))
+	targetAddr := net.JoinHostPort(displayHost, strconv.Itoa(port))
+	handshakeAddr := net.JoinHostPort(khHost, strconv.Itoa(khPort))
 
 	targetAuth, cleanupTargetAuth, err := buildAuthMethods(ctx, authSpec{
-		Host:           host,
+		Host:           displayHost,
 		Port:           port,
 		Username:       user,
 		AuthMethod:     req.AuthMethod,
@@ -246,6 +258,12 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 		jPort := normalizePort(req.Jump.Port)
 		jUser := strings.TrimSpace(req.Jump.Username)
 		jAddr := net.JoinHostPort(jHost, strconv.Itoa(jPort))
+		jKHHost, jKHPort := jHost, jPort
+		if isHostSSH {
+			jKHHost = HostSSHKnownHostAlias(req.PeerNodeID)
+			jKHPort = 22
+		}
+		jHandshakeAddr := net.JoinHostPort(jKHHost, strconv.Itoa(jKHPort))
 
 		jAuth, cleanupJAuth, jErr := buildAuthMethods(ctx, authSpec{
 			Host:           jHost,
@@ -262,12 +280,12 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 		}
 		defer cleanupJAuth()
 
-		jumpConn, err = dialTransport(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, opts)
+		jumpConn, err = dialTransport(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
 		if err != nil {
 			return nil, fmt.Errorf("dial jump host %s: %w", jAddr, err)
 		}
 
-		jHK := buildHostKeyCallback(ctx, true, jHost, jPort, jUser, req.KnownHostsPath, opts, nil)
+		jHK := buildHostKeyCallback(ctx, true, jKHHost, jKHPort, jUser, req.KnownHostsPath, opts, nil)
 		hsCtx := ctx
 		var cancelJHS context.CancelFunc
 		if opts.Broker == nil {
@@ -275,7 +293,7 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 		} else {
 			hsCtx, cancelJHS = context.WithTimeout(ctx, 3*time.Minute)
 		}
-		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
+		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jHandshakeAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
 		cancelJHS()
 		if err != nil {
 			_ = jumpConn.Close()
@@ -291,14 +309,17 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 			return nil, fmt.Errorf("jump tunnel to %s: %w", targetAddr, err)
 		}
 	} else {
-		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, opts)
+		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
 		if err != nil {
+			if isHostSSH {
+				return nil, fmt.Errorf("dial host SSH peer %s: %w", strings.TrimSpace(req.PeerNodeID), err)
+			}
 			return nil, fmt.Errorf("dial %s: %w", targetAddr, err)
 		}
 	}
 
 	var seenAlgo, seenFP string
-	targetHK := buildHostKeyCallback(ctx, false, host, port, user, req.KnownHostsPath, opts, func(algo, fp string) {
+	targetHK := buildHostKeyCallback(ctx, false, khHost, khPort, user, req.KnownHostsPath, opts, func(algo, fp string) {
 		seenAlgo = algo
 		seenFP = fp
 	})
@@ -310,7 +331,7 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 	} else {
 		hsCtx, cancelHS = context.WithTimeout(ctx, 3*time.Minute)
 	}
-	client, serverVer, err := handshakeSSH(hsCtx, rawConn, targetAddr, user, targetAuth, targetHK, timeout, opts.Broker != nil)
+	client, serverVer, err := handshakeSSH(hsCtx, rawConn, handshakeAddr, user, targetAuth, targetHK, timeout, opts.Broker != nil)
 	cancelHS()
 	if err != nil {
 		if jumpClient != nil {
@@ -343,16 +364,26 @@ func normalizedServerKey(req ConnectionRequest) string {
 	if sid := strings.TrimSpace(req.ServerID); sid != "" {
 		return sid
 	}
+	if IsHostSSHRoute(req.PeerRoute) && (req.Jump == nil || strings.TrimSpace(req.Jump.Host) == "") {
+		return fmt.Sprintf("%s@%s", strings.TrimSpace(req.Username), HostSSHScopeKey(req.PeerNodeID))
+	}
 	return fmt.Sprintf("%s@%s:%d", strings.TrimSpace(req.Username), strings.ToLower(strings.TrimSpace(req.Host)), normalizePort(req.Port))
 }
 
 // ConnectionFingerprint returns a normalized deterministic key identifying one multiplexed SSH transport.
 func ConnectionFingerprint(req ConnectionRequest) string {
+	_, khHost, khPort := resolveTargetHostKeyIdentity(req)
+	fpHost := strings.ToLower(strings.TrimSpace(req.Host))
+	fpPort := normalizePort(req.Port)
+	if IsHostSSHRoute(req.PeerRoute) && (req.Jump == nil || strings.TrimSpace(req.Jump.Host) == "") {
+		fpHost = khHost
+		fpPort = khPort
+	}
 	var parts []string
 	parts = append(parts,
 		"srv="+strings.TrimSpace(req.ServerID),
-		"host="+strings.ToLower(strings.TrimSpace(req.Host)),
-		"port="+strconv.Itoa(normalizePort(req.Port)),
+		"host="+fpHost,
+		"port="+strconv.Itoa(fpPort),
 		"user="+strings.TrimSpace(req.Username),
 		"auth="+normalizeAuthMethod(req.AuthMethod),
 		"kp="+ExpandPath(req.PrivateKeyPath),
@@ -361,6 +392,7 @@ func ConnectionFingerprint(req ConnectionRequest) string {
 		"kh="+ExpandPath(req.KnownHostsPath),
 		"bypass="+strconv.FormatBool(req.BypassTUN),
 		"peer="+strings.TrimSpace(req.PeerNodeID),
+		"proute="+NormalizePeerRoute(req.PeerRoute),
 	)
 	if req.Jump != nil && strings.TrimSpace(req.Jump.Host) != "" {
 		parts = append(parts,
@@ -546,7 +578,7 @@ func (p *Pool) SetKeepaliveInterval(d time.Duration) {
 
 // Acquire returns a ref-counted pooled *ssh.Client matching req, dialing if needed and coalescing concurrent dials.
 func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOptions) (*PooledClient, error) {
-	if err := validateHostAndUser(req.Host, req.Username); err != nil {
+	if err := validateConnectionRequest(req); err != nil {
 		return nil, err
 	}
 	fp := ConnectionFingerprint(req)

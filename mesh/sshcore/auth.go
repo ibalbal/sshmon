@@ -541,7 +541,13 @@ func buildHostKeyCallback(
 			cb, cbErr := knownhosts.New(files...)
 			knownHostsMu.Unlock()
 			if cbErr == nil {
-				checkErr := cb(hostPort, remote, key)
+				checkRemote := remote
+				if checkRemote == nil {
+					checkRemote = knownHostAddr(hostPort)
+				} else if _, _, serr := net.SplitHostPort(checkRemote.String()); serr != nil {
+					checkRemote = knownHostAddr(hostPort)
+				}
+				checkErr := cb(hostPort, checkRemote, key)
 				if checkErr == nil {
 					return nil
 				}

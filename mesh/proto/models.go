@@ -56,9 +56,68 @@ const (
 	StreamPeerMetrics StreamKind = "PEER_METRICS"
 	StreamPeerPTY     StreamKind = "PEER_PTY"
 	StreamPeerSFTP    StreamKind = "PEER_SFTP"
+	StreamHostSSH     StreamKind = "HOST_SSH"
 	StreamSubnetTCP   StreamKind = "SUBNET_TCP"
 	StreamPingDiag    StreamKind = "PING_DIAG"
 )
+
+const DefaultHostSSHPort = 22
+
+// NormalizeHostSSHPort returns DefaultHostSSHPort (22) when port is 0 or out of range, otherwise port.
+func NormalizeHostSSHPort(port int) int {
+	if port <= 0 || port > 65535 {
+		return DefaultHostSSHPort
+	}
+	return port
+}
+
+// ValidateHostSSHPort validates an optional HostSSHPort (0 means default 22; 1..65535 valid).
+func ValidateHostSSHPort(port int) (int, error) {
+	if port == 0 {
+		return DefaultHostSSHPort, nil
+	}
+	if port < 0 || port > 65535 {
+		return 0, fmt.Errorf("hostSSHPort must be between 1 and 65535, got %d", port)
+	}
+	return port, nil
+}
+
+// SanitizeHostSSHUser strictly validates an advisory local SSH login username against
+// ^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$ (no leading '-', no whitespace/control chars).
+func SanitizeHostSSHUser(u string) string {
+	u = strings.TrimSpace(u)
+	if u == "" || len(u) > 64 {
+		return ""
+	}
+	for i := 0; i < len(u); i++ {
+		ch := u[i]
+		isAlphaNum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		isAllowed := isAlphaNum || ch == '.' || ch == '_' || (i > 0 && ch == '-')
+		if !isAllowed {
+			return ""
+		}
+	}
+	return u
+}
+
+// HostSSHPolicyEscalates reports whether updating from (curAllow, curPort) to (nextAllow, nextPort)
+// enables AllowHostSSH or changes the effective HostSSHPort in a way that requires local Ed25519 signing.
+// Disabling AllowHostSSH (true -> false) with nextPort == 0 or matching curPort is NOT an escalation
+// (supports unsigned remote emergency kill-switch).
+func HostSSHPolicyEscalates(curAllow bool, curPort int, nextAllow bool, nextPort int) bool {
+	effCur := NormalizeHostSSHPort(curPort)
+	effNext := NormalizeHostSSHPort(nextPort)
+	if nextAllow && !curAllow {
+		return true
+	}
+	if nextAllow && effNext != effCur {
+		return true
+	}
+	if !nextAllow && nextPort != 0 && effNext != effCur {
+		return true
+	}
+	return false
+}
 
 type UserInfo struct {
 	ID                  string    `json:"id"`
@@ -120,10 +179,25 @@ type SubnetPolicy struct {
 type NodeSelfPolicy struct {
 	AllowHostMetrics bool         `json:"allowHostMetrics"`
 	AllowHostPTY     bool         `json:"allowHostPTY"`
+	AllowHostSSH     bool         `json:"allowHostSSH"`
+	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
+	HostSSHUser      string       `json:"hostSSHUser,omitempty"`
 	ActAsConnector   bool         `json:"actAsConnector"`
 	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
 	SignedAt         int64        `json:"signedAt,omitempty"`
 	Signature        string       `json:"signature,omitempty"`
+}
+
+func (p NodeSelfPolicy) EffectiveHostSSHPort() int {
+	return NormalizeHostSSHPort(p.HostSSHPort)
+}
+
+// HostSSHProbeResponse is returned by GET /v1/host-ssh/probe.
+type HostSSHProbeResponse struct {
+	Reachable bool   `json:"reachable"`
+	Port      int    `json:"port"`
+	Banner    string `json:"banner"`
+	Error     string `json:"error"`
 }
 
 type CandidateEndpoint struct {
@@ -159,6 +233,9 @@ type NodeInfo struct {
 	LANSubnets       []string            `json:"lanSubnets,omitempty"` // auto-detected physical LAN CIDRs on node
 	AllowHostMetrics bool                `json:"allowHostMetrics"`
 	AllowHostPTY     bool                `json:"allowHostPTY"`
+	AllowHostSSH     bool                `json:"allowHostSSH"`
+	HostSSHPort      int                 `json:"hostSSHPort,omitempty"`
+	HostSSHUser      string              `json:"hostSSHUser,omitempty"`
 	ActAsConnector   bool                `json:"actAsConnector"`
 	SubnetPolicy     SubnetPolicy        `json:"subnetPolicy"`
 	PolicySignedAt   int64               `json:"policySignedAt,omitempty"`
@@ -210,6 +287,8 @@ type canonicalSelfPolicyPayload struct {
 	NodeID           string     `json:"nid"`
 	AllowHostMetrics bool       `json:"hm"`
 	AllowHostPTY     bool       `json:"hp"`
+	AllowHostSSH     bool       `json:"hs,omitempty"`
+	HostSSHPort      int        `json:"hsp,omitempty"`
 	ActAsConnector   bool       `json:"ac"`
 	Mode             SubnetMode `json:"sm"`
 	AllowedRules     []string   `json:"sr,omitempty"`
@@ -217,6 +296,9 @@ type canonicalSelfPolicyPayload struct {
 }
 
 func buildSelfPolicySignBytes(nodeID string, p NodeSelfPolicy, signedAt int64) ([]byte, error) {
+	if p.HostSSHPort < 0 || p.HostSSHPort > 65535 {
+		return nil, fmt.Errorf("invalid hostSSHPort %d", p.HostSSHPort)
+	}
 	mode := p.SubnetPolicy.Mode
 	if mode == "" {
 		mode = SubnetNone
@@ -228,10 +310,18 @@ func buildSelfPolicySignBytes(nodeID string, p NodeSelfPolicy, signedAt int64) (
 			rules = append(rules, t)
 		}
 	}
+	canonHostSSHPort := 0
+	if p.AllowHostSSH {
+		canonHostSSHPort = NormalizeHostSSHPort(p.HostSSHPort)
+	} else if p.HostSSHPort != 0 && p.HostSSHPort != DefaultHostSSHPort {
+		canonHostSSHPort = p.HostSSHPort
+	}
 	raw, err := json.Marshal(canonicalSelfPolicyPayload{
 		NodeID:           strings.TrimSpace(nodeID),
 		AllowHostMetrics: p.AllowHostMetrics,
 		AllowHostPTY:     p.AllowHostPTY,
+		AllowHostSSH:     p.AllowHostSSH,
+		HostSSHPort:      canonHostSSHPort,
 		ActAsConnector:   p.ActAsConnector,
 		Mode:             mode,
 		AllowedRules:     rules,
@@ -361,6 +451,8 @@ type CreateShareRequest struct {
 	Note             string       `json:"note"`
 	AllowHostMetrics bool         `json:"allowHostMetrics"`
 	AllowHostPTY     bool         `json:"allowHostPTY"`
+	AllowHostSSH     bool         `json:"allowHostSSH"`
+	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
 	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
 	MaxUses          int          `json:"maxUses"`          // 0 = unlimited redemptions
 	MaxSessions      int          `json:"maxSessions"`      // 0 = unlimited connections per grant
@@ -378,6 +470,8 @@ type ShareCodeInfo struct {
 	Note             string       `json:"note"`
 	AllowHostMetrics bool         `json:"allowHostMetrics"`
 	AllowHostPTY     bool         `json:"allowHostPTY"`
+	AllowHostSSH     bool         `json:"allowHostSSH"`
+	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
 	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
 	MaxUses          int          `json:"maxUses"`
 	UsedCount        int          `json:"usedCount"`
@@ -403,6 +497,8 @@ type ShareGrantInfo struct {
 	GranteeUsername  string       `json:"granteeUsername"`
 	AllowHostMetrics bool         `json:"allowHostMetrics"`
 	AllowHostPTY     bool         `json:"allowHostPTY"`
+	AllowHostSSH     bool         `json:"allowHostSSH"`
+	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
 	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
 	MaxSessions      int          `json:"maxSessions"`
 	UsedSessions     int          `json:"usedSessions"`
@@ -423,6 +519,8 @@ type GrantTicketPayload struct {
 	AllowedPubKeys   []string     `json:"pks"` // base64 Ed25519 pubkeys of grantee's nodes
 	AllowHostMetrics bool         `json:"hm"`
 	AllowHostPTY     bool         `json:"hp"`
+	AllowHostSSH     bool         `json:"hs,omitempty"`
+	HostSSHPort      int          `json:"hsp,omitempty"`
 	SubnetPolicy     SubnetPolicy `json:"sp"`
 	MaxSessions      int          `json:"ms"`
 	IssuedAt         int64        `json:"iat"`

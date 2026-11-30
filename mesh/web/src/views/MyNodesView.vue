@@ -152,6 +152,7 @@ const inspectorRowKey = ref<string | null>(null)
 // Node Self Policy Draft State (Own Nodes inside Inspector Sheet)
 const policyAllowMetrics = ref(true)
 const policyAllowPTY = ref(false)
+const policyAllowHostSSH = ref(false)
 const policyActAsConnector = ref(false)
 const policySubnetMode = ref<SubnetMode>('none')
 const policySubnetRules = ref<string[]>([])
@@ -742,6 +743,7 @@ function openInspector(row: UnifiedHostRow) {
   if (row.node && !row.node.isSharedWithMe) {
     policyAllowMetrics.value = row.node.allowHostMetrics
     policyAllowPTY.value = row.node.allowHostPTY
+    policyAllowHostSSH.value = Boolean(row.node.allowHostSSH)
     policyActAsConnector.value = row.node.actAsConnector
     policySubnetMode.value = row.node.subnetPolicy?.mode || 'none'
     policySubnetRules.value = [...(row.node.subnetPolicy?.allowedRules ?? [])]
@@ -779,6 +781,8 @@ async function submitPolicy() {
     const updated = await api.nodes.updatePolicy(target.id, {
       allowHostMetrics: policyAllowMetrics.value,
       allowHostPTY: policyAllowPTY.value,
+      allowHostSSH: policyAllowHostSSH.value,
+      hostSSHPort: target.hostSSHPort,
       actAsConnector: policyActAsConnector.value && effectiveMode !== 'none',
       subnetPolicy: {
         mode: effectiveMode,
@@ -1920,6 +1924,25 @@ async function rotateWatchToken() {
                     </p>
                   </div>
 
+                  <div class="space-y-2 p-3.5">
+                    <div class="flex items-center justify-between gap-4">
+                      <div class="space-y-0.5">
+                        <Label class="text-sm font-medium">本机 SSH 隧道（HOST_SSH）</Label>
+                        <p class="text-xs text-muted-foreground">
+                          {{
+                            inspectorRow.node.keyVerified && !inspectorRow.node.allowHostSSH
+                              ? '当前已关闭 · 须在该设备本机客户端通过系统验证后开启'
+                              : `允许经加密组网隧道访问本机回环 SSHD（端口 ${inspectorRow.node.hostSSHPort || 22}），支持 App Sandbox 合规终端与 SFTP。`
+                          }}
+                        </p>
+                      </div>
+                      <Switch
+                        v-model="policyAllowHostSSH"
+                        :disabled="Boolean(inspectorRow.node.keyVerified && !inspectorRow.node.allowHostSSH)"
+                      />
+                    </div>
+                  </div>
+
                   <div class="flex items-center justify-between gap-4 p-3.5">
                     <div class="space-y-0.5">
                       <Label class="text-sm font-medium">内网子网连接器</Label>
@@ -2000,6 +2023,9 @@ async function rotateWatchToken() {
                       </Badge>
                       <Badge variant="outline" class="font-normal">
                         PTY 终端: {{ inspectorRow.node.allowHostPTY ? '已授权' : '未授权' }}
+                      </Badge>
+                      <Badge variant="outline" class="font-normal">
+                        本机 SSH: {{ inspectorRow.node.allowHostSSH ? `已授权 (:${inspectorRow.node.hostSSHPort || 22})` : '未授权' }}
                       </Badge>
                       <Badge variant="outline" class="font-normal">
                         子网路由: {{ formatSubnetPolicyLabel(inspectorRow.node.subnetPolicy, true).label }}

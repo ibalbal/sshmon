@@ -19,10 +19,11 @@ import (
 type TransportMode string
 
 const (
-	TransportDirect     TransportMode = "direct"
-	TransportJump       TransportMode = "jump"
-	TransportMeshSubnet TransportMode = "mesh_subnet"
-	TransportMeshPeer   TransportMode = "mesh_peer"
+	TransportDirect      TransportMode = "direct"
+	TransportJump        TransportMode = "jump"
+	TransportMeshSubnet  TransportMode = "mesh_subnet"
+	TransportMeshPeer    TransportMode = "mesh_peer"
+	TransportMeshHostSSH TransportMode = "mesh_host_ssh"
 )
 
 var (
@@ -60,6 +61,9 @@ type SSHConnectConfig struct {
 
 // SubnetDialerFunc opens a fail-closed TCP stream through a Mesh connector node (SUBNET_TCP).
 type SubnetDialerFunc func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error)
+
+// HostSSHDialerFunc opens a fail-closed HOST_SSH stream directly to a Mesh peer's local loopback SSHD.
+type HostSSHDialerFunc func(ctx context.Context, peerNodeID string) (net.Conn, error)
 
 // tcpDialHook allows unit tests to route outbound TCP dials over in-memory net.Pipe() inside restricted sandboxes.
 var tcpDialHook func(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error)
@@ -112,16 +116,27 @@ func resolveTransportMode(cfg SSHConnectConfig) TransportMode {
 }
 
 func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, TransportMode, error) {
+	transport := resolveTransportMode(cfg)
 	host := strings.TrimSpace(cfg.Host)
 	user := strings.TrimSpace(cfg.Auth.Username)
-	if host == "" || strings.HasPrefix(host, "-") {
+	if transport == TransportMeshHostSSH {
+		peerID := strings.TrimSpace(cfg.PeerNodeID)
+		if peerID == "" {
+			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少目标组网节点 ID", ErrInvalidConfig)
+		}
+		if host != "" && strings.HasPrefix(host, "-") {
+			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 服务器地址无效", ErrInvalidConfig)
+		}
+		if host == "" {
+			host = sshcore.HostSSHScopeKey(peerID)
+		}
+	} else if host == "" || strings.HasPrefix(host, "-") {
 		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 服务器地址无效", ErrInvalidConfig)
 	}
 	if user == "" || strings.HasPrefix(user, "-") {
 		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: SSH 用户名不能为空", ErrInvalidConfig)
 	}
 
-	transport := resolveTransportMode(cfg)
 	req := sshcore.ConnectionRequest{
 		ServerID:       strings.TrimSpace(cfg.Identifier),
 		Host:           host,
@@ -161,6 +176,10 @@ func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, Transpor
 			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少组网出口节点 ID", ErrInvalidConfig)
 		}
 		req.PeerNodeID = peerID
+		req.PeerRoute = sshcore.PeerRouteSubnetTCP
+	case TransportMeshHostSSH:
+		req.PeerNodeID = strings.TrimSpace(cfg.PeerNodeID)
+		req.PeerRoute = sshcore.PeerRouteHostSSH
 	default:
 		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 不支持的传输模式 %q", ErrInvalidConfig, transport)
 	}
@@ -218,12 +237,30 @@ func ConnectSSHWithPool(
 	promptSessionID string,
 	subnetDialer SubnetDialerFunc,
 ) (*SSHClientSession, error) {
+	return ConnectSSHWithPoolDialers(ctx, pool, cfg, trustStore, prompt, broker, promptSessionID, subnetDialer, nil)
+}
+
+// ConnectSSHWithPoolDialers supports Direct TCP, Jump Host, Mesh SUBNET_TCP, and Mesh HOST_SSH.
+func ConnectSSHWithPoolDialers(
+	ctx context.Context,
+	pool *sshcore.Pool,
+	cfg SSHConnectConfig,
+	trustStore *HostKeyTrustStore,
+	prompt HostKeyPromptFunc,
+	broker *sshcore.PromptBroker,
+	promptSessionID string,
+	subnetDialer SubnetDialerFunc,
+	hostSSHDialer HostSSHDialerFunc,
+) (*SSHClientSession, error) {
 	req, transport, err := toSSHCoreRequest(cfg)
 	if err != nil {
 		return nil, err
 	}
 	if transport == TransportMeshSubnet && subnetDialer == nil {
 		return nil, errors.New("组网引擎未就绪，无法建立 SUBNET_TCP 隧道")
+	}
+	if transport == TransportMeshHostSSH && hostSSHDialer == nil {
+		return nil, errors.New("组网引擎未就绪，无法建立 HOST_SSH 隧道")
 	}
 
 	if trustStore == nil {
@@ -254,6 +291,9 @@ func ConnectSSHWithPool(
 					scopeKey = MakeScopeKey(TransportJump, jumpViaID, host, port)
 				case TransportMeshSubnet:
 					scopeKey = MakeScopeKey(TransportMeshSubnet, strings.TrimSpace(cfg.PeerNodeID), host, port)
+				case TransportMeshHostSSH:
+					scopeKey = MakeScopeKey(TransportMeshHostSSH, strings.TrimSpace(cfg.PeerNodeID), host, port)
+					targetAddr = scopeKey
 				default:
 					scopeKey = MakeScopeKey(TransportDirect, "", host, port)
 				}
@@ -265,6 +305,11 @@ func ConnectSSHWithPool(
 	if subnetDialer != nil {
 		opts.MeshSubnetDial = func(dctx context.Context, peerNodeID, targetAddr string) (net.Conn, error) {
 			return subnetDialer(dctx, peerNodeID, targetAddr)
+		}
+	}
+	if hostSSHDialer != nil {
+		opts.MeshHostSSHDial = func(dctx context.Context, peerNodeID string) (net.Conn, error) {
+			return hostSSHDialer(dctx, peerNodeID)
 		}
 	}
 	if broker != nil && strings.TrimSpace(promptSessionID) != "" {

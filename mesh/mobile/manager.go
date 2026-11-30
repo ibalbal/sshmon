@@ -329,9 +329,13 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 		trustStore, _ = NewHostKeyTrustStore("")
 	}
 
+	isHostSSH := sshcore.IsHostSSHRoute(connReq.PeerRoute)
 	transport := TransportDirect
 	var viaID string
-	if connReq.Jump != nil && strings.TrimSpace(connReq.Jump.Host) != "" {
+	if isHostSSH && (connReq.Jump == nil || strings.TrimSpace(connReq.Jump.Host) == "") {
+		transport = TransportMeshHostSSH
+		viaID = strings.TrimSpace(connReq.PeerNodeID)
+	} else if connReq.Jump != nil && strings.TrimSpace(connReq.Jump.Host) != "" {
 		transport = TransportJump
 		viaID = net.JoinHostPort(strings.TrimSpace(connReq.Jump.Host), fmt.Sprintf("%d", normalizePort(connReq.Jump.Port)))
 	} else if strings.TrimSpace(connReq.PeerNodeID) != "" {
@@ -356,9 +360,23 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 		CustomHostKeyCallback: func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error {
 			normPort := normalizePort(port)
 			targetAddr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", normPort))
+			khHost := host
+			khPort := normPort
 			var scopeKey string
 			if isJump {
-				scopeKey = MakeScopeKey(TransportDirect, "", host, normPort)
+				if isHostSSH && strings.TrimSpace(connReq.PeerNodeID) != "" {
+					scopeKey = MakeScopeKey(TransportMeshHostSSH, connReq.PeerNodeID, host, normPort)
+					targetAddr = scopeKey
+					khHost = sshcore.HostSSHKnownHostAlias(connReq.PeerNodeID)
+					khPort = 22
+				} else {
+					scopeKey = MakeScopeKey(TransportDirect, "", host, normPort)
+				}
+			} else if transport == TransportMeshHostSSH {
+				scopeKey = MakeScopeKey(TransportMeshHostSSH, viaID, host, normPort)
+				targetAddr = scopeKey
+				khHost = sshcore.HostSSHKnownHostAlias(viaID)
+				khPort = 22
 			} else {
 				scopeKey = MakeScopeKey(transport, viaID, host, normPort)
 			}
@@ -371,7 +389,7 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 			}
 			changed := found
 			if !found && knownHostsPath != "" {
-				matched, fileChanged := sshcore.CheckKnownHostsFile(knownHostsPath, host, normPort, remote, key)
+				matched, fileChanged := sshcore.CheckKnownHostsFile(knownHostsPath, khHost, khPort, remote, key)
 				if matched {
 					_ = trustStore.Trust(scopeKey, targetAddr, algo, fp)
 					return nil
@@ -423,13 +441,14 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 				return err
 			}
 			if knownHostsPath != "" {
-				_ = sshcore.UpsertKnownHostLine(knownHostsPath, host, normPort, key, changed)
+				_ = sshcore.UpsertKnownHostLine(knownHostsPath, khHost, khPort, key, changed)
 			}
 			return nil
 		},
 	}
 	if eng != nil {
 		opts.MeshSubnetDial = eng.DialSubnetTCP
+		opts.MeshHostSSHDial = eng.DialHostSSH
 	}
 	return opts
 }
@@ -984,6 +1003,9 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 		if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
 			connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
 		}
+		if req.Transport == TransportMeshHostSSH && !sshcore.IsHostSSHRoute(connReq.PeerRoute) {
+			connReq.PeerRoute = sshcore.PeerRouteHostSSH
+		}
 		promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, req.SSH.PromptSessionID)
 		pc, aerr := m.sshPool().Acquire(cs.ctx, connReq, m.buildMobileSSHCoreDialOpts(cs.ctx, eng, connReq, promptSID))
 		if promptSID != "" {
@@ -1032,7 +1054,7 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 			})
 		}
 
-		sshSes, err = ConnectSSHWithPool(
+		sshSes, err = ConnectSSHWithPoolDialers(
 			cs.ctx,
 			m.sshPool(),
 			sshCfg,
@@ -1041,6 +1063,7 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 			m.sshPrompts(),
 			promptSID,
 			eng.DialSubnetTCP,
+			eng.DialHostSSH,
 		)
 	}
 	if err != nil {
@@ -1079,6 +1102,8 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 const maxInProcessExecOutputBytes = 4 * 1024 * 1024
 
 type execScriptRequest struct {
+	Transport       TransportMode              `json:"transport,omitempty"`
+	PeerNodeID      string                     `json:"peerNodeId,omitempty"`
 	Connection      *sshcore.ConnectionRequest `json:"connection,omitempty"`
 	SSH             *SSHConnectConfig          `json:"ssh,omitempty"`
 	Script          string                     `json:"script"`
@@ -1122,8 +1147,21 @@ func (m *BridgeManager) ExecScript(reqJSON string) string {
 	var sshPromptSID string
 	if req.Connection != nil {
 		connReq = *req.Connection
+		if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
+			connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
+		}
+		if req.Transport == TransportMeshHostSSH && !sshcore.IsHostSSHRoute(connReq.PeerRoute) {
+			connReq.PeerRoute = sshcore.PeerRouteHostSSH
+		}
 	} else if req.SSH != nil {
-		converted, _, err := toSSHCoreRequest(*req.SSH)
+		sshCfg := *req.SSH
+		if sshCfg.Transport == "" && req.Transport != "" {
+			sshCfg.Transport = req.Transport
+		}
+		if sshCfg.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
+			sshCfg.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
+		}
+		converted, _, err := toSSHCoreRequest(sshCfg)
 		if err != nil {
 			return marshalExecScriptResp(ExecScriptResponse{
 				OK:       false,
@@ -1132,7 +1170,7 @@ func (m *BridgeManager) ExecScript(reqJSON string) string {
 			})
 		}
 		connReq = converted
-		sshPromptSID = req.SSH.PromptSessionID
+		sshPromptSID = sshCfg.PromptSessionID
 	} else {
 		return marshalExecScriptResp(ExecScriptResponse{
 			OK:       false,
@@ -1454,6 +1492,9 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 			if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
 				connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
 			}
+			if req.Transport == TransportMeshHostSSH && !sshcore.IsHostSSHRoute(connReq.PeerRoute) {
+				connReq.PeerRoute = sshcore.PeerRouteHostSSH
+			}
 			promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, req.SSH.PromptSessionID)
 			pc, aerr := m.sshPool().Acquire(th.ctx, connReq, m.buildMobileSSHCoreDialOpts(th.ctx, eng, connReq, promptSID))
 			if promptSID != "" {
@@ -1488,7 +1529,7 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 				}, nil)
 			}
 
-			sshSes, err = ConnectSSHWithPool(
+			sshSes, err = ConnectSSHWithPoolDialers(
 				th.ctx,
 				m.sshPool(),
 				sshCfg,
@@ -1497,6 +1538,7 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 				m.sshPrompts(),
 				promptSID,
 				eng.DialSubnetTCP,
+				eng.DialHostSSH,
 			)
 		}
 		if err != nil {

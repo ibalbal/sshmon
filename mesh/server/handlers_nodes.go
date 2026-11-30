@@ -101,6 +101,15 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 	if nat == "" {
 		nat = string(proto.NATUnknown)
 	}
+	normHostSSHPort, portErr := proto.ValidateHostSSHPort(req.Policy.HostSSHPort)
+	if portErr != nil {
+		writeError(w, http.StatusBadRequest, portErr.Error())
+		return
+	}
+	sanitizedHostSSHUser := ""
+	if req.Policy.AllowHostSSH {
+		sanitizedHostSSHUser = proto.SanitizeHostSSHUser(req.Policy.HostSSHUser)
+	}
 
 	if nodeID != "" {
 		var existing NodeModel
@@ -118,10 +127,11 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 			// If the node previously proved key ownership, any re-registration updating policy must also prove key ownership!
 			if existing.KeyVerified && !keyVerified {
 				escalatesPTY := req.Policy.AllowHostPTY && !existing.AllowHostPTY
+				escalatesHostSSH := proto.HostSSHPolicyEscalates(existing.AllowHostSSH, existing.HostSSHPort, req.Policy.AllowHostSSH, req.Policy.HostSSHPort)
 				escalatesConn := (req.Policy.ActAsConnector && !existing.ActAsConnector) ||
 					(req.Policy.ActAsConnector && subnetPolicyEscalates(existing.SubnetPolicy(), req.Policy.SubnetPolicy))
-				if escalatesPTY || escalatesConn {
-					writeError(w, http.StatusForbidden, "安全拦截：未携带本机私钥签名的请求禁止开启终端或内网转发权限")
+				if escalatesPTY || escalatesHostSSH || escalatesConn {
+					writeError(w, http.StatusForbidden, "安全拦截：未携带本机私钥签名的请求禁止开启终端、本机 SSH 或内网转发权限")
 					return
 				}
 			}
@@ -147,6 +157,19 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 			}
 			existing.AllowHostMetrics = req.Policy.AllowHostMetrics
 			existing.AllowHostPTY = req.Policy.AllowHostPTY
+			existing.AllowHostSSH = req.Policy.AllowHostSSH
+			if req.Policy.HostSSHPort > 0 || keyVerified {
+				existing.HostSSHPort = normHostSSHPort
+			} else if existing.HostSSHPort <= 0 {
+				existing.HostSSHPort = proto.DefaultHostSSHPort
+			}
+			if req.Policy.AllowHostSSH {
+				if sanitizedHostSSHUser != "" {
+					existing.HostSSHUser = sanitizedHostSSHUser
+				}
+			} else {
+				existing.HostSSHUser = ""
+			}
 			existing.ActAsConnector = req.Policy.ActAsConnector
 			existing.SetSubnetPolicy(req.Policy.SubnetPolicy)
 			existing.LastSeenAt = now
@@ -197,6 +220,9 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		Online:           false,
 		AllowHostMetrics: req.Policy.AllowHostMetrics,
 		AllowHostPTY:     req.Policy.AllowHostPTY,
+		AllowHostSSH:     req.Policy.AllowHostSSH,
+		HostSSHPort:      normHostSSHPort,
+		HostSSHUser:      sanitizedHostSSHUser,
 		ActAsConnector:   req.Policy.ActAsConnector,
 		LastSeenAt:       now,
 		CreatedAt:        now,
@@ -303,11 +329,18 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	normHostSSHPort, portErr := proto.ValidateHostSSHPort(req.HostSSHPort)
+	if portErr != nil {
+		writeError(w, http.StatusBadRequest, portErr.Error())
+		return
+	}
 
 	now := time.Now().UTC()
 	escalatesPTY := req.AllowHostPTY && !node.AllowHostPTY
+	escalatesHostSSH := proto.HostSSHPolicyEscalates(node.AllowHostSSH, node.HostSSHPort, req.AllowHostSSH, req.HostSSHPort)
 	escalatesConnector := (req.ActAsConnector && !node.ActAsConnector) ||
 		(req.ActAsConnector && subnetPolicyEscalates(node.SubnetPolicy(), req.SubnetPolicy))
+	escalates := escalatesPTY || escalatesHostSSH || escalatesConnector
 
 	var verifiedSig string
 	var verifiedSignedAt int64
@@ -316,32 +349,49 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 			if verr := proto.VerifyNodeSelfPolicy(node.ID, req, pub, now); verr == nil {
 				verifiedSig = req.Signature
 				verifiedSignedAt = req.SignedAt
-			} else if escalatesPTY || escalatesConnector {
-				writeError(w, http.StatusForbidden, "安全拦截：本机策略签名校验未通过，拒绝开启终端或内网转发权限")
+			} else if escalates {
+				writeError(w, http.StatusForbidden, "安全拦截：本机策略签名校验未通过，拒绝开启终端、本机 SSH 或内网转发权限")
 				return
 			}
 		}
 	}
 
 	// Zero-Trust Anti-Escalation: if the node proved Ed25519 key ownership, nobody can remotely
-	// enable AllowHostPTY or ActAsConnector/expand SubnetPolicy without a valid signature from the node's own private key!
-	if node.KeyVerified && (escalatesPTY || escalatesConnector) && verifiedSig == "" {
+	// enable AllowHostPTY / AllowHostSSH, change HostSSHPort, or ActAsConnector/expand SubnetPolicy
+	// without a valid signature from the node's own private key!
+	if node.KeyVerified && escalates && verifiedSig == "" {
 		if s.alerts != nil {
 			s.alerts.EmitSecurityEvent(
 				node.OwnerUserID,
 				NodeHostUUID(node.ID),
 				node.Name,
 				fmt.Sprintf("%s · 拦截远端高危提权请求", node.Name),
-				fmt.Sprintf("已拦截通过云端接口远程开启节点「%s」本机直连终端或扩大内网转发范围的操作（该权限仅限在设备本机开启）。", node.Name),
+				fmt.Sprintf("已拦截通过云端接口远程开启节点「%s」本机直连终端、本机 SSH 隧道或扩大内网转发范围的操作（该权限仅限在设备本机开启）。", node.Name),
 				now,
 			)
 		}
-		writeError(w, http.StatusForbidden, "安全拦截：开启本机直连终端或扩大内网转发范围必须在目标设备本机授权，远端仅允许关闭权限")
+		writeError(w, http.StatusForbidden, "安全拦截：开启本机直连终端、本机 SSH 隧道或扩大内网转发范围必须在目标设备本机授权，远端仅允许关闭权限")
 		return
 	}
 
 	node.AllowHostMetrics = req.AllowHostMetrics
 	node.AllowHostPTY = req.AllowHostPTY
+	node.AllowHostSSH = req.AllowHostSSH
+	// Preserve existing HostSSHPort on unsigned remote emergency kill-switch when hostSSHPort is omitted (0).
+	if verifiedSig != "" || req.HostSSHPort > 0 || !node.KeyVerified {
+		if req.HostSSHPort > 0 || verifiedSig != "" {
+			node.HostSSHPort = normHostSSHPort
+		} else if node.HostSSHPort <= 0 {
+			node.HostSSHPort = proto.DefaultHostSSHPort
+		}
+	}
+	if req.AllowHostSSH {
+		if u := proto.SanitizeHostSSHUser(req.HostSSHUser); u != "" {
+			node.HostSSHUser = u
+		}
+	} else {
+		node.HostSSHUser = ""
+	}
 	node.ActAsConnector = req.ActAsConnector
 	node.SetSubnetPolicy(req.SubnetPolicy)
 	node.UpdatedAt = now

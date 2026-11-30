@@ -165,13 +165,14 @@ type Daemon struct {
 	upgradingPeers    map[string]chan struct{}
 	directUpgradeSubs map[string][]chan struct{}
 
-	aclMu         sync.Mutex
-	nextStreamSeq uint64
-	revokedGrants map[string]bool
-	revokedShares map[string]bool
-	grantStreams  map[uint64]*activeGrantStream
-	ptyManager    *ptySessionManager
-	sshManager    *NativeSSHManager
+	aclMu          sync.Mutex
+	nextStreamSeq  uint64
+	revokedGrants  map[string]bool
+	revokedShares  map[string]bool
+	grantStreams   map[uint64]*activeGrantStream
+	hostSSHStreams map[uint64]context.CancelFunc
+	ptyManager     *ptySessionManager
+	sshManager     *NativeSSHManager
 
 	sigMu               sync.Mutex
 	sigWriteMu          sync.Mutex
@@ -210,10 +211,32 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.SandboxInProcess {
+	if runtime.GOOS == "ios" {
+		if cfg.SandboxInProcess {
+			SetInProcessSandboxMode(true)
+		}
+		id.SelfPolicy = proto.NodeSelfPolicy{
+			AllowHostMetrics: false,
+			AllowHostPTY:     false,
+			AllowHostSSH:     false,
+			HostSSHPort:      proto.DefaultHostSSHPort,
+			ActAsConnector:   false,
+			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+		}
+	} else if cfg.SandboxInProcess {
 		SetInProcessSandboxMode(true)
-		// Sandboxed in-process bridge keeps inbound host PTY disabled by default unless explicitly enabled at runtime.
+		// App Sandbox in-process mode strictly disables direct host PTY/SFTP while preserving AllowHostSSH.
 		id.SelfPolicy.AllowHostPTY = false
+	}
+	id.SelfPolicy.HostSSHPort = proto.NormalizeHostSSHPort(id.SelfPolicy.HostSSHPort)
+	if id.SelfPolicy.AllowHostSSH {
+		if clean := proto.SanitizeHostSSHUser(id.SelfPolicy.HostSSHUser); clean != "" {
+			id.SelfPolicy.HostSSHUser = clean
+		} else {
+			id.SelfPolicy.HostSSHUser = localSSHUsername()
+		}
+	} else {
+		id.SelfPolicy.HostSSHUser = ""
 	}
 	sess, err := loadSession(cfg.StateDir)
 	if err != nil {
@@ -255,6 +278,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		revokedGrants:       make(map[string]bool),
 		revokedShares:       make(map[string]bool),
 		grantStreams:        make(map[uint64]*activeGrantStream),
+		hostSSHStreams:      make(map[uint64]context.CancelFunc),
 		ptyManager:          newPTYSessionManager(),
 		sshManager:          NewNativeSSHManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
@@ -424,6 +448,7 @@ func (d *Daemon) Close() error {
 		if d.ptyManager != nil {
 			d.ptyManager.CloseAll()
 		}
+		d.terminateAllHostSSHStreams()
 		if d.sshManager != nil {
 			d.sshManager.Close()
 		}
@@ -512,19 +537,50 @@ func cloneSelfPolicy(p proto.NodeSelfPolicy) proto.NodeSelfPolicy {
 }
 
 func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
+	normPort, err := proto.ValidateHostSSHPort(policy.HostSSHPort)
+	if err != nil {
+		return err
+	}
+	policy.HostSSHPort = normPort
 	if policy.SubnetPolicy.Mode == "" {
 		policy.SubnetPolicy.Mode = proto.SubnetNone
 	}
+	if runtime.GOOS == "ios" {
+		policy.AllowHostMetrics = false
+		policy.AllowHostPTY = false
+		policy.AllowHostSSH = false
+		policy.HostSSHUser = ""
+		policy.ActAsConnector = false
+		policy.SubnetPolicy = proto.SubnetPolicy{Mode: proto.SubnetNone}
+	} else {
+		if d.cfg.SandboxInProcess {
+			policy.AllowHostPTY = false
+		}
+		if policy.AllowHostSSH {
+			if clean := proto.SanitizeHostSSHUser(policy.HostSSHUser); clean != "" {
+				policy.HostSSHUser = clean
+			} else {
+				policy.HostSSHUser = localSSHUsername()
+			}
+		} else {
+			policy.HostSSHUser = ""
+		}
+	}
 	d.stateMu.Lock()
 	wasMetrics := d.identity.SelfPolicy.AllowHostMetrics
+	wasHostSSH := d.identity.SelfPolicy.AllowHostSSH
+	prevHostSSHPort := d.identity.SelfPolicy.EffectiveHostSSHPort()
 	d.identity.SelfPolicy = cloneSelfPolicy(policy)
 	idCopy := *d.identity
 	d.stateMu.Unlock()
-	err := saveIdentity(d.cfg.StateDir, &idCopy)
+	if wasHostSSH && (!policy.AllowHostSSH || prevHostSSHPort != policy.EffectiveHostSSHPort()) {
+		d.terminateAllHostSSHStreams()
+	}
+	saveErr := saveIdentity(d.cfg.StateDir, &idCopy)
 	if !wasMetrics && policy.AllowHostMetrics {
 		d.wakeSignalMetricsLoop()
 	}
-	return err
+	return saveErr
 }
 
 func (d *Daemon) CurrentSignalMetricsInterval() time.Duration {
@@ -2369,6 +2425,11 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 	if devName == "" {
 		devName = host
 	}
+	if policy.AllowHostSSH && proto.SanitizeHostSSHUser(policy.HostSSHUser) == "" {
+		policy.HostSSHUser = localSSHUsername()
+	} else if !policy.AllowHostSSH {
+		policy.HostSSHUser = ""
+	}
 
 	nowUnix := time.Now().Unix()
 	if signedPol, serr := proto.SignNodeSelfPolicy(nodeID, policy, nowUnix, d.privKey); serr == nil {
@@ -3039,13 +3100,19 @@ func localSubnetPolicyEscalates(oldPol, nextPol proto.SubnetPolicy) bool {
 
 // applyRemoteSelfPolicyUpdate enforces Zero-Trust local policy authority:
 // Remote WSS policy_updated frames MAY always revoke/tighten capabilities (emergency kill-switch),
-// but MUST NEVER escalate AllowHostPTY or ActAsConnector/SubnetPolicy unless cryptographically
-// signed by THIS node's own Ed25519 private key.
+// but MUST NEVER escalate AllowHostPTY, AllowHostSSH/HostSSHPort, or ActAsConnector/SubnetPolicy
+// unless cryptographically signed by THIS node's own Ed25519 private key.
 func (d *Daemon) applyRemoteSelfPolicyUpdate(remote proto.NodeInfo) {
 	cur := d.GetSelfPolicy()
+	if remote.HostSSHPort < 0 || remote.HostSSHPort > 65535 {
+		return
+	}
 	incoming := proto.NodeSelfPolicy{
 		AllowHostMetrics: remote.AllowHostMetrics,
 		AllowHostPTY:     remote.AllowHostPTY,
+		AllowHostSSH:     remote.AllowHostSSH,
+		HostSSHPort:      remote.HostSSHPort,
+		HostSSHUser:      remote.HostSSHUser,
 		ActAsConnector:   remote.ActAsConnector,
 		SubnetPolicy:     remote.SubnetPolicy,
 		SignedAt:         remote.PolicySignedAt,
@@ -3053,16 +3120,21 @@ func (d *Daemon) applyRemoteSelfPolicyUpdate(remote proto.NodeInfo) {
 	}
 
 	escalatesPTY := incoming.AllowHostPTY && !cur.AllowHostPTY
+	escalatesHostSSH := proto.HostSSHPolicyEscalates(cur.AllowHostSSH, cur.HostSSHPort, incoming.AllowHostSSH, incoming.HostSSHPort)
 	escalatesConn := (incoming.ActAsConnector && !cur.ActAsConnector) ||
 		(incoming.ActAsConnector && localSubnetPolicyEscalates(cur.SubnetPolicy, incoming.SubnetPolicy))
 
-	if escalatesPTY || escalatesConn {
+	if escalatesPTY || escalatesHostSSH || escalatesConn {
 		if err := proto.VerifyNodeSelfPolicy(d.SelfNodeID(), incoming, d.pubKey, time.Now()); err != nil {
-			// Block unauthorized remote privilege escalation while honoring any safe non-escalating updates!
+			// Block unauthorized remote privilege escalation while honoring any safe non-escalating revocations!
 			safe := cur
 			safe.AllowHostMetrics = incoming.AllowHostMetrics
 			if !incoming.AllowHostPTY {
 				safe.AllowHostPTY = false
+			}
+			if !incoming.AllowHostSSH {
+				safe.AllowHostSSH = false
+				// Preserve existing HostSSHPort on unsigned emergency kill-switch to prevent port poisoning.
 			}
 			if !incoming.ActAsConnector {
 				safe.ActAsConnector = false
@@ -3073,9 +3145,19 @@ func (d *Daemon) applyRemoteSelfPolicyUpdate(remote proto.NodeInfo) {
 		}
 	}
 
+	nextPort := cur.EffectiveHostSSHPort()
+	if incoming.AllowHostSSH {
+		nextPort = proto.NormalizeHostSSHPort(incoming.HostSSHPort)
+	} else if incoming.HostSSHPort > 0 {
+		nextPort = incoming.HostSSHPort
+	}
+
 	_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
 		AllowHostMetrics: incoming.AllowHostMetrics,
 		AllowHostPTY:     incoming.AllowHostPTY,
+		AllowHostSSH:     incoming.AllowHostSSH,
+		HostSSHPort:      nextPort,
+		HostSSHUser:      incoming.HostSSHUser,
 		ActAsConnector:   incoming.ActAsConnector,
 		SubnetPolicy:     incoming.SubnetPolicy,
 	})

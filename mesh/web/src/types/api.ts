@@ -94,6 +94,9 @@ export interface SubnetPolicy {
 export interface NodeSelfPolicy {
   allowHostMetrics: boolean
   allowHostPTY: boolean
+  allowHostSSH?: boolean
+  hostSSHPort?: number
+  hostSSHUser?: string
   actAsConnector: boolean
   subnetPolicy: SubnetPolicy
 }
@@ -122,6 +125,9 @@ export interface NodeInfo {
   lanSubnets?: string[]
   allowHostMetrics: boolean
   allowHostPTY: boolean
+  allowHostSSH?: boolean
+  hostSSHPort?: number
+  hostSSHUser?: string
   actAsConnector: boolean
   subnetPolicy: SubnetPolicy
   isSharedWithMe?: boolean
@@ -140,6 +146,8 @@ export interface CreateShareRequest {
   note: string
   allowHostMetrics: boolean
   allowHostPTY: boolean
+  allowHostSSH?: boolean
+  hostSSHPort?: number
   subnetPolicy: SubnetPolicy
   maxUses: number
   maxSessions: number
@@ -157,6 +165,8 @@ export interface ShareCodeInfo {
   note: string
   allowHostMetrics: boolean
   allowHostPTY: boolean
+  allowHostSSH?: boolean
+  hostSSHPort?: number
   subnetPolicy: SubnetPolicy
   maxUses: number
   usedCount: number
@@ -182,6 +192,8 @@ export interface ShareGrantInfo {
   granteeUsername: string
   allowHostMetrics: boolean
   allowHostPTY: boolean
+  allowHostSSH?: boolean
+  hostSSHPort?: number
   subnetPolicy: SubnetPolicy
   maxSessions: number
   usedSessions: number

@@ -33,7 +33,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		return report
 	}
 
-	if err := validateHostAndUser(req.Host, req.Username); err != nil {
+	if err := validateConnectionRequest(req); err != nil {
 		report.Stages = append(report.Stages, ProbeStage{
 			Name:   "tcp",
 			Label:  "TCP 连接",
@@ -43,11 +43,13 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		return finalize("tcp", err)
 	}
 
-	host := strings.TrimSpace(req.Host)
+	isHostSSH := IsHostSSHRoute(req.PeerRoute)
+	displayHost, khHost, khPort := resolveTargetHostKeyIdentity(req)
 	port := normalizePort(req.Port)
 	user := strings.TrimSpace(req.Username)
 	timeout := normalizeTimeout(req.TimeoutSeconds)
-	targetAddr := net.JoinHostPort(host, strconv.Itoa(port))
+	targetAddr := net.JoinHostPort(displayHost, strconv.Itoa(port))
+	handshakeAddr := net.JoinHostPort(khHost, strconv.Itoa(khPort))
 
 	var (
 		rawConn    net.Conn
@@ -84,11 +86,17 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		jPort := normalizePort(req.Jump.Port)
 		jUser := strings.TrimSpace(req.Jump.Username)
 		jAddr := net.JoinHostPort(jHost, strconv.Itoa(jPort))
+		jKHHost, jKHPort := jHost, jPort
+		if isHostSSH {
+			jKHHost = HostSSHKnownHostAlias(req.PeerNodeID)
+			jKHPort = 22
+		}
+		jHandshakeAddr := net.JoinHostPort(jKHHost, strconv.Itoa(jKHPort))
 
 		// Stage 1: TCP to jump host
 		tcpStart := time.Now()
 		var err error
-		jumpConn, err = dialTransport(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, opts)
+		jumpConn, err = dialTransport(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
 		report.TCPConnectMs = time.Since(tcpStart).Milliseconds()
 		if err != nil {
 			report.Stages = append(report.Stages, ProbeStage{
@@ -134,7 +142,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		}
 		defer cleanupJAuth()
 
-		jHK := buildHostKeyCallback(ctx, true, jHost, jPort, jUser, req.KnownHostsPath, opts, nil)
+		jHK := buildHostKeyCallback(ctx, true, jKHHost, jKHPort, jUser, req.KnownHostsPath, opts, nil)
 		hsCtx := ctx
 		var cancelJHS context.CancelFunc
 		if opts.Broker == nil {
@@ -142,7 +150,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		} else {
 			hsCtx, cancelJHS = context.WithTimeout(ctx, 3*time.Minute)
 		}
-		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
+		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jHandshakeAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
 		cancelJHS()
 		jumpAuthMs := time.Since(jumpStart).Milliseconds()
 		if err != nil {
@@ -189,10 +197,10 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			Detail:     fmt.Sprintf("经 %s 建立至 %s 的隧道", jAddr, targetAddr),
 		})
 	} else {
-		// Stage 1: Direct / BypassTUN / Mesh SUBNET_TCP
+		// Stage 1: Direct / BypassTUN / Mesh SUBNET_TCP / Mesh HOST_SSH
 		tcpStart := time.Now()
 		var err error
-		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, opts)
+		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
 		report.TCPConnectMs = time.Since(tcpStart).Milliseconds()
 		if err != nil {
 			report.Stages = append(report.Stages, ProbeStage{
@@ -205,7 +213,9 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			return finalize("tcp", err)
 		}
 		detail := fmt.Sprintf("已连接到 %s", targetAddr)
-		if strings.TrimSpace(req.PeerNodeID) != "" {
+		if isHostSSH {
+			detail = fmt.Sprintf("经组网节点 %s 本机 SSH 隧道连接", strings.TrimSpace(req.PeerNodeID))
+		} else if strings.TrimSpace(req.PeerNodeID) != "" {
 			detail = fmt.Sprintf("经组网节点 %s 连接到 %s", strings.TrimSpace(req.PeerNodeID), targetAddr)
 		} else if req.BypassTUN {
 			detail = fmt.Sprintf("直连绕过 TUN 连接到 %s", targetAddr)
@@ -230,7 +240,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 	// Stage 3, 4, 5: SSH Handshake + Host Key + Auth
 	obs := newAuthObserver()
 	targetAuth, cleanupTargetAuth, err := buildAuthMethods(ctx, authSpec{
-		Host:           host,
+		Host:           displayHost,
 		Port:           port,
 		Username:       user,
 		AuthMethod:     req.AuthMethod,
@@ -261,7 +271,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		authStart        time.Time
 	)
 
-	baseHK := buildHostKeyCallback(ctx, false, host, port, user, req.KnownHostsPath, opts, func(algo, fp string) {
+	baseHK := buildHostKeyCallback(ctx, false, khHost, khPort, user, req.KnownHostsPath, opts, func(algo, fp string) {
 		stageMu.Lock()
 		report.HostKeyAlgorithm = algo
 		report.HostKeyFingerprint = fp
@@ -294,7 +304,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 	} else {
 		hsCtx, cancelHS = context.WithTimeout(ctx, 3*time.Minute)
 	}
-	client, serverVer, hsErr := handshakeSSH(hsCtx, rawConn, targetAddr, user, targetAuth, wrappedHK, timeout, opts.Broker != nil)
+	client, serverVer, hsErr := handshakeSSH(hsCtx, rawConn, handshakeAddr, user, targetAuth, wrappedHK, timeout, opts.Broker != nil)
 	cancelHS()
 
 	report.ServerVersion = serverVer

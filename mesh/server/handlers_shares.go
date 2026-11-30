@@ -31,11 +31,15 @@ func normalizeShareCode(raw string) string {
 
 func (s *Server) shareCodeToProto(sc *ShareCodeModel, nodeNames map[string]string, userNames map[string]string, publicURL string) proto.ShareCodeInfo {
 	nodeName := nodeNames[sc.NodeID]
-	if nodeName == "" {
+	var nodePort int
+	if nodeName == "" || (sc.AllowHostSSH && sc.HostSSHPort == 0) {
 		var n NodeModel
-		if err := s.db.Select("name").First(&n, "id = ?", sc.NodeID).Error; err == nil {
-			nodeName = n.Name
-			nodeNames[sc.NodeID] = nodeName
+		if err := s.db.Select("name, host_ssh_port").First(&n, "id = ?", sc.NodeID).Error; err == nil {
+			if nodeName == "" {
+				nodeName = n.Name
+				nodeNames[sc.NodeID] = nodeName
+			}
+			nodePort = n.EffectiveHostSSHPort()
 		}
 	}
 	ownerName := userNames[sc.OwnerUserID]
@@ -44,6 +48,16 @@ func (s *Server) shareCodeToProto(sc *ShareCodeModel, nodeNames map[string]strin
 		if err := s.db.Select("username").First(&u, "id = ?", sc.OwnerUserID).Error; err == nil {
 			ownerName = u.Username
 			userNames[sc.OwnerUserID] = ownerName
+		}
+	}
+	hostSSHPort := 0
+	if sc.AllowHostSSH {
+		if sc.HostSSHPort > 0 {
+			hostSSHPort = sc.HostSSHPort
+		} else if nodePort > 0 {
+			hostSSHPort = nodePort
+		} else {
+			hostSSHPort = proto.DefaultHostSSHPort
 		}
 	}
 	return proto.ShareCodeInfo{
@@ -57,6 +71,8 @@ func (s *Server) shareCodeToProto(sc *ShareCodeModel, nodeNames map[string]strin
 		Note:             sc.Note,
 		AllowHostMetrics: sc.AllowHostMetrics,
 		AllowHostPTY:     sc.AllowHostPTY,
+		AllowHostSSH:     sc.AllowHostSSH,
+		HostSSHPort:      hostSSHPort,
 		SubnetPolicy:     sc.SubnetPolicy(),
 		MaxUses:          sc.MaxUses,
 		UsedCount:        sc.UsedCount,
@@ -69,11 +85,15 @@ func (s *Server) shareCodeToProto(sc *ShareCodeModel, nodeNames map[string]strin
 
 func (s *Server) shareGrantToProto(g *ShareGrantModel, includeTicket bool, nodeNames map[string]string, userNames map[string]string, now time.Time) proto.ShareGrantInfo {
 	nodeName := nodeNames[g.NodeID]
-	if nodeName == "" {
+	var nodePort int
+	if nodeName == "" || (g.AllowHostSSH && g.HostSSHPort == 0) {
 		var n NodeModel
-		if err := s.db.Select("name").First(&n, "id = ?", g.NodeID).Error; err == nil {
-			nodeName = n.Name
-			nodeNames[g.NodeID] = nodeName
+		if err := s.db.Select("name, host_ssh_port").First(&n, "id = ?", g.NodeID).Error; err == nil {
+			if nodeName == "" {
+				nodeName = n.Name
+				nodeNames[g.NodeID] = nodeName
+			}
+			nodePort = n.EffectiveHostSSHPort()
 		}
 	}
 	ownerName := userNames[g.OwnerUserID]
@@ -98,6 +118,16 @@ func (s *Server) shareGrantToProto(g *ShareGrantModel, includeTicket bool, nodeN
 		pks := s.getUserNodePubKeys(g.GranteeUserID)
 		ticket, _ = s.signGrantTicketForGrant(g, pks, now)
 	}
+	hostSSHPort := 0
+	if g.AllowHostSSH {
+		if g.HostSSHPort > 0 {
+			hostSSHPort = g.HostSSHPort
+		} else if nodePort > 0 {
+			hostSSHPort = nodePort
+		} else {
+			hostSSHPort = proto.DefaultHostSSHPort
+		}
+	}
 
 	return proto.ShareGrantInfo{
 		ID:               g.ID,
@@ -111,6 +141,8 @@ func (s *Server) shareGrantToProto(g *ShareGrantModel, includeTicket bool, nodeN
 		GranteeUsername:  granteeName,
 		AllowHostMetrics: g.AllowHostMetrics,
 		AllowHostPTY:     g.AllowHostPTY,
+		AllowHostSSH:     g.AllowHostSSH,
+		HostSSHPort:      hostSSHPort,
 		SubnetPolicy:     g.SubnetPolicy(),
 		MaxSessions:      g.MaxSessions,
 		UsedSessions:     g.UsedSessions,
@@ -170,6 +202,14 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, user 
 		writeError(w, http.StatusBadRequest, "limits and expiry cannot be negative")
 		return
 	}
+	if _, err := proto.ValidateHostSSHPort(req.HostSSHPort); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	shareHostSSHPort := 0
+	if req.AllowHostSSH && req.HostSSHPort > 0 {
+		shareHostSSHPort = req.HostSSHPort
+	}
 
 	var node NodeModel
 	if err := s.db.First(&node, "id = ?", nodeID).Error; err != nil {
@@ -204,6 +244,8 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, user 
 			Note:             strings.TrimSpace(req.Note),
 			AllowHostMetrics: req.AllowHostMetrics,
 			AllowHostPTY:     req.AllowHostPTY,
+			AllowHostSSH:     req.AllowHostSSH,
+			HostSSHPort:      shareHostSSHPort,
 			MaxUses:          req.MaxUses,
 			UsedCount:        0,
 			MaxSessions:      req.MaxSessions,
@@ -316,6 +358,8 @@ func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user 
 			grant.OwnerUserID = sc.OwnerUserID
 			grant.AllowHostMetrics = sc.AllowHostMetrics
 			grant.AllowHostPTY = sc.AllowHostPTY
+			grant.AllowHostSSH = sc.AllowHostSSH
+			grant.HostSSHPort = sc.HostSSHPort
 			grant.SubnetPolicyJSON = sc.SubnetPolicyJSON
 			grant.MaxSessions = sc.MaxSessions
 			grant.ExpiresAt = sc.ExpiresAt
@@ -336,6 +380,8 @@ func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user 
 				GranteeUserID:    user.ID,
 				AllowHostMetrics: sc.AllowHostMetrics,
 				AllowHostPTY:     sc.AllowHostPTY,
+				AllowHostSSH:     sc.AllowHostSSH,
+				HostSSHPort:      sc.HostSSHPort,
 				SubnetPolicyJSON: sc.SubnetPolicyJSON,
 				MaxSessions:      sc.MaxSessions,
 				UsedSessions:     0,

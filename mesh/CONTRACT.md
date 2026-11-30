@@ -102,7 +102,8 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 - `POST /v1/auth/login` -> req `{"serverUrl": "...", "username": "...", "password": "...", "deviceName": "..."}` -> resp `proto.DaemonStatus`
 - `POST /v1/auth/register` -> req `{"serverUrl": "...", "username": "...", "password": "...", "deviceName": "..."}` -> resp `proto.DaemonStatus`
 - `POST /v1/auth/logout` -> resp `proto.DaemonStatus`
-- `PUT /v1/self-policy` -> req `proto.NodeSelfPolicy` -> resp `proto.DaemonStatus`
+- `PUT /v1/self-policy` -> req `proto.NodeSelfPolicy` (`allowHostMetrics`, `allowHostPTY`, `allowHostSSH`, `hostSSHPort`, `actAsConnector`, `subnetPolicy`) -> resp `proto.DaemonStatus`
+- `GET /v1/host-ssh/probe?port=22` -> probes loopback `127.0.0.1:<port>` (fallback `[::1]:<port>`), validates `SSH-2.0-` banner -> resp `{"reachable": bool, "port": int, "banner": string, "error": string}` (rejects any `host` param or out-of-range `port` with HTTP 400)
 - `POST /v1/shares` -> req `proto.CreateShareRequest` -> resp `proto.ShareCodeInfo`
 - `POST /v1/shares/revoke` -> req `{"shareId": "..."}` -> resp `{"ok": true}`
 - `POST /v1/grants/revoke` -> req `{"grantId": "..."}` -> resp `{"ok": true}`
@@ -128,3 +129,8 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
    sshmon-netd attach-pty --control-socket <sock> --peer <nodeID>
    ```
    Opens `PEER_PTY` stream to `<nodeID>`, reads initial TTY window size via `TIOCGWINSZ` on `stdin`, forwards `SIGWINCH` resize events as `PTYFrameResize`, streams terminal bytes bidirectionally, and exits with remote shell exit code. Runs directly inside `SwiftTerm`'s `terminal.startProcess(...)`!
+4. **Peer Host Loopback SSH Tunnel (MAS App Sandbox Compliant)**:
+   ```sh
+   sshmon-netd dial-host-ssh --control-socket <sock> --peer <nodeID>
+   ```
+   Opens `HOST_SSH` stream to `<nodeID>` (no custom target accepted; peer enforces mTLS + Dual-ACL + protocol-level `SSH-2.0-` verification and dials ONLY `127.0.0.1:<effectiveHostSSHPort>` with `[::1]` fallback). NativeSSH / InProcessSSH also routes via `sshcore.ConnectionRequest.PeerRoute = "HOST_SSH"` or mobile `transport = "mesh_host_ssh"`.

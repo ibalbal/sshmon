@@ -223,10 +223,12 @@ func (e *MeshMobileEngine) startFreshDaemonLocked() (*netd.Daemon, error) {
 		return nil, err
 	}
 	if runtime.GOOS == "ios" {
-		// Mobile client node never exposes inbound host metrics, inbound PTY, or subnet forwarding.
+		// Mobile client node never exposes inbound host metrics, inbound PTY, inbound HostSSH, or subnet forwarding.
 		_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
 			AllowHostMetrics: false,
 			AllowHostPTY:     false,
+			AllowHostSSH:     false,
+			HostSSHPort:      proto.DefaultHostSSHPort,
 			ActAsConnector:   false,
 			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
 		})
@@ -285,10 +287,12 @@ func (e *MeshMobileEngine) restartDaemonLocked(ctx context.Context, bundle *Auth
 		return nil, err
 	}
 	if runtime.GOOS == "ios" {
-		// Mobile client node never exposes inbound host metrics, inbound PTY, or subnet forwarding.
+		// Mobile client node never exposes inbound host metrics, inbound PTY, inbound HostSSH, or subnet forwarding.
 		_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
 			AllowHostMetrics: false,
 			AllowHostPTY:     false,
+			AllowHostSSH:     false,
+			HostSSHPort:      proto.DefaultHostSSHPort,
 			ActAsConnector:   false,
 			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
 		})
@@ -584,6 +588,36 @@ func (e *MeshMobileEngine) DialSubnetTCP(ctx context.Context, peerID, targetAddr
 		writeDlFn:  stream.SetWriteDeadline,
 		localAddr:  meshVirtualAddr("mobile-self"),
 		remoteAddr: meshVirtualAddr(peerID + "->" + targetAddr),
+	}, nil
+}
+
+// DialHostSSH opens a fail-closed HOST_SSH stream over P2P QUIC or Zero-Knowledge Relay
+// directly to peerID's local loopback SSHD (strictly configured by peerID's self-policy).
+func (e *MeshMobileEngine) DialHostSSH(ctx context.Context, peerID string) (net.Conn, error) {
+	d, derr := e.getDaemonForPeer()
+	if derr != nil {
+		return nil, derr
+	}
+	if d == nil {
+		return nil, errors.New("组网引擎未登录，无法建立本机 SSH 隧道连接")
+	}
+	pid := strings.TrimSpace(peerID)
+	if pid == "" {
+		return nil, errors.New("peerNodeId is required for HOST_SSH")
+	}
+	stream, _, err := d.OpenPeerStream(ctx, pid, proto.StreamOpenRequest{
+		Kind: proto.StreamHostSSH,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &streamNetConn{
+		rwc:        stream,
+		deadlineFn: stream.SetDeadline,
+		readDlFn:   stream.SetReadDeadline,
+		writeDlFn:  stream.SetWriteDeadline,
+		localAddr:  meshVirtualAddr("mobile-self:0"),
+		remoteAddr: meshVirtualAddr(net.JoinHostPort("mesh-host-ssh-"+strings.ToLower(pid), "22")),
 	}, nil
 }
 

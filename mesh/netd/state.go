@@ -193,6 +193,9 @@ func loadOrCreateIdentity(stateDir string) (*persistedIdentity, ed25519.PublicKe
 		if id.SelfPolicy.SubnetPolicy.Mode == "" {
 			id.SelfPolicy.SubnetPolicy.Mode = proto.SubnetNone
 		}
+		if id.SelfPolicy.HostSSHPort <= 0 || id.SelfPolicy.HostSSHPort > 65535 {
+			id.SelfPolicy.HostSSHPort = proto.DefaultHostSSHPort
+		}
 		return &id, pub, priv, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil, fmt.Errorf("read %s: %w", path, err)
@@ -209,6 +212,8 @@ func loadOrCreateIdentity(stateDir string) (*persistedIdentity, ed25519.PublicKe
 		SelfPolicy: proto.NodeSelfPolicy{
 			AllowHostMetrics: true,
 			AllowHostPTY:     false,
+			AllowHostSSH:     false,
+			HostSSHPort:      proto.DefaultHostSSHPort,
 			ActAsConnector:   false,
 			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
 		},

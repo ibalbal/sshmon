@@ -34,6 +34,8 @@ func CheckKnownHostsFile(filePath, host string, port int, remote net.Addr, key s
 	hostPort := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(normalizePort(port)))
 	if remote == nil {
 		remote = knownHostAddr(hostPort)
+	} else if _, _, serr := net.SplitHostPort(remote.String()); serr != nil {
+		remote = knownHostAddr(hostPort)
 	}
 
 	knownHostsMu.Lock()
@@ -192,6 +194,15 @@ func knownHostMatchTargets(host string, port int, hostPort string) []string {
 		add("[" + host + "]:22")
 	} else {
 		add("[" + host + "]:" + strconv.Itoa(port))
+	}
+	lowerHost := strings.ToLower(strings.TrimSpace(host))
+	if strings.HasPrefix(lowerHost, "mesh-host-ssh:") {
+		alias := HostSSHKnownHostAlias(strings.TrimPrefix(lowerHost, "mesh-host-ssh:"))
+		add(alias)
+		add("[" + alias + "]:22")
+	} else if strings.HasPrefix(lowerHost, "mesh-host-ssh-") {
+		add(lowerHost)
+		add("[" + lowerHost + "]:22")
 	}
 	return out
 }

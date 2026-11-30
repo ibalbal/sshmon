@@ -121,3 +121,170 @@ func TestEpochMillisAndSignalMetricsCompact(t *testing.T) {
 		t.Fatalf("expected compact ~100 byte metrics envelope, got %d bytes: %s", len(encoded), string(encoded))
 	}
 }
+
+func TestHostSSHPolicySigningBackwardCompatAndAntiTamper(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	nowUnix := now.Unix()
+
+	// 1. Backward compatibility: AllowHostSSH=false with port 0 or 22 yields byte-identical v1 sign bytes without "hs"/"hsp".
+	legacyPol := NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostPTY:     false,
+		ActAsConnector:   false,
+		SubnetPolicy:     SubnetPolicy{Mode: SubnetNone},
+	}
+	bZero, err := buildSelfPolicySignBytes("node-1", legacyPol, nowUnix)
+	if err != nil {
+		t.Fatalf("buildSelfPolicySignBytes legacy: %v", err)
+	}
+	withPort22 := legacyPol
+	withPort22.HostSSHPort = 22
+	b22, err := buildSelfPolicySignBytes("node-1", withPort22, nowUnix)
+	if err != nil {
+		t.Fatalf("buildSelfPolicySignBytes port 22: %v", err)
+	}
+	if string(bZero) != string(b22) {
+		t.Fatalf("expected identical sign bytes for disabled port 0 and 22:\n  0:  %s\n  22: %s", bZero, b22)
+	}
+	if json.Valid(bZero[len("sshmon-self-policy-v1:"):]) {
+		var m map[string]any
+		_ = json.Unmarshal(bZero[len("sshmon-self-policy-v1:"):], &m)
+		if _, hasHS := m["hs"]; hasHS {
+			t.Fatalf("expected legacy v1 canonical payload to omit hs: %s", bZero)
+		}
+		if _, hasHSP := m["hsp"]; hasHSP {
+			t.Fatalf("expected legacy v1 canonical payload to omit hsp: %s", bZero)
+		}
+	}
+
+	// Legacy signature cannot be replayed to escalate AllowHostSSH=true!
+	signedLegacy, err := SignNodeSelfPolicy("node-1", legacyPol, nowUnix, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyNodeSelfPolicy("node-1", signedLegacy, pub, now); err != nil {
+		t.Fatalf("expected legacy signature to verify: %v", err)
+	}
+	tamperedEnable := signedLegacy
+	tamperedEnable.AllowHostSSH = true
+	if err := VerifyNodeSelfPolicy("node-1", tamperedEnable, pub, now); err == nil {
+		t.Fatal("SECURITY FAILURE: legacy signature verified after tampering AllowHostSSH=true")
+	}
+
+	// 2. Signed AllowHostSSH=true binds effective port (0 and 22 canonicalize to 22; changing to 2222 or 6379 fails!).
+	enabledPol, err := SignNodeSelfPolicy("node-1", NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostSSH:     true,
+		HostSSHPort:      0,
+		SubnetPolicy:     SubnetPolicy{Mode: SubnetNone},
+	}, nowUnix, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabledAs22 := enabledPol
+	enabledAs22.HostSSHPort = 22
+	if err := VerifyNodeSelfPolicy("node-1", enabledAs22, pub, now); err != nil {
+		t.Fatalf("expected port 0 and 22 to verify identically when enabled: %v", err)
+	}
+	tamperedPort := enabledPol
+	tamperedPort.HostSSHPort = 6379
+	if err := VerifyNodeSelfPolicy("node-1", tamperedPort, pub, now); err == nil {
+		t.Fatal("SECURITY FAILURE: signature verified after tampering HostSSHPort to 6379")
+	}
+
+	// 3. Disabled policy with custom port binds custom port against tampering.
+	disabledCustom, err := SignNodeSelfPolicy("node-1", NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostSSH:     false,
+		HostSSHPort:      2222,
+		SubnetPolicy:     SubnetPolicy{Mode: SubnetNone},
+	}, nowUnix, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyNodeSelfPolicy("node-1", disabledCustom, pub, now); err != nil {
+		t.Fatalf("expected disabled custom port policy to verify: %v", err)
+	}
+	disabledCustomTampered := disabledCustom
+	disabledCustomTampered.HostSSHPort = 6379
+	if err := VerifyNodeSelfPolicy("node-1", disabledCustomTampered, pub, now); err == nil {
+		t.Fatal("SECURITY FAILURE: disabled custom port signature verified after tampering to 6379")
+	}
+
+	// 4. Out-of-range HostSSHPort rejected by signing and validation.
+	for _, badPort := range []int{-1, 65536, 99999} {
+		if _, err := ValidateHostSSHPort(badPort); err == nil {
+			t.Fatalf("expected ValidateHostSSHPort(%d) to fail", badPort)
+		}
+		badPol := NodeSelfPolicy{AllowHostSSH: true, HostSSHPort: badPort}
+		if _, err := SignNodeSelfPolicy("node-1", badPol, nowUnix, priv); err == nil {
+			t.Fatalf("expected SignNodeSelfPolicy with port %d to fail", badPort)
+		}
+	}
+
+	// 5. Escalation predicate matrix.
+	if HostSSHPolicyEscalates(false, 22, false, 0) {
+		t.Fatal("disabled(22)->disabled(0) must not escalate")
+	}
+	if !HostSSHPolicyEscalates(false, 22, true, 22) {
+		t.Fatal("disabled->enabled must escalate")
+	}
+	if !HostSSHPolicyEscalates(true, 22, true, 2222) {
+		t.Fatal("enabled port change must escalate")
+	}
+	if !HostSSHPolicyEscalates(true, 2222, true, 0) {
+		t.Fatal("enabled port change 2222->0(22) must escalate")
+	}
+	if HostSSHPolicyEscalates(true, 2222, false, 0) {
+		t.Fatal("emergency kill-switch true(2222)->false(0) must NOT escalate")
+	}
+	if HostSSHPolicyEscalates(true, 2222, false, 2222) {
+		t.Fatal("emergency kill-switch true(2222)->false(2222) must NOT escalate")
+	}
+	if !HostSSHPolicyEscalates(true, 2222, false, 6379) {
+		t.Fatal("port poisoning while disabling true(2222)->false(6379) MUST escalate")
+	}
+	if !HostSSHPolicyEscalates(false, 22, false, 6379) {
+		t.Fatal("port poisoning while disabled false(22)->false(6379) MUST escalate")
+	}
+
+	// 6. SanitizeHostSSHUser strict validation.
+	for _, good := range []string{"alice", "bob_1.2-mac", "_service", "User01"} {
+		if got := SanitizeHostSSHUser(good); got != good {
+			t.Fatalf("expected %q to be valid hostSSHUser, got %q", good, got)
+		}
+	}
+	for _, bad := range []string{"", "-evil", "alice bob", "alice\nbob", "root:0", "a/b", "a@b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+		if got := SanitizeHostSSHUser(bad); got != "" {
+			t.Fatalf("expected %q to be rejected by SanitizeHostSSHUser, got %q", bad, got)
+		}
+	}
+
+	// 7. GrantTicketPayload AllowHostSSH + HostSSHPort round-trip.
+	ticket, err := SignGrantTicket(GrantTicketPayload{
+		GrantID:      "g-hostssh",
+		TargetNodeID: "node-mac",
+		AllowHostSSH: true,
+		HostSSHPort:  2222,
+		IssuedAt:     nowUnix,
+		ExpiresAt:    now.Add(time.Hour).Unix(),
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := VerifyGrantTicket(ticket, pub, now)
+	if err != nil || !decoded.AllowHostSSH || decoded.HostSSHPort != 2222 {
+		t.Fatalf("unexpected decoded HOST_SSH grant ticket: %+v err=%v", decoded, err)
+	}
+
+	// 8. IsForbiddenTarget must remain strictly enforced for loopback and link-local addresses.
+	for _, forbidden := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "0.0.0.0", "169.254.169.254"} {
+		if !IsForbiddenTarget(netip.MustParseAddr(forbidden)) {
+			t.Fatalf("SECURITY FAILURE: IsForbiddenTarget must reject %s", forbidden)
+		}
+	}
+}
