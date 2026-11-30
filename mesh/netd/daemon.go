@@ -2808,11 +2808,15 @@ func (d *Daemon) handleSignalSession(ctx context.Context, conn *websocket.Conn) 
 	go d.runSignalMetricsPiggyback(ctx, done)
 
 	for {
-		var env proto.SignalEnvelope
-		if err := conn.ReadJSON(&env); err != nil {
+		_, rawMsg, err := conn.ReadMessage()
+		if err != nil {
 			return
 		}
-		d.processSignalEnvelope(env)
+		var env proto.SignalEnvelope
+		if err := json.Unmarshal(rawMsg, &env); err != nil {
+			return
+		}
+		d.processSignalEnvelopeWithMeta(env, signalPolicyHasHostSSHField(rawMsg))
 	}
 }
 
@@ -2871,7 +2875,22 @@ func (d *Daemon) sendSignalEnvelope(env proto.SignalEnvelope) error {
 	return conn.WriteJSON(env)
 }
 
+func signalPolicyHasHostSSHField(rawMsg []byte) bool {
+	var env struct {
+		Node map[string]json.RawMessage `json:"node"`
+	}
+	if err := json.Unmarshal(rawMsg, &env); err != nil || env.Node == nil {
+		return false
+	}
+	_, ok := env.Node["allowHostSSH"]
+	return ok
+}
+
 func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
+	d.processSignalEnvelopeWithMeta(env, true)
+}
+
+func (d *Daemon) processSignalEnvelopeWithMeta(env proto.SignalEnvelope, policyHasHostSSHField bool) {
 	selfID := d.SelfNodeID()
 
 	switch env.Type {
@@ -2988,7 +3007,7 @@ func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
 	case "policy_updated":
 		if env.Node != nil {
 			if env.Node.ID == selfID {
-				d.applyRemoteSelfPolicyUpdate(*env.Node)
+				d.applyRemoteSelfPolicyUpdateWithHostSSHField(*env.Node, policyHasHostSSHField)
 			} else {
 				d.UpsertPeer(*env.Node)
 			}
@@ -3103,7 +3122,18 @@ func localSubnetPolicyEscalates(oldPol, nextPol proto.SubnetPolicy) bool {
 // but MUST NEVER escalate AllowHostPTY, AllowHostSSH/HostSSHPort, or ActAsConnector/SubnetPolicy
 // unless cryptographically signed by THIS node's own Ed25519 private key.
 func (d *Daemon) applyRemoteSelfPolicyUpdate(remote proto.NodeInfo) {
+	d.applyRemoteSelfPolicyUpdateWithHostSSHField(remote, true)
+}
+
+func (d *Daemon) applyRemoteSelfPolicyUpdateWithHostSSHField(remote proto.NodeInfo, hasHostSSHField bool) {
 	cur := d.GetSelfPolicy()
+	if !hasHostSSHField {
+		// Legacy coordination servers omit "allowHostSSH" entirely; preserve local HostSSH policy
+		// so a legacy policy_updated echo never silently disables an active local SSH tunnel.
+		remote.AllowHostSSH = cur.AllowHostSSH
+		remote.HostSSHPort = cur.HostSSHPort
+		remote.HostSSHUser = cur.HostSSHUser
+	}
 	if remote.HostSSHPort < 0 || remote.HostSSHPort > 65535 {
 		return
 	}

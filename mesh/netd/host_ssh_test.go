@@ -696,3 +696,104 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 	}
 	_ = aStream.Close()
 }
+
+func TestHostSSHLegacyServerCompatAndExplicitError(t *testing.T) {
+	dir := shortTempDir(t, "sm-hostssh-legacy-")
+	d, err := NewDaemon(Config{StateDir: dir, SandboxInProcess: true})
+	if err != nil {
+		t.Fatalf("NewDaemon: %v", err)
+	}
+	defer d.Close()
+
+	// 1. Legacy WSS policy_updated frame missing the "allowHostSSH" JSON key MUST NOT clobber local AllowHostSSH.
+	if err := d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostSSH:     true,
+		HostSSHPort:      2222,
+	}); err != nil {
+		t.Fatalf("SetSelfPolicyLocal: %v", err)
+	}
+	legacyRaw := []byte(fmt.Sprintf(`{"type":"policy_updated","node":{"id":%q,"allowHostMetrics":true,"allowHostPTY":false,"actAsConnector":false}}`, d.SelfNodeID()))
+	if signalPolicyHasHostSSHField(legacyRaw) {
+		t.Fatal("expected legacy policy_updated JSON without allowHostSSH key to return false")
+	}
+	var legacyEnv proto.SignalEnvelope
+	if err := json.Unmarshal(legacyRaw, &legacyEnv); err != nil {
+		t.Fatalf("unmarshal legacy env: %v", err)
+	}
+	d.processSignalEnvelopeWithMeta(legacyEnv, signalPolicyHasHostSSHField(legacyRaw))
+	afterLegacy := d.GetSelfPolicy()
+	if !afterLegacy.AllowHostSSH || afterLegacy.EffectiveHostSSHPort() != 2222 {
+		t.Fatalf("expected legacy policy_updated without allowHostSSH key to preserve local AllowHostSSH=true port 2222, got %+v", afterLegacy)
+	}
+
+	// 2. New WSS policy_updated frame explicitly carrying "allowHostSSH": false MUST still act as emergency kill-switch.
+	killRaw := []byte(fmt.Sprintf(`{"type":"policy_updated","node":{"id":%q,"allowHostMetrics":true,"allowHostPTY":false,"allowHostSSH":false,"actAsConnector":false}}`, d.SelfNodeID()))
+	if !signalPolicyHasHostSSHField(killRaw) {
+		t.Fatal("expected new policy_updated JSON with explicit allowHostSSH:false to return true")
+	}
+	var killEnv proto.SignalEnvelope
+	if err := json.Unmarshal(killRaw, &killEnv); err != nil {
+		t.Fatalf("unmarshal kill env: %v", err)
+	}
+	d.processSignalEnvelopeWithMeta(killEnv, signalPolicyHasHostSSHField(killRaw))
+	afterKill := d.GetSelfPolicy()
+	if afterKill.AllowHostSSH || afterKill.EffectiveHostSSHPort() != 2222 {
+		t.Fatalf("expected explicit allowHostSSH:false kill-switch to disable AllowHostSSH while preserving port 2222, got %+v", afterKill)
+	}
+
+	// 3. PUT /v1/self-policy against a legacy coordination server (200 OK omitting allowHostSSH) must surface
+	// a clear HTTP 409 error and roll back local AllowHostSSH instead of silently snapping back to false.
+	var mode atomic.Int32 // 0 = legacy 200 without allowHostSSH, 1 = upgraded 200 with allowHostSSH:true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if mode.Load() == 0 {
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"id":%q,"allowHostMetrics":true,"allowHostPTY":false,"actAsConnector":false}`, d.SelfNodeID())))
+			return
+		}
+		_, _ = w.Write([]byte(fmt.Sprintf(`{"id":%q,"allowHostMetrics":true,"allowHostPTY":false,"allowHostSSH":true,"hostSSHPort":22,"actAsConnector":false}`, d.SelfNodeID())))
+	}))
+	defer srv.Close()
+
+	d.stateMu.Lock()
+	d.session = &persistedSession{
+		LoggedIn:    true,
+		ServerURL:   srv.URL,
+		AccessToken: "test-access-token",
+		ExpiresAt:   time.Now().Add(time.Hour).Unix(),
+	}
+	d.stateMu.Unlock()
+	d.SetHTTPClientForTest(srv.Client())
+
+	handler := d.ControlHandler()
+	enableBody, _ := json.Marshal(proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostSSH:     true,
+		HostSSHPort:      22,
+	})
+
+	recLegacy := httptest.NewRecorder()
+	reqLegacy := httptest.NewRequest(http.MethodPut, "/v1/self-policy", bytes.NewReader(enableBody))
+	handler.ServeHTTP(recLegacy, reqLegacy)
+	if recLegacy.Code != http.StatusConflict {
+		t.Fatalf("expected HTTP 409 against legacy server omitting allowHostSSH, got %d body=%s", recLegacy.Code, recLegacy.Body.String())
+	}
+	if !strings.Contains(recLegacy.Body.String(), "sshmon-server") {
+		t.Fatalf("expected explicit sshmon-server upgrade guidance, got %s", recLegacy.Body.String())
+	}
+	if d.GetSelfPolicy().AllowHostSSH {
+		t.Fatal("expected local AllowHostSSH to roll back to false when legacy server dropped it")
+	}
+
+	// 4. Once coordination server is upgraded (returns allowHostSSH:true), PUT /v1/self-policy succeeds cleanly.
+	mode.Store(1)
+	recNew := httptest.NewRecorder()
+	reqNew := httptest.NewRequest(http.MethodPut, "/v1/self-policy", bytes.NewReader(enableBody))
+	handler.ServeHTTP(recNew, reqNew)
+	if recNew.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 against upgraded server, got %d body=%s", recNew.Code, recNew.Body.String())
+	}
+	if !d.GetSelfPolicy().AllowHostSSH {
+		t.Fatal("expected local AllowHostSSH=true after upgraded server accepted policy")
+	}
+}

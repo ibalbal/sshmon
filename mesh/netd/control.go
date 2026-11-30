@@ -267,6 +267,7 @@ func (d *Daemon) handleControlSelfPolicy(w http.ResponseWriter, r *http.Request)
 		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
+	prevPolicy := d.GetSelfPolicy()
 	if err := d.SetSelfPolicyLocal(policy); err != nil {
 		writeControlError(w, http.StatusInternalServerError, err)
 		return
@@ -277,8 +278,40 @@ func (d *Daemon) handleControlSelfPolicy(w http.ResponseWriter, r *http.Request)
 		if sp, serr := proto.SignNodeSelfPolicy(d.SelfNodeID(), effective, time.Now().Unix(), d.privKey); serr == nil {
 			signedPolicy = sp
 		}
-		var updated proto.NodeInfo
-		_ = d.doServerJSON(r.Context(), serverURL, token, http.MethodPut, "/api/v1/nodes/"+url.PathEscape(d.SelfNodeID())+"/policy", signedPolicy, &updated)
+		var rawUpdated map[string]json.RawMessage
+		statusCode, syncErr := d.doServerJSONWithStatus(
+			r.Context(),
+			serverURL,
+			token,
+			http.MethodPut,
+			"/api/v1/nodes/"+url.PathEscape(d.SelfNodeID())+"/policy",
+			signedPolicy,
+			&rawUpdated,
+		)
+		if effective.AllowHostSSH {
+			if syncErr == nil {
+				rawVal, hasHostSSHKey := rawUpdated["allowHostSSH"]
+				if !hasHostSSHKey {
+					_ = d.SetSelfPolicyLocal(prevPolicy)
+					writeControlError(w, http.StatusConflict, errors.New("协调服务器版本过旧，暂不支持本机 SSH 隧道同步，请先升级部署新版 sshmon-server"))
+					return
+				}
+				var srvAllow bool
+				if err := json.Unmarshal(rawVal, &srvAllow); err == nil && !srvAllow {
+					_ = d.SetSelfPolicyLocal(prevPolicy)
+					writeControlError(w, http.StatusConflict, errors.New("协调服务器未启用本机 SSH 隧道策略，请检查服务端版本或节点状态"))
+					return
+				}
+			} else if statusCode >= 400 && statusCode < 500 {
+				_ = d.SetSelfPolicyLocal(prevPolicy)
+				if statusCode == http.StatusForbidden {
+					writeControlError(w, http.StatusConflict, fmt.Errorf("协调服务器拒绝了本机 SSH 隧道签名（通常因服务端尚未升级至新版 sshmon-server）：%w", syncErr))
+					return
+				}
+				writeControlError(w, statusCode, syncErr)
+				return
+			}
+		}
 	}
 	writeControlJSON(w, http.StatusOK, d.BuildStatus())
 }
