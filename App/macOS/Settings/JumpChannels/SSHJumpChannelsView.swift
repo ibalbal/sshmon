@@ -2,89 +2,91 @@ import SwiftUI
 import SSHMonCore
 
 struct SSHJumpChannelsView: View {
+    enum ChannelFilter: String, CaseIterable {
+        case all, reachable, failed, untested
+
+        @MainActor var title: String {
+            let lang = AppLanguageStore.shared
+            switch self {
+            case .all: return lang.tr("全部")
+            case .reachable: return lang.tr("可达")
+            case .failed: return lang.tr("异常")
+            case .untested: return lang.tr("未测")
+            }
+        }
+    }
+
     var model: AppModel
+    @State private var filter: ChannelFilter = .all
+    @State private var searchQuery = ""
+    @State private var selectedChannelID: UUID?
     @State private var editingChannel = SSHJumpChannel()
     @State private var editorPresented = false
     @State private var deleting: SSHJumpChannel?
     @State private var forgettingCredentials: SSHJumpChannel?
     @State private var resettingHostTrust: SSHJumpChannel?
-    @State private var hoveredID: UUID?
-    @State private var topologyPopoverID: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(model: AppModel) { self.model = model }
+    init(model: AppModel) {
+        self.model = model
+        _selectedChannelID = State(initialValue: model.jumpChannels.first?.id)
+    }
 
     private var busy: Bool { model.isUpdatingServers || model.isShuttingDown }
-    private var totalBoundCount: Int { model.jumpChannels.reduce(0) { $0 + model.channelUseCount($1.id) } }
     private var anyProbing: Bool { model.jumpChannels.contains { model.probeState(forJumpChannel: $0.id).isProbing } }
+
+    private var filteredChannels: [SSHJumpChannel] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.jumpChannels.filter { channel in
+            guard matchesFilter(channel) else { return false }
+            guard !query.isEmpty else { return true }
+            return matchesQuery(channel, query: query)
+        }
+    }
+
+    private var filteredChannelIDs: [UUID] {
+        filteredChannels.map(\.id)
+    }
+
+    private var selectedChannel: SSHJumpChannel? {
+        if let id = selectedChannelID, let match = filteredChannels.first(where: { $0.id == id }) {
+            return match
+        }
+        return filteredChannels.first
+    }
 
     var body: some View {
         ZStack {
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsCalmHeader(title: "跳板通道") {
-                    Text(
-                        model.jumpChannels.isEmpty
-                            ? "复用企业堡垒机或公网跳板安全连接内网主机，支持关联统一身份凭证与实时连通探测"
-                            : "\(model.jumpChannels.count) 条通道  ·  关联 \(totalBoundCount) 台内网主机"
-                    )
-                    .font(.system(size: 12.5)).foregroundStyle(MonitorColor.secondary)
-                } actions: {
-                    HStack(spacing: 8) {
-                        if !model.jumpChannels.isEmpty {
-                            Button { model.probeAllJumpChannels() } label: {
-                                HStack(spacing: 5) {
-                                    if anyProbing { ProgressView().controlSize(.mini) }
-                                    else { Image(systemName: "bolt.horizontal.fill").font(.system(size: 10.5, weight: .semibold)) }
-                                    Text("全部探测")
-                                }
-                            }.buttonStyle(SettingsNeutralButtonStyle()).fixedSize().disabled(busy || anyProbing)
-                        }
-                        Button {
-                            editingChannel = SSHJumpChannel(); model.channelMessage = ""; editorPresented = true
-                        } label: {
-                            HStack(spacing: 5) { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)); Text("新建通道") }
-                        }.buttonStyle(SettingsPrimaryButtonStyle()).fixedSize().disabled(busy)
-                    }
-                }
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if !model.channelMessage.isEmpty {
-                            SettingsCallout(text: model.channelMessage, icon: "info.circle", tint: MonitorColor.secondary)
-                        }
-                        if model.jumpChannels.isEmpty {
-                            emptyChannelsCard
-                        } else {
-                            VStack(spacing: 0) {
-                                ForEach(Array(model.jumpChannels.enumerated()), id: \.element.id) { index, channel in
-                                    channelRow(channel)
-                                    if index < model.jumpChannels.count - 1 {
-                                        Rectangle().fill(SettingsPalette.divider).frame(height: 1).padding(.leading, 44)
-                                    }
-                                }
-                            }
-                            .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
-                            .overlay { RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous).strokeBorder(SettingsPalette.cardBorder, lineWidth: 1) }
-                        }
-                    }
-                    .padding(.horizontal, SettingsMetrics.pageHorizontalPadding).padding(.bottom, 24)
-                }
+            if model.jumpChannels.isEmpty {
+                SSHJumpChannelsEmptyView(busy: busy, onCreateChannel: openCreateSheet)
+            } else {
+                masterDetailCanvas
             }
 
             if editorPresented {
                 SSHJumpChannelEditorSheet(
-                    model: model, initialChannel: editingChannel,
-                    onClose: { editorPresented = false }, onSaved: { editorPresented = false },
-                    onRequestDelete: { deleting = $0 }, onRequestForgetCredentials: { forgettingCredentials = $0 },
+                    model: model,
+                    initialChannel: editingChannel,
+                    onClose: { editorPresented = false },
+                    onSaved: { editorPresented = false },
+                    onSavedChannel: { saved in selectedChannelID = saved.id },
+                    onRequestDelete: { deleting = $0 },
+                    onRequestForgetCredentials: { forgettingCredentials = $0 },
                     onRequestResetTrust: { resettingHostTrust = $0 }
-                ).transition(.opacity)
+                )
+                .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: editorPresented)
+        .onAppear(perform: syncSelection)
+        .onChange(of: filteredChannelIDs) { _, _ in syncSelection() }
         .alert("删除此跳板通道？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("取消", role: .cancel) { deleting = nil }
             Button("删除", role: .destructive) {
-                if let value = deleting { model.deleteJumpChannel(value); editorPresented = false }
+                if let value = deleting {
+                    model.deleteJumpChannel(value)
+                    editorPresented = false
+                }
                 deleting = nil
             }
         } message: {
@@ -110,106 +112,225 @@ struct SSHJumpChannelsView: View {
         }
     }
 
-    private var emptyChannelsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("尚未创建 SSH 跳板通道").font(.system(size: 14, weight: .semibold))
-            Text("配置一台本机可达的企业堡垒机或公网跳板机，可直接选用「身份凭证」库中的账号或密钥，在多台内网服务器中安全复用并实时可视化链路状态。")
-                .font(.system(size: 12)).foregroundStyle(MonitorColor.secondary).lineSpacing(1.5)
-            Button { editingChannel = SSHJumpChannel(); editorPresented = true } label: {
-                Label("创建第一条跳板通道", systemImage: "plus")
-            }.buttonStyle(SettingsPrimaryButtonStyle()).fixedSize().padding(.top, 2)
+    private var masterDetailCanvas: some View {
+        HStack(spacing: 0) {
+            SSHJumpChannelIndexRail(
+                channels: filteredChannels,
+                selectedChannelID: $selectedChannelID,
+                searchQuery: $searchQuery,
+                filter: $filter,
+                anyProbing: anyProbing,
+                busy: busy,
+                isDemo: model.isDemo,
+                probeState: { model.probeState(forJumpChannel: $0) },
+                boundCount: { model.channelUseCount($0) },
+                onProbeAll: { model.probeAllJumpChannels() },
+                onCreateChannel: openCreateSheet,
+                onEdit: openEditSheet,
+                onProbe: { model.triggerBackgroundJumpProbe($0) },
+                onResetHostTrust: { resettingHostTrust = $0 },
+                onForgetCredentials: { forgettingCredentials = $0 },
+                onDelete: { deleting = $0 },
+                onResetFilter: resetFilters
+            )
+
+            Rectangle()
+                .fill(SettingsPalette.divider)
+                .frame(width: 1)
+
+            rightDetailStage
         }
-        .padding(22).frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous).strokeBorder(SettingsPalette.cardBorder, lineWidth: 1) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsPalette.canvas)
     }
 
-    private func channelRow(_ channel: SSHJumpChannel) -> some View {
-        let isHovered = hoveredID == channel.id
-        let boundList = model.boundServers(forJumpChannel: channel.id)
-        let count = boundList.count
-        let probeState = model.probeState(forJumpChannel: channel.id)
-        let linked = model.identity(for: channel.identityID)
-        let effUser = channel.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (linked?.username ?? "") : channel.username
+    private var rightDetailStage: some View {
+        VStack(spacing: 0) {
+            if !model.channelMessage.isEmpty {
+                noticeStrip
+            }
 
-        return HStack(spacing: 12) {
-            Button { editingChannel = channel; model.channelMessage = ""; editorPresented = true } label: {
-                HStack(spacing: 14) {
-                    statusIndicator(for: probeState).frame(width: 10, height: 10)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 7) {
-                            Text(cleanLabel(channel.displayName)).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                            if let linked { SettingsTagPill(text: "🔑 \(cleanLabel(linked.displayName))", tint: MonitorColor.mint) }
-                            probeStatusPill(for: probeState)
-                        }
-                        Text("\(effUser.isEmpty ? "ssh" : effUser)@\(channel.host):\(channel.port)  ·  \(authSummary(channel: channel, identity: linked))")
-                            .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(SettingsPalette.tertiaryText).lineLimit(1).truncationMode(.middle)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            if let channel = selectedChannel {
+                SSHJumpChannelDetailStage(
+                    channel: channel,
+                    linkedIdentity: model.identity(for: channel.identityID),
+                    probeState: model.probeState(forJumpChannel: channel.id),
+                    downstreamHosts: downstreamHosts(for: channel),
+                    bypassTUNEnabled: model.services.options.sshBypassTUNEnabled,
+                    isDemo: model.isDemo,
+                    busy: busy,
+                    onProbe: { model.triggerBackgroundJumpProbe(channel) },
+                    onEdit: { openEditSheet(for: channel) },
+                    onResetHostTrust: { resettingHostTrust = channel },
+                    onForgetCredentials: { forgettingCredentials = channel },
+                    onDelete: { deleting = channel },
+                    onOpenIdentities: { model.settingsRoute = .identities },
+                    onSelectServer: { server in
+                        model.selectServer(server.id)
+                        model.settingsRoute = .connection
+                    },
+                    onOpenTerminal: { server in
+                        model.openTerminal(for: server.id)
+                    },
+                    onOpenSFTP: { server in
+                        model.openSFTP(for: server.id)
+                    }
+                )
+            } else {
+                emptyFilterStage
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsPalette.canvas)
+    }
 
-            Button { topologyPopoverID = topologyPopoverID == channel.id ? nil : channel.id } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 10))
-                    Text(count > 0 ? "关联 \(count) 台" : "拓扑预览").font(.system(size: 11.5, weight: count > 0 ? .medium : .regular))
-                }
-                .foregroundStyle(count > 0 ? MonitorColor.secondary : SettingsPalette.tertiaryText)
-                .padding(.horizontal, 8).padding(.vertical, 4).background(SettingsPalette.subtleFill, in: Capsule())
+    private var noticeStrip: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(MonitorColor.secondary)
+            Text(verbatim: model.channelMessage)
+                .font(.system(size: 11.5))
+                .foregroundStyle(MonitorColor.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button {
+                model.channelMessage = ""
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(SettingsPalette.tertiaryText)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .popover(isPresented: Binding(get: { topologyPopoverID == channel.id }, set: { if !$0 && topologyPopoverID == channel.id { topologyPopoverID = nil } }), arrowEdge: .bottom) {
-                LinkTopologyView(mode: .jumpFanOut(
-                    channel: channel, identityName: linked?.displayName, probeState: probeState, boundServers: boundList,
-                    serverStatusProvider: { sid in model.states[sid]?.isMonitoring == true },
-                    onProbeChannel: { model.triggerBackgroundJumpProbe(channel) },
-                    onSelectServer: { server in topologyPopoverID = nil; model.selectServer(server.id); model.settingsRoute = .connection }
-                ))
+            .help(Text("关闭提示"))
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 8)
+        .background(SettingsPalette.subtleFill)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(SettingsPalette.divider).frame(height: 0.5)
+        }
+    }
+
+    private var emptyFilterStage: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(SettingsPalette.tertiaryText)
+            Text("没有匹配的跳板通道")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(MonitorColor.secondary)
+            Button("重置筛选", action: resetFilters)
+                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func syncSelection() {
+        guard !filteredChannels.isEmpty else {
+            selectedChannelID = nil
+            return
+        }
+        if let current = selectedChannelID, filteredChannels.contains(where: { $0.id == current }) {
+            return
+        }
+        selectedChannelID = filteredChannels.first?.id
+    }
+
+    private func resetFilters() {
+        filter = .all
+        searchQuery = ""
+    }
+
+    private func openCreateSheet() {
+        editingChannel = SSHJumpChannel()
+        model.channelMessage = ""
+        editorPresented = true
+    }
+
+    private func openEditSheet(for channel: SSHJumpChannel) {
+        editingChannel = channel
+        model.channelMessage = ""
+        editorPresented = true
+    }
+
+    private func matchesFilter(_ channel: SSHJumpChannel) -> Bool {
+        switch filter {
+        case .all: return true
+        case .reachable:
+            if case .reachable = model.probeState(forJumpChannel: channel.id) { return true }
+            return false
+        case .failed:
+            if case .failed = model.probeState(forJumpChannel: channel.id) { return true }
+            return false
+        case .untested:
+            switch model.probeState(forJumpChannel: channel.id) {
+            case .untested, .probing: return true
+            case .reachable, .failed: return false
             }
-
-            SettingsInlineIconButton(symbol: "bolt.horizontal.fill", tint: MonitorColor.mint, active: probeState.isProbing, help: "实时探测此跳板连通性与延迟") {
-                model.triggerBackgroundJumpProbe(channel)
-            }.disabled(busy || probeState.isProbing)
-        }
-        .padding(.horizontal, 18).frame(height: 62).background(isHovered ? SettingsPalette.hover : .clear)
-        .onHover { hoveredID = $0 ? channel.id : (hoveredID == channel.id ? nil : hoveredID) }
-        .contextMenu {
-            Button("编辑通道…") { editingChannel = channel; model.channelMessage = ""; editorPresented = true }
-            Button("探测跳板连通性") { model.triggerBackgroundJumpProbe(channel) }.disabled(busy || probeState.isProbing)
-            Divider()
-            Button("重置跳板主机指纹…") { resettingHostTrust = channel }.disabled(model.isDemo || busy)
-            Button("清除保存的凭据…", role: .destructive) { forgettingCredentials = channel }.disabled(model.isDemo || busy)
-            Divider()
-            Button("删除此通道…", role: .destructive) { deleting = channel }.disabled(busy || count > 0)
         }
     }
 
-    @ViewBuilder
-    private func statusIndicator(for state: JumpChannelProbeState) -> some View {
-        switch state {
-        case .probing: ProgressView().controlSize(.mini)
-        case .reachable: Circle().fill(MonitorColor.mint).frame(width: 7.5, height: 7.5)
-        case .failed: Circle().fill(MonitorColor.coral).frame(width: 7.5, height: 7.5)
-        case .untested: Circle().fill(SettingsPalette.tertiaryText.opacity(0.45)).frame(width: 7, height: 7)
+    private func downstreamHosts(for channel: SSHJumpChannel) -> [SSHJumpDownstreamHostInfo] {
+        let cpuThreshold = model.services.options.cpuThreshold
+        let memThreshold = model.services.options.memoryThreshold
+        return model.boundServers(forJumpChannel: channel.id).map { server in
+            let state = model.states[server.id]
+            let linkedIdentity = model.identity(for: server.identityID)
+            let demoProfile: DemoServerProfile? = (
+                model.isDemo
+                    && state?.snapshot == nil
+                    && state?.connecting != true
+                    && state?.hostKeyChanged != true
+            ) ? DemoServerProfile.resolve(for: server, demoMaximum: model.demoMaximum) : nil
+
+            let ownUser = server.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            let identityUser = linkedIdentity?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let resolvedUser = ownUser.isEmpty ? identityUser : ownUser
+
+            let isOnline = (state?.isMonitoring == true) || (demoProfile?.online == true)
+            let cpuPercent = state?.snapshot?.cpu?.overallPercent ?? demoProfile?.cpu
+            let memPercent = state?.snapshot?.memory?.usedPercent ?? demoProfile?.memory
+            let alert = state?.alertMessage ?? ""
+            let cpuWarn = (cpuPercent ?? 0) >= cpuThreshold || alert.contains("CPU")
+            let memWarn = (memPercent ?? 0) >= memThreshold || alert.contains("内存")
+            let rawOS = state?.snapshot?.host?.operatingSystem.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let osSummary = rawOS.isEmpty ? demoProfile?.osSummary : rawOS
+
+            return SSHJumpDownstreamHostInfo(
+                server: server,
+                resolvedUsername: resolvedUser,
+                linkedIdentityName: linkedIdentity.map { cleanLabel($0.displayName) },
+                osSummary: osSummary,
+                isOnline: isOnline,
+                isConnecting: state?.connecting == true,
+                hostKeyChanged: state?.hostKeyChanged == true,
+                alertMessage: alert,
+                cpuPercent: cpuPercent,
+                memPercent: memPercent,
+                cpuWarn: cpuWarn,
+                memWarn: memWarn
+            )
         }
     }
 
-    @ViewBuilder
-    private func probeStatusPill(for state: JumpChannelProbeState) -> some View {
-        switch state {
-        case .reachable(let ms, _, _): SettingsTagPill(text: "\(max(1, ms)) ms", tint: ms < 80 ? MonitorColor.mint : MonitorColor.copper)
-        case .failed: SettingsTagPill(text: "探测失败", tint: MonitorColor.coral)
-        case .probing: SettingsTagPill(text: "探测中…", tint: MonitorColor.blue)
-        case .untested: EmptyView()
+    private func matchesQuery(_ channel: SSHJumpChannel, query: String) -> Bool {
+        if channel.displayName.localizedCaseInsensitiveContains(query)
+            || channel.host.localizedCaseInsensitiveContains(query)
+            || channel.username.localizedCaseInsensitiveContains(query) {
+            return true
         }
-    }
-
-    private func authSummary(channel: SSHJumpChannel, identity: SSHIdentityProfile?) -> String {
-        if let identity { return identity.authentication.title }
-        let lang = AppLanguageStore.shared
-        switch channel.authentication {
-        case .password: return lang.tr("账号密码")
-        case .privateKey: return lang.tr(channel.usesKeychainPrivateKey ? "钥匙串私钥" : "SSH 私钥")
-        case .automatic: return lang.tr("SSH 代理")
+        if let linked = model.identity(for: channel.identityID),
+           linked.displayName.localizedCaseInsensitiveContains(query)
+            || linked.username.localizedCaseInsensitiveContains(query) {
+            return true
+        }
+        return model.boundServers(forJumpChannel: channel.id).contains { server in
+            server.displayName.localizedCaseInsensitiveContains(query)
+                || server.host.localizedCaseInsensitiveContains(query)
         }
     }
 }
