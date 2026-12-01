@@ -3,7 +3,6 @@ MARKETING_VERSION = 0.7.0
 CURRENT_PROJECT_VERSION = 28
 MACOSX_DEPLOYMENT_TARGET = 15.0
 IPHONEOS_DEPLOYMENT_TARGET = 17.0
-WATCHOS_DEPLOYMENT_TARGET = 10.0
 SWIFT_VERSION = 6.0
 SWIFT_EMIT_LOC_STRINGS = YES
 // Sandboxed CLI scripts build with CODE_SIGNING_ALLOWED=NO; signed Release archives omit -disable-sandbox.
@@ -16,27 +15,23 @@ ENABLE_USER_SCRIPT_SANDBOXING = NO
 ALWAYS_SEARCH_USER_PATHS = NO
 DEVELOPMENT_TEAM =
 SSHMON_IOS_BUNDLE_ID = com.sshmon.ios
-SSHMON_WATCH_BUNDLE_ID = $(SSHMON_IOS_BUNDLE_ID).watchkitapp
-SSHMON_EMBED_WATCH = NO
-SSHMON_WATCH_SKIP_INSTALL_NO = NO
-SSHMON_WATCH_SKIP_INSTALL_YES = YES
-SSHMON_WATCH_SKIP_INSTALL = $(SSHMON_WATCH_SKIP_INSTALL_$(SSHMON_EMBED_WATCH))
 // Dual-track macOS distribution switch (see Config/README.md):
-//   YES (default, Track A — Mac App Store Sandbox): App Sandbox enabled, in-process Go core
-//       (SSHMonMobileCore / libSSHMonCoreMac.a), zero Contents/Helpers, HOST_SSH for inbound Mac terminal.
-//   NO  (Track B — Direct Developer ID): Non-sandboxed, Hardened Runtime + notarization ready,
-//       embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass} + full zero-SSHD host PTY & System OpenSSH.
-SSHMON_MAS_BUILD = YES
+//   NO  (default, Primary Track — Official Website Direct Developer ID): Non-sandboxed,
+//       Hardened Runtime + notarization ready, embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass}
+//       + libSSHMonCoreMac.a, full zero-SSHD host PTY, full macOS metrics & System OpenSSH.
+//   YES (Optional Opt-In Track — Mac App Store Sandbox): App Sandbox enabled
+//       (Config/macOS-MAS.entitlements), in-process Go core (SSHMonMobileCore / libSSHMonCoreMac.a),
+//       zero Contents/Helpers, HOST_SSH for inbound Mac terminal.
+SSHMON_MAS_BUILD = NO
 SSHMON_MAS_SWIFT_FLAGS_YES = SSHMON_MAS
 SSHMON_MAS_SWIFT_FLAGS_NO =
 SSHMON_APP_GROUP =
 SSHMON_IOS_GROUP = group.com.sshmon.ios
-SSHMON_WATCH_GROUP = group.com.sshmon.watch
-SSHMON_APP_ENTITLEMENTS = Config/macOS.entitlements
+SSHMON_APP_ENTITLEMENTS_NO = Config/macOS.entitlements
+SSHMON_APP_ENTITLEMENTS_YES = Config/macOS-MAS.entitlements
+SSHMON_APP_ENTITLEMENTS = $(SSHMON_APP_ENTITLEMENTS_$(SSHMON_MAS_BUILD))
 SSHMON_WIDGET_ENTITLEMENTS = Config/macOSWidget.entitlements
 SSHMON_IOS_ENTITLEMENTS = Config/iOS.entitlements
 SSHMON_IOS_WIDGET_ENTITLEMENTS = Config/iOSWidget.entitlements
-SSHMON_WATCH_ENTITLEMENTS = Config/watchOS.entitlements
-SSHMON_WATCH_WIDGET_ENTITLEMENTS = Config/watchOSWidget.entitlements
 #include? "Local.xcconfig"
 #include? "../.build/XcodeConfig/Signing.xcconfig"

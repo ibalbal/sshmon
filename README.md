@@ -17,28 +17,41 @@
 
 当前是开发版本。本轮已通过桌面自动化检查隔离演示版的监控坞、详情和设置；真实服务器连接仍受工具网络限制，采集性能、多屏和系统签名权限尚待目标机验证。具体证据见 [VERIFICATION.md](VERIFICATION.md)。
 
-## 本地构建
+## 分发模式与本地构建
 
-需要 Xcode 16+ / Swift 6 与 macOS 15+。终端使用本地固定版本 SwiftTerm（MIT，见 `Packages/SwiftTerm/UPSTREAM.md`），构建不需要联网下载依赖；SSH 仍使用系统 OpenSSH：
+SSH Mon 采用清晰的跨平台分发策略（签名与双轨细节见 [Config/README.md](Config/README.md)）：
+
+- **macOS（官网直发 Developer ID 版，默认 `SSHMON_MAS_BUILD=NO`）**：非沙盒完整版，内嵌已签名的 `Contents/Helpers/sshmon-netd`、`Contents/Helpers/SSHMonAskpass` 与进程内 Go 核心 `libSSHMonCoreMac.a`，完整支持零 SSHD 宿主 PTY（`PEER_PTY` / `PEER_SFTP`）、完整本机 macOS 指标、系统 OpenSSH（`~/.ssh/config` + `ssh-agent`）与通用二进制（`arm64` + `x86_64`）公证分发。保留 `--track mas` / `SSHMON_MAS_BUILD=YES` 作为可选 Mac App Store 沙盒构建轨道。
+- **iOS（App Store 独立分发）**：独立提供 iPhone / iPad 主应用与 iOS WidgetKit 小组件（`SSHMonIOSWidget`），不包含 Apple Watch 伴侣端。
+
+需要 Xcode 16+ / Swift 6、Go 1.24+ 与 macOS 15+。终端使用本地固定版本 SwiftTerm（MIT，见 `Packages/SwiftTerm/UPSTREAM.md`），构建不需要联网下载 Swift 依赖：
 
 ```sh
+# 1. 本地构建 macOS 官网直发版（默认 SSHMON_MAS_BUILD=NO，当前主机架构）
 ./scripts/build-app.sh
 open "build/SSH Mon.app"
-```
 
-`build/SSH Mon.app` 使用本地 ad-hoc 开发签名，没有 Developer ID 公证。正式分发的签名、公证与安装包尚未完成。构建脚本不改 Gatekeeper 设置。
-
-当前交付的 `build/SSH Mon.app` 为 0.6.1（build 27）、macOS 15+ 的 Apple Silicon / Intel 通用 Release 开发包（含定制 `AppIcon.icns`）；同目录的 `SSH-Mon-0.6.1-macOS-universal.zip` 可用于复制。它包含悬浮 App、企业级控制台与认证 helper，原生 Widget 请使用下方 Xcode 工程配置真实团队签名。重新生成通用包：
-
-```sh
+# 2. 构建官网直发 Release 通用包（arm64 + x86_64，Hardened Runtime + 时间戳，适配 Apple 公证）
 ./scripts/build-universal.sh
+# 产物：build/SSH Mon.app 与 build/SSH-Mon-<ver>-macOS-direct-universal.zip
+
+# 3. 使用真实 Developer ID Application 证书签名后提交 Apple 公证与装订
+xcrun notarytool submit "build/SSH-Mon-<ver>-macOS-direct-universal.zip" --keychain-profile "<PROFILE>" --wait
+xcrun stapler staple "build/SSH Mon.app"
+
+# 4. 可选：显式构建 Mac App Store 沙盒版（--track mas）或 iOS 模拟器包
+./scripts/build-app.sh --track mas
+./scripts/build-ios.sh
 ```
 
-双架构二进制已编译并验证签名；当前主机只运行了 arm64 单元测试，没有将 Intel 编译当作 Intel 实机验收。普通 `build-app.sh` 会生成当前主机架构开发包。
+未配置 `Config/Local.xcconfig` 时，`./scripts/build-app.sh` 使用本地 ad-hoc 签名；配置真实 `Developer ID Application` 证书与 `DEVELOPMENT_TEAM` / `SSHMON_APP_GROUP` 后可一键产出可公证的官网直发通用包并自动嵌入原生桌面小组件。构建脚本不改 Gatekeeper 设置。
 
-运行测试与苹果开发规范门禁检查：
+运行工程门禁、SwiftPM 单测、macOS App 单测与 iOS 构建：
 
 ```sh
+./scripts/test-all.sh
+
+# 或分别执行门禁与 SwiftPM 单测：
 ./scripts/check-apple-standards.sh
 
 CLANG_MODULE_CACHE_PATH="$PWD/.build/module-cache" \
@@ -153,9 +166,9 @@ open "build/SSH Mon Demo.app"
 
 ## 工程结构（Apple Multiplatform Standard）
 
-- `SSHMon.xcodeproj`：原生 Xcode 16+ 顶层多端工程（`objectVersion = 77`，采用 `PBXFileSystemSynchronizedRootGroup` Buildable Folders 实时同步磁盘目录，零生成脚本）。
+- `SSHMon.xcodeproj`：原生 Xcode 16+ 顶层多端工程（采用 `PBXFileSystemSynchronizedRootGroup` Buildable Folders 实时同步磁盘目录，零生成脚本），包含 macOS（官网直发默认 + 可选 MAS）与 iOS（独立 App Store）及其 WidgetKit 目标。
 - `App/macOS`：macOS 主应用（SwiftUI `App/Scene` 生命周期 + 全量 `@Observable` 状态层），按业务域内聚划分为 `App`、`Fleet`、`MonitorPanels`、`Terminal`、`SFTP`、`Mesh`、`Settings`、`SharedUI` 与 `Resources`（`Assets.xcassets` + `Localizable.xcstrings`）。
-- `App/iOS`、`App/watchOS`、`App/Shared`、`App/Widgets`、`App/Helpers`：iOS / watchOS 客户端、多端 WidgetKit 小组件与 `SSHMonAskpass` 认证辅助程序。
+- `App/iOS`、`App/Shared`、`App/Widgets`、`App/Helpers`：iOS 客户端（iPhone / iPad，独立 App Store 分发）、macOS / iOS WidgetKit 小组件与 `SSHMonAskpass` 认证辅助程序。
 - `App/Tests/SSHMonAppTests`：macOS 宿主应用级回归与 UI 交互单元测试套件。
 - `Packages/SSHMonKit`：本地模块化 Swift Package，拆分为 `SSHMonShared`（跨端快照与告警契约）、`SSHMonPersistence`（SQLite 历史与原子快照存储）、`SSHMonCore`（100% 纯跨端核心协议与指标解析）与 `SSHMonSSHMac`（macOS OpenSSH / SFTP / Mesh IPC 运行时）及对应单元测试。
 - `Packages/SwiftTerm`：本地锁定的终端仿真引擎 Swift Package。
@@ -170,12 +183,6 @@ open "build/SSH Mon Demo.app"
 ## Linux 指标可读性诊断
 
 在正常 macOS 终端中执行 `./scripts/check-server.sh <地址> <用户名> [端口]`，由系统 SSH 提示首次主机指纹和密码。脚本只读取系统、CPU、内存、磁盘、网卡、温度、进程及 Docker，不接受密码参数、不安装远端软件；这只检查指标可读性，不能替代 App 端到端验收。
-
-## Apple Watch
-
-新增以表盘复杂功能与智能叠放为主要入口的 Watch 端，支持 Mac 共享和服务器 HTTPS 直连。App 用于配置、选择主机与查看详情。构建、签名与使用方法见 [WATCH.md](WATCH.md)。
-
-
 
 ## SSH 跳板通道与运维增强（0.6.0 / build 26）
 

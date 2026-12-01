@@ -11,7 +11,7 @@ cli_cfg=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --track)
-      [[ $# -ge 2 ]] || { echo "error: --track requires 'mas' or 'direct'." >&2; exit 1; }
+      [[ $# -ge 2 ]] || { echo "error: --track requires 'direct' or 'mas'." >&2; exit 1; }
       cli_track="$2"
       shift 2
       ;;
@@ -30,11 +30,11 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./scripts/build-xcode.sh [--track mas|direct] [--configuration Debug|Release]
+Usage: ./scripts/build-xcode.sh [--track direct|mas] [--configuration Debug|Release]
 
 Environment variables (all optional):
-  SSHMON_TRACK=mas|direct       Preferred dual-track selector (default: mas)
-  SSHMON_MAS_BUILD=YES|NO       Backward-compatible track selector (YES=mas, NO=direct)
+  SSHMON_TRACK=direct|mas       Preferred dual-track selector (default: direct)
+  SSHMON_MAS_BUILD=NO|YES       Backward-compatible track selector (NO=direct, YES=mas)
   CONFIGURATION=Debug|Release   Build configuration (default: Debug)
   CODE_SIGNING_ALLOWED=YES|NO   Signing mode (default: NO)
   ONLY_ACTIVE_ARCH=YES|NO       Active arch only or universal (default: YES)

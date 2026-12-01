@@ -11,10 +11,7 @@
 		231FEA7DC7289DA8A36BD3E4 /* SSHMonAskpass in Embed SSHMonAskpass */ = {isa = PBXBuildFile; fileRef = E86E184E29978040F4DE8DFF /* SSHMonAskpass */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		28265816B9410EDA61102242 /* SSHMonPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = 23E06C9937B9E7024D36C446 /* SSHMonPersistence */; };
 		340DD9ACABD543FDABCF7E71 /* SSHMonSSHMac in Frameworks */ = {isa = PBXBuildFile; productRef = AB96EF8D80F81C5174B40818 /* SSHMonSSHMac */; };
-		582136FE422D046286E95F41 /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 152503CBDB502DA336984E5E /* SSHMonShared */; };
-		609100B399D9CD835E9FE4B3 /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = AF1053A9BABCA5FCC6DEA66C /* SSHMonShared */; };
 		792CB07F59EBC3AD4A2FEC0B /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 662E0BBDC9A50B552AB5B035 /* SSHMonShared */; };
-		79C75ADDCD02144827A4F600 /* SSHMonWatchWidget.appex in Embed Watch Widgets */ = {isa = PBXBuildFile; fileRef = 575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		8569CC5AD926E5426B84F14C /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 0C3DC17EBB198D57E680D515 /* SSHMonShared */; };
 		8B75F103546A090CC325338B /* SSHMonSSHMac in Frameworks */ = {isa = PBXBuildFile; productRef = 309917BC44BCE1CC9FF3AEA8 /* SSHMonSSHMac */; };
 		A3A39A6A111D07379FF93D71 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 16B71DF8699C08620E93CA96 /* SwiftTerm */; };
@@ -35,13 +32,6 @@
 			proxyType = 1;
 			remoteGlobalIDString = 0C61C079FD418971F4DCD059;
 			remoteInfo = SSHMonIOSWidget;
-		};
-		36ABF008363DCB97E70A7CD4 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = A95158DBDBA8E87A993E66AC;
-			remoteInfo = SSHMonWatchWidget;
 		};
 		4FF1BF10016FA520D978AB9C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -100,26 +90,13 @@
 			name = "Embed SSHMonWidget";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		D85F084C6AF8CDC11CBF918E /* Embed Watch Widgets */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
-			files = (
-				79C75ADDCD02144827A4F600 /* SSHMonWatchWidget.appex in Embed Watch Widgets */,
-			);
-			name = "Embed Watch Widgets";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0BAD944CE3F31073AC145969 /* SSHMonAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SSHMonAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		238A413BFB9E86E67C6EF235 /* SSHMonIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SSHMonIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		2EE94A966EF398606A594A81 /* SSHMonWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SSHMonWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		438EECDA513C2D578D7C413C /* SSH Mon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "SSH Mon.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		50778595AA221B068518C8A3 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Base.xcconfig; path = Config/Base.xcconfig; sourceTree = SOURCE_ROOT; };
-		575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SSHMonWatchWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7FDAFB4663F063790FF9C2E3 /* SSHMonIOSWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SSHMonIOSWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E86E184E29978040F4DE8DFF /* SSHMonAskpass */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = SSHMonAskpass; sourceTree = BUILT_PRODUCTS_DIR; };
 		E8E8CA1FDC9D36654F99EEDE /* SSHMonWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SSHMonWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -131,11 +108,8 @@
 		3C7FB461F87F982C0096C8AF /* macOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = macOS; path = App/Widgets/macOS; sourceTree = SOURCE_ROOT; };
 		51E508F2145067D501720173 /* iOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = iOS; path = App/Shared/iOS; sourceTree = SOURCE_ROOT; };
 		6364B7C81ACD70EACEB108B1 /* SSHMonAskpass */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = SSHMonAskpass; path = App/Helpers/SSHMonAskpass; sourceTree = SOURCE_ROOT; };
-		72D75578A69ED5D87265047C /* watchOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = watchOS; path = App/watchOS; sourceTree = SOURCE_ROOT; };
 		BEEC19BF740AACF04B2294CA /* iOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = iOS; path = App/Widgets/iOS; sourceTree = SOURCE_ROOT; };
 		C00878BD4A8827580A14B212 /* SSHMonAppTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = SSHMonAppTests; path = App/Tests/SSHMonAppTests; sourceTree = SOURCE_ROOT; };
-		CC5FAE4BE7770F4F5461A0CB /* watchOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = watchOS; path = App/Widgets/watchOS; sourceTree = SOURCE_ROOT; };
-		E06E34421F2AA40B0380734D /* watchOS */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = watchOS; path = App/Shared/watchOS; sourceTree = SOURCE_ROOT; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -145,14 +119,6 @@
 			files = (
 				D97951260A96E90E9FE33EFB /* SSHMonCore in Frameworks */,
 				340DD9ACABD543FDABCF7E71 /* SSHMonSSHMac in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		450DC80AFC71ECB817BC5442 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				609100B399D9CD835E9FE4B3 /* SSHMonShared in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -202,14 +168,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		EC8BB88F1CED66BA71AFBA8D /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				582136FE422D046286E95F41 /* SSHMonShared in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -217,7 +175,6 @@
 			isa = PBXGroup;
 			children = (
 				51E508F2145067D501720173 /* iOS */,
-				E06E34421F2AA40B0380734D /* watchOS */,
 			);
 			name = Shared;
 			sourceTree = "<group>";
@@ -235,7 +192,6 @@
 			children = (
 				1558FD0B6C74C99CB26AA7D1 /* macOS */,
 				149C9B07B2A7C6CD0942DB1F /* iOS */,
-				72D75578A69ED5D87265047C /* watchOS */,
 				14E2991A767FBDC8701C5316 /* Shared */,
 				69F8E206C118ADCD643CE904 /* Widgets */,
 				9F6CBAFC417BE864582819C3 /* Helpers */,
@@ -249,7 +205,6 @@
 			children = (
 				3C7FB461F87F982C0096C8AF /* macOS */,
 				BEEC19BF740AACF04B2294CA /* iOS */,
-				CC5FAE4BE7770F4F5461A0CB /* watchOS */,
 			);
 			name = Widgets;
 			sourceTree = "<group>";
@@ -288,8 +243,6 @@
 				0BAD944CE3F31073AC145969 /* SSHMonAppTests.xctest */,
 				238A413BFB9E86E67C6EF235 /* SSHMonIOS.app */,
 				7FDAFB4663F063790FF9C2E3 /* SSHMonIOSWidget.appex */,
-				2EE94A966EF398606A594A81 /* SSHMonWatch.app */,
-				575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -353,7 +306,6 @@
 				56AB5E76C66C28B9B9F4B190 /* Frameworks */,
 				E0C6E9CE9AEA0B1BE3DFC6F5 /* Resources */,
 				A3E8DCD28D94EA2C49107A24 /* Embed iOS Widgets */,
-				5A1E7C0D9B2F4A6E8C3D1B72 /* Embed Watch Content (SSHMON_EMBED_WATCH) */,
 			);
 			buildRules = (
 			);
@@ -374,56 +326,6 @@
 			productName = SSHMonIOS.app;
 			productReference = 238A413BFB9E86E67C6EF235 /* SSHMonIOS.app */;
 			productType = "com.apple.product-type.application";
-		};
-		4DE30DB4A9863533D15DFC83 /* SSHMonWatch */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = B8674A20FA057454037053BF /* Build configuration list for PBXNativeTarget "SSHMonWatch" */;
-			buildPhases = (
-				30022082B79985B7B720437E /* Sources */,
-				EC8BB88F1CED66BA71AFBA8D /* Frameworks */,
-				EF2E22640F26736EEB74EC55 /* Resources */,
-				D85F084C6AF8CDC11CBF918E /* Embed Watch Widgets */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				EF97B1AE6347A56236C2E6CE /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				72D75578A69ED5D87265047C /* watchOS */,
-				E06E34421F2AA40B0380734D /* watchOS */,
-			);
-			name = SSHMonWatch;
-			packageProductDependencies = (
-				152503CBDB502DA336984E5E /* SSHMonShared */,
-			);
-			productName = SSHMonWatch.app;
-			productReference = 2EE94A966EF398606A594A81 /* SSHMonWatch.app */;
-			productType = "com.apple.product-type.application";
-		};
-		A95158DBDBA8E87A993E66AC /* SSHMonWatchWidget */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 94F55A38F762ECF60BC38435 /* Build configuration list for PBXNativeTarget "SSHMonWatchWidget" */;
-			buildPhases = (
-				737DC0476C6DF1D3EB76B5A6 /* Sources */,
-				450DC80AFC71ECB817BC5442 /* Frameworks */,
-				759558B2681A845FCBD74413 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			fileSystemSynchronizedGroups = (
-				CC5FAE4BE7770F4F5461A0CB /* watchOS */,
-				E06E34421F2AA40B0380734D /* watchOS */,
-			);
-			name = SSHMonWatchWidget;
-			packageProductDependencies = (
-				AF1053A9BABCA5FCC6DEA66C /* SSHMonShared */,
-			);
-			productName = SSHMonWatchWidget.appex;
-			productReference = 575554419DD10E12ABBC7202 /* SSHMonWatchWidget.appex */;
-			productType = "com.apple.product-type.app-extension";
 		};
 		AD25EA3189071D3BFF8D8F97 /* SSHMonAskpass */ = {
 			isa = PBXNativeTarget;
@@ -539,20 +441,11 @@
 				F01EDDB95E3FE317ED0F833D /* SSHMonAppTests */,
 				1C149AEE071BBEE4663B72F0 /* SSHMonIOS */,
 				0C61C079FD418971F4DCD059 /* SSHMonIOSWidget */,
-				4DE30DB4A9863533D15DFC83 /* SSHMonWatch */,
-				A95158DBDBA8E87A993E66AC /* SSHMonWatchWidget */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		759558B2681A845FCBD74413 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		84DF6C4633CADE2AC9909327 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -575,13 +468,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		E0C6E9CE9AEA0B1BE3DFC6F5 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		EF2E22640F26736EEB74EC55 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -650,27 +536,6 @@
 			shellScript = "/bin/bash \"$SRCROOT/scripts/xcode/build-mac-core.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
-		5A1E7C0D9B2F4A6E8C3D1B72 /* Embed Watch Content (SSHMON_EMBED_WATCH) */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"$(SRCROOT)/scripts/xcode/embed-watch.sh",
-			);
-			name = "Embed Watch Content (SSHMON_EMBED_WATCH)";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
-			shellScript = "/bin/bash \"$SRCROOT/scripts/xcode/embed-watch.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
 		EB45A85027EB1667F2613C90 /* Build Go SSHMonMobileCore */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -697,13 +562,6 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		30022082B79985B7B720437E /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		52676948AF8CA1AD6DCB9ABC /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -719,13 +577,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		6BBD49794731DF99EF6B490E /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		737DC0476C6DF1D3EB76B5A6 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -775,11 +626,6 @@
 			isa = PBXTargetDependency;
 			target = 0C61C079FD418971F4DCD059 /* SSHMonIOSWidget */;
 			targetProxy = 30E8CCFD98A99C5F4CD45482 /* PBXContainerItemProxy */;
-		};
-		EF97B1AE6347A56236C2E6CE /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = A95158DBDBA8E87A993E66AC /* SSHMonWatchWidget */;
-			targetProxy = 36ABF008363DCB97E70A7CD4 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -837,33 +683,6 @@
 			};
 			name = Release;
 		};
-		36ACDDF472E007F32CF84A36 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_ENTITLEMENTS)";
-				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				INFOPLIST_FILE = "Config/watchOS-Info.plist";
-				ONLY_ACTIVE_ARCH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
-				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID)";
-				PRODUCT_NAME = SSHMonWatch;
-				SDKROOT = watchos;
-				SKIP_INSTALL = "$(SSHMON_WATCH_SKIP_INSTALL)";
-				SUPPORTED_PLATFORMS = "watchos watchsimulator";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_STRICT_CONCURRENCY = complete;
-				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 10.0;
-			};
-			name = Debug;
-		};
 		3D553B551D2688E2E7A15153 /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
@@ -916,32 +735,6 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
-		};
-		662F6027BDFCA9A97EA1C192 /* Release */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_WIDGET_ENTITLEMENTS)";
-				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				INFOPLIST_FILE = "Config/watchOSWidget-Info.plist";
-				ONLY_ACTIVE_ARCH = NO;
-				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID).widgets";
-				PRODUCT_NAME = SSHMonWatchWidget;
-				SDKROOT = watchos;
-				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "watchos watchsimulator";
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				SWIFT_STRICT_CONCURRENCY = complete;
-				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 10.0;
-			};
-			name = Release;
 		};
 		74D6A6395F7353CE8E7C1EE4 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1012,33 +805,6 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		7952E3563AFA02C627B66123 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_WIDGET_ENTITLEMENTS)";
-				DEBUG_INFORMATION_FORMAT = dwarf;
-				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				INFOPLIST_FILE = "Config/watchOSWidget-Info.plist";
-				ONLY_ACTIVE_ARCH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
-				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID).widgets";
-				PRODUCT_NAME = SSHMonWatchWidget;
-				SDKROOT = watchos;
-				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "watchos watchsimulator";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_STRICT_CONCURRENCY = complete;
-				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 			};
 			name = Debug;
 		};
@@ -1174,32 +940,6 @@
 			};
 			name = Debug;
 		};
-		AAF601B74AF5C74ED738EA72 /* Release */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
-			buildSettings = {
-				ALWAYS_SEARCH_USER_PATHS = NO;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = "$(SSHMON_WATCH_ENTITLEMENTS)";
-				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_HARDENED_RUNTIME = NO;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				INFOPLIST_FILE = "Config/watchOS-Info.plist";
-				ONLY_ACTIVE_ARCH = NO;
-				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = "$(SSHMON_WATCH_BUNDLE_ID)";
-				PRODUCT_NAME = SSHMonWatch;
-				SDKROOT = watchos;
-				SKIP_INSTALL = "$(SSHMON_WATCH_SKIP_INSTALL)";
-				SUPPORTED_PLATFORMS = "watchos watchsimulator";
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				SWIFT_STRICT_CONCURRENCY = complete;
-				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 10.0;
-			};
-			name = Release;
-		};
 		B3EF728E3C35AC20D3F01F9E /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 50778595AA221B068518C8A3 /* Base.xcconfig */;
@@ -1317,24 +1057,6 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		94F55A38F762ECF60BC38435 /* Build configuration list for PBXNativeTarget "SSHMonWatchWidget" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				7952E3563AFA02C627B66123 /* Debug */,
-				662F6027BDFCA9A97EA1C192 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		B8674A20FA057454037053BF /* Build configuration list for PBXNativeTarget "SSHMonWatch" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				36ACDDF472E007F32CF84A36 /* Debug */,
-				AAF601B74AF5C74ED738EA72 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		BE047D600D11666A701E4746 /* Build configuration list for PBXNativeTarget "SSHMonAskpass" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -1390,11 +1112,6 @@
 			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
 			productName = SSHMonShared;
 		};
-		152503CBDB502DA336984E5E /* SSHMonShared */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
-			productName = SSHMonShared;
-		};
 		16B71DF8699C08620E93CA96 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 125CE8AA8EB4C84B954B8768 /* XCLocalSwiftPackageReference "Packages/SwiftTerm" */;
@@ -1429,11 +1146,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
 			productName = SSHMonSSHMac;
-		};
-		AF1053A9BABCA5FCC6DEA66C /* SSHMonShared */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
-			productName = SSHMonShared;
 		};
 		B01337FCED9CE0F9AE56BD55 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;

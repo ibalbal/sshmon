@@ -7,46 +7,41 @@ SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.sshmon.shared
 // -----------------------------------------------------------------------------
 // Dual-Track macOS Distribution (see Config/README.md for full build & verify guide)
 // -----------------------------------------------------------------------------
-// Track A — Mac App Store Sandbox (DEFAULT: SSHMON_MAS_BUILD = YES)
-//   - App Sandbox enabled (Config/macOS.entitlements -> com.apple.security.app-sandbox = true)
+// Primary Track — Official Website Direct Developer ID (DEFAULT: SSHMON_MAS_BUILD = NO)
+//   - Non-sandboxed (Config/macOS.entitlements -> <dict/>; zero com.apple.security.app-sandbox)
+//   - Hardened Runtime + secure timestamp, ready for Developer ID signing & notarytool notarization
+//   - Embeds signed Contents/Helpers/sshmon-netd, Contents/Helpers/SSHMonAskpass & libSSHMonCoreMac.a
+//   - Full zero-SSHD host PTY (PEER_PTY / PEER_SFTP), full macOS metrics, System OpenSSH + ~/.ssh/config + ssh-agent
+//
+// Optional Opt-In Track — Mac App Store Sandbox (SSHMON_MAS_BUILD = YES)
+//   - App Sandbox enabled (Config/macOS-MAS.entitlements -> com.apple.security.app-sandbox = true)
 //   - In-process Go engine (SSHMonMobileCore / libSSHMonCoreMac.a) for Mesh + NativeSSH
 //   - Zero external Contents/Helpers binaries (no sshmon-netd / SSHMonAskpass)
 //   - Uses opt-in HOST_SSH (macOS Remote Login) for inbound Mac terminal over Mesh
 //
-// Track B — Direct Developer ID (SSHMON_MAS_BUILD = NO)
-//   - Non-sandboxed (sync-signing-config.py generates .build/XcodeConfig/macOS.entitlements without app-sandbox)
-//   - Hardened Runtime + secure timestamp, ready for Developer ID signing & notarytool notarization
-//   - Embeds Contents/Helpers/sshmon-netd and Contents/Helpers/SSHMonAskpass
-//   - Full zero-SSHD host PTY + System OpenSSH + ~/.ssh/config + ssh-agent (+ in-process NativeSSH)
-//
 // Tip: You can also switch tracks per command WITHOUT editing Config/Local.xcconfig:
-//   ./scripts/build-app.sh --track direct        (or SSHMON_TRACK=direct / SSHMON_MAS_BUILD=NO)
-//   ./scripts/build-app.sh --track mas           (or SSHMON_TRACK=mas    / SSHMON_MAS_BUILD=YES)
+//   ./scripts/build-app.sh                       (default: direct / SSHMON_MAS_BUILD=NO)
+//   ./scripts/build-app.sh --track direct        (explicit Direct Developer ID)
+//   ./scripts/build-app.sh --track mas           (opt-in MAS Sandbox / SSHMON_MAS_BUILD=YES)
 //
-// Uncomment the lines below to make Track B (Direct Developer ID) your local Xcode default:
-// SSHMON_MAS_BUILD = NO
+// Optional: pin Developer ID Application signing for Official Website Release archives:
 // CODE_SIGN_STYLE = Manual
 // CODE_SIGN_IDENTITY = Developer ID Application: Your Name (YOUR_REAL_TEAM_ID)
+//
+// Optional: opt in to Mac App Store Sandbox as your local Xcode default:
+// SSHMON_MAS_BUILD = YES
 
 // -----------------------------------------------------------------------------
-// Custom iOS & Apple Watch Bundle IDs
+// iOS App Store Distribution (iPhone / iPad + iOS Widgets, standalone without Watch)
 // -----------------------------------------------------------------------------
-// All 4 mobile/watch targets + WKCompanionAppBundleIdentifier align from SSHMON_IOS_BUNDLE_ID.
+// SSHMonIOS and SSHMonIOSWidget bundle IDs align from SSHMON_IOS_BUNDLE_ID.
 // Xcode Scheme Pre-Actions and build-*.sh run `python3 scripts/sync-signing-config.py` automatically:
 // SSHMON_IOS_BUNDLE_ID = com.yourname.sshmon.ios
-// SSHMON_WATCH_BUNDLE_ID = $(SSHMON_IOS_BUNDLE_ID).watchkitapp
 // SSHMON_IOS_GROUP = group.com.yourname.sshmon.ios
-// SSHMON_WATCH_GROUP = group.com.yourname.sshmon.watch
-
-// Optional: embed SSHMonWatch.app inside SSHMonIOS.app (`Embed Watch Content` + SKIP_INSTALL=YES)
-// when building SSHMonIOS for physical iPhone (`iphoneos`) or App Store / TestFlight Archive.
-// Simulator builds (`./scripts/build-ios.sh`) automatically skip Watch embedding even when YES.
-// SSHMON_EMBED_WATCH = YES
 
 // Optional: Free Personal Apple ID (个人免费账号真机调试) compatibility.
 // Personal Teams do not support App Groups, APNs Push, or Time-Sensitive Notifications;
 // set these empty / NO (synced into gitignored `.build/XcodeConfig/` via `sync-signing-config.py`):
 // SSHMON_IOS_GROUP =
-// SSHMON_WATCH_GROUP =
 // SSHMON_IOS_PUSH = NO
 // SSHMON_IOS_TIME_SENSITIVE = NO

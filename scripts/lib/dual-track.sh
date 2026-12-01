@@ -2,10 +2,11 @@
 # Shared dual-track macOS distribution helper (sourced by build/check scripts).
 #
 # Tracks:
-#   - mas    (Track A, default): SSHMON_MAS_BUILD=YES — Mac App Store App Sandbox,
+#   - direct (Primary, default): SSHMON_MAS_BUILD=NO  — Official Website Direct Developer ID,
+#            non-sandboxed, Hardened Runtime + notarization ready, embeds
+#            Contents/Helpers/{sshmon-netd,SSHMonAskpass} + libSSHMonCoreMac.a.
+#   - mas    (Optional opt-in):  SSHMON_MAS_BUILD=YES — Mac App Store App Sandbox,
 #            in-process Go core (SSHMonMobileCore), zero Contents/Helpers.
-#   - direct (Track B):          SSHMON_MAS_BUILD=NO  — Direct Developer ID,
-#            non-sandboxed, Hardened Runtime, embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass}.
 
 sshmon_repo_root() {
   cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd
@@ -79,22 +80,23 @@ sshmon_normalize_track_name() {
     mas) printf 'mas' ;;
     direct) printf 'direct' ;;
     *)
-      echo "error: Invalid track '${raw}' (expected 'mas' or 'direct')." >&2
+      echo "error: Invalid track '${raw}' (expected 'direct' or 'mas')." >&2
       return 1
       ;;
   esac
 }
 
 # Resolve effective macOS distribution track.
-# Usage: sshmon_resolve_track [cli_track_override] [default_source: local|mas]
-#   - cli_track_override: optional "mas" or "direct" from --track flag (highest priority)
+# Usage: sshmon_resolve_track [cli_track_override] [default_source: local|direct|mas]
+#   - cli_track_override: optional "direct" or "mas" from --track flag (highest priority)
 #   - default_source:
-#       "local" (default): CLI --track > env (SSHMON_TRACK / SSHMON_MAS_BUILD) > Config/Local.xcconfig > mas
+#       "local" (default): CLI --track > env (SSHMON_TRACK / SSHMON_MAS_BUILD) > Config/Local.xcconfig > direct
+#       "direct":          CLI --track > env (SSHMON_TRACK / SSHMON_MAS_BUILD) > direct (ignores Local.xcconfig)
 #       "mas":             CLI --track > env (SSHMON_TRACK / SSHMON_MAS_BUILD) > mas (ignores Local.xcconfig)
 # Exports:
-#   SSHMON_TRACK        = mas | direct
-#   SSHMON_MAS_BUILD    = YES | NO
-#   SSHMON_MAS_BOOL     = 1 | 0
+#   SSHMON_TRACK        = direct | mas
+#   SSHMON_MAS_BUILD    = NO | YES
+#   SSHMON_MAS_BOOL     = 0 | 1
 #   SSHMON_TRACK_LABEL  = human-readable track description
 sshmon_resolve_track() {
   local cli_track="${1:-}"
@@ -152,23 +154,27 @@ sshmon_resolve_track() {
   fi
 
   if [[ -z "$resolved_mas" ]]; then
-    resolved_mas="YES"
+    if [[ "$default_source" == "mas" ]]; then
+      resolved_mas="YES"
+    else
+      resolved_mas="NO"
+    fi
   fi
 
   export SSHMON_MAS_BUILD="$resolved_mas"
   if [[ "$resolved_mas" == "YES" ]]; then
     export SSHMON_TRACK="mas"
     export SSHMON_MAS_BOOL=1
-    export SSHMON_TRACK_LABEL="Track A: Mac App Store Sandbox (SSHMON_MAS_BUILD=YES)"
+    export SSHMON_TRACK_LABEL="Mac App Store Sandbox (Opt-in, SSHMON_MAS_BUILD=YES)"
   else
     export SSHMON_TRACK="direct"
     export SSHMON_MAS_BOOL=0
-    export SSHMON_TRACK_LABEL="Track B: Direct Developer ID (SSHMON_MAS_BUILD=NO)"
+    export SSHMON_TRACK_LABEL="Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)"
   fi
 }
 
 # Verify a built/signed macOS .app bundle satisfies all invariants of the target track.
-# Usage: sshmon_verify_bundle_track <app_dir> <mas|direct> [--universal]
+# Usage: sshmon_verify_bundle_track <app_dir> <direct|mas> [--universal]
 sshmon_verify_bundle_track() {
   local app_dir="$1"
   local track
@@ -183,6 +189,8 @@ sshmon_verify_bundle_track() {
   local helpers_dir="$app_dir/Contents/Helpers"
   local askpass_bin="$helpers_dir/SSHMonAskpass"
   local netd_bin="$helpers_dir/sshmon-netd"
+  local widget_appex="$app_dir/Contents/PlugIns/SSHMonWidget.appex"
+  local widget_bin="$widget_appex/Contents/MacOS/SSHMonWidget"
 
   if [[ ! -x "$main_bin" ]]; then
     echo "error: Missing executable main binary: $main_bin" >&2
@@ -233,16 +241,22 @@ sshmon_verify_bundle_track() {
     fi
   fi
 
-  # 3. Verify main app code signature.
+  # 3. Verify embedded widget extension (when present) and main app code signature.
+  if [[ -d "$widget_appex" ]]; then
+    /usr/bin/codesign "${verify_flags[@]}" "$widget_appex"
+  fi
   /usr/bin/codesign "${verify_flags[@]}" "$app_dir"
 
-  # 4. Verify embedded entitlements match track (app-sandbox MUST be true for MAS, absent/false for Direct).
-  python3 - "$app_dir" "$track" <<'PYEOF'
+  # 4. Verify embedded entitlements match track (app-sandbox MUST be true for MAS, absent for Direct)
+  #    and verify Developer ID notarization flags (Hardened Runtime + secure Timestamp) when signed with Developer ID.
+  python3 - "$app_dir" "$track" "$askpass_bin" "$netd_bin" "$widget_appex" <<'PYEOF'
+import os
 import plistlib
+import re
 import subprocess
 import sys
 
-app_dir, track = sys.argv[1], sys.argv[2]
+app_dir, track, askpass_bin, netd_bin, widget_appex = sys.argv[1:6]
 proc = subprocess.run(
     ["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", app_dir],
     capture_output=True,
@@ -269,9 +283,34 @@ if track == "mas":
         sys.stderr.write(f"error: MAS bundle {app_dir} is missing required sandbox entitlements: {', '.join(missing)}\n")
         sys.exit(1)
 else:
-    if sandbox:
-        sys.stderr.write(f"error: Direct bundle {app_dir} MUST NOT carry com.apple.security.app-sandbox = true.\n")
+    if sandbox or "com.apple.security.app-sandbox" in entitlements:
+        sys.stderr.write(f"error: Direct bundle {app_dir} MUST NOT carry com.apple.security.app-sandbox.\n")
         sys.exit(1)
+
+    # When signed with a Developer ID Application certificate, verify notarization readiness
+    # (Hardened Runtime + secure Timestamp) on the main app and every embedded executable/extension.
+    def inspect_codesign(target: str) -> str:
+        res = subprocess.run(["/usr/bin/codesign", "-dvv", target], capture_output=True, text=True)
+        if res.returncode != 0:
+            sys.stderr.write(f"error: codesign -dvv failed for {target}: {res.stderr}\n")
+            sys.exit(1)
+        return res.stderr
+
+    main_info = inspect_codesign(app_dir)
+    if "Authority=Developer ID Application:" in main_info:
+        targets = [app_dir, askpass_bin]
+        if os.path.isfile(netd_bin):
+            targets.append(netd_bin)
+        if os.path.isdir(widget_appex):
+            targets.append(widget_appex)
+        for target in targets:
+            info = main_info if target == app_dir else inspect_codesign(target)
+            if not re.search(r"flags=.*\bruntime\b", info):
+                sys.stderr.write(f"error: Developer ID target {target} is missing Hardened Runtime (--options runtime).\n")
+                sys.exit(1)
+            if "Timestamp=" not in info:
+                sys.stderr.write(f"error: Developer ID target {target} is missing a secure timestamp (--timestamp).\n")
+                sys.exit(1)
 PYEOF
 
   # 5. Verify universal architectures when requested.
@@ -282,6 +321,9 @@ PYEOF
       if [[ -x "$netd_bin" ]]; then
         bins+=("$netd_bin")
       fi
+    fi
+    if [[ -x "$widget_bin" ]]; then
+      bins+=("$widget_bin")
     fi
     local bin archs
     for bin in "${bins[@]}"; do

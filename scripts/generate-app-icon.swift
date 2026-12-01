@@ -7,12 +7,9 @@ import ImageIO
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 let macAppIconSet = root.appendingPathComponent("App/macOS/Resources/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
 let iosAppIconSet = root.appendingPathComponent("App/iOS/Resources/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
-let watchAssetsRoot = root.appendingPathComponent("App/watchOS/Resources/Assets.xcassets", isDirectory: true)
-let watchAccentColorSet = watchAssetsRoot.appendingPathComponent("AccentColor.colorset", isDirectory: true)
-let watchAppIconSet = watchAssetsRoot.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
 let previewPNG = root.appendingPathComponent(".build/app-icon-preview.png")
 
-for dir in [macAppIconSet, iosAppIconSet, watchAccentColorSet, watchAppIconSet, previewPNG.deletingLastPathComponent()] {
+for dir in [macAppIconSet, iosAppIconSet, previewPNG.deletingLastPathComponent()] {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 }
 
@@ -35,7 +32,7 @@ func addBezierClip(_ path: NSBezierPath, to ctx: CGContext) {
 }
 
 /// Encodes `cgImage` as PNG; when `opaque` is true, strips the alpha channel via an RGB
-/// `noneSkipLast` bitmap context so App Store Connect (`ITMS-90717`) accepts iOS & watchOS icons.
+/// `noneSkipLast` bitmap context so App Store Connect (`ITMS-90717`) accepts iOS icons.
 func encodePNG(_ cgImage: CGImage, pixelSize: Int, opaque: Bool) -> Data {
     let imageToEncode: CGImage
     if opaque {
@@ -272,33 +269,17 @@ try writeJSON([
 
 let fullBleed1024 = renderIcon(pixelSize: 1024, fullBleed: true)
 
-for (platform, iconSet) in [("ios", iosAppIconSet), ("watchos", watchAppIconSet)] {
-    try fullBleed1024.write(to: iconSet.appendingPathComponent("AppIcon-1024.png"), options: .atomic)
-    try writeJSON([
-        "images": [
-            [
-                "filename": "AppIcon-1024.png",
-                "idiom": "universal",
-                "platform": platform,
-                "size": "1024x1024"
-            ]
-        ],
-        "info": ["author": "xcode", "version": 1]
-    ], to: iconSet.appendingPathComponent("Contents.json"))
-}
-
-try writeJSON(["info": ["author": "xcode", "version": 1]], to: watchAssetsRoot.appendingPathComponent("Contents.json"))
+try fullBleed1024.write(to: iosAppIconSet.appendingPathComponent("AppIcon-1024.png"), options: .atomic)
 try writeJSON([
-    "colors": [
+    "images": [
         [
-            "color": [
-                "color-space": "srgb",
-                "components": ["alpha": "1.000", "blue": "0.620", "green": "0.851", "red": "0.220"]
-            ],
-            "idiom": "universal"
+            "filename": "AppIcon-1024.png",
+            "idiom": "universal",
+            "platform": "ios",
+            "size": "1024x1024"
         ]
     ],
     "info": ["author": "xcode", "version": 1]
-], to: watchAccentColorSet.appendingPathComponent("Contents.json"))
+], to: iosAppIconSet.appendingPathComponent("Contents.json"))
 
-print("Generated Assets.xcassets AppIcon sets for macOS, iOS, and watchOS.")
+print("Generated Assets.xcassets AppIcon sets for macOS and iOS.")

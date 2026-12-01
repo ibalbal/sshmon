@@ -4,7 +4,6 @@
 # 2. Modular SwiftPM package unit tests (Packages/SSHMonKit)
 # 3. Hosted macOS app unit tests (SSHMonAppTests via BUNDLE_LOADER)
 # 4. iOS app + WidgetKit Simulator build (build-ios.sh)
-# 5. watchOS app + Complication Simulator build (build-watch.sh)
 
 set -euo pipefail
 
@@ -19,7 +18,7 @@ cli_track=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --track)
-      [[ $# -ge 2 ]] || { echo "error: --track requires 'mas' or 'direct'." >&2; exit 1; }
+      [[ $# -ge 2 ]] || { echo "error: --track requires 'direct' or 'mas'." >&2; exit 1; }
       cli_track="$2"
       shift 2
       ;;
@@ -29,11 +28,11 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./scripts/test-all.sh [--track mas|direct]
+Usage: ./scripts/test-all.sh [--track direct|mas]
 
-Defaults to Track A (MAS Sandbox, SSHMON_MAS_BUILD=YES) unless overridden via
---track, SSHMON_TRACK, or SSHMON_MAS_BUILD so personal Config/Local.xcconfig
-Direct settings do not unexpectedly trip MAS compliance tests.
+Defaults to Official Website Direct Developer ID (SSHMON_MAS_BUILD=NO) unless overridden via
+--track, SSHMON_TRACK, or SSHMON_MAS_BUILD so personal Config/Local.xcconfig overrides do not
+silently drift CI/verification runs.
 EOF
       exit 0
       ;;
@@ -44,16 +43,16 @@ EOF
   esac
 done
 
-# Default to MAS track unless explicitly overridden on CLI/env (ignores Local.xcconfig track override).
-sshmon_resolve_track "$cli_track" "mas"
+# Default to Direct track unless explicitly overridden on CLI/env (ignores Local.xcconfig track override).
+sshmon_resolve_track "$cli_track" "direct"
 
 echo "=================================================================="
-echo "[1/5] Running Apple development standards gate (${SSHMON_TRACK_LABEL})..."
+echo "[1/4] Running Apple development standards gate (${SSHMON_TRACK_LABEL})..."
 echo "=================================================================="
 SSHMON_TRACK="$SSHMON_TRACK" SSHMON_MAS_BUILD="$SSHMON_MAS_BUILD" bash scripts/check-apple-standards.sh
 
 echo "=================================================================="
-echo "[2/5] Running SSHMonKit SwiftPM unit tests..."
+echo "[2/4] Running SSHMonKit SwiftPM unit tests..."
 echo "=================================================================="
 mkdir -p "$ROOT/.build/spm-module-cache"
 CLANG_MODULE_CACHE_PATH="$ROOT/.build/spm-module-cache" \
@@ -63,7 +62,7 @@ swift test --disable-sandbox \
   --scratch-path "$ROOT/.build/spm-sshmonkit"
 
 echo "=================================================================="
-echo "[3/5] Running macOS SSHMonAppTests via xcodebuild (${SSHMON_TRACK_LABEL})..."
+echo "[3/4] Running macOS SSHMonAppTests via xcodebuild (${SSHMON_TRACK_LABEL})..."
 echo "=================================================================="
 python3 scripts/sync-signing-config.py
 export CLANG_MODULE_CACHE_PATH="$ROOT/.build/xcode-module-cache"
@@ -87,14 +86,9 @@ xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
   test
 
 echo "=================================================================="
-echo "[4/5] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)..."
+echo "[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)..."
 echo "=================================================================="
 bash scripts/build-ios.sh
-
-echo "=================================================================="
-echo "[5/5] Building SSHMonWatch + SSHMonWatchWidget (watchOS Simulator)..."
-echo "=================================================================="
-bash scripts/build-watch.sh
 
 echo "=================================================================="
 echo "ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED."

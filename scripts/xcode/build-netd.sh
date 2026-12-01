@@ -1,11 +1,11 @@
 #!/bin/bash
 # Xcode Run Script phase (SSHMonApp):
-#   - Track A (MAS Sandbox, SSHMON_MAS_BUILD=YES): strips Contents/Helpers completely so the
-#     bundle contains zero external helper binaries (App Sandbox compliance).
-#   - Track B (Direct Developer ID, SSHMON_MAS_BUILD=NO): ensures Contents/Helpers/SSHMonAskpass
-#     is present (restoring from BUILT_PRODUCTS_DIR if a prior MAS build removed Contents/Helpers),
-#     builds the universal cgo `sshmon-netd` helper into Contents/Helpers, and signs nested helpers
-#     for notarization (hardened runtime + secure timestamp).
+#   - Primary Track (Direct Developer ID, default, SSHMON_MAS_BUILD=NO): ensures
+#     Contents/Helpers/SSHMonAskpass is present (restoring from BUILT_PRODUCTS_DIR if a prior MAS
+#     build removed Contents/Helpers), builds the universal cgo `sshmon-netd` helper into
+#     Contents/Helpers, and signs nested helpers for Apple Notarization (Hardened Runtime + timestamp).
+#   - Optional Track (MAS Sandbox, opt-in, SSHMON_MAS_BUILD=YES): strips Contents/Helpers completely
+#     so the bundle contains zero external helper binaries (App Sandbox compliance).
 set -euo pipefail
 if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then
   exit 0
@@ -22,10 +22,10 @@ resolve_is_mas_build() {
     esac
   fi
   local upper
-  upper="$(printf '%s' "${raw:-YES}" | tr '[:lower:]' '[:upper:]')"
+  upper="$(printf '%s' "${raw:-NO}" | tr '[:lower:]' '[:upper:]')"
   case "$upper" in
-    NO|0|FALSE|OFF) return 1 ;;
-    *) return 0 ;;
+    YES|1|TRUE|ON) return 0 ;;
+    *) return 1 ;;
   esac
 }
 

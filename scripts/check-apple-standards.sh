@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Enforces Apple multiplatform Swift/SwiftUI engineering standards across SSHMon:
-# 1. Xcode 16+ Buildable Folders (PBXFileSystemSynchronizedRootGroup, objectVersion = 77)
+# 1. Xcode 16+ Buildable Folders (PBXFileSystemSynchronizedRootGroup, objectVersion >= 70)
 # 2. Modular Local Swift Packages under Packages/SSHMonKit & Packages/SwiftTerm
-# 3. File size ceiling: every Swift source file in App/{macOS,iOS,watchOS,Shared,Widgets,Helpers}
+# 3. File size ceiling: every Swift source file in App/{macOS,iOS,Shared,Widgets,Helpers}
 #    and Packages/SSHMonKit/Sources <= 500 lines; every macOS SwiftUI View file <= 350 lines
-# 4. Pure @Observable state management across App/macOS and App/watchOS (zero legacy ObservableObject / @Published)
-# 5. Native Assets.xcassets (macOS, iOS, watchOS) & Localizable.xcstrings resources present
-# 6. Dual-track macOS distribution invariants (MAS Sandbox + Direct Developer ID) & plist integrity
+# 4. Pure @Observable state management across App/macOS (zero legacy ObservableObject / @Published)
+# 5. Native Assets.xcassets (macOS, iOS) & Localizable.xcstrings resources present
+# 6. Dual-track macOS distribution invariants (Direct Developer ID default + MAS opt-in),
+#    zero Apple Watch targets/configs, & plist integrity
 
 set -euo pipefail
 
@@ -22,7 +23,7 @@ verify_app="${SSHMON_VERIFY_APP:-}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --track)
-            [[ $# -ge 2 ]] || { echo "error: --track requires 'mas' or 'direct'." >&2; exit 1; }
+            [[ $# -ge 2 ]] || { echo "error: --track requires 'direct' or 'mas'." >&2; exit 1; }
             cli_track="$2"
             shift 2
             ;;
@@ -41,9 +42,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -h|--help)
             cat <<'EOF'
-Usage: ./scripts/check-apple-standards.sh [--track mas|direct] [--app <path/to/SSH Mon.app>]
+Usage: ./scripts/check-apple-standards.sh [--track direct|mas] [--app <path/to/SSH Mon.app>]
 
-Validates repository-wide Apple engineering standards and dual-track distribution invariants.
+Validates repository-wide Apple engineering standards and dual-track distribution invariants
+(default track: direct / SSHMON_MAS_BUILD=NO).
 Pass --app (or SSHMON_VERIFY_APP) to also verify a built macOS .app bundle against the selected track.
 EOF
             exit 0
@@ -78,7 +80,6 @@ for required_path in \
     "App/macOS/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json" \
     "App/macOS/Resources/Localizable.xcstrings" \
     "App/iOS/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json" \
-    "App/watchOS/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json" \
     "Packages/SSHMonKit/Package.swift" \
     "Packages/SwiftTerm/Package.swift" \
     "scripts/test-all.sh"; do
@@ -98,7 +99,6 @@ while IFS= read -r -d '' file; do
 done < <(find \
     App/macOS \
     App/iOS \
-    App/watchOS \
     App/Shared \
     App/Widgets \
     App/Helpers \
@@ -123,9 +123,9 @@ done < <(find \
     App/macOS/Mesh/Views \
     -name '*.swift' -print0)
 
-echo "==> [5/6] Checking pure @Observable adoption across App/macOS and App/watchOS..."
-if grep -rnE 'ObservableObject|@ObservedObject|@StateObject|@Published' App/macOS/ App/watchOS/; then
-    echo "FAIL: Legacy Combine ObservableObject/@Published/@ObservedObject found in App/macOS/ or App/watchOS/"
+echo "==> [5/6] Checking pure @Observable adoption across App/macOS..."
+if grep -rnE 'ObservableObject|@ObservedObject|@StateObject|@Published' App/macOS/; then
+    echo "FAIL: Legacy Combine ObservableObject/@Published/@ObservedObject found in App/macOS/"
     failures=$((failures + 1))
 fi
 
@@ -164,28 +164,46 @@ errors: list[str] = []
 
 base_text = (root / "Config" / "Base.xcconfig").read_text(encoding="utf-8")
 for expected in (
-    r"^SSHMON_MAS_BUILD\s*=\s*YES$",
+    r"^SSHMON_MAS_BUILD\s*=\s*NO$",
     r"^SSHMON_MAS_SWIFT_FLAGS_YES\s*=\s*SSHMON_MAS$",
     r"^SSHMON_MAS_SWIFT_FLAGS_NO\s*=\s*$",
-    r'^SSHMON_APP_ENTITLEMENTS\s*=\s*Config/macOS\.entitlements$',
+    r"^SSHMON_APP_ENTITLEMENTS_NO\s*=\s*Config/macOS\.entitlements$",
+    r"^SSHMON_APP_ENTITLEMENTS_YES\s*=\s*Config/macOS-MAS\.entitlements$",
+    r"^SSHMON_APP_ENTITLEMENTS\s*=\s*\$\(SSHMON_APP_ENTITLEMENTS_\$\(SSHMON_MAS_BUILD\)\)$",
     r'^#include\?\s*"\.\./\.build/XcodeConfig/Signing\.xcconfig"$',
 ):
     if not re.search(expected, base_text, re.MULTILINE):
         errors.append(f"Config/Base.xcconfig missing required dual-track setting matching {expected}")
 
-mas_ent = plistlib.loads((root / "Config" / "macOS.entitlements").read_bytes())
+for forbidden in ("WATCHOS_DEPLOYMENT_TARGET", "SSHMON_WATCH_", "SSHMON_EMBED_WATCH"):
+    if forbidden in base_text:
+        errors.append(f"Config/Base.xcconfig must not contain retired Watch setting: {forbidden}")
+
+direct_ent = plistlib.loads((root / "Config" / "macOS.entitlements").read_bytes())
+mas_ent_path = root / "Config" / "macOS-MAS.entitlements"
+if not mas_ent_path.exists():
+    errors.append("Missing optional MAS baseline entitlements file: Config/macOS-MAS.entitlements")
+    mas_ent = {}
+else:
+    mas_ent = plistlib.loads(mas_ent_path.read_bytes())
 widget_ent = plistlib.loads((root / "Config" / "macOSWidget.entitlements").read_bytes())
+
+if direct_ent.get("com.apple.security.app-sandbox") is not None or direct_ent != {}:
+    errors.append("Config/macOS.entitlements must be a clean non-sandboxed Direct baseline (<dict/>)")
 if mas_ent.get("com.apple.security.app-sandbox") is not True:
-    errors.append("Config/macOS.entitlements must enable com.apple.security.app-sandbox = true (MAS baseline)")
+    errors.append("Config/macOS-MAS.entitlements must enable com.apple.security.app-sandbox = true (MAS opt-in baseline)")
 if widget_ent.get("com.apple.security.app-sandbox") is not True:
     errors.append("Config/macOSWidget.entitlements must enable com.apple.security.app-sandbox = true")
+
+for stale_watch_cfg in sorted((root / "Config").glob("watchOS*")):
+    errors.append(f"Retired watchOS config file still exists: {stale_watch_cfg.relative_to(root)}")
 
 spec = importlib.util.spec_from_file_location("sync_signing_config", root / "scripts" / "sync-signing-config.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 if mod.MACOS_MAS_ENTITLEMENTS != mas_ent:
     errors.append(
-        "Config drift: scripts/sync-signing-config.py MACOS_MAS_ENTITLEMENTS does not match Config/macOS.entitlements"
+        "Config drift: scripts/sync-signing-config.py MACOS_MAS_ENTITLEMENTS does not match Config/macOS-MAS.entitlements"
     )
 
 pbxproj = (root / "SSHMon.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
@@ -199,6 +217,23 @@ for token in (
 ):
     if token not in pbxproj:
         errors.append(f"SSHMon.xcodeproj/project.pbxproj missing dual-track wiring: {token}")
+
+for retired_watch_token in (
+    "SSHMonWatch",
+    "SSHMonWatchWidget",
+    "embed-watch.sh",
+    "App/watchOS",
+    "App/Shared/watchOS",
+    "App/Widgets/watchOS",
+    "Config/watchOS",
+    "WATCHOS_DEPLOYMENT_TARGET",
+):
+    if retired_watch_token in pbxproj:
+        errors.append(f"SSHMon.xcodeproj/project.pbxproj still contains retired Watch reference: {retired_watch_token}")
+
+watch_scheme = root / "SSHMon.xcodeproj" / "xcshareddata" / "xcschemes" / "SSHMonWatch.xcscheme"
+if watch_scheme.exists():
+    errors.append("Retired scheme still exists: SSHMon.xcodeproj/xcshareddata/xcschemes/SSHMonWatch.xcscheme")
 
 if errors:
     for err in errors:
@@ -222,7 +257,7 @@ if (( failures > 0 )); then
     exit 1
 fi
 
-max_app=$(find App/macOS App/iOS App/watchOS App/Shared App/Widgets App/Helpers -name '*.swift' -exec wc -l {} + | grep -v ' total$' | sort -nr | head -n 1 | awk '{print $1 " (" $2 ")"}')
+max_app=$(find App/macOS App/iOS App/Shared App/Widgets App/Helpers -name '*.swift' -exec wc -l {} + | grep -v ' total$' | sort -nr | head -n 1 | awk '{print $1 " (" $2 ")"}')
 max_pkg=$(find Packages/SSHMonKit/Sources -name '*.swift' -exec wc -l {} + | grep -v ' total$' | sort -nr | head -n 1 | awk '{print $1 " (" $2 ")"}')
 echo "PASS: All Apple development standard checks passed!"
 echo "  - Dual-track check: ${SSHMON_TRACK_LABEL}"

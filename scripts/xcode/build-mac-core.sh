@@ -1,8 +1,8 @@
 #!/bin/bash
 # Xcode Run Script phase (SSHMonApp): builds the Go `SSHMonCoreMac` c-archive for macOS
 # into $DERIVED_FILE_DIR/libSSHMonCoreMac.a (linked as SSHMonMobileCore in BOTH tracks:
-#   - Track A / MAS Sandbox (SSHMON_MAS_BUILD=YES): full in-process Mesh + NativeSSH + HOST_SSH
-#   - Track B / Direct Developer ID (SSHMON_MAS_BUILD=NO): in-process NativeSSH engine).
+#   - Primary Track / Direct Developer ID (default, SSHMON_MAS_BUILD=NO): in-process NativeSSH engine
+#   - Optional Track / MAS Sandbox (opt-in, SSHMON_MAS_BUILD=YES): full in-process Mesh + NativeSSH + HOST_SSH).
 # Safe to invoke inside Xcode or standalone from CLI/CI.
 set -euo pipefail
 if [[ "${ACTION:-build}" == "installhdrs" || "${ACTION:-build}" == "clean" ]]; then

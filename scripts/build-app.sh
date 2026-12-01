@@ -12,7 +12,7 @@ cli_output=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --track)
-      [[ $# -ge 2 ]] || { echo "error: --track requires 'mas' or 'direct'." >&2; exit 1; }
+      [[ $# -ge 2 ]] || { echo "error: --track requires 'direct' or 'mas'." >&2; exit 1; }
       cli_track="$2"
       shift 2
       ;;
@@ -40,15 +40,16 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./scripts/build-app.sh [--track mas|direct] [--configuration Debug|Release] [--output <path>]
+Usage: ./scripts/build-app.sh [--track direct|mas] [--configuration Debug|Release] [--output <path>]
 
 Tracks:
-  mas    (Track A, default) App Sandbox + in-process Go core (SSHMonMobileCore), zero Contents/Helpers
-  direct (Track B)          Non-sandboxed, Hardened Runtime, embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass}
+  direct (Primary, default) Official Website Direct Developer ID: non-sandboxed, Hardened Runtime +
+                            notarization ready, embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass} + libSSHMonCoreMac.a
+  mas    (Optional opt-in)  Mac App Store Sandbox: App Sandbox + in-process Go core, zero Contents/Helpers
 
 Environment variables (all optional):
-  SSHMON_TRACK=mas|direct       Preferred dual-track selector
-  SSHMON_MAS_BUILD=YES|NO       Backward-compatible track selector (YES=mas, NO=direct)
+  SSHMON_TRACK=direct|mas       Preferred dual-track selector (default: direct)
+  SSHMON_MAS_BUILD=NO|YES       Backward-compatible track selector (NO=direct, YES=mas)
   CONFIGURATION=Debug|Release   Build configuration (default: Debug)
   ONLY_ACTIVE_ARCH=YES|NO       Active arch only or universal (default: YES)
   APP_OUTPUT=<path>             Destination .app path (default: build/SSH Mon.app)
@@ -106,7 +107,7 @@ if [[ "$has_valid_app_group" -eq 1 ]]; then
 else
   rm -rf "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
   if [[ "$SSHMON_MAS_BOOL" -eq 1 ]]; then
-    app_entitlements="$PWD/Config/macOS.entitlements"
+    app_entitlements="$PWD/Config/macOS-MAS.entitlements"
   fi
 fi
 
@@ -208,7 +209,7 @@ if [[ -d "$app_dir/Contents/PlugIns/SSHMonWidget.appex" && -n "$widget_entitleme
 fi
 if [[ "$SSHMON_MAS_BOOL" -eq 1 ]]; then
   if [[ -z "$app_entitlements" || ! -f "$app_entitlements" ]]; then
-    app_entitlements="$PWD/Config/macOS.entitlements"
+    app_entitlements="$PWD/Config/macOS-MAS.entitlements"
   fi
   codesign "${sign_args[@]}" --entitlements "$app_entitlements" --identifier com.sshmon.mac "$app_dir"
 elif [[ -n "$app_entitlements" && -f "$app_entitlements" ]]; then
@@ -217,5 +218,9 @@ else
   codesign "${sign_args[@]}" --identifier com.sshmon.mac "$app_dir"
 fi
 
-sshmon_verify_bundle_track "$app_dir" "$SSHMON_TRACK"
+if [[ "${ONLY_ACTIVE_ARCH:-YES}" == "NO" ]]; then
+  sshmon_verify_bundle_track "$app_dir" "$SSHMON_TRACK" --universal
+else
+  sshmon_verify_bundle_track "$app_dir" "$SSHMON_TRACK"
+fi
 printf '%s\n' "Built local macOS app (${SSHMON_TRACK_LABEL}): $app_dir"

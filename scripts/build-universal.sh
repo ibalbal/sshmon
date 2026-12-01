@@ -13,7 +13,7 @@ cli_zip=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --track)
-      [[ $# -ge 2 ]] || { echo "error: --track requires 'mas' or 'direct'." >&2; exit 1; }
+      [[ $# -ge 2 ]] || { echo "error: --track requires 'direct' or 'mas'." >&2; exit 1; }
       cli_track="$2"
       shift 2
       ;;
@@ -50,15 +50,17 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./scripts/build-universal.sh [--track mas|direct] [--configuration Release|Debug] [--output <app_path>] [--zip <zip_path>]
+Usage: ./scripts/build-universal.sh [--track direct|mas] [--configuration Release|Debug] [--output <app_path>] [--zip <zip_path>]
 
 Builds a universal (arm64 + x86_64) macOS app bundle and .zip archive for the selected track:
-  mas    (Track A, default) Sandboxed app, zero Contents/Helpers
-  direct (Track B)          Non-sandboxed app + universal Contents/Helpers/{sshmon-netd,SSHMonAskpass} (notarization-ready)
+  direct (Primary, default) Official Website Direct Developer ID: non-sandboxed, Hardened Runtime +
+                            timestamp (notarization-ready), universal Contents/Helpers/{sshmon-netd,SSHMonAskpass}
+                            + libSSHMonCoreMac.a
+  mas    (Optional opt-in)  Mac App Store Sandbox: sandboxed app, zero Contents/Helpers
 
 Environment variables (all optional):
-  SSHMON_TRACK=mas|direct       Preferred dual-track selector
-  SSHMON_MAS_BUILD=YES|NO       Backward-compatible track selector (YES=mas, NO=direct)
+  SSHMON_TRACK=direct|mas       Preferred dual-track selector (default: direct)
+  SSHMON_MAS_BUILD=NO|YES       Backward-compatible track selector (NO=direct, YES=mas)
   CONFIGURATION=Release|Debug   Build configuration (default: Release)
   APP_OUTPUT=<path>             Destination .app path (default: build/SSH Mon.app)
   ZIP_OUTPUT=<path>             Destination .zip path (default: build/SSH-Mon-<ver>-macOS-<track>-universal.zip)
@@ -89,6 +91,9 @@ if [[ "$SSHMON_MAS_BOOL" -eq 0 ]]; then
   if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
     /usr/bin/lipo -archs "$app_dir/Contents/Helpers/sshmon-netd"
   fi
+fi
+if [[ -x "$app_dir/Contents/PlugIns/SSHMonWidget.appex/Contents/MacOS/SSHMonWidget" ]]; then
+  /usr/bin/lipo -archs "$app_dir/Contents/PlugIns/SSHMonWidget.appex/Contents/MacOS/SSHMonWidget"
 fi
 
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_dir/Contents/Info.plist")"

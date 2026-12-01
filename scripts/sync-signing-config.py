@@ -2,10 +2,12 @@
 """Sync local signing and dual-track overrides from Config/Local.xcconfig into gitignored .build/XcodeConfig/.
 
 Tracks:
-  - Track A (MAS Sandbox, default): SSHMON_MAS_BUILD=YES / SSHMON_TRACK=mas
-      App Sandbox enabled, in-process Go core (SSHMonMobileCore), zero Contents/Helpers.
-  - Track B (Direct Developer ID):  SSHMON_MAS_BUILD=NO  / SSHMON_TRACK=direct
-      Non-sandboxed, Hardened Runtime + notarization ready, embeds Contents/Helpers.
+  - Primary Track (Direct Developer ID, default): SSHMON_MAS_BUILD=NO  / SSHMON_TRACK=direct
+      Non-sandboxed (Config/macOS.entitlements -> <dict/>), Hardened Runtime + notarization ready,
+      embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass} + libSSHMonCoreMac.a.
+  - Optional Track (MAS Sandbox, opt-in):         SSHMON_MAS_BUILD=YES / SSHMON_TRACK=mas
+      App Sandbox enabled (Config/macOS-MAS.entitlements), in-process Go core (SSHMonMobileCore),
+      zero Contents/Helpers.
 
 Never mutates SSHMon.xcodeproj, Config/Local.xcconfig, or any tracked source file.
 """
@@ -46,15 +48,16 @@ def parse_args(argv: list[str]) -> tuple[bool, str | None, bool]:
             print_summary = True
         elif arg == "--track":
             if i + 1 >= len(argv):
-                raise SystemExit("error: --track requires 'mas' or 'direct'.")
+                raise SystemExit("error: --track requires 'direct' or 'mas'.")
             cli_track = argv[i + 1]
             i += 1
         elif arg.startswith("--track="):
             cli_track = arg.split("=", 1)[1]
         elif arg in ("-h", "--help"):
             print(
-                "Usage: python3 scripts/sync-signing-config.py [--track mas|direct] [--print-summary] [--xcode-preaction]\n"
-                "Environment overrides: SSHMON_TRACK=mas|direct, SSHMON_MAS_BUILD=YES|NO, DEVELOPMENT_TEAM, SSHMON_APP_GROUP"
+                "Usage: python3 scripts/sync-signing-config.py [--track direct|mas] [--print-summary] [--xcode-preaction]\n"
+                "Default track: direct (SSHMON_MAS_BUILD=NO).\n"
+                "Environment overrides: SSHMON_TRACK=direct|mas, SSHMON_MAS_BUILD=NO|YES, DEVELOPMENT_TEAM, SSHMON_APP_GROUP"
             )
             raise SystemExit(0)
         else:
@@ -94,7 +97,7 @@ def parse_track(name: str, raw: str) -> bool:
         return True
     if lower == "direct":
         return False
-    raise SystemExit(f"error: Invalid value for {name}: {raw!r} (expected 'mas' or 'direct').")
+    raise SystemExit(f"error: Invalid value for {name}: {raw!r} (expected 'direct' or 'mas').")
 
 
 def is_disabled_flag(raw: str) -> bool:
@@ -108,7 +111,7 @@ def resolve_mas_build(
     local_text: str,
     prev_signing_text: str,
 ) -> tuple[bool, bool, str]:
-    """Return (mas_build, local_has_mas_setting, local_raw_mas_value)."""
+    """Return (mas_build, local_has_mas_setting, local_raw_mas_value). Defaults to False (Direct)."""
     local_has_mas, local_mas_raw = read_xcconfig_key(local_text, "SSHMON_MAS_BUILD")
     local_has_track, local_track_raw = read_xcconfig_key(local_text, "SSHMON_TRACK")
 
@@ -134,7 +137,11 @@ def resolve_mas_build(
         # In Xcode Scheme Pre-Actions, EnvironmentBuildable exports target build settings into os.environ,
         # which can echo a stale SSHMON_MAS_BUILD from the previous .build/XcodeConfig/Signing.xcconfig.
         prev_has_mas, prev_mas_raw = read_xcconfig_key(prev_signing_text, "SSHMON_MAS_BUILD")
-        prev_mas_val = parse_bool_flag("previous Signing.xcconfig SSHMON_MAS_BUILD", prev_mas_raw) if (prev_has_mas and prev_mas_raw) else None
+        prev_mas_val = (
+            parse_bool_flag("previous Signing.xcconfig SSHMON_MAS_BUILD", prev_mas_raw)
+            if (prev_has_mas and prev_mas_raw)
+            else None
+        )
         env_mas_val = parse_bool_flag("SSHMON_MAS_BUILD", env_mas_raw) if env_mas_raw else None
         env_track_val = parse_track("SSHMON_TRACK", env_track_raw) if env_track_raw else None
 
@@ -145,10 +152,10 @@ def resolve_mas_build(
                 )
             return env_track_val, local_has_mas, local_mas_raw
 
-        # If os.environ matches stale Signing.xcconfig, trust Config/Local.xcconfig (or Base.xcconfig default YES)
+        # If os.environ matches stale Signing.xcconfig, trust Config/Local.xcconfig (or Base.xcconfig default NO)
         # so Xcode GUI never gets trapped in a previous CLI build's track.
         if prev_mas_val is not None and env_mas_val == prev_mas_val:
-            return (local_effective if local_effective is not None else True), local_has_mas, local_mas_raw
+            return (local_effective if local_effective is not None else False), local_has_mas, local_mas_raw
 
         if local_effective is not None:
             # Explicit raw `xcodebuild SSHMON_MAS_BUILD=...` overriding Local.xcconfig differs from Local.xcconfig.
@@ -158,9 +165,9 @@ def resolve_mas_build(
 
         if env_mas_val is not None:
             return env_mas_val, local_has_mas, local_mas_raw
-        return True, local_has_mas, local_mas_raw
+        return False, local_has_mas, local_mas_raw
 
-    # Direct CLI invocation: env overrides Config/Local.xcconfig > Base.xcconfig default (YES).
+    # Direct CLI invocation: env overrides Config/Local.xcconfig > Base.xcconfig default (NO).
     env_mas_val = parse_bool_flag("SSHMON_MAS_BUILD", env_mas_raw) if env_mas_raw else None
     env_track_val = parse_track("SSHMON_TRACK", env_track_raw) if env_track_raw else None
     if env_mas_val is not None and env_track_val is not None and env_mas_val != env_track_val:
@@ -173,24 +180,20 @@ def resolve_mas_build(
         return env_track_val, local_has_mas, local_mas_raw
     if local_effective is not None:
         return local_effective, local_has_mas, local_mas_raw
-    return True, local_has_mas, local_mas_raw
+    return False, local_has_mas, local_mas_raw
 
 
 def main() -> None:
     from_xcode_preaction, cli_track, print_summary = parse_args(sys.argv[1:])
 
-    # Wrapper scripts (build-xcode.sh, build-ios.sh, build-watch.sh, test-all.sh) invoke
-    # sync-signing-config.py explicitly right before xcodebuild and set SSHMON_SKIP_PREACTION_SYNC=1
-    # so the Scheme Pre-Action does not redundantly re-sync or overwrite CLI overrides.
+    # Wrapper scripts (build-xcode.sh, build-ios.sh, test-all.sh) invoke sync-signing-config.py
+    # explicitly right before xcodebuild and set SSHMON_SKIP_PREACTION_SYNC=1 so the Scheme
+    # Pre-Action does not redundantly re-sync or overwrite CLI overrides.
     if from_xcode_preaction and os.environ.get("SSHMON_SKIP_PREACTION_SYNC") == "1":
         return
 
     platform_name = os.environ.get("PLATFORM_NAME", "").lower()
-    is_mobile_or_watch = bool(
-        os.environ.get("IOS_DESTINATION")
-        or os.environ.get("WATCH_DESTINATION")
-        or platform_name.startswith(("iphone", "watch"))
-    )
+    is_ios_build = bool(os.environ.get("IOS_DESTINATION") or platform_name.startswith("iphone"))
 
     local_text = LOCAL_XCCONFIG.read_text(encoding="utf-8") if LOCAL_XCCONFIG.exists() else ""
     prev_signing_text = SIGNING_XCCONFIG.read_text(encoding="utf-8") if SIGNING_XCCONFIG.exists() else ""
@@ -225,7 +228,7 @@ def main() -> None:
     if (
         not from_xcode_preaction
         and os.environ.get("CODE_SIGNING_ALLOWED") == "YES"
-        and not is_mobile_or_watch
+        and not is_ios_build
         and (not team or not group)
     ):
         raise SystemExit("签名小组件构建需要真实 DEVELOPMENT_TEAM 与 SSHMON_APP_GROUP；请先配置 Config/Local.xcconfig。")
@@ -243,17 +246,18 @@ def main() -> None:
         widget_entitlements["com.apple.security.application-groups"] = [group]
     (ENTITLEMENT_DIR / "macOSWidget.entitlements").write_bytes(plistlib.dumps(widget_entitlements))
 
-    if not mas_build:
-        signing_lines.append("SSHMON_MAS_BUILD = NO")
-    elif local_has_mas_build and local_mas_build_raw.strip() != "YES":
-        # Override Local.xcconfig when it had NO or non-canonical truthy values (e.g. "yes"/"true"/"1")
-        # so $(SSHMON_MAS_SWIFT_FLAGS_$(SSHMON_MAS_BUILD)) resolves to SSHMON_MAS.
+    if mas_build:
         signing_lines.append("SSHMON_MAS_BUILD = YES")
+    elif local_has_mas_build and local_mas_build_raw.strip() != "NO":
+        # Override Local.xcconfig when it had YES or non-canonical falsy values (e.g. "no"/"false"/"0")
+        # so $(SSHMON_MAS_SWIFT_FLAGS_$(SSHMON_MAS_BUILD)) resolves cleanly for Direct builds.
+        signing_lines.append("SSHMON_MAS_BUILD = NO")
 
-    if group or not mas_build:
-        signing_lines.append("SSHMON_APP_ENTITLEMENTS = .build/XcodeConfig/macOS.entitlements")
     if group:
+        signing_lines.append("SSHMON_APP_ENTITLEMENTS = .build/XcodeConfig/macOS.entitlements")
         signing_lines.append("SSHMON_WIDGET_ENTITLEMENTS = .build/XcodeConfig/macOSWidget.entitlements")
+    elif mas_build:
+        signing_lines.append("SSHMON_APP_ENTITLEMENTS = Config/macOS-MAS.entitlements")
 
     has_ios_group, ios_group = local_override("SSHMON_IOS_GROUP")
     has_ios_push, ios_push = local_override("SSHMON_IOS_PUSH")
@@ -283,20 +287,11 @@ def main() -> None:
             if stale_path.exists():
                 stale_path.unlink()
 
-    has_watch_group, watch_group = local_override("SSHMON_WATCH_GROUP")
-    if has_watch_group and not watch_group:
-        watch_override: dict[str, object] = {"keychain-access-groups": ["$(AppIdentifierPrefix)com.sshmon.watch.shared"]}
-        for name in ("watchOS", "watchOSWidget"):
-            (ENTITLEMENT_DIR / f"{name}.entitlements").write_bytes(plistlib.dumps(watch_override))
-        signing_lines.extend([
-            "SSHMON_WATCH_ENTITLEMENTS = .build/XcodeConfig/watchOS.entitlements",
-            "SSHMON_WATCH_WIDGET_ENTITLEMENTS = .build/XcodeConfig/watchOSWidget.entitlements",
-        ])
-    else:
-        for stale in ("watchOS.entitlements", "watchOSWidget.entitlements"):
-            stale_path = ENTITLEMENT_DIR / stale
-            if stale_path.exists():
-                stale_path.unlink()
+    # Clean up any legacy watchOS override files from earlier checkouts.
+    for stale in ("watchOS.entitlements", "watchOSWidget.entitlements"):
+        stale_path = ENTITLEMENT_DIR / stale
+        if stale_path.exists():
+            stale_path.unlink()
 
     if signing_lines:
         SIGNING_XCCONFIG.write_text(
@@ -308,7 +303,12 @@ def main() -> None:
 
     if print_summary:
         track = "mas" if mas_build else "direct"
-        ent_path = ".build/XcodeConfig/macOS.entitlements" if (group or not mas_build) else "Config/macOS.entitlements"
+        if group:
+            ent_path = ".build/XcodeConfig/macOS.entitlements"
+        elif mas_build:
+            ent_path = "Config/macOS-MAS.entitlements"
+        else:
+            ent_path = "Config/macOS.entitlements"
         print(
             f"track={track} SSHMON_MAS_BUILD={'YES' if mas_build else 'NO'} "
             f"sandbox={'YES' if mas_build else 'NO'} app_group={group or '(none)'} entitlements={ent_path}"
