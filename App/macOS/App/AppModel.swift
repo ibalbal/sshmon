@@ -39,7 +39,6 @@ final class AppModel {
     let isDemo: Bool
     let services: MonitoringServices
     let meshController: MeshDaemonController
-    let watchBridge = WatchBridgeServer()
     @ObservationIgnored let presenter = AuthenticationPresenter()
     var states: [UUID: HostState] = [:]
     @ObservationIgnored var connections: [UUID: ConnectionController] = [:]
@@ -158,17 +157,6 @@ final class AppModel {
             guard let self else { return }
             for state in states.values { state.persistenceWarning = message }
         }
-        watchBridge.catalog = { [weak self] in
-            guard let self else { return WatchCatalog(hosts: []) }
-            return WatchCatalog(hosts: Array(self.servers.prefix(128)).map { server in
-                self.services.watchSnapshot(hostID: server.id) ?? HostSnapshot(
-                    hostID: server.id,
-                    name: server.name,
-                    status: .disconnected,
-                    sampledAt: nil
-                )
-            })
-        }
         meshController.snapshotCollector = { [weak self] in
             self?.collectScalarHostSnapshots() ?? []
         }
@@ -204,7 +192,7 @@ final class AppModel {
     }
 
     func resolvedHostStatus(for hostID: UUID) -> String {
-        let ws = services.watchSnapshot(hostID: hostID)
+        let ws = services.cachedSnapshot(hostID: hostID)
         let state = states[hostID]
         if let ws {
             if ws.status == .disconnected, let state, !state.connecting, !state.isMonitoring,
@@ -228,9 +216,9 @@ final class AppModel {
     }
 
     func collectScalarHostSnapshots() -> [MeshScalarHostSnapshot] {
-        let eligibleServers = servers.filter { !$0.isPeerSelfHost }.prefix(128)
+        let eligibleServers = servers.filter { !$0.isPeerSelfHost && !$0.usesPeerHostSSH }.prefix(128)
         return eligibleServers.map { server in
-            let ws = services.watchSnapshot(hostID: server.id)
+            let ws = services.cachedSnapshot(hostID: server.id)
             let state = states[server.id]
             let safeName: String
             if let wsName = ws?.name.trimmingCharacters(in: .whitespacesAndNewlines), !wsName.isEmpty {
@@ -379,7 +367,6 @@ final class AppModel {
     func shutdown() async {
         isShuttingDown = true
         GlobalHotKeyCenter.shared.unregister()
-        watchBridge.stop()
         strip?.shutdown()
         let openWorkspaces = workspaceWindows
         workspaceWindows.removeAll()

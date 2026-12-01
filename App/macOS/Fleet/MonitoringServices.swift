@@ -69,7 +69,7 @@ final class MonitoringServices {
         signal.finish()
     }
 
-    func watchSnapshot(hostID: UUID) -> HostSnapshot? { cachedSnapshots[hostID] }
+    func cachedSnapshot(hostID: UUID) -> HostSnapshot? { cachedSnapshots[hostID] }
 
     private func publicName(hostID: UUID, name: String) -> String {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)

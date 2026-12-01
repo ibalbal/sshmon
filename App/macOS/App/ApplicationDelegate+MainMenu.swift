@@ -150,7 +150,7 @@ extension ApplicationDelegate {
         case 3: model.settingsRoute = .channels
         case 4: model.showGlobalSettings(page: .panels)
         case 5: model.showGlobalSettings(page: .monitoring)
-        case 6: model.showGlobalSettings(page: .watch)
+        case 6: model.showGlobalSettings(page: .system)
         default: break
         }
         if model.settingsRoute != .mesh {

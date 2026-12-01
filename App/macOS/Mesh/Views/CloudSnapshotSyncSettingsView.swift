@@ -2,7 +2,7 @@ import Foundation
 import SSHMonCore
 import SwiftUI
 
-struct WatchBridgeSettingsView: View {
+struct CloudSnapshotSyncSettingsView: View {
     var model: AppModel
     @Bindable var meshController: MeshDaemonController
 
@@ -26,7 +26,7 @@ struct WatchBridgeSettingsView: View {
             let serverDisplay = meshController.status.serverUrl.isEmpty ? MeshDaemonController.defaultServerURL : meshController.status.serverUrl
             return "\(userDisplay)  ·  \(serverDisplay)"
         }
-        return "登录后即可将本机已配置服务器的脱敏监控摘要自动汇聚至 iPhone 与 Apple Watch"
+        return "登录后即可将本机已配置服务器的脱敏监控摘要自动汇聚至 iPhone 与 iPad"
     }
 
     private var liveStatusSubtitle: String {
@@ -59,8 +59,8 @@ struct WatchBridgeSettingsView: View {
 
     var body: some View {
         SettingsSection(
-            title: "多端实时云同步（iPhone · Apple Watch）",
-            subtitle: "云端内存实时汇聚本机与组网节点脱敏摘要，移动端与手表端零配置即开即看。",
+            title: "iPhone / iPad 跨设备云端同步",
+            subtitle: "云端内存实时汇聚本机与组网节点脱敏摘要，iPhone 与 iPad 零配置即开即看。",
             badge: sectionBadgeText
         ) {
             SettingsRow(
@@ -119,7 +119,7 @@ struct WatchBridgeSettingsView: View {
             }
 
             SettingsNote(
-                text: "仅上传 CPU / 内存 / 磁盘 / 网速脱敏读数；SSH 地址、账号密码与私钥严格保留在本机钥匙串。Apple Watch 由 iPhone 蓝牙点对点自动配对推送，无需手动配置端口与令牌。",
+                text: "仅上传 CPU / 内存 / 磁盘 / 网速脱敏读数；SSH 地址、账号密码与私钥严格保留在本机钥匙串，iPhone 与 iPad 登录同一账号即可自动同步，无需手动配置端口与令牌。",
                 icon: "lock.shield"
             )
         }

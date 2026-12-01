@@ -11,7 +11,7 @@ extension MeshNetworkView {
 
             #if SSHMON_MAS
             SettingsCallout(
-                text: "App Store 沙盒版：按 App Sandbox 规范，本机系统 Shell（直连终端 PTY）托管已关闭；组网 P2P 加密直连、内网穿透入口与 Apple Watch 同步照常可用。如需从 iPhone、iPad 或其他 Mac 使用本机完整终端与 SFTP，可开启下方「本机 SSH 隧道」并在系统设置中打开「远程登录」；或改用 Developer ID 完整版获得免 SSHD 的本机直连终端。",
+                text: "App Store 沙盒版：按 App Sandbox 规范，本机系统 Shell（直连终端 PTY）托管已关闭；组网 P2P 加密直连、内网穿透入口与 iPhone / iPad 跨设备云端同步照常可用。如需从 iPhone、iPad 或其他 Mac 使用本机完整终端与 SFTP，可开启下方「本机 SSH 隧道」并在系统设置中打开「远程登录」；或改用 Developer ID 完整版获得免 SSHD 的本机直连终端。",
                 icon: "lock.shield",
                 tint: MonitorColor.secondary
             )

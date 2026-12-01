@@ -101,10 +101,6 @@ extension MeshDaemonController {
         cloudSnapshotSyncEnabled = enabled
     }
 
-    func createWatchToken() async throws -> MeshWatchTokenResponse {
-        try await client.createWatchToken(timeout: 15)
-    }
-
     /// Triggers an immediate debounced push when server connection state or inventory changes.
     func notifyServerStateChanged() {
         if isDemo, let snapshotCollector {

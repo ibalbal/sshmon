@@ -18,7 +18,7 @@ struct SystemAndCrossDevicePageView: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsCalmHeader(title: "跨端协同与系统") {
                 HStack(spacing: 8) {
-                    Text("管理 iPhone 与 Apple Watch 多端实时云同步、登录自启与脱敏配置归档")
+                    Text("管理 iPhone / iPad 跨设备云端同步、登录自启与脱敏配置归档")
                         .font(.system(size: 12.5))
                         .foregroundStyle(MonitorColor.secondary)
                     SSHMonEditionBadge()
@@ -52,7 +52,7 @@ struct SystemAndCrossDevicePageView: View {
                         }
                     }
 
-                    WatchBridgeSettingsView(model: model, meshController: meshController)
+                    CloudSnapshotSyncSettingsView(model: model, meshController: meshController)
 
                     SettingsSection(
                         title: "连接链路与系统 TUN 绕过（macOS）",

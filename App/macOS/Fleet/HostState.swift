@@ -241,7 +241,7 @@ final class HostState {
         liveRTTMillis = nil
         if isWaitingToRetry { isWaitingToRetry = false }
         if hostKeyChanged { hostKeyChanged = false }
-        connectionMessage = (server.isPeerSelfHost && server.peerNodeID != nil) ? "正在连接组网节点" : "正在连接 SSH"
+        connectionMessage = ConnectionController.usesPeerMetricsMonitoring(for: server) ? "正在连接组网节点" : "正在连接 SSH"
         diagnostic = ""
         credentialMessage = ""
         resetHistory()
@@ -259,7 +259,7 @@ final class HostState {
         if connecting { connecting = false }
         if !isMonitoring { isMonitoring = true }
         if isWaitingToRetry { isWaitingToRetry = false }
-        let liveLabel = (server.isPeerSelfHost && server.peerNodeID != nil) ? "组网直连 · 实时" : "SSH · 实时"
+        let liveLabel = ConnectionController.usesPeerMetricsMonitoring(for: server) ? "组网直连 · 实时" : "SSH · 实时"
         if connectionMessage != liveLabel { connectionMessage = liveLabel }
         let currentNetwork = value.networks.first(where: { $0.name == networkName })
         let hasActiveNonVirtual = value.networks.contains {

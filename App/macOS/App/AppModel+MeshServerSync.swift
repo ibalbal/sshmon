@@ -225,6 +225,42 @@ extension AppModel {
                     if fillMissingSyncedName(at: existingIndex, node: node) { didMutate = true }
                     continue
                 }
+                if let hostSSHIndex = servers.firstIndex(where: { $0.usesPeerHostSSH && $0.peerNodeID == node.id }) {
+                    if node.allowHostPTY {
+                        // Peer upgraded from sandbox HOST_SSH to Direct Developer ID (`allowHostPTY == true`):
+                        // migrate the existing entry in-place to zero-SSHD `PEER_PTY` + `PEER_METRICS` + `PEER_SFTP`
+                        // without duplicating the server card or losing panel/dock/selection state.
+                        var upgraded = servers[hostSSHIndex]
+                        if upgraded.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            upgraded.name = cleanLabel(node.displayName)
+                        }
+                        upgraded.host = "peer.local"
+                        upgraded.port = 22
+                        upgraded.username = ""
+                        upgraded.authentication = .agent
+                        upgraded.privateKeyPath = ""
+                        upgraded.privateKeyBookmarkBase64 = nil
+                        upgraded.identityID = nil
+                        upgraded.usesSSHConfig = false
+                        upgraded.isPeerSelfHost = true
+                        upgraded.peerRouteMode = .subnet
+                        servers[hostSSHIndex] = upgraded
+                        states[upgraded.id]?.server = upgraded
+                        let hasActiveTerminal = terminalSessions.contains {
+                            $0.server.id == upgraded.id && ($0.status == .connected || $0.status == .connecting)
+                        }
+                        let hasActiveSFTP = sftpSessions[upgraded.id].map {
+                            $0.status == .connected || $0.status == .connecting
+                        } ?? false
+                        if !hasActiveTerminal && !hasActiveSFTP {
+                            discardTerminal(for: upgraded.id)
+                        }
+                        didMutate = true
+                    } else if fillMissingSyncedName(at: hostSSHIndex, node: node) {
+                        didMutate = true
+                    }
+                    continue
+                }
                 guard !dismissed.contains(node.id) else { continue }
 
                 var serverID = MeshPeerServerUUID.uuid(forNodeID: node.id)

@@ -102,8 +102,12 @@ extension AppModel {
             settingsRoute = .connection
             return
         }
+        var serverID = isDemo ? UUID() : MeshPeerServerUUID.uuid(forNodeID: node.id)
+        if servers.contains(where: { $0.id == serverID }) {
+            serverID = UUID()
+        }
         let server = ServerDefinition(
-            id: isDemo ? UUID() : MeshPeerServerUUID.uuid(forNodeID: node.id),
+            id: serverID,
             name: node.displayName,
             host: "peer.local",
             port: 22,
@@ -129,7 +133,11 @@ extension AppModel {
             settingsRoute = .connection
             return
         }
-        let server = Self.makePeerHostSSHServer(for: node, id: isDemo ? UUID() : MeshPeerServerUUID.uuid(forNodeID: node.id + "#host-ssh"))
+        var serverID = isDemo ? UUID() : MeshPeerServerUUID.uuid(forNodeID: node.id + "#host-ssh")
+        if servers.contains(where: { $0.id == serverID }) {
+            serverID = UUID()
+        }
+        let server = Self.makePeerHostSSHServer(for: node, id: serverID)
         save(server: server, connect: false, reveal: false)
         selectedID = server.id
         settingsRoute = .connection

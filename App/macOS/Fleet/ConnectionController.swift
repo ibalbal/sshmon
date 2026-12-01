@@ -25,6 +25,30 @@ final class ConnectionController {
         self.onPortForwardStatusesChanged = onPortForwardStatusesChanged
     }
 
+    /// Monitoring uses Mesh `PEER_METRICS` for both zero-SSHD peer-self nodes and `HOST_SSH` peer nodes
+    /// (since `HOST_SSH` targets macOS peers whose host metrics come from Mesh rather than Linux `/proc` scripts),
+    /// while interactive terminal and SFTP on `HOST_SSH` nodes remain routed over SSH.
+    static func usesPeerMetricsMonitoring(for server: ServerDefinition) -> Bool {
+        guard server.peerNodeID != nil else { return false }
+        return server.isPeerSelfHost || server.usesPeerHostSSH
+    }
+
+    static func monitoringValidationMessage(for server: ServerDefinition) -> String? {
+        guard usesPeerMetricsMonitoring(for: server) else {
+            return server.validationMessage
+        }
+        if server.jumpChannelID != nil {
+            return "不能同时选择 SSH 跳板通道与组网设备通道。"
+        }
+        guard let peerID = server.peerNodeID, MeshNodeIDValidator.isValid(peerID) else {
+            return "组网节点标识格式无效。"
+        }
+        guard (5...300).contains(server.connectionTimeoutSeconds) else {
+            return "监控超时应为 5–300 秒。"
+        }
+        return nil
+    }
+
     func connect(automatic: Bool = false, password: PasswordSubmission? = nil) {
         guard let model, !model.connecting, !model.isMonitoring, !model.isShuttingDown, !model.isDemo else { return }
         retryToken = UUID(); retryTask?.cancel(); retryTask = nil
@@ -34,22 +58,24 @@ final class ConnectionController {
     private func runAttempt(automatic: Bool, password: PasswordSubmission? = nil) {
         guard let model, retry.desired, !retry.suspended, !model.isShuttingDown, !model.connecting, !model.isMonitoring else { return }
         let server = model.server
-        guard server.validationMessage == nil else { model.diagnostic = server.validationMessage ?? "配置无效"; retry.stopManually(); return }
-        let isPeerDirect = server.isPeerSelfHost && server.peerNodeID != nil
+        if let validationError = Self.monitoringValidationMessage(for: server) {
+            model.diagnostic = validationError; retry.stopManually(); return
+        }
+        let usesPeerMetrics = Self.usesPeerMetricsMonitoring(for: server)
         let usesNativeEngine: Bool
         #if SSHMON_MAS
-        usesNativeEngine = !isPeerDirect
+        usesNativeEngine = !usesPeerMetrics
         #else
-        usesNativeEngine = !isPeerDirect && server.sshEngineMode == .native
+        usesNativeEngine = !usesPeerMetrics && server.sshEngineMode == .native
         #endif
         let preferInProcess: Bool
         #if SSHMON_MAS
         preferInProcess = true
         #else
-        preferInProcess = isPeerDirect || usesNativeEngine
+        preferInProcess = usesPeerMetrics || usesNativeEngine
         #endif
         let helper: URL
-        if isPeerDirect || usesNativeEngine || preferInProcess {
+        if usesPeerMetrics || usesNativeEngine || preferInProcess {
             helper = SSHAppSupport.helperURL() ?? Bundle.main.bundleURL
         } else {
             guard let askpass = SSHAppSupport.helperURL() else { model.diagnostic = "请使用完整 App 包运行。"; retry.stopManually(); return }
@@ -125,14 +151,14 @@ final class ConnectionController {
                 let releaseHandshake = try await SSHHandshakeLimiter.shared.acquire(scope: handshakeScope)
                 defer { releaseHandshake() }
                 let result: SSHCommandResult
-                if runInProcess, isPeerDirect, let peerNodeID = server.peerNodeID {
+                if runInProcess, usesPeerMetrics, let peerNodeID = server.peerNodeID {
                     result = try await coordinator.monitorPeerSelfInProcess(
                         peerNodeID: peerNodeID,
                         timeoutSeconds: server.connectionTimeoutSeconds,
                         onFirstFrame: { releaseHandshake() },
                         onSnapshot: { mailbox.yield($0) }
                     )
-                } else if isPeerDirect, let peerNodeID = server.peerNodeID, let netdURL = resolvedNetdURL, let controlSocket = resolvedControlSocket {
+                } else if usesPeerMetrics, let peerNodeID = server.peerNodeID, let netdURL = resolvedNetdURL, let controlSocket = resolvedControlSocket {
                     result = try await coordinator.monitorPeerSelf(
                         netdURL: netdURL,
                         controlSocket: controlSocket,

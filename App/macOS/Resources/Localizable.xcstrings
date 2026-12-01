@@ -1497,23 +1497,6 @@
         }
       }
     },
-    "App Store 沙盒安全模式：支持组网 P2P 加密直连、内网穿透入口与 Apple Watch 云端同步；本机系统 Shell PTY 宿主机托管已按沙盒规范自动关闭。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App Store Sandbox Mode: Supports encrypted P2P Mesh links, subnet connectors, and Apple Watch cloud sync; local macOS host PTY sharing is disabled per sandbox rules."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App Store 沙盒安全模式：支持组网 P2P 加密直连、内网穿透入口与 Apple Watch 云端同步；本机系统 Shell PTY 宿主机托管已按沙盒规范自动关闭。"
-          }
-        }
-      }
-    },
     "App Store 沙盒版" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1531,19 +1514,19 @@
         }
       }
     },
-    "App Store 沙盒版：按 App Sandbox 规范，本机系统 Shell（直连终端 PTY）托管已关闭；组网 P2P 加密直连、内网穿透入口与 Apple Watch 同步照常可用。如需从 iPhone、iPad 或其他 Mac 使用本机完整终端与 SFTP，可开启下方「本机 SSH 隧道」并在系统设置中打开「远程登录」；或改用 Developer ID 完整版获得免 SSHD 的本机直连终端。" : {
+    "App Store 沙盒版：按 App Sandbox 规范，本机系统 Shell（直连终端 PTY）托管已关闭；组网 P2P 加密直连、内网穿透入口与 iPhone / iPad 跨设备云端同步照常可用。如需从 iPhone、iPad 或其他 Mac 使用本机完整终端与 SFTP，可开启下方「本机 SSH 隧道」并在系统设置中打开「远程登录」；或改用 Developer ID 完整版获得免 SSHD 的本机直连终端。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App Store Sandbox Edition: per App Sandbox rules, hosting this Mac's system shell (direct terminal PTY) is disabled; encrypted Mesh P2P links, the LAN connector and Apple Watch sync keep working. To use this Mac's full terminal and SFTP from an iPhone, iPad or another Mac, turn on \"Host SSH Tunnel\" below and enable Remote Login in System Settings, or switch to the Developer ID Full Edition for a zero-SSHD direct host terminal."
+            "value" : "App Store Sandbox Edition: per App Sandbox rules, hosting this Mac's system shell (direct terminal PTY) is disabled; encrypted Mesh P2P links, the LAN connector, and iPhone / iPad cross-device cloud sync keep working. To use this Mac's full terminal and SFTP from an iPhone, iPad or another Mac, turn on \"Host SSH Tunnel\" below and enable Remote Login in System Settings, or switch to the Developer ID Full Edition for a zero-SSHD direct host terminal."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App Store 沙盒版：按 App Sandbox 规范，本机系统 Shell（直连终端 PTY）托管已关闭；组网 P2P 加密直连、内网穿透入口与 Apple Watch 同步照常可用。如需从 iPhone、iPad 或其他 Mac 使用本机完整终端与 SFTP，可开启下方「本机 SSH 隧道」并在系统设置中打开「远程登录」；或改用 Developer ID 完整版获得免 SSHD 的本机直连终端。"
+            "value" : "App Store 沙盒版：按 App Sandbox 规范，本机系统 Shell（直连终端 PTY）托管已关闭；组网 P2P 加密直连、内网穿透入口与 iPhone / iPad 跨设备云端同步照常可用。如需从 iPhone、iPad 或其他 Mac 使用本机完整终端与 SFTP，可开启下方「本机 SSH 隧道」并在系统设置中打开「远程登录」；或改用 Developer ID 完整版获得免 SSHD 的本机直连终端。"
           }
         }
       }
@@ -2089,23 +2072,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "IP、域名或 user@host:port"
-          }
-        }
-      }
-    },
-    "iPhone 蓝牙可达" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone Reachable via Bluetooth"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone 蓝牙可达"
           }
         }
       }
@@ -4479,19 +4445,19 @@
         }
       }
     },
-    "云端内存实时汇聚本机与组网节点脱敏摘要，移动端与手表端零配置即开即看。" : {
+    "云端内存实时汇聚本机与组网节点脱敏摘要，iPhone 与 iPad 零配置即开即看。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "In-memory cloud sync aggregates redacted metrics across Mac and Mesh nodes for instant viewing on iPhone and Apple Watch."
+            "value" : "In-memory cloud sync aggregates redacted metrics across Mac and Mesh nodes for instant viewing on iPhone and iPad."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "云端内存实时汇聚本机与组网节点脱敏摘要，移动端与手表端零配置即开即看。"
+            "value" : "云端内存实时汇聚本机与组网节点脱敏摘要，iPhone 与 iPad 零配置即开即看。"
           }
         }
       }
@@ -4581,19 +4547,19 @@
         }
       }
     },
-    "仅上传 CPU / 内存 / 磁盘 / 网速脱敏读数；SSH 地址、账号密码与私钥严格保留在本机钥匙串。Apple Watch 由 iPhone 蓝牙点对点自动配对推送，无需手动配置端口与令牌。" : {
+    "仅上传 CPU / 内存 / 磁盘 / 网速脱敏读数；SSH 地址、账号密码与私钥严格保留在本机钥匙串，iPhone 与 iPad 登录同一账号即可自动同步，无需手动配置端口与令牌。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uploads only redacted CPU, memory, disk, and network readings; SSH addresses, passwords, and keys never leave local Keychain. Apple Watch pairs automatically via iPhone."
+            "value" : "Uploads only redacted CPU, memory, disk, and network readings; SSH addresses, passwords, and keys never leave local Keychain. iPhone and iPad sync automatically under the same account without ports or tokens."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅上传 CPU / 内存 / 磁盘 / 网速脱敏读数；SSH 地址、账号密码与私钥严格保留在本机钥匙串。Apple Watch 由 iPhone 蓝牙点对点自动配对推送，无需手动配置端口与令牌。"
+            "value" : "仅上传 CPU / 内存 / 磁盘 / 网速脱敏读数；SSH 地址、账号密码与私钥严格保留在本机钥匙串，iPhone 与 iPad 登录同一账号即可自动同步，无需手动配置端口与令牌。"
           }
         }
       }
@@ -11602,19 +11568,19 @@
         }
       }
     },
-    "多端实时云同步（iPhone · Apple Watch）" : {
+    "iPhone / iPad 跨设备云端同步" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cross-Device Cloud Sync (iPhone · Apple Watch)"
+            "value" : "iPhone / iPad Cross-Device Cloud Sync"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "多端实时云同步（iPhone · Apple Watch）"
+            "value" : "iPhone / iPad 跨设备云端同步"
           }
         }
       }
@@ -13145,40 +13111,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "局域网 SSH 与组网直连权限"
-          }
-        }
-      }
-    },
-    "局域网手动端口网关已退役，已升级为云端与蓝牙自动同步" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legacy manual LAN gateway retired; upgraded to automatic Cloud & Bluetooth sync"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "局域网手动端口网关已退役，已升级为云端与蓝牙自动同步"
-          }
-        }
-      }
-    },
-    "局域网手动端口网关已退役，请使用云端与蓝牙自动同步" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Legacy manual LAN gateway retired. Use automatic Cloud & Bluetooth sync instead."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "局域网手动端口网关已退役，请使用云端与蓝牙自动同步"
           }
         }
       }
@@ -17773,23 +17705,6 @@
         }
       }
     },
-    "收到的监控数据无效，请更新 iPhone 与手表 App 后重试。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Received invalid telemetry payload. Update the iPhone and Watch apps and try again."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收到的监控数据无效，请更新 iPhone 与手表 App 后重试。"
-          }
-        }
-      }
-    },
     "收纳全部浮窗 (%lld)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20136,23 +20051,6 @@
         }
       }
     },
-    "未安装手表应用" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Watch App Not Installed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未安装手表应用"
-          }
-        }
-      }
-    },
     "未找到组网组件 sshmon-netd，请通过 scripts/build-app.sh 编译完整应用包。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20455,23 +20353,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未配对 iPhone"
-          }
-        }
-      }
-    },
-    "未配对手表" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No Paired Apple Watch"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未配对手表"
           }
         }
       }
@@ -24301,19 +24182,19 @@
         }
       }
     },
-    "登录后即可将本机已配置服务器的脱敏监控摘要自动汇聚至 iPhone 与 Apple Watch" : {
+    "登录后即可将本机已配置服务器的脱敏监控摘要自动汇聚至 iPhone 与 iPad" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in to automatically sync redacted server metrics to your iPhone and Apple Watch"
+            "value" : "Sign in to automatically sync redacted server metrics to your iPhone and iPad"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "登录后即可将本机已配置服务器的脱敏监控摘要自动汇聚至 iPhone 与 Apple Watch"
+            "value" : "登录后即可将本机已配置服务器的脱敏监控摘要自动汇聚至 iPhone 与 iPad"
           }
         }
       }
@@ -26154,36 +26035,36 @@
         }
       }
     },
-    "管理 iPhone 与 Apple Watch 多端实时云同步、登录自启与脱敏配置归档" : {
+    "管理 iPhone / iPad 跨设备云端同步、登录自启与脱敏配置归档" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Manage iPhone & Apple Watch cloud sync, launch at login, and redacted configuration backups"
+            "value" : "Manage iPhone / iPad cross-device cloud sync, launch at login, and redacted configuration backups"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "管理 iPhone 与 Apple Watch 多端实时云同步、登录自启与脱敏配置归档"
+            "value" : "管理 iPhone / iPad 跨设备云端同步、登录自启与脱敏配置归档"
           }
         }
       }
     },
-    "管理 iPhone 与 Apple Watch 多端实时云同步、系统登录自启与脱敏拓扑备份。" : {
+    "管理 iPhone / iPad 跨设备云端同步、系统登录自启与脱敏拓扑备份。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Manage iPhone & Apple Watch cloud sync, launch at login, and redacted topology backups."
+            "value" : "Manage iPhone / iPad cross-device cloud sync, launch at login, and redacted topology backups."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "管理 iPhone 与 Apple Watch 多端实时云同步、系统登录自启与脱敏拓扑备份。"
+            "value" : "管理 iPhone / iPad 跨设备云端同步、系统登录自启与脱敏拓扑备份。"
           }
         }
       }
@@ -28160,19 +28041,19 @@
         }
       }
     },
-    "自动区分本机与远端设备，脱敏监控摘要可实时汇聚至 iPhone 与 Apple Watch。" : {
+    "自动区分本机与远端设备，脱敏监控摘要可实时汇聚至 iPhone 与 iPad。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Separates This Mac from remote peers automatically and syncs redacted metrics to iPhone and Apple Watch."
+            "value" : "Separates This Mac from remote peers automatically and syncs redacted metrics to iPhone and iPad."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自动区分本机与远端设备，脱敏监控摘要可实时汇聚至 iPhone 与 Apple Watch。"
+            "value" : "自动区分本机与远端设备，脱敏监控摘要可实时汇聚至 iPhone 与 iPad。"
           }
         }
       }
@@ -28394,23 +28275,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "节点当前离线"
-          }
-        }
-      }
-    },
-    "蓝牙直连可达" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bluetooth Direct Reachable"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "蓝牙直连可达"
           }
         }
       }

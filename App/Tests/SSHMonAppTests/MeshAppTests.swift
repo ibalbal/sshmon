@@ -230,23 +230,22 @@ final class MeshAppTests: XCTestCase {
     }
 
     @MainActor
-    func testCrossDeviceSettingsPageRendersCloudSyncCardAndWatchBridgeStaysDisabled() async throws {
+    func testCrossDeviceSettingsPageRendersCloudSyncCardCleanly() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         defer { Task { await model.shutdown() } }
 
-        model.watchBridge.start()
-        XCTAssertFalse(model.watchBridge.enabled)
-
-        XCTAssertEqual(GlobalSettingsPage.watch.rawValue, "跨端与系统")
-        XCTAssertEqual(GlobalSettingsPage.watch.pageTitle, "跨端协同与系统")
+        XCTAssertEqual(GlobalSettingsPage.system.rawValue, "跨端与系统")
+        XCTAssertEqual(GlobalSettingsPage.system.pageTitle, "跨端协同与系统")
+        XCTAssertTrue(GlobalSettingsPage.system.pageSubtitle.contains("iPhone / iPad"))
+        XCTAssertFalse(GlobalSettingsPage.system.pageSubtitle.localizedCaseInsensitiveContains("watch"))
 
         let rect = NSRect(x: 0, y: 0, width: 1040, height: 780)
         let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
 
-        model.showGlobalSettings(page: .watch)
+        model.showGlobalSettings(page: .system)
         let hosting = NSHostingView(rootView: SettingsView(model: model))
         hosting.frame = rect
         window.contentView = hosting

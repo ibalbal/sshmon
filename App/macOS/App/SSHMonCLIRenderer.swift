@@ -95,7 +95,7 @@ enum SSHMonCLIRenderer {
             ("08b-workspace-panels-light", .light, { model.showGlobalSettings(page: .panels) }),
             ("09-workspace-dock-dark", .dark, { model.showGlobalSettings(page: .strip) }),
             ("10-alerts-history-dark", .dark, { model.showGlobalSettings(page: .monitoring) }),
-            ("11-system-watch-dark", .dark, { model.showGlobalSettings(page: .watch) })
+            ("11-system-sync-dark", .dark, { model.showGlobalSettings(page: .system) })
         ]
         for (name, scheme, configure) in pages {
             model.updateAppAppearance(scheme == .dark ? .dark : .light)

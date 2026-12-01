@@ -330,15 +330,16 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         XCTAssertFalse(updated.selfPolicy.allowHostMetrics)
     }
 
-    // MARK: - 4. Mac App Store Build Flags & Apple Privacy Manifest Integrity
+    // MARK: - 4. Distribution Track Build Flags & Apple Privacy Manifest Integrity
 
     func testMacAppStoreBuildFlagsAndPrivacyManifestIntegrity() throws {
         #if SSHMON_MAS
-        let masFlagActive = true
+        XCTAssertEqual(SSHMonEdition.current, .appStoreSandbox)
+        XCTAssertFalse(SSHMonEdition.current.supportsHostPTY)
         #else
-        let masFlagActive = false
+        XCTAssertEqual(SSHMonEdition.current, .developerIDDirect)
+        XCTAssertTrue(SSHMonEdition.current.supportsHostPTY)
         #endif
-        XCTAssertTrue(masFlagActive, "Default macOS MAS build must define SSHMON_MAS")
         XCTAssertEqual(
             Bundle.main.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String,
             "public.app-category.developer-tools"

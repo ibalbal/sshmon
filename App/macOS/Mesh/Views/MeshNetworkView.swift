@@ -217,7 +217,7 @@ struct MeshNetworkView: View {
             VStack(alignment: .leading, spacing: 9) {
                 onboardingFeatureRow("bolt.horizontal.circle", "点对点加密直连（免开启 SSHD）", "基于本机 Ed25519 公钥双向校验建立 QUIC 加密通道，无需暴露公网端口。")
                 onboardingFeatureRow("point.3.connected.trianglepath.dotted", "内网穿透入口与受控共享码", "将指定节点设为局域网入口，或签发限时单次 SM-XXXX-XXXX 共享码供团队排障。")
-                onboardingFeatureRow("arrow.triangle.2.circlepath", "静默同步设备列表与移动端盯盘", "自动区分本机与远端设备，脱敏监控摘要可实时汇聚至 iPhone 与 Apple Watch。")
+                onboardingFeatureRow("arrow.triangle.2.circlepath", "静默同步设备列表与移动端盯盘", "自动区分本机与远端设备，脱敏监控摘要可实时汇聚至 iPhone 与 iPad。")
             }
             .padding(.leading, 2)
 

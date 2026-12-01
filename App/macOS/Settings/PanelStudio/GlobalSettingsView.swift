@@ -10,7 +10,7 @@ struct GlobalSettingsView: View {
             WorkspaceStudioView(model: model)
         case .monitoring:
             AlertsAndHistoryPageView(services: model.services, options: model.services.options)
-        case .watch:
+        case .system:
             SystemAndCrossDevicePageView(
                 model: model,
                 meshController: model.meshController,

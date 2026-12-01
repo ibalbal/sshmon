@@ -93,7 +93,7 @@ struct SettingsSidebarView: View {
                     onSelectGlobalPage(.monitoring)
                 }
 
-                let systemActive = model.settingsRoute == .global && model.globalSettingsPage == .watch
+                let systemActive = model.settingsRoute == .global && model.globalSettingsPage == .system
                 sidebarRow(
                     symbol: "gearshape",
                     title: "通用与跨端",
@@ -101,7 +101,7 @@ struct SettingsSidebarView: View {
                     selected: systemActive,
                     hasAlert: false
                 ) {
-                    onSelectGlobalPage(.watch)
+                    onSelectGlobalPage(.system)
                 }
             }
             .padding(.horizontal, 10)
