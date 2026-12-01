@@ -183,7 +183,7 @@ struct TerminalTabChip: View {
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }
-            .disabled(!pane.hasStarted)
+            .disabled(!pane.canvasState.hasStarted)
             Button {
                 addSameServerTab()
             } label: {
@@ -203,8 +203,8 @@ struct TerminalTabChip: View {
             } label: {
                 Label("清屏并清空回滚", systemImage: "eraser")
             }
-            .disabled(!pane.hasStarted)
-            if !pane.isDemo && (pane.status == .ended || pane.status == .failed || pane.status == .idle) {
+            .disabled(!pane.canvasState.hasStarted)
+            if !pane.isDemo && (pane.tabState.status == .ended || pane.tabState.status == .failed || pane.tabState.status == .idle) {
                 Button {
                     reconnectTab()
                 } label: {

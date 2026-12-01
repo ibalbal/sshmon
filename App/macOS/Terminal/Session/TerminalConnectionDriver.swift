@@ -24,7 +24,7 @@ final class TerminalConnectionDriver {
     private(set) var generation = UUID()
     private(set) var ptySessionID = UUID().uuidString.lowercased()
     private var connectTask: Task<Void, Never>?
-    private var wakeCheckTask: Task<Void, Never>?
+    var wakeCheckTask: Task<Void, Never>?
     private var latencyProbeTask: Task<Void, Never>?
     private var latencyProbeToken = UUID()
 
@@ -199,7 +199,7 @@ final class TerminalConnectionDriver {
                     )
                     guard terminal.process.running else { throw SSHError.connectionFailed }
                     onConnected(false)
-                    if focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
+                    if focusOnConnect { terminal.requestFocusWhenAttached() }
                     return
                 }
 
@@ -260,7 +260,7 @@ final class TerminalConnectionDriver {
                         throw SSHError.connectionFailed
                     }
                     onConnected(false)
-                    if focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
+                    if focusOnConnect { terminal.requestFocusWhenAttached() }
                     return
                 }
 
@@ -309,7 +309,7 @@ final class TerminalConnectionDriver {
                 terminal.startProcess(executable: "/usr/bin/ssh", args: launch.arguments, environment: launch.environment)
                 guard terminal.process.running else { throw SSHError.connectionFailed }
                 onConnected(launch.credentialWarning)
-                if focusOnConnect { terminal.window?.makeFirstResponder(terminal) }
+                if focusOnConnect { terminal.requestFocusWhenAttached() }
                 #endif
             } catch {
                 guard !Task.isCancelled, self.generation == current else { return }
@@ -416,59 +416,5 @@ final class TerminalConnectionDriver {
                 try? await client.pingPeer(nodeID: peerNodeID, preferCached: preferCached, maxAgeMs: maxAgeMs, timeout: 3)
             }
         )
-    }
-
-    func handleNetworkOrWakeChange(
-        terminal: SSHShellView,
-        settleDelay: Duration = .milliseconds(3_500),
-        isConnected: @escaping @MainActor () -> Bool,
-        onBroken: @escaping @MainActor (_ message: String) -> Void
-    ) {
-        guard isConnected() else { return }
-        if isPeerDirect {
-            guard !terminal.isSessionRunning else { return }
-            stopLatencyMonitoring()
-            terminal.acceptsShellInput = false
-            onBroken("网络变化或休眠导致直连终端中断，按回车重连。")
-            return
-        }
-        if let activeInProcess = inProcessSession {
-            scheduleWakeLivenessCheck(terminal: terminal, settleDelay: settleDelay, isConnected: isConnected, onBroken: onBroken) {
-                (await activeInProcess.measureRTT(timeoutMs: 3_000)) != nil
-            }
-        } else if let activeHandle = nativeHandle {
-            scheduleWakeLivenessCheck(terminal: terminal, settleDelay: settleDelay, isConnected: isConnected, onBroken: onBroken) {
-                (await activeHandle.measureRTT(timeoutMs: 3_000)) != nil
-            }
-        } else if let currentConnection = connection {
-            scheduleWakeLivenessCheck(terminal: terminal, settleDelay: settleDelay, isConnected: isConnected, onBroken: onBroken) {
-                await currentConnection.checkAlive()
-            }
-        }
-    }
-
-    private func scheduleWakeLivenessCheck(
-        terminal: SSHShellView,
-        settleDelay: Duration,
-        isConnected: @escaping @MainActor () -> Bool,
-        onBroken: @escaping @MainActor (_ message: String) -> Void,
-        probeAlive: @escaping @MainActor () async -> Bool
-    ) {
-        let expectedGeneration = generation
-        wakeCheckTask?.cancel()
-        wakeCheckTask = Task { @MainActor [weak self] in
-            if settleDelay > .zero {
-                do { try await Task.sleep(for: settleDelay) } catch { return }
-            }
-            guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-            let transportAlive = await probeAlive()
-            guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-            guard !(transportAlive && terminal.isSessionRunning) else { return }
-            self.stopLatencyMonitoring()
-            terminal.acceptsShellInput = false
-            terminal.stopActiveSession()
-            self.disconnectActiveConnection()
-            onBroken("网络变化或休眠导致会话中断，按回车重连。")
-        }
     }
 }

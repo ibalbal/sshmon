@@ -7,10 +7,10 @@ extension SSHTerminalSession {
 
     var tabActivitySubtitle: String {
         TerminalTitleResolver.tabActivitySubtitle(
-            status: status,
-            hasStarted: hasStarted,
+            status: tabState.status,
+            hasStarted: canvasState.hasStarted,
             activityState: tabActivityState,
-            activeCommand: activeCommand,
+            activeCommand: tabState.activeCommand,
             compactDirectoryLabel: compactDirectoryLabel
         )
     }
@@ -37,13 +37,13 @@ extension SSHTerminalSession {
             || !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
             || oscTitleHint != .none
         return TerminalTitleResolver.tabDisplayLabel(
-            status: status,
-            hasStarted: hasStarted,
+            status: tabState.status,
+            hasStarted: canvasState.hasStarted,
             instanceNumber: instanceNumber,
             tabServerTitle: tabServerTitle,
-            activeCommand: activeCommand,
-            foregroundMode: foregroundMode,
-            inAlternateScreen: inAlternateScreen,
+            activeCommand: tabState.activeCommand,
+            foregroundMode: tabState.foregroundMode,
+            inAlternateScreen: tabState.inAlternateScreen,
             isConfirmedInteractiveCLI: isConfirmedInteractiveCLI,
             compactDirectoryLabel: compactDirectoryLabel,
             ordinal: ordinal,
@@ -373,7 +373,7 @@ extension SSHTerminalSession {
     func returnToLatest() {
         terminal.returnToLatest()
         updateViewport(offset: 0, newOutput: false)
-        terminal.window?.makeFirstResponder(terminal)
+        terminal.requestFocusWhenAttached()
     }
 
     func updateViewport(offset: Int, newOutput: Bool) {

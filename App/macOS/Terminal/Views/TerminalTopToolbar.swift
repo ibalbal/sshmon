@@ -211,25 +211,24 @@ struct TerminalTopToolbar: View {
             lineSeparator.frame(width: 1, height: 14)
 
             HStack(spacing: 2) {
-                if !activeSession.isDemo && activeSession.status != .connected && activeSession.status != .preview {
-                    TerminalConnectionActionButton(
-                        session: activeSession,
-                        mint: mint,
-                        secondary: secondary,
-                        connect: connect
-                    )
-                }
+                TerminalTopToolbarConnectionSlot(
+                    session: activeSession,
+                    mint: mint,
+                    secondary: secondary,
+                    connect: connect
+                )
 
-                Button(action: activeSession.findInOutput) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .disabled(!activeSession.hasStarted)
-                .help("查找输出（⌘F）")
-                .accessibilityLabel("查找终端输出")
+                TerminalFindActionButton(
+                    session: activeSession,
+                    secondary: secondary
+                )
 
-                splitMenu
+                TerminalSplitMenuButton(
+                    activeSession: activeSession,
+                    splitContainer: splitContainer,
+                    mint: mint,
+                    secondary: secondary
+                )
 
                 Button(action: toggleSFTP) {
                     Image(systemName: sftpExpanded ? "folder.fill" : "folder")
@@ -239,7 +238,14 @@ struct TerminalTopToolbar: View {
                 .help(sftpExpanded ? "收起 SFTP 文件面板" : "打开此服务器的 SFTP 文件管理")
                 .accessibilityLabel(sftpExpanded ? "收起 SFTP 文件面板" : "打开 SFTP 文件面板")
 
-                appearanceMenu
+                TerminalAppearanceMenuButton(
+                    session: session,
+                    activeSession: activeSession,
+                    mint: mint,
+                    secondary: secondary,
+                    openTabInCurrentDirectory: openTabInCurrentDirectory,
+                    connect: connect
+                )
 
                 if !isStandardWindow || sftpExpanded {
                     Button(action: collapse) {

@@ -1,9 +1,11 @@
 import AppKit
 import Foundation
-import QuartzCore
 import SwiftUI
 import SwiftTerm
 
+/// Isolates the mounted `TerminalContainer` from parent SwiftUI invalidations and reuses
+/// a single persistent container across tab switches (`install(terminal:)` swaps cleanly
+/// without tearing down/recreating the host `NSView` + `CALayer`).
 struct TerminalEmulatorSurface: View, Equatable {
     let sessionID: UUID
     let view: SSHShellView
@@ -14,6 +16,5 @@ struct TerminalEmulatorSurface: View, Equatable {
 
     var body: some View {
         TerminalEmulator(view: view)
-            .id(sessionID)
     }
 }

@@ -8,7 +8,8 @@ struct TerminalConnectionActionButton: View {
     @State private var hovered = false
 
     var body: some View {
-        switch session.status {
+        let currentStatus = session.tabState.status
+        switch currentStatus {
         case .connecting:
             Button { session.stopSinglePane() } label: {
                 if hovered {
@@ -36,7 +37,7 @@ struct TerminalConnectionActionButton: View {
         case .ended, .failed:
             Button(action: connect) {
                 Image(systemName: hovered ? "powerplug.fill" : "nosign")
-                    .foregroundStyle(hovered ? mint : (session.status == .failed ? .red : .orange))
+                    .foregroundStyle(hovered ? mint : (currentStatus == .failed ? .red : .orange))
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .onHover { hovered = $0 }

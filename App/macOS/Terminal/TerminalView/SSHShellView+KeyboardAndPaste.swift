@@ -225,6 +225,9 @@ extension SSHShellView {
                 }
             }
         }
+        if !mods.contains(.command) {
+            resetCursorBlink()
+        }
         superKeyDown(event)
     }
 
@@ -305,7 +308,7 @@ extension SSHShellView {
         } else {
             sendSessionBytes(Array(normalized.utf8))
         }
-        window?.makeFirstResponder(self)
+        requestFocusWhenAttached()
     }
 
     static func shellEscapePath(_ raw: String) -> String {

@@ -13,10 +13,6 @@ struct TerminalBottomStatusBar: View {
     let lineSeparator: Color
     let reduceMotion: Bool
 
-    private var activityState: SSHTerminalSession.TabActivityState {
-        session.tabActivityState
-    }
-
     var body: some View {
         HStack(spacing: 8) {
             SSHLightningStatusIndicator(
@@ -46,7 +42,11 @@ struct TerminalBottomStatusBar: View {
             Spacer(minLength: 6)
 
             HStack(spacing: 8) {
-                foregroundActivityStatusPill
+                TerminalActivityStatusPill(
+                    tabState: session.tabState,
+                    mint: mint,
+                    secondary: secondary
+                )
 
                 if splitPaneCount > 1 {
                     HStack(spacing: 3) {
@@ -59,15 +59,15 @@ struct TerminalBottomStatusBar: View {
                     .fixedSize(horizontal: true, vertical: false)
                 }
 
-                if session.historyOffset > 0 {
-                    Text("历史 · 距最新 \(session.historyOffset) 行")
-                        .foregroundStyle(mint)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                if session.hasStarted {
-                    TerminalDimensionsReadout(dimensionsState: session.dimensionsState)
-                }
+                TerminalScrollOffsetReadout(
+                    overlayState: session.overlayState,
+                    mint: mint
+                )
+
+                TerminalBottomDimensionsSlot(
+                    canvasState: session.canvasState,
+                    dimensionsState: session.dimensionsState
+                )
             }
         }
         .font(.system(size: 10))
@@ -77,12 +77,17 @@ struct TerminalBottomStatusBar: View {
         .overlay(alignment: .top) { lineSeparator.frame(height: 0.5) }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: monitorCollapsed)
     }
+}
 
-    @ViewBuilder
-    private var foregroundActivityStatusPill: some View {
-        let state = activityState
+private struct TerminalActivityStatusPill: View {
+    let tabState: TerminalTabState
+    let mint: Color
+    let secondary: Color
+
+    var body: some View {
+        let state = tabState.activityState
         let tint = state.accentTint(mint: mint)
-        let suffix = SSHTerminalSession.TabActivityState.commandSuffix(for: session.activeCommand)
+        let suffix = SSHTerminalSession.TabActivityState.commandSuffix(for: tabState.activeCommand)
 
         switch state {
         case .runningCommand:
@@ -128,6 +133,31 @@ struct TerminalBottomStatusBar: View {
 
         case .unstarted, .connecting, .abnormal:
             EmptyView()
+        }
+    }
+}
+
+private struct TerminalScrollOffsetReadout: View {
+    let overlayState: SSHTerminalSession.ViewportOverlayState
+    let mint: Color
+
+    var body: some View {
+        if overlayState.historyOffset > 0 {
+            Text("历史 · 距最新 \(overlayState.historyOffset) 行")
+                .foregroundStyle(mint)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+}
+
+private struct TerminalBottomDimensionsSlot: View {
+    let canvasState: SSHTerminalSession.CanvasViewState
+    let dimensionsState: SSHTerminalSession.ViewportDimensionsState
+
+    var body: some View {
+        if canvasState.hasStarted {
+            TerminalDimensionsReadout(dimensionsState: dimensionsState)
         }
     }
 }

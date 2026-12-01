@@ -26,10 +26,13 @@ extension SSHShellView {
             return
         }
         if event.hasPreciseScrollingDeltas {
+            let began = event.phase == .began || event.momentumPhase == .began
+            let ended = event.phase == .ended || event.phase == .cancelled
+                || event.momentumPhase == .ended || event.momentumPhase == .cancelled
             smoothScroll(
                 pixelDeltaY: event.scrollingDeltaY,
-                began: event.phase == .began,
-                ended: event.phase == .ended || event.momentumPhase == .ended
+                began: began,
+                ended: ended
             )
             showScrollIndicator()
             fadeScrollIndicator()

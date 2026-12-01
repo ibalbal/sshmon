@@ -1,8 +1,50 @@
 import Foundation
 import SwiftUI
 
-extension TerminalTopToolbar {
-    var splitMenu: some View {
+/// Isolated connection action slot so `TerminalTopToolbar` never observes `activeSession.status`.
+struct TerminalTopToolbarConnectionSlot: View {
+    let session: SSHTerminalSession
+    let mint: Color
+    let secondary: Color
+    let connect: () -> Void
+
+    var body: some View {
+        if !session.isDemo && session.tabState.status != .connected && session.tabState.status != .preview {
+            TerminalConnectionActionButton(
+                session: session,
+                mint: mint,
+                secondary: secondary,
+                connect: connect
+            )
+        }
+    }
+}
+
+/// Isolated find button observing only `canvasState.hasStarted`.
+struct TerminalFindActionButton: View {
+    let session: SSHTerminalSession
+    let secondary: Color
+
+    var body: some View {
+        Button(action: session.findInOutput) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(secondary)
+        }
+        .buttonStyle(MonitorControlStyle(icon: true))
+        .disabled(!session.canvasState.hasStarted)
+        .help("查找输出（⌘F）")
+        .accessibilityLabel("查找终端输出")
+    }
+}
+
+/// Isolated split menu button so split-tree state mutations only re-evaluate this control.
+struct TerminalSplitMenuButton: View {
+    let activeSession: SSHTerminalSession
+    let splitContainer: TerminalSplitContainer
+    let mint: Color
+    let secondary: Color
+
+    var body: some View {
         Menu {
             Button {
                 _ = splitContainer.split(axis: .horizontal, from: activeSession.id)
@@ -49,25 +91,39 @@ extension TerminalTopToolbar {
         .help("终端分屏（⌘D 向右分屏 / ⌘⇧D 向下分屏）")
         .accessibilityLabel("终端分屏菜单")
     }
+}
 
-    var appearanceMenu: some View {
+/// Isolated appearance/session menu so 5-12s RTT ticks and direct-upgrade state changes
+/// never invalidate `TerminalTopToolbar` or diff the tab strip.
+struct TerminalAppearanceMenuButton: View {
+    let session: SSHTerminalSession
+    let activeSession: SSHTerminalSession
+    let mint: Color
+    let secondary: Color
+    let openTabInCurrentDirectory: (UUID) -> Void
+    let connect: () -> Void
+
+    var body: some View {
+        let activeTabState = activeSession.tabState
+        let activeOverlay = activeSession.overlayState
+        let activeCanvas = activeSession.canvasState
         Menu {
-            if activeSession.status == .connected || activeSession.status == .connecting {
-                let statusPrefix = AppLanguageStore.shared.tr(activeSession.status == .connecting ? "正在连接" : "已连接")
+            if activeTabState.status == .connected || activeTabState.status == .connecting {
+                let statusPrefix = AppLanguageStore.shared.tr(activeTabState.status == .connecting ? "正在连接" : "已连接")
                 let linkKind = activeSession.localizedLinkModeText
-                let rttSuffix = activeSession.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
+                let rttSuffix = activeTabState.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
                 Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")
                 if activeSession.isRelayFallback && activeSession.canTriggerDirectUpgrade {
                     Button {
                         activeSession.triggerDirectUpgrade()
                     } label: {
-                        if case .upgrading = activeSession.directUpgradePhase {
+                        if case .upgrading = activeOverlay.directUpgradePhase {
                             Label("正在升级协议…", systemImage: "arrow.triangle.2.circlepath")
                         } else {
                             Label("升级直连", systemImage: "arrow.up.right.circle")
                         }
                     }
-                    .disabled(activeSession.directUpgradePhase == .upgrading)
+                    .disabled(activeOverlay.directUpgradePhase == .upgrading)
                 }
                 Button {
                     openTabInCurrentDirectory(session.id)
@@ -85,7 +141,7 @@ extension TerminalTopToolbar {
                     Label("重新连接终端", systemImage: "bolt.fill")
                 }
                 Divider()
-            } else if activeSession.status == .preview {
+            } else if activeTabState.status == .preview {
                 Button {
                     openTabInCurrentDirectory(session.id)
                 } label: {
@@ -100,7 +156,7 @@ extension TerminalTopToolbar {
                     } label: {
                         HStack {
                             Text(item.title)
-                            if session.colorTheme == item {
+                            if session.canvasState.colorTheme == item {
                                 Image(systemName: "checkmark")
                             }
                         }
@@ -125,7 +181,7 @@ extension TerminalTopToolbar {
             Button("缩小字号  ⌘−") { session.changeFont(by: -1) }
             Button("恢复默认字号 (\(Int(SSHTerminalAppearance.defaultFontSize))pt)  ⌘0", action: session.resetFont)
             Toggle("GPU 硬件加速渲染 (Metal)", isOn: Binding(
-                get: { session.metalRendererEnabled },
+                get: { session.canvasState.metalRendererEnabled },
                 set: { enabled in
                     session.setMetalRendererEnabled(enabled)
                 }
@@ -202,10 +258,10 @@ extension TerminalTopToolbar {
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(activeSession.colorTheme == .adaptive ? secondary : mint)
+                .foregroundStyle(activeCanvas.colorTheme == .adaptive ? secondary : mint)
                 .frame(width: 24, height: 24)
                 .overlay(alignment: .bottomTrailing) {
-                    if activeSession.status == .connected {
+                    if activeTabState.status == .connected {
                         Circle()
                             .fill(mint)
                             .frame(width: 5, height: 5)

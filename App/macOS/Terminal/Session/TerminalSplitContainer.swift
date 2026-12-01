@@ -238,8 +238,8 @@ final class TerminalSplitContainer {
         if let target = session(for: sessionID) {
             target.markRead()
             syncFocusFlags()
-            if makeFirstResponder, let window = target.terminal.window, window.firstResponder !== target.terminal {
-                window.makeFirstResponder(target.terminal)
+            if makeFirstResponder {
+                target.terminal.requestFocusWhenAttached()
             }
         }
     }

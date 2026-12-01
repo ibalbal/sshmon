@@ -7,8 +7,8 @@ extension SSHShellView {
 
     func returnToLatest() {
         scrollAccumulator.reset()
-        scroll(toPosition: 1)
-        subRowPixelOffset = 0
+        pendingSyncNewOutput = false
+        scrollToBottom()
         notifyViewport()
     }
 
@@ -72,7 +72,7 @@ extension SSHShellView {
             let pending = self.pendingNewOutput; self.pendingNewOutput = false
             let currentDist = self.scrollbackDistance
             self.lastNotifiedScrollback = currentDist
-            self.viewportChanged?(currentDist, pending)
+            self.viewportChanged?(currentDist, currentDist > 0 && pending)
         }
     }
 }

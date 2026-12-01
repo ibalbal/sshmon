@@ -15,7 +15,9 @@ extension SSHTerminalSession {
         let targetWidth = max(200, floor(paneWidth - 24))
         let targetHeight = max(80, floor(windowSize.height - 72))
         let targetFrame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
-        if terminal.frame.size != targetFrame.size {
+        // Only pre-size unattached terminals before initial mount; once mounted inside
+        // `TerminalContainer`, `TerminalContainer.layout()` is the single source of truth for frame geometry.
+        if terminal.superview == nil, terminal.frame.size != targetFrame.size {
             terminal.frame = targetFrame
             refreshDimensions()
         }
@@ -35,6 +37,10 @@ extension SSHTerminalSession {
 
     func activate(in window: NSWindow, focus: Bool = false) {
         hasStarted = true
+        let initialTargetPane = splitContainer.activeSession(fallback: self)
+        if focus {
+            initialTargetPane.terminal.requestFocusWhenAttached()
+        }
         if focus && isPresented && window.isVisible {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -48,14 +54,19 @@ extension SSHTerminalSession {
                 pane.refreshDimensions()
                 if pane.isDemo {
                     pane.showPreview()
+                    pane.terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
                 } else {
-                    if pane.status == .connected { pane.didConnect?() }
+                    if pane.status == .connected {
+                        pane.didConnect?()
+                        pane.terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
+                        pane.terminal.syncPtyWindowSizeIfNeeded()
+                    }
                     pane.start(focusOnConnect: false)
                 }
             }
             let targetPane = self.splitContainer.activeSession(fallback: self)
-            if focus && (targetPane.isDemo || targetPane.status == .connected || targetPane.terminal.window === window) {
-                window.makeFirstResponder(targetPane.terminal)
+            if focus {
+                targetPane.terminal.requestFocusWhenAttached()
             }
         }
     }
@@ -103,7 +114,9 @@ extension SSHTerminalSession {
         status = .connecting
         message = ""
         terminal.acceptsShellInput = false
+        terminal.resetSyncedPtyDimensions()
         if wasEndedOrFailed {
+            terminal.resetTerminalModesPreservingHistory()
             let reconnectLabel = fromAutoReconnect ? "正在自动重连" : "正在重新连接"
             terminal.feed(text: "\r\n\u{1b}[90m─── \(reconnectLabel) \(cleanLabel(server.displayName)) ───\u{1b}[0m\r\n")
         }
@@ -117,19 +130,29 @@ extension SSHTerminalSession {
                 self.cancelAutoReconnectState()
                 self.status = .connected
                 self.terminal.acceptsShellInput = true
+                self.terminal.syncPtyWindowSizeIfNeeded()
                 self.startLatencyMonitoring()
                 self.startAntiIdleIfNeeded()
                 self.didConnect?()
                 self.flushQueuedCommandIfNeeded()
                 self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
+                if fromAutoReconnect && self.isPresented,
+                   let window = self.terminal.window, window.isKeyWindow {
+                    self.terminal.requestFocusWhenAttached()
+                }
                 if credentialWarning {
                     self.message = "已连接；凭据未能保存到钥匙串。"
                 }
             },
             onLinkTypeChanged: { [weak self] linkType in
                 guard let self else { return }
-                if self.meshLinkType != linkType {
+                let previousLink = self.meshLinkType
+                if previousLink != linkType {
                     self.meshLinkType = linkType
+                    if previousLink != .disconnected && linkType != .disconnected {
+                        self.terminal.syncPtyWindowSizeIfNeeded(force: true)
+                        self.terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
+                    }
                 }
             },
             onFailed: { [weak self] cleanedMessage in
@@ -196,7 +219,9 @@ extension SSHTerminalSession {
         activityMachine.resetForLifecycle()
         syncActivityMachineToTabState()
         pendingMultilinePaste = nil
+        terminal.cancelPendingFocusRequest()
         terminal.cancelPendingResizeWork()
+        terminal.resetSyncedPtyDimensions()
         connectionDriver.cancelAll(terminateTerminal: terminal)
         if !isDemo { status = hasStarted ? .ended : .idle }
         reconcileActivityTransition()
@@ -276,6 +301,29 @@ extension SSHTerminalSession {
         return fatalKeywords.contains { lower.contains($0) }
     }
 
+    /// Anti-idle NUL keepalive is strictly restricted to idle normal shell prompts so it never
+    /// injects stray `0x00` (`Ctrl+Space`) bytes into normal-screen AI CLIs (Claude Code / Gemini CLI).
+    var canSendShellAntiIdleKeepalive: Bool {
+        guard status == .connected,
+              terminal.acceptsShellInput,
+              !terminal.isAlternateScreen,
+              !isStreamingOutput,
+              foregroundMode == .shellPrompt,
+              !activityMachine.isInteractiveSessionContext,
+              !terminal.isCursorHidden else {
+            return false
+        }
+        let term = terminal.getTerminal()
+        guard term.keyboardEnhancementFlags.isEmpty,
+              term.mouseMode == .off,
+              !term.isSynchronizedOutputActive else {
+            return false
+        }
+        let typingIdle = terminal.lastUserTypingAt.map { ContinuousClock.now - $0 >= .seconds(55) } ?? true
+        let outputIdle = terminal.lastLiveOutputAt.map { ContinuousClock.now - $0 >= .seconds(55) } ?? true
+        return typingIdle && outputIdle
+    }
+
     func startAntiIdleIfNeeded() {
         stopAntiIdle()
         guard !isDemo, antiIdleEnabled, status == .connected else { return }
@@ -288,10 +336,8 @@ extension SSHTerminalSession {
             while let self, !Task.isCancelled, self.antiIdleToken == token, self.antiIdleEnabled, self.status == .connected {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 guard !Task.isCancelled, self.antiIdleToken == token, self.antiIdleEnabled, self.status == .connected else { return }
-                guard self.terminal.acceptsShellInput, !self.terminal.isAlternateScreen, !self.isStreamingOutput else { continue }
-                let idleEnough = self.terminal.lastUserTypingAt.map { ContinuousClock.now - $0 >= .seconds(55) } ?? true
-                if idleEnough {
-                    self.terminal.sendSessionBytes([0x00])
+                if self.canSendShellAntiIdleKeepalive {
+                    self.terminal.sendKeepaliveBytes([0x00])
                 }
             }
         }
@@ -341,6 +387,8 @@ extension SSHTerminalSession {
                 self.status = .failed
                 self.message = reason
                 self.remoteDirectory = ""
+                self.terminal.resetSyncedPtyDimensions()
+                self.terminal.resetTerminalModesPreservingHistory()
                 self.terminal.feed(text: "\r\n\u{1b}[90m连接已中断。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
                 if self.autoReconnectEnabled && !self.userInitiatedStop {
                     self.scheduleAutoReconnect(nextAttempt: 1)
@@ -397,7 +445,9 @@ extension SSHTerminalSession {
         message = exitCode == 0 ? "" : "SSH 会话已中断，输出已保留。"
         terminal.acceptsShellInput = false
         terminal.cancelPendingResizeWork()
+        terminal.resetSyncedPtyDimensions()
         connectionDriver.disconnectActiveConnection()
+        terminal.resetTerminalModesPreservingHistory()
         terminal.feed(text: "\r\n\u{1b}[90m会话已结束。按回车键或点击右上角重新连接。\u{1b}[0m\r\n")
         reconcileActivityTransition()
         if !isDemo && !userInitiatedStop && exitCode != 0 && autoReconnectEnabled {

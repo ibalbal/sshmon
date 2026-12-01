@@ -38,12 +38,29 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     func sendSessionBytes(_ data: ArraySlice<UInt8>) {
         guard acceptsShellInput, !data.isEmpty else { return }
+        if scrollbackDistance > 0 || getTerminal().isUserScrolling || subRowPixelOffset > 0.01 {
+            returnToLatest()
+        }
         send(source: self, data: data)
     }
 
     func sendSessionBytes(_ bytes: [UInt8]) {
         guard !bytes.isEmpty else { return }
         sendSessionBytes(bytes[...])
+    }
+
+    /// Sends low-level keepalive bytes (e.g., shell anti-idle) without perturbing
+    /// user typing timestamps or snapping a manually scrolled viewport.
+    func sendKeepaliveBytes(_ bytes: [UInt8]) {
+        guard acceptsShellInput, !bytes.isEmpty else { return }
+        outgoingDataObserver?(bytes[...])
+        if let cb = inProcessCallbacks, cb.isRunning() {
+            cb.sendData(bytes)
+            return
+        }
+        if process.running {
+            process.send(data: bytes[...])
+        }
     }
 
     func receiveInProcessOutput(_ bytes: [UInt8]) {
@@ -87,6 +104,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var connectionMenuAction: (() -> (title: String, action: () -> Void)?)?
     var appearanceChanged: (() -> Void)?
     var windowAttachmentChanged: ((Bool) -> Void)?
+    var windowKeyFocusChanged: ((Bool) -> Void)?
     var didBecomeFirstResponder: (() -> Void)?
     var splitRightRequested: (() -> Void)?
     var splitDownRequested: (() -> Void)?
@@ -104,11 +122,20 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var clipboard: any TerminalClipboard = SystemTerminalClipboard.shared
 
     private(set) var lastUserTypingAt: ContinuousClock.Instant?
-    private(set) var isCursorHidden = false
+    private(set) var lastLiveOutputAt: ContinuousClock.Instant?
     private(set) var typedPromptBuffer = ""
+
+    /// Authoritative cursor-hidden state sourced directly from SwiftTerm (never drifts on resets/sync frames).
+    var isCursorHidden: Bool {
+        getTerminal().isCursorHidden
+    }
 
     func markUserTyping(_ instant: ContinuousClock.Instant?) {
         lastUserTypingAt = instant
+    }
+
+    func markLiveOutputReceived(_ instant: ContinuousClock.Instant = .now) {
+        lastLiveOutputAt = instant
     }
 
     func mutateTypedPromptBuffer(_ mutate: (inout String) -> Void) {
@@ -155,8 +182,14 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     #endif
     var simulateRunningProcessForWinSizeTesting = false
     var winSizeApplyCountForTesting = 0
+    var surfaceActivationRefreshCountForTesting = 0
     var onPtyWindowSizeAppliedForTesting: ((winsize) -> Void)?
     var hasPendingWinSizeForTesting: Bool { resizeWorkItems.pendingWinSize != nil }
+    var lastSyncedPtyDimensions: (cols: Int, rows: Int)?
+    var pendingFocusOnAttach = false
+    var lastAppliedBackingScaleFactor: CGFloat = 0
+    var windowObservers: [NotificationObserverToken] = []
+    var pendingSyncNewOutput = false
     var isLiveResizeHUDVisible: Bool {
         guard let pill = liveResizeHUDView else { return false }
         return !pill.isHidden && pill.alphaValue > 0.01
@@ -176,7 +209,15 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var geometryHolds = 0
     var geometrySuspended: Bool { geometryHolds > 0 }
     func beginGeometryTransition() { geometryHolds += 1 }
-    func endGeometryTransition() { geometryHolds = max(0, geometryHolds - 1) }
+    func endGeometryTransition() {
+        let wasSuspended = geometryHolds > 0
+        geometryHolds = max(0, geometryHolds - 1)
+        if wasSuspended && geometryHolds == 0 {
+            superview?.needsLayout = true
+            superview?.layoutSubtreeIfNeeded()
+            syncPtyWindowSizeIfNeeded()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -232,6 +273,8 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted {
+            pendingFocusOnAttach = false
+            resetCursorBlink()
             didBecomeFirstResponder?()
         }
         return accepted
@@ -239,10 +282,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
-            registerForDraggedTypes([.fileURL, .string])
-        }
-        windowAttachmentChanged?(window != nil)
+        handleViewDidMoveToWindow()
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -275,7 +315,9 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         super.synchronizedOutputChanged(source: source, active: active)
         synchronizedOutputActiveChanged?(active)
         if !active {
-            notifyViewport()
+            let hadPendingNewOutput = pendingSyncNewOutput
+            pendingSyncNewOutput = false
+            notifyViewport(newOutput: hadPendingNewOutput || (scrollbackDistance > 0 && pendingNewOutput))
         }
     }
 
@@ -287,15 +329,14 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func bufferActivated(source: Terminal) {
         super.bufferActivated(source: source)
         alternateScreenChanged?(isAlternateScreen)
+        notifyViewport()
     }
 
     override func showCursor(source: Terminal) {
-        isCursorHidden = false
         super.showCursor(source: source)
     }
 
     override func hideCursor(source: Terminal) {
-        isCursorHidden = true
         super.hideCursor(source: source)
     }
 
@@ -307,15 +348,24 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     override func dataReceived(slice: ArraySlice<UInt8>) {
-        let readingHistory = scrollbackDistance > 0
+        let readingHistory = scrollbackDistance > 0 || getTerminal().isUserScrolling
+        if !slice.isEmpty {
+            markLiveOutputReceived()
+        }
         super.dataReceived(slice: slice)
         if !slice.isEmpty {
             outputActivityReceived?(slice.count, isAlternateScreen)
         }
-        guard !getTerminal().isSynchronizedOutputActive else { return }
+        if getTerminal().isSynchronizedOutputActive {
+            if !slice.isEmpty && (readingHistory || scrollbackDistance > 0) {
+                pendingSyncNewOutput = true
+            }
+            return
+        }
         let afterScrollback = scrollbackDistance
-        if readingHistory || afterScrollback != lastNotifiedScrollback {
-            notifyViewport(newOutput: readingHistory)
+        if readingHistory || afterScrollback > 0 || afterScrollback != lastNotifiedScrollback {
+            let hasFreshOutputWhileScrolled = !slice.isEmpty && (readingHistory || afterScrollback > 0)
+            notifyViewport(newOutput: hasFreshOutputWhileScrolled)
         }
     }
 

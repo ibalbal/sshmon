@@ -49,7 +49,7 @@ struct TerminalSplitTreeView: View {
         case .leaf(let paneSession):
             let isFocused = (splitContainer.focusedSessionID == paneSession.id)
             ZStack(alignment: .bottomTrailing) {
-                if paneSession.hasStarted {
+                if paneSession.canvasState.hasStarted {
                     TerminalEmulatorSurface(sessionID: paneSession.id, view: paneSession.terminal)
                         .equatable()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

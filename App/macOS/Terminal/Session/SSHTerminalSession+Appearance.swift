@@ -39,8 +39,10 @@ extension SSHTerminalSession {
             }
             do {
                 try terminal.setUseMetal(true)
+                terminal.performSurfaceActivationRefresh(forceFullRedraw: true)
             } catch {
                 try? terminal.setUseMetal(false)
+                terminal.performSurfaceActivationRefresh(forceFullRedraw: true)
                 if message.isEmpty {
                     message = "Metal 硬件渲染不可用，已自动回退 CoreGraphics。"
                 }
@@ -48,6 +50,7 @@ extension SSHTerminalSession {
         } else if terminal.isUsingMetalRenderer {
             do {
                 try terminal.setUseMetal(false)
+                terminal.performSurfaceActivationRefresh(forceFullRedraw: true)
             } catch {
                 // Already using CoreGraphics fallback
             }

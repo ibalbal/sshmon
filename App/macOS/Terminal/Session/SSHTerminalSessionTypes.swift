@@ -49,6 +49,30 @@ extension SSHTerminalSession {
         var rows = 24
     }
 
+    /// Isolates transient scroll/overlay/reconnect/paste UI state from tab strip & canvas structure.
+    /// Exposes coarse `isScrolledBack` separately from `historyOffset` so overlay pills do not
+    /// re-evaluate on every scrolled line while scrolling deep history.
+    @MainActor
+    @Observable
+    final class ViewportOverlayState {
+        var historyOffset = 0 {
+            didSet {
+                let scrolled = historyOffset > 0
+                if isScrolledBack != scrolled {
+                    isScrolledBack = scrolled
+                }
+            }
+        }
+        private(set) var isScrolledBack = false
+        var hasNewOutput = false
+        var canCopy = false
+        var copiedBannerVisible = false
+        var isAutoReconnecting = false
+        var autoReconnectAttempt = 0
+        var directUpgradePhase: DirectUpgradePhase = .idle
+        var pendingMultilinePaste: PendingMultilinePaste?
+    }
+
     static let busyTitleLeaseDurationMilliseconds = 15_000
     static let maxActiveCommandLength = TerminalTitleResolver.maxActiveCommandLength
     static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")

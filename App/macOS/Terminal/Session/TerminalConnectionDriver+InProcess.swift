@@ -68,11 +68,13 @@ extension TerminalConnectionDriver {
                     let currentCols = max(20, terminal.getTerminal().cols)
                     let currentRows = max(5, terminal.getTerminal().rows)
                     if currentCols != initialCols || currentRows != initialRows {
-                        _ = session?.resize(cols: currentCols, rows: currentRows)
+                        terminal.syncPtyWindowSizeIfNeeded(force: true)
+                    } else {
+                        terminal.lastSyncedPtyDimensions = (cols: initialCols, rows: initialRows)
                     }
                     onConnected(false)
                     if focusOnConnect {
-                        terminal.window?.makeFirstResponder(terminal)
+                        terminal.requestFocusWhenAttached()
                     }
                 }
             }

@@ -31,6 +31,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     let terminal: SSHShellView
     let canvasState: CanvasViewState
     let dimensionsState = ViewportDimensionsState()
+    let overlayState = ViewportOverlayState()
     let tabState = TerminalTabState()
 
     var status: Status {
@@ -60,9 +61,18 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         set { if dimensionsState.rows != newValue { dimensionsState.rows = newValue } }
     }
     var fontSize: CGFloat
-    var historyOffset = 0
-    var hasNewOutput = false
-    var canCopy = false
+    var historyOffset: Int {
+        get { overlayState.historyOffset }
+        set { if overlayState.historyOffset != newValue { overlayState.historyOffset = newValue } }
+    }
+    var hasNewOutput: Bool {
+        get { overlayState.hasNewOutput }
+        set { if overlayState.hasNewOutput != newValue { overlayState.hasNewOutput = newValue } }
+    }
+    var canCopy: Bool {
+        get { overlayState.canCopy }
+        set { if overlayState.canCopy != newValue { overlayState.canCopy = newValue } }
+    }
     var hasStarted = false {
         didSet {
             if canvasState.hasStarted != hasStarted {
@@ -83,11 +93,26 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var allowRightClickMouseReporting = false
     var autoReconnectEnabled = true
     var antiIdleEnabled = false
-    var copiedBannerVisible = false
-    var directUpgradePhase: DirectUpgradePhase = .idle
-    var isAutoReconnecting = false
-    var autoReconnectAttempt = 0
-    var pendingMultilinePaste: PendingMultilinePaste?
+    var copiedBannerVisible: Bool {
+        get { overlayState.copiedBannerVisible }
+        set { if overlayState.copiedBannerVisible != newValue { overlayState.copiedBannerVisible = newValue } }
+    }
+    var directUpgradePhase: DirectUpgradePhase {
+        get { overlayState.directUpgradePhase }
+        set { if overlayState.directUpgradePhase != newValue { overlayState.directUpgradePhase = newValue } }
+    }
+    var isAutoReconnecting: Bool {
+        get { overlayState.isAutoReconnecting }
+        set { if overlayState.isAutoReconnecting != newValue { overlayState.isAutoReconnecting = newValue } }
+    }
+    var autoReconnectAttempt: Int {
+        get { overlayState.autoReconnectAttempt }
+        set { if overlayState.autoReconnectAttempt != newValue { overlayState.autoReconnectAttempt = newValue } }
+    }
+    var pendingMultilinePaste: PendingMultilinePaste? {
+        get { overlayState.pendingMultilinePaste }
+        set { if overlayState.pendingMultilinePaste != newValue { overlayState.pendingMultilinePaste = newValue } }
+    }
     var colorTheme: TerminalColorTheme {
         didSet {
             if canvasState.colorTheme != colorTheme {
@@ -368,6 +393,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.appearanceChanged = { [weak self] in self?.refreshAppearance() }
         terminal.windowAttachmentChanged = { [weak self] attached in
             if attached { self?.applyMetalRendererPreference() }
+        }
+        terminal.windowKeyFocusChanged = { [weak self] focused in
+            guard let self else { return }
+            if self.inputFocused != focused {
+                self.inputFocused = focused
+            }
         }
         terminal.didBecomeFirstResponder = { [weak self] in
             guard let self else { return }

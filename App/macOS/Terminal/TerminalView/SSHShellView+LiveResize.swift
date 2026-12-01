@@ -14,13 +14,33 @@ extension SSHShellView {
         guard isPtyRunningForWinSize else { return }
         lastWinSizeSentNs = DispatchTime.now().uptimeNanoseconds
         var size = getWindowSize()
+        let cols = max(1, Int(size.ws_col))
+        let rows = max(1, Int(size.ws_row))
         if let cb = inProcessCallbacks, cb.isRunning() {
-            cb.resize(Int(size.ws_col), Int(size.ws_row))
+            cb.resize(cols, rows)
         } else if process.running {
             _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: process.childfd, windowSize: &size)
         }
+        lastSyncedPtyDimensions = (cols: cols, rows: rows)
         winSizeApplyCountForTesting &+= 1
         onPtyWindowSizeAppliedForTesting?(size)
+    }
+
+    /// Reconciles remote PTY dimensions against the current SwiftTerm grid when the session
+    /// connects, migrates links, re-attaches to a window, or exits a geometry transition.
+    func syncPtyWindowSizeIfNeeded(force: Bool = false) {
+        guard isPtyRunningForWinSize else { return }
+        let term = getTerminal()
+        let cols = max(1, term.cols)
+        let rows = max(1, term.rows)
+        if !force, let last = lastSyncedPtyDimensions, last.cols == cols, last.rows == rows {
+            return
+        }
+        applyPtyWindowSizeNow()
+    }
+
+    func resetSyncedPtyDimensions() {
+        lastSyncedPtyDimensions = nil
     }
 
     func flushPendingWindowSizeIfNeeded() {

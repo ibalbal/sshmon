@@ -111,7 +111,7 @@ struct SSHTerminalPane: View {
         }
         if target.isDemo {
             target.showPreview()
-            target.terminal.window?.makeFirstResponder(target.terminal)
+            target.terminal.requestFocusWhenAttached()
         } else if splitContainer.paneCount > 1 {
             // `activate` re-lays out and restarts every pane in the split tree; only
             // reconnect the pane the user clicked so manually stopped siblings stay stopped.
@@ -125,10 +125,8 @@ struct SSHTerminalPane: View {
 
     var body: some View {
         let focusedPane = activePaneSession
-        let singlePaneStarted = (focusedPane === session) ? canvasState.hasStarted : focusedPane.hasStarted
+        let singlePaneStarted = focusedPane.canvasState.hasStarted
         ZStack {
-            TerminalGlass(isDark: isDark)
-                .equatable()
             canvasColor
             VStack(spacing: 0) {
                 TerminalTopToolbar(

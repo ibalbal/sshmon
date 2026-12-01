@@ -272,7 +272,7 @@ enum SSHTerminalAppearance {
         terminal.selectedTextBackgroundColor = nsColor(palette.selection, alpha: palette.selectionAlpha)
         terminal.installColors(palette.ansi.map(ansiColor))
         (terminal.superview as? TerminalContainer)?.syncBackgroundColor()
-        terminal.setNeedsDisplay(terminal.bounds)
+        terminal.refreshDisplayForSurfaceActivation(forceFullRedraw: true)
     }
 
     static func swiftUICanvasColor(theme: TerminalColorTheme, appIsDark: Bool) -> NSColor {

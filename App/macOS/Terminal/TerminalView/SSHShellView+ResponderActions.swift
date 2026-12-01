@@ -107,9 +107,7 @@ extension SSHShellView {
     }
 
     func resetLocalTerminalState() {
-        // Soft reset DECSTR + disable stuck mouse reporting / bracketed paste / kitty flags
-        feed(text: "\u{1b}[!p\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l\u{1b}[?2004l\u{1b}[?25h")
-        selectNone()
+        resetTerminalModesPreservingHistory()
     }
 
     // MARK: - Context Menu & Main Menu Responder Actions

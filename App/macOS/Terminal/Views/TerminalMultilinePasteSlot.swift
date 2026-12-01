@@ -9,7 +9,7 @@ struct TerminalMultilinePasteSlot: View {
     let lineSeparator: Color
 
     var body: some View {
-        if let pending = session.pendingMultilinePaste {
+        if let pending = session.overlayState.pendingMultilinePaste {
             HStack(spacing: 8) {
                 Image(systemName: "doc.on.clipboard.fill")
                     .font(.system(size: 11))

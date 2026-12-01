@@ -15,15 +15,18 @@ struct SSHLightningStatusIndicator: View {
         Color(red: 0.98, green: 0.62, blue: 0.22)
     }
 
+    private var tabState: TerminalTabState { session.tabState }
+    private var overlayState: SSHTerminalSession.ViewportOverlayState { session.overlayState }
+
     private var isAbnormal: Bool {
-        !session.isDemo && (session.status == .failed || (session.hasStarted && session.status == .ended))
+        !session.isDemo && (tabState.status == .failed || (session.canvasState.hasStarted && tabState.status == .ended))
     }
     private var shouldBlinkAlert: Bool {
         !reduceMotion && isAbnormal
     }
 
     private var iconName: String {
-        switch session.status {
+        switch tabState.status {
         case .connected, .connecting, .preview:
             return "bolt.fill"
         case .ended, .failed:
@@ -34,9 +37,9 @@ struct SSHLightningStatusIndicator: View {
     }
 
     private var iconTint: Color {
-        if session.bellActive { return MonitorColor.text }
+        if tabState.bellActive { return MonitorColor.text }
         if isAbnormal { return .red }
-        switch session.status {
+        switch tabState.status {
         case .connected, .preview: return mint
         case .connecting: return .orange
         case .failed, .ended: return .red
@@ -65,7 +68,7 @@ struct SSHLightningStatusIndicator: View {
     }
 
     private var isShowingRelayAccent: Bool {
-        if case .upgrading = session.directUpgradePhase {
+        if case .upgrading = overlayState.directUpgradePhase {
             return true
         }
         return session.isRelayFallback
@@ -76,12 +79,12 @@ struct SSHLightningStatusIndicator: View {
             Image(systemName: iconName)
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(iconTint)
-                .scaleEffect(session.bellActive ? 1.25 : 1.0)
+                .scaleEffect(tabState.bellActive ? 1.25 : 1.0)
                 .opacity(shouldBlinkAlert ? (blinking ? 0.22 : 1.0) : 1.0)
                 .shadow(color: isAbnormal ? Color.red.opacity(shouldBlinkAlert && blinking ? 0.1 : 0.55) : .clear, radius: 2.5)
 
-            if session.status == .connected || session.status == .preview {
-                let ms = session.latencyMilliseconds
+            if tabState.status == .connected || tabState.status == .preview {
+                let ms = tabState.latencyMilliseconds
                 Text(ms.map { "\(min($0, 9999)) ms" } ?? "-- ms")
                     .monospacedDigit()
                     .fontWeight(.medium)
@@ -106,37 +109,37 @@ struct SSHLightningStatusIndicator: View {
 
                 directUpgradeStatusItem
 
-                if !session.remoteDirectory.isEmpty {
+                if !tabState.remoteDirectory.isEmpty {
                     Text("·")
                         .foregroundStyle(secondary.opacity(0.55))
-                    Text(session.remoteDirectory)
+                    Text(tabState.remoteDirectory)
                         .lineLimit(1)
                         .truncationMode(.head)
-                        .help(session.remoteDirectory)
+                        .help(tabState.remoteDirectory)
                 }
             } else {
                 Text(session.statusText)
                     .foregroundStyle(isAbnormal ? Color.red.opacity(0.92) : secondary)
                     .lineLimit(1)
-                if !session.message.isEmpty {
+                if !tabState.message.isEmpty {
                     Text("·")
-                    Text(session.message)
+                    Text(tabState.message)
                         .foregroundStyle(isAbnormal ? Color.red.opacity(0.85) : secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .help(session.message)
+                        .help(tabState.message)
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: session.directUpgradePhase)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: overlayState.directUpgradePhase)
         .onAppear { syncBlink() }
         .onChange(of: shouldBlinkAlert) { _, _ in syncBlink() }
-        .onChange(of: session.status) { _, _ in syncBlink() }
+        .onChange(of: tabState.status) { _, _ in syncBlink() }
     }
 
     @ViewBuilder
     private var linkModeText: some View {
-        if case .upgrading = session.directUpgradePhase {
+        if case .upgrading = overlayState.directUpgradePhase {
             Text("中继连通")
         } else {
             switch session.linkDisplayKind {
@@ -154,7 +157,7 @@ struct SSHLightningStatusIndicator: View {
 
     @ViewBuilder
     private var directUpgradeStatusItem: some View {
-        switch session.directUpgradePhase {
+        switch overlayState.directUpgradePhase {
         case .upgrading:
             HStack(spacing: 4) {
                 ProgressView()
@@ -245,6 +248,7 @@ private struct TerminalDirectUpgradeCapsuleStyle: ButtonStyle {
     let reduceMotion: Bool
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
+    @State private var cursorPushed = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -266,17 +270,21 @@ private struct TerminalDirectUpgradeCapsuleStyle: ButtonStyle {
             .opacity(isEnabled ? 1.0 : 0.55)
             .contentShape(Capsule())
             .onHover { hovering in
-                hovered = isEnabled && hovering
-                if isEnabled && hovering {
-                    NSCursor.pointingHand.set()
-                } else {
-                    NSCursor.arrow.set()
+                let activeHover = isEnabled && hovering
+                hovered = activeHover
+                if activeHover && !cursorPushed {
+                    NSCursor.pointingHand.push()
+                    cursorPushed = true
+                } else if !activeHover && cursorPushed {
+                    NSCursor.pop()
+                    cursorPushed = false
                 }
             }
             .onDisappear {
-                if hovered {
-                    hovered = false
-                    NSCursor.arrow.set()
+                hovered = false
+                if cursorPushed {
+                    NSCursor.pop()
+                    cursorPushed = false
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
