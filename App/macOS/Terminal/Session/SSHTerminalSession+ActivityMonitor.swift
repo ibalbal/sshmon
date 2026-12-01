@@ -60,6 +60,9 @@ extension SSHTerminalSession {
                 if self.activityMachine.screenSignal == .aiBusy {
                     return
                 }
+                guard self.activityMachine.isStreamingOutput || self.activityMachine.hasPendingInteractiveSubmit else {
+                    return
+                }
 
                 // Phase 2: Asymmetric hysteresis dwell before leaving `.runningCommand`.
                 let quietDeadline = self.activityMachine.quietMonitorDeadline

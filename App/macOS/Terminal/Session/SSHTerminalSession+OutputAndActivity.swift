@@ -239,8 +239,17 @@ extension SSHTerminalSession {
             hasUnreadOutput = true
         }
         let now = ContinuousClock.now
-        let screenUpdate = refreshScreenActivitySignal(force: false, now: now)
         let term = terminal.getTerminal()
+        let tuiModesOffInInteractiveCLI = !alternateScreen
+            && foregroundMode == .interactiveCLI
+            && term.keyboardEnhancementFlags.isEmpty
+            && !terminal.isCursorHidden
+            && term.mouseMode == .off
+            && activityMachine.screenSignal != .shellPromptReturn
+        let screenUpdate = refreshScreenActivitySignal(
+            force: tuiModesOffInInteractiveCLI,
+            now: now
+        )
         let burst = activityMachine.evaluateOutputBurst(
             byteCount: byteCount,
             alternateScreen: alternateScreen,
@@ -254,22 +263,41 @@ extension SSHTerminalSession {
         } else {
             syncActivityMachineToTabState()
         }
-        guard !burst.ignoredKeystrokeEcho, burst.shouldMonitorQuiet || activityMachine.needsQuietMonitoring else {
+        let recentlySubmittedCommand = activityMachine.lastCommandSubmittedAt.map {
+            now - $0 <= .seconds(2)
+        } ?? false
+        let mustMonitorEvenIfEcho = activityMachine.isStreamingOutput
+            || activityMachine.hasPendingInteractiveSubmit
+            || activityMachine.screenSignal == .shellPromptReturn
+            || screenUpdate.changed
+            || recentlySubmittedCommand
+        if burst.ignoredKeystrokeEcho {
+            guard mustMonitorEvenIfEcho else { return }
+            if screenUpdate.changed || activityMachine.screenSignal == .shellPromptReturn {
+                activityMachine.lastOutputActivityAt = now
+            }
+            ensureStreamQuietMonitorRunning()
+            return
+        }
+        guard burst.shouldMonitorQuiet || activityMachine.needsQuietMonitoring else {
             return
         }
         ensureStreamQuietMonitorRunning()
     }
 
     func handleInterruptSent() {
-        guard !terminal.isAlternateScreen else { return }
-        if foregroundMode == .interactiveCLI {
+        let isAlt = terminal.isAlternateScreen
+        let isInteractiveAI = (foregroundMode == .interactiveCLI && !isAlt)
+            || (isAlt && activityMachine.altScreenAICLIActive)
+        if isInteractiveAI {
             busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
             progressTimeoutToken = UUID(); progressTimeoutTask?.cancel(); progressTimeoutTask = nil
             activityMachine.handleInterruptInInteractiveCLI()
             reconcileActivityTransition()
-        } else {
-            resetToShellPrompt()
+            return
         }
+        guard !isAlt else { return }
+        resetToShellPrompt()
     }
 
     func looksLikeIdlePromptBeforeCursor() -> Bool {

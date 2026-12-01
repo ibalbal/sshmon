@@ -619,4 +619,112 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         XCTAssertEqual(session.tabActivityState, .interactiveIdle)
         XCTAssertTrue(session.hasCompletedUnreadTask)
     }
+
+    @MainActor
+    func testPreTypingWhileAIFinishesAndExitOrCtrlDWithRecentTypingNeverStickState() async throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "echo-edge", host: "demo.invalid", username: "deploy")
+        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
+        session.refreshDimensions()
+        session.showPreview()
+
+        func feedLive(_ text: String) {
+            session.terminal.receiveInProcessOutput(Array(text.utf8))
+        }
+
+        // Scenario A: User pre-types a follow-up character right before AI finishes its turn.
+        session.recordSubmittedCommandLine("deploy@echo-edge:~/repo$ codex")
+        feedLive("\u{1b}[2J\u{1b}[H\u{1b}[?25l\u{1b}[>1u› \r\n  ? for shortcuts                     100% context left")
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertEqual(session.tabActivityState, .interactiveIdle)
+
+        session.recordSubmittedCommandLine("› fix race")
+        feedLive(
+            "\u{1b}[?2026h\u{1b}[2J\u{1b}[H"
+            + String(repeating: "analyzing diff... ", count: 35) + "\r\n"
+            + "• Working (2s • esc to interrupt)\r\n\r\n"
+            + "› \r\n  ? for shortcuts\u{1b}[?2026l"
+        )
+        // Wait past Phase 1 (250ms) so `streamQuietTask` exits cleanly while `.aiBusy` holds `.runningCommand`.
+        try await Task.sleep(for: .milliseconds(340))
+        XCTAssertEqual(session.tabActivityState, .runningCommand)
+        XCTAssertNil(session.streamQuietTask)
+
+        // User pre-types while AI is finishing (`lastUserTypingAt` within 1.2s echo window).
+        session.terminal.markUserTyping(.now)
+        try await Task.sleep(for: .milliseconds(60))
+        feedLive(
+            "\u{1b}[?2026h\u{1b}[2J\u{1b}[HAll done!\r\n\r\n"
+            + "› next question\r\n  ? for shortcuts                     95% context left\u{1b}[?2026l"
+        )
+        // Must arm quiet monitor and settle cleanly to `.interactiveIdle` (never stuck in `.runningCommand`).
+        try await Task.sleep(for: .milliseconds(1_450))
+        XCTAssertEqual(
+            session.tabActivityState,
+            .interactiveIdle,
+            "Pre-typing right before AI turn finishes must not leave session stuck in .runningCommand"
+        )
+
+        // Scenario B1: `/exit` while `lastUserTypingAt` is still fresh (< 420ms) and no OSC 7/133 is emitted.
+        session.terminal.markUserTyping(.now)
+        session.recordSubmittedCommandLine("❯ /exit")
+        try await Task.sleep(for: .milliseconds(40))
+        feedLive("\u{1b}[<u\u{1b}[?25h\u{1b}[2J\u{1b}[Hdeploy@echo-edge:~/repo$ ")
+        try await Task.sleep(for: .milliseconds(380))
+        XCTAssertEqual(session.foregroundMode, .shellPrompt)
+        XCTAssertEqual(session.tabActivityState, .idlePrompt)
+        XCTAssertEqual(session.activeCommand, "")
+
+        // Scenario B2: `Ctrl-D` EOF exit from interactive CLI with `lastUserTypingAt` fresh AND within 150ms probe throttle.
+        session.recordSubmittedCommandLine("deploy@echo-edge:~/repo$ claude")
+        feedLive(
+            "\u{1b}[2J\u{1b}[H\u{1b}[?25l\u{1b}[>1u"
+            + "────────────────────────────────────────────\r\n"
+            + "❯ \r\n"
+            + "────────────────────────────────────────────\r\n"
+            + "  ? for shortcuts"
+        )
+        session.terminal.markUserTyping(.now)
+        feedLive("\u{1b}[<u\u{1b}[?25h\u{1b}[2J\u{1b}[Hdeploy@echo-edge:~/repo$ ")
+        try await Task.sleep(for: .milliseconds(380))
+        XCTAssertEqual(session.foregroundMode, .shellPrompt)
+        XCTAssertEqual(session.tabActivityState, .idlePrompt)
+    }
+
+    @MainActor
+    func testAltScreenAICLIInterruptClearsBusyWhilePlainVimStaysInteractiveTUI() {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "alt-ctrl-c", host: "demo.invalid", username: "deploy")
+
+        // 1. Alt-screen AI CLI (`opencode`): Ctrl+C must cancel busy/progress leases and drop to `.interactiveIdle`.
+        let aiAlt = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        aiAlt.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
+        aiAlt.refreshDimensions()
+        aiAlt.showPreview()
+
+        aiAlt.recordSubmittedCommandLine("deploy@alt-ctrl-c:~/repo$ opencode")
+        aiAlt.terminal.receiveInProcessOutput(Array("\u{1b}[?1049h\u{1b}[2J\u{1b}[H⠋ Generating response…   esc interrupt".utf8))
+        aiAlt.setTerminalTitle(source: aiAlt.terminal, title: "⠋ OC | Fix status bar")
+        aiAlt.handleProgressReport(Terminal.ProgressReport(state: .indeterminate, progress: nil))
+        XCTAssertTrue(aiAlt.inAlternateScreen)
+        XCTAssertEqual(aiAlt.tabActivityState, .runningCommand)
+        XCTAssertTrue(aiAlt.hasActiveBusyTitleLeaseForTesting)
+        XCTAssertTrue(aiAlt.oscProgressBusy)
+
+        aiAlt.handleInterruptSent()
+        XCTAssertTrue(aiAlt.inAlternateScreen)
+        XCTAssertFalse(aiAlt.hasActiveBusyTitleLeaseForTesting)
+        XCTAssertFalse(aiAlt.oscProgressBusy)
+        XCTAssertEqual(aiAlt.tabActivityState, .interactiveIdle)
+
+        // 2. Plain alt-screen TUI (`vim`): Ctrl+C must leave `.interactiveTUI` untouched.
+        let vimAlt = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        vimAlt.showPreview()
+        vimAlt.recordSubmittedCommandLine("deploy@alt-ctrl-c:~/repo$ vim main.swift")
+        vimAlt.terminal.receiveInProcessOutput(Array("\u{1b}[?1049h\u{1b}[2J\u{1b}[H~".utf8))
+        XCTAssertEqual(vimAlt.tabActivityState, .interactiveTUI)
+        vimAlt.handleInterruptSent()
+        XCTAssertEqual(vimAlt.tabActivityState, .interactiveTUI)
+    }
 }
