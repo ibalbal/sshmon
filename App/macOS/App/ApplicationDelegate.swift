@@ -100,9 +100,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if let index = CommandLine.arguments.firstIndex(of: "--shared-snapshot-directory"), index + 1 < CommandLine.arguments.count {
             sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
         }
+        #if SSHMON_MAS
         if !SSHMonMacApp.demoMode {
             MacInProcessCoreBridge.bootstrapIfNeeded()
         }
+        #endif
         let appModel = AppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
         model = appModel
         AppAppearanceStore.shared.apply()

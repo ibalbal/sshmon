@@ -367,6 +367,57 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     }
 
     @MainActor
+    func testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge() async throws {
+        _ = NSApplication.shared
+        let previousBackend = SSHInProcessCoreRegistry.shared.backend
+        SSHInProcessCoreRegistry.shared.backend = nil
+        defer { SSHInProcessCoreRegistry.shared.backend = previousBackend }
+
+        let suiteName = "com.sshmon.tests.direct.netd.\(UUID().uuidString)"
+        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sm-direct-engine-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let model = AppModel(
+            isDemo: false,
+            sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
+            autoLaunchMeshDaemon: true,
+            customDefaults: suiteDefaults,
+            initialServers: []
+        )
+        defer { Task { await model.shutdown() } }
+
+        #if SSHMON_MAS
+        XCTAssertTrue(model.meshController.usesInProcessEngine)
+        XCTAssertTrue(SSHInProcessCoreRegistry.shared.isAvailable)
+        #else
+        XCTAssertFalse(model.meshController.usesInProcessEngine,
+                       "Direct Developer ID build must use external non-sandboxed sshmon-netd so allowHostPTY works")
+        XCTAssertFalse(SSHInProcessCoreRegistry.shared.isAvailable,
+                       "Direct build must not auto-bootstrap sandboxed MacInProcessCoreBridge into global registry")
+        #endif
+
+        // Defense-in-depth: if an engine ever strips allowHostPTY back to false, surface an error banner.
+        let mockStatus = #"{"running":true,"loggedIn":true,"selfNodeId":"n1","selfPolicy":{"allowHostMetrics":true,"allowHostPTY":false,"actAsConnector":false}}"#
+        let restrictedBackend = MockMeshControlBackend(statusBodyJSON: mockStatus)
+        let controller = MeshDaemonController(
+            isDemo: false,
+            autoLaunchDaemon: false,
+            customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
+            customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
+            ipcClient: InProcessMeshIPCClient(backend: restrictedBackend),
+            defaults: suiteDefaults,
+            ownerAuthenticator: { _ in true }
+        )
+        await controller.updateSelfPolicy(MeshNodeSelfPolicy(allowHostMetrics: true, allowHostPTY: true, actAsConnector: false))
+        XCTAssertFalse(controller.status.selfPolicy.allowHostPTY)
+        XCTAssertTrue(controller.bannerIsError, "Refused allowHostPTY must display an error banner instead of silent success")
+    }
+
+    @MainActor
     private func waitUntilServerUpdateFinishes(_ model: AppModel) async {
         for _ in 0..<80 where model.isUpdatingServers { try? await Task.sleep(for: .milliseconds(10)) }
     }

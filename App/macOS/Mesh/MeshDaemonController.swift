@@ -192,7 +192,14 @@ final class MeshDaemonController {
             }
             self.stateDirectory = inprocDir
         } else {
-            self.stateDirectory = appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
+            let daemonDir = appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
+            if !isDemo {
+                MacInProcessCoreBridge.migrateLegacyMeshStateIfNeeded(
+                    into: daemonDir,
+                    legacyDir: MacInProcessCoreBridge.defaultStateDirectory()
+                )
+            }
+            self.stateDirectory = daemonDir
         }
 
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")?.trimmingCharacters(in: .whitespacesAndNewlines)

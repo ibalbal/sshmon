@@ -84,9 +84,11 @@ final class AppModel {
          initialServers: [ServerDefinition]? = nil) {
         self.isDemo = isDemo
         self.defaults = customDefaults
+        #if SSHMON_MAS
         if !isDemo && autoLaunchMeshDaemon && customMeshController == nil {
             MacInProcessCoreBridge.bootstrapIfNeeded()
         }
+        #endif
         panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : customDefaults)
         defaultPanelPreferences = panelPreferences.defaultPreferences
         services = MonitoringServices(isDemo: isDemo, sharedDirectory: sharedDirectory)

@@ -77,6 +77,11 @@ extension MeshDaemonController {
         do {
             let next = try await client.updateSelfPolicy(nextPolicy)
             applyStatus(next)
+            if nextPolicy.allowHostPTY && !next.selfPolicy.allowHostPTY {
+                setBanner("未能开启本机直连终端：当前组网引擎处于受限/沙盒模式，请使用完整版 sshmon-netd。", isError: true)
+                policyRefreshToken &+= 1
+                return
+            }
             setBanner("本机授信与内网入口策略已更新并实时同步。", isError: false)
             if next.selfPolicy.allowHostSSH {
                 Task { [weak self] in await self?.probeHostSSH() }
