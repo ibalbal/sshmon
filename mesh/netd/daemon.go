@@ -182,6 +182,7 @@ type Daemon struct {
 	sigConn             *websocket.Conn
 	sigLoopCancel       context.CancelFunc
 	signalConnected     atomic.Bool
+	needsServerResync   atomic.Bool
 	signalMetricsNs     atomic.Int64
 	signalMetricsWakeCh chan struct{}
 
@@ -413,7 +414,9 @@ func (d *Daemon) Start() error {
 	d.stateMu.RUnlock()
 	if loggedIn {
 		go func() {
-			_ = d.syncWithServer(d.ctx)
+			if err := d.syncWithServer(d.ctx); err != nil {
+				d.needsServerResync.Store(true)
+			}
 			d.ensureSignalLoop()
 		}()
 	} else if d.cfg.STUNAddr1 != "" || d.cfg.STUNAddr2 != "" {
@@ -2586,8 +2589,12 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 	if signedReg, serr := proto.SignRegisterNodeRequest(regReq, nowUnix, d.privKey); serr == nil {
 		regReq = signedReg
 	}
-	if err := d.doServerJSON(ctx, serverURL, token, http.MethodPost, "/api/v1/nodes/register", regReq, &registered); err != nil {
+	if _, err := d.doAuthedServerJSON(ctx, http.MethodPost, "/api/v1/nodes/register", regReq, &registered); err != nil {
 		return err
+	}
+	if refreshedURL, refreshedTok, ferr := d.ensureFreshToken(ctx); ferr == nil {
+		serverURL = refreshedURL
+		token = refreshedTok
 	}
 
 	if registered.ID != "" && registered.ID != nodeID {
@@ -2616,15 +2623,14 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 }
 
 func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
-	serverURL, token, err := d.ensureFreshToken(ctx)
-	if err != nil {
+	if _, _, err := d.ensureFreshToken(ctx); err != nil {
 		return err
 	}
 
 	var nodesResp struct {
 		Nodes []proto.NodeInfo `json:"nodes"`
 	}
-	if err := d.doServerJSON(ctx, serverURL, token, http.MethodGet, "/api/v1/nodes", nil, &nodesResp); err != nil {
+	if _, err := d.doAuthedServerJSON(ctx, http.MethodGet, "/api/v1/nodes", nil, &nodesResp); err != nil {
 		return err
 	}
 
@@ -2633,7 +2639,7 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 		GrantsGiven    []proto.ShareGrantInfo `json:"grantsGiven"`
 		GrantsReceived []proto.ShareGrantInfo `json:"grantsReceived"`
 	}
-	_ = d.doServerJSON(ctx, serverURL, token, http.MethodGet, "/api/v1/shares", nil, &sharesResp)
+	_, _ = d.doAuthedServerJSON(ctx, http.MethodGet, "/api/v1/shares", nil, &sharesResp)
 
 	selfID := d.SelfNodeID()
 	d.stateMu.Lock()
@@ -2862,34 +2868,72 @@ func (d *Daemon) runSignalLoop(ctx context.Context) {
 
 		serverURL, token, err := d.ensureFreshToken(ctx)
 		if err == nil {
+			if d.needsServerResync.Swap(false) {
+				if serr := d.syncWithServer(ctx); serr == nil {
+					if u, t, ferr := d.ensureFreshToken(ctx); ferr == nil {
+						serverURL, token = u, t
+					}
+				} else if ctx.Err() == nil {
+					d.needsServerResync.Store(true)
+				}
+			}
 			selfID := d.SelfNodeID()
 			if d.magicsock != nil {
 				d.magicsock.ConfigureRelay(serverURL, token, selfID)
 			}
 
-			q := url.Values{}
-			q.Set("nodeId", selfID)
-			wsURL, uerr := toWebSocketURL(serverURL, "/ws/signal", q)
-			if uerr == nil {
+			dialSignal := func(u, tok, nid string) (*websocket.Conn, *http.Response, error) {
+				q := url.Values{}
+				q.Set("nodeId", nid)
+				wsURL, uerr := toWebSocketURL(u, "/ws/signal", q)
+				if uerr != nil {
+					return nil, nil, uerr
+				}
 				hdr := http.Header{}
-				hdr.Set("Authorization", "Bearer "+token)
+				hdr.Set("Authorization", "Bearer "+tok)
 				dialer := d.wsDialer
 				if dialer == nil {
 					dialer = &websocket.Dialer{HandshakeTimeout: 8 * time.Second}
 				}
-				conn, wsResp, derr := dialer.DialContext(ctx, wsURL, hdr)
-				if derr != nil && wsResp != nil && wsResp.StatusCode == http.StatusUnauthorized {
-					if refreshed, rerr := d.forceRefreshToken(ctx, serverURL); rerr == nil && refreshed != "" {
-						if retryURL, uerr2 := toWebSocketURL(serverURL, "/ws/signal", q); uerr2 == nil {
-							hdr.Set("Authorization", "Bearer "+refreshed)
-							conn, _, derr = dialer.DialContext(ctx, retryURL, hdr)
-						}
+				return dialer.DialContext(ctx, wsURL, hdr)
+			}
+
+			conn, wsResp, derr := dialSignal(serverURL, token, selfID)
+			if derr != nil && wsResp != nil && wsResp.StatusCode == http.StatusUnauthorized {
+				if wsResp.Body != nil {
+					_ = wsResp.Body.Close()
+				}
+				if refreshed, rerr := d.forceRefreshToken(ctx, serverURL); rerr == nil && refreshed != "" {
+					token = refreshed
+					conn, wsResp, derr = dialSignal(serverURL, token, selfID)
+				}
+			}
+			if derr != nil && wsResp != nil && wsResp.StatusCode == http.StatusNotFound {
+				if wsResp.Body != nil {
+					_ = wsResp.Body.Close()
+				}
+				// Node record was deleted/retired on server or missed initial registration during server restart:
+				// re-register with hardware machineId + Ed25519 PoP and retry signaling immediately.
+				if serr := d.syncWithServer(ctx); serr == nil {
+					if u, t, ferr := d.ensureFreshToken(ctx); ferr == nil {
+						serverURL, token = u, t
 					}
+					selfID = d.SelfNodeID()
+					if d.magicsock != nil {
+						d.magicsock.ConfigureRelay(serverURL, token, selfID)
+					}
+					conn, wsResp, derr = dialSignal(serverURL, token, selfID)
 				}
-				if derr == nil {
-					backoff = 400 * time.Millisecond
-					d.handleSignalSession(ctx, conn)
-				}
+			}
+			if derr != nil && wsResp != nil && wsResp.Body != nil {
+				_ = wsResp.Body.Close()
+			}
+			if derr == nil {
+				d.needsServerResync.Store(false)
+				backoff = 400 * time.Millisecond
+				d.handleSignalSession(ctx, conn)
+				// On disconnect (e.g. server redeploy/restart), re-sync registration/peers on next attempt.
+				d.needsServerResync.Store(true)
 			}
 		}
 

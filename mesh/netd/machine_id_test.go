@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"sshmon/mesh/proto"
 )
 
@@ -352,5 +353,126 @@ func TestOpenPeerStream_SelfNodeErrorAndControlDeleteNode(t *testing.T) {
 	handler.ServeHTTP(delMissRec, httptest.NewRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"non-existent-id"}`)))
 	if delMissRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown node delete, got %d %s", delMissRec.Code, delMissRec.Body.String())
+	}
+}
+
+func TestSignalLoopAutoReregistersOn404AndRefreshesExpiredToken(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var (
+		mu             sync.Mutex
+		registeredNode bool
+		registerCount  int
+		refreshCount   int
+		ws404Count     int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/refresh":
+			mu.Lock()
+			refreshCount++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(proto.AuthResponse{
+				AccessToken:  "fresh-token",
+				RefreshToken: "fresh-refresh",
+				ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+				User:         proto.UserInfo{ID: "u1", Username: "alice"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/nodes/register":
+			if r.Header.Get("Authorization") != "Bearer fresh-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "token expired"})
+				return
+			}
+			var req proto.RegisterNodeRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			registeredNode = true
+			registerCount++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(proto.NodeInfo{
+				ID:               req.NodeID,
+				Name:             req.Name,
+				PublicKey:        req.PublicKey,
+				AllowHostMetrics: true,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"nodes": []proto.NodeInfo{}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/shares":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"created": []any{}, "grantsGiven": []any{}, "grantsReceived": []any{}})
+		case r.URL.Path == "/ws/signal":
+			if r.Header.Get("Authorization") != "Bearer fresh-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			mu.Lock()
+			isReg := registeredNode
+			if !isReg {
+				ws404Count++
+			}
+			mu.Unlock()
+			if !isReg {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "node not found"})
+				return
+			}
+			ws, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer ws.Close()
+			for {
+				if _, _, err := ws.ReadMessage(); err != nil {
+					return
+				}
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	d, err := NewDaemon(Config{StateDir: t.TempDir(), MachineID: "RECOVER-404-MAC"})
+	if err != nil {
+		t.Fatalf("NewDaemon: %v", err)
+	}
+	defer d.Close()
+
+	d.SetHTTPClientForTest(srv.Client())
+	d.stateMu.Lock()
+	d.session = &persistedSession{
+		LoggedIn:     true,
+		ServerURL:    srv.URL,
+		AccessToken:  "stale-token",
+		RefreshToken: "old-refresh",
+		ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+		User:         &proto.UserInfo{ID: "u1", Username: "alice"},
+	}
+	d.stateMu.Unlock()
+
+	// Start signaling loop directly while server does not have the node AND token is stale:
+	// expects 401 -> refresh -> 404 -> syncWithServer (re-register) -> immediate /ws/signal connect!
+	d.ensureSignalLoop()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if d.BuildStatus().SignalConnected {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !d.BuildStatus().SignalConnected {
+		t.Fatalf("expected signal loop to auto-recover from 401 + 404 via refresh & re-register")
+	}
+
+	mu.Lock()
+	gotReg, gotRef, got404 := registerCount, refreshCount, ws404Count
+	mu.Unlock()
+	if gotRef == 0 || got404 == 0 || gotReg == 0 {
+		t.Fatalf("expected refresh>=1, ws404>=1, register>=1; got refresh=%d ws404=%d register=%d", gotRef, got404, gotReg)
 	}
 }
