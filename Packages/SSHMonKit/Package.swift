@@ -6,8 +6,7 @@ let package = Package(
     defaultLocalization: "zh-Hans",
     platforms: [
         .macOS(.v15),
-        .iOS(.v17),
-        .watchOS(.v10)
+        .iOS(.v17)
     ],
     products: [
         .library(name: "SSHMonShared", targets: ["SSHMonShared"]),

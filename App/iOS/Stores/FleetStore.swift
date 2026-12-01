@@ -296,7 +296,12 @@ public final class FleetStore {
             }
             if srv.jumpChannelID != nil { return ("\(srv.host):\(srv.port)", "跳板") }
             if srv.usesPeerHostSSH {
-                let label = daemonStatus.peers.first(where: { $0.node.id == srv.peerNodeID })?.node.displayName
+                let livePeer = daemonStatus.peers.first(where: { $0.node.id == srv.peerNodeID })?.node
+                if livePeer?.allowHostPTY == true {
+                    let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
+                    return ("直连（免 SSHD）\(rateText)", "直连")
+                }
+                let label = livePeer?.displayName
                     ?? String((srv.peerNodeID ?? "").prefix(8))
                 return (String(localized: "\(label) · 本机 SSH"), String(localized: "本机 SSH"))
             }

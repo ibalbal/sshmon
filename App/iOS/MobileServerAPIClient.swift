@@ -2,7 +2,7 @@ import SSHMonCore
 import Foundation
 import SSHMonShared
 
-// MARK: - Server Alert & Watch Token Wire Models (Exact match with server-alerts #7)
+// MARK: - Server Alert Wire Models (Exact match with server-alerts #7)
 
 public struct MobileAlertRuleItem: Codable, Equatable, Sendable, Identifiable {
     public var id: String { metric }
@@ -189,11 +189,6 @@ public struct MobileAlertEventItem: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public struct MobileWatchTokenResponse: Codable, Equatable, Sendable {
-    public var token: String
-    public var createdAt: String?
-}
-
 public struct MobilePushTokenRequest: Codable, Equatable, Sendable {
     public var deviceToken: String
     public var bundleId: String
@@ -256,15 +251,6 @@ public actor MobileServerAPIClient {
     public func fetchSnapshots(serverURL: String, accessToken: String) async throws -> WatchCatalog {
         let (data, _) = try await send(baseURL: serverURL, bearer: accessToken, method: "GET", path: "/v1/snapshots")
         return try WatchCatalog.decode(data)
-    }
-
-    public func createOrFetchWatchToken(serverURL: String, accessToken: String) async throws -> MobileWatchTokenResponse {
-        let (data, _) = try await send(baseURL: serverURL, bearer: accessToken, method: "POST", path: "/api/v1/watch/token", body: Data("{}".utf8))
-        return try JSONDecoder().decode(MobileWatchTokenResponse.self, from: data)
-    }
-
-    public func revokeWatchToken(serverURL: String, accessToken: String) async throws {
-        _ = try await send(baseURL: serverURL, bearer: accessToken, method: "DELETE", path: "/api/v1/watch/token")
     }
 
     public func registerPushToken(serverURL: String, accessToken: String, payload: MobilePushTokenRequest) async throws {

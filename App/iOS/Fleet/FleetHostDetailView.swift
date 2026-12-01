@@ -54,11 +54,18 @@ struct MobileHostDetailView: View {
         fleetStore.localServers.first(where: { $0.id == hostID })
     }
 
-    private var connectionTarget: (
+    private var metricsTarget: (
         title: String, subtitle: String, transport: MobileChannelTransport,
         sshConfig: MobileBridgeSSHConfig, peerNodeID: String?
     )? {
         fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .metrics)
+    }
+
+    private var terminalTarget: (
+        title: String, subtitle: String, transport: MobileChannelTransport,
+        sshConfig: MobileBridgeSSHConfig, peerNodeID: String?
+    )? {
+        fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .terminal)
     }
 
     private var health: HostHealth {
@@ -74,7 +81,7 @@ struct MobileHostDetailView: View {
             let user = srv.username.isEmpty ? "" : "\(srv.username)@"
             return "\(user)\(srv.host):\(srv.port)"
         }
-        return connectionTarget?.subtitle ?? "云端监控节点"
+        return terminalTarget?.subtitle ?? metricsTarget?.subtitle ?? "云端监控节点"
     }
 
     private var cpuLinePoints: [SnapshotPoint] {
@@ -126,7 +133,8 @@ struct MobileHostDetailView: View {
                     liveMetrics: liveMetrics,
                     isLiveStreaming: isLiveStreaming,
                     liveStreamStatus: liveStreamStatus,
-                    transport: connectionTarget?.transport,
+                    transport: terminalTarget?.transport ?? metricsTarget?.transport,
+                    canStreamMetrics: metricsTarget != nil,
                     isDemoMode: fleetStore.isDemoMode,
                     onStartStream: startLiveStream,
                     onStopStream: stopLiveStream,
@@ -147,7 +155,7 @@ struct MobileHostDetailView: View {
         .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom) {
             HostDetailBottomOpsBar(
-                canConnect: connectionTarget != nil,
+                canConnect: terminalTarget != nil,
                 isManualRefreshing: isManualRefreshing,
                 onOpenTerminal: { _ = model.openTerminalForHost(hostID) },
                 onConfigureSSH: { showingConfigureSSH = true },
@@ -178,7 +186,7 @@ struct MobileHostDetailView: View {
         }
         .onAppear {
             model.setHostDetailVisible(true)
-            if fleetStore.isDemoMode && liveMetrics == nil && connectionTarget == nil {
+            if fleetStore.isDemoMode && liveMetrics == nil && metricsTarget == nil && terminalTarget == nil {
                 loadDemoDeepSnapshot()
             }
         }
@@ -232,7 +240,7 @@ struct MobileHostDetailView: View {
                 Label("分享", systemImage: "square.and.arrow.up")
             }
 
-            if connectionTarget != nil {
+            if metricsTarget != nil {
                 Button { isLiveStreaming ? stopLiveStream() : startLiveStream() } label: {
                     Label(
                         isLiveStreaming ? "停止实时采集" : "开启进程与容器采集",
@@ -285,7 +293,7 @@ struct MobileHostDetailView: View {
 
     private func startLiveStream() {
         stopLiveStream()
-        guard let target = connectionTarget else { return }
+        guard let target = metricsTarget else { return }
         isLiveStreaming = true
         liveStreamStatus = "正在建立 \(target.transport.shortBadge) 采集通道…"
         let hostName = host.name

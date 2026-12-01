@@ -79,8 +79,8 @@ struct AccountAuthFormCard: View {
 
                     Text(
                         isReloginBannerVisible
-                            ? "升级加密传输以恢复手表与桌面小组件云端同步"
-                            : "同步多机实时快照、APNs 告警与 Apple Watch"
+                            ? "升级加密传输以恢复小组件与云端快照同步"
+                            : "同步多机实时快照、桌面小组件与 APNs 告警"
                     )
                     .font(MobileType.caption)
                     .foregroundStyle(MobilePalette.secondary)

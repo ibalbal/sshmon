@@ -52,8 +52,6 @@ public final class MobileAppModel {
     public let fleetStore: FleetStore
     public let terminalStore: TerminalStore
     public let alertStore: AlertStore
-    public let watchBridge: WatchBridge
-    public let watchSync = WatchLink.shared
     public let pushCoordinator = PushNotificationCoordinator.shared
 
     @ObservationIgnored private var isSceneActive: Bool = true
@@ -70,7 +68,6 @@ public final class MobileAppModel {
         self.fleetStore = fleet
         self.terminalStore = terminal
         self.alertStore = alerts
-        self.watchBridge = WatchBridge(link: .shared, apiClient: apiClient, authStore: auth, fleetStore: fleet)
 
         if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
            let mode = MobileAppearanceMode(rawValue: savedMode) {
@@ -88,7 +85,6 @@ public final class MobileAppModel {
         }
 
         bindCallbacks()
-        watchSync.activate()
         if autoBootstrap {
             isBootstrapping = true
             Task { await bootstrapSession() }
@@ -97,7 +93,7 @@ public final class MobileAppModel {
 
     private func bindCallbacks() {
         fleetStore.onCatalogChanged = { [weak self] in
-            self?.watchBridge.publishCurrentCatalog()
+            self?.publishWidgetCatalog()
         }
         fleetStore.onPollTick = { [weak self] in
             await self?.refreshSnapshotsOnce()
@@ -111,6 +107,14 @@ public final class MobileAppModel {
         pushCoordinator.onDeepLinkReceived = { [weak self] payload in
             self?.handleNotificationDeepLink(payload)
         }
+    }
+
+    /// Persists the current merged host catalog to the shared App Group for iOS Widgets (`SSHMonIOSWidget`).
+    private func publishWidgetCatalog() {
+        guard authStore.authBundle != nil || !fleetStore.localServers.isEmpty else { return }
+        let catalog = WatchCatalog(hosts: Array(fleetStore.realMergedHosts.prefix(128)))
+        guard catalog.isValid else { return }
+        MobileAppGroupCache.saveCatalog(catalog)
     }
 
     // MARK: - Lifecycle & Visibility-Driven Polling
@@ -140,7 +144,7 @@ public final class MobileAppModel {
                 }
             } catch {
                 fleetStore.setPollError(MobileAPIError.friendlyMessage(for: error, fallback: error.localizedDescription))
-                watchBridge.publishCurrentCatalog()
+                publishWidgetCatalog()
             }
         } else if fleetStore.cloudHosts.isEmpty && fleetStore.localServers.isEmpty {
             fleetStore.isDemoMode = true
@@ -199,7 +203,6 @@ public final class MobileAppModel {
         password: String,
         totpCode: String? = nil
     ) async -> Bool {
-        let previousURL = authStore.authBundle?.serverUrl
         guard await authStore.loginOrRegister(
             isRegister: isRegister,
             serverURL: serverURL,
@@ -208,10 +211,6 @@ public final class MobileAppModel {
             totpCode: totpCode
         ) != nil else {
             return false
-        }
-        if previousURL != authStore.authBundle?.serverUrl {
-            MobileKeychainStore.shared.clearWatchToken()
-            watchSync.refreshCachedTokenDisplay()
         }
         if fleetStore.isDemoMode { fleetStore.isDemoMode = false }
         await refreshSnapshotsOnce()
@@ -232,9 +231,9 @@ public final class MobileAppModel {
         alertStore.clearEvents()
         if fleetStore.localServers.isEmpty {
             MobileAppGroupCache.clear()
+        } else {
+            publishWidgetCatalog()
         }
-        _ = await watchBridge.pushLoggedOutClear()
-        watchBridge.publishCurrentCatalog()
     }
 
     public func redeemShareCode(_ code: String, serverURL: String = "") async throws -> MeshShareGrantInfo {
@@ -272,9 +271,8 @@ public final class MobileAppModel {
         fleetStore.deleteServer(id: id)
         if authStore.authBundle == nil && fleetStore.localServers.isEmpty {
             MobileAppGroupCache.clear()
-            Task { _ = await watchBridge.pushLoggedOutClear() }
         } else {
-            watchBridge.publishCurrentCatalog()
+            publishWidgetCatalog()
         }
     }
 

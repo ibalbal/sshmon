@@ -39,7 +39,6 @@ private struct HostDetailPreviewHost: View {
         .environment(model.fleetStore)
         .environment(model.terminalStore)
         .environment(model.alertStore)
-        .environment(model.watchBridge)
     }
 }
 

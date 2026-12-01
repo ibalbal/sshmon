@@ -12,6 +12,7 @@ struct HostDetailOperationsCard: View {
     let liveStreamStatus: String
     /// Transport of the resolved connection target; `nil` when no SSH target is configured.
     let transport: MobileChannelTransport?
+    var canStreamMetrics: Bool? = nil
     let isDemoMode: Bool
     let onStartStream: () -> Void
     let onStopStream: () -> Void
@@ -23,6 +24,10 @@ struct HostDetailOperationsCard: View {
 
     private var hasConnectionTarget: Bool {
         transport != nil
+    }
+
+    private var hasMetricsTarget: Bool {
+        canStreamMetrics ?? hasConnectionTarget
     }
 
     var body: some View {
@@ -48,7 +53,7 @@ struct HostDetailOperationsCard: View {
                     liveMetrics: liveMetrics,
                     isLiveStreaming: isLiveStreaming,
                     liveStreamStatus: liveStreamStatus,
-                    hasConnectionTarget: hasConnectionTarget,
+                    hasConnectionTarget: hasMetricsTarget,
                     isDemoMode: isDemoMode,
                     onStartStream: onStartStream,
                     onStopStream: onStopStream,

@@ -8,10 +8,6 @@ struct MobileSettingsView: View {
     @Environment(AuthStore.self) private var authStore
     private var push: PushNotificationCoordinator { .shared }
 
-    var previewWatchState: WatchLinkState? = nil
-    var previewWatchSyncedAt: Date? = nil
-    var previewWatchSyncing: Bool = false
-
     @State private var showingReloginSheet = false
     @State private var showingAlertPolicySheet = false
     @State private var terminalFontSize: CGFloat = MobileTerminalFontStore.currentSize
@@ -34,13 +30,8 @@ struct MobileSettingsView: View {
                     MobileSettingsProfileCard()
                         .staggeredAppear(index: 0)
 
-                    MobileSettingsDeviceAlertPair(
-                        previewWatchState: previewWatchState,
-                        previewWatchSyncedAt: previewWatchSyncedAt,
-                        previewWatchSyncing: previewWatchSyncing,
-                        onOpenAlertPolicy: { showingAlertPolicySheet = true }
-                    )
-                    .staggeredAppear(index: 1)
+                    MobileSettingsPushAlertCard(onTap: { showingAlertPolicySheet = true })
+                        .staggeredAppear(index: 1)
 
                     MobileSettingsSSHSecuritySection()
                         .staggeredAppear(index: 2)

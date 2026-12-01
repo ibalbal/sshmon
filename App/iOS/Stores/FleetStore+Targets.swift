@@ -5,10 +5,7 @@ import SSHMonShared
 
 extension FleetStore {
     /// Why a connection target is being resolved: interactive shells vs. live metrics collection.
-    public enum ConnectionPurpose: Sendable {
-        case terminal
-        case metrics
-    }
+    public typealias ConnectionPurpose = MobilePeerConnectionPurpose
 
     public func resolveConnectionTarget(
         for hostID: UUID,
@@ -22,38 +19,44 @@ extension FleetStore {
         peerNodeID: String?
     )? {
         if let srv = localServers.first(where: { $0.id == hostID }) {
-            return buildTarget(from: srv, daemonStatus: daemonStatus)
+            if srv.usesPeerHostSSH, let peerID = srv.peerNodeID, !peerID.isEmpty {
+                let livePeer = daemonStatus.peers.first(where: { $0.node.id == peerID })?.node
+                let decision = MobilePeerRoutePolicy.resolveSavedHostSSHPeer(
+                    purpose: purpose,
+                    liveAllowHostPTY: livePeer?.allowHostPTY,
+                    liveAllowHostMetrics: livePeer?.allowHostMetrics
+                )
+                guard decision != .unavailable else { return nil }
+            }
+            return buildTarget(from: srv, daemonStatus: daemonStatus, purpose: purpose)
         }
         if let peer = daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == hostID }) {
             let node = peer.node
             let nodeTitle = node.name.isEmpty ? (node.hostname.isEmpty ? node.id : node.hostname) : node.name
-            // Sandboxed Mac App Store peers refuse zero-SSHD PEER_PTY (`allowHostPTY=false`) but may offer
-            // the HOST_SSH tunnel into their own Remote Login. PEER_METRICS stays preferred for metrics.
-            switch purpose {
-            case .terminal:
-                if !node.allowHostPTY {
-                    guard node.canUseHostSSH else { return nil }
-                    return hostSSHTarget(forPeer: node, title: nodeTitle, daemonStatus: daemonStatus)
-                }
-            case .metrics:
-                if !node.allowHostMetrics {
-                    if node.canUseHostSSH {
-                        return hostSSHTarget(forPeer: node, title: nodeTitle, daemonStatus: daemonStatus)
-                    }
-                    guard node.allowHostPTY else { return nil }
-                }
-            }
-            let dummySSH = MobileBridgeSSHConfig(
-                identifier: node.id,
-                host: node.hostname.isEmpty ? node.id : node.hostname,
-                port: 22,
-                timeoutSeconds: 20,
-                transport: .meshPeer,
-                auth: MobileBridgeSSHAuth(method: "automatic", username: "peer"),
-                jump: nil,
-                peerNodeId: node.id
+            let decision = MobilePeerRoutePolicy.resolveLivePeer(
+                purpose: purpose,
+                allowHostPTY: node.allowHostPTY,
+                allowHostMetrics: node.allowHostMetrics,
+                canUseHostSSH: node.canUseHostSSH
             )
-            return (nodeTitle, "组网节点 · \(peer.linkType.rawValue.uppercased())", .meshPeer, dummySSH, node.id)
+            switch decision {
+            case .unavailable:
+                return nil
+            case .meshHostSSH:
+                return hostSSHTarget(forPeer: node, title: nodeTitle, daemonStatus: daemonStatus)
+            case .meshPeer:
+                let dummySSH = MobileBridgeSSHConfig(
+                    identifier: node.id,
+                    host: node.hostname.isEmpty ? node.id : node.hostname,
+                    port: 22,
+                    timeoutSeconds: 20,
+                    transport: .meshPeer,
+                    auth: MobileBridgeSSHAuth(method: "automatic", username: "peer"),
+                    jump: nil,
+                    peerNodeId: node.id
+                )
+                return (nodeTitle, "组网节点 · \(peer.linkType.rawValue.uppercased())", .meshPeer, dummySSH, node.id)
+            }
         }
         return nil
     }
@@ -74,7 +77,7 @@ extension FleetStore {
         peerNodeID: String?
     )? {
         if let saved = savedHostSSHServer(forPeerNodeID: node.id) {
-            return buildTarget(from: saved, daemonStatus: daemonStatus)
+            return buildTarget(from: saved, daemonStatus: daemonStatus, purpose: .terminal)
         }
         guard let user = node.sanitizedHostSSHUser else { return nil }
         let cfg = MobileBridgeSSHConfig(
@@ -94,7 +97,11 @@ extension FleetStore {
         String(localized: "\(user)@\(peerLabel)（本机 SSH 隧道）")
     }
 
-    public func buildTarget(from srv: ServerDefinition, daemonStatus: MeshDaemonStatus? = nil) -> (
+    public func buildTarget(
+        from srv: ServerDefinition,
+        daemonStatus: MeshDaemonStatus? = nil,
+        purpose: ConnectionPurpose = .terminal
+    ) -> (
         title: String,
         subtitle: String,
         transport: MobileChannelTransport,
@@ -126,17 +133,44 @@ extension FleetStore {
         }
 
         if srv.usesPeerHostSSH, let peerID = srv.peerNodeID, !peerID.isEmpty {
+            let livePeerStatus = daemonStatus?.peers.first(where: { $0.node.id == peerID })
+            let livePeer = livePeerStatus?.node
+            let peerLabel = livePeer?.displayName
+                ?? (srv.name.trimmingCharacters(in: .whitespaces).isEmpty ? String(peerID.prefix(8)) : srv.displayName)
+            let title = srv.name.trimmingCharacters(in: .whitespaces).isEmpty ? peerLabel : srv.displayName
+
+            // Monitoring a peer always uses Mesh PEER_METRICS (`mesh_peer`) instead of running
+            // Linux `/proc/stat` scripts over `HOST_SSH`. If the peer advertises `allowHostPTY`
+            // (macOS Direct Developer ID edition), upgrade both metrics and terminal to zero-SSHD `mesh_peer`.
+            let decision = MobilePeerRoutePolicy.resolveSavedHostSSHPeer(
+                purpose: purpose,
+                liveAllowHostPTY: livePeer?.allowHostPTY,
+                liveAllowHostMetrics: livePeer?.allowHostMetrics
+            )
+            if decision == .meshPeer || purpose == .metrics {
+                let peerHost = (livePeer?.hostname.isEmpty == false) ? (livePeer?.hostname ?? peerID) : peerID
+                let cfg = MobileBridgeSSHConfig(
+                    identifier: srv.id.uuidString,
+                    host: peerHost,
+                    port: 22,
+                    timeoutSeconds: srv.connectionTimeoutSeconds,
+                    transport: .meshPeer,
+                    auth: MobileBridgeSSHAuth(method: "automatic", username: "peer"),
+                    jump: nil,
+                    peerNodeId: peerID
+                )
+                let subtitle = livePeerStatus.map { "组网节点 · \($0.linkType.rawValue.uppercased())" }
+                    ?? "直连（免 SSHD）· \(peerID.prefix(8))"
+                return (title, subtitle, .meshPeer, cfg, peerID)
+            }
+
             // Go ignores host/port for HOST_SSH dialing (the peer always uses its own loopback sshd).
-            let livePeer = daemonStatus?.peers.first(where: { $0.node.id == peerID })?.node
             let effectivePort = livePeer?.effectiveHostSSHPort ?? MeshHostSSHPort.effective(srv.port)
             let cfg = MobileBridgeSSHConfig(
                 identifier: srv.id.uuidString, host: ServerDefinition.hostSSHPlaceholderHost,
                 port: effectivePort, timeoutSeconds: srv.connectionTimeoutSeconds,
                 transport: .meshHostSSH, auth: auth, jump: nil, peerNodeId: peerID
             )
-            let peerLabel = livePeer?.displayName
-                ?? (srv.name.trimmingCharacters(in: .whitespaces).isEmpty ? String(peerID.prefix(8)) : srv.displayName)
-            let title = srv.name.trimmingCharacters(in: .whitespaces).isEmpty ? peerLabel : srv.displayName
             return (title, Self.hostSSHSubtitle(user: srv.username, peerLabel: peerLabel), .meshHostSSH, cfg, peerID)
         }
 

@@ -175,15 +175,7 @@ struct SSHMonIOSApp: App {
                 authStore: model.authStore,
                 fleetStore: model.fleetStore,
                 terminalStore: model.terminalStore,
-                alertStore: model.alertStore,
-                watchBridge: model.watchBridge,
-                demoWatchConnected: {
-                    #if DEBUG
-                    return debugOptions.isDemo
-                    #else
-                    return false
-                    #endif
-                }()
+                alertStore: model.alertStore
             )
             .onChange(of: scenePhase) { _, newPhase in
                 model.setSceneActive(newPhase == .active)
@@ -211,8 +203,6 @@ private struct RootTabShell: View {
     let fleetStore: FleetStore
     @Bindable var terminalStore: TerminalStore
     let alertStore: AlertStore
-    let watchBridge: WatchBridge
-    let demoWatchConnected: Bool
     @Namespace private var terminalZoomNS
 
     var body: some View {
@@ -222,7 +212,6 @@ private struct RootTabShell: View {
             .environment(fleetStore)
             .environment(terminalStore)
             .environment(alertStore)
-            .environment(watchBridge)
             .environment(\.terminalZoomNamespace, terminalZoomNS)
             .tint(MobilePalette.accentText)
             .preferredColorScheme(model.appearanceMode.colorScheme)
@@ -257,10 +246,7 @@ private struct RootTabShell: View {
                 .badge(alertStore.triggeredAlertCount)
 
                 Tab("设置", systemImage: "gearshape", value: MobileTab.settings) {
-                    MobileSettingsView(
-                        previewWatchState: demoWatchConnected ? .reachable : nil,
-                        previewWatchSyncedAt: demoWatchConnected ? Date() : nil
-                    )
+                    MobileSettingsView()
                 }
 
                 Tab("搜索", systemImage: "magnifyingglass", value: MobileTab.search, role: .search) {
@@ -289,10 +275,7 @@ private struct RootTabShell: View {
                     .badge(alertStore.triggeredAlertCount)
                     .tag(MobileTab.alerts)
 
-                MobileSettingsView(
-                    previewWatchState: demoWatchConnected ? .reachable : nil,
-                    previewWatchSyncedAt: demoWatchConnected ? Date() : nil
-                )
+                MobileSettingsView()
                     .tabItem {
                         Label("设置", systemImage: "gearshape")
                     }

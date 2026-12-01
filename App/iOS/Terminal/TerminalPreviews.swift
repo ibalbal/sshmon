@@ -1,7 +1,7 @@
 import SSHMonCore
 import SwiftUI
 
-// MARK: - Previews (IOS-WATCH-EXECUTION.md §4: Terminal Launcher & Full-Screen States, Dark & Light)
+// MARK: - Previews (Terminal Launcher & Full-Screen States, Dark & Light)
 
 #if DEBUG
 private enum TerminalPreviewFixtures {
@@ -82,7 +82,6 @@ private struct TerminalLauncherPreviewHost: View {
             .environment(model.fleetStore)
             .environment(model.terminalStore)
             .environment(model.alertStore)
-            .environment(model.watchBridge)
     }
 }
 

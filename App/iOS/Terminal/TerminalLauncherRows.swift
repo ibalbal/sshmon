@@ -113,7 +113,7 @@ struct TerminalMeshPeerRow: View {
                             .font(MobileType.caption)
                             .foregroundStyle(MobilePalette.secondary)
                             .lineLimit(1)
-                        if peer.node.canUseHostSSH {
+                        if !peer.node.allowHostPTY && peer.node.canUseHostSSH {
                             TerminalCapabilityChip(title: "本机 SSH")
                         }
                     }

@@ -26,14 +26,8 @@ struct MobileSettingsPushAlertCard: View {
         Button {
             onTap()
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    MobileSettingsMonochromeWell(systemName: "bell.badge")
-                    Spacer()
-                    Text("APNs")
-                        .font(MobileType.monoMicro)
-                        .foregroundStyle(MobilePalette.muted)
-                }
+            HStack(spacing: 12) {
+                MobileSettingsMonochromeWell(systemName: "bell.badge")
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("推送告警")
@@ -47,6 +41,16 @@ struct MobileSettingsPushAlertCard: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
+
+                Spacer(minLength: 8)
+
+                Text("APNs")
+                    .font(MobileType.monoMicro)
+                    .foregroundStyle(MobilePalette.muted)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(MobilePalette.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)

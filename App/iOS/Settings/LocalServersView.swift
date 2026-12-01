@@ -14,7 +14,7 @@ struct LocalServersSubpage: View {
     private var unsavedHostSSHPeers: [MeshPeerRuntimeStatus] {
         let savedPeerIDs = Set(fleetStore.localServers.filter(\.usesPeerHostSSH).compactMap(\.peerNodeID))
         return authStore.daemonStatus.peers.filter { peer in
-            peer.node.canUseHostSSH && !savedPeerIDs.contains(peer.node.id)
+            !peer.node.allowHostPTY && peer.node.canUseHostSSH && !savedPeerIDs.contains(peer.node.id)
         }
     }
 

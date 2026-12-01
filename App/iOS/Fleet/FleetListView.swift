@@ -64,7 +64,7 @@ struct FleetDashboardView: View {
         let savedHostSSHPeerIDs = Set(fleetStore.localServers.filter(\.usesPeerHostSSH).compactMap(\.peerNodeID))
         let q = fleetStore.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return authStore.daemonStatus.peers.filter { peer in
-            guard peer.node.online, peer.node.canUseHostSSH else { return false }
+            guard peer.node.online, !peer.node.allowHostPTY, peer.node.canUseHostSSH else { return false }
             let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
             guard !mergedIDs.contains(uuid), !savedHostSSHPeerIDs.contains(peer.node.id) else { return false }
             if q.isEmpty { return true }
@@ -355,11 +355,12 @@ struct FleetDashboardView: View {
     }
 
     private func capabilityBadge(for host: HostSnapshot, existingServer: ServerDefinition?) -> LocalizedStringKey? {
-        if existingServer?.usesPeerHostSSH == true {
-            return "本机 SSH"
+        if let existingServer, existingServer.usesPeerHostSSH {
+            let livePeer = authStore.daemonStatus.peers.first(where: { $0.node.id == existingServer.peerNodeID })?.node
+            return livePeer?.allowHostPTY == true ? nil : "本机 SSH"
         }
         if let peer = authStore.daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }),
-           peer.node.canUseHostSSH {
+           !peer.node.allowHostPTY, peer.node.canUseHostSSH {
             return "本机 SSH"
         }
         return nil
@@ -368,7 +369,11 @@ struct FleetDashboardView: View {
     private func conciseEndpoint(for host: HostSnapshot) -> String {
         if let srv = fleetStore.localServers.first(where: { $0.id == host.hostID }) {
             if srv.isPeerSelfHost { return "组网直连" }
-            if srv.usesPeerHostSSH { return String(localized: "本机 SSH（经组网）") }
+            if srv.usesPeerHostSSH {
+                let livePeer = authStore.daemonStatus.peers.first(where: { $0.node.id == srv.peerNodeID })?.node
+                if livePeer?.allowHostPTY == true { return "组网直连" }
+                return String(localized: "本机 SSH（经组网）")
+            }
             if !srv.host.isEmpty { return srv.host }
         }
         if let peer = authStore.daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {

@@ -7,25 +7,20 @@ import SSHMonShared
 @MainActor
 private struct SettingsPreviewHost: View {
     let model: MobileAppModel
-    let watchState: WatchLinkState?
-    let watchSyncedAt: Date?
 
-    init(serverURL: String?, watchState: WatchLinkState? = .reachable, watchSyncedAt: Date? = Date()) {
+    init(serverURL: String?) {
         let m = MobileAppModel(autoBootstrap: false)
         m.authStore.configureForPreview(serverURL: serverURL, username: "y")
         self.model = m
-        self.watchState = watchState
-        self.watchSyncedAt = watchSyncedAt
     }
 
     var body: some View {
-        MobileSettingsView(previewWatchState: watchState, previewWatchSyncedAt: watchSyncedAt)
+        MobileSettingsView()
             .environment(model)
             .environment(model.authStore)
             .environment(model.fleetStore)
             .environment(model.terminalStore)
             .environment(model.alertStore)
-            .environment(model.watchBridge)
     }
 }
 

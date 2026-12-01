@@ -147,6 +147,7 @@ struct MobileCollectorStartPayload: Codable, Sendable {
     var transport: MobileChannelTransport
     var ssh: MobileBridgeSSHConfig
     var peerNodeId: String?
+    var isPeerSelfHost: Bool?
     var basicScript: String?
     var slowScript: String?
 }
@@ -162,6 +163,7 @@ struct MobileTerminalOpenPayload: Codable, Sendable {
     var transport: MobileChannelTransport
     var ssh: MobileBridgeSSHConfig
     var peerNodeId: String?
+    var isPeerSelfHost: Bool?
     var cols: Int
     var rows: Int
     var term: String
@@ -382,16 +384,34 @@ public final class MobileBridgeClient: Sendable {
                     return
                 }
 
-                let promptSID = transport == .meshPeer ? nil : "ios-col-\(UUID().uuidString.lowercased())"
+                // Peer self-monitoring (both `mesh_peer` and `mesh_host_ssh`) MUST collect via
+                // Mesh `PEER_METRICS` (`isPeerSelfHost: true`) rather than running Linux `/proc/stat`
+                // scripts over SSH to macOS. Interactive terminal & SFTP keep using `mesh_host_ssh`.
+                let effectivePeerID = [peerNodeID, sshConfig.peerNodeId]
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first(where: { !$0.isEmpty })
+                let usesPeerMetrics = MobilePeerRoutePolicy.shouldUsePeerMetricsCollector(
+                    transportRawValue: transport.rawValue,
+                    peerNodeID: effectivePeerID
+                )
+                let effectiveTransport: MobileChannelTransport = usesPeerMetrics ? .meshPeer : transport
+
+                let promptSID = usesPeerMetrics ? nil : "ios-col-\(UUID().uuidString.lowercased())"
                 var resolvedSSH = sshConfig
                 resolvedSSH.promptSessionId = promptSID
+                if usesPeerMetrics {
+                    resolvedSSH.transport = .meshPeer
+                    resolvedSSH.peerRoute = nil
+                    resolvedSSH.peerNodeId = effectivePeerID
+                }
 
                 let payload = MobileCollectorStartPayload(
-                    transport: transport,
+                    transport: effectiveTransport,
                     ssh: resolvedSSH,
-                    peerNodeId: peerNodeID,
-                    basicScript: transport == .meshPeer ? nil : RemoteCollectorScript.basic,
-                    slowScript: (transport == .meshPeer || !includeSlow) ? nil : RemoteCollectorScript.slow
+                    peerNodeId: effectivePeerID ?? peerNodeID,
+                    isPeerSelfHost: usesPeerMetrics ? true : nil,
+                    basicScript: usesPeerMetrics ? nil : RemoteCollectorScript.basic,
+                    slowScript: (usesPeerMetrics || !includeSlow) ? nil : RemoteCollectorScript.slow
                 )
                 guard let reqData = try? JSONEncoder().encode(payload) else {
                     continuation.yield(.error("编码采集参数失败"))

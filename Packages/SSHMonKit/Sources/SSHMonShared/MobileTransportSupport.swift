@@ -1,6 +1,6 @@
 import Foundation
 
-/// Friendly API error taxonomy shared between iOS REST client, WatchBridge, and cross-platform tests.
+/// Friendly API error taxonomy shared between iOS REST client and cross-platform tests.
 public enum MobileAPIError: Error, LocalizedError, Equatable, Sendable {
     case invalidServerURL
     case invalidResponse
@@ -207,7 +207,7 @@ public enum FleetPollingPolicy {
     }
 }
 
-/// Platform-independent Reduce Motion fallback policy shared by `MobileMotion`, `WatchMotion`, and unit tests (T2).
+/// Platform-independent Reduce Motion fallback policy shared by `MobileMotion` and unit tests (T2).
 public enum MotionKind: Equatable, Sendable {
     case select
     case content
@@ -277,5 +277,68 @@ public enum AlertTimeFormat {
         }
         let comps = calendar.dateComponents([.month, .day], from: date)
         return "\(comps.month ?? 1)月\(comps.day ?? 1)日"
+    }
+}
+
+/// Purpose for resolving a Mesh peer connection on iOS.
+public enum MobilePeerConnectionPurpose: Equatable, Sendable {
+    case terminal
+    case metrics
+}
+
+/// Resolved transport class for a Mesh peer node on iOS.
+public enum MobilePeerRouteDecision: Equatable, Sendable {
+    case meshPeer
+    case meshHostSSH
+    case unavailable
+}
+
+/// Pure peer transport routing policy shared by iOS `FleetStore` / `MobileBridgeClient` and unit tests.
+/// Ensures monitoring a `HOST_SSH` peer always collects via Mesh `PEER_METRICS` (`mesh_peer`) instead
+/// of executing Linux `/proc/stat` scripts over SSH against macOS, while interactive terminal & SFTP
+/// stay on `mesh_host_ssh`, and Direct Developer ID peers (`allowHostPTY == true`) use zero-SSHD `mesh_peer`.
+public enum MobilePeerRoutePolicy {
+    public static func resolveSavedHostSSHPeer(
+        purpose: MobilePeerConnectionPurpose,
+        liveAllowHostPTY: Bool?,
+        liveAllowHostMetrics: Bool?
+    ) -> MobilePeerRouteDecision {
+        switch purpose {
+        case .metrics:
+            if liveAllowHostMetrics == false && liveAllowHostPTY != true {
+                return .unavailable
+            }
+            return .meshPeer
+        case .terminal:
+            if liveAllowHostPTY == true {
+                return .meshPeer
+            }
+            return .meshHostSSH
+        }
+    }
+
+    public static func resolveLivePeer(
+        purpose: MobilePeerConnectionPurpose,
+        allowHostPTY: Bool,
+        allowHostMetrics: Bool,
+        canUseHostSSH: Bool
+    ) -> MobilePeerRouteDecision {
+        switch purpose {
+        case .terminal:
+            if allowHostPTY { return .meshPeer }
+            return canUseHostSSH ? .meshHostSSH : .unavailable
+        case .metrics:
+            return (allowHostMetrics || allowHostPTY) ? .meshPeer : .unavailable
+        }
+    }
+
+    public static func shouldUsePeerMetricsCollector(
+        transportRawValue: String,
+        peerNodeID: String?
+    ) -> Bool {
+        guard let peerNodeID, !peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        return transportRawValue == "mesh_peer" || transportRawValue == "mesh_host_ssh"
     }
 }

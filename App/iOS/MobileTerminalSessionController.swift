@@ -209,6 +209,7 @@ public final class MobileTerminalSessionController: Identifiable {
             transport: transport,
             ssh: resolvedSSH,
             peerNodeId: peerNodeID,
+            isPeerSelfHost: transport == .meshPeer ? true : nil,
             cols: currentCols,
             rows: currentRows,
             term: "xterm-256color"

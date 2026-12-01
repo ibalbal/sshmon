@@ -40,7 +40,7 @@ public enum WidgetSnapshotContract {
     }
 
     /// Nil values, clock reversal and missing sample intervals break a curve.
-    /// Defaults match 1 Hz local sampling; 15 s cloud / watch feeds should pass
+    /// Defaults match 1 Hz local sampling; 15 s cloud feeds should pass
     /// `window: 180, maxGap: 45` so sparse samples still join into a line.
     public static func segments(
         _ points: [SnapshotPoint],

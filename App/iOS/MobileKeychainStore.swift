@@ -12,7 +12,6 @@ public struct MobileKeychainStore: Sendable {
     }
 
     private static let authSessionKey = "mesh.auth.bundle.v1"
-    private static let watchTokenKey = "mesh.watch.token.v1"
 
     // MARK: - Raw Keychain Operations
 
@@ -131,18 +130,6 @@ public struct MobileKeychainStore: Sendable {
         delete(account: "\(prefix).password")
         delete(account: "\(prefix).privateKey")
         delete(account: "\(prefix).passphrase")
-    }
-
-    public func readWatchToken() -> String {
-        readString(account: Self.watchTokenKey) ?? ""
-    }
-
-    public func saveWatchToken(_ token: String) throws {
-        try saveString(token, account: Self.watchTokenKey)
-    }
-
-    public func clearWatchToken() {
-        delete(account: Self.watchTokenKey)
     }
 
     public func readAuthBundleData() -> Data? {

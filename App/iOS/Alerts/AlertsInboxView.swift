@@ -258,7 +258,7 @@ private struct AlertsInboxPreviewHost: View {
     var body: some View {
         AlertsInboxView()
             .environment(model).environment(model.authStore).environment(model.fleetStore)
-            .environment(model.terminalStore).environment(model.alertStore).environment(model.watchBridge)
+            .environment(model.terminalStore).environment(model.alertStore)
     }
 }
 

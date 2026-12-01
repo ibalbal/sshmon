@@ -1,6 +1,6 @@
 import Foundation
 
-/// Transport shared by the Mac publisher and the watch. Never contains SSH configuration.
+/// Transport shared by the Mac publisher and iOS clients/widgets. Never contains SSH configuration.
 public struct WatchCatalog: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var generatedAt: Date
@@ -27,42 +27,6 @@ public struct WatchCatalog: Codable, Equatable, Sendable {
         return data
     }
 
-    /// Deduplicates hosts, caps at 128 machines, and progressively trims history curves so the
-    /// encoded payload always fits safely inside Apple WatchConnectivity's ~65 KB message/context ceiling.
-    public func encodedForWCSession(maxBytes: Int = WatchSyncContract.wcSessionMaximumCatalogBytes) throws -> Data {
-        let safeGeneratedAt = generatedAt.timeIntervalSince1970.isFinite ? generatedAt : Date()
-        var seen = Set<UUID>()
-        var uniqueHosts: [HostSnapshot] = []
-        uniqueHosts.reserveCapacity(min(hosts.count, 128))
-        for host in hosts where host.isValid {
-            if seen.insert(host.hostID).inserted {
-                uniqueHosts.append(host)
-                if uniqueHosts.count >= 128 { break }
-            }
-        }
-
-        for pointCap in [30, 15, 6, 0] {
-            let trimmed = WatchCatalog(
-                hosts: uniqueHosts.map { $0.trimmingHistory(maxPoints: pointCap) },
-                generatedAt: safeGeneratedAt
-            )
-            if let data = try? trimmed.encoded(), data.count <= maxBytes {
-                return data
-            }
-        }
-
-        for hostCap in [96, 64, 32, 16, 0] {
-            let trimmed = WatchCatalog(
-                hosts: Array(uniqueHosts.prefix(hostCap)).map { $0.trimmingHistory(maxPoints: 0) },
-                generatedAt: safeGeneratedAt
-            )
-            if let data = try? trimmed.encoded(), data.count <= maxBytes {
-                return data
-            }
-        }
-        throw WatchTransportError.invalidData
-    }
-
     public static func decode(_ data: Data) throws -> WatchCatalog {
         guard data.count <= maximumBytes else { throw WatchTransportError.invalidData }
         let decoder = JSONDecoder()
@@ -77,9 +41,9 @@ public enum WatchTransportError: Error, LocalizedError {
     case invalidAddress, invalidData, unauthorized, serverUnavailable
     public var errorDescription: String? {
         switch self {
-        case .invalidAddress: return "云端服务地址无效，请在 iPhone 端检查同步配置。"
-        case .invalidData: return "收到的监控数据无效，请更新 iPhone 与手表 App 后重试。"
-        case .unauthorized: return "云端访问令牌已失效，请在 iPhone 打开 SSH Mon 重新同步。"
+        case .invalidAddress: return "云端服务地址无效，请在设置中检查同步配置。"
+        case .invalidData: return "收到的监控数据无效，请更新 App 后重试。"
+        case .unauthorized: return "云端访问令牌已失效，请重新登录后同步。"
         case .serverUnavailable: return "暂时无法连接云端聚合服务，已保留本地快照。"
         }
     }

@@ -64,7 +64,6 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         configure()
-        WatchSyncCoordinator.shared.activate()
         return true
     }
 

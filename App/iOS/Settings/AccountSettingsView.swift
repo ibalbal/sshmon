@@ -139,7 +139,7 @@ struct AccountSettingsView: View {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(MobilePalette.amber)
-                            Text("当前服务器地址不安全，手表与小组件云端同步不可用")
+                            Text("当前服务器地址不安全，桌面小组件与云端快照同步不可用")
                                 .font(MobileType.footnoteMedium)
                                 .foregroundStyle(MobilePalette.text)
                         }

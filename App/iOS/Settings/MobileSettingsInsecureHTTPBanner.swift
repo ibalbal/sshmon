@@ -13,7 +13,7 @@ struct MobileSettingsInsecureHTTPBanner: View {
                     .font(MobileType.footnoteStrong)
                     .foregroundStyle(MobilePalette.amber)
                     .padding(.top, 1)
-                Text("当前服务器使用明文 HTTP，Apple Watch 与小组件云端同步不可用")
+                Text("当前服务器使用明文 HTTP，桌面小组件与云端快照同步不可用")
                     .font(MobileType.footnoteMedium)
                     .foregroundStyle(MobilePalette.text)
                     .fixedSize(horizontal: false, vertical: true)
