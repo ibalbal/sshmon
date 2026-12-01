@@ -956,7 +956,12 @@ func (c *inProcessPeerPTYCoordinator) beginReattach() {
 	c.mu.Unlock()
 }
 
-func (c *inProcessPeerPTYCoordinator) completeReattach(next peerPTYStream, linkType proto.LinkType, remoteAddr string) {
+func (c *inProcessPeerPTYCoordinator) completeReattach(
+	next peerPTYStream,
+	linkType proto.LinkType,
+	remoteAddr string,
+	sentCols, sentRows uint16,
+) {
 	c.mu.Lock()
 	if c.closed || c.exited {
 		c.reattaching = false
@@ -977,7 +982,9 @@ func (c *inProcessPeerPTYCoordinator) completeReattach(next peerPTYStream, linkT
 	c.cond.Broadcast()
 	c.mu.Unlock()
 
-	if cols > 0 && rows > 0 && fw != nil {
+	// Server-side attach() already triggers SIGWINCH via RefreshSize(sentCols, sentRows) on resume;
+	// only send an additional PTYFrameResize if dimensions changed while reattach was in flight.
+	if cols > 0 && rows > 0 && fw != nil && (cols != sentCols || rows != sentRows) {
 		_ = fw.WriteResize(cols, rows)
 	}
 }
@@ -1102,6 +1109,7 @@ func (c *inProcessPeerPTYCoordinator) start(ts *TerminalSession) {
 func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 	const (
 		ptyKeepaliveInterval = 20 * time.Second
+		maxMissedPTYPongs    = 3
 		relayUpgradePollTick = 80 * time.Millisecond
 		maxReconnectWindow   = 2 * time.Minute
 	)
@@ -1118,11 +1126,15 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 
 		attemptDone := make(chan struct{})
 		var migrated atomic.Bool
+		var lastRecvNs atomic.Int64
+		lastRecvNs.Store(time.Now().UnixNano())
 
-		// Periodic PTY keepalive ping while attached.
+		// Periodic PTY keepalive ping + missed-pong liveness detection while attached.
 		go func(activeStream peerPTYStream, activeFW *netd.PTYFrameWriter, done <-chan struct{}) {
 			ticker := time.NewTicker(ptyKeepaliveInterval)
 			defer ticker.Stop()
+			var lastPingSentNs int64
+			missedPongs := 0
 			for {
 				select {
 				case <-done:
@@ -1132,6 +1144,19 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 				case <-c.ctx.Done():
 					return
 				case <-ticker.C:
+					if lastPingSentNs > 0 {
+						if lastRecvNs.Load() >= lastPingSentNs {
+							missedPongs = 0
+						} else {
+							missedPongs++
+							if missedPongs >= maxMissedPTYPongs {
+								activeStream.CancelRead(0)
+								_ = activeStream.Close()
+								return
+							}
+						}
+					}
+					lastPingSentNs = time.Now().UnixNano()
 					if err := activeFW.WritePing(); err != nil {
 						activeStream.CancelRead(0)
 						_ = activeStream.Close()
@@ -1217,18 +1242,19 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 				readErr = rerr
 				break
 			}
+			lastRecvNs.Store(time.Now().UnixNano())
 			switch ft {
 			case proto.PTYFrameData:
 				if len(payload) > 0 {
-					receivedBytes += uint64(len(payload))
 					if perr := ts.PushOutput(payload); perr != nil {
 						close(attemptDone)
 						_ = c.Close()
 						return
 					}
+					receivedBytes += uint64(len(payload))
 				}
 			case proto.PTYFramePong:
-				// keepalive ack
+				// keepalive ack recorded via lastRecvNs
 			case proto.PTYFrameMigrate:
 				migrated.Store(true)
 				c.beginReattach()
@@ -1299,12 +1325,12 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 			}
 			immediateFirstAttempt = false
 
-			cols, rows := c.dimensions()
+			sentCols, sentRows := c.dimensions()
 			reattachCtx, cancelReattach := context.WithTimeout(c.ctx, 8*time.Second)
 			nextStream, nextResp, nextErr := c.openStreamFn(reattachCtx, proto.StreamOpenRequest{
 				Kind:         proto.StreamPeerPTY,
-				Cols:         cols,
-				Rows:         rows,
+				Cols:         sentCols,
+				Rows:         sentRows,
 				Term:         c.term,
 				SessionID:    c.sessionID,
 				ResumeOffset: receivedBytes,
@@ -1331,12 +1357,22 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 
 			if nextResp.BaseOffset > receivedBytes {
 				receivedBytes = nextResp.BaseOffset
+				// Detached ring-buffer overflow: emit local VT mode recovery sequence before
+				// streaming the aligned ring tail without advancing receivedBytes.
+				if perr := ts.PushOutput([]byte(netd.PTYOverflowRecoverySequence)); perr != nil {
+					_ = nextStream.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+					_ = netd.NewPTYFrameWriter(nextStream).WriteClose()
+					nextStream.CancelRead(0)
+					_ = nextStream.Close()
+					c.failReattach()
+					return
+				}
 			}
 			var nextRemoteAddr string
 			if ra, ok := nextStream.(interface{ RemoteAddr() string }); ok {
 				nextRemoteAddr = ra.RemoteAddr()
 			}
-			c.completeReattach(nextStream, nextResp.LinkType, nextRemoteAddr)
+			c.completeReattach(nextStream, nextResp.LinkType, nextRemoteAddr, sentCols, sentRows)
 			ts.SetLinkType(nextResp.LinkType)
 			reattached = true
 			break

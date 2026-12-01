@@ -289,6 +289,13 @@ func (h *windowsPTYHandle) Resize(cols, rows uint16) error {
 	return err
 }
 
+func (h *windowsPTYHandle) RefreshSize(cols, rows uint16) error {
+	if cols == 0 || rows == 0 {
+		return nil
+	}
+	return h.Resize(cols, rows)
+}
+
 func (h *windowsPTYHandle) Wait() int {
 	<-h.exitDone
 	return h.exitCode

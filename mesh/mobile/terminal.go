@@ -140,7 +140,9 @@ func (ts *TerminalSession) ReadChunk(maxBytes int, timeout time.Duration) (data 
 			return nil, false, 0, nil
 		}
 		timer := time.AfterFunc(rem, func() {
+			ts.mu.Lock()
 			ts.cond.Broadcast()
+			ts.mu.Unlock()
 		})
 		ts.cond.Wait()
 		timer.Stop()

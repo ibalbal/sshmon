@@ -446,3 +446,229 @@ func TestNativeSSHControlEndpointsAndBridges(t *testing.T) {
 		t.Fatalf("/v1/ssh/disconnect status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRunSSHPTYReconcilesResizeDuringHandshake(t *testing.T) {
+	ptyMaster, ptySlave, cleanupLocalPTY := openTestLocalPTY(t, 80, 24)
+	defer cleanupLocalPTY()
+	if _, _, ok := getTerminalSize(ptySlave); !ok {
+		t.Skip("local PTY winsize unavailable on this platform")
+	}
+
+	shortDir, err := os.MkdirTemp(shortTestBaseDir(), "smnssh-rz-")
+	if err != nil {
+		t.Fatalf("mkdirtemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortDir) })
+	sockPath := filepath.Join(shortDir, "c.sock")
+
+	d, err := NewDaemon(Config{
+		StateDir:      shortDir,
+		ControlSocket: sockPath,
+	})
+	if err != nil {
+		t.Fatalf("NewDaemon: %v", err)
+	}
+
+	dialEntered := make(chan struct{})
+	handshakeRelease := make(chan struct{})
+	var dialEnteredOnce sync.Once
+
+	var rzMu sync.Mutex
+	var ptyReqSize [2]uint32
+	var winChanges [][2]uint32
+	winChangeCh := make(chan [2]uint32, 8)
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("gen host key: %v", err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatalf("host signer: %v", err)
+	}
+
+	serve := func(c net.Conn) {
+		cfg := &ssh.ServerConfig{
+			ServerVersion: "SSH-2.0-NetdResizeTest_1.0",
+			PasswordCallback: func(cm ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+				if cm.User() == "admin" && string(p) == "pass999" {
+					return nil, nil
+				}
+				return nil, errors.New("denied")
+			},
+		}
+		cfg.AddHostKey(hostSigner)
+		sc, chans, reqs, serr := ssh.NewServerConn(c, cfg)
+		if serr != nil {
+			_ = c.Close()
+			return
+		}
+		defer sc.Close()
+		go ssh.DiscardRequests(reqs)
+		for newCh := range chans {
+			ch, chReqs, aerr := newCh.Accept()
+			if aerr != nil {
+				continue
+			}
+			go func(channel ssh.Channel, creqs <-chan *ssh.Request) {
+				for req := range creqs {
+					switch req.Type {
+					case "pty-req":
+						var payload struct {
+							Term string
+							Cols uint32
+							Rows uint32
+						}
+						_ = ssh.Unmarshal(req.Payload, &payload)
+						rzMu.Lock()
+						ptyReqSize = [2]uint32{payload.Cols, payload.Rows}
+						rzMu.Unlock()
+						if req.WantReply {
+							_ = req.Reply(true, nil)
+						}
+					case "window-change":
+						var payload struct {
+							Cols uint32
+							Rows uint32
+						}
+						_ = ssh.Unmarshal(req.Payload, &payload)
+						rzMu.Lock()
+						winChanges = append(winChanges, [2]uint32{payload.Cols, payload.Rows})
+						rzMu.Unlock()
+						select {
+						case winChangeCh <- [2]uint32{payload.Cols, payload.Rows}:
+						default:
+						}
+						if req.WantReply {
+							_ = req.Reply(true, nil)
+						}
+					case "shell":
+						if req.WantReply {
+							_ = req.Reply(true, nil)
+						}
+						go func() {
+							_, _ = io.WriteString(channel, "SHELL_READY\n")
+							buf := make([]byte, 256)
+							for {
+								n, rerr := channel.Read(buf)
+								if n > 0 && strings.Contains(string(buf[:n]), "quit") {
+									var st [4]byte
+									_, _ = channel.SendRequest("exit-status", false, st[:])
+									_ = channel.Close()
+									return
+								}
+								if rerr != nil {
+									_ = channel.Close()
+									return
+								}
+							}
+						}()
+					default:
+						if req.WantReply {
+							_ = req.Reply(false, nil)
+						}
+					}
+				}
+			}(ch, chReqs)
+		}
+	}
+
+	d.NativeSSH().SetDirectDialForTest(func(ctx context.Context, addr string) (net.Conn, error) {
+		dialEnteredOnce.Do(func() { close(dialEntered) })
+		select {
+		case <-handshakeRelease:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		c1, c2 := newTestMemSSHConnPair(addr)
+		go serve(c2)
+		return c1, nil
+	})
+
+	if err := d.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer d.Close()
+
+	// Pre-populate known_hosts so handshake proceeds without interactive host-key prompt.
+	khPath := filepath.Join(shortDir, "known_hosts")
+	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostSigner.PublicKey())))
+	if err := os.WriteFile(khPath, []byte("10.0.0.42 "+pubLine+"\n"), 0o600); err != nil {
+		t.Fatalf("write known_hosts: %v", err)
+	}
+
+	connReq := sshcore.ConnectionRequest{
+		ServerID:       "srv-resize-race",
+		Host:           "10.0.0.42",
+		Port:           22,
+		Username:       "admin",
+		AuthMethod:     "password",
+		Password:       "pass999",
+		KnownHostsPath: khPath,
+		TimeoutSeconds: 10,
+	}
+
+	handler := d.ControlHandler()
+	raw, _ := json.Marshal(map[string]any{
+		"kind":       "pty",
+		"connection": connReq,
+	})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/ssh/ticket", bytes.NewReader(raw)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/v1/ssh/ticket failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var tokResp struct {
+		Ticket string `json:"ticket"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &tokResp)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var outMu sync.Mutex
+	var outBuf bytes.Buffer
+	cliDone := make(chan error, 1)
+	go func() {
+		_, rerr := RunSSHPTY(ctx, sockPath, tokResp.Ticket, ptySlave, &lockedBufferWriter{mu: &outMu, buf: &outBuf})
+		cliDone <- rerr
+	}()
+
+	// Wait until RunSSHPTY has snapshotted 80x24 and entered the blocking SSH handshake!
+	select {
+	case <-dialEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for SSH handshake dial to start")
+	}
+
+	// Resize the local PTY while SSH handshake is still blocked in dialControlBridge.
+	if !resizeTestLocalPTY(t, ptyMaster, 132, 44) {
+		t.Skip("resizeTestLocalPTY unsupported")
+	}
+
+	// Unblock SSH handshake and verify remote SSHD receives the reconciled 132x44 window-change!
+	close(handshakeRelease)
+
+	select {
+	case got := <-winChangeCh:
+		if got != [2]uint32{132, 44} {
+			t.Fatalf("expected reconciled window-change 132x44, got %dx%d", got[0], got[1])
+		}
+	case <-time.After(4 * time.Second):
+		rzMu.Lock()
+		reqSz := ptyReqSize
+		changes := append([][2]uint32(nil), winChanges...)
+		rzMu.Unlock()
+		t.Fatalf("timed out waiting for reconciled window-change 132x44 (pty-req=%v changes=%v)", reqSz, changes)
+	}
+
+	_, _ = io.WriteString(ptyMaster, "quit\n")
+	select {
+	case err := <-cliDone:
+		if err != nil {
+			t.Fatalf("RunSSHPTY returned error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunSSHPTY did not exit cleanly")
+	}
+}

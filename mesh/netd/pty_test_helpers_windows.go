@@ -28,6 +28,10 @@ func openTestLocalPTY(t *testing.T, _, _ uint16) (io.WriteCloser, *os.File, func
 	return w, r, cleanup
 }
 
+func resizeTestLocalPTY(_ *testing.T, _ io.WriteCloser, _, _ uint16) bool {
+	return false
+}
+
 func isWindowsPowerShell() bool {
 	exe, _ := resolveWindowsShell()
 	base := strings.ToLower(filepath.Base(exe))

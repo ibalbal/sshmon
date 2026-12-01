@@ -19,7 +19,8 @@ import (
 const (
 	defaultPoolIdleTTL           = 60 * time.Second
 	defaultPoolKeepaliveInterval = 15 * time.Second
-	defaultKeepaliveTimeout      = 8 * time.Second
+	defaultKeepaliveTimeout      = 10 * time.Second
+	defaultKeepaliveMaxMissed    = 6 // ~90s grace across transient stalls / heavy interactive AI output
 )
 
 // bannerSniffConn wraps a net.Conn to capture the server's SSH version banner line (SSH-2.0-...)
@@ -409,6 +410,13 @@ func ConnectionFingerprint(req ConnectionRequest) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type keepaliveProbe struct {
+	start time.Time
+	done  chan struct{}
+	rttMs int64
+	err   error
+}
+
 type poolEntry struct {
 	fingerprint string
 	serverKey   string
@@ -417,6 +425,7 @@ type poolEntry struct {
 	mu          sync.Mutex
 	refCount    int
 	idleTimer   *time.Timer
+	activeProbe *keepaliveProbe
 	closed      bool
 	lastAliveNs atomic.Int64
 	stopKeep    chan struct{}
@@ -449,29 +458,67 @@ func (e *poolEntry) closeUnderlying() {
 	})
 }
 
-func (e *poolEntry) checkAlive(ctx context.Context, timeout time.Duration) (int64, error) {
+// probeAlive runs or coalesces onto a single-flight keepalive@openssh.com probe for this entry.
+// At most one SendRequest goroutine is active per pooled connection at a time, eliminating
+// goroutine leaks on repeated probe timeouts. transportDead is true only when the underlying
+// ssh.Client transport itself failed (or the entry is closed), never on caller cancellation or timeout.
+func (e *poolEntry) probeAlive(ctx context.Context, timeout time.Duration) (rttMs int64, transportDead bool, err error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return 0, false, ctxErr
+	}
 	if timeout <= 0 {
 		timeout = defaultKeepaliveTimeout
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	start := time.Now()
-	errCh := make(chan error, 1)
-	go func() {
-		_, _, err := e.dialed.client.SendRequest("keepalive@openssh.com", true, nil)
-		errCh <- err
-	}()
-	select {
-	case <-checkCtx.Done():
-		return 0, checkCtx.Err()
-	case err := <-errCh:
-		if err != nil {
-			return 0, err
-		}
-		e.markAlive()
-		return time.Since(start).Milliseconds(), nil
+	e.mu.Lock()
+	if e.closed || e.dialed == nil || e.dialed.client == nil {
+		e.mu.Unlock()
+		return 0, true, net.ErrClosed
 	}
+	probe := e.activeProbe
+	if probe == nil {
+		probe = &keepaliveProbe{
+			start: time.Now(),
+			done:  make(chan struct{}),
+		}
+		e.activeProbe = probe
+		client := e.dialed.client
+		go func(p *keepaliveProbe) {
+			_, _, sendErr := client.SendRequest("keepalive@openssh.com", true, nil)
+			if sendErr == nil {
+				p.rttMs = time.Since(p.start).Milliseconds()
+				e.markAlive()
+			} else {
+				p.err = sendErr
+			}
+			e.mu.Lock()
+			if e.activeProbe == p {
+				e.activeProbe = nil
+			}
+			e.mu.Unlock()
+			close(p.done)
+		}(probe)
+	}
+	e.mu.Unlock()
+
+	select {
+	case <-probe.done:
+		if probe.err != nil {
+			return 0, true, probe.err
+		}
+		return probe.rttMs, false, nil
+	case <-e.stopKeep:
+		return 0, true, net.ErrClosed
+	case <-checkCtx.Done():
+		return 0, false, checkCtx.Err()
+	}
+}
+
+func (e *poolEntry) checkAlive(ctx context.Context, timeout time.Duration) (int64, error) {
+	rttMs, _, err := e.probeAlive(ctx, timeout)
+	return rttMs, err
 }
 
 type inFlightDial struct {
@@ -561,23 +608,27 @@ func (pc *PooledClient) Invalidate() {
 
 // Pool manages ref-counted multiplexed *ssh.Client connections with keepalive and serverId lookup.
 type Pool struct {
-	mu                sync.Mutex
-	entries           map[string]*poolEntry
-	byServer          map[string]map[string]*poolEntry
-	dialing           map[string]*inFlightDial
-	idleTTL           time.Duration
-	keepaliveInterval time.Duration
-	closed            bool
+	mu                 sync.Mutex
+	entries            map[string]*poolEntry
+	byServer           map[string]map[string]*poolEntry
+	dialing            map[string]*inFlightDial
+	idleTTL            time.Duration
+	keepaliveInterval  time.Duration
+	keepaliveTimeout   time.Duration
+	keepaliveMaxMissed int
+	closed             bool
 }
 
 // NewPool creates a new multiplexed SSH client pool.
 func NewPool() *Pool {
 	return &Pool{
-		entries:           make(map[string]*poolEntry),
-		byServer:          make(map[string]map[string]*poolEntry),
-		dialing:           make(map[string]*inFlightDial),
-		idleTTL:           defaultPoolIdleTTL,
-		keepaliveInterval: defaultPoolKeepaliveInterval,
+		entries:            make(map[string]*poolEntry),
+		byServer:           make(map[string]map[string]*poolEntry),
+		dialing:            make(map[string]*inFlightDial),
+		idleTTL:            defaultPoolIdleTTL,
+		keepaliveInterval:  defaultPoolKeepaliveInterval,
+		keepaliveTimeout:   defaultKeepaliveTimeout,
+		keepaliveMaxMissed: defaultKeepaliveMaxMissed,
 	}
 }
 
@@ -595,6 +646,22 @@ func (p *Pool) SetKeepaliveInterval(d time.Duration) {
 	p.mu.Lock()
 	if d > 0 {
 		p.keepaliveInterval = d
+	}
+	p.mu.Unlock()
+}
+
+// SetKeepalivePolicy configures the background keepalive interval, per-probe timeout,
+// and consecutive missed-probe threshold before evicting a stalled pooled connection.
+func (p *Pool) SetKeepalivePolicy(interval, timeout time.Duration, maxMissed int) {
+	p.mu.Lock()
+	if interval > 0 {
+		p.keepaliveInterval = interval
+	}
+	if timeout > 0 {
+		p.keepaliveTimeout = timeout
+	}
+	if maxMissed > 0 {
+		p.keepaliveMaxMissed = maxMissed
 	}
 	p.mu.Unlock()
 }
@@ -633,10 +700,28 @@ func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOpti
 
 			// Verify liveness if idle for >5 seconds before handing out cached transport.
 			if time.Since(entry.lastAlive()) > 5*time.Second {
-				if _, err := entry.checkAlive(ctx, 3*time.Second); err != nil {
-					p.evictEntry(entry)
-					p.releaseEntry(entry)
-					continue
+				_, transportDead, err := entry.probeAlive(ctx, 3*time.Second)
+				if err != nil {
+					if ctx.Err() != nil {
+						p.releaseEntry(entry)
+						return nil, ctx.Err()
+					}
+					if transportDead {
+						p.evictEntry(entry)
+						p.releaseEntry(entry)
+						continue
+					}
+					// Probe timed out without a confirmed transport failure: only evict if no
+					// other callers are actively sharing this connection (e.g. stale warm idle
+					// connection after sleep); never kill live multiplexed terminals on transient lag.
+					entry.mu.Lock()
+					soleRef := entry.refCount == 1
+					entry.mu.Unlock()
+					if soleRef {
+						p.evictEntry(entry)
+						p.releaseEntry(entry)
+						continue
+					}
 				}
 			}
 			return &PooledClient{pool: p, entry: entry}, nil
@@ -686,9 +771,11 @@ func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOpti
 		}
 		p.byServer[srvKey][fp] = entry
 		kaInterval := p.keepaliveInterval
+		kaTimeout := p.keepaliveTimeout
+		kaMaxMissed := p.keepaliveMaxMissed
 		p.mu.Unlock()
 
-		go p.keepaliveLoop(entry, kaInterval)
+		go p.keepaliveLoop(entry, kaInterval, kaTimeout, kaMaxMissed)
 		return &PooledClient{pool: p, entry: entry}, nil
 	}
 }
@@ -740,9 +827,14 @@ func (p *Pool) MeasureRTT(ctx context.Context, serverID string, timeout time.Dur
 	}
 	defer pc.Release()
 
-	rttMs, err := pc.entry.checkAlive(ctx, timeout)
+	rttMs, transportDead, err := pc.entry.probeAlive(ctx, timeout)
 	if err != nil {
-		pc.Invalidate()
+		// Only invalidate the shared multiplexed *ssh.Client on a genuine SSH transport
+		// failure (e.g. EOF / broken pipe / disconnect). Never tear down active terminals
+		// on a single probe timeout or caller-cancelled context.
+		if transportDead {
+			pc.Invalidate()
+		}
 		return 0, err
 	}
 	return rttMs, nil
@@ -843,9 +935,15 @@ func (p *Pool) evictEntry(entry *poolEntry) {
 	entry.closeUnderlying()
 }
 
-func (p *Pool) keepaliveLoop(entry *poolEntry, interval time.Duration) {
+func (p *Pool) keepaliveLoop(entry *poolEntry, interval, timeout time.Duration, maxMissed int) {
 	if interval <= 0 {
 		interval = defaultPoolKeepaliveInterval
+	}
+	if timeout <= 0 {
+		timeout = defaultKeepaliveTimeout
+	}
+	if maxMissed <= 0 {
+		maxMissed = defaultKeepaliveMaxMissed
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -856,13 +954,24 @@ func (p *Pool) keepaliveLoop(entry *poolEntry, interval time.Duration) {
 		case <-entry.stopKeep:
 			return
 		case <-ticker.C:
-			_, err := entry.checkAlive(context.Background(), defaultKeepaliveTimeout)
+			if last := entry.lastAlive(); !last.IsZero() && time.Since(last) < interval/2 {
+				missed = 0
+				continue
+			}
+			probeStart := time.Now()
+			_, transportDead, err := entry.probeAlive(context.Background(), timeout)
 			if err != nil {
-				if errors.Is(err, context.DeadlineExceeded) {
-					missed++
-					if missed < 2 {
-						continue
-					}
+				if transportDead {
+					p.evictEntry(entry)
+					return
+				}
+				if entry.lastAlive().After(probeStart) {
+					missed = 0
+					continue
+				}
+				missed++
+				if missed < maxMissed {
+					continue
 				}
 				p.evictEntry(entry)
 				return

@@ -689,6 +689,13 @@ func RunSSHPTY(ctx context.Context, controlSocket, ticket string, stdin *os.File
 	if term == "" {
 		term = "xterm-256color"
 	}
+
+	// Register SIGWINCH / console resize watcher BEFORE snapshotting initial dimensions and
+	// dialing so any resize occurring during SSH handshake, host-key trust, or 2FA is captured
+	// and reconciled immediately after connect.
+	winResizeCh, stopResizeWatch := watchTerminalResize(ctx, stdin)
+	defer stopResizeWatch()
+
 	cols, rows := currentWinSize()
 	q := url.Values{}
 	q.Set("ticket", ticket)
@@ -703,6 +710,12 @@ func RunSSHPTY(ctx context.Context, controlSocket, ticket string, stdin *os.File
 	defer bc.Close()
 
 	fw := NewPTYFrameWriter(bc)
+	lastCols, lastRows := cols, rows
+	if curCols, curRows := currentWinSize(); curCols != lastCols || curRows != lastRows {
+		lastCols, lastRows = curCols, curRows
+		_ = fw.WriteResize(lastCols, lastRows)
+	}
+
 	doneCh := make(chan struct{})
 	defer close(doneCh)
 
@@ -716,10 +729,7 @@ func RunSSHPTY(ctx context.Context, controlSocket, ticket string, stdin *os.File
 		}
 	}()
 
-	winResizeCh, stopResizeWatch := watchTerminalResize(ctx, stdin)
-	defer stopResizeWatch()
-
-	go func() {
+	go func(curCols, curRows uint16) {
 		for {
 			select {
 			case <-doneCh:
@@ -728,10 +738,13 @@ func RunSSHPTY(ctx context.Context, controlSocket, ticket string, stdin *os.File
 				return
 			case <-winResizeCh:
 				c, r := currentWinSize()
-				_ = fw.WriteResize(c, r)
+				if c != curCols || r != curRows {
+					curCols, curRows = c, r
+					_ = fw.WriteResize(c, r)
+				}
 			}
 		}
-	}()
+	}(lastCols, lastRows)
 
 	if stdin != nil {
 		go func() {

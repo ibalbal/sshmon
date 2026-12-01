@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ type ptyHandle interface {
 	Read(p []byte) (int, error)
 	Write(p []byte) (int, error)
 	Resize(cols, rows uint16) error
+	RefreshSize(cols, rows uint16) error
 	Wait() int
 	Terminate()
 	Close() error
@@ -28,6 +30,12 @@ const (
 	defaultPTYDetachedTTL  = 12 * time.Hour
 	defaultPTYExitedTTL    = 5 * time.Minute
 	maxManagedPTYSessions  = 64
+	maxPTYOutboundChunk    = 32 * 1024
+
+	// PTYOverflowRecoverySequence cancels any partial VT escape/UTF-8 sequence (CAN 0x18),
+	// disables DEC 2026 synchronized output, restores cursor visibility (DECTCEM), and resets
+	// SGR attributes after a genuine detached ring-buffer overflow.
+	PTYOverflowRecoverySequence = "\x18\x1b[?2026l\x1b[?25h\x1b[0m"
 )
 
 func sanitizePTYSessionID(raw string) string {
@@ -47,7 +55,8 @@ func sanitizePTYSessionID(raw string) string {
 type ptyAttachment struct {
 	gen    uint64
 	cancel context.CancelFunc
-	stream *BufferedStream
+	stream io.ReadWriteCloser
+	cursor uint64
 }
 
 type managedPTYSession struct {
@@ -65,6 +74,7 @@ type managedPTYSession struct {
 	ringLen      int
 	totalBytes   uint64
 	changed      chan struct{}
+	spaceCh      chan struct{}
 	active       *ptyAttachment
 	attachSeq    uint64
 	exited       bool
@@ -231,6 +241,13 @@ func (s *managedPTYSession) broadcastLocked() {
 	s.changed = make(chan struct{})
 }
 
+func (s *managedPTYSession) notifyReaderSpaceLocked() {
+	if s.spaceCh != nil {
+		close(s.spaceCh)
+		s.spaceCh = nil
+	}
+}
+
 func (s *managedPTYSession) appendRingLocked(data []byte) {
 	capLen := len(s.ring)
 	if capLen == 0 || len(data) == 0 {
@@ -261,9 +278,80 @@ func (s *managedPTYSession) baseOffsetLocked() uint64 {
 	return s.totalBytes - uint64(s.ringLen)
 }
 
-// copyFromOffsetIntoLocked copies buffered bytes from max(offset, baseOffset) through totalBytes
-// into dst (reusing dst's backing capacity up to 64KB to avoid per-keystroke echo heap allocs).
-func (s *managedPTYSession) copyFromOffsetIntoLocked(offset uint64, dst []byte) ([]byte, []byte, uint64) {
+// alignPTYReplayPrefix advances past a truncated leading UTF-8 rune or split
+// CSI/OSC/DCS/line fragment after a genuine detached ring-buffer overflow so
+// replay begins on a clean character/escape boundary.
+func alignPTYReplayPrefix(prefix []byte, totalAvail int) int {
+	if len(prefix) == 0 || totalAvail <= 0 {
+		return 0
+	}
+	// Already starts on a fresh ESC introducer (except ST `ESC \`, which ends a prior string).
+	if prefix[0] == 0x1b {
+		if len(prefix) >= 2 && prefix[1] == '\\' {
+			if 2 <= totalAvail {
+				return 2
+			}
+			return totalAvail
+		}
+		return 0
+	}
+	for i := 0; i < len(prefix); i++ {
+		switch prefix[i] {
+		case 0x07:
+			// BEL terminates a truncated OSC sequence.
+			if i+1 <= totalAvail {
+				return i + 1
+			}
+		case 0x1b:
+			if i+1 < len(prefix) && prefix[i+1] == '\\' {
+				// ST (`ESC \`) terminates a truncated OSC/DCS/APC string.
+				if i+2 <= totalAvail {
+					return i + 2
+				}
+				return totalAvail
+			}
+			return i
+		case '\n':
+			if i+1 < totalAvail {
+				return i + 1
+			}
+		}
+	}
+	// No escape or line boundary in the prefix window: advance past leading UTF-8 continuation bytes.
+	skip := 0
+	for skip < len(prefix) && skip < 4 && (prefix[skip]&0xC0) == 0x80 {
+		skip++
+	}
+	return skip
+}
+
+func (s *managedPTYSession) alignReplayOffsetLocked(rawBase uint64) uint64 {
+	if s.ringLen <= 0 || len(s.ring) == 0 {
+		return s.totalBytes
+	}
+	var prefixBuf [512]byte
+	winLen := min(s.ringLen, len(prefixBuf))
+	capLen := len(s.ring)
+	first := min(winLen, capLen-s.ringStart)
+	copy(prefixBuf[:first], s.ring[s.ringStart:s.ringStart+first])
+	if first < winLen {
+		copy(prefixBuf[first:winLen], s.ring[0:winLen-first])
+	}
+	skip := alignPTYReplayPrefix(prefixBuf[:winLen], s.ringLen)
+	if skip <= 0 {
+		return rawBase
+	}
+	aligned := rawBase + uint64(skip)
+	if aligned > s.totalBytes {
+		return s.totalBytes
+	}
+	return aligned
+}
+
+// copyFromOffsetIntoLocked copies up to maxLen buffered bytes (or all available when maxLen <= 0)
+// from max(offset, baseOffset) through totalBytes into dst (reusing dst's backing capacity up to
+// 64KB to avoid per-keystroke echo heap allocs).
+func (s *managedPTYSession) copyFromOffsetIntoLocked(offset uint64, maxLen int, dst []byte) ([]byte, []byte, uint64) {
 	base := s.baseOffsetLocked()
 	if offset < base {
 		offset = base
@@ -274,6 +362,9 @@ func (s *managedPTYSession) copyFromOffsetIntoLocked(offset uint64, dst []byte) 
 	avail := int(s.totalBytes - offset)
 	if avail <= 0 {
 		return nil, dst, s.totalBytes
+	}
+	if maxLen > 0 && avail > maxLen {
+		avail = maxLen
 	}
 	var out []byte
 	if avail <= cap(dst) {
@@ -292,25 +383,62 @@ func (s *managedPTYSession) copyFromOffsetIntoLocked(offset uint64, dst []byte) 
 	if first < avail {
 		copy(out[first:], s.ring[0:avail-first])
 	}
-	return out, dst, s.totalBytes
+	return out, dst, offset + uint64(avail)
 }
 
 // copyFromOffsetLocked copies all buffered bytes from max(offset, baseOffset) through totalBytes.
 func (s *managedPTYSession) copyFromOffsetLocked(offset uint64) ([]byte, uint64) {
-	out, _, next := s.copyFromOffsetIntoLocked(offset, nil)
+	out, _, next := s.copyFromOffsetIntoLocked(offset, 0, nil)
 	return out, next
 }
 
 func (s *managedPTYSession) readPTYLoop() {
 	defer close(s.readLoopDone)
 	buf := make([]byte, 16*1024)
+readLoop:
 	for {
 		n, err := s.pty.Read(buf)
 		if n > 0 {
-			s.mu.Lock()
-			s.appendRingLocked(buf[:n])
-			s.broadcastLocked()
-			s.mu.Unlock()
+			remaining := buf[:n]
+			for len(remaining) > 0 {
+				s.mu.Lock()
+				if s.closed {
+					s.mu.Unlock()
+					break readLoop
+				}
+				if s.active != nil && len(s.ring) > 0 {
+					var unread uint64
+					if s.totalBytes > s.active.cursor {
+						unread = s.totalBytes - s.active.cursor
+					}
+					if unread >= uint64(len(s.ring)) {
+						// Apply POSIX PTY backpressure while a client is attached so live output
+						// bytes and escape sequences are never silently overwritten mid-stream.
+						if s.spaceCh == nil {
+							s.spaceCh = make(chan struct{})
+						}
+						waitCh := s.spaceCh
+						s.mu.Unlock()
+						<-waitCh
+						continue
+					}
+					space := len(s.ring) - int(unread)
+					chunk := remaining
+					if len(chunk) > space {
+						chunk = remaining[:space]
+					}
+					s.appendRingLocked(chunk)
+					s.broadcastLocked()
+					s.mu.Unlock()
+					remaining = remaining[len(chunk):]
+					continue
+				}
+				// Detached: overwrite ring buffer freely so a detached shell never stalls.
+				s.appendRingLocked(remaining)
+				s.broadcastLocked()
+				s.mu.Unlock()
+				remaining = nil
+			}
 		}
 		if err != nil {
 			break
@@ -359,6 +487,7 @@ func (s *managedPTYSession) terminate() {
 	active := s.active
 	s.active = nil
 	s.broadcastLocked()
+	s.notifyReaderSpaceLocked()
 	s.mu.Unlock()
 
 	if active != nil {
@@ -376,7 +505,7 @@ func (s *managedPTYSession) terminate() {
 
 func (s *managedPTYSession) attach(
 	ctx context.Context,
-	bs *BufferedStream,
+	bs io.ReadWriteCloser,
 	req proto.StreamOpenRequest,
 	linkType proto.LinkType,
 	resumed bool,
@@ -397,19 +526,40 @@ func (s *managedPTYSession) attach(
 	}
 	prevActive := s.active
 	s.attachSeq++
+
+	rawBase := s.baseOffsetLocked()
+	currentOffset := s.totalBytes
+	alreadyExited := s.exited
+	cursor := req.ResumeOffset
+	respBaseOffset := rawBase
+	if !resumed && cursor == 0 {
+		cursor = 0
+		if cursor < rawBase {
+			cursor = s.alignReplayOffsetLocked(rawBase)
+			respBaseOffset = cursor
+		}
+	} else if cursor < rawBase {
+		// Genuine detached overflow: align the replay cursor forward to a clean UTF-8 / VT
+		// boundary and advertise that exact offset in BaseOffset so client offsets stay exact.
+		cursor = s.alignReplayOffsetLocked(rawBase)
+		respBaseOffset = cursor
+	} else if cursor > currentOffset {
+		cursor = currentOffset
+	}
+
 	myAttach := &ptyAttachment{
 		gen:    s.attachSeq,
 		cancel: cancelAttach,
 		stream: bs,
+		cursor: cursor,
 	}
 	s.active = myAttach
 	if s.detachTimer != nil {
 		s.detachTimer.Stop()
 		s.detachTimer = nil
 	}
-	baseOffset := s.baseOffsetLocked()
-	currentOffset := s.totalBytes
 	s.broadcastLocked()
+	s.notifyReaderSpaceLocked()
 	s.mu.Unlock()
 
 	// Kick any stale half-open previous attachment cleanly so only one live stream drives this PTY.
@@ -422,7 +572,7 @@ func (s *managedPTYSession) attach(
 		}
 	}
 
-	if req.Cols > 0 && req.Rows > 0 {
+	if !resumed && req.Cols > 0 && req.Rows > 0 {
 		_ = s.pty.Resize(req.Cols, req.Rows)
 	}
 
@@ -430,7 +580,7 @@ func (s *managedPTYSession) attach(
 		OK:            true,
 		LinkType:      linkType,
 		Resumed:       resumed,
-		BaseOffset:    baseOffset,
+		BaseOffset:    respBaseOffset,
 		CurrentOffset: currentOffset,
 	}
 	if err := WriteJSONLine(bs, resp); err != nil {
@@ -443,6 +593,12 @@ func (s *managedPTYSession) attach(
 		s.detach(myAttach)
 		_ = bs.Close()
 	}()
+
+	// On reattach/migration, force a SIGWINCH repaint to the PTY foreground process group even
+	// when (cols, rows) did not change (kernels ignore no-op TIOCSWINSZ).
+	if resumed && !alreadyExited {
+		_ = s.pty.RefreshSize(req.Cols, req.Rows)
+	}
 
 	fw := NewPTYFrameWriter(bs)
 
@@ -468,7 +624,11 @@ func (s *managedPTYSession) attach(
 			case proto.PTYFrameResize:
 				var rz proto.PTYResizePayload
 				if json.Unmarshal(payload, &rz) == nil && rz.Cols > 0 && rz.Rows > 0 {
-					_ = s.pty.Resize(rz.Cols, rz.Rows)
+					if rz.Force {
+						_ = s.pty.RefreshSize(rz.Cols, rz.Rows)
+					} else {
+						_ = s.pty.Resize(rz.Cols, rz.Rows)
+					}
 				}
 			case proto.PTYFramePing:
 				_ = fw.WritePong()
@@ -479,16 +639,7 @@ func (s *managedPTYSession) attach(
 		}
 	}()
 
-	// Outbound replay + live stream loop (pulling monotonically from ring buffer -> zero race / zero drops).
-	cursor := req.ResumeOffset
-	if !resumed && cursor == 0 {
-		cursor = 0
-	} else if cursor < baseOffset {
-		cursor = baseOffset
-	} else if cursor > currentOffset {
-		cursor = currentOffset
-	}
-
+	// Outbound replay + live stream loop (synchronized with readPTYLoop backpressure -> zero live drops).
 	outScratch := make([]byte, 0, 16*1024)
 	for {
 		s.mu.Lock()
@@ -499,14 +650,22 @@ func (s *managedPTYSession) attach(
 		if cursor < s.totalBytes {
 			var chunk []byte
 			var nextCursor uint64
-			chunk, outScratch, nextCursor = s.copyFromOffsetIntoLocked(cursor, outScratch)
-			cursor = nextCursor
+			chunk, outScratch, nextCursor = s.copyFromOffsetIntoLocked(cursor, maxPTYOutboundChunk, outScratch)
 			s.mu.Unlock()
 			if len(chunk) > 0 {
 				if err := fw.WriteData(chunk); err != nil {
 					cancelAttach()
 					return
 				}
+				s.mu.Lock()
+				cursor = nextCursor
+				if s.active == myAttach {
+					myAttach.cursor = cursor
+					s.notifyReaderSpaceLocked()
+				}
+				s.mu.Unlock()
+			} else {
+				cursor = nextCursor
 			}
 			continue
 		}
@@ -540,6 +699,7 @@ func (s *managedPTYSession) detach(att *ptyAttachment) {
 		return
 	}
 	s.active = nil
+	s.notifyReaderSpaceLocked()
 	if s.closed || s.exited {
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 type unixPTYHandle struct {
@@ -52,6 +53,39 @@ func (h *unixPTYHandle) Write(p []byte) (int, error) {
 
 func (h *unixPTYHandle) Resize(cols, rows uint16) error {
 	return pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+}
+
+func (h *unixPTYHandle) signalWinch() error {
+	selfPgrp := syscall.Getpgrp()
+	if h.ptmx != nil {
+		if pgrp, err := unix.IoctlGetInt(int(h.ptmx.Fd()), unix.TIOCGPGRP); err == nil && pgrp > 0 && pgrp != selfPgrp {
+			return syscall.Kill(-pgrp, syscall.SIGWINCH)
+		}
+	}
+	if h.cmd != nil && h.cmd.Process != nil {
+		if pid := h.cmd.Process.Pid; pid > 0 && pid != selfPgrp {
+			return syscall.Kill(-pid, syscall.SIGWINCH)
+		}
+	}
+	return nil
+}
+
+// RefreshSize applies (cols, rows) and guarantees a SIGWINCH is delivered to the PTY's
+// foreground process group even when dimensions are unchanged (kernels suppress SIGWINCH
+// on no-op TIOCSWINSZ).
+func (h *unixPTYHandle) RefreshSize(cols, rows uint16) error {
+	prev, prevErr := pty.GetsizeFull(h.ptmx)
+	var resizeErr error
+	if cols > 0 && rows > 0 {
+		resizeErr = pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+	}
+	unchanged := cols == 0 || rows == 0 || prevErr != nil || prev == nil || (prev.Cols == cols && prev.Rows == rows)
+	if unchanged {
+		if sigErr := h.signalWinch(); resizeErr == nil {
+			return sigErr
+		}
+	}
+	return resizeErr
 }
 
 func (h *unixPTYHandle) Wait() int {

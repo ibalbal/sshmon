@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"sshmon/mesh/proto"
 )
 
@@ -1007,11 +1008,31 @@ func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 	bridgeHalfCloseBidirectional(uconn, qstream)
 }
 
+type ptyMigrateStream interface {
+	io.ReadWriteCloser
+	CancelRead(quic.StreamErrorCode)
+	SetWriteDeadline(time.Time) error
+}
+
+func closeWriteIfSupported(c net.Conn) {
+	if h, ok := c.(*hijackedUnixConn); ok {
+		c = h.Conn
+	}
+	if cw, ok := c.(closeWriter); ok {
+		_ = cw.CloseWrite()
+	}
+}
+
 // bridgeRelayPTYWithHotMigration bridges a resumable PEER_PTY stream frame-by-frame so that
 // as soon as peerID upgrades (LinkRelay -> LinkDirect or worse-tier Direct -> better-tier Direct),
 // the bridge stops cleanly at a frame boundary, emits PTYFrameMigrate (telling attach-pty to
-// reattach immediately at 0ms onto the better connection), and closes the old stream cleanly.
+// reattach immediately at 0ms onto the better connection), flushes any in-flight client input
+// frames to the old stream, and closes the old stream cleanly.
 func bridgeRelayPTYWithHotMigration(uconn *hijackedUnixConn, qstream *trackedStream, upgradeCh <-chan struct{}) {
+	bridgeRelayPTYStreamWithHotMigration(uconn, qstream, upgradeCh)
+}
+
+func bridgeRelayPTYStreamWithHotMigration(uconn net.Conn, qstream ptyMigrateStream, upgradeCh <-chan struct{}) {
 	defer func() {
 		_ = uconn.Close()
 		_ = qstream.Close()
@@ -1025,8 +1046,9 @@ func bridgeRelayPTYWithHotMigration(uconn *hijackedUnixConn, qstream *trackedStr
 		select {
 		case <-upgradeCh:
 			migrating.Store(true)
+			// Cancel ONLY the read half so the outbound loop exits at a frame boundary
+			// while keeping the write half open long enough to flush in-flight stdin frames.
 			qstream.CancelRead(0)
-			_ = qstream.Close()
 		case <-bridgeDone:
 		}
 	}()
@@ -1050,8 +1072,9 @@ func bridgeRelayPTYWithHotMigration(uconn *hijackedUnixConn, qstream *trackedStr
 				}
 				return
 			}
-			if migrating.Load() {
-				return
+			if migrating.Load() && ft == proto.PTYFramePing {
+				// No need to ping a stream we are actively migrating off.
+				continue
 			}
 			if err := qfw.WriteFrame(ft, payload); err != nil {
 				return
@@ -1062,6 +1085,7 @@ func bridgeRelayPTYWithHotMigration(uconn *hijackedUnixConn, qstream *trackedStr
 	// Remote Peer QUIC Stream -> Local CLI Unix Socket (frame-aligned for zero partial corruption)
 	ufw := NewPTYFrameWriter(uconn)
 	outScratch := make([]byte, 0, 16*1024)
+	remoteExited := false
 	for {
 		var ft byte
 		var payload []byte
@@ -1075,13 +1099,20 @@ func bridgeRelayPTYWithHotMigration(uconn *hijackedUnixConn, qstream *trackedStr
 			break
 		}
 		if ft == proto.PTYFrameExit {
+			remoteExited = true
 			break
 		}
 	}
 
-	if migrating.Load() {
+	if migrating.Load() && !remoteExited {
 		_ = uconn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
 		_ = ufw.WriteFrame(proto.PTYFrameMigrate, nil)
+		// Half-close write to CLI so it receives PTYFrameMigrate and closes its write side,
+		// while giving inDone a brief grace window to drain already-buffered stdin frames to qstream.
+		closeWriteIfSupported(uconn)
+		_ = uconn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+		_ = qstream.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+		<-inDone
 	}
 	_ = uconn.Close()
 	_ = qstream.Close()
@@ -1401,10 +1432,12 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 
 	const (
 		ptyKeepaliveInterval = 20 * time.Second
+		maxMissedPTYPongs    = 3
 		maxReconnectWindow   = 10 * time.Minute
 	)
 
 	var receivedBytes uint64
+	var pendingStdin []byte
 	hasConnectedOnce := false
 	backoff := 400 * time.Millisecond
 	var disconnectSince time.Time
@@ -1465,6 +1498,12 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 			}
 			if baseOffset > receivedBytes {
 				receivedBytes = baseOffset
+				// Detached ring-buffer overflow: reset partial VT state, exit DEC 2026 sync
+				// output, restore cursor visibility, and reset SGR without skewing receivedBytes.
+				if err := writeAll(stdout, []byte(PTYOverflowRecoverySequence)); err != nil {
+					_ = bc.Close()
+					return 1, err
+				}
 			}
 		}
 
@@ -1473,7 +1512,14 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		backoff = 400 * time.Millisecond
 
 		fw := NewPTYFrameWriter(bc)
+		if curCols, curRows := currentWinSize(); curCols != cols || curRows != rows {
+			cols, rows = curCols, curRows
+			_ = fw.WriteResize(cols, rows)
+		}
+
 		attemptDone := make(chan struct{})
+		var lastRecvNs atomic.Int64
+		lastRecvNs.Store(time.Now().UnixNano())
 		var closeOnce sync.Once
 		sendExplicitClose := func() {
 			closeOnce.Do(func() {
@@ -1495,9 +1541,21 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		}()
 
 		// Forward stdin, SIGWINCH, and periodic keepalive pings over this active bridge attempt.
-		go func() {
+		fwdDone := make(chan struct{})
+		go func(startCols, startRows uint16) {
+			defer close(fwdDone)
+			if len(pendingStdin) > 0 {
+				if err := fw.WriteData(pendingStdin); err != nil {
+					_ = bc.Close()
+					return
+				}
+				pendingStdin = nil
+			}
 			ticker := time.NewTicker(ptyKeepaliveInterval)
 			defer ticker.Stop()
+			var lastPingSentNs int64
+			missedPongs := 0
+			lastCols, lastRows := startCols, startRows
 			for {
 				select {
 				case <-attemptDone:
@@ -1507,6 +1565,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 				case data := <-stdinCh:
 					if len(data) > 0 {
 						if err := fw.WriteData(data); err != nil {
+							pendingStdin = data
 							_ = bc.Close()
 							return
 						}
@@ -1519,9 +1578,24 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 					return
 				case <-winResizeCh:
 					c, r := currentWinSize()
-					_ = fw.WriteResize(c, r)
+					if c != lastCols || r != lastRows {
+						lastCols, lastRows = c, r
+						_ = fw.WriteResize(c, r)
+					}
 				case <-ticker.C:
 					if sessionID != "" {
+						if lastPingSentNs > 0 {
+							if lastRecvNs.Load() >= lastPingSentNs {
+								missedPongs = 0
+							} else {
+								missedPongs++
+								if missedPongs >= maxMissedPTYPongs {
+									_ = bc.Close()
+									return
+								}
+							}
+						}
+						lastPingSentNs = time.Now().UnixNano()
 						if err := fw.WritePing(); err != nil {
 							_ = bc.Close()
 							return
@@ -1529,7 +1603,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 					}
 				}
 			}
-		}()
+		}(cols, rows)
 
 		// Read PTY frames -> stdout
 		var readErr error
@@ -1546,18 +1620,20 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 				readErr = err
 				break
 			}
+			lastRecvNs.Store(time.Now().UnixNano())
 			switch ft {
 			case proto.PTYFrameData:
 				if len(payload) > 0 {
 					if err := writeAll(stdout, payload); err != nil {
 						close(attemptDone)
 						sendExplicitClose()
+						<-fwdDone
 						return 1, err
 					}
 					receivedBytes += uint64(len(payload))
 				}
 			case proto.PTYFramePong:
-				// keepalive ack
+				// keepalive ack recorded via lastRecvNs
 			case proto.PTYFrameMigrate:
 				// Peer upgraded from LinkRelay -> LinkDirect; reattach immediately (0ms) onto Direct!
 				migrated = true
@@ -1575,6 +1651,7 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 
 		close(attemptDone)
 		_ = bc.Close()
+		<-fwdDone
 
 		if exited {
 			return exitCode, nil

@@ -1382,7 +1382,9 @@ func (m *BridgeManager) PollCollector(handle int64, timeoutMs int) string {
 			break
 		}
 		timer := time.AfterFunc(rem, func() {
+			cs.mu.Lock()
 			cs.cond.Broadcast()
+			cs.mu.Unlock()
 		})
 		cs.cond.Wait()
 		timer.Stop()
@@ -1634,7 +1636,9 @@ func (m *BridgeManager) ReadTerminal(handle int64, timeoutMs int) (kind int, dat
 			return 0, nil, ""
 		}
 		timer := time.AfterFunc(rem, func() {
+			th.mu.Lock()
 			th.cond.Broadcast()
+			th.mu.Unlock()
 		})
 		th.cond.Wait()
 		timer.Stop()

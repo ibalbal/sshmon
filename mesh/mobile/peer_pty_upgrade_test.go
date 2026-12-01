@@ -333,3 +333,189 @@ func TestBridgeManagerTerminalMetaLinkTypeAndLinkChanged(t *testing.T) {
 		t.Fatalf("expected link_changed/direct event, got %+v", ev2)
 	}
 }
+
+func TestInProcessPeerPTYDetachedOverflowEmitsVTRecoveryWithoutSkewingOffset(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	engine := &MeshMobileEngine{}
+	s1 := newFakePeerPTYStream()
+	s2 := newFakePeerPTYStream()
+	s3 := newFakePeerPTYStream()
+
+	var mu sync.Mutex
+	var openReqs []proto.StreamOpenRequest
+	callNum := 0
+
+	coord := newInProcessPeerPTYCoordinator(
+		ctx,
+		engine,
+		"node-peer-overflow",
+		"mpty-overflow-test-001",
+		100,
+		30,
+		"xterm-256color",
+		s1,
+		proto.LinkDirect,
+		func(_ context.Context, req proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error) {
+			mu.Lock()
+			callNum++
+			n := callNum
+			openReqs = append(openReqs, req)
+			mu.Unlock()
+			if n == 1 {
+				// Simulate detached ring-buffer overflow: client had 7 bytes, server aligned BaseOffset to 5000.
+				return s2, proto.StreamOpenResponse{
+					OK:            true,
+					LinkType:      proto.LinkDirect,
+					Resumed:       true,
+					BaseOffset:    5000,
+					CurrentOffset: 5020,
+				}, nil
+			}
+			return s3, proto.StreamOpenResponse{
+				OK:            true,
+				LinkType:      proto.LinkDirect,
+				Resumed:       true,
+				BaseOffset:    5000,
+				CurrentOffset: req.ResumeOffset,
+			}, nil
+		},
+		func() proto.LinkType { return proto.LinkDirect },
+	)
+	ts := NewTerminalSession(coord.Write, coord.Resize, coord.Close)
+	coord.start(ts)
+	defer ts.Close()
+
+	// Drain client->server frames on all fake streams so writes never block.
+	for _, st := range []*fakePeerPTYStream{s1, s2, s3} {
+		go func(f *fakePeerPTYStream) {
+			for {
+				if _, _, err := netd.ReadPTYFrame(f.clientToServerR); err != nil {
+					return
+				}
+			}
+		}(st)
+	}
+
+	// 1. Receive initial 7 bytes on s1, then abruptly close s1 to force reattach.
+	if err := netd.NewPTYFrameWriter(s1.serverToClientW).WriteData([]byte("INITIAL")); err != nil {
+		t.Fatalf("write s1: %v", err)
+	}
+	chunk1, _, _, err := ts.ReadChunk(4096, 2*time.Second)
+	if err != nil || string(chunk1) != "INITIAL" {
+		t.Fatalf("unexpected chunk1=%q err=%v", string(chunk1), err)
+	}
+	_ = s1.serverToClientW.Close()
+
+	// 2. Write aligned replay bytes (20 bytes) on s2, then trigger a second reattach via PTYFrameMigrate
+	// to verify receivedBytes == 5000 + 20 == 5020 (NOT skewed by len(PTYOverflowRecoverySequence)!).
+	const replayPayload = "ALIGNED_REPLAY_20B!!"
+	go func() {
+		fw2 := netd.NewPTYFrameWriter(s2.serverToClientW)
+		_ = fw2.WriteData([]byte(replayPayload))
+		_ = fw2.WriteFrame(proto.PTYFrameMigrate, nil)
+	}()
+
+	var got bytes.Buffer
+	wantCombined := netd.PTYOverflowRecoverySequence + replayPayload
+	deadline := time.Now().Add(3 * time.Second)
+	for got.Len() < len(wantCombined) && time.Now().Before(deadline) {
+		ch, exited, _, rerr := ts.ReadChunk(4096, 500*time.Millisecond)
+		if rerr != nil || exited {
+			t.Fatalf("ReadChunk failed during overflow recovery: exited=%v err=%v got=%q", exited, rerr, got.String())
+		}
+		got.Write(ch)
+	}
+	if got.String() != wantCombined {
+		t.Fatalf("overflow output mismatch:\ngot:  %q\nwant: %q", got.String(), wantCombined)
+	}
+
+	// Wait for the second reattach request and check its exact ResumeOffset!
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(openReqs)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	reqs := append([]proto.StreamOpenRequest(nil), openReqs...)
+	mu.Unlock()
+	if len(reqs) < 2 {
+		t.Fatalf("expected 2 reattach requests, got %d", len(reqs))
+	}
+	if reqs[0].ResumeOffset != uint64(len("INITIAL")) {
+		t.Fatalf("reattach #1 ResumeOffset=%d, want %d", reqs[0].ResumeOffset, len("INITIAL"))
+	}
+	wantOffset2 := uint64(5000 + len(replayPayload))
+	if reqs[1].ResumeOffset != wantOffset2 {
+		t.Fatalf("reattach #2 ResumeOffset=%d, want %d (recovery sequence must NOT skew receivedBytes)", reqs[1].ResumeOffset, wantOffset2)
+	}
+}
+
+func TestCondTimeoutNoLostWakeupUnderRace(t *testing.T) {
+	// Stress-test all three sync.Cond timeout paths (TerminalSession.ReadChunk,
+	// BridgeManager.PollCollector, BridgeManager.ReadTerminal) with 1ms deadlines under -race
+	// to guarantee holding mu around cond.Broadcast() prevents lost-wakeup hangs.
+	ts := NewTerminalSession(
+		func(p []byte) (int, error) { return len(p), nil },
+		func(_, _ int) error { return nil },
+		func() error { return nil },
+	)
+	defer ts.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 60; i++ {
+			chunk, exited, _, err := ts.ReadChunk(1024, time.Millisecond)
+			if err != nil || exited || len(chunk) != 0 {
+				t.Errorf("unexpected ReadChunk result: len=%d exited=%v err=%v", len(chunk), exited, err)
+				return
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("TerminalSession.ReadChunk hung on lost wakeup during 1ms timeout stress")
+	}
+
+	bm := &BridgeManager{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cs := &collectorSession{ctx: ctx, cancel: cancel, state: "running"}
+	cs.cond = sync.NewCond(&cs.mu)
+	colID := bm.nextID.Add(1)
+	bm.collectors.Store(colID, cs)
+	defer bm.StopCollector(colID)
+
+	th := &terminalHandle{ctx: ctx, cancel: cancel}
+	th.cond = sync.NewCond(&th.mu)
+	termID := bm.nextID.Add(1)
+	bm.terminals.Store(termID, th)
+	defer bm.CloseTerminal(termID)
+
+	mgrDone := make(chan struct{})
+	go func() {
+		defer close(mgrDone)
+		for i := 0; i < 40; i++ {
+			_ = bm.PollCollector(colID, 1)
+			kind, _, _ := bm.ReadTerminal(termID, 1)
+			if kind != 0 {
+				t.Errorf("expected timeout kind=0 from ReadTerminal, got %d", kind)
+				return
+			}
+		}
+	}()
+	select {
+	case <-mgrDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("BridgeManager PollCollector/ReadTerminal hung on lost wakeup during 1ms timeout stress")
+	}
+}

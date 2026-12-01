@@ -29,6 +29,18 @@ func openTestLocalPTY(t *testing.T, cols, rows uint16) (io.WriteCloser, *os.File
 	return ptyMaster, ptySlave, cleanup
 }
 
+func resizeTestLocalPTY(t *testing.T, master io.WriteCloser, cols, rows uint16) bool {
+	t.Helper()
+	f, ok := master.(*os.File)
+	if !ok {
+		return false
+	}
+	if err := pty.Setsize(f, &pty.Winsize{Cols: cols, Rows: rows}); err != nil {
+		t.Fatalf("pty.Setsize(%dx%d): %v", cols, rows, err)
+	}
+	return true
+}
+
 func testEchoExitCmd(marker string, code int) string {
 	return fmt.Sprintf("echo %s && exit %d\n", marker, code)
 }

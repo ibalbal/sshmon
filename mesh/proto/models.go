@@ -637,8 +637,9 @@ const (
 )
 
 type PTYResizePayload struct {
-	Cols uint16 `json:"cols"`
-	Rows uint16 `json:"rows"`
+	Cols  uint16 `json:"cols"`
+	Rows  uint16 `json:"rows"`
+	Force bool   `json:"force,omitempty"`
 }
 
 // ServerSettings & DashboardStats for Admin / Web Console.
