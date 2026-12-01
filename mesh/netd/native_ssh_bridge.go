@@ -122,7 +122,7 @@ func (d *Daemon) handleBridgeSSHPTY(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uconn, err := upgradeUnixConn(w)
+	uconn, err := upgradeUnixConnWithHeaders(w, linkTypeHeaders(proto.LinkType(pc.MeshLinkType())))
 	if err != nil {
 		return
 	}
@@ -132,11 +132,16 @@ func (d *Daemon) handleBridgeSSHPTY(w http.ResponseWriter, r *http.Request) {
 	doneCh := make(chan struct{})
 	defer close(doneCh)
 
-	// Local CLI Unix Socket -> Remote SSH PTY stdin / window-change
+	// Local CLI Unix Socket -> Remote SSH PTY stdin / window-change (buffered + zero-alloc scratch)
 	go func() {
 		defer stdin.Close()
+		ubr := bufio.NewReaderSize(uconn, 32*1024)
+		scratch := make([]byte, 0, 4096)
 		for {
-			ft, payload, rerr := ReadPTYFrame(uconn)
+			var ft byte
+			var payload []byte
+			var rerr error
+			ft, payload, scratch, rerr = ReadPTYFrameInto(ubr, scratch)
 			if rerr != nil {
 				_ = sess.Close()
 				return

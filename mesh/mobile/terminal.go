@@ -6,25 +6,30 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"sshmon/mesh/proto"
 )
 
 const maxPendingTerminalBytes = 2 * 1024 * 1024
 
-// TerminalSession unifies an interactive PTY shell over either SSH (Direct / Jump / Mesh SUBNET_TCP)
+// TerminalSession unifies an interactive PTY shell over either SSH (Direct / Jump / Mesh SUBNET_TCP / HOST_SSH)
 // or zero-sshd Mesh PEER_PTY.
 type TerminalSession struct {
 	writeFn  func([]byte) (int, error)
 	resizeFn func(cols, rows int) error
 	closeFn  func() error
 
-	mu        sync.Mutex
-	cond      *sync.Cond
-	buf       bytes.Buffer
-	closed    bool
-	exited    bool
-	exitCode  int
-	streamErr error
-	closeOnce sync.Once
+	mu           sync.Mutex
+	cond         *sync.Cond
+	buf          bytes.Buffer
+	linkType     proto.LinkType
+	onLinkChange func(proto.LinkType)
+	wakeSeq      uint64
+	closed       bool
+	exited       bool
+	exitCode     int
+	streamErr    error
+	closeOnce    sync.Once
 }
 
 func NewTerminalSession(
@@ -39,6 +44,45 @@ func NewTerminalSession(
 	}
 	ts.cond = sync.NewCond(&ts.mu)
 	return ts
+}
+
+// LinkType returns the exact active Mesh LinkType ("direct" or "relay") carrying this terminal,
+// or "" for non-Mesh direct/jump SSH terminals.
+func (ts *TerminalSession) LinkType() proto.LinkType {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.linkType
+}
+
+// SetLinkType updates the active Mesh LinkType and notifies any registered link-change listener
+// when the transport transitions (e.g., PEER_PTY hot-migration from relay -> direct).
+func (ts *TerminalSession) SetLinkType(lt proto.LinkType) {
+	ts.mu.Lock()
+	prev := ts.linkType
+	ts.linkType = lt
+	cb := ts.onLinkChange
+	ts.mu.Unlock()
+	if cb != nil && lt != "" && lt != prev {
+		cb(lt)
+	}
+}
+
+// SetOnLinkChange registers a callback invoked on subsequent LinkType transitions and returns
+// the current LinkType atomically.
+func (ts *TerminalSession) SetOnLinkChange(fn func(proto.LinkType)) proto.LinkType {
+	ts.mu.Lock()
+	ts.onLinkChange = fn
+	cur := ts.linkType
+	ts.mu.Unlock()
+	return cur
+}
+
+// Wake interrupts any blocked ReadChunk call immediately so pending metadata events can be delivered at 0ms.
+func (ts *TerminalSession) Wake() {
+	ts.mu.Lock()
+	ts.wakeSeq++
+	ts.cond.Broadcast()
+	ts.mu.Unlock()
 }
 
 // PushOutput appends remote PTY bytes and wakes any waiting reader immediately.
@@ -86,7 +130,8 @@ func (ts *TerminalSession) ReadChunk(maxBytes int, timeout time.Duration) (data 
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 
-	for ts.buf.Len() == 0 && !ts.exited && !ts.closed {
+	startWake := ts.wakeSeq
+	for ts.buf.Len() == 0 && !ts.exited && !ts.closed && ts.wakeSeq == startWake {
 		if timeout <= 0 {
 			return nil, false, 0, nil
 		}
@@ -117,6 +162,9 @@ func (ts *TerminalSession) ReadChunk(maxBytes int, timeout time.Duration) (data 
 
 	if ts.closed && !ts.exited {
 		return nil, true, ts.exitCode, io.EOF
+	}
+	if !ts.exited && !ts.closed {
+		return nil, false, 0, nil
 	}
 	return nil, true, ts.exitCode, ts.streamErr
 }

@@ -261,20 +261,29 @@ func (s *managedPTYSession) baseOffsetLocked() uint64 {
 	return s.totalBytes - uint64(s.ringLen)
 }
 
-// copyFromOffsetLocked copies all buffered bytes from max(offset, baseOffset) through totalBytes.
-func (s *managedPTYSession) copyFromOffsetLocked(offset uint64) ([]byte, uint64) {
+// copyFromOffsetIntoLocked copies buffered bytes from max(offset, baseOffset) through totalBytes
+// into dst (reusing dst's backing capacity up to 64KB to avoid per-keystroke echo heap allocs).
+func (s *managedPTYSession) copyFromOffsetIntoLocked(offset uint64, dst []byte) ([]byte, []byte, uint64) {
 	base := s.baseOffsetLocked()
 	if offset < base {
 		offset = base
 	}
 	if offset >= s.totalBytes {
-		return nil, s.totalBytes
+		return nil, dst, s.totalBytes
 	}
 	avail := int(s.totalBytes - offset)
 	if avail <= 0 {
-		return nil, s.totalBytes
+		return nil, dst, s.totalBytes
 	}
-	out := make([]byte, avail)
+	var out []byte
+	if avail <= cap(dst) {
+		out = dst[:avail]
+	} else if avail <= maxPTYFrameScratchCap {
+		dst = make([]byte, avail)
+		out = dst
+	} else {
+		out = make([]byte, avail)
+	}
 	capLen := len(s.ring)
 	rel := int(offset - base)
 	readPos := (s.ringStart + rel) % capLen
@@ -283,7 +292,13 @@ func (s *managedPTYSession) copyFromOffsetLocked(offset uint64) ([]byte, uint64)
 	if first < avail {
 		copy(out[first:], s.ring[0:avail-first])
 	}
-	return out, s.totalBytes
+	return out, dst, s.totalBytes
+}
+
+// copyFromOffsetLocked copies all buffered bytes from max(offset, baseOffset) through totalBytes.
+func (s *managedPTYSession) copyFromOffsetLocked(offset uint64) ([]byte, uint64) {
+	out, _, next := s.copyFromOffsetIntoLocked(offset, nil)
+	return out, next
 }
 
 func (s *managedPTYSession) readPTYLoop() {
@@ -436,8 +451,12 @@ func (s *managedPTYSession) attach(
 	go func() {
 		defer close(inDone)
 		defer cancelAttach()
+		scratch := make([]byte, 0, 4096)
 		for {
-			ft, payload, err := ReadPTYFrame(bs)
+			var ft byte
+			var payload []byte
+			var err error
+			ft, payload, scratch, err = ReadPTYFrameInto(bs, scratch)
 			if err != nil {
 				return
 			}
@@ -470,6 +489,7 @@ func (s *managedPTYSession) attach(
 		cursor = currentOffset
 	}
 
+	outScratch := make([]byte, 0, 16*1024)
 	for {
 		s.mu.Lock()
 		if s.active != myAttach {
@@ -477,7 +497,9 @@ func (s *managedPTYSession) attach(
 			return
 		}
 		if cursor < s.totalBytes {
-			chunk, nextCursor := s.copyFromOffsetLocked(cursor)
+			var chunk []byte
+			var nextCursor uint64
+			chunk, outScratch, nextCursor = s.copyFromOffsetIntoLocked(cursor, outScratch)
 			cursor = nextCursor
 			s.mu.Unlock()
 			if len(chunk) > 0 {

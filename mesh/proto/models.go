@@ -671,12 +671,13 @@ type DashboardStats struct {
 
 // Local IPC Status returned by sshmon-netd over Unix Socket to Swift App.
 type PeerRuntimeStatus struct {
-	Node        NodeInfo `json:"node"`
-	LinkType    LinkType `json:"linkType"`
-	RTTMillis   int64    `json:"rttMillis"`
-	RemoteAddr  string   `json:"remoteAddr,omitempty"`
-	LastError   string   `json:"lastError,omitempty"`
-	KeyConflict bool     `json:"keyConflict,omitempty"`
+	Node         NodeInfo `json:"node"`
+	LinkType     LinkType `json:"linkType"`
+	RTTMillis    int64    `json:"rttMillis"`
+	RTTUpdatedAt int64    `json:"rttUpdatedAt,omitempty"` // Unix milliseconds of latest RTT sample
+	RemoteAddr   string   `json:"remoteAddr,omitempty"`
+	LastError    string   `json:"lastError,omitempty"`
+	KeyConflict  bool     `json:"keyConflict,omitempty"`
 }
 
 type DaemonStatus struct {

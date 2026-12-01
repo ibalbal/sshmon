@@ -53,6 +53,10 @@ const (
 	relayHeaderSize         = 36
 	defaultKeepalivePeriod  = 12 * time.Second
 	directPathFreshDuration = 65 * time.Second
+	sentNonceMaxEntries     = 1024
+	sentNonceMaxAge         = 15 * time.Second
+	discoQueueSize          = 256
+	discoWorkerCount        = 2
 	birthdayAuxSocketCount  = 128
 	birthdayConeSpreadCount = 256
 	relayPingPeriod         = 25 * time.Second
@@ -111,16 +115,71 @@ func (p *rxPacket) release() {
 }
 
 type auxSocket struct {
-	conn   *net.UDPConn
-	closed chan struct{}
-	once   sync.Once
+	conn     *net.UDPConn
+	ipv4Only bool
+	closed   chan struct{}
+	once     sync.Once
+	refs     atomic.Int32
 }
 
-func (a *auxSocket) Close() {
+func newAuxSocket(conn *net.UDPConn) *auxSocket {
+	a := &auxSocket{
+		conn:     conn,
+		ipv4Only: true,
+		closed:   make(chan struct{}),
+	}
+	a.refs.Store(1)
+	return a
+}
+
+func (a *auxSocket) retain() bool {
+	if a == nil {
+		return false
+	}
+	for {
+		cur := a.refs.Load()
+		if cur <= 0 {
+			return false
+		}
+		if a.refs.CompareAndSwap(cur, cur+1) {
+			return true
+		}
+	}
+}
+
+func (a *auxSocket) release() {
+	if a == nil {
+		return
+	}
+	if a.refs.Add(-1) == 0 {
+		a.forceClose()
+	}
+}
+
+func (a *auxSocket) forceClose() {
+	if a == nil {
+		return
+	}
 	a.once.Do(func() {
 		close(a.closed)
 		_ = a.conn.Close()
 	})
+}
+
+func (a *auxSocket) Close() {
+	a.forceClose()
+}
+
+type liveAuxBinding struct {
+	addr  netip.AddrPort
+	count int
+}
+
+type discoWorkItem struct {
+	conn *net.UDPConn
+	aux  *auxSocket
+	src  *net.UDPAddr
+	pkt  []byte
 }
 
 type peerDirectState struct {
@@ -131,6 +190,7 @@ type peerDirectState struct {
 	pinnedAux  *auxSocket
 	waiters    []chan *net.UDPAddr
 	sentNonces map[[12]byte]int64 // nonce -> sent unix nano
+	nonceOrder [][12]byte         // insertion order for age/oldest pruning
 }
 
 // PeerKeyLookup resolves the expected Ed25519 public key for a known peer NodeID (if present in directory).
@@ -152,12 +212,16 @@ type MagicSock struct {
 	onDirect  DirectReadyHook
 
 	incomingCh chan rxPacket
+	discoCh    chan discoWorkItem
 
 	stunMu      sync.Mutex
 	pendingSTUN map[[12]byte]chan netip.AddrPort
 
-	peerMu sync.Mutex
-	peers  map[string]*peerDirectState
+	peerMu          sync.Mutex
+	peers           map[string]*peerDirectState
+	liveAuxConns    map[*auxSocket]liveAuxBinding
+	hasPinnedAux    atomic.Bool
+	pinnedAuxByAddr atomic.Pointer[map[netip.AddrPort]*auxSocket]
 
 	relayMu            sync.Mutex
 	relayWriteM        sync.Mutex
@@ -185,6 +249,7 @@ type MagicSock struct {
 	boundIfIdx4      atomic.Int64 // last IP_BOUND_IF / IP_UNICAST_IF applied to udpConn (-1 = never applied)
 	boundIfIdx6      atomic.Int64
 	udpConnDualStack bool // true when udp4 listen failed and udpConn fell back to dual-stack AF_INET6
+	udpConnIPv4Only  bool // cached !udpConnDualStack so WriteTo avoids per-packet LocalAddr() lookups
 	dualStackSkipLog sync.Once
 	bypassBindMu     sync.Mutex
 	bypassGuard4     udpBypassGuard
@@ -231,14 +296,17 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		udpConn:          udpConn,
 		udp6Conn:         udp6Conn,
 		udpConnDualStack: dualStackFallback,
+		udpConnIPv4Only:  !dualStackFallback,
 		selfID:           selfNodeID,
 		pubKey:           pub,
 		privKey:          priv,
 		lookupKey:        lookup,
 		onDirect:         onDirect,
 		incomingCh:       make(chan rxPacket, 2048),
+		discoCh:          make(chan discoWorkItem, discoQueueSize),
 		pendingSTUN:      make(map[[12]byte]chan netip.AddrPort),
 		peers:            make(map[string]*peerDirectState),
+		liveAuxConns:     make(map[*auxSocket]liveAuxBinding),
 		relayWakeCh:      make(chan struct{}, 1),
 		deadlineWake:     make(chan struct{}, 1),
 		keepalivePeriod:  defaultKeepalivePeriod,
@@ -255,6 +323,9 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		},
 	}
 
+	for i := 0; i < discoWorkerCount; i++ {
+		go m.discoWorkerLoop()
+	}
 	go m.readUDPLoop(udpConn, nil)
 	if udp6Conn != nil {
 		go m.readUDPLoop(udp6Conn, nil)
@@ -496,10 +567,11 @@ func (m *MagicSock) Close() error {
 	m.closeOnce.Do(func() {
 		close(m.closedCh)
 		m.DisconnectRelay()
+		var auxToClose []*auxSocket
 		m.peerMu.Lock()
 		for _, ps := range m.peers {
 			if ps.pinnedAux != nil {
-				ps.pinnedAux.Close()
+				auxToClose = append(auxToClose, ps.pinnedAux)
 				ps.pinnedAux = nil
 			}
 			for _, w := range ps.waiters {
@@ -507,7 +579,15 @@ func (m *MagicSock) Close() error {
 			}
 			ps.waiters = nil
 		}
+		for aux := range m.liveAuxConns {
+			auxToClose = append(auxToClose, aux)
+		}
+		m.liveAuxConns = make(map[*auxSocket]liveAuxBinding)
+		m.rebuildPinnedAuxIndexLocked()
 		m.peerMu.Unlock()
+		for _, aux := range auxToClose {
+			aux.forceClose()
+		}
 		if m.udp6Conn != nil {
 			_ = m.udp6Conn.Close()
 		}
@@ -611,7 +691,7 @@ func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
 		return len(p), nil
 	case *net.UDPAddr:
 		if aux := m.findPinnedAuxByAddr(dst); aux != nil {
-			if n, err := aux.conn.WriteToUDP(p, normalizeUDPAddrForSocket(aux.conn, dst)); err == nil {
+			if n, err := aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(aux.ipv4Only, dst)); err == nil {
 				return n, nil
 			}
 		}
@@ -635,7 +715,8 @@ func (m *MagicSock) writePrimaryUDPTracked(p []byte, dst *net.UDPAddr, isProbe b
 	}
 	var n int
 	var err error
-	if dst.IP.To4() == nil && m.udp6Conn != nil {
+	isV4 := len(dst.IP) == net.IPv4len || dst.IP.To4() != nil
+	if !isV4 && m.udp6Conn != nil {
 		n, err = m.udp6Conn.WriteToUDP(p, dst)
 		if m.boundIfIdx6.Load() > 0 {
 			if trip, reason := m.bypassGuard6.OnSendResult(dst, err, isProbe); trip {
@@ -643,7 +724,7 @@ func (m *MagicSock) writePrimaryUDPTracked(p []byte, dst *net.UDPAddr, isProbe b
 			}
 		}
 	} else {
-		n, err = m.udpConn.WriteToUDP(p, normalizeUDPAddrForSocket(m.udpConn, dst))
+		n, err = m.udpConn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(m.udpConnIPv4Only, dst))
 		if m.boundIfIdx4.Load() > 0 {
 			if trip, reason := m.bypassGuard4.OnSendResult(dst, err, isProbe); trip {
 				m.tripBypassGuard(false, reason)
@@ -653,30 +734,152 @@ func (m *MagicSock) writePrimaryUDPTracked(p []byte, dst *net.UDPAddr, isProbe b
 	return n, err
 }
 
-func normalizeUDPAddrForSocket(sock *net.UDPConn, dst *net.UDPAddr) *net.UDPAddr {
-	if dst == nil {
-		return nil
+// normalizeUDPAddrForIPv4Socket avoids per-packet LocalAddr() lookups and *net.UDPAddr heap
+// allocations when dst is already a 4-byte IPv4 address destined for an IPv4-only socket.
+func normalizeUDPAddrForIPv4Socket(ipv4Only bool, dst *net.UDPAddr) *net.UDPAddr {
+	if dst == nil || !ipv4Only {
+		return dst
 	}
-	if la, ok := sock.LocalAddr().(*net.UDPAddr); ok && la.IP.To4() != nil {
-		if ip4 := dst.IP.To4(); ip4 != nil {
-			return &net.UDPAddr{IP: ip4, Port: dst.Port, Zone: dst.Zone}
-		}
+	if len(dst.IP) == net.IPv4len {
+		return dst
+	}
+	if ip4 := dst.IP.To4(); ip4 != nil {
+		return &net.UDPAddr{IP: ip4, Port: dst.Port, Zone: dst.Zone}
 	}
 	return dst
 }
 
-func (m *MagicSock) findPinnedAuxByAddr(dst *net.UDPAddr) *auxSocket {
-	if dst == nil {
+func udpAddrToAddrPort(dst *net.UDPAddr) (netip.AddrPort, bool) {
+	if dst == nil || dst.Port <= 0 || dst.Port > 65535 {
+		return netip.AddrPort{}, false
+	}
+	ip, ok := netip.AddrFromSlice(dst.IP)
+	if !ok {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(ip.Unmap(), uint16(dst.Port)), true
+}
+
+func (m *MagicSock) rebuildPinnedAuxIndexLocked() {
+	var primaryAddrs map[netip.AddrPort]struct{}
+	if len(m.liveAuxConns) > 0 {
+		for _, ps := range m.peers {
+			if ps.pinnedAux == nil && ps.bestAddr != nil && !ps.lastPong.IsZero() {
+				if ap, ok := udpAddrToAddrPort(ps.bestAddr); ok {
+					if primaryAddrs == nil {
+						primaryAddrs = make(map[netip.AddrPort]struct{})
+					}
+					primaryAddrs[ap] = struct{}{}
+				}
+			}
+		}
+	}
+
+	var next map[netip.AddrPort]*auxSocket
+	for aux, binding := range m.liveAuxConns {
+		if aux == nil || !binding.addr.IsValid() {
+			continue
+		}
+		if _, promotedToPrimary := primaryAddrs[binding.addr]; promotedToPrimary {
+			// Primary socket now owns this exact remote addr; keep old aux open for inbound
+			// packet drain until QUIC conn closes, while outbound dials/packets use primary.
+			continue
+		}
+		if next == nil {
+			next = make(map[netip.AddrPort]*auxSocket, len(m.liveAuxConns)+2)
+		}
+		next[binding.addr] = aux
+	}
+	for _, ps := range m.peers {
+		if ps.pinnedAux != nil && ps.bestAddr != nil {
+			if ap, ok := udpAddrToAddrPort(ps.bestAddr); ok {
+				if next == nil {
+					next = make(map[netip.AddrPort]*auxSocket, 2)
+				}
+				next[ap] = ps.pinnedAux
+			}
+		}
+	}
+	if len(next) == 0 {
+		m.pinnedAuxByAddr.Store(nil)
+		m.hasPinnedAux.Store(false)
+		return
+	}
+	m.pinnedAuxByAddr.Store(&next)
+	m.hasPinnedAux.Store(true)
+}
+
+// RetainAuxForAddr pins a live/draining QUIC connection's reference to the peer's Birthday aux socket
+// (if any) so a subsequent path switch never closes the aux socket underneath active streams.
+func (m *MagicSock) RetainAuxForAddr(peerID string, remoteAddr *net.UDPAddr) *auxSocket {
+	ap, ok := udpAddrToAddrPort(remoteAddr)
+	if !ok {
 		return nil
 	}
 	m.peerMu.Lock()
 	defer m.peerMu.Unlock()
-	for _, ps := range m.peers {
-		if ps.pinnedAux != nil && ps.bestAddr != nil && udpAddrEqual(ps.bestAddr, dst) {
-			return ps.pinnedAux
+	ps, exists := m.peers[peerID]
+	if !exists || ps.pinnedAux == nil || ps.bestAddr == nil || !udpAddrEqual(ps.bestAddr, remoteAddr) {
+		return nil
+	}
+	aux := ps.pinnedAux
+	if !aux.retain() {
+		return nil
+	}
+	if m.liveAuxConns == nil {
+		m.liveAuxConns = make(map[*auxSocket]liveAuxBinding)
+	}
+	b := m.liveAuxConns[aux]
+	b.addr = ap
+	b.count++
+	m.liveAuxConns[aux] = b
+	m.rebuildPinnedAuxIndexLocked()
+	return aux
+}
+
+// ReleaseAux releases a QUIC connection's reference to an aux socket, closing it once all references drop.
+func (m *MagicSock) ReleaseAux(aux *auxSocket) {
+	if aux == nil {
+		return
+	}
+	m.peerMu.Lock()
+	if b, ok := m.liveAuxConns[aux]; ok {
+		b.count--
+		if b.count <= 0 {
+			delete(m.liveAuxConns, aux)
+		} else {
+			m.liveAuxConns[aux] = b
+		}
+		m.rebuildPinnedAuxIndexLocked()
+	}
+	m.peerMu.Unlock()
+	aux.release()
+}
+
+func (m *MagicSock) findPinnedAuxByAddr(dst *net.UDPAddr) *auxSocket {
+	if dst == nil || !m.hasPinnedAux.Load() {
+		return nil
+	}
+	ap, ok := udpAddrToAddrPort(dst)
+	if !ok {
+		return nil
+	}
+	tbl := m.pinnedAuxByAddr.Load()
+	if tbl == nil {
+		return nil
+	}
+	return (*tbl)[ap]
+}
+
+func (m *MagicSock) discoWorkerLoop() {
+	for {
+		select {
+		case <-m.closedCh:
+			return
+		case item := <-m.discoCh:
+			m.handleDiscoPacket(item.conn, item.aux, item.src, item.pkt)
 		}
 	}
-	return nil
 }
 
 func udpAddrEqual(a, b *net.UDPAddr) bool {
@@ -745,15 +948,22 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 		}
 
 		// 2. Signed Disco Hole-Punching Frame: magic "SMDC"
-		if n >= 4 && string(buf[:4]) == discoMagic {
-			pkt := make([]byte, n)
-			copy(pkt, buf[:n])
-			m.handleDiscoPacket(conn, aux, src, pkt)
+		// Offload Ed25519 Verify/Sign to bounded worker pool so hole-punching bursts NEVER block QUIC RX.
+		if n >= 4 && buf[0] == 'S' && buf[1] == 'M' && buf[2] == 'D' && buf[3] == 'C' {
+			if n >= discoFixedPrefix+1+ed25519.SignatureSize && n <= 512 {
+				pkt := make([]byte, n)
+				copy(pkt, buf[:n])
+				select {
+				case m.discoCh <- discoWorkItem{conn: conn, aux: aux, src: canonicalizeOwnedUDPAddr(src), pkt: pkt}:
+				default:
+					// Bounded queue saturated by a burst/flood: drop excess Disco probes rather than stalling QUIC RX.
+				}
+			}
 			continue
 		}
 
 		// 3. Stateless High-Speed UDP Relay Frame: magic "SMUR"
-		if n >= 6 && string(buf[:4]) == udpRelayMagic && buf[4] == udpRelayVersion {
+		if n >= 6 && buf[0] == 'S' && buf[1] == 'M' && buf[2] == 'U' && buf[3] == 'R' && buf[4] == udpRelayVersion {
 			m.handleUDPRelayPacket(src, buf[:n])
 			continue
 		}
@@ -769,7 +979,7 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 			pkt = make([]byte, n)
 			copy(pkt, buf[:n])
 		}
-		normSrc := canonicalizeUDPAddr(src)
+		normSrc := canonicalizeOwnedUDPAddr(src)
 		select {
 		case m.incomingCh <- rxPacket{data: pkt, poolBuf: poolBuf, addr: normSrc}:
 		case <-m.closedCh:
@@ -784,6 +994,23 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 			}
 		}
 	}
+}
+
+// canonicalizeOwnedUDPAddr normalizes a freshly allocated *net.UDPAddr returned by ReadFromUDP
+// without a second heap allocation when it is already a plain 4-byte IPv4 address.
+func canonicalizeOwnedUDPAddr(src *net.UDPAddr) *net.UDPAddr {
+	if src == nil {
+		return nil
+	}
+	if len(src.IP) == net.IPv4len && src.Zone == "" {
+		return src
+	}
+	if ip4 := src.IP.To4(); ip4 != nil {
+		src.IP = ip4
+		src.Zone = ""
+		return src
+	}
+	return src
 }
 
 func canonicalizeUDPAddr(src *net.UDPAddr) *net.UDPAddr {
@@ -976,7 +1203,7 @@ func (m *MagicSock) handleSTUNPacket(pkt []byte) {
 	}
 }
 
-func (m *MagicSock) querySTUNOnceNetwork(ctx context.Context, network, serverAddr string) (netip.AddrPort, error) {
+func (m *MagicSock) querySTUNOnceNetwork(ctx context.Context, network, serverAddr string, trackBypassProbe bool) (netip.AddrPort, error) {
 	ua, err := resolveUDPAddrBypassTUN(ctx, network, serverAddr, m.bypassTUN.Load())
 	if err != nil {
 		return netip.AddrPort{}, err
@@ -997,17 +1224,11 @@ func (m *MagicSock) querySTUNOnceNetwork(ctx context.Context, network, serverAdd
 
 	req := BuildSTUNBindingRequest(txID)
 	for attempt := 0; attempt < 2; attempt++ {
-		if network == "udp6" {
-			if m.udp6Conn == nil {
-				return netip.AddrPort{}, errors.New("ipv6 udp socket unavailable")
-			}
-			if _, err := m.writePrimaryUDPTracked(req, ua, true); err != nil {
-				return netip.AddrPort{}, err
-			}
-		} else {
-			if _, err := m.writePrimaryUDPTracked(req, ua, true); err != nil {
-				return netip.AddrPort{}, err
-			}
+		if network == "udp6" && m.udp6Conn == nil {
+			return netip.AddrPort{}, errors.New("ipv6 udp socket unavailable")
+		}
+		if _, err := m.writePrimaryUDPTracked(req, ua, trackBypassProbe); err != nil {
+			return netip.AddrPort{}, err
 		}
 		wait := 450 * time.Millisecond
 		timer := time.NewTimer(wait)
@@ -1025,7 +1246,7 @@ func (m *MagicSock) querySTUNOnceNetwork(ctx context.Context, network, serverAdd
 }
 
 func (m *MagicSock) querySTUNOnce(ctx context.Context, serverAddr string) (netip.AddrPort, error) {
-	return m.querySTUNOnceNetwork(ctx, "udp4", serverAddr)
+	return m.querySTUNOnceNetwork(ctx, "udp4", serverAddr, true)
 }
 
 // ClassifyDualSTUN classifies NAT behavior from dual-port or dual-IP STUN responses.
@@ -1251,7 +1472,8 @@ func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr
 				defer wg.Done()
 				pctx, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
 				defer cancel()
-				if ap, err := m.querySTUNOnce(pctx, s); err == nil {
+				// Best-effort third-party public STUN probes must NOT trigger bypassGuard blackhole suppression!
+				if ap, err := m.querySTUNOnceNetwork(pctx, "udp4", s, false); err == nil {
 					pubMapped1 = ap
 				}
 			}()
@@ -1263,7 +1485,7 @@ func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr
 				defer wg.Done()
 				pctx, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
 				defer cancel()
-				if ap, err := m.querySTUNOnce(pctx, s); err == nil {
+				if ap, err := m.querySTUNOnceNetwork(pctx, "udp4", s, false); err == nil {
 					pubMapped2 = ap
 				}
 			}()
@@ -1280,7 +1502,7 @@ func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr
 					defer wg.Done()
 					pctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
 					defer cancel()
-					if ap, err := m.querySTUNOnceNetwork(pctx, "udp6", s6); err == nil && ap.Addr().Is6() && !ap.Addr().IsPrivate() {
+					if ap, err := m.querySTUNOnceNetwork(pctx, "udp6", s6, false); err == nil && ap.Addr().Is6() && !ap.Addr().IsPrivate() {
 						mapped6 = ap
 					}
 				}()
@@ -1383,36 +1605,45 @@ func (m *MagicSock) buildDiscoPacket(msgType byte, nonce [12]byte, tsNano int64)
 	return pkt
 }
 
-func parseDiscoPacket(pkt []byte) (msgType byte, nonce [12]byte, tsNano int64, senderPub ed25519.PublicKey, senderID string, err error) {
+func parseDiscoHeader(pkt []byte) (msgType byte, nonce [12]byte, tsNano int64, senderPub ed25519.PublicKey, senderID string, bodyLen int, err error) {
 	if len(pkt) < discoFixedPrefix+1+ed25519.SignatureSize || len(pkt) > 512 {
-		return 0, nonce, 0, nil, "", errors.New("invalid disco packet size")
+		return 0, nonce, 0, nil, "", 0, errors.New("invalid disco packet size")
 	}
-	if string(pkt[0:4]) != discoMagic || pkt[4] != discoVersion {
-		return 0, nonce, 0, nil, "", errors.New("invalid disco header")
+	if pkt[0] != 'S' || pkt[1] != 'M' || pkt[2] != 'D' || pkt[3] != 'C' || pkt[4] != discoVersion {
+		return 0, nonce, 0, nil, "", 0, errors.New("invalid disco header")
 	}
 	msgType = pkt[5]
 	if msgType != discoTypePing && msgType != discoTypePong {
-		return 0, nonce, 0, nil, "", errors.New("unknown disco type")
+		return 0, nonce, 0, nil, "", 0, errors.New("unknown disco type")
 	}
-	bodyLen := len(pkt) - ed25519.SignatureSize
-	pub := make([]byte, ed25519.PublicKeySize)
-	copy(pub, pkt[26:58])
-	sig := pkt[bodyLen:]
-	if !ed25519.Verify(ed25519.PublicKey(pub), pkt[:bodyLen], sig) {
-		return 0, nonce, 0, nil, "", errors.New("disco signature invalid")
-	}
+	bodyLen = len(pkt) - ed25519.SignatureSize
 	copy(nonce[:], pkt[6:18])
 	tsNano = int64(binary.BigEndian.Uint64(pkt[18:26]))
+	senderPub = ed25519.PublicKey(pkt[26:58])
 	senderID = string(pkt[58:bodyLen])
+	return msgType, nonce, tsNano, senderPub, senderID, bodyLen, nil
+}
+
+func parseDiscoPacket(pkt []byte) (msgType byte, nonce [12]byte, tsNano int64, senderPub ed25519.PublicKey, senderID string, err error) {
+	var bodyLen int
+	msgType, nonce, tsNano, senderPub, senderID, bodyLen, err = parseDiscoHeader(pkt)
+	if err != nil {
+		return 0, nonce, 0, nil, "", err
+	}
+	pub := make([]byte, ed25519.PublicKeySize)
+	copy(pub, senderPub)
+	if !ed25519.Verify(ed25519.PublicKey(pub), pkt[:bodyLen], pkt[bodyLen:]) {
+		return 0, nonce, 0, nil, "", errors.New("disco signature invalid")
+	}
 	return msgType, nonce, tsNano, ed25519.PublicKey(pub), senderID, nil
 }
 
 func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *net.UDPAddr, pkt []byte) {
-	msgType, nonce, tsNano, senderPub, senderID, err := parseDiscoPacket(pkt)
+	msgType, nonce, tsNano, senderPub, senderID, bodyLen, err := parseDiscoHeader(pkt)
 	if err != nil || senderID == "" || senderID == m.getSelfNodeID() {
 		return
 	}
-	// Freshness window: reject replayed frames older than 5 minutes
+	// Freshness window: reject replayed frames older than 5 minutes before spending CPU on Ed25519.
 	now := time.Now()
 	skew := now.UnixNano() - tsNano
 	if skew < 0 {
@@ -1422,21 +1653,28 @@ func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *
 		return
 	}
 
-	// Strictly verify senderID is an authorized peer in our directory and matches its registered Ed25519 public key!
-	// Unknown, unapproved, or spoofed senders are silently dropped without leaking a signed PONG or allocating state.
+	// Strictly verify senderID is an authorized peer in our directory and matches its registered Ed25519 public key
+	// BEFORE running Ed25519 verification so spoofed/unknown UDP floods spend zero verification CPU!
+	verifyKey := senderPub
 	if m.lookupKey != nil {
 		expectedPub, ok := m.lookupKey(senderID)
 		if !ok || len(expectedPub) != ed25519.PublicKeySize || subtle.ConstantTimeCompare(senderPub, expectedPub) != 1 {
 			return
 		}
+		verifyKey = expectedPub
+	}
+	if !ed25519.Verify(verifyKey, pkt[:bodyLen], pkt[bodyLen:]) {
+		return
 	}
 
 	normSrc := canonicalizeUDPAddr(src)
+	rxIPv4Only := (aux != nil && aux.ipv4Only) || (aux == nil && rxConn == m.udpConn && m.udpConnIPv4Only)
+	dstNorm := normalizeUDPAddrForIPv4Socket(rxIPv4Only, normSrc)
 
 	switch msgType {
 	case discoTypePing:
 		pong := m.buildDiscoPacket(discoTypePong, nonce, now.UnixNano())
-		_, _ = rxConn.WriteToUDP(pong, normalizeUDPAddrForSocket(rxConn, normSrc))
+		_, _ = rxConn.WriteToUDP(pong, dstNorm)
 		// Learn peer's live NAT-translated UDP source and, if we do not yet have a fresh
 		// verified PONG on our side, immediately fire a reverse PING back to normSrc so
 		// our own WaitDirectAddr resolves in 1x peer RTT even when peer's NAT translated its port!
@@ -1444,7 +1682,7 @@ func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *
 		if needReversePing {
 			revNonce := m.registerSentNonce(senderID)
 			revPing := m.buildDiscoPacket(discoTypePing, revNonce, now.UnixNano())
-			_, _ = rxConn.WriteToUDP(revPing, normalizeUDPAddrForSocket(rxConn, normSrc))
+			_, _ = rxConn.WriteToUDP(revPing, dstNorm)
 		}
 	case discoTypePong:
 		_ = m.recordLearnedAddr(senderID, normSrc, aux, true, nonce, now)
@@ -1516,6 +1754,7 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 	var notifyWaiters []chan *net.UDPAddr
 	var chosenAddr *net.UDPAddr
 	var rtt time.Duration
+	var releasedAux *auxSocket
 
 	newTier := udpAddrTier(addr)
 
@@ -1530,16 +1769,30 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 			delete(ps.sentNonces, nonce)
 		}
 		if shouldPreferDirectCandidate(ps.bestAddr, ps.bestTier, ps.rttNano, ps.pinnedAux, ps.lastPong, addr, newTier, int64(rtt), aux, now) {
-			if ps.pinnedAux != nil && ps.pinnedAux != aux {
-				ps.pinnedAux.Close()
+			canAdopt := true
+			if aux != nil && aux != ps.pinnedAux {
+				// Retain the aux socket BEFORE installing it; if the Birthday probe loop already closed it, ignore.
+				canAdopt = aux.retain()
 			}
-			ps.pinnedAux = aux
-			ps.bestAddr = addr
-			ps.bestTier = newTier
-			if rtt > 0 || ps.rttNano == 0 {
-				ps.rttNano = int64(rtt)
+			if canAdopt {
+				auxChanged := ps.pinnedAux != aux
+				addrChanged := !udpAddrEqual(ps.bestAddr, addr)
+				if ps.pinnedAux != nil && ps.pinnedAux != aux {
+					// Release our pin reference safely outside peerMu; if a live/draining QUIC conn still
+					// holds a ref via RetainAuxForAddr, the socket stays open until that QUIC conn closes!
+					releasedAux = ps.pinnedAux
+				}
+				ps.pinnedAux = aux
+				ps.bestAddr = addr
+				ps.bestTier = newTier
+				if rtt > 0 || ps.rttNano == 0 {
+					ps.rttNano = int64(rtt)
+				}
+				ps.lastPong = now
+				if auxChanged || (addrChanged && (ps.pinnedAux != nil || len(m.liveAuxConns) > 0)) {
+					m.rebuildPinnedAuxIndexLocked()
+				}
 			}
-			ps.lastPong = now
 		} else if udpAddrEqual(ps.bestAddr, addr) {
 			if rtt > 0 {
 				ps.rttNano = int64(rtt)
@@ -1561,6 +1814,10 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 		}
 	}
 	m.peerMu.Unlock()
+
+	if releasedAux != nil {
+		releasedAux.release()
+	}
 
 	if isPong && chosenAddr != nil {
 		for _, w := range notifyWaiters {
@@ -1603,43 +1860,93 @@ func (m *MagicSock) registerSentNonce(peerID string) [12]byte {
 	now := time.Now().UnixNano()
 	m.peerMu.Lock()
 	ps := m.ensurePeerStateLocked(peerID)
-	if len(ps.sentNonces) > 128 {
-		ps.sentNonces = make(map[[12]byte]int64)
-	}
+	pruneSentNoncesLocked(ps, now)
 	ps.sentNonces[nonce] = now
+	ps.nonceOrder = append(ps.nonceOrder, nonce)
 	m.peerMu.Unlock()
 	return nonce
 }
 
-// VerifiedUDPAddr returns a peer's direct UDP address if a verified SMDC PONG was received within maxAge.
-func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.UDPAddr, time.Duration, bool) {
+// pruneSentNoncesLocked bounds per-peer in-flight Disco nonces to sentNonceMaxEntries (1024)
+// by expiring stale entries (>15s) first and then evicting only the oldest entries if still full,
+// so Birthday/Sequential bursts never wipe fresh LAN/STUN/UPnP nonces or zero out RTT.
+func pruneSentNoncesLocked(ps *peerDirectState, nowNano int64) {
+	if len(ps.sentNonces) < sentNonceMaxEntries && len(ps.nonceOrder) < sentNonceMaxEntries*2 {
+		return
+	}
+	cutoff := nowNano - int64(sentNonceMaxAge)
+	for k, ts := range ps.sentNonces {
+		if ts < cutoff {
+			delete(ps.sentNonces, k)
+		}
+	}
+	kept := ps.nonceOrder[:0]
+	for _, k := range ps.nonceOrder {
+		if _, ok := ps.sentNonces[k]; ok {
+			kept = append(kept, k)
+		}
+	}
+	ps.nonceOrder = kept
+
+	targetCap := sentNonceMaxEntries * 3 / 4
+	for len(ps.sentNonces) >= sentNonceMaxEntries && len(ps.nonceOrder) > 0 {
+		oldest := ps.nonceOrder[0]
+		ps.nonceOrder = ps.nonceOrder[1:]
+		delete(ps.sentNonces, oldest)
+		if len(ps.sentNonces) <= targetCap {
+			break
+		}
+	}
+	if len(ps.sentNonces) >= sentNonceMaxEntries {
+		for k := range ps.sentNonces {
+			delete(ps.sentNonces, k)
+			if len(ps.sentNonces) <= targetCap {
+				break
+			}
+		}
+	}
+}
+
+// VerifiedUDPPath returns a peer's best verified direct UDP path along with RTT, freshness timestamp, and aux usage.
+func (m *MagicSock) VerifiedUDPPath(peerID string, maxAge time.Duration) (addr *net.UDPAddr, rtt time.Duration, lastPong time.Time, usesAux bool, ok bool) {
 	if maxAge <= 0 {
 		maxAge = directPathFreshDuration
 	}
 	m.peerMu.Lock()
 	defer m.peerMu.Unlock()
-	ps, ok := m.peers[peerID]
-	if !ok || ps.bestAddr == nil || ps.lastPong.IsZero() {
-		return nil, 0, false
+	ps, exists := m.peers[peerID]
+	if !exists || ps.bestAddr == nil || ps.lastPong.IsZero() {
+		return nil, 0, time.Time{}, false, false
 	}
 	if time.Since(ps.lastPong) > maxAge {
-		return nil, 0, false
+		return nil, 0, time.Time{}, false, false
 	}
-	return ps.bestAddr, time.Duration(ps.rttNano), true
+	return ps.bestAddr, time.Duration(ps.rttNano), ps.lastPong, ps.pinnedAux != nil, true
+}
+
+// VerifiedUDPAddr returns a peer's direct UDP address if a verified SMDC PONG was received within maxAge.
+func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.UDPAddr, time.Duration, bool) {
+	addr, rtt, _, _, ok := m.VerifiedUDPPath(peerID, maxAge)
+	return addr, rtt, ok
 }
 
 // InvalidatePeerDirect clears a peer's cached direct UDP address when a direct QUIC dial fails.
 func (m *MagicSock) InvalidatePeerDirect(peerID string) {
+	var releasedAux *auxSocket
 	m.peerMu.Lock()
 	if ps, ok := m.peers[peerID]; ok {
 		if ps.pinnedAux != nil {
-			ps.pinnedAux.Close()
+			releasedAux = ps.pinnedAux
 			ps.pinnedAux = nil
 		}
 		ps.bestAddr = nil
 		ps.lastPong = time.Time{}
+		m.rebuildPinnedAuxIndexLocked()
 	}
 	m.peerMu.Unlock()
+	if releasedAux != nil {
+		releasedAux.release()
+	}
 }
 
 // WaitDirectAddr waits until a verified SMDC PONG arrives for peerID or ctx expires.
@@ -1676,99 +1983,145 @@ func isConeLikeNAT(nat proto.NATType) bool {
 }
 
 // StartPunch sends signed SMDC PING bursts to peer's LAN, IPv6, UPnP, and STUN endpoints (including expanded Stride predictions),
-// and launches paced Birthday-Paradox auxiliary UDP probes when hard_symmetric <-> cone/public/sequential is detected.
+// and launches paced Birthday-Paradox probes concurrently without blocking fast static candidates.
 func (m *MagicSock) StartPunch(ctx context.Context, selfNAT proto.NATType, peer proto.NodeInfo) {
 	if peer.ID == "" || peer.ID == m.getSelfNodeID() {
 		return
 	}
-	targets, stunTargets := expandPunchTargets(peer.Endpoints, peer.NATType)
+	staticTargets, stunTargets := expandPunchTargets(peer.Endpoints, peer.NATType)
 	if learned := m.learnedCandidateAddr(peer.ID); learned != nil {
 		already := false
-		for _, t := range targets {
+		for _, t := range staticTargets {
 			if udpAddrEqual(t, learned) {
 				already = true
 				break
 			}
 		}
 		if !already {
-			targets = append([]*net.UDPAddr{learned}, targets...)
+			staticTargets = append([]*net.UDPAddr{learned}, staticTargets...)
 		}
 	}
-	if len(targets) == 0 {
+	if len(staticTargets) == 0 {
 		return
 	}
 
+	// Fast static candidates (lan, ipv6, stun6, upnp, stun4, sequential stride) always punch
+	// immediately on their own loop without waiting behind 256 paced Birthday port-spread sleeps.
+	go m.runStaticPunchLoop(ctx, peer.ID, staticTargets)
+
 	// Birthday-Paradox traversal when one side is hard_symmetric and the other is easy_cone / public_or_ipv6 / sequential.
-	birthdayMode := false
 	if len(stunTargets) > 0 {
 		if selfNAT == proto.NATHardSymmetric && isConeLikeNAT(peer.NATType) {
-			birthdayMode = true
 			go m.runBirthdayAuxProbes(ctx, peer.ID, stunTargets[0])
 		} else if isConeLikeNAT(selfNAT) && peer.NATType == proto.NATHardSymmetric {
-			birthdayMode = true
-			spread := generateSmartPortSpread(stunTargets[0], birthdayConeSpreadCount)
-			targets = append(targets, spread...)
+			go m.runBirthdaySpreadProbes(ctx, peer.ID, stunTargets[0])
 		}
 	}
+}
 
-	go func() {
-		maxRounds := 6
-		if birthdayMode {
-			maxRounds = 12
+func (m *MagicSock) sleepWithCancel(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	timer := time.NewTimer(d)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-m.closedCh:
+		timer.Stop()
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (m *MagicSock) runStaticPunchLoop(ctx context.Context, peerID string, targets []*net.UDPAddr) {
+	const maxRounds = 6
+	for round := 0; round < maxRounds; round++ {
+		if addr, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
+			tier := udpAddrTier(addr)
+			// Stop immediately on Tier-0 (LAN/local) verification even on round 0/1;
+			// stop on Tier-1 (IPv6) after round 0 gives LAN a chance; stop on Tier-2 (WAN) after round 2.
+			if tier == 0 || (tier == 1 && round >= 1) || round >= 2 {
+				return
+			}
 		}
-		for round := 0; round < maxRounds; round++ {
-			if addr, _, ok := m.VerifiedUDPAddr(peer.ID, 5*time.Second); ok && round >= 2 {
-				// Stop immediately once a Tier-0 (LAN) or Tier-1 (IPv6) path is verified, or after round 2 on WAN.
-				if udpAddrTier(addr) <= 1 || round >= 2 {
-					return
-				}
-			}
-			for idx, dst := range targets {
-				select {
-				case <-ctx.Done():
-					return
-				case <-m.closedCh:
-					return
-				default:
-				}
-				nonce := m.registerSentNonce(peer.ID)
-				ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
-				_, _ = m.writePrimaryUDP(ping, dst)
-				// Gently pace large birthday spreads (every 32 packets sleep 4ms) to avoid router UDP queue drops.
-				if birthdayMode && idx > 0 && idx%32 == 0 {
-					time.Sleep(4 * time.Millisecond)
-				}
-			}
-			if learned := m.learnedCandidateAddr(peer.ID); learned != nil {
-				inStatic := false
-				for _, dst := range targets {
-					if udpAddrEqual(dst, learned) {
-						inStatic = true
-						break
-					}
-				}
-				if !inStatic {
-					nonce := m.registerSentNonce(peer.ID)
-					ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
-					_, _ = m.writePrimaryUDP(ping, learned)
-				}
-			}
-			waitDur := 90 * time.Millisecond
-			if round >= 4 {
-				waitDur = 180 * time.Millisecond
-			}
-			timer := time.NewTimer(waitDur)
+		for _, dst := range targets {
 			select {
 			case <-ctx.Done():
-				timer.Stop()
 				return
 			case <-m.closedCh:
-				timer.Stop()
 				return
-			case <-timer.C:
+			default:
+			}
+			nonce := m.registerSentNonce(peerID)
+			ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
+			_, _ = m.writePrimaryUDP(ping, dst)
+		}
+		if learned := m.learnedCandidateAddr(peerID); learned != nil {
+			inStatic := false
+			for _, dst := range targets {
+				if udpAddrEqual(dst, learned) {
+					inStatic = true
+					break
+				}
+			}
+			if !inStatic {
+				nonce := m.registerSentNonce(peerID)
+				ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
+				_, _ = m.writePrimaryUDP(ping, learned)
 			}
 		}
-	}()
+		waitDur := 90 * time.Millisecond
+		if round >= 4 {
+			waitDur = 180 * time.Millisecond
+		}
+		if !m.sleepWithCancel(ctx, waitDur) {
+			return
+		}
+	}
+}
+
+func (m *MagicSock) runBirthdaySpreadProbes(ctx context.Context, peerID string, base *net.UDPAddr) {
+	spread := generateSmartPortSpread(base, birthdayConeSpreadCount)
+	if len(spread) == 0 {
+		return
+	}
+	const maxRounds = 10
+	for round := 0; round < maxRounds; round++ {
+		if _, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
+			return
+		}
+		for idx, dst := range spread {
+			select {
+			case <-ctx.Done():
+				return
+			case <-m.closedCh:
+				return
+			default:
+			}
+			nonce := m.registerSentNonce(peerID)
+			ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
+			_, _ = m.writePrimaryUDP(ping, dst)
+			// Gently pace large birthday spreads (every 32 packets pause 4ms) and halt immediately if verified.
+			if idx > 0 && idx%32 == 0 {
+				if _, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
+					return
+				}
+				if !m.sleepWithCancel(ctx, 4*time.Millisecond) {
+					return
+				}
+			}
+		}
+		waitDur := 90 * time.Millisecond
+		if round >= 4 {
+			waitDur = 180 * time.Millisecond
+		}
+		if !m.sleepWithCancel(ctx, waitDur) {
+			return
+		}
+	}
 }
 
 func endpointKindPriority(kind string) int {
@@ -1903,22 +2256,16 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 	}
 	auxList := make([]*auxSocket, 0, birthdayAuxSocketCount)
 	defer func() {
-		// Close all auxiliary sockets except any one that got promoted to pinnedAux!
-		m.peerMu.Lock()
-		var pinned *auxSocket
-		if ps, ok := m.peers[peerID]; ok {
-			pinned = ps.pinnedAux
-		}
-		m.peerMu.Unlock()
+		// Release the probe loop's reference on every aux socket; any socket promoted to pinnedAux
+		// (or retained by a live QUIC connection) keeps refcount > 0 and stays alive safely!
 		for _, a := range auxList {
-			if a != pinned {
-				a.Close()
-			}
+			a.release()
 		}
 	}()
 
 	// Open auxiliary sockets in paced batches of 16 so consumer router conntrack tables don't drop bursts.
 	const batchSize = 16
+	targetNorm := normalizeUDPAddrForIPv4Socket(true, target)
 	for i := 0; i < birthdayAuxSocketCount; i++ {
 		if _, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
 			return
@@ -1942,39 +2289,25 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 				}
 			}
 		}
-		aux := &auxSocket{conn: c, closed: make(chan struct{})}
+		aux := newAuxSocket(c)
 		auxList = append(auxList, aux)
 		go m.readUDPLoop(c, aux)
 
 		nonce := m.registerSentNonce(peerID)
 		ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
-		_, _ = c.WriteToUDP(ping, normalizeUDPAddrForSocket(c, target))
+		_, _ = c.WriteToUDP(ping, targetNorm)
 
 		if i > 0 && i%batchSize == 0 {
-			timer := time.NewTimer(15 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
+			if !m.sleepWithCancel(ctx, 15*time.Millisecond) {
 				return
-			case <-m.closedCh:
-				timer.Stop()
-				return
-			case <-timer.C:
 			}
 		}
 	}
 
 	// Re-send synchronized PING waves across all opened aux sockets so they overlap with the Cone peer's spread rounds.
 	for wave := 0; wave < 3; wave++ {
-		timer := time.NewTimer(650 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !m.sleepWithCancel(ctx, 650*time.Millisecond) {
 			return
-		case <-m.closedCh:
-			timer.Stop()
-			return
-		case <-timer.C:
 		}
 		if _, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
 			return
@@ -1982,9 +2315,14 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 		for idx, aux := range auxList {
 			nonce := m.registerSentNonce(peerID)
 			ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
-			_, _ = aux.conn.WriteToUDP(ping, normalizeUDPAddrForSocket(aux.conn, target))
+			_, _ = aux.conn.WriteToUDP(ping, targetNorm)
 			if idx > 0 && idx%32 == 0 {
-				time.Sleep(5 * time.Millisecond)
+				if _, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
+					return
+				}
+				if !m.sleepWithCancel(ctx, 5*time.Millisecond) {
+					return
+				}
 			}
 		}
 	}
@@ -2033,7 +2371,11 @@ func (m *MagicSock) sendKeepalives() {
 	m.peerMu.Lock()
 	for pid, ps := range m.peers {
 		if ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) < 5*time.Minute {
-			list = append(list, target{peerID: pid, addr: ps.bestAddr, aux: ps.pinnedAux})
+			var aux *auxSocket
+			if ps.pinnedAux != nil && ps.pinnedAux.retain() {
+				aux = ps.pinnedAux
+			}
+			list = append(list, target{peerID: pid, addr: ps.bestAddr, aux: aux})
 		}
 	}
 	m.peerMu.Unlock()
@@ -2042,7 +2384,8 @@ func (m *MagicSock) sendKeepalives() {
 		nonce := m.registerSentNonce(t.peerID)
 		ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
 		if t.aux != nil {
-			_, _ = t.aux.conn.WriteToUDP(ping, normalizeUDPAddrForSocket(t.aux.conn, t.addr))
+			_, _ = t.aux.conn.WriteToUDP(ping, normalizeUDPAddrForIPv4Socket(t.aux.ipv4Only, t.addr))
+			t.aux.release()
 		} else {
 			_, _ = m.writePrimaryUDP(ping, t.addr)
 		}

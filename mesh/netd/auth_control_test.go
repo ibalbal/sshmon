@@ -70,7 +70,7 @@ func newHandlerOnlyTestDaemon(t *testing.T, upstream http.Handler) *Daemon {
 		receivedGrants:      []proto.ShareGrantInfo{},
 		activeConns:         make(map[string]*peerConnEntry),
 		dialLocks:           make(map[string]*sync.Mutex),
-		upgradingPeers:      make(map[string]chan struct{}),
+		upgradingPeers:      make(map[string]*directUpgradeFlight),
 		directUpgradeSubs:   make(map[string][]chan struct{}),
 		revokedGrants:       make(map[string]bool),
 		revokedShares:       make(map[string]bool),

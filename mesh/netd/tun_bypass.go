@@ -43,23 +43,31 @@ var (
 
 const (
 	bypassSendErrThreshold = 3
-	bypassBlackholeWindow  = 12 * time.Second
-	bypassMinProbesForHole = 3
-	bypassSuppressDuration = 5 * time.Minute
+	bypassBlackholeWindow  = 25 * time.Second
+	bypassMinProbesForHole = 6
+	bypassSuppressDuration = 90 * time.Second
 )
 
 // udpBypassGuard monitors per-socket UDP interface binding health so that when a firewall
 // (e.g. Windows WFP under sing-box/v2rayN/Hiddify strict_route, or macOS includeAllNetworks)
 // rejects or silently blackholes outbound UDP pinned to a physical NIC, MagicSock automatically
 // unbinds and falls back to normal OS routing instead of breaking P2P and UDP relay.
+//
+// Hot-path methods (OnSendResult on success, OnReceive) are 100% lock-free using atomics so
+// interactive QUIC traffic never contends on a mutex.
 type udpBypassGuard struct {
+	now func() time.Time
+
+	// Atomic hot-path state (read/updated on every UDP packet without acquiring mu).
+	bound           atomic.Bool
+	consecSendErrs  atomic.Int32
+	probesSinceBind atomic.Int64
+	rxSinceBind     atomic.Int64
+	firstProbeAtNs  atomic.Int64 // unix nano of first authoritative probe since bind/reset (0 = none yet)
+
+	// Cold-path circuit-breaker metadata protected by mu.
 	mu              sync.Mutex
-	now             func() time.Time
-	bound           bool
 	boundSince      time.Time
-	consecSendErrs  int
-	probesSinceBind int
-	rxSinceBind     int
 	suppressedUntil time.Time
 	suppressReason  string
 	activeRouteSig  string
@@ -85,15 +93,20 @@ func (g *udpBypassGuard) SetActiveRouteSignature(sig string) {
 	g.mu.Unlock()
 }
 
+func (g *udpBypassGuard) resetCountersLocked() {
+	g.consecSendErrs.Store(0)
+	g.probesSinceBind.Store(0)
+	g.rxSinceBind.Store(0)
+	g.firstProbeAtNs.Store(0)
+}
+
 func (g *udpBypassGuard) Reset() {
 	g.mu.Lock()
 	g.suppressedUntil = time.Time{}
 	g.suppressReason = ""
 	g.suppressedSig = ""
-	g.consecSendErrs = 0
-	g.probesSinceBind = 0
-	g.rxSinceBind = 0
-	if g.bound {
+	g.resetCountersLocked()
+	if g.bound.Load() {
 		g.boundSince = g.nowTime()
 	}
 	g.mu.Unlock()
@@ -115,11 +128,9 @@ func (g *udpBypassGuard) ResetIfRouteChanged(newSig string) bool {
 	g.suppressedUntil = time.Time{}
 	g.suppressReason = ""
 	g.suppressedSig = ""
-	g.consecSendErrs = 0
-	g.probesSinceBind = 0
-	g.rxSinceBind = 0
+	g.resetCountersLocked()
 	g.activeRouteSig = newSig
-	if g.bound {
+	if g.bound.Load() {
 		g.boundSince = g.nowTime()
 	}
 	return true
@@ -127,15 +138,14 @@ func (g *udpBypassGuard) ResetIfRouteChanged(newSig string) bool {
 
 func (g *udpBypassGuard) OnBindStateChanged(bound bool) {
 	g.mu.Lock()
-	if bound && !g.bound {
-		g.bound = true
+	if bound && !g.bound.Load() {
 		g.boundSince = g.nowTime()
-		g.consecSendErrs = 0
-		g.probesSinceBind = 0
-		g.rxSinceBind = 0
+		g.resetCountersLocked()
+		g.bound.Store(true)
 	} else if !bound {
-		g.bound = false
-		g.consecSendErrs = 0
+		g.bound.Store(false)
+		g.consecSendErrs.Store(0)
+		g.firstProbeAtNs.Store(0)
 	}
 	g.mu.Unlock()
 }
@@ -144,25 +154,35 @@ func (g *udpBypassGuard) OnSendResult(dst *net.UDPAddr, err error, isProbe bool)
 	if dst == nil || dst.IP == nil || dst.IP.IsLoopback() {
 		return false, ""
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.bound {
+	if !g.bound.Load() {
 		return false, ""
 	}
 	if err == nil {
-		g.consecSendErrs = 0
+		if g.consecSendErrs.Load() != 0 {
+			g.consecSendErrs.Store(0)
+		}
 		if isProbe {
-			g.probesSinceBind++
+			if g.firstProbeAtNs.Load() == 0 {
+				g.firstProbeAtNs.CompareAndSwap(0, g.nowTime().UnixNano())
+			}
+			g.probesSinceBind.Add(1)
 		}
 		return false, ""
 	}
 	if !isSocketBypassBlockedError(err) {
 		return false, ""
 	}
-	g.consecSendErrs++
-	if g.consecSendErrs >= bypassSendErrThreshold {
-		g.bound = false
-		g.consecSendErrs = 0
+
+	// Slow error path: serialize circuit-breaker transition under mu.
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.bound.Load() {
+		return false, ""
+	}
+	if g.consecSendErrs.Add(1) >= bypassSendErrThreshold {
+		g.bound.Store(false)
+		g.consecSendErrs.Store(0)
+		g.firstProbeAtNs.Store(0)
 		g.suppressedUntil = g.nowTime().Add(bypassSuppressDuration)
 		g.suppressedSig = g.activeRouteSig
 		g.suppressReason = fmt.Sprintf("udp send blocked %d times (%v)", bypassSendErrThreshold, err)
@@ -175,28 +195,59 @@ func (g *udpBypassGuard) OnReceive(src *net.UDPAddr) {
 	if src == nil || src.IP == nil || src.IP.IsLoopback() {
 		return
 	}
-	g.mu.Lock()
-	if g.bound {
-		g.consecSendErrs = 0
-		g.rxSinceBind++
+	if !g.bound.Load() {
+		return
 	}
-	g.mu.Unlock()
+	if g.consecSendErrs.Load() != 0 {
+		g.consecSendErrs.Store(0)
+	}
+	if g.rxSinceBind.Load() == 0 {
+		g.rxSinceBind.Store(1)
+	}
 }
 
 func (g *udpBypassGuard) CheckBlackhole() (trip bool, reason string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.bound || g.rxSinceBind > 0 || g.probesSinceBind < bypassMinProbesForHole {
+	if !g.bound.Load() || g.rxSinceBind.Load() > 0 {
 		return false, ""
 	}
-	elapsed := g.nowTime().Sub(g.boundSince)
+	probes := g.probesSinceBind.Load()
+	if probes < bypassMinProbesForHole {
+		return false, ""
+	}
+	firstProbeNs := g.firstProbeAtNs.Load()
+	if firstProbeNs <= 0 {
+		return false, ""
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.bound.Load() || g.rxSinceBind.Load() > 0 {
+		return false, ""
+	}
+	probes = g.probesSinceBind.Load()
+	if probes < bypassMinProbesForHole {
+		return false, ""
+	}
+	firstProbeNs = g.firstProbeAtNs.Load()
+	if firstProbeNs <= 0 {
+		return false, ""
+	}
+	now := g.nowTime()
+	// Measure blackhole window from BOTH bind time and first authoritative probe time so an idle
+	// bound socket that sends its first probe burst never trips milliseconds later before replies arrive!
+	refTime := time.Unix(0, firstProbeNs)
+	if !g.boundSince.IsZero() && g.boundSince.After(refTime) {
+		refTime = g.boundSince
+	}
+	elapsed := now.Sub(refTime)
 	if elapsed < bypassBlackholeWindow {
 		return false, ""
 	}
-	g.bound = false
-	g.suppressedUntil = g.nowTime().Add(bypassSuppressDuration)
+	g.bound.Store(false)
+	g.firstProbeAtNs.Store(0)
+	g.suppressedUntil = now.Add(bypassSuppressDuration)
 	g.suppressedSig = g.activeRouteSig
-	g.suppressReason = fmt.Sprintf("no external UDP responses after %d probes in %s (possible strict_route/firewall drop)", g.probesSinceBind, elapsed.Round(time.Second))
+	g.suppressReason = fmt.Sprintf("no external UDP responses after %d probes in %s (possible strict_route/firewall drop)", probes, elapsed.Round(time.Second))
 	return true, g.suppressReason
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
@@ -346,6 +347,15 @@ func (s *SSHClientSession) Client() *ssh.Client {
 		return nil
 	}
 	return s.client
+}
+
+// MeshLinkType returns the exact underlying Mesh LinkType ("direct" or "relay") if this SSH
+// session runs over a Mesh HOST_SSH or SUBNET_TCP stream, or "" for direct/jump TCP.
+func (s *SSHClientSession) MeshLinkType() proto.LinkType {
+	if s == nil || s.pooled == nil {
+		return ""
+	}
+	return proto.LinkType(s.pooled.MeshLinkType())
 }
 
 func (s *SSHClientSession) Close() error {
@@ -729,6 +739,7 @@ func (s *SSHClientSession) OpenPTY(ctx context.Context, cols, rows int, term str
 			return sess.Close()
 		},
 	)
+	ts.SetLinkType(s.MeshLinkType())
 
 	var readerWG sync.WaitGroup
 	pipeOut := func(rd io.Reader) {

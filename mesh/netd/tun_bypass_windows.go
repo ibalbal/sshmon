@@ -597,3 +597,7 @@ func discoverLocalNonFakeDNSServers() []string {
 	}
 	return append([]string(nil), snap.dnsServers...)
 }
+
+func discoverDarwinSysctlDefaultGatewayIPv4() netip.Addr {
+	return netip.Addr{}
+}

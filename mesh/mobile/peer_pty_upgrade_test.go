@@ -80,6 +80,7 @@ func TestInProcessPeerPTYRelayToDirectHotMigrationZeroLoss(t *testing.T) {
 	currentLink.Store(proto.LinkRelay)
 
 	reattachGate := make(chan struct{})
+	var reattachMu sync.Mutex
 	var gotReattachReq proto.StreamOpenRequest
 	var reattachCalls atomic.Int32
 
@@ -94,8 +95,10 @@ func TestInProcessPeerPTYRelayToDirectHotMigrationZeroLoss(t *testing.T) {
 		relayStream,
 		proto.LinkRelay,
 		func(_ context.Context, req proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error) {
-			reattachCalls.Add(1)
+			reattachMu.Lock()
 			gotReattachReq = req
+			reattachMu.Unlock()
+			reattachCalls.Add(1)
 			<-reattachGate
 			return directStream, proto.StreamOpenResponse{
 				OK:            true,
@@ -175,11 +178,14 @@ func TestInProcessPeerPTYRelayToDirectHotMigrationZeroLoss(t *testing.T) {
 	if reattachCalls.Load() != 1 {
 		t.Fatalf("expected immediate 0ms reattach attempt, got %d", reattachCalls.Load())
 	}
-	if gotReattachReq.SessionID != sessionID {
-		t.Fatalf("expected SessionID=%q, got %q", sessionID, gotReattachReq.SessionID)
+	reattachMu.Lock()
+	capturedReq := gotReattachReq
+	reattachMu.Unlock()
+	if capturedReq.SessionID != sessionID {
+		t.Fatalf("expected SessionID=%q, got %q", sessionID, capturedReq.SessionID)
 	}
-	if gotReattachReq.ResumeOffset != uint64(len(initialGreeting)) {
-		t.Fatalf("expected ResumeOffset=%d, got %d", len(initialGreeting), gotReattachReq.ResumeOffset)
+	if capturedReq.ResumeOffset != uint64(len(initialGreeting)) {
+		t.Fatalf("expected ResumeOffset=%d, got %d", len(initialGreeting), capturedReq.ResumeOffset)
 	}
 
 	// Resize & Write concurrently while migration is mid-flight: neither may fail or drop!
@@ -244,5 +250,86 @@ func TestInProcessPeerPTYRelayToDirectHotMigrationZeroLoss(t *testing.T) {
 	case <-closedExplicitly:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for explicit PTYFrameClose on direct stream")
+	}
+}
+
+func TestBridgeManagerTerminalMetaLinkTypeAndLinkChanged(t *testing.T) {
+	// 1. Verify streamNetConn reports its exact Mesh LinkType for sshcore.PooledClient inspection.
+	snc := &streamNetConn{linkType: proto.LinkRelay}
+	if snc.LinkType() != proto.LinkRelay || snc.MeshLinkType() != string(proto.LinkRelay) {
+		t.Fatalf("unexpected streamNetConn linkType=%q meshLinkType=%q", snc.LinkType(), snc.MeshLinkType())
+	}
+
+	// 2. Verify BridgeManager.ReadTerminal emits "connected" with initial linkType and wakes at 0ms
+	// to emit "link_changed" when TerminalSession hot-migrates from relay -> direct.
+	bm := &BridgeManager{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ts := NewTerminalSession(
+		func(p []byte) (int, error) { return len(p), nil },
+		func(_, _ int) error { return nil },
+		func() error { return nil },
+	)
+	ts.SetLinkType(proto.LinkRelay)
+
+	th := &terminalHandle{
+		ctx:      ctx,
+		cancel:   cancel,
+		termSess: ts,
+	}
+	th.cond = sync.NewCond(&th.mu)
+	initialLink := ts.SetOnLinkChange(func(nextLink proto.LinkType) {
+		th.pushMeta(TerminalMetaEvent{State: "link_changed", LinkType: nextLink})
+		ts.Wake()
+	})
+	th.pushMeta(TerminalMetaEvent{State: "connected", LinkType: initialLink})
+
+	handle := bm.nextID.Add(1)
+	bm.terminals.Store(handle, th)
+	defer bm.CloseTerminal(handle)
+
+	kind1, _, metaJSON1 := bm.ReadTerminal(handle, 500)
+	if kind1 != 2 {
+		t.Fatalf("expected connected meta event (kind=2), got kind=%d", kind1)
+	}
+	var ev1 TerminalMetaEvent
+	if err := json.Unmarshal([]byte(metaJSON1), &ev1); err != nil {
+		t.Fatalf("unmarshal ev1: %v", err)
+	}
+	if ev1.State != "connected" || ev1.LinkType != proto.LinkRelay {
+		t.Fatalf("expected connected/relay event, got %+v", ev1)
+	}
+
+	// Start a long blocking ReadTerminal (2000ms) and trigger live hot-migration link change after 30ms:
+	// ReadTerminal must wake immediately (<< 500ms) and deliver link_changed/direct!
+	type readResult struct {
+		kind int
+		meta string
+		dur  time.Duration
+	}
+	resCh := make(chan readResult, 1)
+	go func() {
+		t0 := time.Now()
+		k, _, m := bm.ReadTerminal(handle, 2000)
+		resCh <- readResult{kind: k, meta: m, dur: time.Since(t0)}
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+	ts.SetLinkType(proto.LinkDirect)
+
+	res := <-resCh
+	if res.kind != 2 {
+		t.Fatalf("expected link_changed meta event (kind=2), got kind=%d", res.kind)
+	}
+	if res.dur > 500*time.Millisecond {
+		t.Fatalf("ReadTerminal did not wake promptly on link_changed: took %v", res.dur)
+	}
+	var ev2 TerminalMetaEvent
+	if err := json.Unmarshal([]byte(res.meta), &ev2); err != nil {
+		t.Fatalf("unmarshal ev2: %v", err)
+	}
+	if ev2.State != "link_changed" || ev2.LinkType != proto.LinkDirect {
+		t.Fatalf("expected link_changed/direct event, got %+v", ev2)
 	}
 }

@@ -1459,10 +1459,10 @@ func TestRelayAutoReconnectAndTokenRefreshOn401(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	var refreshCalls int
+	var refreshCalls atomic.Int32
 	ms.SetRelayAuthProvider(func(_ context.Context, forceRefresh bool) (string, string, string, error) {
 		if forceRefresh {
-			refreshCalls++
+			refreshCalls.Add(1)
 			return srv.URL, "fresh-jwt", "11111111-2222-3333-4444-555555555555", nil
 		}
 		return srv.URL, "expired-jwt", "11111111-2222-3333-4444-555555555555", nil
@@ -1475,7 +1475,7 @@ func TestRelayAutoReconnectAndTokenRefreshOn401(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for initial /relay connect after 401 refresh")
 	}
-	if refreshCalls == 0 {
+	if refreshCalls.Load() == 0 {
 		t.Fatal("expected forceRefresh to be invoked after HTTP 401")
 	}
 

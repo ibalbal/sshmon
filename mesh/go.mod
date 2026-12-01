@@ -11,6 +11,7 @@ require (
 	github.com/ncruces/go-sqlite3/gormlite v0.21.0
 	github.com/quic-go/quic-go v0.50.0
 	golang.org/x/crypto v0.33.0
+	golang.org/x/net v0.28.0
 	golang.org/x/time v0.10.0
 	gorm.io/driver/mysql v1.5.7
 	gorm.io/driver/sqlite v1.5.7
@@ -32,7 +33,6 @@ require (
 	go.uber.org/mock v0.5.0 // indirect
 	golang.org/x/exp v0.0.0-20240506185415-9bf2ced13842 // indirect
 	golang.org/x/mod v0.18.0 // indirect
-	golang.org/x/net v0.28.0 // indirect
 	golang.org/x/sync v0.11.0 // indirect
 	golang.org/x/sys v0.30.0 // indirect
 	golang.org/x/text v0.22.0 // indirect

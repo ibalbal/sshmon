@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
 	"sshmon/mesh/netd"
+	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
@@ -85,10 +86,11 @@ type TerminalOpenRequest struct {
 }
 
 type TerminalMetaEvent struct {
-	State    string       `json:"state"` // "connected", "prompt", "exited", "error"
-	Prompt   *PromptEvent `json:"prompt,omitempty"`
-	ExitCode int          `json:"exitCode,omitempty"`
-	Error    string       `json:"error,omitempty"`
+	State    string         `json:"state"` // "connected", "link_changed", "prompt", "exited", "error"
+	LinkType proto.LinkType `json:"linkType,omitempty"`
+	Prompt   *PromptEvent   `json:"prompt,omitempty"`
+	ExitCode int            `json:"exitCode,omitempty"`
+	Error    string         `json:"error,omitempty"`
 }
 
 type terminalHandle struct {
@@ -277,6 +279,8 @@ type meshCallEnvelope struct {
 	PromptSessionID string                     `json:"promptSessionId,omitempty"`
 	TimeoutSeconds  int                        `json:"timeoutSeconds,omitempty"`
 	TimeoutMs       int                        `json:"timeoutMs,omitempty"`
+	PreferCached    bool                       `json:"preferCached,omitempty"`
+	MaxAgeMs        int64                      `json:"maxAgeMs,omitempty"`
 	PromptID        string                     `json:"promptId,omitempty"`
 	Accepted        bool                       `json:"accepted,omitempty"`
 	Secret          string                     `json:"secret,omitempty"`
@@ -827,7 +831,8 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 
 	case "pingPeer":
 		peerID := firstNonEmpty(req.PeerID, req.NodeID)
-		ps, err := eng.PingPeer(ctx, peerID)
+		maxAge := time.Duration(req.MaxAgeMs) * time.Millisecond
+		ps, err := eng.PingPeerWithOptions(ctx, peerID, req.PreferCached, maxAge)
 		if err != nil {
 			return jsonErrorString(err)
 		}
@@ -1588,7 +1593,17 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 	th.termSess = ts
 	th.sshSes = sshSes
 	latestCols, latestRows := th.pendingCols, th.pendingRows
-	th.metaQueue = append(th.metaQueue, TerminalMetaEvent{State: "connected"})
+	initialLink := ts.SetOnLinkChange(func(nextLink proto.LinkType) {
+		th.pushMeta(TerminalMetaEvent{State: "link_changed", LinkType: nextLink})
+		ts.Wake()
+	})
+	if initialLink == "" && sshSes != nil {
+		initialLink = sshSes.MeshLinkType()
+	}
+	th.metaQueue = append(th.metaQueue, TerminalMetaEvent{
+		State:    "connected",
+		LinkType: initialLink,
+	})
 	th.cond.Broadcast()
 	th.mu.Unlock()
 

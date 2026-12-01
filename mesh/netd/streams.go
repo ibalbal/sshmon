@@ -89,10 +89,13 @@ func ReadJSONLine(br *bufio.Reader, maxBytes int, dst any) error {
 	return json.Unmarshal(line, dst)
 }
 
+const maxPTYFrameScratchCap = 64 * 1024
+
 // PTYFrameWriter serializes PTY frames safely across concurrent goroutines.
 type PTYFrameWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+	mu  sync.Mutex
+	w   io.Writer
+	buf []byte // reusable scratch buffer (capped at maxPTYFrameScratchCap+5)
 }
 
 func NewPTYFrameWriter(w io.Writer) *PTYFrameWriter {
@@ -110,15 +113,24 @@ func (pw *PTYFrameWriter) WriteFrame(frameType byte, payload []byte) error {
 	// Coalesce the 5-byte frame header and payload into a single Write call so interactive
 	// keystrokes and echoes never emit two separate Unix socket / QUIC STREAM / Relay WS packets.
 	const smallPayloadStackLimit = 512
+	total := 5 + len(payload)
 	if len(payload) <= smallPayloadStackLimit {
 		var stackBuf [5 + smallPayloadStackLimit]byte
 		stackBuf[0] = frameType
 		binary.BigEndian.PutUint32(stackBuf[1:5], uint32(len(payload)))
 		copy(stackBuf[5:], payload)
-		return writeAll(pw.w, stackBuf[:5+len(payload)])
+		return writeAll(pw.w, stackBuf[:total])
 	}
 
-	combined := make([]byte, 5+len(payload))
+	var combined []byte
+	if total <= 5+maxPTYFrameScratchCap {
+		if cap(pw.buf) < total {
+			pw.buf = make([]byte, total)
+		}
+		combined = pw.buf[:total]
+	} else {
+		combined = make([]byte, total)
+	}
 	combined[0] = frameType
 	binary.BigEndian.PutUint32(combined[1:5], uint32(len(payload)))
 	copy(combined[5:], payload)
@@ -185,6 +197,36 @@ func ReadPTYFrame(r io.Reader) (byte, []byte, error) {
 		return 0, nil, err
 	}
 	return frameType, payload, nil
+}
+
+// ReadPTYFrameInto reads one PTY frame reusing scratch when large enough, eliminating per-frame
+// heap allocations on interactive hot paths. payload aliases scratch until the next call.
+func ReadPTYFrameInto(r io.Reader, scratch []byte) (byte, []byte, []byte, error) {
+	var hdr [5]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return 0, nil, scratch, err
+	}
+	frameType := hdr[0]
+	length := binary.BigEndian.Uint32(hdr[1:5])
+	if length > maxPTYFrameBytes {
+		return 0, nil, scratch, fmt.Errorf("pty frame length %d exceeds limit", length)
+	}
+	if length == 0 {
+		return frameType, nil, scratch, nil
+	}
+	var payload []byte
+	if int(length) <= cap(scratch) {
+		payload = scratch[:length]
+	} else if int(length) <= maxPTYFrameScratchCap {
+		scratch = make([]byte, length)
+		payload = scratch
+	} else {
+		payload = make([]byte, length)
+	}
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return 0, nil, scratch, err
+	}
+	return frameType, payload, scratch, nil
 }
 
 func writeAll(w io.Writer, b []byte) error {
@@ -494,8 +536,12 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req pr
 
 	// Inbound client frames -> PTY master
 	go func() {
+		scratch := make([]byte, 0, 4096)
 		for {
-			ft, payload, err := ReadPTYFrame(bs)
+			var ft byte
+			var payload []byte
+			var err error
+			ft, payload, scratch, err = ReadPTYFrameInto(bs, scratch)
 			if err != nil {
 				if !errors.Is(err, io.EOF) {
 					ptyH.Terminate()

@@ -16,7 +16,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -296,25 +295,7 @@ func discoverGatewayLinux() netip.Addr {
 }
 
 func discoverGatewayDarwin() netip.Addr {
-	if IsInProcessSandboxMode() || strings.TrimSpace(os.Getenv("APP_SANDBOX_CONTAINER_ID")) != "" {
-		return netip.Addr{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "default").Output()
-	if err != nil {
-		return netip.Addr{}
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "gateway:") {
-			gwStr := strings.TrimSpace(strings.TrimPrefix(trimmed, "gateway:"))
-			if ip, err := netip.ParseAddr(gwStr); err == nil && ip.Is4() {
-				return ip
-			}
-		}
-	}
-	return netip.Addr{}
+	return discoverDarwinSysctlDefaultGatewayIPv4()
 }
 
 // ============================================================================

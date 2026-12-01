@@ -26,6 +26,10 @@ func readRoutingSnapshot() routingSnapshot {
 	return routingSnapshot{}
 }
 
+func discoverDarwinSysctlDefaultGatewayIPv4() netip.Addr {
+	return netip.Addr{}
+}
+
 func discoverLocalNonFakeDNSServers() []string {
 	return nil
 }

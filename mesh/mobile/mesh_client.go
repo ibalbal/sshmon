@@ -534,13 +534,20 @@ func (e *MeshMobileEngine) RefreshPeers(ctx context.Context) (proto.DaemonStatus
 }
 
 func (e *MeshMobileEngine) PingPeer(ctx context.Context, peerID string) (proto.PeerRuntimeStatus, error) {
+	return e.PingPeerWithOptions(ctx, peerID, false, 0)
+}
+
+// PingPeerWithOptions queries peer RTT and LinkType. When preferCached is true and a live
+// connection already has a fresh RTT sample within maxAge (default 15s), it avoids opening
+// a PING_DIAG QUIC stream.
+func (e *MeshMobileEngine) PingPeerWithOptions(ctx context.Context, peerID string, preferCached bool, maxAge time.Duration) (proto.PeerRuntimeStatus, error) {
 	e.mu.Lock()
 	d := e.daemon
 	e.mu.Unlock()
 	if d == nil {
 		return proto.PeerRuntimeStatus{}, errors.New("组网引擎尚未启动")
 	}
-	return d.PingPeer(ctx, strings.TrimSpace(peerID))
+	return d.PingPeerWithOptions(ctx, strings.TrimSpace(peerID), preferCached, maxAge)
 }
 
 func (e *MeshMobileEngine) RedeemShare(ctx context.Context, serverURL, code string) (proto.ShareGrantInfo, error) {
@@ -582,7 +589,7 @@ func (e *MeshMobileEngine) DialSubnetTCP(ctx context.Context, peerID, targetAddr
 	if d == nil {
 		return nil, errors.New("组网引擎未登录，无法建立内网穿透连接")
 	}
-	stream, _, err := d.OpenPeerStream(ctx, strings.TrimSpace(peerID), proto.StreamOpenRequest{
+	stream, resp, err := d.OpenPeerStream(ctx, strings.TrimSpace(peerID), proto.StreamOpenRequest{
 		Kind:   proto.StreamSubnetTCP,
 		Target: strings.TrimSpace(targetAddr),
 	})
@@ -596,6 +603,7 @@ func (e *MeshMobileEngine) DialSubnetTCP(ctx context.Context, peerID, targetAddr
 		writeDlFn:  stream.SetWriteDeadline,
 		localAddr:  meshVirtualAddr("mobile-self"),
 		remoteAddr: meshVirtualAddr(peerID + "->" + targetAddr),
+		linkType:   resp.LinkType,
 	}, nil
 }
 
@@ -613,7 +621,7 @@ func (e *MeshMobileEngine) DialHostSSH(ctx context.Context, peerID string) (net.
 	if pid == "" {
 		return nil, errors.New("peerNodeId is required for HOST_SSH")
 	}
-	stream, _, err := d.OpenPeerStream(ctx, pid, proto.StreamOpenRequest{
+	stream, resp, err := d.OpenPeerStream(ctx, pid, proto.StreamOpenRequest{
 		Kind: proto.StreamHostSSH,
 	})
 	if err != nil {
@@ -626,6 +634,7 @@ func (e *MeshMobileEngine) DialHostSSH(ctx context.Context, peerID string) (net.
 		writeDlFn:  stream.SetWriteDeadline,
 		localAddr:  meshVirtualAddr("mobile-self:0"),
 		remoteAddr: meshVirtualAddr(net.JoinHostPort("mesh-host-ssh-"+strings.ToLower(pid), "22")),
+		linkType:   resp.LinkType,
 	}, nil
 }
 
@@ -815,7 +824,12 @@ func (e *MeshMobileEngine) OpenPeerPTY(ctx context.Context, peerID string, cols,
 			return lt
 		},
 	)
+	coord.curRemoteAddr = stream.RemoteAddr()
+	coord.subscribeUpgradeFn = func(lt proto.LinkType, ra string) (<-chan struct{}, func()) {
+		return d.SubscribePeerLinkUpgrade(peerID, lt, ra)
+	}
 	ts := NewTerminalSession(coord.Write, coord.Resize, coord.Close)
+	ts.SetLinkType(resp.LinkType)
 	coord.start(ts)
 	return ts, nil
 }
@@ -861,26 +875,28 @@ func isFatalInProcessPTYError(err error) bool {
 }
 
 type inProcessPeerPTYCoordinator struct {
-	ctx          context.Context
-	engine       *MeshMobileEngine
-	peerID       string
-	sessionID    string
-	term         string
-	openStreamFn func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error)
-	activeLinkFn func() proto.LinkType
+	ctx                context.Context
+	engine             *MeshMobileEngine
+	peerID             string
+	sessionID          string
+	term               string
+	openStreamFn       func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error)
+	activeLinkFn       func() proto.LinkType
+	subscribeUpgradeFn func(proto.LinkType, string) (<-chan struct{}, func())
 
-	mu          sync.Mutex
-	cond        *sync.Cond
-	curStream   peerPTYStream
-	curFW       *netd.PTYFrameWriter
-	curLink     proto.LinkType
-	curCols     uint16
-	curRows     uint16
-	gen         uint64
-	reattaching bool
-	closed      bool
-	exited      bool
-	closedCh    chan struct{}
+	mu            sync.Mutex
+	cond          *sync.Cond
+	curStream     peerPTYStream
+	curFW         *netd.PTYFrameWriter
+	curLink       proto.LinkType
+	curRemoteAddr string
+	curCols       uint16
+	curRows       uint16
+	gen           uint64
+	reattaching   bool
+	closed        bool
+	exited        bool
+	closedCh      chan struct{}
 }
 
 func newInProcessPeerPTYCoordinator(
@@ -914,10 +930,10 @@ func newInProcessPeerPTYCoordinator(
 	return c
 }
 
-func (c *inProcessPeerPTYCoordinator) currentAttachment() (peerPTYStream, *netd.PTYFrameWriter, proto.LinkType) {
+func (c *inProcessPeerPTYCoordinator) currentAttachment() (peerPTYStream, *netd.PTYFrameWriter, proto.LinkType, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.curStream, c.curFW, c.curLink
+	return c.curStream, c.curFW, c.curLink, c.curRemoteAddr
 }
 
 func (c *inProcessPeerPTYCoordinator) dimensions() (uint16, uint16) {
@@ -940,7 +956,7 @@ func (c *inProcessPeerPTYCoordinator) beginReattach() {
 	c.mu.Unlock()
 }
 
-func (c *inProcessPeerPTYCoordinator) completeReattach(next peerPTYStream, linkType proto.LinkType) {
+func (c *inProcessPeerPTYCoordinator) completeReattach(next peerPTYStream, linkType proto.LinkType, remoteAddr string) {
 	c.mu.Lock()
 	if c.closed || c.exited {
 		c.reattaching = false
@@ -953,6 +969,7 @@ func (c *inProcessPeerPTYCoordinator) completeReattach(next peerPTYStream, linkT
 	c.curStream = next
 	c.curFW = netd.NewPTYFrameWriter(next)
 	c.curLink = linkType
+	c.curRemoteAddr = remoteAddr
 	c.gen++
 	c.reattaching = false
 	cols, rows := c.curCols, c.curRows
@@ -1090,9 +1107,10 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 	)
 
 	var receivedBytes uint64
+	readScratch := make([]byte, 0, 16*1024)
 
 	for {
-		stream, fw, linkType := c.currentAttachment()
+		stream, fw, linkType, remoteAddr := c.currentAttachment()
 		if stream == nil || c.isClosed() {
 			ts.Finish(0, io.EOF)
 			return
@@ -1123,8 +1141,27 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 			}
 		}(stream, fw, attemptDone)
 
-		// When attached over LinkRelay, watch for LinkDirect upgrade and trigger 0ms seamless migration.
-		if linkType == proto.LinkRelay && c.activeLinkFn != nil {
+		// Watch for LinkRelay -> LinkDirect or worse-tier LinkDirect -> better-tier LinkDirect upgrades
+		// and trigger 0ms seamless migration.
+		if c.subscribeUpgradeFn != nil {
+			upCh, unsub := c.subscribeUpgradeFn(linkType, remoteAddr)
+			go func(activeStream peerPTYStream, done <-chan struct{}) {
+				defer unsub()
+				select {
+				case <-done:
+					return
+				case <-c.closedCh:
+					return
+				case <-c.ctx.Done():
+					return
+				case <-upCh:
+					migrated.Store(true)
+					c.beginReattach()
+					activeStream.CancelRead(0)
+					_ = activeStream.Close()
+				}
+			}(stream, attemptDone)
+		} else if linkType == proto.LinkRelay && c.activeLinkFn != nil {
 			go func(activeStream peerPTYStream, done <-chan struct{}) {
 				triggerMigrationIfDirect := func() bool {
 					if c.activeLinkFn() != proto.LinkDirect {
@@ -1172,7 +1209,10 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 		var exitCode int
 
 		for {
-			ft, payload, rerr := netd.ReadPTYFrame(stream)
+			var ft byte
+			var payload []byte
+			var rerr error
+			ft, payload, readScratch, rerr = netd.ReadPTYFrameInto(stream, readScratch)
 			if rerr != nil {
 				readErr = rerr
 				break
@@ -1292,7 +1332,12 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 			if nextResp.BaseOffset > receivedBytes {
 				receivedBytes = nextResp.BaseOffset
 			}
-			c.completeReattach(nextStream, nextResp.LinkType)
+			var nextRemoteAddr string
+			if ra, ok := nextStream.(interface{ RemoteAddr() string }); ok {
+				nextRemoteAddr = ra.RemoteAddr()
+			}
+			c.completeReattach(nextStream, nextResp.LinkType, nextRemoteAddr)
+			ts.SetLinkType(nextResp.LinkType)
 			reattached = true
 			break
 		}
@@ -1331,6 +1376,7 @@ type streamNetConn struct {
 	writeDlFn  func(time.Time) error
 	localAddr  net.Addr
 	remoteAddr net.Addr
+	linkType   proto.LinkType
 }
 
 func (c *streamNetConn) Read(b []byte) (int, error)  { return c.rwc.Read(b) }
@@ -1338,6 +1384,8 @@ func (c *streamNetConn) Write(b []byte) (int, error) { return c.rwc.Write(b) }
 func (c *streamNetConn) Close() error                { return c.rwc.Close() }
 func (c *streamNetConn) LocalAddr() net.Addr         { return c.localAddr }
 func (c *streamNetConn) RemoteAddr() net.Addr        { return c.remoteAddr }
+func (c *streamNetConn) LinkType() proto.LinkType    { return c.linkType }
+func (c *streamNetConn) MeshLinkType() string        { return string(c.linkType) }
 func (c *streamNetConn) SetDeadline(t time.Time) error {
 	if c.deadlineFn != nil {
 		return c.deadlineFn(t)

@@ -144,6 +144,12 @@ type peerSubnetNetConn struct {
 
 func (c *peerSubnetNetConn) LocalAddr() net.Addr  { return c.localAddr }
 func (c *peerSubnetNetConn) RemoteAddr() net.Addr { return c.remoteAddr }
+func (c *peerSubnetNetConn) MeshLinkType() string {
+	if c == nil || c.trackedStream == nil {
+		return ""
+	}
+	return string(c.trackedStream.LinkType())
+}
 
 func (d *Daemon) sshDialOptions(promptSessionID string) sshcore.DialOptions {
 	mgr := d.NativeSSH()
