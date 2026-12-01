@@ -697,3 +697,137 @@ func TestPingPeerWithOptionsPreferCachedAndPubKeyCache(t *testing.T) {
 	}
 	_ = fmt.Sprintf("verified %d", stCached.RTTMillis)
 }
+
+func TestRejectedWorseTierPongDoesNotPoisonActiveDirectRTT(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+	connectSameAccountPair(t, peerA, peerB)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Establish active Tier-0 LAN LinkDirect connection to peerB.
+	stream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPingDiag})
+	if err != nil || resp.LinkType != proto.LinkDirect {
+		t.Fatalf("expected initial direct stream, got resp=%+v err=%v", resp, err)
+	}
+	_ = stream.Close()
+
+	lanAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
+	wanAddr := &net.UDPAddr{IP: net.IP{203, 0, 113, 77}, Port: 51820}
+
+	now := time.Now()
+	msA := peerA.MagicSock()
+	msA.peerMu.Lock()
+	ps := msA.ensurePeerStateLocked(peerB.SelfNodeID())
+	ps.bestAddr = lanAddr
+	ps.bestTier = 0
+	ps.lastPong = now
+	ps.rttNano = int64(2 * time.Millisecond)
+	var wanNonce [12]byte
+	wanNonce[0] = 0x55
+	ps.sentNonces[wanNonce] = now.Add(-350 * time.Millisecond).UnixNano()
+	msA.peerMu.Unlock()
+
+	peerA.updatePeerLinkMetaAt(peerB.SelfNodeID(), proto.LinkDirect, lanAddr.String(), 2, now, "")
+
+	// Deliver a slower rejected Tier-2 WAN PONG (350 ms): must NOT overwrite bestAddr or poison active LAN RTT!
+	msA.recordLearnedAddr(peerB.SelfNodeID(), wanAddr, nil, true, wanNonce, now)
+	time.Sleep(60 * time.Millisecond)
+
+	st := peerA.GetPeerStatus(peerB.SelfNodeID())
+	if st.RTTMillis != 2 {
+		t.Fatalf("rejected WAN Tier-2 PONG poisoned active LAN RTT: got %dms, want 2ms", st.RTTMillis)
+	}
+
+	// Verify a legitimate keepalive PONG on the active LAN addr (5 ms) still refreshes RTT cleanly.
+	later := now.Add(100 * time.Millisecond)
+	msA.peerMu.Lock()
+	var lanNonce [12]byte
+	lanNonce[0] = 0x66
+	ps.sentNonces[lanNonce] = later.Add(-5 * time.Millisecond).UnixNano()
+	msA.peerMu.Unlock()
+
+	msA.recordLearnedAddr(peerB.SelfNodeID(), lanAddr, nil, true, lanNonce, later)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if peerA.GetPeerStatus(peerB.SelfNodeID()).RTTMillis == 5 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := peerA.GetPeerStatus(peerB.SelfNodeID()).RTTMillis; got != 5 {
+		t.Fatalf("expected active LAN keepalive PONG to refresh RTT to 5ms, got %dms", got)
+	}
+}
+
+func TestBirthdayAuxReleasedAutomaticallyOnIdleQUICClose(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+	connectSameAccountPair(t, peerA, peerB)
+
+	rawAuxConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aux := newAuxSocket(rawAuxConn)
+	msA := peerA.MagicSock()
+	// Clear any primary-socket prewarm from connectSameAccountPair so Birthday aux is the winning path.
+	msA.InvalidatePeerDirect(peerB.SelfNodeID())
+	go msA.readUDPLoop(aux.conn, aux)
+
+	targetUDP := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
+	nAux := msA.registerSentNonce(peerB.SelfNodeID())
+	msA.recordLearnedAddr(peerB.SelfNodeID(), targetUDP, aux, true, nAux, time.Now())
+	// Release probe owner's initial ref so only ps.pinnedAux owns aux right now.
+	aux.release()
+	if !msA.hasPinnedAux.Load() {
+		t.Fatal("precondition failed: expected Birthday aux to be pinned before OpenPeerStream")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Open a stream over the Birthday-aux-backed QUIC connection and close the stream so the conn sits idle.
+	stream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPingDiag})
+	if err != nil || resp.LinkType != proto.LinkDirect {
+		t.Fatalf("expected direct aux QUIC stream, got resp=%+v err=%v", resp, err)
+	}
+	_ = stream.Close()
+
+	peerA.connMu.Lock()
+	entry := peerA.activeConns[peerB.SelfNodeID()]
+	peerA.connMu.Unlock()
+	if entry == nil || !entry.usesAux || entry.onClose == nil {
+		t.Fatalf("expected active Birthday-aux conn entry with onClose hook, got %+v", entry)
+	}
+
+	// Clear ps.pinnedAux (simulating subsequent direct path invalidation/switch) while the QUIC conn is idle:
+	// aux must remain open as long as the QUIC conn is alive.
+	msA.InvalidatePeerDirect(peerB.SelfNodeID())
+	select {
+	case <-aux.closed:
+		t.Fatal("aux socket closed prematurely while idle QUIC connection was still alive")
+	default:
+	}
+
+	// Simulate natural QUIC termination (MaxIdleTimeout / remote close) without calling startDrain/Close/Logout.
+	_ = entry.conn.CloseWithError(0, "simulated idle timeout")
+
+	select {
+	case <-aux.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("aux socket leaked after idle QUIC connection terminated naturally")
+	}
+
+	// Verify entry was also evicted from activeConns and liveAuxConns index cleared.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		peerA.connMu.Lock()
+		cur := peerA.activeConns[peerB.SelfNodeID()]
+		peerA.connMu.Unlock()
+		if cur == nil && !msA.hasPinnedAux.Load() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected evicted activeConn and hasPinnedAux==false after idle QUIC close (hasPinnedAux=%v)", msA.hasPinnedAux.Load())
+}

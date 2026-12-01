@@ -1753,6 +1753,8 @@ func shouldPreferDirectCandidate(curAddr *net.UDPAddr, curTier int, curRTT int64
 func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *auxSocket, isPong bool, nonce [12]byte, now time.Time) (needReversePing bool) {
 	var notifyWaiters []chan *net.UDPAddr
 	var chosenAddr *net.UDPAddr
+	var chosenRTT time.Duration
+	var bestUpdated bool
 	var rtt time.Duration
 	var releasedAux *auxSocket
 
@@ -1789,6 +1791,7 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 					ps.rttNano = int64(rtt)
 				}
 				ps.lastPong = now
+				bestUpdated = true
 				if auxChanged || (addrChanged && (ps.pinnedAux != nil || len(m.liveAuxConns) > 0)) {
 					m.rebuildPinnedAuxIndexLocked()
 				}
@@ -1798,8 +1801,10 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 				ps.rttNano = int64(rtt)
 			}
 			ps.lastPong = now
+			bestUpdated = true
 		}
 		chosenAddr = ps.bestAddr
+		chosenRTT = time.Duration(ps.rttNano)
 		notifyWaiters = ps.waiters
 		ps.waiters = nil
 	} else {
@@ -1827,8 +1832,8 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 			}
 			close(w)
 		}
-		if m.onDirect != nil {
-			go m.onDirect(peerID, chosenAddr, rtt)
+		if bestUpdated && m.onDirect != nil {
+			go m.onDirect(peerID, chosenAddr, chosenRTT)
 		}
 	}
 	return needReversePing

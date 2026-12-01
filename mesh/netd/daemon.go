@@ -484,11 +484,12 @@ func (d *Daemon) Close() error {
 		cleanupControlSocket(d.cfg.ControlSocket)
 
 		d.connMu.Lock()
-		for _, entry := range d.activeConns {
-			entry.closeGracefully()
-		}
+		closingConns := d.activeConns
 		d.activeConns = make(map[string]*peerConnEntry)
 		d.connMu.Unlock()
+		for _, entry := range closingConns {
+			entry.closeGracefully()
+		}
 
 		if d.ptyManager != nil {
 			d.ptyManager.CloseAll()
@@ -1990,6 +1991,21 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 	for _, ch := range notifySubs {
 		close(ch)
 	}
+	// If this connection retains a Birthday aux socket, watch for natural QUIC termination
+	// (e.g. MaxIdleTimeout or remote close) so ReleaseAux runs deterministically without leaking FDs.
+	if entry.onClose != nil {
+		d.wg.Add(1)
+		go func(pid string, e *peerConnEntry) {
+			defer d.wg.Done()
+			<-e.conn.Context().Done()
+			d.connMu.Lock()
+			if d.activeConns[pid] == e {
+				delete(d.activeConns, pid)
+			}
+			d.connMu.Unlock()
+			e.closeGracefully()
+		}(peerID, entry)
+	}
 
 	rttMS := int64(-1)
 	if rtt > 0 {
@@ -2989,11 +3005,12 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 	}
 
 	d.connMu.Lock()
-	for _, entry := range d.activeConns {
-		entry.closeGracefully()
-	}
+	closingConns := d.activeConns
 	d.activeConns = make(map[string]*peerConnEntry)
 	d.connMu.Unlock()
+	for _, entry := range closingConns {
+		entry.closeGracefully()
+	}
 
 	d.stateMu.Lock()
 	d.session = &persistedSession{}
