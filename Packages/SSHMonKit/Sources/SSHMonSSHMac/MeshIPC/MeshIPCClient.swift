@@ -131,7 +131,21 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     }
 
     public func pingPeer(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshPeerRuntimeStatus {
-        try await request(method: "POST", path: "/v1/peers/ping", body: MeshPingPeerRequest(nodeId: nodeID), timeout: timeout)
+        try await pingPeer(nodeID: nodeID, preferCached: false, maxAgeMs: nil, timeout: timeout)
+    }
+
+    public func pingPeer(
+        nodeID: String,
+        preferCached: Bool,
+        maxAgeMs: Int64? = nil,
+        timeout: TimeInterval = 15
+    ) async throws -> MeshPeerRuntimeStatus {
+        let payload = MeshPingPeerRequest(
+            nodeId: nodeID,
+            preferCached: preferCached ? true : nil,
+            maxAgeMs: preferCached ? maxAgeMs : nil
+        )
+        return try await request(method: "POST", path: "/v1/peers/ping", body: payload, timeout: timeout)
     }
 
     public func upgradePeerDirect(nodeID: String, timeout: TimeInterval = 10) async throws -> MeshPeerRuntimeStatus {

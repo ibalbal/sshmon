@@ -1489,11 +1489,15 @@ extension TerminalView {
                 }
 
                 let fgColor = (attrs[.foregroundColor] as? TTColor)?.cgColor ?? defaultFgColor
-                let rawBg = (attrs[.backgroundColor] as? TTColor)?.cgColor
+                let rawBgColor = attrs[.backgroundColor] as? TTColor
                 let bgColor: CGColor? = if clearsDefaultBackground {
-                    (rawBg != nil && rawBg!.alpha > 0) ? rawBg : nil
+                    (rawBgColor != nil && rawBgColor!.cgColor.alpha > 0) ? rawBgColor!.cgColor : nil
+                } else if rawBgColor === nativeBackgroundColor {
+                    // `draw(_:)` already paints `dirtyRect` with `nativeBackgroundColor`,
+                    // so default-background cells do not need redundant per-run fills.
+                    nil
                 } else {
-                    rawBg
+                    rawBgColor?.cgColor
                 }
                 let rawSelBg = (attrs[.selectionBackgroundColor] as? TTColor)?.cgColor
                 let selBgColor: CGColor? = (rawSelBg != nil && rawSelBg!.alpha > 0) ? rawSelBg : nil
@@ -2272,10 +2276,11 @@ extension TerminalView {
         let now = DispatchTime.now().uptimeNanoseconds
         let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
 
-        // Cover realistic WAN SSH RTT + AI CLI Ink/TUI render times (~450ms) so remote typing
-        // echoes never fall into the background streaming coalescer.
+        // Cover realistic WAN/P2P SSH RTT (up to ~600ms) + AI CLI Ink/TUI render times so remote
+        // typing echoes never fall into the background streaming coalescer, while capping large
+        // multi-row bursts (> 4 rows) at the 120Hz `minIntervalNs` cadence.
         let lastInput = terminal.lastUserInputNanoseconds
-        let isRecentUserInput = lastInput > 0 && now >= lastInput && (now - lastInput) <= 450_000_000
+        let isRecentUserInput = lastInput > 0 && now >= lastInput && (now - lastInput) <= 750_000_000
 
         func flushDisplayNowOrAtMinInterval(bypassMinInterval: Bool = false) {
             displayWorkItem?.cancel()
@@ -2322,10 +2327,11 @@ extension TerminalView {
         }
         let isSingleRowUpdate = updatedRowSpan <= 1
 
-        // Case B: Recent interactive user input (<= 450ms RTT + TUI render window).
+        // Case B: Recent interactive user input (<= 750ms RTT + TUI render window).
         if isRecentUserInput {
+            let isInteractiveSmallUpdate = updatedRowSpan <= 4
             if !pendingFrameHasErase {
-                flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
+                flushDisplayNowOrAtMinInterval(bypassMinInterval: isInteractiveSmallUpdate)
                 return
             }
             // If the prompt/edit band (up to 4 rows for multi-line AI CLI boxes) already has
@@ -2337,7 +2343,7 @@ extension TerminalView {
                     displayBuffer.lines[cursorRow].getTrimmedLength() > 0 {
                     return true
                 }
-                if let (rStart, rEnd) = updateRange, updatedRowSpan <= 4 {
+                if let (rStart, rEnd) = updateRange, isInteractiveSmallUpdate {
                     let lo = max(0, min(rStart, rEnd))
                     let hi = min(displayBuffer.rows - 1, max(rStart, rEnd))
                     if lo <= hi {
@@ -2352,7 +2358,7 @@ extension TerminalView {
                 }
                 return false
             }()
-            if updatedRowSpan <= 4 && hasPopulatedUpdatedRow {
+            if isInteractiveSmallUpdate && hasPopulatedUpdatedRow {
                 flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
                 return
             }

@@ -3,12 +3,20 @@ import Foundation
 import SSHMonCore
 
 public final class InProcessSSHTerminalSession: @unchecked Sendable {
+    private static let closeQueue = DispatchQueue(
+        label: "com.sshmon.inproc-term.close",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
     private let explicitBackend: (any SSHInProcessCoreBackend)?
     private let lock = NSLock()
     private var activeBackend: (any SSHInProcessCoreBackend)?
     private var terminalHandle: Int64 = 0
     private var serverID: String = ""
     private var promptBridge: InProcessSSHClient.PromptBridge?
+    private var inputDispatcher: TerminalInputDispatcher?
+    private var activeStreamLinkType: MeshLinkType?
     private var closed = true
     private var didNotifyClosed = false
     private var handledInlinePrompts: Set<String> = []
@@ -21,6 +29,12 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
         lock.withLock { !closed && terminalHandle > 0 }
     }
 
+    /// Authoritative transport link type reported by the embedded core for this specific terminal
+    /// stream (`connected` / `link_changed`), when available.
+    public var streamLinkType: MeshLinkType? {
+        lock.withLock { activeStreamLinkType }
+    }
+
     public func connect(
         configuration: SSHConnectionConfiguration,
         cols: Int = 80,
@@ -29,6 +43,7 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
         credentialStore: any CredentialsStoring = CredentialsStore(),
         interaction: @escaping SSHInteraction,
         onConnected: (@Sendable () -> Void)? = nil,
+        onLinkTypeChanged: (@Sendable (MeshLinkType) -> Void)? = nil,
         onOutput: @escaping @Sendable ([UInt8]) -> Void,
         onClosed: @escaping @Sendable (Int32, String?) -> Void
     ) throws {
@@ -67,7 +82,17 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
             bridge.stop()
             throw SSHError.localPreparationFailed("内建 SSH 引擎未能打开终端会话。")
         }
-        startSession(backend: backend, handle: handle, serverID: configuration.identifier, bridge: bridge, interaction: interaction, onConnected: onConnected, onOutput: onOutput, onClosed: onClosed)
+        startSession(
+            backend: backend,
+            handle: handle,
+            serverID: configuration.identifier,
+            bridge: bridge,
+            interaction: interaction,
+            onConnected: onConnected,
+            onLinkTypeChanged: onLinkTypeChanged,
+            onOutput: onOutput,
+            onClosed: onClosed
+        )
     }
 
     public func connectPeerDirect(
@@ -76,6 +101,7 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
         rows: Int = 24,
         term: String = "xterm-256color",
         onConnected: (@Sendable () -> Void)? = nil,
+        onLinkTypeChanged: (@Sendable (MeshLinkType) -> Void)? = nil,
         onOutput: @escaping @Sendable ([UInt8]) -> Void,
         onClosed: @escaping @Sendable (Int32, String?) -> Void
     ) throws {
@@ -100,23 +126,44 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
         guard handle > 0 else {
             throw SSHError.localPreparationFailed("内建组网引擎未能打开直连终端。")
         }
-        startSession(backend: backend, handle: handle, serverID: "", bridge: nil, interaction: nil, onConnected: onConnected, onOutput: onOutput, onClosed: onClosed)
+        startSession(
+            backend: backend,
+            handle: handle,
+            serverID: "",
+            bridge: nil,
+            interaction: nil,
+            onConnected: onConnected,
+            onLinkTypeChanged: onLinkTypeChanged,
+            onOutput: onOutput,
+            onClosed: onClosed
+        )
     }
 
+    /// Enqueues input bytes onto the serial `.userInteractive` background I/O queue in strict FIFO
+    /// order so keystrokes never block `@MainActor` on QUIC/SSH backpressure or peer reattach.
     @discardableResult
     public func send(_ bytes: [UInt8]) -> Int32 {
         guard !bytes.isEmpty else { return 0 }
-        guard let (backend, handle) = currentTarget() else { return -1 }
-        return backend.writeTerminal(handle: handle, data: bytes)
+        guard let dispatcher = currentInputDispatcher() else { return -1 }
+        return dispatcher.enqueueWrite(bytes) ? Int32(bytes.count) : -1
     }
 
     @discardableResult
     public func send(_ data: Data) -> Int32 { send(Array(data)) }
 
+    /// Enqueues a terminal resize onto the serial I/O queue, coalescing rapid bursts to latest size.
     @discardableResult
     public func resize(cols: Int, rows: Int) -> Int32 {
-        guard let (backend, handle) = currentTarget() else { return -1 }
-        return backend.resizeTerminal(handle: handle, cols: Int32(max(1, min(1_000, cols))), rows: Int32(max(1, min(500, rows))))
+        guard let dispatcher = currentInputDispatcher() else { return -1 }
+        let clampedCols = max(1, min(1_000, cols))
+        let clampedRows = max(1, min(500, rows))
+        return dispatcher.enqueueResize(cols: clampedCols, rows: clampedRows) ? 0 : -1
+    }
+
+    /// Waits for currently queued background writes/resizes to drain. Intended for unit tests.
+    public func flushPendingIOForTesting() {
+        let dispatcher = lock.withLock { inputDispatcher }
+        dispatcher?.waitUntilIdle()
     }
 
     public func measureRTT(timeoutMs: Int = 3_000) async -> Int? {
@@ -131,27 +178,41 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
     }
 
     public func close() {
-        let cleanup: (any SSHInProcessCoreBackend, Int64, InProcessSSHClient.PromptBridge?)? = lock.withLock {
+        let cleanup: (any SSHInProcessCoreBackend, Int64, InProcessSSHClient.PromptBridge?, TerminalInputDispatcher?)? = lock.withLock {
             closed = true
             let handle = terminalHandle
             let backend = activeBackend
             let bridge = promptBridge
+            let dispatcher = inputDispatcher
             terminalHandle = 0
             promptBridge = nil
+            inputDispatcher = nil
+            activeStreamLinkType = nil
             handledInlinePrompts.removeAll()
             guard let backend else { return nil }
-            return (backend, handle, bridge)
+            return (backend, handle, bridge, dispatcher)
         }
+        cleanup?.3?.invalidate()
         cleanup?.2?.stop()
-        if let (backend, handle, _) = cleanup, handle > 0 { backend.closeTerminal(handle: handle) }
+        if let (backend, handle, _, _) = cleanup, handle > 0 {
+            // `closeTerminal` may spend up to 250ms sending a graceful PTY close frame over QUIC;
+            // offload it when invoked from the main thread so tab close/reconnect never stalls UI.
+            if Thread.isMainThread {
+                Self.closeQueue.async {
+                    backend.closeTerminal(handle: handle)
+                }
+            } else {
+                backend.closeTerminal(handle: handle)
+            }
+        }
     }
 
     deinit { close() }
 
-    private func currentTarget() -> (any SSHInProcessCoreBackend, Int64)? {
+    private func currentInputDispatcher() -> TerminalInputDispatcher? {
         lock.withLock {
-            guard !closed, let backend = activeBackend, terminalHandle > 0 else { return nil }
-            return (backend, terminalHandle)
+            guard !closed, terminalHandle > 0 else { return nil }
+            return inputDispatcher
         }
     }
 
@@ -162,22 +223,45 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
         bridge: InProcessSSHClient.PromptBridge?,
         interaction: SSHInteraction?,
         onConnected: (@Sendable () -> Void)?,
+        onLinkTypeChanged: (@Sendable (MeshLinkType) -> Void)?,
         onOutput: @escaping @Sendable ([UInt8]) -> Void,
         onClosed: @escaping @Sendable (Int32, String?) -> Void
     ) {
         close()
+        let dispatcher = TerminalInputDispatcher(
+            label: "com.sshmon.inproc-term.io.\(handle)",
+            qos: .userInteractive,
+            writeHandler: { bytes in
+                _ = backend.writeTerminal(handle: handle, data: bytes)
+            },
+            resizeHandler: { cols, rows in
+                _ = backend.resizeTerminal(handle: handle, cols: Int32(cols), rows: Int32(rows))
+            }
+        )
         lock.withLock {
             activeBackend = backend
             terminalHandle = handle
             self.serverID = serverID
             promptBridge = bridge
+            inputDispatcher = dispatcher
+            activeStreamLinkType = nil
             closed = false
             didNotifyClosed = false
             handledInlinePrompts.removeAll()
         }
         bridge?.setCancelHandler { [weak self] _ in self?.close() }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.readLoop(backend: backend, handle: handle, bridge: bridge, interaction: interaction, onConnected: onConnected, onOutput: onOutput, onClosed: onClosed)
+        let readQueue = DispatchQueue(label: "com.sshmon.inproc-term.read.\(handle)", qos: .userInteractive)
+        readQueue.async { [weak self] in
+            self?.readLoop(
+                backend: backend,
+                handle: handle,
+                bridge: bridge,
+                interaction: interaction,
+                onConnected: onConnected,
+                onLinkTypeChanged: onLinkTypeChanged,
+                onOutput: onOutput,
+                onClosed: onClosed
+            )
         }
     }
 
@@ -187,6 +271,7 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
         bridge: InProcessSSHClient.PromptBridge?,
         interaction: SSHInteraction?,
         onConnected: (@Sendable () -> Void)?,
+        onLinkTypeChanged: (@Sendable (MeshLinkType) -> Void)?,
         onOutput: @escaping @Sendable ([UInt8]) -> Void,
         onClosed: @escaping @Sendable (Int32, String?) -> Void
     ) {
@@ -205,7 +290,14 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
                 switch meta.state {
                 case "connected":
                     bridge?.stop()
+                    if let linkType = meta.linkType, linkType != .disconnected {
+                        recordStreamLinkType(linkType, notify: onLinkTypeChanged)
+                    }
                     onConnected?()
+                case "link_changed":
+                    if let linkType = meta.linkType, linkType != .disconnected {
+                        recordStreamLinkType(linkType, notify: onLinkTypeChanged)
+                    }
                 case "prompt":
                     if let prompt = meta.prompt { dispatchInlinePrompt(prompt, backend: backend, interaction: interaction) }
                 case "exited":
@@ -220,6 +312,17 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
             }
         }
         finish(exitCode: 0, errorMessage: bridge?.cancellationReason?.localizedDescription, onClosed: onClosed)
+    }
+
+    private func recordStreamLinkType(_ linkType: MeshLinkType, notify: (@Sendable (MeshLinkType) -> Void)?) {
+        let changed: Bool = lock.withLock {
+            guard !closed, activeStreamLinkType != linkType else { return false }
+            activeStreamLinkType = linkType
+            return true
+        }
+        if changed {
+            notify?(linkType)
+        }
     }
 
     private func dispatchInlinePrompt(_ event: InProcessPromptEvent, backend: any SSHInProcessCoreBackend, interaction: SSHInteraction?) {

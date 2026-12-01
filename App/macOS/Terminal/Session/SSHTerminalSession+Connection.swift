@@ -126,6 +126,12 @@ extension SSHTerminalSession {
                     self.message = "已连接；凭据未能保存到钥匙串。"
                 }
             },
+            onLinkTypeChanged: { [weak self] linkType in
+                guard let self else { return }
+                if self.meshLinkType != linkType {
+                    self.meshLinkType = linkType
+                }
+            },
             onFailed: { [weak self] cleanedMessage in
                 guard let self else { return }
                 self.stopAntiIdle()

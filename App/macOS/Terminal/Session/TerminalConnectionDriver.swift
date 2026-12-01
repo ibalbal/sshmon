@@ -19,12 +19,19 @@ final class TerminalConnectionDriver {
     private(set) var connection: SSHInteractiveConnection?
     private(set) var nativeHandle: NativeSSHTerminalSessionHandle?
     var inProcessSession: InProcessSSHTerminalSession?
+    var inProcessOutputCoalescer: TerminalOutputCoalescer?
+    var authoritativeStreamLinkType: MeshLinkType?
     private(set) var generation = UUID()
     private(set) var ptySessionID = UUID().uuidString.lowercased()
     private var connectTask: Task<Void, Never>?
     private var wakeCheckTask: Task<Void, Never>?
     private var latencyProbeTask: Task<Void, Never>?
     private var latencyProbeToken = UUID()
+
+    static let initialLatencyProbeDelay: Duration = .milliseconds(350)
+    static let meshDirectLatencyInterval: Duration = .seconds(12)
+    static let meshRelayStatusInterval: Duration = .seconds(5)
+    static let directSSHLatencyInterval: Duration = .seconds(10)
 
     var isPeerDirect: Bool {
         server.isPeerSelfHost && server.peerNodeID != nil
@@ -71,8 +78,11 @@ final class TerminalConnectionDriver {
         presenter.cancel(hostID: authenticationScope)
         terminal.acceptsShellInput = false
         terminal.stopActiveSession()
+        inProcessOutputCoalescer?.invalidate()
+        inProcessOutputCoalescer = nil
         inProcessSession?.close()
         inProcessSession = nil
+        authoritativeStreamLinkType = nil
         connection?.cancel()
         connection = nil
         nativeHandle?.cancel()
@@ -86,8 +96,11 @@ final class TerminalConnectionDriver {
     }
 
     func disconnectActiveConnection() {
+        inProcessOutputCoalescer?.invalidate()
+        inProcessOutputCoalescer = nil
         inProcessSession?.close()
         inProcessSession = nil
+        authoritativeStreamLinkType = nil
         connection?.cancel()
         connection = nil
         nativeHandle?.cancel()
@@ -100,11 +113,13 @@ final class TerminalConnectionDriver {
         allowsAuthenticationInteraction: Bool = true,
         syncViewportBeforeStart: @escaping @MainActor () -> Void,
         onConnected: @escaping @MainActor (_ credentialWarning: Bool) -> Void,
+        onLinkTypeChanged: (@MainActor (_ linkType: MeshLinkType) -> Void)? = nil,
         onFailed: @escaping @MainActor (_ errorMessage: String) -> Void,
         onDisconnected: (@MainActor (_ exitCode: Int32, _ errorMessage: String?) -> Void)? = nil
     ) {
         let current = UUID()
         generation = current
+        authoritativeStreamLinkType = nil
         if isPeerDirect || server.peerNodeID != nil || LocalNetworkPermissionService.isPrivateLANHost(server.host) {
             LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
         }
@@ -139,6 +154,7 @@ final class TerminalConnectionDriver {
                             allowsAuthenticationInteraction: allowsAuthenticationInteraction,
                             syncViewportBeforeStart: syncViewportBeforeStart,
                             onConnected: onConnected,
+                            onLinkTypeChanged: onLinkTypeChanged,
                             onFailed: onFailed,
                             onDisconnected: onDisconnected
                         )
@@ -324,8 +340,21 @@ final class TerminalConnectionDriver {
                 }
             }
             var firstSample = true
+            var lastKnownLinkType: MeshLinkType? = self?.authoritativeStreamLinkType
+            var lastActiveProbeAt: ContinuousClock.Instant?
             while let self, !Task.isCancelled, self.generation == expectedGen, isConnected() {
-                let waitDuration: Duration = firstSample ? .milliseconds(350) : .seconds(4)
+                let waitDuration: Duration
+                if firstSample {
+                    waitDuration = Self.initialLatencyProbeDelay
+                } else if self.server.peerNodeID != nil {
+                    // While on relay without an authoritative in-process stream event, poll passive
+                    // `/v1/status` every 5s (zero QUIC streams) so Direct upgrades surface promptly;
+                    // once direct (or stream-driven), relax to 12s matching MagicSock Disco keepalives.
+                    let awaitingExternalUpgrade = self.authoritativeStreamLinkType == nil && lastKnownLinkType != .direct
+                    waitDuration = awaitingExternalUpgrade ? Self.meshRelayStatusInterval : Self.meshDirectLatencyInterval
+                } else {
+                    waitDuration = Self.directSSHLatencyInterval
+                }
                 firstSample = false
                 do {
                     try await Task.sleep(for: waitDuration)
@@ -336,17 +365,17 @@ final class TerminalConnectionDriver {
                 guard isPresented() else { continue }
 
                 var measured: Int?
-                var measuredLinkType: MeshLinkType?
+                var measuredLinkType: MeshLinkType? = self.authoritativeStreamLinkType
                 if let peerNodeID = self.server.peerNodeID {
-                    if SSHInProcessCoreRegistry.shared.isAvailable {
-                        if let runtime = try? await InProcessMeshIPCClient().pingPeer(nodeID: peerNodeID, timeout: 3) {
-                            measuredLinkType = runtime.linkType
-                            if runtime.rttMillis > 0 { measured = Int(runtime.rttMillis) }
+                    let now = ContinuousClock.now
+                    let allowActiveProbe = lastActiveProbeAt.map { (now - $0) >= Self.meshDirectLatencyInterval } ?? true
+                    if let sample = await self.sampleMeshPeerLatency(peerNodeID: peerNodeID, allowActiveProbe: allowActiveProbe) {
+                        if allowActiveProbe { lastActiveProbeAt = now }
+                        if measuredLinkType == nil, let sampledLink = sample.linkType {
+                            measuredLinkType = sampledLink
                         }
-                    } else if let sock = self.meshControlSocketProvider(), !sock.isEmpty {
-                        if let runtime = try? await MeshIPCClient(socketPath: sock).pingPeer(nodeID: peerNodeID, timeout: 3) {
-                            measuredLinkType = runtime.linkType
-                            if runtime.rttMillis > 0 { measured = Int(runtime.rttMillis) }
+                        if let rtt = sample.rttMillis, rtt > 0 {
+                            measured = rtt
                         }
                     }
                 }
@@ -358,9 +387,35 @@ final class TerminalConnectionDriver {
                     measured = await activeConn.measureRoundTripLatencyMilliseconds()
                 }
                 guard !Task.isCancelled, self.generation == expectedGen, isConnected() else { return }
+                if let measuredLinkType { lastKnownLinkType = measuredLinkType }
                 onMeasured(measured, measuredLinkType)
             }
         }
+    }
+
+    private func sampleMeshPeerLatency(peerNodeID: String, allowActiveProbe: Bool) async -> MeshPeerLatencySample? {
+        if let client = try? InProcessSSHClient.current() {
+            return await MeshPeerLatencyBroker.shared.sample(
+                peerNodeID: peerNodeID,
+                endpointKey: "inproc",
+                allowActiveProbe: allowActiveProbe,
+                fetchStatus: { try? await client.meshStatus() },
+                pingPeer: { preferCached, maxAgeMs in
+                    try? await client.pingPeer(nodeID: peerNodeID, preferCached: preferCached, maxAgeMs: maxAgeMs)
+                }
+            )
+        }
+        guard let sock = meshControlSocketProvider(), !sock.isEmpty else { return nil }
+        let client = MeshIPCClient(socketPath: sock)
+        return await MeshPeerLatencyBroker.shared.sample(
+            peerNodeID: peerNodeID,
+            endpointKey: sock,
+            allowActiveProbe: allowActiveProbe,
+            fetchStatus: { try? await client.status(timeout: 2) },
+            pingPeer: { preferCached, maxAgeMs in
+                try? await client.pingPeer(nodeID: peerNodeID, preferCached: preferCached, maxAgeMs: maxAgeMs, timeout: 3)
+            }
+        )
     }
 
     func handleNetworkOrWakeChange(
@@ -378,65 +433,37 @@ final class TerminalConnectionDriver {
             return
         }
         if let activeInProcess = inProcessSession {
-            let expectedGeneration = generation
-            wakeCheckTask?.cancel()
-            wakeCheckTask = Task { @MainActor [weak self] in
-                if settleDelay > .zero {
-                    do { try await Task.sleep(for: settleDelay) } catch { return }
-                }
-                guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-                let rttAlive = (await activeInProcess.measureRTT(timeoutMs: 3_000)) != nil
-                guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-                let alive = rttAlive && terminal.isSessionRunning
-                guard !alive else { return }
-                self.stopLatencyMonitoring()
-                terminal.acceptsShellInput = false
-                terminal.stopActiveSession()
-                self.disconnectActiveConnection()
-                onBroken("网络变化或休眠导致会话中断，按回车重连。")
+            scheduleWakeLivenessCheck(terminal: terminal, settleDelay: settleDelay, isConnected: isConnected, onBroken: onBroken) {
+                (await activeInProcess.measureRTT(timeoutMs: 3_000)) != nil
             }
-            return
-        }
-        if let activeHandle = nativeHandle {
-            let expectedGeneration = generation
-            wakeCheckTask?.cancel()
-            wakeCheckTask = Task { @MainActor [weak self] in
-                if settleDelay > .zero {
-                    do {
-                        try await Task.sleep(for: settleDelay)
-                    } catch {
-                        return
-                    }
-                }
-                guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-                let rttAlive = (await activeHandle.measureRTT(timeoutMs: 3_000)) != nil
-                guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-                let alive = rttAlive && terminal.isSessionRunning
-                guard !alive else { return }
-                self.stopLatencyMonitoring()
-                terminal.acceptsShellInput = false
-                terminal.stopActiveSession()
-                self.disconnectActiveConnection()
-                onBroken("网络变化或休眠导致会话中断，按回车重连。")
+        } else if let activeHandle = nativeHandle {
+            scheduleWakeLivenessCheck(terminal: terminal, settleDelay: settleDelay, isConnected: isConnected, onBroken: onBroken) {
+                (await activeHandle.measureRTT(timeoutMs: 3_000)) != nil
             }
-            return
+        } else if let currentConnection = connection {
+            scheduleWakeLivenessCheck(terminal: terminal, settleDelay: settleDelay, isConnected: isConnected, onBroken: onBroken) {
+                await currentConnection.checkAlive()
+            }
         }
-        guard let currentConnection = connection else { return }
+    }
+
+    private func scheduleWakeLivenessCheck(
+        terminal: SSHShellView,
+        settleDelay: Duration,
+        isConnected: @escaping @MainActor () -> Bool,
+        onBroken: @escaping @MainActor (_ message: String) -> Void,
+        probeAlive: @escaping @MainActor () async -> Bool
+    ) {
         let expectedGeneration = generation
         wakeCheckTask?.cancel()
         wakeCheckTask = Task { @MainActor [weak self] in
             if settleDelay > .zero {
-                do {
-                    try await Task.sleep(for: settleDelay)
-                } catch {
-                    return
-                }
+                do { try await Task.sleep(for: settleDelay) } catch { return }
             }
             guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-            let muxAlive = await currentConnection.checkAlive()
+            let transportAlive = await probeAlive()
             guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-            let alive = muxAlive && terminal.isSessionRunning
-            guard !alive else { return }
+            guard !(transportAlive && terminal.isSessionRunning) else { return }
             self.stopLatencyMonitoring()
             terminal.acceptsShellInput = false
             terminal.stopActiveSession()

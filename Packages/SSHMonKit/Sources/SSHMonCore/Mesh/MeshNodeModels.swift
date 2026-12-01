@@ -396,6 +396,8 @@ public struct MeshPeerRuntimeStatus: Identifiable, Codable, Equatable, Sendable 
     public var node: MeshNodeInfo
     public var linkType: MeshLinkType
     public var rttMillis: Int64
+    /// Optional Unix timestamp in milliseconds when `rttMillis` was last refreshed by Disco/QUIC.
+    public var rttUpdatedAt: Int64?
     public var remoteAddr: String?
     public var lastError: String?
     public var keyConflict: Bool
@@ -403,19 +405,21 @@ public struct MeshPeerRuntimeStatus: Identifiable, Codable, Equatable, Sendable 
     public init(node: MeshNodeInfo,
                 linkType: MeshLinkType = .disconnected,
                 rttMillis: Int64 = 0,
+                rttUpdatedAt: Int64? = nil,
                 remoteAddr: String? = nil,
                 lastError: String? = nil,
                 keyConflict: Bool = false) {
         self.node = node
         self.linkType = linkType
         self.rttMillis = rttMillis
+        self.rttUpdatedAt = rttUpdatedAt
         self.remoteAddr = remoteAddr
         self.lastError = lastError
         self.keyConflict = keyConflict
     }
 
     enum CodingKeys: String, CodingKey {
-        case node, linkType, rttMillis, remoteAddr, lastError, keyConflict
+        case node, linkType, rttMillis, rttUpdatedAt, remoteAddr, lastError, keyConflict
     }
 
     public init(from decoder: Decoder) throws {
@@ -423,6 +427,7 @@ public struct MeshPeerRuntimeStatus: Identifiable, Codable, Equatable, Sendable 
         node = try c.decode(MeshNodeInfo.self, forKey: .node)
         linkType = try c.decodeIfPresent(MeshLinkType.self, forKey: .linkType) ?? .disconnected
         rttMillis = try c.decodeIfPresent(Int64.self, forKey: .rttMillis) ?? 0
+        rttUpdatedAt = try c.decodeIfPresent(Int64.self, forKey: .rttUpdatedAt)
         remoteAddr = try c.decodeIfPresent(String.self, forKey: .remoteAddr)
         lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
         keyConflict = try c.decodeIfPresent(Bool.self, forKey: .keyConflict) ?? false

@@ -130,6 +130,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     var lastAccessibilityNotificationNs: UInt64 = 0
     var rowRenderCache: [UInt64: CachedRowRenderEntry] = [:]
     var rowRenderCacheTick: UInt64 = 0
+    private var isViewInLiveResize = false
 #if canImport(MetalKit)
     var metalView: MTKView?
     var metalRenderer: MetalTerminalRenderer?
@@ -139,6 +140,21 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     var metalDirtyRange: ClosedRange<Int>?
     var pendingMetalDisplay: Bool = false
     var lastMetalDisplayNanoseconds: UInt64 = 0
+
+    /// True while AppKit or a host view (such as a split/column divider) is actively live-resizing.
+    /// Metal only enables `presentsWithTransaction` during live resize so normal interactive typing
+    /// and streaming frames stay fully asynchronous without main-thread `waitUntilScheduled()` stalls.
+    open var isInteractiveLiveResizeActive: Bool {
+        isViewInLiveResize || inLiveResize || (window?.inLiveResize == true)
+    }
+
+    public func syncMetalPresentationMode() {
+        guard let mtkView = metalView else { return }
+        let shouldPresentWithTransaction = isInteractiveLiveResizeActive
+        if mtkView.presentsWithTransaction != shouldPresentWithTransaction {
+            mtkView.presentsWithTransaction = shouldPresentWithTransaction
+        }
+    }
 
     func markMetalDirtyRange(_ range: ClosedRange<Int>?) {
         guard let range else {
@@ -441,7 +457,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     func syncMetalViewAppearance() {
         guard let mtkView = metalView else { return }
         let isOpaqueSurface = !clearsDefaultBackground
-        mtkView.presentsWithTransaction = true
+        syncMetalPresentationMode()
         mtkView.clearColor = resolvedMetalClearColor()
         mtkView.layer?.isOpaque = isOpaqueSurface
         mtkView.layer?.backgroundColor = isOpaqueSurface ? (_nativeBg?.cgColor ?? NSColor.black.cgColor) : NSColor.clear.cgColor
@@ -458,7 +474,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             }
             let mtkView = MTKView(frame: bounds, device: device)
             mtkView.wantsLayer = true
-            mtkView.presentsWithTransaction = true
+            mtkView.presentsWithTransaction = isInteractiveLiveResizeActive
             mtkView.layerContentsPlacement = .topLeft
             mtkView.layerContentsRedrawPolicy = .duringViewResize
             mtkView.layer?.actions = [
@@ -915,10 +931,28 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         // Starting with BigSur, it looks like even sending one pixel to be redrawn will trigger
         // a call to draw() for the whole surface
         if disableFullRedrawOnAnyChanges && !clearsDefaultBackground {
-            self.layer?.contentsFormat = .RGBA8Uint
+            if self.layer?.contentsFormat != .RGBA8Uint {
+                self.layer?.contentsFormat = .RGBA8Uint
+            }
         } else if self.layer?.contentsFormat == .RGBA8Uint {
             self.layer?.contentsFormat = .automatic
         }
+    }
+
+    open override func viewWillStartLiveResize() {
+        isViewInLiveResize = true
+        super.viewWillStartLiveResize()
+        #if canImport(MetalKit)
+        syncMetalPresentationMode()
+        #endif
+    }
+
+    open override func viewDidEndLiveResize() {
+        isViewInLiveResize = false
+        super.viewDidEndLiveResize()
+        #if canImport(MetalKit)
+        syncMetalPresentationMode()
+        #endif
     }
     #if false
     override open func setNeedsDisplay(_ invalidRect: NSRect) {
@@ -985,6 +1019,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         _ = processSizeChange(newSize: bounds.size)
 #if canImport(MetalKit)
         if useMetalRenderer {
+            syncMetalPresentationMode()
             if let mtkView = metalView {
                 mtkView.frame = bounds
             }

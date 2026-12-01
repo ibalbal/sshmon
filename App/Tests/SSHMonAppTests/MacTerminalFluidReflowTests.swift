@@ -267,12 +267,16 @@ final class MacTerminalFluidReflowTests: XCTestCase {
         XCTAssertNil(view.metalView)
         try assertExposedRightStripPaintsBackground(contextLabel: "CoreGraphics dark")
 
-        // 2. Metal path (`metalView != nil`): verify synchronous CATransaction presentation,
-        //    `draw(_:)` background fill while Metal is active, and light/dark theme layer updates.
+        // 2. Metal path (`metalView != nil`): verify async presentation during normal interactive
+        //    typing/output (no main-thread `waitUntilScheduled` stalls), synchronous CATransaction
+        //    presentation ONLY during live resize, `draw(_:)` background fill, and theme layer updates.
         if MTLCreateSystemDefaultDevice() != nil {
             try view.setUseMetal(true)
             let mtkView = try XCTUnwrap(view.metalView)
-            XCTAssertTrue(mtkView.presentsWithTransaction, "MTKView must present synchronously with CoreAnimation CATransaction")
+            XCTAssertFalse(
+                mtkView.presentsWithTransaction,
+                "Normal interactive Metal rendering must stay asynchronous to avoid main-thread waitUntilScheduled() stalls"
+            )
             XCTAssertTrue(mtkView.isPaused)
             XCTAssertTrue(mtkView.enableSetNeedsDisplay)
             XCTAssertEqual(mtkView.layerContentsRedrawPolicy, .duringViewResize)
@@ -281,14 +285,39 @@ final class MacTerminalFluidReflowTests: XCTestCase {
             XCTAssertEqual(mtkView.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
             try assertExposedRightStripPaintsBackground(contextLabel: "Metal active dark")
 
+            // Entering divider or AppKit live resize engages synchronous CATransaction presentation
+            view.isInteractiveDividerResizing = true
+            XCTAssertTrue(
+                mtkView.presentsWithTransaction,
+                "MTKView must enable presentsWithTransaction during interactive divider live resize"
+            )
+            view.isInteractiveDividerResizing = false
+            XCTAssertFalse(
+                mtkView.presentsWithTransaction,
+                "MTKView must immediately restore async presentation once divider resize ends"
+            )
+
+            view.viewWillStartLiveResize()
+            XCTAssertTrue(
+                mtkView.presentsWithTransaction,
+                "MTKView must enable presentsWithTransaction during AppKit window live resize"
+            )
+            view.viewDidEndLiveResize()
+            XCTAssertFalse(
+                mtkView.presentsWithTransaction,
+                "MTKView must immediately restore async presentation once AppKit live resize ends"
+            )
+
             SSHTerminalAppearance.applyColors(to: view, theme: .catppuccinLatte, isDark: false)
             XCTAssertEqual(view.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
             XCTAssertEqual(mtkView.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
+            XCTAssertFalse(mtkView.presentsWithTransaction)
             try assertExposedRightStripPaintsBackground(contextLabel: "Metal active light")
 
             SSHTerminalAppearance.applyColors(to: view, theme: .p10kDark, isDark: true)
             XCTAssertEqual(view.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
             XCTAssertEqual(mtkView.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
+            XCTAssertFalse(mtkView.presentsWithTransaction)
 
             try view.setUseMetal(false)
             XCTAssertNil(view.metalView)

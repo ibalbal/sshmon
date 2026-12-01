@@ -216,7 +216,14 @@ public struct MeshRedeemShareIPCRequest: Codable, Equatable, Sendable {
 
 public struct MeshPingPeerRequest: Codable, Equatable, Sendable {
     public var nodeId: String
-    public init(nodeId: String) { self.nodeId = nodeId }
+    public var preferCached: Bool?
+    public var maxAgeMs: Int64?
+
+    public init(nodeId: String, preferCached: Bool? = nil, maxAgeMs: Int64? = nil) {
+        self.nodeId = nodeId
+        self.preferCached = preferCached
+        self.maxAgeMs = maxAgeMs
+    }
 }
 
 public struct MeshOKResponse: Codable, Equatable, Sendable {

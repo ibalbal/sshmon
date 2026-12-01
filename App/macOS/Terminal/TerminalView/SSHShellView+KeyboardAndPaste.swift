@@ -237,9 +237,14 @@ extension SSHShellView {
         if acceptsShellInput, let committedText, !committedText.isEmpty,
            !committedText.contains("\r"), !committedText.contains("\n") {
             markUserTyping(.now)
-            let printable = String(committedText.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
-            if !printable.isEmpty && typedPromptBuffer.count < 240 {
-                mutateTypedPromptBuffer { $0.append(String(printable.prefix(240 - $0.count))) }
+            let remaining = 240 - typedPromptBuffer.count
+            if remaining > 0 {
+                let printable = String(committedText.unicodeScalars.filter { scalar in
+                    scalar.value >= 0x20 && scalar.value != 0x7F && !(0x80...0x9F).contains(scalar.value)
+                })
+                if !printable.isEmpty {
+                    mutateTypedPromptBuffer { $0.append(String(printable.prefix(remaining))) }
+                }
             }
         }
         superInsertText(string, replacementRange)

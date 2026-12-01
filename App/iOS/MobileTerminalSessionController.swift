@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import SSHMonCore
 import SSHMonMobileCore
 import SwiftTerm
 import UIKit
@@ -32,6 +33,12 @@ public final class MobileTerminalSessionController: Identifiable {
         case exited(Int)
         case failed(String)
     }
+
+    private static let closeQueue = DispatchQueue(
+        label: "com.sshmon.ios.terminal.close",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
 
     public let id: UUID = UUID()
     public var title: String
@@ -71,38 +78,63 @@ public final class MobileTerminalSessionController: Identifiable {
     private final class ViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @unchecked Sendable {
         weak var owner: MobileTerminalSessionController?
 
-        func mobileTerminalSend(source: MobileTerminalView, data: Data) {
-            Task { @MainActor [weak owner] in owner?.sendData(data) }
-        }
-
-        func mobileTerminalSizeChanged(source: MobileTerminalView, cols: Int, rows: Int) {
-            Task { @MainActor [weak owner] in owner?.resize(cols: cols, rows: rows) }
-        }
-
-        func mobileTerminalSetTitle(source: MobileTerminalView, title: String) {
-            Task { @MainActor [weak owner] in owner?.dynamicTitle = title }
-        }
-
-        func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int) {
-            Task { @MainActor [weak owner] in
-                owner?.pendingMultilinePaste = (text, lineCount)
+        private func onMain(_ body: @escaping @MainActor (MobileTerminalSessionController) -> Void) {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    guard let owner else { return }
+                    body(owner)
+                }
+            } else {
+                DispatchQueue.main.async { [weak owner] in
+                    MainActor.assumeIsolated {
+                        guard let owner else { return }
+                        body(owner)
+                    }
+                }
             }
         }
 
+        func mobileTerminalSend(source: MobileTerminalView, data: Data) {
+            onMain { $0.sendData(data) }
+        }
+
+        func mobileTerminalSizeChanged(source: MobileTerminalView, cols: Int, rows: Int) {
+            onMain { $0.resize(cols: cols, rows: rows) }
+        }
+
+        func mobileTerminalSetTitle(source: MobileTerminalView, title: String) {
+            onMain { owner in
+                if owner.dynamicTitle != title {
+                    owner.dynamicTitle = title
+                }
+            }
+        }
+
+        func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int) {
+            onMain { $0.pendingMultilinePaste = (text, lineCount) }
+        }
+
         func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int) {
-            Task { @MainActor [weak owner] in
-                owner?.isScrollLocked = isScrollLocked
-                owner?.scrolledLinesFromBottom = scrolledLinesFromBottom
+            onMain { owner in
+                if owner.isScrollLocked != isScrollLocked {
+                    owner.isScrollLocked = isScrollLocked
+                }
+                if owner.scrolledLinesFromBottom != scrolledLinesFromBottom {
+                    owner.scrolledLinesFromBottom = scrolledLinesFromBottom
+                }
             }
         }
 
         func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool) {
-            Task { @MainActor [weak owner] in owner?.isCtrlActive = isActive }
+            onMain { owner in
+                if owner.isCtrlActive != isActive {
+                    owner.isCtrlActive = isActive
+                }
+            }
         }
 
         func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {
-            Task { @MainActor [weak owner] in
-                guard let owner else { return }
+            onMain { owner in
                 owner.fontSize = fontSize
                 MobileTerminalFontStore.save(fontSize)
                 owner.onFontSizePersisted?(fontSize)
@@ -110,50 +142,12 @@ public final class MobileTerminalSessionController: Identifiable {
         }
     }
 
-    private final class OutputCoalescer: @unchecked Sendable {
-        private let lock = NSLock()
-        private var chunks: [Data] = []
-        private var totalBytes = 0
-        private var flushScheduled = false
-
-        func enqueue(_ chunk: Data) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            if !chunks.isEmpty, totalBytes + chunk.count <= 65_536 {
-                chunks[chunks.count - 1].append(chunk)
-            } else {
-                chunks.append(chunk)
-            }
-            totalBytes += chunk.count
-            let shouldSchedule = !flushScheduled
-            flushScheduled = true
-            return shouldSchedule
-        }
-
-        func drain() -> [Data] {
-            lock.lock()
-            defer { lock.unlock() }
-            let out = chunks
-            chunks.removeAll(keepingCapacity: true)
-            totalBytes = 0
-            flushScheduled = false
-            return out
-        }
-
-        func reset() {
-            lock.lock()
-            chunks.removeAll()
-            totalBytes = 0
-            flushScheduled = false
-            lock.unlock()
-        }
-    }
-
     @ObservationIgnored private let delegateBridge = ViewDelegateBridge()
     @ObservationIgnored private var handle: Int64 = 0
     @ObservationIgnored private var readerTask: Task<Void, Never>?
     @ObservationIgnored private var promptPollTask: Task<Void, Never>?
-    @ObservationIgnored private let outputCoalescer = OutputCoalescer()
+    @ObservationIgnored private var inputDispatcher: TerminalInputDispatcher?
+    @ObservationIgnored private var outputCoalescer: TerminalOutputCoalescer?
 
     public init(
         title: String,
@@ -221,12 +215,38 @@ public final class MobileTerminalSessionController: Identifiable {
         let reqStr = String(decoding: reqData, as: UTF8.self)
         let newHandle = reqStr.withCString { SMMobile_OpenTerminal($0) }
         self.handle = newHandle
+        self.inputDispatcher = TerminalInputDispatcher(
+            label: "com.sshmon.ios.terminal.io.\(newHandle)",
+            qos: .userInteractive,
+            writeHandler: { bytes in
+                bytes.withUnsafeBufferPointer { buf in
+                    guard let base = buf.baseAddress else { return }
+                    _ = SMMobile_WriteTerminal(newHandle, base, Int32(buf.count))
+                }
+            },
+            resizeHandler: { cols, rows in
+                _ = SMMobile_ResizeTerminal(newHandle, Int32(cols), Int32(rows))
+            }
+        )
 
         if let promptSID {
             startPromptPolling(sessionID: promptSID)
         }
 
-        let coalescer = outputCoalescer
+        let coalescer = TerminalOutputCoalescer(
+            maxBatchBytes: 65_536,
+            timeSliceNanoseconds: TerminalOutputCoalescer.defaultTimeSliceNanoseconds,
+            highWaterBytes: 1_048_576,
+            deliveryQueue: .main
+        )
+        coalescer.setBatchHandler { [weak self] batch in
+            MainActor.assumeIsolated {
+                guard let self, self.handle == newHandle, !batch.isEmpty else { return }
+                self.terminalView.feed(Data(batch))
+            }
+        }
+        self.outputCoalescer = coalescer
+
         readerTask = Task.detached(priority: .userInteractive) { [weak self] in
             while !Task.isCancelled {
                 var rawBytes: UnsafeMutablePointer<UInt8>?
@@ -235,15 +255,13 @@ public final class MobileTerminalSessionController: Identifiable {
 
                 let kind = SMMobile_ReadTerminal(newHandle, 250, &rawBytes, &rawLen, &rawMeta)
                 if kind == 1 {
-                    var chunk = Data()
+                    var chunk: [UInt8] = []
                     if let rawBytes, rawLen > 0 {
-                        chunk = Data(bytes: rawBytes, count: Int(rawLen))
+                        chunk = Array(UnsafeBufferPointer(start: rawBytes, count: Int(rawLen)))
                         SMMobile_FreeBytes(UnsafeMutableRawPointer(rawBytes))
                     }
-                    if !chunk.isEmpty, coalescer.enqueue(chunk) {
-                        Task { @MainActor [weak self] in
-                            self?.flushCoalescedOutput()
-                        }
+                    if !chunk.isEmpty {
+                        coalescer.enqueue(chunk)
                     }
                 } else if kind == 2 {
                     var metaStr = ""
@@ -253,21 +271,14 @@ public final class MobileTerminalSessionController: Identifiable {
                     }
                     if let meta = try? JSONDecoder().decode(MobileTerminalMetaPayload.self, from: Data(metaStr.utf8)) {
                         let shouldBreak = await MainActor.run { [weak self] () -> Bool in
-                            guard let self else { return true }
-                            self.flushCoalescedOutput()
+                            guard let self, self.handle == newHandle else { return true }
+                            coalescer.flushSynchronously()
                             return self.handleMeta(meta)
                         }
                         if shouldBreak { break }
                     }
                 }
             }
-        }
-    }
-
-    private func flushCoalescedOutput() {
-        let batches = outputCoalescer.drain()
-        for item in batches where !item.isEmpty {
-            terminalView.feed(item)
         }
     }
 
@@ -285,6 +296,8 @@ public final class MobileTerminalSessionController: Identifiable {
             return false
         case "exited":
             stopPromptPolling()
+            inputDispatcher?.invalidate()
+            inputDispatcher = nil
             let code = meta.exitCode ?? 0
             if let err = meta.error, !err.isEmpty, code != 0 {
                 phase = .failed(err)
@@ -295,6 +308,8 @@ public final class MobileTerminalSessionController: Identifiable {
             return true
         case "error":
             stopPromptPolling()
+            inputDispatcher?.invalidate()
+            inputDispatcher = nil
             let msg = meta.error ?? "终端连接失败"
             phase = .failed(msg)
             terminalView.feed(Data("\r\n\u{001B}[31m[连接错误] \(msg)\u{001B}[0m\r\n".utf8))
@@ -337,11 +352,7 @@ public final class MobileTerminalSessionController: Identifiable {
 
     public func sendData(_ data: Data) {
         guard handle > 0, !data.isEmpty else { return }
-        let h = handle
-        data.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
-            _ = SMMobile_WriteTerminal(h, base, Int32(data.count))
-        }
+        _ = inputDispatcher?.enqueueWrite(data)
     }
 
     public func resize(cols: Int, rows: Int) {
@@ -349,7 +360,7 @@ public final class MobileTerminalSessionController: Identifiable {
         currentCols = cols
         currentRows = rows
         if handle > 0 {
-            _ = SMMobile_ResizeTerminal(handle, Int32(cols), Int32(rows))
+            _ = inputDispatcher?.enqueueResize(cols: cols, rows: rows)
         }
     }
 
@@ -366,13 +377,18 @@ public final class MobileTerminalSessionController: Identifiable {
             }
         }
         stopPromptPolling()
+        inputDispatcher?.invalidate()
+        inputDispatcher = nil
         readerTask?.cancel()
         readerTask = nil
-        outputCoalescer.reset()
+        outputCoalescer?.invalidate()
+        outputCoalescer = nil
         if handle > 0 {
             let h = handle
             handle = 0
-            SMMobile_CloseTerminal(h)
+            Self.closeQueue.async {
+                SMMobile_CloseTerminal(h)
+            }
         }
     }
 

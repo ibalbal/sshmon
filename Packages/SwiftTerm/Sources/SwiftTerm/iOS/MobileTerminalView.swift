@@ -62,6 +62,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     public func applyAppearance(isDark: Bool) {
         guard isDark != isDarkAppearance else { return }
         isDarkAppearance = isDark
+        ansiColorCache = Array(repeating: nil, count: 256)
         keyboardAppearance = isDark ? .dark : .light
         if isDark {
             defaultBackgroundColor = UIColor(red: 0.039, green: 0.047, blue: 0.055, alpha: 1.0)
@@ -112,6 +113,9 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     private var panResidualY: CGFloat = 0
     private var pinchBaseFontSize: CGFloat = 13.0
     private weak var scrollPanGesture: UIPanGestureRecognizer?
+    private var lastNotifiedScrollLocked: Bool?
+    private var lastNotifiedScrollDistance: Int?
+    private var ansiColorCache: [UIColor?] = Array(repeating: nil, count: 256)
 
     // Touch text selection (buffer-invariant row + column)
     public struct GridPoint: Equatable {
@@ -543,9 +547,15 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
 
     private func notifyScrollState() {
         let distance = max(0, terminal.buffer.yBase - terminal.buffer.yDisp)
+        let locked = isScrollbackLocked || distance > 0
+        guard locked != lastNotifiedScrollLocked || distance != lastNotifiedScrollDistance else {
+            return
+        }
+        lastNotifiedScrollLocked = locked
+        lastNotifiedScrollDistance = distance
         mobileDelegate?.mobileTerminalScrollStateChanged(
             source: self,
-            isScrollLocked: isScrollbackLocked || distance > 0,
+            isScrollLocked: locked,
             scrolledLinesFromBottom: distance
         )
     }
@@ -831,20 +841,28 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
             if bold && isForeground && idx < 8 {
                 idx += 8
             }
+            if idx >= 0 && idx < ansiColorCache.count, let cached = ansiColorCache[idx] {
+                return cached
+            }
+            let resolved: UIColor
             if idx < 16 {
                 let c = isDarkAppearance ? Self.base16Palette[idx] : Self.light16Palette[idx]
-                return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
+                resolved = UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
             } else if idx < 232 {
                 let cube = idx - 16
                 let r = cube / 36
                 let g = (cube % 36) / 6
                 let b = cube % 6
                 let levels: [CGFloat] = [0, 0.37, 0.53, 0.69, 0.84, 1.0]
-                return UIColor(red: levels[r], green: levels[g], blue: levels[b], alpha: 1.0)
+                resolved = UIColor(red: levels[r], green: levels[g], blue: levels[b], alpha: 1.0)
             } else {
                 let gray = CGFloat(8 + (idx - 232) * 10) / 255.0
-                return UIColor(white: gray, alpha: 1.0)
+                resolved = UIColor(white: gray, alpha: 1.0)
             }
+            if idx >= 0 && idx < ansiColorCache.count {
+                ansiColorCache[idx] = resolved
+            }
+            return resolved
         }
     }
 

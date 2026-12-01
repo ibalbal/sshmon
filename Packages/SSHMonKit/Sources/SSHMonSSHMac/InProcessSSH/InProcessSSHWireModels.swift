@@ -178,9 +178,10 @@ struct InProcessTerminalMetaEvent: Decodable, Sendable {
     var prompt: InProcessPromptEvent?
     var exitCode: Int?
     var error: String?
+    var linkType: MeshLinkType?
 
     enum CodingKeys: String, CodingKey {
-        case state, prompt, exitCode, error
+        case state, prompt, exitCode, error, linkType
     }
 
     init(from decoder: Decoder) throws {
@@ -189,6 +190,7 @@ struct InProcessTerminalMetaEvent: Decodable, Sendable {
         prompt = try c.decodeIfPresent(InProcessPromptEvent.self, forKey: .prompt)
         exitCode = try c.decodeIfPresent(Int.self, forKey: .exitCode)
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        linkType = try c.decodeIfPresent(MeshLinkType.self, forKey: .linkType)
     }
 }
 

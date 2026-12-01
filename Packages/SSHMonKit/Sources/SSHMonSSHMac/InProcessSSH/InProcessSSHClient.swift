@@ -51,6 +51,32 @@ public struct InProcessSSHClient: Sendable {
         }
     }
 
+    public func meshStatus() async throws -> MeshDaemonStatus {
+        let response = try await meshControl(method: "GET", path: "/v1/status")
+        guard (200..<300).contains(response.statusCode) else {
+            throw InProcessSSHError.bridgeError(response.error.isEmpty ? "HTTP \(response.statusCode)" : response.error)
+        }
+        return try MeshJSON.makeDecoder().decode(MeshDaemonStatus.self, from: Data(response.body.utf8))
+    }
+
+    public func pingPeer(
+        nodeID: String,
+        preferCached: Bool = false,
+        maxAgeMs: Int64? = nil
+    ) async throws -> MeshPeerRuntimeStatus {
+        let req = MeshPingPeerRequest(
+            nodeId: nodeID,
+            preferCached: preferCached ? true : nil,
+            maxAgeMs: preferCached ? maxAgeMs : nil
+        )
+        let body = try InProcessWireHelper.encodeJSON(req)
+        let response = try await meshControl(method: "POST", path: "/v1/peers/ping", body: body)
+        guard (200..<300).contains(response.statusCode) else {
+            throw InProcessSSHError.bridgeError(response.error.isEmpty ? "HTTP \(response.statusCode)" : response.error)
+        }
+        return try MeshJSON.makeDecoder().decode(MeshPeerRuntimeStatus.self, from: Data(response.body.utf8))
+    }
+
     public func testConnection(
         configuration: SSHConnectionConfiguration,
         credentialStore: (any CredentialsStoring)? = nil,

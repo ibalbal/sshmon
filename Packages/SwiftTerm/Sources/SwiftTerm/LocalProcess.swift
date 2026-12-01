@@ -683,6 +683,17 @@ public class LocalProcess {
         io = nil
         childfd = -1
 
+        pendingLock.lock()
+        pendingBytes.removeAll(keepingCapacity: false)
+        pendingReadOffset = 0
+        pendingScheduled = false
+        pendingLock.unlock()
+
+        writeLock.lock()
+        pendingWriteChunks.removeAll(keepingCapacity: false)
+        writeDrainScheduled = false
+        writeLock.unlock()
+
         if shellPid != 0 {
             kill(shellPid, SIGTERM)
         }

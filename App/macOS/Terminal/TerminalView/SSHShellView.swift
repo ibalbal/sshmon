@@ -137,12 +137,22 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var onLiveResizeDimensionsChanged: (((cols: Int, rows: Int)?) -> Void)?
     var isInteractiveDividerResizing = false {
         didSet {
+            guard oldValue != isInteractiveDividerResizing else { return }
+            #if canImport(MetalKit)
+            syncMetalPresentationMode()
+            #endif
             if oldValue && !isInteractiveDividerResizing {
                 flushPendingWindowSizeIfNeeded()
                 scheduleLiveResizeHUDAutoHide()
             }
         }
     }
+
+    #if canImport(MetalKit)
+    override var isInteractiveLiveResizeActive: Bool {
+        super.isInteractiveLiveResizeActive || isInteractiveDividerResizing
+    }
+    #endif
     var simulateRunningProcessForWinSizeTesting = false
     var winSizeApplyCountForTesting = 0
     var onPtyWindowSizeAppliedForTesting: ((winsize) -> Void)?
@@ -364,6 +374,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         guard acceptsShellInput else { return }
         outgoingDataObserver?(data)
         if let cb = inProcessCallbacks, cb.isRunning() {
+            source.terminal?.recordUserInput()
             cb.sendData(Array(data))
             return
         }

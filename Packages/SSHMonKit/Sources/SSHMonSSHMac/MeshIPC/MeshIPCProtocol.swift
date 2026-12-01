@@ -58,6 +58,7 @@ public protocol MeshIPCClientProtocol: Sendable {
     func revokeGrant(grantID: String, timeout: TimeInterval) async throws
     func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo
     func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
+    func pingPeer(nodeID: String, preferCached: Bool, maxAgeMs: Int64?, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
     func upgradePeerDirect(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
     func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func notifyNetworkChanged(timeout: TimeInterval) async throws
@@ -148,6 +149,15 @@ public extension MeshIPCClientProtocol {
 
     func pingPeer(nodeID: String) async throws -> MeshPeerRuntimeStatus {
         try await pingPeer(nodeID: nodeID, timeout: 15)
+    }
+
+    func pingPeer(nodeID: String, preferCached: Bool, maxAgeMs: Int64?, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
+        _ = (preferCached, maxAgeMs)
+        return try await pingPeer(nodeID: nodeID, timeout: timeout)
+    }
+
+    func pingPeer(nodeID: String, preferCached: Bool, maxAgeMs: Int64? = nil) async throws -> MeshPeerRuntimeStatus {
+        try await pingPeer(nodeID: nodeID, preferCached: preferCached, maxAgeMs: maxAgeMs, timeout: 15)
     }
 
     func upgradePeerDirect(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {

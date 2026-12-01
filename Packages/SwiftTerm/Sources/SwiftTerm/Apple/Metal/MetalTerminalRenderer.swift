@@ -324,6 +324,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         guard let terminalView = terminalView else {
             return
         }
+        terminalView.syncMetalPresentationMode()
         let scale = terminalView.backingScaleFactor()
         let targetDrawableSize = CGSize(
             width: max(1, round(view.bounds.width * scale)),

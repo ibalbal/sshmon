@@ -41,7 +41,11 @@ extension SSHShellView {
     }
 
     var isInInteractiveLiveResize: Bool {
-        inLiveResize || isInteractiveDividerResizing || (window?.inLiveResize == true)
+        #if canImport(MetalKit)
+        return isInteractiveLiveResizeActive
+        #else
+        return inLiveResize || isInteractiveDividerResizing || (window?.inLiveResize == true)
+        #endif
     }
 
     func handleTerminalSizeChanged(newCols: Int, newRows: Int) {
