@@ -167,6 +167,11 @@ strip_package_frameworks_rpaths() {
 }
 
 rm -f "$app_dir/Contents/MacOS/"*.debug.dylib "$app_dir/Contents/MacOS/"*.__preview.dylib
+# Strip any hosted XCTest bundles left in DerivedData by prior `xcodebuild test` / `build-for-testing` runs.
+rm -rf "$app_dir/Contents/PlugIns/"*.xctest
+if [[ -d "$app_dir/Contents/PlugIns" ]]; then
+  rmdir "$app_dir/Contents/PlugIns" 2>/dev/null || true
+fi
 strip_package_frameworks_rpaths "$app_dir/Contents/MacOS/SSHMonApp"
 if [[ "$SSHMON_MAS_BOOL" -eq 1 ]]; then
   rm -rf "$app_dir/Contents/Helpers"

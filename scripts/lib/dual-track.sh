@@ -241,11 +241,19 @@ sshmon_verify_bundle_track() {
     fi
   fi
 
-  # 3. Verify embedded widget extension (when present) and main app code signature.
+  # 3. Verify no hosted XCTest bundles leaked into Contents/PlugIns, then verify widget & deep app signature.
+  if [[ -d "$app_dir/Contents/PlugIns" ]]; then
+    local leaked_xctest
+    leaked_xctest="$(find "$app_dir/Contents/PlugIns" -maxdepth 1 -name '*.xctest' -print -quit 2>/dev/null || true)"
+    if [[ -n "$leaked_xctest" ]]; then
+      echo "error: Packaged app bundle must NOT contain test bundles, found: $leaked_xctest" >&2
+      return 1
+    fi
+  fi
   if [[ -d "$widget_appex" ]]; then
     /usr/bin/codesign "${verify_flags[@]}" "$widget_appex"
   fi
-  /usr/bin/codesign "${verify_flags[@]}" "$app_dir"
+  /usr/bin/codesign "${verify_flags[@]}" --deep "$app_dir"
 
   # 4. Verify embedded entitlements match track (app-sandbox MUST be true for MAS, absent for Direct)
   #    and verify Developer ID notarization flags (Hardened Runtime + secure Timestamp) when signed with Developer ID.
