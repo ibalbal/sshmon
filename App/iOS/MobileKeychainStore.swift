@@ -12,6 +12,7 @@ public struct MobileKeychainStore: Sendable {
     }
 
     private static let authSessionKey = "mesh.auth.bundle.v1"
+    private static let deviceMachineIDKey = "mesh.device.machine-id.v1"
 
     // MARK: - Raw Keychain Operations
 
@@ -142,6 +143,37 @@ public struct MobileKeychainStore: Sendable {
 
     public func clearAuthBundle() {
         delete(account: Self.authSessionKey)
+    }
+
+    // MARK: - Stable Hardware-Bound Device Identity (Survives App Reinstall)
+
+    public static func normalizedDeviceMachineID(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 128 else { return nil }
+        guard !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else {
+            return nil
+        }
+        let compact = trimmed.replacingOccurrences(of: "-", with: "")
+        guard !compact.isEmpty else { return nil }
+        if compact.allSatisfy({ $0 == "0" }) || compact.allSatisfy({ $0 == "f" }) {
+            return nil
+        }
+        if ["unknown", "none", "null", "default"].contains(compact) {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Reads the Keychain-persisted stable device ID (survives uninstall/reinstall on iOS)
+    /// or seeds one from `seedProvider` (e.g. `UIDevice.current.identifierForVendor`) / fresh UUID.
+    public func readOrCreateDeviceMachineID(seedProvider: () -> String? = { nil }) -> String {
+        if let existing = Self.normalizedDeviceMachineID(readString(account: Self.deviceMachineIDKey)) {
+            return existing
+        }
+        let resolved = Self.normalizedDeviceMachineID(seedProvider()) ?? UUID().uuidString.lowercased()
+        try? saveString(resolved, account: Self.deviceMachineIDKey)
+        return resolved
     }
 
     public enum KeychainStoreError: Error, LocalizedError {

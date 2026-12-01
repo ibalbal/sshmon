@@ -262,8 +262,10 @@ extension SSHTerminalSession {
         let lower = errorMessage.lowercased()
         let fatalKeywords = [
             "permission denied", "authentication", "password", "passphrase",
-            "host key", "known_hosts", "fingerprint", "publickey",
-            "密码", "口令", "认证", "身份验证", "主机密钥", "指纹", "已取消", "配置无效", "拒绝访问"
+            "host key", "known_hosts", "fingerprint", "publickey", "unknown peer",
+            "local machine over the mesh tunnel",
+            "密码", "口令", "认证", "身份验证", "主机密钥", "指纹", "已取消", "配置无效", "拒绝访问",
+            "未知节点", "连接本机自身"
         ]
         return fatalKeywords.contains { lower.contains($0) }
     }

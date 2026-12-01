@@ -182,6 +182,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored let netdURLProvider: () -> URL?
     @ObservationIgnored let meshControlSocketProvider: () -> String?
     @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
+    @ObservationIgnored let selfMeshNodeIDProvider: () -> String?
     @ObservationIgnored var _splitContainer: TerminalSplitContainer?
     var splitContainer: TerminalSplitContainer {
         if let existing = _splitContainer {
@@ -284,7 +285,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         useSavedCredentials: @escaping () -> Bool = { true },
         netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
         meshControlSocketProvider: @escaping () -> String? = { nil },
-        ensureMeshDaemonReady: @escaping () async -> Bool = { true }
+        ensureMeshDaemonReady: @escaping () async -> Bool = { true },
+        selfMeshNodeIDProvider: @escaping () -> String? = { nil }
     ) {
         self.id = id
         self.instanceNumber = max(1, instanceNumber)
@@ -296,6 +298,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         self.netdURLProvider = netdURLProvider
         self.meshControlSocketProvider = meshControlSocketProvider
         self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady
+        self.selfMeshNodeIDProvider = selfMeshNodeIDProvider
         self.connectionDriver = TerminalConnectionDriver(
             server: server,
             jumpHost: jumpHost,
@@ -303,7 +306,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             useSavedCredentials: useSavedCredentials,
             netdURLProvider: netdURLProvider,
             meshControlSocketProvider: meshControlSocketProvider,
-            ensureMeshDaemonReady: ensureMeshDaemonReady
+            ensureMeshDaemonReady: ensureMeshDaemonReady,
+            selfMeshNodeIDProvider: selfMeshNodeIDProvider
         )
         let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()

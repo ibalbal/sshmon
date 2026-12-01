@@ -63,6 +63,7 @@ public protocol MeshIPCClientProtocol: Sendable {
     func notifyNetworkChanged(timeout: TimeInterval) async throws
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus
     func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func deletePeerNode(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func trustPeerKey(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse
     func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse
@@ -75,22 +76,46 @@ public extension MeshIPCClientProtocol {
         try await status(timeout: 5)
     }
 
-    func shutdown(timeout: TimeInterval = 2) async throws {}
+    func shutdown(timeout: TimeInterval) async throws {}
+
+    func shutdown() async throws {
+        try await shutdown(timeout: 2)
+    }
 
     func login(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
         try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: 20)
     }
 
-    func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
+    func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus {
         try await login(serverURL: serverURL, username: username, password: password, deviceName: deviceName, timeout: timeout)
     }
 
-    func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+    func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String) async throws -> MeshDaemonStatus {
+        try await loginWithTOTP(serverURL: serverURL, username: username, password: password, totpCode: totpCode, deviceName: deviceName, timeout: 20)
+    }
+
+    func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval) async throws -> MeshDaemonStatus {
         try await status(timeout: timeout)
     }
 
-    func trustPeerKey(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+    func approveNode(nodeID: String, approved: Bool) async throws -> MeshDaemonStatus {
+        try await approveNode(nodeID: nodeID, approved: approved, timeout: 15)
+    }
+
+    func deletePeerNode(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus {
+        throw MeshIPCError.apiError(statusCode: 404, message: "当前组网引擎版本不支持移除节点。")
+    }
+
+    func deletePeerNode(nodeID: String) async throws -> MeshDaemonStatus {
+        try await deletePeerNode(nodeID: nodeID, timeout: 15)
+    }
+
+    func trustPeerKey(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus {
         try await status(timeout: timeout)
+    }
+
+    func trustPeerKey(nodeID: String) async throws -> MeshDaemonStatus {
+        try await trustPeerKey(nodeID: nodeID, timeout: 15)
     }
 
     func register(serverURL: String, username: String, password: String, deviceName: String) async throws -> MeshDaemonStatus {
@@ -125,7 +150,7 @@ public extension MeshIPCClientProtocol {
         try await pingPeer(nodeID: nodeID, timeout: 15)
     }
 
-    func upgradePeerDirect(nodeID: String, timeout: TimeInterval = 10) async throws -> MeshPeerRuntimeStatus {
+    func upgradePeerDirect(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
         try await pingPeer(nodeID: nodeID, timeout: timeout)
     }
 
@@ -133,7 +158,7 @@ public extension MeshIPCClientProtocol {
         try await upgradePeerDirect(nodeID: nodeID, timeout: 10)
     }
 
-    func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval = 10) async throws -> MeshDaemonStatus {
+    func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval) async throws -> MeshDaemonStatus {
         try await status(timeout: timeout)
     }
 
@@ -141,7 +166,11 @@ public extension MeshIPCClientProtocol {
         try await updateNetPreferences(prefs, timeout: 10)
     }
 
-    func notifyNetworkChanged(timeout: TimeInterval = 5) async throws {}
+    func notifyNetworkChanged(timeout: TimeInterval) async throws {}
+
+    func notifyNetworkChanged() async throws {
+        try await notifyNetworkChanged(timeout: 5)
+    }
 
     func refreshPeers() async throws -> MeshDaemonStatus {
         try await refreshPeers(timeout: 15)
@@ -156,7 +185,7 @@ public extension MeshIPCClientProtocol {
     }
 
     /// Older daemons without the endpoint surface a clear unavailable error instead of guessing.
-    func probeHostSSH(port: Int, timeout: TimeInterval = 5) async throws -> MeshHostSSHProbeResult {
+    func probeHostSSH(port: Int, timeout: TimeInterval) async throws -> MeshHostSSHProbeResult {
         throw MeshIPCError.apiError(statusCode: 404, message: "当前组网引擎版本不支持本机 SSH 探测。")
     }
 

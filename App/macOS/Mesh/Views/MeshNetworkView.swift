@@ -26,6 +26,7 @@ struct MeshNetworkView: View {
     @State var shareCreatorPresented = false
     @State var hoveredPeerID: String?
     @State var showStaleLocalNodes = false
+    @State var pendingDeletePeer: MeshNodeInfo?
     @State var peerUpgradeFeedback: [String: PeerUpgradeFeedback] = [:]
     @State var selfCustomRulesText = ""
     @State var hostSSHPortText = ""
@@ -171,6 +172,25 @@ struct MeshNetworkView: View {
             guard copiedToken != nil else { return }
             try? await Task.sleep(for: .seconds(2))
             copiedToken = nil
+        }
+        .confirmationDialog(
+            "确认移除此节点？",
+            isPresented: Binding(
+                get: { pendingDeletePeer != nil },
+                set: { if !$0 { pendingDeletePeer = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDeletePeer
+        ) { target in
+            Button("移除节点", role: .destructive) {
+                pendingDeletePeer = nil
+                Task { await mesh.deletePeerNode(nodeID: target.id) }
+            }
+            Button("取消", role: .cancel) {
+                pendingDeletePeer = nil
+            }
+        } message: { target in
+            Text("将从账号中永久移除节点「\(cleanLabel(target.displayName))」并撤销其关联共享授权，已同步的本地列表项也将自动清理。")
         }
     }
 

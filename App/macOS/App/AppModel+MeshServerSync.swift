@@ -98,6 +98,11 @@ extension AppModel {
                 self?.reconcileMeshPeerServers()
             }
         }
+        if meshController.onPeerDeleted == nil {
+            meshController.onPeerDeleted = { [weak self] deletedNodeID in
+                self?.purgeSyncedPeerServers(forNodeID: deletedNodeID)
+            }
+        }
         purgeSelfServersFromFleet()
         if !isDemo && meshController.status.loggedIn {
             reconcileMeshPeerServers()
@@ -145,9 +150,33 @@ extension AppModel {
             return false
         }
 
-        guard !staleOrSelfServers.isEmpty else { return 0 }
+        return removeSyncedPeerServers(staleOrSelfServers)
+    }
 
-        for target in staleOrSelfServers {
+    /// Immediately removes auto-synced peer-self / `HOST_SSH` entries when a peer node is deleted.
+    @discardableResult
+    func purgeSyncedPeerServers(forNodeID rawNodeID: String) -> Int {
+        guard !isShuttingDown, !isUpdatingServers else { return 0 }
+        let trimmed = rawNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        let targets = servers.filter { server in
+            (server.isPeerSelfHost || server.usesPeerHostSSH)
+                && server.peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+        clearPeerDismissedFromAutoSync(trimmed)
+        let removed = removeSyncedPeerServers(targets)
+        if removed > 0 {
+            notifyLowFrequencyStateChanged()
+            refreshDetailVisibility()
+        }
+        return removed
+    }
+
+    @discardableResult
+    private func removeSyncedPeerServers(_ targets: [ServerDefinition]) -> Int {
+        guard !targets.isEmpty else { return 0 }
+
+        for target in targets {
             discardTerminal(for: target.id)
             connections[target.id]?.disconnect()
             let removedConn = connections.removeValue(forKey: target.id)
@@ -186,7 +215,7 @@ extension AppModel {
         panelPreferencesRevision &+= 1
         persist()
         synchronizeStripIfNeeded()
-        return staleOrSelfServers.count
+        return targets.count
     }
 
     /// Silently reconciles authorized remote Mesh peers into `servers` WITHOUT starting
@@ -205,6 +234,32 @@ extension AppModel {
         _ = purgeSelfServersFromFleet()
         guard meshController.status.loggedIn else { return }
 
+        var didMutate = false
+        if meshController.status.signalConnected {
+            let livePeerIDs = Set(
+                meshController.status.peers
+                    .map { $0.node.id.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            )
+            let disappeared = servers.filter { server in
+                guard server.isPeerSelfHost || server.usesPeerHostSSH,
+                      let peerID = server.peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !peerID.isEmpty else {
+                    return false
+                }
+                return !livePeerIDs.contains(peerID)
+            }
+            if !disappeared.isEmpty {
+                _ = removeSyncedPeerServers(disappeared)
+                for target in disappeared {
+                    if let peerID = target.peerNodeID {
+                        clearPeerDismissedFromAutoSync(peerID)
+                    }
+                }
+                didMutate = true
+            }
+        }
+
         let eligiblePeers = meshController.remotePeers.filter { peer in
             let node = peer.node
             return !node.pendingApproval
@@ -215,7 +270,6 @@ extension AppModel {
 
         let dismissed = dismissedAutoSyncPeerIDs
         var addedCount = 0
-        var didMutate = false
 
         for peer in eligiblePeers {
             let node = peer.node

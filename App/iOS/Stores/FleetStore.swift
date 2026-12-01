@@ -412,6 +412,23 @@ public final class FleetStore {
         saveLocalConfigurations()
     }
 
+    /// Removes stale local peer-self / `HOST_SSH` entries and cached snapshots for a deleted Mesh node.
+    public func removePeerNodeEntries(nodeID: String) {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let staleLocal = localServers.filter {
+            ($0.isPeerSelfHost || $0.usesPeerHostSSH)
+                && $0.peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+        for srv in staleLocal {
+            deleteServer(id: srv.id)
+        }
+        let deterministicID = DeterministicNodeUUID.uuid(forNodeID: trimmed)
+        cloudHosts.removeAll { $0.hostID == deterministicID }
+        localLiveSnapshots.removeValue(forKey: deterministicID)
+        onCatalogChanged?()
+    }
+
     public func upsertJumpChannel(_ jump: SSHJumpChannel, secrets: MobileKeychainStore.StoredSSHSecrets) throws {
         try MobileKeychainStore.shared.saveJumpSecrets(secrets, jumpID: jump.id)
         if let idx = jumpChannels.firstIndex(where: { $0.id == jump.id }) { jumpChannels[idx] = jump }

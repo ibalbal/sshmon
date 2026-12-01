@@ -45,6 +45,7 @@ final class MeshDaemonController {
     var isBusy = false
     var pingingNodeIDs: Set<String> = []
     var upgradingNodeIDs: Set<String> = []
+    var deletingNodeIDs: Set<String> = []
     var bannerMessage = ""
     var bannerIsError = false
 
@@ -102,6 +103,7 @@ final class MeshDaemonController {
     }
 
     @ObservationIgnored var onPeersUpdatedForSync: (@MainActor () -> Void)?
+    @ObservationIgnored var onPeerDeleted: (@MainActor (String) -> Void)?
     @ObservationIgnored var syncFeedbackClearTask: Task<Void, Never>?
 
     let isDemo: Bool
@@ -375,6 +377,7 @@ final class MeshDaemonController {
         }
 
         let wasLoggedIn = status.loggedIn
+        let prevSignalConnected = status.signalConnected
         let prevSelfID = status.selfNodeId
         let prevPeerSig = status.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.node.allowHostSSH):\($0.node.hostSSHPort):\($0.keyConflict):\($0.node.displayName)" }
         let nextPeerSig = sanitized.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.node.allowHostSSH):\($0.node.hostSSHPort):\($0.keyConflict):\($0.node.displayName)" }
@@ -388,7 +391,7 @@ final class MeshDaemonController {
         updatePollingLoop()
         updateSnapshotSyncLoop()
 
-        if sanitized.loggedIn && (!wasLoggedIn || prevSelfID != sanitized.selfNodeId || prevPeerSig != nextPeerSig) {
+        if sanitized.loggedIn && (!wasLoggedIn || prevSignalConnected != sanitized.signalConnected || prevSelfID != sanitized.selfNodeId || prevPeerSig != nextPeerSig) {
             onPeersUpdatedForSync?()
         }
     }

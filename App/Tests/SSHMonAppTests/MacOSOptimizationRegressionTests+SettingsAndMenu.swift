@@ -22,11 +22,19 @@ extension MacOSOptimizationRegressionTests {
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
         let server = ServerDefinition(name: "edge-01", host: "10.0.1.5", username: "root", authentication: .agent, usesSSHConfig: false)
+        let isolatedMesh = MeshDaemonController(
+            isDemo: false,
+            autoLaunchDaemon: false,
+            customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
+            customStateDirectory: tempDir.appendingPathComponent("mesh-state", isDirectory: true),
+            defaults: testDefaults
+        )
         let model = AppModel(
             isDemo: false,
             sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
             customDefaults: testDefaults,
+            customMeshController: isolatedMesh,
             initialServers: [server]
         )
         let delegate = ApplicationDelegate()

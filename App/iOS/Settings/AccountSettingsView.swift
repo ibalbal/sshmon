@@ -164,7 +164,27 @@ struct AccountSettingsView: View {
                     valueColor: WatchEndpoint.isEncrypted(bundle.serverUrl) ? MobilePalette.pulse : MobilePalette.amber
                 )
                 detailRow("连线状态", authStore.daemonStatus.signalConnected ? "在线连接" : "重连中")
-                detailRow("互联节点", "\(authStore.daemonStatus.peers.count) 台")
+                NavigationLink {
+                    MeshDevicesSubpage()
+                } label: {
+                    HStack {
+                        Text("管理组网设备")
+                            .foregroundStyle(MobilePalette.text)
+                        Spacer(minLength: 8)
+                        if authStore.pendingApprovalPeerCount > 0 {
+                            Text("待审批 \(authStore.pendingApprovalPeerCount)")
+                                .font(MobileType.monoMicro)
+                                .foregroundStyle(MobilePalette.amber)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(MobilePalette.amber.opacity(0.14), in: Capsule())
+                        }
+                        Text("\(authStore.remoteMeshPeers.count) 台")
+                            .font(MobileType.monoFootnote)
+                            .monospacedDigit()
+                            .foregroundStyle(MobilePalette.secondary)
+                    }
+                }
             }
 
             Section("操作") {

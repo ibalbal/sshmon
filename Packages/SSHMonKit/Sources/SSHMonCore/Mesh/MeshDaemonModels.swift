@@ -183,6 +183,13 @@ public struct MeshApproveNodeRequest: Codable, Equatable, Sendable {
     }
 }
 
+public struct MeshDeleteNodeRequest: Codable, Equatable, Sendable {
+    public var nodeId: String
+    public init(nodeId: String) {
+        self.nodeId = nodeId
+    }
+}
+
 public struct MeshTrustPeerKeyRequest: Codable, Equatable, Sendable {
     public var nodeId: String
     public init(nodeId: String) { self.nodeId = nodeId }

@@ -155,6 +155,11 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         return try await request(method: "POST", path: "/v1/nodes/approve", body: payload, timeout: timeout)
     }
 
+    public func deletePeerNode(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        let payload = MeshDeleteNodeRequest(nodeId: nodeID)
+        return try await request(method: "POST", path: "/v1/nodes/delete", body: payload, timeout: timeout)
+    }
+
     public func trustPeerKey(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
         let payload = MeshTrustPeerKeyRequest(nodeId: nodeID)
         return try await request(method: "POST", path: "/v1/peers/trust-key", body: payload, timeout: timeout)

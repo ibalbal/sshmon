@@ -145,7 +145,8 @@ extension SSHTerminalSession {
             useSavedCredentials: useSavedCredentialsProvider,
             netdURLProvider: netdURLProvider,
             meshControlSocketProvider: meshControlSocketProvider,
-            ensureMeshDaemonReady: ensureMeshDaemonReadyProvider
+            ensureMeshDaemonReady: ensureMeshDaemonReadyProvider,
+            selfMeshNodeIDProvider: selfMeshNodeIDProvider
         )
         if companion.fontSize != fontSize || companion.fontFamily != fontFamily {
             companion.fontSize = fontSize

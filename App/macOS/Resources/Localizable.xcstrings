@@ -34432,6 +34432,176 @@
           }
         }
       }
+    },
+    "移除节点" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Node"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除节点"
+          }
+        }
+      }
+    },
+    "正在移除节点…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing node…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移除节点…"
+          }
+        }
+      }
+    },
+    "确认移除此节点？" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove this node?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认移除此节点？"
+          }
+        }
+      }
+    },
+    "将从账号中永久移除节点「%@」并撤销其关联共享授权，已同步的本地列表项也将自动清理。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permanently removes node \"%@\" from your account, revokes its associated share grants, and cleans up auto-synced local server entries."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将从账号中永久移除节点「%@」并撤销其关联共享授权，已同步的本地列表项也将自动清理。"
+          }
+        }
+      }
+    },
+    "已从账号中永久移除该节点。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Node permanently removed from your account."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已从账号中永久移除该节点。"
+          }
+        }
+      }
+    },
+    "演示模式：已从账号移除该节点。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demo mode: Node removed from your account."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演示模式：已从账号移除该节点。"
+          }
+        }
+      }
+    },
+    "无法移除当前本机节点。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot remove this local device node."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法移除当前本机节点。"
+          }
+        }
+      }
+    },
+    "移除节点失败：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to remove node: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除节点失败：%@"
+          }
+        }
+      }
+    },
+    "当前组网引擎版本不支持移除节点。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The current Mesh engine version does not support removing nodes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前组网引擎版本不支持移除节点。"
+          }
+        }
+      }
+    },
+    "无法通过组网隧道连接本机自身，请从其他设备连接本机。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cannot connect to this local machine over the Mesh tunnel. Connect to this machine from another device."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法通过组网隧道连接本机自身，请从其他设备连接本机。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -4,6 +4,7 @@ import Observation
 import SSHMonPersistence
 import SSHMonShared
 import SwiftUI
+import UIKit
 
 public enum MobileTab: String, CaseIterable, Identifiable {
     case dashboard
@@ -85,6 +86,9 @@ public final class MobileAppModel {
         }
 
         bindCallbacks()
+        _ = try? MobileBridgeClient.shared.prepareDeviceMachineID(
+            vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString
+        )
         if autoBootstrap {
             isBootstrapping = true
             Task { await bootstrapSession() }
@@ -240,6 +244,30 @@ public final class MobileAppModel {
         let grant = try await authStore.redeemShareCode(code, serverURL: serverURL)
         await refreshSnapshotsOnce()
         return grant
+    }
+
+    @discardableResult
+    public func approveMeshPeerNode(nodeID: String, approved: Bool = true) async -> Bool {
+        let ok = await authStore.approvePeerNode(nodeID: nodeID, approved: approved)
+        if ok && approved {
+            await refreshSnapshotsOnce()
+        }
+        return ok
+    }
+
+    @discardableResult
+    public func deleteMeshPeerNode(nodeID: String) async -> Bool {
+        let ok = await authStore.deletePeerNode(nodeID: nodeID)
+        if ok {
+            fleetStore.removePeerNodeEntries(nodeID: nodeID)
+            if authStore.authBundle == nil && fleetStore.localServers.isEmpty {
+                MobileAppGroupCache.clear()
+            } else {
+                publishWidgetCatalog()
+            }
+            await refreshSnapshotsOnce()
+        }
+        return ok
     }
 
     public func refreshSnapshotsOnce() async {

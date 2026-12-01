@@ -1,19 +1,68 @@
-import SSHMonCore
+import Darwin
 import Foundation
+import SSHMonCore
 import SSHMonMobileCore
 import SSHMonShared
+import UIKit
 
 // MARK: - Bridge Client Actor
 
 public final class MobileBridgeClient: Sendable {
     public static let shared = MobileBridgeClient()
+    public static let deviceMachineIDFilename = "device_machine_id"
+
+    private let initLock = NSLock()
 
     public init() {}
 
-    public func initializeIfNeeded() throws {
-        let stateURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+    public static func defaultStateDirectoryURL() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("SSHMonMobileMesh", isDirectory: true)
-        try FileManager.default.createDirectory(at: stateURL, withIntermediateDirectories: true)
+    }
+
+    /// Persists the Keychain-backed stable device ID into `<stateDir>/device_machine_id` (mode `0600`)
+    /// before initializing the Go Mesh engine so clean reinstalls reuse the same hashed `machineId` and `nodeId`.
+    @discardableResult
+    public func prepareDeviceMachineID(
+        vendorIdentifier: String? = nil,
+        stateDirectory: URL? = nil,
+        keychain: MobileKeychainStore = .shared
+    ) throws -> String {
+        let stateURL = stateDirectory ?? Self.defaultStateDirectoryURL()
+        let fm = FileManager.default
+        try fm.createDirectory(
+            at: stateURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateURL.path)
+
+        let machineID = keychain.readOrCreateDeviceMachineID(seedProvider: { vendorIdentifier })
+        let idFileURL = stateURL.appendingPathComponent(Self.deviceMachineIDFilename, isDirectory: false)
+        var st = stat()
+        if Darwin.lstat(idFileURL.path, &st) == 0, (st.st_mode & S_IFMT) != S_IFREG {
+            _ = Darwin.unlink(idFileURL.path)
+        }
+        let expected = Data((machineID + "\n").utf8)
+        let current = try? Data(contentsOf: idFileURL)
+        if current != expected {
+            try expected.write(
+                to: idFileURL,
+                options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+            )
+        }
+        _ = Darwin.chmod(idFileURL.path, mode_t(0o600))
+        return machineID
+    }
+
+    public func initializeIfNeeded() throws {
+        initLock.lock()
+        defer { initLock.unlock() }
+        let stateURL = Self.defaultStateDirectoryURL()
+        let vendorID: String? = Thread.isMainThread
+            ? MainActor.assumeIsolated { UIDevice.current.identifierForVendor?.uuidString }
+            : nil
+        _ = try prepareDeviceMachineID(vendorIdentifier: vendorID, stateDirectory: stateURL)
         let res = callCString {
             stateURL.path.withCString { SMMobile_Init($0) }
         }
@@ -168,6 +217,54 @@ public final class MobileBridgeClient: Sendable {
         let data = try await meshRPC(["action": "redeemShare", "serverUrl": serverURL, "code": code])
         struct Resp: Decodable { var grant: MeshShareGrantInfo }
         return try MeshJSON.makeDecoder().decode(Resp.self, from: data).grant
+    }
+
+    private struct MeshControlRequest<Body: Encodable>: Encodable {
+        var action = "meshControl"
+        var method: String
+        var path: String
+        var body: Body
+        var timeoutSeconds: Int
+    }
+
+    private struct MeshControlEnvelope<Payload: Decodable>: Decodable {
+        var ok: Bool?
+        var statusCode: Int?
+        var body: Payload?
+        var error: String?
+    }
+
+    public func meshControl<Body: Encodable, Response: Decodable & Sendable>(
+        method: String,
+        path: String,
+        body: Body,
+        timeoutSeconds: Int = 15
+    ) async throws -> Response {
+        let req = MeshControlRequest(method: method, path: path, body: body, timeoutSeconds: timeoutSeconds)
+        let data = try await invokeEncodedMeshCallRaw(req)
+        let rawString = String(decoding: data, as: UTF8.self)
+        try checkOK(rawString)
+        let envelope = try MeshJSON.makeDecoder().decode(MeshControlEnvelope<Response>.self, from: data)
+        guard let payload = envelope.body else {
+            throw MobileBridgeError.message(envelope.error?.isEmpty == false ? envelope.error! : "组网控制响应缺少正文数据")
+        }
+        return payload
+    }
+
+    public func approvePeerNode(nodeID: String, approved: Bool = true) async throws -> MeshDaemonStatus {
+        try await meshControl(
+            method: "POST",
+            path: "/v1/nodes/approve",
+            body: MeshApproveNodeRequest(nodeId: nodeID, approved: approved)
+        )
+    }
+
+    public func deletePeerNode(nodeID: String) async throws -> MeshDaemonStatus {
+        try await meshControl(
+            method: "POST",
+            path: "/v1/nodes/delete",
+            body: MeshDeleteNodeRequest(nodeId: nodeID)
+        )
     }
 
     public func listTrustedHostKeys() async -> [MobileTrustedHostKey] {

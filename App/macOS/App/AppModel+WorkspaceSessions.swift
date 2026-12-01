@@ -169,6 +169,9 @@ extension AppModel {
             meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
+            },
+            selfMeshNodeIDProvider: { [weak self] in
+                self?.meshController.status.selfNodeId
             }
         )
         session.onOpenTabInCurrentDirectory = { [weak self, weak session] in

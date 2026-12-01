@@ -14,6 +14,7 @@ final class TerminalConnectionDriver {
     private let netdURLProvider: () -> URL?
     private let meshControlSocketProvider: () -> String?
     private let ensureMeshDaemonReady: () async -> Bool
+    private let selfMeshNodeIDProvider: () -> String?
 
     private(set) var connection: SSHInteractiveConnection?
     private(set) var nativeHandle: NativeSSHTerminalSessionHandle?
@@ -36,7 +37,8 @@ final class TerminalConnectionDriver {
         useSavedCredentials: @escaping () -> Bool,
         netdURLProvider: @escaping () -> URL?,
         meshControlSocketProvider: @escaping () -> String?,
-        ensureMeshDaemonReady: @escaping () async -> Bool
+        ensureMeshDaemonReady: @escaping () async -> Bool,
+        selfMeshNodeIDProvider: @escaping () -> String? = { nil }
     ) {
         self.server = server
         self.jumpHost = jumpHost
@@ -45,6 +47,17 @@ final class TerminalConnectionDriver {
         self.netdURLProvider = netdURLProvider
         self.meshControlSocketProvider = meshControlSocketProvider
         self.ensureMeshDaemonReady = ensureMeshDaemonReady
+        self.selfMeshNodeIDProvider = selfMeshNodeIDProvider
+    }
+
+    static func validateNotSelfMeshNode(peerNodeID: String?, selfNodeID: String?) throws {
+        let peer = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let selfID = selfNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !peer.isEmpty && !selfID.isEmpty && peer == selfID {
+            throw SSHError.invalidConfiguration(
+                AppLanguageStore.shared.tr("无法通过组网隧道连接本机自身，请从其他设备连接本机。")
+            )
+        }
     }
 
     func cancelAll(terminateTerminal terminal: SSHShellView) {
@@ -98,6 +111,10 @@ final class TerminalConnectionDriver {
         connectTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
+                try Self.validateNotSelfMeshNode(
+                    peerNodeID: self.server.peerNodeID,
+                    selfNodeID: self.selfMeshNodeIDProvider()
+                )
                 let preferInProcess: Bool
                 #if SSHMON_MAS
                 preferInProcess = true
@@ -110,6 +127,10 @@ final class TerminalConnectionDriver {
                         _ = await self.ensureMeshDaemonReady()
                     }
                     guard !Task.isCancelled, self.generation == current else { return }
+                    try Self.validateNotSelfMeshNode(
+                        peerNodeID: self.server.peerNodeID,
+                        selfNodeID: self.selfMeshNodeIDProvider()
+                    )
                     if SSHInProcessCoreRegistry.shared.isAvailable {
                         try self.startInProcessConnection(
                             generation: current,
@@ -142,6 +163,12 @@ final class TerminalConnectionDriver {
                         throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
                     }
                     guard !Task.isCancelled, self.generation == current else { return }
+                    var resolvedSelfID = self.selfMeshNodeIDProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if resolvedSelfID.isEmpty {
+                        resolvedSelfID = (try? await MeshIPCClient(socketPath: controlSocket).status(timeout: 0.8).selfNodeId)?
+                            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    }
+                    try Self.validateNotSelfMeshNode(peerNodeID: peerNodeID, selfNodeID: resolvedSelfID)
                     let environment = SSHInteractiveConnection.sanitizedInteractiveEnvironment()
                     syncViewportBeforeStart()
                     terminal.startProcess(

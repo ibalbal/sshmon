@@ -13,8 +13,37 @@ public final class AuthStore {
     public var isTOTPChallengePresented: Bool = false
     public var totpErrorMessage: String = ""
     public private(set) var trustedHostKeys: [MobileTrustedHostKey] = []
+    public private(set) var pendingNodeActionIDs: Set<String> = []
+    public var nodeManagementFeedback: String = ""
+    public var nodeManagementFeedbackIsError: Bool = false
 
     public init() {}
+
+    public var remoteMeshPeers: [MeshPeerRuntimeStatus] {
+        let selfID = daemonStatus.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selfPub = daemonStatus.selfPublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return daemonStatus.peers
+            .filter { entry in
+                let nid = entry.node.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                let npub = entry.node.publicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !selfID.isEmpty && nid == selfID { return false }
+                if !selfPub.isEmpty && !npub.isEmpty && npub == selfPub { return false }
+                return true
+            }
+            .sorted { lhs, rhs in
+                if lhs.node.pendingApproval != rhs.node.pendingApproval {
+                    return lhs.node.pendingApproval && !rhs.node.pendingApproval
+                }
+                if lhs.node.online != rhs.node.online {
+                    return lhs.node.online && !rhs.node.online
+                }
+                return lhs.node.displayName.localizedStandardCompare(rhs.node.displayName) == .orderedAscending
+            }
+    }
+
+    public var pendingApprovalPeerCount: Int {
+        remoteMeshPeers.filter { $0.node.pendingApproval && !$0.node.isSharedWithMe }.count
+    }
 
     #if DEBUG
     public func configureForPreview(serverURL: String?, username: String = "y") {
@@ -55,11 +84,39 @@ public final class AuthStore {
     }
 
     public func updateBundle(_ bundle: MobileAuthBundle) {
-        authBundle = bundle
+        var sanitizedBundle = bundle
         if let st = bundle.status {
-            daemonStatus = st
+            let cleaned = Self.sanitizeStatus(st)
+            sanitizedBundle.status = cleaned
+            daemonStatus = cleaned
         }
-        persistAuthBundle(bundle)
+        authBundle = sanitizedBundle
+        persistAuthBundle(sanitizedBundle)
+    }
+
+    private static func sanitizeStatus(_ status: MeshDaemonStatus) -> MeshDaemonStatus {
+        var sanitized = status
+        let selfID = status.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selfPub = status.selfPublicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !selfID.isEmpty || !selfPub.isEmpty {
+            sanitized.peers.removeAll { entry in
+                let nid = entry.node.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                let npub = entry.node.publicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (!selfID.isEmpty && nid == selfID)
+                    || (!selfPub.isEmpty && !npub.isEmpty && npub == selfPub)
+            }
+        }
+        return sanitized
+    }
+
+    public func applyDaemonStatus(_ next: MeshDaemonStatus) {
+        let cleaned = Self.sanitizeStatus(next)
+        daemonStatus = cleaned
+        if var bundle = authBundle {
+            bundle.status = cleaned
+            authBundle = bundle
+            persistAuthBundle(bundle)
+        }
     }
 
     public func restoreSessionOnLaunch() async throws -> MobileAuthBundle? {
@@ -162,7 +219,55 @@ public final class AuthStore {
 
     public func refreshMeshPeers() async {
         if let st = try? await MobileBridgeClient.shared.refreshPeers() {
-            daemonStatus = st
+            applyDaemonStatus(st)
+        }
+    }
+
+    @discardableResult
+    public func approvePeerNode(nodeID: String, approved: Bool = true) async -> Bool {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !pendingNodeActionIDs.contains(trimmed) else { return false }
+        pendingNodeActionIDs.insert(trimmed)
+        defer { pendingNodeActionIDs.remove(trimmed) }
+
+        do {
+            let next = try await MobileBridgeClient.shared.approvePeerNode(nodeID: trimmed, approved: approved)
+            applyDaemonStatus(next)
+            nodeManagementFeedbackIsError = false
+            nodeManagementFeedback = approved
+                ? String(localized: "已批准该设备接入组网。")
+                : String(localized: "已将该设备移入待审批隔离。")
+            return true
+        } catch {
+            nodeManagementFeedbackIsError = true
+            nodeManagementFeedback = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    public func deletePeerNode(nodeID: String) async -> Bool {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !pendingNodeActionIDs.contains(trimmed) else { return false }
+        let selfID = daemonStatus.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard selfID.isEmpty || trimmed != selfID else {
+            nodeManagementFeedbackIsError = true
+            nodeManagementFeedback = String(localized: "无法移除当前本机节点。")
+            return false
+        }
+        pendingNodeActionIDs.insert(trimmed)
+        defer { pendingNodeActionIDs.remove(trimmed) }
+
+        do {
+            let next = try await MobileBridgeClient.shared.deletePeerNode(nodeID: trimmed)
+            applyDaemonStatus(next)
+            nodeManagementFeedbackIsError = false
+            nodeManagementFeedback = String(localized: "已从账号中永久移除该节点。")
+            return true
+        } catch {
+            nodeManagementFeedbackIsError = true
+            nodeManagementFeedback = error.localizedDescription
+            return false
         }
     }
 

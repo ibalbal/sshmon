@@ -15,6 +15,17 @@ struct MobileSettingsSSHSecuritySection: View {
                 .padding(.leading, 6)
 
             VStack(spacing: 0) {
+                if authStore.authBundle != nil {
+                    NavigationLink {
+                        MeshDevicesSubpage()
+                    } label: {
+                        MobileSettingsMonochromeNavRow(symbol: "network", title: "组网设备节点", count: authStore.remoteMeshPeers.count)
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().overlay(MobilePalette.line).padding(.leading, 56)
+                }
+
                 NavigationLink {
                     LocalServersSubpage()
                 } label: {
