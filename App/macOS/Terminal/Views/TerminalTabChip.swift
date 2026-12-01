@@ -36,19 +36,10 @@ struct TerminalTabChip: View {
     private var isAbnormal: Bool {
         activityState == .abnormal
     }
-    private var coralRed: Color {
-        Color(red: 0.95, green: 0.37, blue: 0.37)
-    }
-    private var skyBlue: Color {
-        Color(red: 0.33, green: 0.68, blue: 0.98)
-    }
-    private var warmAmber: Color {
-        Color(red: 0.98, green: 0.62, blue: 0.22)
-    }
     private var showsUnreadCompletionHighlight: Bool {
         !isSelected
             && tab.splitContainer.anyCompletedUnreadTask
-            && (activityState == .interactiveIdle || activityState == .idlePrompt)
+            && activityState.isReadyForInput
     }
     private var tooltipServerTitle: String {
         guard sameServerTabCount > 1 else { return tab.tabServerTitle }
@@ -77,23 +68,12 @@ struct TerminalTabChip: View {
         }
         guard isSelected else { return .clear }
         if isAbnormal {
-            return coralRed.opacity(0.32)
+            return TerminalActivityPalette.coralRed.opacity(0.32)
         }
         return isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.075)
     }
     private var activeUnderlineTint: Color {
-        switch activityState {
-        case .abnormal:
-            return coralRed
-        case .connecting, .runningCommand:
-            return warmAmber
-        case .interactiveIdle:
-            return skyBlue
-        case .interactiveTUI:
-            return MonitorColor.blue
-        case .idlePrompt, .unstarted:
-            return mint
-        }
+        activityState.accentTint(mint: mint)
     }
 
     var body: some View {
@@ -249,17 +229,15 @@ struct TerminalTabChip: View {
 
     @ViewBuilder
     private var statusIndicator: some View {
+        let tint = activityState.accentTint(mint: mint)
         if tab.splitContainer.anyBellActive {
             Image(systemName: "bell.fill")
                 .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(warmAmber)
+                .foregroundStyle(TerminalActivityPalette.warmAmber)
         } else {
             switch activityState {
-            case .connecting:
-                ITermMicroSpinner(tint: warmAmber, paused: reduceMotion)
-
-            case .runningCommand:
-                ITermMicroSpinner(tint: warmAmber, paused: reduceMotion)
+            case .connecting, .runningCommand:
+                ITermMicroSpinner(tint: tint, paused: reduceMotion)
 
             case .interactiveIdle:
                 if !isSelected && tab.splitContainer.anyCompletedUnreadTask {
@@ -270,14 +248,14 @@ struct TerminalTabChip: View {
                 } else {
                     Image(systemName: "sparkles")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(skyBlue)
+                        .foregroundStyle(tint)
                         .help("交互式 CLI 空闲等待输入")
                 }
 
             case .interactiveTUI:
                 Image(systemName: "apple.terminal")
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(MonitorColor.blue)
+                    .foregroundStyle(tint)
 
             case .idlePrompt:
                 if !isSelected && tab.splitContainer.anyCompletedUnreadTask {
@@ -287,9 +265,9 @@ struct TerminalTabChip: View {
                         .help("后台命令已执行完成")
                 } else if !isSelected && tab.splitContainer.anyUnreadOutput {
                     Circle()
-                        .fill(skyBlue)
+                        .fill(TerminalActivityPalette.skyBlue)
                         .frame(width: 6, height: 6)
-                        .shadow(color: skyBlue.opacity(0.45), radius: 2)
+                        .shadow(color: TerminalActivityPalette.skyBlue.opacity(0.45), radius: 2)
                         .help("后台终端有新输出")
                 } else {
                     Circle()
@@ -300,7 +278,7 @@ struct TerminalTabChip: View {
             case .abnormal:
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(coralRed)
+                    .foregroundStyle(tint)
 
             case .unstarted:
                 Circle()

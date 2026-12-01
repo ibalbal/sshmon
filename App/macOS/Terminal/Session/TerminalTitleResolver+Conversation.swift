@@ -168,6 +168,39 @@ extension TerminalTitleResolver {
         return (String(normalized.prefix(maxActiveCommandLength)), false)
     }
 
+    /// Returns `true` when an echoed prompt row submitted inside an interactive AI CLI represents
+    /// a substantive user prompt (or shell-escape / explicit approval) expected to start an active turn.
+    static func interactivePromptStartsTurn(
+        fromEchoedRow rawRow: String,
+        isWaitingApproval: Bool = false
+    ) -> Bool {
+        let boxAndSpaceChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━").union(.whitespacesAndNewlines)
+        let boxStripped = cleanLabel(SSHOutputSanitizer.clean(rawRow))
+            .trimmingCharacters(in: boxAndSpaceChars)
+        guard !boxStripped.isEmpty else { return false }
+        if looksLikeTUIStatusOrChrome(boxStripped) { return false }
+
+        let promptGlyphs: Set<Character> = ["❯", "›", "➜", ">", "λ"]
+        var candidate = boxStripped
+        if let first = candidate.first, promptGlyphs.contains(first) {
+            candidate = String(candidate.drop(while: { promptGlyphs.contains($0) || $0.isWhitespace }))
+        }
+        candidate = candidate.trimmingCharacters(in: boxAndSpaceChars)
+        guard !candidate.isEmpty else { return false }
+        if candidate.hasPrefix("/") { return false }
+
+        let lower = candidate.lowercased()
+        let nonTurnWords: Set<String> = ["exit", "quit", ":q", ":qa", ":wq", "logout", "n", "no", "deny", "reject", "cancel"]
+        if nonTurnWords.contains(lower) { return false }
+
+        if isWaitingApproval {
+            let approveWords: Set<String> = ["y", "yes", "allow", "approve", "ok"]
+            if approveWords.contains(lower) { return true }
+        }
+        if lower == "y" || lower == "yes" { return false }
+        return true
+    }
+
     static func isInteractiveCLICommand(_ rawCommandLine: String) -> Bool {
         let segments = rawCommandLine
             .replacingOccurrences(of: "&&", with: "\n")

@@ -13,11 +13,8 @@ struct TerminalBottomStatusBar: View {
     let lineSeparator: Color
     let reduceMotion: Bool
 
-    private var warmAmber: Color {
-        Color(red: 0.98, green: 0.62, blue: 0.22)
-    }
-    private var skyBlue: Color {
-        Color(red: 0.33, green: 0.68, blue: 0.98)
+    private var activityState: SSHTerminalSession.TabActivityState {
+        session.tabActivityState
     }
 
     var body: some View {
@@ -83,14 +80,18 @@ struct TerminalBottomStatusBar: View {
 
     @ViewBuilder
     private var foregroundActivityStatusPill: some View {
-        switch session.tabActivityState {
+        let state = activityState
+        let tint = state.accentTint(mint: mint)
+        let suffix = SSHTerminalSession.TabActivityState.commandSuffix(for: session.activeCommand)
+
+        switch state {
         case .runningCommand:
             HStack(spacing: 4) {
                 Circle()
-                    .fill(warmAmber)
+                    .fill(tint)
                     .frame(width: 5.5, height: 5.5)
-                Text("运行中\(session.activeCommand.isEmpty ? "" : " · " + session.activeCommand)")
-                    .foregroundStyle(warmAmber)
+                Text("运行中\(suffix)")
+                    .foregroundStyle(tint)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -100,9 +101,9 @@ struct TerminalBottomStatusBar: View {
             HStack(spacing: 3.5) {
                 Text("✦")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(skyBlue)
-                Text("待输入\(session.activeCommand.isEmpty ? "" : " · " + session.activeCommand)")
-                    .foregroundStyle(skyBlue)
+                    .foregroundStyle(tint)
+                Text("待输入\(suffix)")
+                    .foregroundStyle(tint)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -112,9 +113,9 @@ struct TerminalBottomStatusBar: View {
             HStack(spacing: 4) {
                 Image(systemName: "apple.terminal")
                     .font(.system(size: 8.5, weight: .medium))
-                    .foregroundStyle(MonitorColor.blue)
-                Text("全屏交互\(session.activeCommand.isEmpty ? "" : " · " + session.activeCommand)")
-                    .foregroundStyle(MonitorColor.blue)
+                    .foregroundStyle(tint)
+                Text("全屏交互\(suffix)")
+                    .foregroundStyle(tint)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }

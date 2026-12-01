@@ -1,14 +1,37 @@
 import Foundation
 
-/// Pure value-type state machine modeling foreground shell/CLI/TUI activity, output bursts, and background completion transitions.
+/// Pure value-type state machine modeling foreground shell/CLI/TUI activity with
+/// multi-signal fusion (OSC 133, OSC 9;4, OSC 0/1/2 titles, live viewport probe, output bursts)
+/// and asymmetric hysteresis so AI CLI thinking/tool pauses never flap between running and idle.
 struct TerminalActivityStateMachine: Equatable, Sendable {
+    // MARK: - Asymmetric Hysteresis & Echo Tuning
+
+    static let postExplicitIdleGraceDuration: Duration = .milliseconds(650)
+    static let postExplicitIdleScreenBusyGraceDuration: Duration = .milliseconds(300)
+    static let trailingProbeSettleDuration: Duration = .milliseconds(250)
+    static let interactiveIdleConfirmDwell: Duration = .milliseconds(1_200)
+    static let interactiveQuietSettleDwell: Duration = .milliseconds(3_500)
+    static let shellQuietSettleDwell: Duration = .milliseconds(1_200)
+    static let standardTypingEchoWindow: Duration = .milliseconds(420)
+    static let interactiveTypingEchoWindow: Duration = .milliseconds(750)
+    static let interactiveIdleComposerEchoWindow: Duration = .milliseconds(1_200)
+    static let unreadCompletionMinimumRunDuration: Duration = .milliseconds(800)
+
+    // MARK: - Signal State
+
     var foregroundMode: SSHTerminalSession.ForegroundContextMode = .shellPrompt
     var oscTitleHint: SSHTerminalSession.OSCTitleActivityHint = .none
     var oscProgressBusy = false
+    var screenSignal: TerminalScreenActivitySignal = .none
     var isStreamingOutput = false
+    var hasPendingInteractiveSubmit = false
     var inAlternateScreen = false
+    var altScreenAllowsAICLI = false
+    var altScreenAICLIActive = false
     var hasExplicitConversationTitle = false
     var enteredInteractiveCLISession = false
+
+    // MARK: - Timing & Transition State
 
     var lastOutputActivityAt: ContinuousClock.Instant = .now
     var burstWindowStartAt: ContinuousClock.Instant = .now
@@ -21,7 +44,12 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
     var runningCommandStartedAt: ContinuousClock.Instant?
     var sawExplicitBusySignalDuringRun = false
 
-    func resolveActivityState(status: SSHTerminalSession.Status, hasStarted: Bool) -> SSHTerminalSession.TabActivityState {
+    // MARK: - Single-Source-of-Truth State Resolution
+
+    func resolveActivityState(
+        status: SSHTerminalSession.Status,
+        hasStarted: Bool
+    ) -> SSHTerminalSession.TabActivityState {
         switch status {
         case .idle:
             return .unstarted
@@ -33,25 +61,69 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
             return hasStarted ? .abnormal : .unstarted
         case .preview, .connected:
             if inAlternateScreen || foregroundMode == .alternateScreen {
-                return .interactiveTUI
+                return altScreenAICLIActive ? resolveInteractiveActivityState() : .interactiveTUI
             }
             switch foregroundMode {
             case .alternateScreen:
-                return .interactiveTUI
+                return altScreenAICLIActive ? resolveInteractiveActivityState() : .interactiveTUI
             case .interactiveCLI:
-                if oscTitleHint == .busy || oscProgressBusy || isStreamingOutput {
-                    return .runningCommand
-                }
-                return .interactiveIdle
+                return resolveInteractiveActivityState()
             case .batchCommand:
                 return .runningCommand
             case .shellPrompt:
-                if oscProgressBusy || isStreamingOutput {
-                    return .runningCommand
-                }
-                return .idlePrompt
+                return (oscProgressBusy || isStreamingOutput) ? .runningCommand : .idlePrompt
             }
         }
+    }
+
+    private func resolveInteractiveActivityState() -> SSHTerminalSession.TabActivityState {
+        if screenSignal == .aiWaitingApproval {
+            return .interactiveIdle
+        }
+        if oscProgressBusy
+            || screenSignal == .aiBusy
+            || oscTitleHint == .busy
+            || hasPendingInteractiveSubmit
+            || isStreamingOutput {
+            return .runningCommand
+        }
+        return .interactiveIdle
+    }
+
+    var isInteractiveSessionContext: Bool {
+        foregroundMode == .interactiveCLI
+            || altScreenAICLIActive
+            || enteredInteractiveCLISession
+            || oscTitleHint != .none
+    }
+
+    var needsQuietMonitoring: Bool {
+        isStreamingOutput
+            || hasPendingInteractiveSubmit
+            || screenSignal == .aiBusy
+            || foregroundMode == .batchCommand
+            || foregroundMode == .interactiveCLI
+            || altScreenAICLIActive
+    }
+
+    var quietWindowDuration: Duration {
+        switch foregroundMode {
+        case .interactiveCLI:
+            return (screenSignal == .aiIdlePrompt)
+                ? Self.interactiveIdleConfirmDwell
+                : Self.interactiveQuietSettleDwell
+        case .alternateScreen:
+            guard altScreenAICLIActive else { return Self.shellQuietSettleDwell }
+            return (screenSignal == .aiIdlePrompt)
+                ? Self.interactiveIdleConfirmDwell
+                : Self.interactiveQuietSettleDwell
+        case .batchCommand, .shellPrompt:
+            return Self.shellQuietSettleDwell
+        }
+    }
+
+    var quietMonitorDeadline: ContinuousClock.Instant {
+        lastOutputActivityAt + quietWindowDuration
     }
 
     /// Reconciles transition between previous and current `TabActivityState`.
@@ -69,7 +141,7 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
             if lastObservedActivityState != .runningCommand {
                 runningCommandStartedAt = now
             }
-            if oscTitleHint == .busy || oscProgressBusy {
+            if oscTitleHint == .busy || oscProgressBusy || screenSignal == .aiBusy {
                 sawExplicitBusySignalDuringRun = true
             }
         } else {
@@ -77,9 +149,13 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
                (current == .interactiveIdle || current == .idlePrompt) {
                 let ranLongEnough: Bool = {
                     guard let startedAt = runningCommandStartedAt else { return false }
-                    return now - startedAt >= .milliseconds(800)
+                    return now - startedAt >= Self.unreadCompletionMinimumRunDuration
                 }()
-                let completedAfterExplicitBusy = explicitIdleAfterBusy || (sawExplicitBusySignalDuringRun && oscTitleHint == .idle)
+                let completedAfterExplicitBusy = explicitIdleAfterBusy
+                    || (sawExplicitBusySignalDuringRun
+                        && (oscTitleHint == .idle
+                            || screenSignal == .aiWaitingApproval
+                            || screenSignal == .aiIdlePrompt))
                 if !isPresented && (ranLongEnough || completedAfterExplicitBusy) {
                     shouldMarkUnreadCompletion = true
                 }
@@ -91,14 +167,20 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
         return shouldMarkUnreadCompletion
     }
 
+    // MARK: - Lifecycle & Mode Transitions
+
     mutating func resetForLifecycle() {
         hasExplicitConversationTitle = false
         enteredInteractiveCLISession = false
         isStreamingOutput = false
+        hasPendingInteractiveSubmit = false
         inAlternateScreen = false
+        altScreenAllowsAICLI = false
+        altScreenAICLIActive = false
         foregroundMode = .shellPrompt
         oscTitleHint = .none
         oscProgressBusy = false
+        screenSignal = .none
         lastCommandSubmittedAt = nil
         lastInteractiveSubmitAt = nil
         lastExplicitIdleTitleAt = nil
@@ -109,12 +191,18 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
 
     mutating func resetToShellPrompt() {
         lastCommandSubmittedAt = nil
+        lastInteractiveSubmitAt = nil
+        lastExplicitIdleTitleAt = nil
         hasExplicitConversationTitle = false
         enteredInteractiveCLISession = false
+        altScreenAllowsAICLI = false
+        altScreenAICLIActive = false
         oscTitleHint = .none
         oscProgressBusy = false
+        screenSignal = .none
         foregroundMode = .shellPrompt
         isStreamingOutput = false
+        hasPendingInteractiveSubmit = false
     }
 
     mutating func handleSynchronizedOutputChanged(active: Bool, isAlternateScreen: Bool) -> Bool {
@@ -129,97 +217,48 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
     mutating func handleAlternateScreenChanged(
         _ alternateScreen: Bool,
         hasKittyFlags: Bool,
+        isMultiplexerCommand: Bool = false,
         now: ContinuousClock.Instant = .now
     ) -> Bool {
         guard inAlternateScreen != alternateScreen else { return false }
         inAlternateScreen = alternateScreen
         if alternateScreen {
+            let allowAI = enteredInteractiveCLISession || isMultiplexerCommand
             foregroundMode = .alternateScreen
+            altScreenAllowsAICLI = allowAI
+            altScreenAICLIActive = false
+            oscTitleHint = .none
+            oscProgressBusy = false
+            screenSignal = .none
             isStreamingOutput = false
+            hasPendingInteractiveSubmit = false
         } else {
             lastAlternateScreenExitAt = now
             lastCommandSubmittedAt = nil
+            lastInteractiveSubmitAt = nil
+            lastExplicitIdleTitleAt = nil
             oscTitleHint = .none
+            oscProgressBusy = false
+            screenSignal = .none
+            altScreenAllowsAICLI = false
+            altScreenAICLIActive = false
             hasExplicitConversationTitle = false
             enteredInteractiveCLISession = hasKittyFlags
             isStreamingOutput = false
+            hasPendingInteractiveSubmit = false
             foregroundMode = hasKittyFlags ? .interactiveCLI : .shellPrompt
         }
         return true
     }
 
-    mutating func evaluateOutputBurst(
-        byteCount: Int,
-        alternateScreen: Bool,
-        hasKittyFlags: Bool,
-        lastUserTypingAt: ContinuousClock.Instant?,
-        now: ContinuousClock.Instant = .now
-    ) -> (ignoredKeystrokeEcho: Bool, modeChangedBeforeEchoCheck: Bool, streamingActivated: Bool, shouldMonitorQuiet: Bool) {
-        var modeChangedBeforeEchoCheck = false
-        if !alternateScreen && hasKittyFlags {
-            enteredInteractiveCLISession = true
-            if foregroundMode != .interactiveCLI {
-                foregroundMode = .interactiveCLI
-                modeChangedBeforeEchoCheck = true
-            }
-        }
-
-        if let typedAt = lastUserTypingAt,
-           now - typedAt <= .milliseconds(420) {
-            let justSubmitted = lastInteractiveSubmitAt.map { now - $0 <= .milliseconds(600) } ?? false
-            let echoByteCap = (foregroundMode == .interactiveCLI && !justSubmitted) ? 6_144 : 2_048
-            if byteCount < echoByteCap {
-                return (true, modeChangedBeforeEchoCheck, false, false)
-            }
-        }
-
-        if now - burstWindowStartAt > .milliseconds(220) {
-            burstWindowStartAt = now
-            burstAccumulatedBytes = byteCount
-        } else {
-            burstAccumulatedBytes += byteCount
-        }
-        lastOutputActivityAt = now
-
-        let shouldMarkStreaming: Bool
-        if alternateScreen {
-            shouldMarkStreaming = false
-        } else {
-            switch foregroundMode {
-            case .alternateScreen:
-                shouldMarkStreaming = false
-            case .batchCommand:
-                shouldMarkStreaming = true
-            case .interactiveCLI:
-                let justSetExplicitIdle = lastExplicitIdleTitleAt.map { now - $0 < .milliseconds(25) } ?? false
-                if justSetExplicitIdle {
-                    shouldMarkStreaming = false
-                } else {
-                    let submittedRecently = lastInteractiveSubmitAt.map { now - $0 <= .seconds(2) } ?? false
-                    shouldMarkStreaming = burstAccumulatedBytes >= 512 || (submittedRecently && burstAccumulatedBytes >= 64)
-                }
-            case .shellPrompt:
-                let justExitedAlt = lastAlternateScreenExitAt.map { now - $0 < .milliseconds(80) } ?? false
-                shouldMarkStreaming = !justExitedAlt && burstAccumulatedBytes >= 512
-            }
-        }
-
-        var streamingActivated = false
-        if shouldMarkStreaming && !isStreamingOutput {
-            isStreamingOutput = true
-            streamingActivated = true
-        }
-        let shouldMonitorQuiet = isStreamingOutput || foregroundMode == .batchCommand || foregroundMode == .interactiveCLI
-        return (false, modeChangedBeforeEchoCheck, streamingActivated, shouldMonitorQuiet)
-    }
-
-    var quietWindowDuration: Duration {
-        (foregroundMode == .interactiveCLI) ? .milliseconds(450) : .milliseconds(1_200)
-    }
-
-    mutating func handleInterruptInInteractiveCLI() {
+    mutating func handleInterruptInInteractiveCLI(now: ContinuousClock.Instant = .now) {
         if oscTitleHint == .busy { oscTitleHint = .idle }
         oscProgressBusy = false
         isStreamingOutput = false
+        hasPendingInteractiveSubmit = false
+        lastExplicitIdleTitleAt = now
+        if screenSignal == .aiBusy {
+            screenSignal = .none
+        }
     }
 }

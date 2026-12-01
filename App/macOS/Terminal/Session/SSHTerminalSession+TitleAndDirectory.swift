@@ -41,8 +41,7 @@ extension SSHTerminalSession {
     func handleIconTitleOSC1(_ rawTitle: String) {
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt {
-            inAlternateScreen = nowAlt
-            if nowAlt && foregroundMode != .alternateScreen { foregroundMode = .alternateScreen }
+            handleAlternateScreenChanged(nowAlt)
         }
         let cleaned = cleanLabel(SSHOutputSanitizer.clean(rawTitle)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
@@ -72,7 +71,11 @@ extension SSHTerminalSession {
             || Self.isInteractiveCLICommand(stripped)
             || TerminalTitleResolver.isKnownAICLITitle(body)
         if isInteractiveCLIContext {
-            if !nowAlt && foregroundMode != .interactiveCLI { foregroundMode = .interactiveCLI }
+            if nowAlt {
+                activityMachine.altScreenAllowsAICLI = true
+            } else if foregroundMode != .interactiveCLI {
+                foregroundMode = .interactiveCLI
+            }
             applyInteractiveCLITitleCandidate(stripped)
         } else {
             let compact = String(stripped.prefix(Self.maxActiveCommandLength))
@@ -100,8 +103,7 @@ extension SSHTerminalSession {
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt {
-            inAlternateScreen = nowAlt
-            if nowAlt && foregroundMode != .alternateScreen { foregroundMode = .alternateScreen }
+            handleAlternateScreenChanged(nowAlt)
         }
         let cleaned = cleanLabel(SSHOutputSanitizer.clean(title)).trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.isEmpty {
@@ -157,21 +159,15 @@ extension SSHTerminalSession {
 
         switch aiHint {
         case .idle:
-            let hadBusySignal = (oscTitleHint == .busy) || oscProgressBusy || activityMachine.sawExplicitBusySignalDuringRun
             busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
             streamQuietToken = UUID(); streamQuietTask?.cancel(); streamQuietTask = nil
-            isStreamingOutput = false
-            if !nowAlt { foregroundMode = .interactiveCLI }
-            oscTitleHint = .idle
-            activityMachine.lastExplicitIdleTitleAt = .now
+            let hadBusySignal = activityMachine.applyOSCTitleHint(.idle, inAlternateScreen: nowAlt)
             applyInteractiveCLITitleCandidate(Self.stripLeadingCLISpinnerPrefix(body))
             reconcileActivityTransition(explicitIdleAfterBusy: hadBusySignal)
             return
 
         case .busy:
-            if !nowAlt { foregroundMode = .interactiveCLI }
-            oscTitleHint = .busy
-            activityMachine.sawExplicitBusySignalDuringRun = true
+            activityMachine.applyOSCTitleHint(.busy, inAlternateScreen: nowAlt)
             busyTitleLeaseTask?.cancel()
             let token = UUID()
             busyTitleLeaseToken = token
@@ -179,11 +175,23 @@ extension SSHTerminalSession {
                 defer {
                     if let self, self.busyTitleLeaseToken == token { self.busyTitleLeaseTask = nil }
                 }
-                do { try await Task.sleep(for: .milliseconds(Self.busyTitleLeaseDurationMilliseconds)) } catch { return }
-                guard let self, !Task.isCancelled, self.busyTitleLeaseToken == token else { return }
-                if self.oscTitleHint == .busy {
+                while let self, !Task.isCancelled, self.busyTitleLeaseToken == token {
+                    do { try await Task.sleep(for: .milliseconds(Self.busyTitleLeaseDurationMilliseconds)) } catch { return }
+                    guard !Task.isCancelled, self.busyTitleLeaseToken == token else { return }
+                    guard self.oscTitleHint == .busy else { return }
+                    let probe = self.refreshScreenActivitySignal(force: true)
+                    if probe.explicitIdleAfterBusy || self.activityMachine.screenSignal == .aiWaitingApproval {
+                        self.reconcileActivityTransition(explicitIdleAfterBusy: probe.explicitIdleAfterBusy)
+                        return
+                    }
+                    if self.activityMachine.shouldKeepBusyLeaseAlive(
+                        leaseDuration: .milliseconds(Self.busyTitleLeaseDurationMilliseconds)
+                    ) {
+                        continue
+                    }
                     self.oscTitleHint = .none
                     self.reconcileActivityTransition()
+                    return
                 }
             }
             applyInteractiveCLITitleCandidate(Self.stripLeadingCLISpinnerPrefix(body))
@@ -204,7 +212,9 @@ extension SSHTerminalSession {
             || TerminalTitleResolver.isKnownAICLITitle(rawBeforeStrip)
 
         if isInteractiveCLIContext {
-            if !nowAlt && (foregroundMode == .shellPrompt || foregroundMode == .batchCommand) {
+            if nowAlt {
+                activityMachine.altScreenAllowsAICLI = true
+            } else if foregroundMode == .shellPrompt || foregroundMode == .batchCommand {
                 foregroundMode = .interactiveCLI
             }
             applyInteractiveCLITitleCandidate(body)
@@ -218,13 +228,30 @@ extension SSHTerminalSession {
         reconcileActivityTransition()
     }
 
-    func resetToShellIfNotPreserved() {
+    func shouldPreserveInteractiveCLIOnShellNotification() -> Bool {
         let term = terminal.getTerminal()
         let justSubmitted = activityMachine.lastCommandSubmittedAt.map { ContinuousClock.now - $0 < .milliseconds(450) } ?? false
-        let preserveActive = justSubmitted
-            || !term.keyboardEnhancementFlags.isEmpty
-            || (foregroundMode == .interactiveCLI && (terminal.isCursorHidden || oscTitleHint != .none))
-        if !preserveActive {
+        if justSubmitted || !term.keyboardEnhancementFlags.isEmpty {
+            return true
+        }
+        guard foregroundMode == .interactiveCLI else { return false }
+        if terminal.isCursorHidden || term.mouseMode != .off {
+            return true
+        }
+        // If TUI modes are off and the cursor clearly returned to a shell prompt, allow resetting
+        // even when a previous AI CLI left behind a stale `oscTitleHint == .idle`.
+        if TerminalDirectoryTracker.looksLikeIdlePromptBeforeCursor(in: terminal)
+            && TerminalDirectoryTracker.looksLikeShellPromptReturnBeforeCursor(in: terminal) {
+            return false
+        }
+        return oscTitleHint != .none
+            || activityMachine.screenSignal == .aiBusy
+            || activityMachine.screenSignal == .aiIdlePrompt
+            || activityMachine.screenSignal == .aiWaitingApproval
+    }
+
+    func resetToShellIfNotPreserved() {
+        if !shouldPreserveInteractiveCLIOnShellNotification() {
             resetToShellPrompt()
         }
     }
@@ -318,15 +345,7 @@ extension SSHTerminalSession {
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt { inAlternateScreen = nowAlt }
         if !nowAlt {
-            let term = terminal.getTerminal()
-            let justSubmittedInteractive = foregroundMode == .interactiveCLI
-                && (activityMachine.lastCommandSubmittedAt.map { ContinuousClock.now - $0 < .milliseconds(450) } ?? false)
-            let preserveInteractiveCLI = foregroundMode == .interactiveCLI
-                && (justSubmittedInteractive
-                    || !term.keyboardEnhancementFlags.isEmpty
-                    || terminal.isCursorHidden
-                    || oscTitleHint != .none)
-            if !preserveInteractiveCLI {
+            if foregroundMode != .interactiveCLI || !shouldPreserveInteractiveCLIOnShellNotification() {
                 resetToShellPrompt()
             }
         }

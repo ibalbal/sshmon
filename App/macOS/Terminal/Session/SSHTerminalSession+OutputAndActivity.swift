@@ -53,6 +53,13 @@ extension SSHTerminalSession {
         )
     }
 
+    func publishResolvedActivityState() {
+        let resolved = activityMachine.resolveActivityState(status: status, hasStarted: hasStarted)
+        if tabState.activityState != resolved {
+            tabState.activityState = resolved
+        }
+    }
+
     func syncActivityMachineToTabState() {
         if tabState.foregroundMode != activityMachine.foregroundMode {
             tabState.foregroundMode = activityMachine.foregroundMode
@@ -72,12 +79,14 @@ extension SSHTerminalSession {
         if tabState.enteredInteractiveCLISession != activityMachine.enteredInteractiveCLISession {
             tabState.enteredInteractiveCLISession = activityMachine.enteredInteractiveCLISession
         }
+        publishResolvedActivityState()
     }
 
     func cancelActivityTimers() {
         busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
         progressTimeoutToken = UUID(); progressTimeoutTask?.cancel(); progressTimeoutTask = nil
         streamQuietToken = UUID(); streamQuietTask?.cancel(); streamQuietTask = nil
+        lastScreenProbeAt = nil
     }
 
     func triggerBell() {
@@ -123,8 +132,21 @@ extension SSHTerminalSession {
     }
 
     func handleSynchronizedOutputChanged(active: Bool) {
-        if activityMachine.handleSynchronizedOutputChanged(active: active, isAlternateScreen: terminal.isAlternateScreen) {
-            reconcileActivityTransition()
+        var changed = activityMachine.handleSynchronizedOutputChanged(
+            active: active,
+            isAlternateScreen: terminal.isAlternateScreen
+        )
+        var explicitIdleAfterBusy = false
+        if !active {
+            let probe = refreshScreenActivitySignal(force: false, minInterval: .milliseconds(100))
+            if probe.changed { changed = true }
+            if probe.explicitIdleAfterBusy { explicitIdleAfterBusy = true }
+            if activityMachine.needsQuietMonitoring {
+                ensureStreamQuietMonitorRunning()
+            }
+        }
+        if changed || explicitIdleAfterBusy {
+            reconcileActivityTransition(explicitIdleAfterBusy: explicitIdleAfterBusy)
         }
     }
 
@@ -134,34 +156,52 @@ extension SSHTerminalSession {
         progressTimeoutTask = nil
         switch report.state {
         case .set, .indeterminate:
-            oscProgressBusy = true
-            activityMachine.sawExplicitBusySignalDuringRun = true
+            activityMachine.applyProgressReport(busy: true, isExplicitRemove: false)
             let token = UUID()
             progressTimeoutToken = token
             progressTimeoutTask = Task { @MainActor [weak self] in
                 defer {
                     if let self, self.progressTimeoutToken == token { self.progressTimeoutTask = nil }
                 }
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                guard let self, !Task.isCancelled, self.progressTimeoutToken == token else { return }
-                if self.oscProgressBusy {
+                while let self, !Task.isCancelled, self.progressTimeoutToken == token {
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    guard !Task.isCancelled, self.progressTimeoutToken == token else { return }
+                    guard self.oscProgressBusy else { return }
+                    let probe = self.refreshScreenActivitySignal(force: true)
+                    if probe.explicitIdleAfterBusy || self.activityMachine.screenSignal == .aiWaitingApproval {
+                        self.reconcileActivityTransition(explicitIdleAfterBusy: probe.explicitIdleAfterBusy)
+                        return
+                    }
+                    if self.activityMachine.shouldKeepBusyLeaseAlive(leaseDuration: .seconds(15)) {
+                        continue
+                    }
                     self.oscProgressBusy = false
                     self.reconcileActivityTransition()
+                    return
                 }
             }
             reconcileActivityTransition()
         case .remove, .pause, .error:
-            let wasBusy = oscProgressBusy
-            if oscProgressBusy { oscProgressBusy = false }
-            reconcileActivityTransition(explicitIdleAfterBusy: wasBusy && report.state == .remove)
+            let explicitIdle = activityMachine.applyProgressReport(
+                busy: false,
+                isExplicitRemove: report.state == .remove
+            )
+            reconcileActivityTransition(explicitIdleAfterBusy: explicitIdle)
         }
     }
 
     func handleAlternateScreenChanged(_ alternateScreen: Bool) {
         let hasKittyFlags = !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
-        guard activityMachine.handleAlternateScreenChanged(alternateScreen, hasKittyFlags: hasKittyFlags) else { return }
+        let isMultiplexer = TerminalTitleResolver.isMultiplexerCommand(activeCommand)
+        guard activityMachine.handleAlternateScreenChanged(
+            alternateScreen,
+            hasKittyFlags: hasKittyFlags,
+            isMultiplexerCommand: isMultiplexer
+        ) else { return }
+        lastScreenProbeAt = nil
         if !alternateScreen {
             busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
+            progressTimeoutToken = UUID(); progressTimeoutTask?.cancel(); progressTimeoutTask = nil
             if !activeCommand.isEmpty { activeCommand = "" }
             schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 180)
         }
@@ -198,64 +238,33 @@ extension SSHTerminalSession {
         if !isPresented && hasStarted && !hasUnreadOutput {
             hasUnreadOutput = true
         }
+        let now = ContinuousClock.now
+        let screenUpdate = refreshScreenActivitySignal(force: false, now: now)
         let term = terminal.getTerminal()
         let burst = activityMachine.evaluateOutputBurst(
             byteCount: byteCount,
             alternateScreen: alternateScreen,
             hasKittyFlags: !term.keyboardEnhancementFlags.isEmpty,
-            lastUserTypingAt: terminal.lastUserTypingAt
+            lastUserTypingAt: terminal.lastUserTypingAt,
+            now: now
         )
-        if burst.modeChangedBeforeEchoCheck || burst.streamingActivated {
-            reconcileActivityTransition()
+        if screenUpdate.changed || screenUpdate.explicitIdleAfterBusy
+            || burst.modeChangedBeforeEchoCheck || burst.streamingActivated {
+            reconcileActivityTransition(explicitIdleAfterBusy: screenUpdate.explicitIdleAfterBusy)
         } else {
             syncActivityMachineToTabState()
         }
-        guard !burst.ignoredKeystrokeEcho, burst.shouldMonitorQuiet, streamQuietTask == nil else { return }
-
-        let token = UUID()
-        streamQuietToken = token
-        streamQuietTask = Task { @MainActor [weak self] in
-            defer {
-                if let self, self.streamQuietToken == token {
-                    self.streamQuietTask = nil
-                }
-            }
-            while let self, !Task.isCancelled, self.streamQuietToken == token {
-                let quietDeadline = self.activityMachine.lastOutputActivityAt + self.activityMachine.quietWindowDuration
-                let now = ContinuousClock.now
-                if now >= quietDeadline { break }
-                do { try await Task.sleep(for: quietDeadline - now) } catch { return }
-            }
-            guard let self, !Task.isCancelled, self.streamQuietToken == token else { return }
-            if self.isStreamingOutput { self.isStreamingOutput = false }
-            let nowAlt = self.terminal.isAlternateScreen
-            if self.inAlternateScreen != nowAlt { self.inAlternateScreen = nowAlt }
-            let currentTerm = self.terminal.getTerminal()
-            let tuiModesOff = currentTerm.keyboardEnhancementFlags.isEmpty
-                && !self.terminal.isCursorHidden
-                && currentTerm.mouseMode == .off
-                && self.oscTitleHint == .none
-            if !nowAlt, tuiModesOff, self.looksLikeIdlePromptBeforeCursor() {
-                let shouldResetToShell = (self.foregroundMode != .interactiveCLI)
-                    || TerminalDirectoryTracker.looksLikeShellPromptReturnBeforeCursor(in: self.terminal)
-                if shouldResetToShell {
-                    self.foregroundMode = .shellPrompt
-                    if !self.activeCommand.isEmpty { self.activeCommand = "" }
-                    self.activityMachine.hasExplicitConversationTitle = false
-                    self.activityMachine.enteredInteractiveCLISession = false
-                    if self.shouldLiveSyncDirectory?() == true {
-                        self.schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 40)
-                    }
-                }
-            }
-            self.reconcileActivityTransition()
+        guard !burst.ignoredKeystrokeEcho, burst.shouldMonitorQuiet || activityMachine.needsQuietMonitoring else {
+            return
         }
+        ensureStreamQuietMonitorRunning()
     }
 
     func handleInterruptSent() {
         guard !terminal.isAlternateScreen else { return }
         if foregroundMode == .interactiveCLI {
             busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
+            progressTimeoutToken = UUID(); progressTimeoutTask?.cancel(); progressTimeoutTask = nil
             activityMachine.handleInterruptInInteractiveCLI()
             reconcileActivityTransition()
         } else {
@@ -269,12 +278,14 @@ extension SSHTerminalSession {
 
     func recordSubmittedCommandLine(_ echoedRow: String) {
         let isInteractiveSession = (foregroundMode == .interactiveCLI && !terminal.isAlternateScreen)
-            || (terminal.isAlternateScreen && (activityMachine.enteredInteractiveCLISession || oscTitleHint != .none))
+            || (terminal.isAlternateScreen && (activityMachine.enteredInteractiveCLISession || activityMachine.altScreenAICLIActive || oscTitleHint != .none))
         if isInteractiveSession {
-            activityMachine.lastInteractiveSubmitAt = .now
-            activityMachine.lastCommandSubmittedAt = .now
-            activityMachine.lastExplicitIdleTitleAt = nil
             let parsed = Self.extractInteractiveCLIPromptTopic(fromEchoedRow: echoedRow)
+            let startsTurn = !parsed.isSessionReset && TerminalTitleResolver.interactivePromptStartsTurn(
+                fromEchoedRow: echoedRow,
+                isWaitingApproval: activityMachine.screenSignal == .aiWaitingApproval
+            )
+            activityMachine.recordInteractivePromptSubmitted(startsTurn: startsTurn)
             if parsed.isSessionReset {
                 activityMachine.enteredInteractiveCLISession = true
                 activityMachine.hasExplicitConversationTitle = false
@@ -288,6 +299,9 @@ extension SSHTerminalSession {
                 }
             }
             reconcileActivityTransition()
+            if startsTurn {
+                ensureStreamQuietMonitorRunning()
+            }
             return
         }
 
@@ -316,7 +330,6 @@ extension SSHTerminalSession {
             if Self.isInteractiveCLICommand(rawCmd) {
                 activityMachine.enteredInteractiveCLISession = true
                 foregroundMode = .interactiveCLI
-                activityMachine.lastInteractiveSubmitAt = .now
             } else {
                 activityMachine.enteredInteractiveCLISession = false
                 foregroundMode = .batchCommand

@@ -38,22 +38,40 @@ enum TerminalTitleResolver {
         if v == 0x2733 || v == 0x2731 || v == 0x25C7 || v == 0x270B {
             return .idle
         }
-        // Leading Busy AI Glyph (`◐`..`◕`, `◴`..`◷`, Braille `U+2800...U+28FF`, `✦`, `✧`, `✶`, `✻`, `✽`, `✢`, `⏳`, `⌛`, `🔄`, `⏲`)
+        // Leading Busy AI Glyph (`◐`..`◕`, `◰`..`◷`, Braille `U+2801...U+28FF`, `✦`, `✧`, `✶`, `✻`, `✽`, `✢`, `⏳`, `⌛`, `🔄`, `⏲`)
         if (0x25D0...0x25D5).contains(v)
-            || (0x25F4...0x25F7).contains(v)
-            || (0x2800...0x28FF).contains(v)
+            || (0x25F0...0x25F7).contains(v)
+            || (0x2801...0x28FF).contains(v)
             || v == 0x2726 || v == 0x2727 || v == 0x2736 || v == 0x273B || v == 0x273D || v == 0x2722
             || v == 0x23F3 || v == 0x231B || v == 0x1F504 || v == 0x23F2 {
             return .busy
         }
-        if rawBody.contains(" - Ready") || rawBody.contains("Action Required") {
+        let lowerBody = rawBody.lowercased()
+        let idlePhrases = [
+            " - ready", "— ready", "action required",
+            "waiting for input", "waiting for approval", "needs approval"
+        ]
+        if idlePhrases.contains(where: { lowerBody.contains($0) }) {
             return .idle
         }
-        let lowerBody = rawBody.lowercased()
-        if lowerBody.contains("working...") || lowerBody.contains("working…") {
+        let busyPhrases = [
+            "working...", "working…", " - working", "— working",
+            "thinking...", "thinking…", " - thinking", "— thinking",
+            "running...", "running…", " - running", "— running",
+            "generating...", "generating…"
+        ]
+        if busyPhrases.contains(where: { lowerBody.contains($0) }) {
             return .busy
         }
         return .none
+    }
+
+    static func isMultiplexerCommand(_ rawCommand: String) -> Bool {
+        let trimmed = rawCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let firstToken = String(trimmed.split(whereSeparator: \.isWhitespace).first ?? Substring(trimmed))
+        let base = (firstToken as NSString).lastPathComponent.lowercased()
+        return base == "tmux" || base == "screen" || base == "zellij"
     }
 
     static func stripLeadingCLISpinnerPrefix(_ raw: String) -> String {

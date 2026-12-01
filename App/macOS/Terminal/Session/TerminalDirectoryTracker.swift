@@ -169,23 +169,28 @@ final class TerminalDirectoryTracker {
         term.getActiveLine(row: screenRow)
     }
 
-    static func extractCurrentCursorPromptDirectory(from terminal: SSHShellView) -> String? {
-        let term = terminal.getTerminal()
+    private static func promptPrefixBeforeCursor(in term: Terminal) -> String? {
         let col = max(0, term.buffer.x)
-        guard col > 0 else { return nil }
-        let fullRow = activeScreenLine(term, screenRow: term.buffer.y)?
-            .translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
-        let prefix = String(fullRow.prefix(min(fullRow.count, col + 1)))
+        guard col > 0, let line = activeScreenLine(term, screenRow: term.buffer.y) else { return nil }
+        let raw = line.translateToString(
+            trimRight: true,
+            startCol: 0,
+            endCol: col,
+            skipNullCellsFollowingWide: true
+        )
+        let cleaned = String(raw.unicodeScalars.filter { $0.value != 0 })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    static func extractCurrentCursorPromptDirectory(from terminal: SSHShellView) -> String? {
+        guard let prefix = promptPrefixBeforeCursor(in: terminal.getTerminal()) else { return nil }
         return extractDirectoryFromPromptPrefix(prefix)
     }
 
     static func looksLikeIdlePromptBeforeCursor(in terminal: SSHShellView) -> Bool {
         let term = terminal.getTerminal()
-        let col = max(0, term.buffer.x)
-        guard col > 0 else { return false }
-        let fullRow = activeScreenLine(term, screenRow: term.buffer.y)?
-            .translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
-        let prefix = String(fullRow.prefix(min(fullRow.count, col + 1))).trimmingCharacters(in: .whitespaces)
+        guard let prefix = promptPrefixBeforeCursor(in: term) else { return false }
         guard let last = prefix.last,
               (last == "$" || last == "#" || last == "%" || last == "❯" || last == "➜" || last == ">" || last == "λ" || last == "›") else {
             return false
@@ -204,11 +209,7 @@ final class TerminalDirectoryTracker {
 
     static func looksLikeShellPromptReturnBeforeCursor(in terminal: SSHShellView) -> Bool {
         let term = terminal.getTerminal()
-        let col = max(0, term.buffer.x)
-        guard col > 0 else { return false }
-        let fullRow = activeScreenLine(term, screenRow: term.buffer.y)?
-            .translateToString(trimRight: false, skipNullCellsFollowingWide: true) ?? ""
-        let prefix = String(fullRow.prefix(min(fullRow.count, col + 1))).trimmingCharacters(in: .whitespaces)
+        guard let prefix = promptPrefixBeforeCursor(in: term) else { return false }
         guard let last = prefix.last else { return false }
         if last == "$" || last == "%" {
             return true

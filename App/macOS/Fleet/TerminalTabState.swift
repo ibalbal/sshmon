@@ -22,6 +22,7 @@ final class TerminalTabState {
     var foregroundMode: SSHTerminalSession.ForegroundContextMode = .shellPrompt
     var oscTitleHint: SSHTerminalSession.OSCTitleActivityHint = .none
     var oscProgressBusy = false
+    var activityState: SSHTerminalSession.TabActivityState = .unstarted
     var latencyMilliseconds: Int?
     var meshLinkType: MeshLinkType = .disconnected
 }

@@ -68,6 +68,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             if canvasState.hasStarted != hasStarted {
                 canvasState.hasStarted = hasStarted
             }
+            if hasStarted != oldValue {
+                publishResolvedActivityState()
+            }
         }
     }
     var inputFocused = false
@@ -121,6 +124,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         set {
             activityMachine.isStreamingOutput = newValue
             if tabState.isStreamingOutput != newValue { tabState.isStreamingOutput = newValue }
+            publishResolvedActivityState()
         }
     }
     var inAlternateScreen: Bool {
@@ -128,6 +132,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         set {
             activityMachine.inAlternateScreen = newValue
             if tabState.inAlternateScreen != newValue { tabState.inAlternateScreen = newValue }
+            publishResolvedActivityState()
         }
     }
     var hasUnreadOutput: Bool {
@@ -143,6 +148,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         set {
             activityMachine.foregroundMode = newValue
             if tabState.foregroundMode != newValue { tabState.foregroundMode = newValue }
+            publishResolvedActivityState()
         }
     }
     var oscTitleHint: OSCTitleActivityHint {
@@ -150,6 +156,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         set {
             activityMachine.oscTitleHint = newValue
             if tabState.oscTitleHint != newValue { tabState.oscTitleHint = newValue }
+            publishResolvedActivityState()
         }
     }
     var oscProgressBusy: Bool {
@@ -157,6 +164,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         set {
             activityMachine.oscProgressBusy = newValue
             if tabState.oscProgressBusy != newValue { tabState.oscProgressBusy = newValue }
+            publishResolvedActivityState()
         }
     }
     var latencyMilliseconds: Int? {
@@ -194,6 +202,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     }
     @ObservationIgnored let directoryTracker = TerminalDirectoryTracker()
     @ObservationIgnored var activityMachine = TerminalActivityStateMachine()
+    @ObservationIgnored var lastScreenProbeAt: ContinuousClock.Instant?
 
     @ObservationIgnored var streamQuietTask: Task<Void, Never>?
     @ObservationIgnored var streamQuietToken = UUID()
@@ -405,13 +414,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var tabServerTitle: String { cleanLabel(server.displayName) }
 
     var tabActivityState: TabActivityState {
-        var machine = activityMachine
-        machine.foregroundMode = foregroundMode
-        machine.oscTitleHint = oscTitleHint
-        machine.oscProgressBusy = oscProgressBusy
-        machine.isStreamingOutput = isStreamingOutput
-        machine.inAlternateScreen = inAlternateScreen
-        return machine.resolveActivityState(status: status, hasStarted: hasStarted)
+        tabState.activityState
     }
 
     func setSimulatedLatencyForTesting(_ ms: Int?) { latencyMilliseconds = ms }
