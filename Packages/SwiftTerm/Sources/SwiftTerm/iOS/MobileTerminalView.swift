@@ -528,8 +528,15 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
 
     public func scrollToBottom() {
         isScrollbackLocked = false
-        terminal.userScrolling = false
-        terminal.buffer.yDisp = terminal.buffer.yBase
+        terminal.scrollToBottom()
+        notifyScrollState()
+        setNeedsDisplay()
+    }
+
+    public func resetModesPreservingHistory() {
+        clearSelection()
+        isScrollbackLocked = false
+        terminal.resetTransientModes()
         notifyScrollState()
         setNeedsDisplay()
     }
@@ -699,9 +706,10 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         ctx.setFillColor(defaultBackgroundColor.cgColor)
         ctx.fill(bounds)
 
+        let displayBuffer = terminal.displayBuffer
         let rows = terminal.rows
         let cols = terminal.cols
-        let yDisp = terminal.buffer.yDisp
+        let yDisp = displayBuffer.yDisp
 
         for row in 0..<rows {
             let rowY = verticalInset + CGFloat(row) * cellHeight
@@ -768,10 +776,10 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         }
 
         // Pass 3: Cursor rendering (when visible in viewport)
-        let cursorBufferRow = terminal.buffer.yBase + terminal.buffer.y
+        let cursorBufferRow = displayBuffer.yBase + displayBuffer.y
         let visibleCursorRow = cursorBufferRow - yDisp
-        if !terminal.cursorHidden && visibleCursorRow >= 0 && visibleCursorRow < rows {
-            let curCol = min(max(0, terminal.buffer.x), max(0, cols - 1))
+        if !terminal.isCursorHidden && visibleCursorRow >= 0 && visibleCursorRow < rows {
+            let curCol = min(max(0, displayBuffer.x), max(0, cols - 1))
             let cx = horizontalInset + CGFloat(curCol) * cellWidth
             let cy = verticalInset + CGFloat(visibleCursorRow) * cellHeight
             let curRect = CGRect(x: cx, y: cy, width: cellWidth, height: cellHeight)

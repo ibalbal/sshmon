@@ -1,8 +1,7 @@
 //
 //  MacCaretView.swift
-//  
-// Implements the caret in the Mac caret view
-// TODO: looks like I can kill sub now. unless it can be used to draw a border when out of focus
+//
+//  Implements the cursor view for CoreGraphics rendering on macOS.
 //
 //  Created by Miguel de Icaza on 3/20/20.
 //
@@ -13,27 +12,30 @@ import AppKit
 import CoreText
 import CoreGraphics
 
-// The CaretView is used to show the cursor
-class CaretView: NSView, CALayerDelegate {
+/// Renders the terminal cursor in CoreGraphics mode.
+/// Kept permanently mounted as a subview of `TerminalView`; visibility is controlled via `isHidden`.
+class CaretView: NSView {
     weak var terminal: TerminalView?
     var ctline: CTLine?
     var bgColor: CGColor
     var tracksFocus = true
+
     private var lastCharData: CharData?
     private var lastRenderedCharacter: Character?
     private var lastRenderedAttribute: Attribute?
     private var lastRenderedCaretColor: NSColor?
     private var lastRenderedTextColor: NSColor?
-    
-    public init (frame: CGRect, cursorStyle: CursorStyle, terminal: TerminalView)
-    {
+
+    private static let blinkAnimationKey = #keyPath(CALayer.opacity)
+
+    public init(frame: CGRect, cursorStyle: CursorStyle, terminal: TerminalView) {
         self.terminal = terminal
         style = cursorStyle
         bgColor = caretColor.cgColor
         ctline = CTLineCreateWithAttributedString(NSAttributedString(string: " "))
         super.init(frame: frame)
         wantsLayer = true
-
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
         updateView()
     }
 
@@ -41,12 +43,58 @@ class CaretView: NSView, CALayerDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // Enable transparency support for the cursor (matches iOS behavior)
+    override var isOpaque: Bool { false }
+
     override func makeBackingLayer() -> CALayer {
         let layer = super.makeBackingLayer()
         layer.isOpaque = false
         layer.backgroundColor = NSColor.clear.cgColor
+        layer.actions = [
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "contents": NSNull(),
+            "hidden": NSNull(),
+            "opacity": NSNull()
+        ]
         return layer
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor {
+            layer?.contentsScale = scale
+        }
+        setNeedsDisplay(bounds)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        bgColor = caretColor.cgColor
+        invalidateCachedText()
+        setNeedsDisplay(bounds)
+    }
+
+    private var resolvedHasFocus: Bool {
+        tracksFocus ? (terminal?.hasFocus ?? true) : true
+    }
+
+    private var isBlinkStyle: Bool {
+        switch style {
+        case .blinkUnderline, .blinkBlock, .blinkBar:
+            return true
+        case .steadyBar, .steadyBlock, .steadyUnderline:
+            return false
+        }
+    }
+
+    private var shouldBlinkNow: Bool {
+        guard isBlinkStyle, !isHidden, resolvedHasFocus else {
+            return false
+        }
+        if let window {
+            return window.occlusionState.contains(.visible)
+        }
+        return false
     }
 
     func invalidateCachedText() {
@@ -58,8 +106,8 @@ class CaretView: NSView, CALayerDelegate {
             rebuildBlockTextIfNeeded(ch: ch)
         }
     }
-    
-    func setText (ch: CharData) {
+
+    func setText(ch: CharData) {
         lastCharData = ch
         if ctline == nil {
             ctline = CTLineCreateWithAttributedString(NSAttributedString(string: " "))
@@ -84,59 +132,65 @@ class CaretView: NSView, CALayerDelegate {
         lastRenderedAttribute = ch.attribute
         lastRenderedCaretColor = caretColor
         lastRenderedTextColor = resolvedTextColor
-        let res = NSAttributedString (
-            string: String (character),
+        let res = NSAttributedString(
+            string: String(character),
             attributes: terminal?.getAttributedValue(ch.attribute, usingFg: caretColor, andBg: resolvedTextColor))
         ctline = CTLineCreateWithAttributedString(res)
-
         setNeedsDisplay(bounds)
     }
-    
+
     var style: CursorStyle {
         didSet {
-            updateCursorStyle ()
+            if style != oldValue {
+                updateCursorStyle()
+            }
         }
     }
-    
-    func updateCursorStyle () {
+
+    func updateCursorStyle() {
         if (style == .steadyBlock || style == .blinkBlock), let ch = lastCharData {
             rebuildBlockTextIfNeeded(ch: ch)
         }
-        switch style {
-        case .blinkUnderline, .blinkBlock, .blinkBar:
-            if !isHidden {
+        if shouldBlinkNow {
+            if layer?.animation(forKey: Self.blinkAnimationKey) == nil {
                 updateAnimation(to: true)
-            } else {
-                disableAnimations()
             }
-        case .steadyBar, .steadyBlock, .steadyUnderline:
-            updateAnimation(to: false)
+        } else {
+            disableAnimations()
         }
-        updateView ()
+        updateView()
     }
-    
-    func updateAnimation (to: Bool) {
-        layer?.removeAllAnimations()
-        self.layer?.opacity = 1
-        if to {
-            let anim = CABasicAnimation.init(keyPath: #keyPath (CALayer.opacity))
-            anim.duration = 0.7
-            anim.autoreverses = true
-            anim.repeatCount = Float.infinity
-            anim.fromValue = NSNumber (floatLiteral: 1)
-            anim.toValue = NSNumber (floatLiteral: 0)
-            anim.timingFunction = CAMediaTimingFunction (name: .easeIn)
-            layer?.add(anim, forKey: #keyPath (CALayer.opacity))
+
+    /// Resets the cursor blink phase to solid-visible immediately (e.g. on typing or cursor move).
+    func resetBlinkPhase() {
+        if shouldBlinkNow {
+            updateAnimation(to: true)
+        } else {
+            disableAnimations()
         }
     }
-    
-    func disableAnimations () {
-        layer?.removeAllAnimations()
+
+    func updateAnimation(to enabled: Bool) {
+        layer?.removeAnimation(forKey: Self.blinkAnimationKey)
+        layer?.opacity = 1
+        if enabled {
+            let anim = CAKeyframeAnimation(keyPath: Self.blinkAnimationKey)
+            anim.values = [1.0, 1.0, 0.0, 0.0, 1.0]
+            anim.keyTimes = [0.0, 0.45, 0.55, 0.90, 1.0]
+            anim.duration = 1.2
+            anim.repeatCount = .infinity
+            anim.isRemovedOnCompletion = false
+            layer?.add(anim, forKey: Self.blinkAnimationKey)
+        }
+    }
+
+    func disableAnimations() {
+        layer?.removeAnimation(forKey: Self.blinkAnimationKey)
         layer?.opacity = 1
     }
-    
+
     public var defaultCaretColor = NSColor.selectedControlColor
-    
+
     public var caretColor: NSColor = NSColor.selectedControlColor {
         didSet {
             bgColor = caretColor.cgColor
@@ -161,25 +215,24 @@ class CaretView: NSView, CALayerDelegate {
 
     public var focused: Bool = false {
         didSet {
-            updateView()
+            updateCursorStyle()
         }
     }
 
     func updateView() {
         setNeedsDisplay(bounds)
     }
-    
-    func draw(_ layer: CALayer, in context: CGContext) {
-        drawCursor (in: context, hasFocus: tracksFocus ? (terminal?.hasFocus ?? true) : true)
-    }
-    
+
     override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else {
+            return
+        }
+        drawCursor(in: context, hasFocus: resolvedHasFocus)
     }
-    
+
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // we do not want to steal hits, let the terminal view take them
+        // Never steal pointer events from the parent terminal view.
         return nil
     }
 }
 #endif
-

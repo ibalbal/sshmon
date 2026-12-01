@@ -95,9 +95,12 @@ public class LocalProcess {
     
     var io: DispatchIO?
     private var readSource: DispatchSourceRead?
+    private var readSourceSuspended = false
 
     private let usesMainQueue: Bool
     private let maxCoalescedDeliveryBytes = 262_144
+    private let maxPendingReadBytes = 2 * 1024 * 1024
+    private let lowWaterPendingReadBytes = 512 * 1024
     private let pendingTimeSliceNs: UInt64 = 8_000_000
     private var pendingBytes: [UInt8] = []
     private var pendingReadOffset: Int = 0
@@ -128,6 +131,37 @@ public class LocalProcess {
         self.usesMainQueue = self.dispatchQueue === DispatchQueue.main
     }
 
+    private func suspendReadSourceLocked() {
+        guard !readSourceSuspended, let source = readSource else { return }
+        readSourceSuspended = true
+        source.suspend()
+    }
+
+    private func resumeReadSourceLocked() {
+        guard readSourceSuspended, let source = readSource else {
+            readSourceSuspended = false
+            return
+        }
+        readSourceSuspended = false
+        source.resume()
+    }
+
+    private func cancelReadSourceSafely() {
+        pendingLock.lock()
+        let source = readSource
+        let wasSuspended = readSourceSuspended
+        readSource = nil
+        readSourceSuspended = false
+        pendingLock.unlock()
+
+        if let source {
+            if wasSuspended {
+                source.resume()
+            }
+            source.cancel()
+        }
+    }
+
     private func enqueueReceivedData(_ bytes: [UInt8]) {
         guard !bytes.isEmpty else { return }
         pendingLock.lock()
@@ -139,6 +173,10 @@ public class LocalProcess {
             pendingReadOffset = 0
         }
         pendingBytes.append(contentsOf: bytes)
+        let unread = pendingBytes.count - pendingReadOffset
+        if unread >= maxPendingReadBytes {
+            suspendReadSourceLocked()
+        }
         let shouldSchedule = !pendingScheduled
         if shouldSchedule {
             pendingScheduled = true
@@ -165,10 +203,17 @@ public class LocalProcess {
                     pendingBytes.removeAll(keepingCapacity: true)
                     pendingReadOffset = 0
                 }
+                let remaining = pendingBytes.count - pendingReadOffset
+                if readSourceSuspended && remaining <= lowWaterPendingReadBytes {
+                    resumeReadSourceLocked()
+                }
             } else {
                 pendingBytes.removeAll(keepingCapacity: true)
                 pendingReadOffset = 0
                 pendingScheduled = false
+                if readSourceSuspended {
+                    resumeReadSourceLocked()
+                }
                 pendingLock.unlock()
                 return
             }
@@ -182,6 +227,34 @@ public class LocalProcess {
                 }
                 return
             }
+        }
+    }
+
+    private func flushPendingReceivedDataSynchronously() {
+        while true {
+            let batch: [UInt8]
+            pendingLock.lock()
+            let available = pendingBytes.count - pendingReadOffset
+            if available > 0 {
+                let take = min(available, maxCoalescedDeliveryBytes)
+                batch = Array(pendingBytes[pendingReadOffset..<(pendingReadOffset + take)])
+                pendingReadOffset += take
+                if pendingReadOffset >= pendingBytes.count {
+                    pendingBytes.removeAll(keepingCapacity: true)
+                    pendingReadOffset = 0
+                }
+            } else {
+                pendingBytes.removeAll(keepingCapacity: true)
+                pendingReadOffset = 0
+                pendingScheduled = false
+                if readSourceSuspended {
+                    resumeReadSourceLocked()
+                }
+                pendingLock.unlock()
+                return
+            }
+            pendingLock.unlock()
+            delegate?.dataReceived(slice: batch[...])
         }
     }
     
@@ -443,8 +516,7 @@ public class LocalProcess {
         if running {
             childStopped(cancelProcessMonitor: false)
         }
-        readSource?.cancel()
-        readSource = nil
+        cancelReadSourceSafely()
     }
 
     func childProcessRead (done: Bool, data: DispatchData?, errno: Int32) {
@@ -477,8 +549,7 @@ public class LocalProcess {
 #endif
 
     deinit {
-        readSource?.cancel()
-        readSource = nil
+        cancelReadSourceSafely()
 #if os(macOS)
         childMonitor?.cancel()
         childMonitor = nil
@@ -487,6 +558,7 @@ public class LocalProcess {
 
     func processTerminated ()
     {
+        flushPendingReceivedDataSynchronously()
         var n: Int32 = 0
         waitpid (shellPid, &n, WNOHANG)
         delegate?.processTerminated(self, exitCode: n)
@@ -659,7 +731,10 @@ public class LocalProcess {
             source.setCancelHandler {
                 close(fdToClose)
             }
+            pendingLock.lock()
             self.readSource = source
+            self.readSourceSuspended = false
+            pendingLock.unlock()
             source.resume()
         }
     }
@@ -677,8 +752,7 @@ public class LocalProcess {
         slaveFd = -1
         #endif
 
-        readSource?.cancel()
-        readSource = nil
+        cancelReadSourceSafely()
         io?.close()
         io = nil
         childfd = -1

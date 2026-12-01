@@ -100,6 +100,13 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         set {
             caretView.tracksFocus = newValue
+            caretView.updateCursorStyle()
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleCursorStateChanged(resetBlink: false)
+                queueMetalDisplay()
+            }
+            #endif
         }
     }
 
@@ -119,18 +126,41 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
 
     var debug: TerminalDebugView?
-    var pendingDisplay: Bool = false
-    var displayWorkItem: DispatchWorkItem?
-    var coalesceWindowStartNs: UInt64 = 0
-    var pendingFrameHasErase: Bool = false
-    var completedSyncFrameInFeed: Bool = false
+    let displayScheduler = TerminalDisplayScheduler()
+    var pendingDisplay: Bool {
+        get { displayScheduler.pendingDisplay }
+        set { displayScheduler.pendingDisplay = newValue }
+    }
+    var displayWorkItem: DispatchWorkItem? {
+        get { displayScheduler.displayWorkItem }
+        set { displayScheduler.displayWorkItem = newValue }
+    }
+    var coalesceWindowStartNs: UInt64 {
+        get { displayScheduler.coalesceWindowStartNs }
+        set { displayScheduler.coalesceWindowStartNs = newValue }
+    }
+    var pendingFrameHasErase: Bool {
+        get { displayScheduler.pendingFrameHasErase }
+        set { displayScheduler.pendingFrameHasErase = newValue }
+    }
+    var completedSyncFrameInFeed: Bool {
+        get { displayScheduler.completedSyncFrameInFeed }
+        set { displayScheduler.completedSyncFrameInFeed = newValue }
+    }
     var isFeeding: Bool = false
     var committedViewport: CommittedViewportSnapshot?
-    var lastDisplayNanoseconds: UInt64 = 0
+    var lastDisplayNanoseconds: UInt64 {
+        get { displayScheduler.lastDisplayNanoseconds }
+        set { displayScheduler.lastDisplayNanoseconds = newValue }
+    }
     var lastAccessibilityNotificationNs: UInt64 = 0
     var rowRenderCache: [UInt64: CachedRowRenderEntry] = [:]
     var rowRenderCacheTick: UInt64 = 0
+    var renderPaletteVersion: UInt64 = 0
     private var isViewInLiveResize = false
+    private var lastBackingScaleFactor: CGFloat = 0
+    private weak var observedWindow: NSWindow?
+    private var windowObservers: [NSObjectProtocol] = []
 #if canImport(MetalKit)
     var metalView: MTKView?
     var metalRenderer: MetalTerminalRenderer?
@@ -277,7 +307,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
         let H = cellDimension.height
         let displayBuffer = terminal.displayBuffer
-        let maxYDisp = max(0, displayBuffer.lines.count - displayBuffer.rows)
+        let maxYDisp = max(0, displayBuffer.yBase)
         let maxTotalPx = CGFloat(maxYDisp) * H
         let currentTotalPx = CGFloat(displayBuffer.yDisp) * H + subRowPixelOffset
         let nextTotalPx = min(maxTotalPx, max(0, currentTotalPx - pixelDeltaY))
@@ -295,7 +325,8 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
         let oldYDisp = displayBuffer.yDisp
         let oldFrac = subRowPixelOffset
-        guard newYDisp != oldYDisp || abs(newFrac - oldFrac) > 1e-4 else {
+        let atLiveBottom = newYDisp >= maxYDisp && newFrac <= 0.01
+        guard newYDisp != oldYDisp || abs(newFrac - oldFrac) > 1e-4 || (atLiveBottom && terminal.isUserScrolling) else {
             if ended {
                 accessibility.invalidate()
             }
@@ -303,18 +334,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
 
         subRowPixelOffset = newFrac
-        if newYDisp != oldYDisp {
+        if atLiveBottom {
+            terminal.scrollToBottom()
+        } else {
             terminal.setViewYDisp(newYDisp)
+            terminal.userScrolling = (newYDisp < displayBuffer.yBase) || (newFrac > 0.01)
         }
-        terminal.userScrolling = (newYDisp < displayBuffer.yBase) || (newFrac > 0.01)
         terminal.clearUpdateRange()
 
-        displayWorkItem?.cancel()
-        displayWorkItem = nil
-        pendingDisplay = false
-        coalesceWindowStartNs = 0
-        pendingFrameHasErase = false
-        completedSyncFrameInFeed = false
+        displayScheduler.cancelPendingWork(clearEraseGuard: true)
 
         if newYDisp != oldYDisp && newYDisp + displayBuffer.rows > displayBuffer.yBase {
             captureCommittedViewport()
@@ -461,6 +489,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         mtkView.clearColor = resolvedMetalClearColor()
         mtkView.layer?.isOpaque = isOpaqueSurface
         mtkView.layer?.backgroundColor = isOpaqueSurface ? (_nativeBg?.cgColor ?? NSColor.black.cgColor) : NSColor.clear.cgColor
+        mtkView.layer?.contentsScale = backingScaleFactor()
     }
 
     private func updateMetalRenderer(enabled: Bool) throws {
@@ -474,6 +503,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             }
             let mtkView = MTKView(frame: bounds, device: device)
             mtkView.wantsLayer = true
+            mtkView.autoResizeDrawable = false
             mtkView.presentsWithTransaction = isInteractiveLiveResizeActive
             mtkView.layerContentsPlacement = .topLeft
             mtkView.layerContentsRedrawPolicy = .duringViewResize
@@ -506,6 +536,8 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             needsDisplay = false
             mtkView.setNeedsDisplay(mtkView.bounds)
         } else {
+            metalRenderer?.stopCursorBlinkTimer()
+            metalView?.delegate = nil
             metalView?.removeFromSuperview()
             metalView = nil
             metalRenderer = nil
@@ -526,27 +558,148 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         // Not used on Mac
     }
     
-    var becomeMainObserver, resignMainObserver: NSObjectProtocol?
-    
     deinit {
-        if let becomeMainObserver {
-            NotificationCenter.default.removeObserver (becomeMainObserver)
-        }
-        if let resignMainObserver {
-            NotificationCenter.default.removeObserver (resignMainObserver)
-        }
-        displayWorkItem?.cancel()
+        removeWindowObservers()
+        displayScheduler.cancelPendingWork(clearEraseGuard: true)
         progressReportTimer?.invalidate()
     }
-    
+
     func setupFocusNotification() {
-        becomeMainObserver = NotificationCenter.default.addObserver(forName: .init("NSWindowDidBecomeMainNotification"), object: nil, queue: nil) { [unowned self] notification in
-            self.caretView.updateCursorStyle()
+        rebindWindowObservers(to: window)
+    }
+
+    private func removeWindowObservers() {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
-        resignMainObserver = NotificationCenter.default.addObserver(forName: .init("NSWindowDidResignMainNotification"), object: nil, queue: nil) { [unowned self] notification in
-            self.caretView.disableAnimations()
-            self.caretView.updateView()
+        windowObservers.removeAll()
+        observedWindow = nil
+    }
+
+    private func rebindWindowObservers(to targetWindow: NSWindow?) {
+        if observedWindow === targetWindow && (!windowObservers.isEmpty || targetWindow == nil) {
+            return
         }
+        removeWindowObservers()
+        guard let targetWindow else { return }
+        observedWindow = targetWindow
+
+        let nc = NotificationCenter.default
+        let becomeKey = nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: targetWindow, queue: .main) { [weak self] _ in
+            self?.handleWindowKeyStateChanged(isKey: true)
+        }
+        let resignKey = nc.addObserver(forName: NSWindow.didResignKeyNotification, object: targetWindow, queue: .main) { [weak self] _ in
+            self?.handleWindowKeyStateChanged(isKey: false)
+        }
+        let occlusion = nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: targetWindow, queue: .main) { [weak self] _ in
+            guard let self, let win = self.window else { return }
+            let isVisible = win.occlusionState.contains(.visible)
+            self.handleWindowVisibilityChanged(isVisible: isVisible)
+        }
+        windowObservers = [becomeKey, resignKey, occlusion]
+    }
+
+    private func handleWindowKeyStateChanged(isKey: Bool) {
+        if isKey {
+            caretView?.updateCursorStyle()
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleCursorStateChanged(resetBlink: hasFocus)
+                if metalRenderer?.needsSurfaceRecovery == true {
+                    refreshDisplayForSurfaceActivation(forceFullRedraw: true)
+                } else {
+                    queueMetalDisplay()
+                }
+            }
+            #endif
+        } else {
+            caretView?.disableAnimations()
+            caretView?.updateView()
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleCursorStateChanged(resetBlink: false)
+                queueMetalDisplay()
+            }
+            #endif
+        }
+    }
+
+    private func handleWindowVisibilityChanged(isVisible: Bool) {
+        if isVisible {
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleWindowVisibilityChanged(isVisible: true)
+                let needsRecovery = metalRenderer?.needsSurfaceRecovery ?? false
+                refreshDisplayForSurfaceActivation(forceFullRedraw: needsRecovery)
+            } else {
+                caretView?.updateCursorStyle()
+            }
+            #else
+            caretView?.updateCursorStyle()
+            #endif
+        } else {
+            caretView?.disableAnimations()
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleWindowVisibilityChanged(isVisible: false)
+            }
+            #endif
+        }
+    }
+
+    func syncBackingScaleIfNeeded() {
+        let newScale = backingScaleFactor()
+        guard newScale > 0 else { return }
+        if lastBackingScaleFactor == 0 {
+            lastBackingScaleFactor = newScale
+            layer?.contentsScale = newScale
+            caretView?.layer?.contentsScale = newScale
+            return
+        }
+        guard abs(newScale - lastBackingScaleFactor) > 0.001 else { return }
+        lastBackingScaleFactor = newScale
+        layer?.contentsScale = newScale
+        caretView?.layer?.contentsScale = newScale
+        rowRenderCache.removeAll(keepingCapacity: true)
+        if cellDimension != nil {
+            cellDimension = computeFontDimensions()
+            _ = processSizeChange(newSize: bounds.size)
+            updateCaretView()
+            updateCursorPosition()
+        }
+        #if canImport(MetalKit)
+        if useMetalRenderer {
+            metalRenderer?.handleBackingPropertiesChanged()
+            markMetalDirtyRange(nil)
+            requestMetalDisplay()
+        } else {
+            setNeedsDisplay(bounds)
+        }
+        #else
+        setNeedsDisplay(bounds)
+        #endif
+    }
+
+    open override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        rebindWindowObservers(to: window)
+        if let window {
+            syncBackingScaleIfNeeded()
+            let isVisible = window.occlusionState.contains(.visible)
+            handleWindowVisibilityChanged(isVisible: isVisible)
+        } else {
+            caretView?.disableAnimations()
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleWindowVisibilityChanged(isVisible: false)
+            }
+            #endif
+        }
+    }
+
+    open override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        syncBackingScaleIfNeeded()
     }
 
     private func setupProgressBar() {
@@ -638,6 +791,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             _nativeFg = newValue
             terminal.foregroundColor = nativeForegroundColor.getTerminalColor ()
             rowRenderCache.removeAll(keepingCapacity: true)
+            renderPaletteVersion &+= 1
             settingFg = false
         }
     }
@@ -664,6 +818,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             syncMetalViewAppearance()
             #endif
             rowRenderCache.removeAll(keepingCapacity: true)
+            renderPaletteVersion &+= 1
             settingBg = false
         }
     }
@@ -695,6 +850,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// When true, block element (U+2580-U+259F) and box drawing (U+2500-U+257F) characters use custom rendering.
     public var customBlockGlyphs: Bool = true {
         didSet {
+            renderPaletteVersion &+= 1
             terminal.updateFullScreen()
             queuePendingDisplay()
         }
@@ -703,6 +859,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// When true, custom block/box glyphs use anti-aliasing instead of pixel-aligned edges.
     public var antiAliasCustomBlockGlyphs: Bool = false {
         didSet {
+            renderPaletteVersion &+= 1
             terminal.updateFullScreen()
             queuePendingDisplay()
         }
@@ -711,14 +868,28 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// Controls the color for the caret
     public var caretColor: NSColor {
         get { caretView.caretColor }
-        set { caretView.caretColor = newValue }
+        set {
+            caretView.caretColor = newValue
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                queueMetalDisplay()
+            }
+            #endif
+        }
     }
 
     /// Controls the color for the text in the caret when using a block cursor, if not set
     /// the cursor will render with the foreground color
     public var caretTextColor: NSColor? {
         get { caretView.caretTextColor }
-        set { caretView.caretTextColor = newValue }
+        set {
+            caretView.caretTextColor = newValue
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                queueMetalDisplay()
+            }
+            #endif
+        }
     }
 
     var _selectedTextBackgroundColor = NSColor.selectedTextBackgroundColor
@@ -730,6 +901,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         set {
             _selectedTextBackgroundColor = newValue
             rowRenderCache.removeAll(keepingCapacity: true)
+            renderPaletteVersion &+= 1
         }
     }
 
@@ -819,18 +991,21 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     open func bufferActivated(source: Terminal) {
         subRowPixelOffset = 0
+        committedViewport = nil
+        updateCursorPosition()
         updateScroller ()
+        #if canImport(MetalKit)
+        if useMetalRenderer {
+            markMetalDirtyRange(nil)
+        }
+        #endif
     }
 
     open func synchronizedOutputChanged(source: Terminal, active: Bool) {
+        displayScheduler.onSynchronizedOutputChanged(active: active)
         if active {
-            displayWorkItem?.cancel()
-            displayWorkItem = nil
-            pendingDisplay = false
-            completedSyncFrameInFeed = false
             return
         }
-        completedSyncFrameInFeed = true
         updateScroller()
         if !isFeeding {
             queuePendingDisplay()
@@ -884,6 +1059,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     public var linkHighlightMode: LinkHighlightMode = .hoverWithModifier {
         didSet {
             linkHighlightRange = nil
+            renderPaletteVersion &+= 1
             updateLinkHighlightTracking()
             terminal.updateFullScreen()
             queuePendingDisplay()
@@ -1005,12 +1181,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         defer { CATransaction.commit() }
 
         subRowPixelOffset = 0
-        displayWorkItem?.cancel()
-        displayWorkItem = nil
-        pendingDisplay = false
-        coalesceWindowStartNs = 0
-        pendingFrameHasErase = false
-        completedSyncFrameInFeed = false
+        displayScheduler.cancelPendingWork(clearEraseGuard: true)
 
         super.setFrameSize(newSize)
         updateScrollerFrame()
@@ -1047,8 +1218,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             return _hasFocus && (window?.isKeyWindow ?? true)
         }
         set {
+            let changed = _hasFocus != newValue
             _hasFocus = newValue
             caretView.focused = newValue
+            #if canImport(MetalKit)
+            if changed && useMetalRenderer {
+                metalRenderer?.handleCursorStateChanged(resetBlink: newValue)
+                queueMetalDisplay()
+            }
+            #endif
         }
     }
 
@@ -1060,7 +1238,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         if response {
             hasFocus = true
             caretView.updateCursorStyle()
+            caretView.resetBlinkPhase()
             terminal.setTerminalFocus(true)
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleCursorStateChanged(resetBlink: true)
+                queueMetalDisplay()
+            }
+            #endif
         }
         return response
     }
@@ -1071,6 +1256,12 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             caretView.disableAnimations()
             hasFocus = false
             terminal.setTerminalFocus(false)
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                metalRenderer?.handleCursorStateChanged(resetBlink: false)
+                queueMetalDisplay()
+            }
+            #endif
         }
         return response
     }
@@ -1244,6 +1435,11 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     private var kittyIsComposing = false
     private var markedTextStorage: NSAttributedString?
     private var markedSelectedRange: NSRange = NSRange(location: NSNotFound, length: 0)
+
+    var markedTextString: String? {
+        guard let marked = markedTextStorage, marked.length > 0 else { return nil }
+        return marked.string
+    }
 
     private func drawMarkedTextOverlay(in context: CGContext) {
         guard let marked = markedTextStorage, marked.length > 0, let caretView else { return }
@@ -1780,7 +1976,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         markedSelectedRange = NSRange(location: NSNotFound, length: 0)
         kittyIsComposing = false
         if hadMarked {
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                requestMetalDisplay()
+            } else {
+                needsDisplay = true
+            }
+            #else
             needsDisplay = true
+            #endif
         }
         if let rawText = resolvedText {
             let text = isPaste ? Self.sanitizePastedText(rawText) : rawText
@@ -1848,7 +2052,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             markedSelectedRange = NSRange(location: NSNotFound, length: 0)
             kittyIsComposing = false
         }
+        #if canImport(MetalKit)
+        if useMetalRenderer {
+            requestMetalDisplay()
+        } else {
+            needsDisplay = true
+        }
+        #else
         needsDisplay = true
+        #endif
     }
 
     private func kittyEncoder() -> KittyKeyboardEncoder {
@@ -2418,7 +2630,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         markedSelectedRange = NSRange(location: NSNotFound, length: 0)
         kittyIsComposing = false
         if hadMarked {
+            #if canImport(MetalKit)
+            if useMetalRenderer {
+                requestMetalDisplay()
+            } else {
+                needsDisplay = true
+            }
+            #else
             needsDisplay = true
+            #endif
         }
     }
     
@@ -3198,27 +3418,32 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     open func showCursor(source: Terminal) {
+        guard !terminal.isSynchronizedOutputActive else {
+            return
+        }
+        resetCursorBlink()
         #if canImport(MetalKit)
         if useMetalRenderer {
+            metalRenderer?.handleCursorStateChanged(resetBlink: true)
             queueMetalDisplay()
             return
         }
         #endif
-        if !terminal.isSynchronizedOutputActive {
-            queuePendingDisplay()
-        }
+        queuePendingDisplay()
     }
 
     open func hideCursor(source: Terminal) {
+        guard !terminal.isSynchronizedOutputActive else {
+            return
+        }
         #if canImport(MetalKit)
         if useMetalRenderer {
+            metalRenderer?.handleCursorStateChanged(resetBlink: false)
             queueMetalDisplay()
             return
         }
         #endif
-        if !terminal.isSynchronizedOutputActive {
-            queuePendingDisplay()
-        }
+        queuePendingDisplay()
     }
     
     open func cursorStyleChanged (source: Terminal, newStyle: CursorStyle) {
@@ -3226,6 +3451,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         updateCaretView()
         #if canImport(MetalKit)
         if useMetalRenderer {
+            metalRenderer?.handleCursorStateChanged(resetBlink: true)
             queueMetalDisplay()
         }
         #endif
@@ -3278,11 +3504,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     func ensureCaretIsVisible ()
     {
         let displayBuffer = terminal.displayBuffer
+        if terminal.isUserScrolling || displayBuffer.yDisp < displayBuffer.yBase || subRowPixelOffset > 0.01 {
+            scrollToBottom()
+            return
+        }
         let realCaret = displayBuffer.y + displayBuffer.yBase
         let viewportEnd = displayBuffer.yDisp + displayBuffer.rows
-        
-        if realCaret >= viewportEnd || realCaret < displayBuffer.yDisp || subRowPixelOffset > 0.01 {
-            scrollTo (row: displayBuffer.yBase)
+        if realCaret >= viewportEnd || realCaret < displayBuffer.yDisp {
+            scrollToBottom()
         }
     }
     

@@ -427,9 +427,8 @@ public final class Buffer {
     
     public var isCursorInViewPort : Bool {
         get {
-            let absoluteY = yBase + yDisp
-            let relativeY = absoluteY + yDisp
-            return relativeY >= 0 && relativeY < rows
+            let absoluteY = yBase + y
+            return absoluteY >= yDisp && absoluteY < yDisp + rows
         }
     }
     
@@ -531,7 +530,6 @@ public final class Buffer {
                     yBase = max (yBase - amountToTrim, 0)
                     yDisp = max (yDisp - amountToTrim, 0)
                     cursorAbsY = max (cursorAbsY - amountToTrim, 0)
-                    savedY = max (savedY - amountToTrim, 0)
                 }
 
                 lines.maxLength = newMaxLength
@@ -545,6 +543,7 @@ public final class Buffer {
 
             y = min(max(0, cursorAbsY - yBase), newRows - 1)
             savedX = min (savedX, newCols - 1)
+            savedY = min(max(0, savedY), newRows - 1)
             scrollTop = 0
         }
 
@@ -603,9 +602,11 @@ public final class Buffer {
                 let amountToTrim = lines.count - newMaxLength
                 if amountToTrim > 0 {
                     lines.trimStart(count: amountToTrim)
+                    if hasScrollback {
+                        linesTop += amountToTrim
+                    }
                     yBase = max(yBase - amountToTrim, 0)
                     yDisp = max(yDisp - amountToTrim, 0)
-                    savedY = max(savedY - amountToTrim, 0)
                     lastBufferStorage = (0, 0, 0, 0)
                 }
                 lines.maxLength = newMaxLength
@@ -966,7 +967,7 @@ public final class Buffer {
                 yDisp = min(max(0, oldYDisp - plan.removedBeforeYDisp), yBase)
             }
             y = min(max(0, newCursorAbsY - yBase), newRows - 1)
-            savedY = max (savedY - countRemovedSoFar, 0)
+            savedY = min(max(0, savedY), newRows - 1)
         } else if plan.cursorDeltaInsideBlock != 0 {
             let newCursorAbsY = max(0, min(lines.count - 1, oldCursorAbsY - plan.cursorDeltaInsideBlock))
             y = min(max(0, newCursorAbsY - yBase), newRows - 1)
@@ -1270,7 +1271,7 @@ public final class Buffer {
                 yDisp = min(max(0, origYDisp + addedAboveYDisp - trimmedFromTop), yBase)
             }
             self.y = min(max(0, finalCursorAbsY - yBase), newRows - 1)
-            savedY = min(max(0, savedY + countToInsert - trimmedFromTop), yBase + newRows - 1)
+            savedY = min(max(0, savedY), newRows - 1)
         } else if cursorDeltaInsideBlock != 0 {
             let finalCursorAbsY = max(0, min(lines.count - 1, origCursorAbsY + cursorDeltaInsideBlock))
             self.y = min(max(0, finalCursorAbsY - yBase), newRows - 1)

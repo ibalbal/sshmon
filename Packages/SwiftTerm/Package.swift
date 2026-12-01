@@ -7,7 +7,19 @@ let package = Package(
     name: "SwiftTerm",
     platforms: [.macOS(.v13), .iOS(.v17)],
     products: [.library(name: "SwiftTerm", targets: ["SwiftTerm"])],
-    targets: [.target(name: "SwiftTerm", path: ".", exclude: ["UPSTREAM.md", "Sources/SwiftTerm/Apple/Metal/Shaders.metal"],
-                      sources: ["Sources/SwiftTerm"], resources: [.copy("Resources/Shaders.metal.txt"), .copy("LICENSE")])],
+    targets: [
+        .target(
+            name: "SwiftTerm",
+            path: ".",
+            exclude: ["UPSTREAM.md", "Sources/SwiftTerm/Apple/Metal/Shaders.metal", "Tests"],
+            sources: ["Sources/SwiftTerm"],
+            resources: [.copy("Resources/Shaders.metal.txt"), .copy("LICENSE")]
+        ),
+        .testTarget(
+            name: "SwiftTermTests",
+            dependencies: ["SwiftTerm"],
+            path: "Tests/SwiftTermTests"
+        )
+    ],
     swiftLanguageVersions: [.v5]
 )

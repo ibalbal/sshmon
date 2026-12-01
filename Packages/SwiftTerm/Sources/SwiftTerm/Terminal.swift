@@ -334,6 +334,7 @@ open class Terminal {
     private var synchronizedOutputTimeoutItem: DispatchWorkItem?
     private var pendingDestructiveErase: Bool = false
     private var activeParseSlice: ArraySlice<UInt8>?
+    private var parseStartedInGroundState: Bool = true
 
     public internal(set) var lastUserInputNanoseconds: UInt64 = 0
 
@@ -347,6 +348,16 @@ open class Terminal {
 
     public var displayCursorHidden: Bool {
         synchronizedOutputActive ? synchronizedOutputCursorHidden : cursorHidden
+    }
+
+    /// Authoritative cursor-hidden state matching `displayCursorHidden`.
+    public var isCursorHidden: Bool {
+        displayCursorHidden
+    }
+
+    /// Read-only view of whether the viewport is currently scroll-locked in history.
+    public var isUserScrolling: Bool {
+        userScrolling
     }
 
     public func consumePendingDestructiveErase() -> Bool {
@@ -833,6 +844,12 @@ open class Terminal {
             altBuffer.clear ()
         }
         buffer = normalBuffer
+        if !userScrolling {
+            normalBuffer.yDisp = normalBuffer.yBase
+        } else {
+            normalBuffer.yDisp = min(max(0, normalBuffer.yDisp), normalBuffer.yBase)
+            userScrolling = normalBuffer.yDisp < normalBuffer.yBase
+        }
     }
     
     private func activateAltBuffer(fillAttr: Attribute?) {
@@ -1312,6 +1329,7 @@ open class Terminal {
                 }
             } else {
                 readingBuffer.putback (code)
+                updateRange(borrowing: buffer, buffer.y)
                 return
             }
 
@@ -1400,7 +1418,10 @@ open class Terminal {
                                     }
                                 }
                                 existingLine [lastx] = cd
-                                updateRange(borrowing: buffer, last.y)
+                                let relRow = last.y - buffer.yBase
+                                if relRow >= 0 && relRow < rows {
+                                    updateRange(borrowing: buffer, relRow)
+                                }
                                 continue
                             }
                         }
@@ -2539,7 +2560,7 @@ open class Terminal {
         if marginMode {
             if buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight {
                 let columnCount = buffer.marginRight-buffer.marginLeft+1
-                let rowCount = buffer.scrollBottom-buffer.scrollTop
+                let rowCount = max(0, buffer.scrollBottom - buffer.y)
                 for _ in 0..<p {
                     for i in (0..<rowCount).reversed() {
                         let src = buffer.lines [row+i]
@@ -3262,8 +3283,8 @@ open class Terminal {
     public func setCursorStyle (_ style: CursorStyle)
     {
         if options.cursorStyle != style {
-            tdel?.cursorStyleChanged(source: self, newStyle: style)
             options.cursorStyle = style
+            tdel?.cursorStyleChanged(source: self, newStyle: style)
         }
     }
     
@@ -3531,6 +3552,7 @@ open class Terminal {
     /* ! - CSI ! p   Soft terminal reset (DECSTR). */
     func cmdSoftReset ()
     {
+        endSynchronizedOutput()
         cursorHidden = false
         insertMode = false
         originMode = false
@@ -4895,7 +4917,7 @@ open class Terminal {
         if marginMode {
             if buffer.x >= buffer.marginLeft && buffer.x <= buffer.marginRight {
                 let columnCount = buffer.marginRight-buffer.marginLeft+1
-                let rowCount = buffer.scrollBottom-buffer.scrollTop
+                let rowCount = max(0, buffer.scrollBottom - buffer.y)
                 for _ in 0..<p {
                     for i in 0..<(rowCount) {
                         let src = buffer.lines [row+i+1]
@@ -5056,12 +5078,13 @@ open class Terminal {
     public func parse (buffer: ArraySlice<UInt8>)
     {
         let previousSlice = activeParseSlice
+        let previousStartedInGround = parseStartedInGroundState
         activeParseSlice = buffer
+        parseStartedInGroundState = (parser.currentState == .ground)
         defer {
             activeParseSlice = previousSlice
-            if previousSlice == nil && synchronizedOutputActive && synchronizedOutputBuffer == nil {
-                synchronizedOutputBuffer = snapshotBuffer(self.buffer)
-                synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
+            parseStartedInGroundState = previousStartedInGround
+            if previousSlice == nil && synchronizedOutputActive && synchronizedOutputTimeoutItem == nil {
                 scheduleSynchronizedOutputTimeout()
             }
         }
@@ -5249,13 +5272,17 @@ open class Terminal {
     /// for a soft reset see `softReset`
     public func resetToInitialState ()
     {
+        let wasCursorHidden = cursorHidden
         endSynchronizedOutput ()
         options.rows = rows
         options.cols = cols
-        let savedCursorHidden = cursorHidden
         setup (isReset: true)
         clearAllKittyImages()
-        cursorHidden = savedCursorHidden
+        cursorHidden = false
+        userScrolling = false
+        if wasCursorHidden {
+            tdel?.showCursor(source: self)
+        }
         refresh (startRow: 0, endRow: rows-1)
         syncScrollArea ()
     }
@@ -5572,7 +5599,10 @@ open class Terminal {
         if newCols == self.cols && newRows == self.rows {
             return
         }
-        endSynchronizedOutput ()
+        let hadSyncOutput = synchronizedOutputActive
+        if hadSyncOutput {
+            endSynchronizedOutput(notifyDelegate: false)
+        }
         let oldCols = self.cols
         resizeBuffers(newColumns: newCols, newRows: newRows)
         self.cols = newCols
@@ -5582,6 +5612,9 @@ open class Terminal {
         normalBuffer.setupTabStops (index: oldCols, tabStopWidth: tabStopWidth)
         altBuffer.setupTabStops (index: oldCols, tabStopWidth: tabStopWidth)
         refresh (startRow: 0, endRow: self.rows - 1)
+        if hadSyncOutput {
+            tdel?.synchronizedOutputChanged(source: self, active: false)
+        }
     }
     
     /**
@@ -5618,66 +5651,161 @@ open class Terminal {
         // This should call the viewport sync-scroll-area
     }
 
-    /// Checks whether the current synchronous `parse(buffer:)` chunk already closes DEC 2026
-    /// (`ESC [ ? 2 0 2 6 l`) cleanly outside OSC/DCS/APC strings, with no later unclosed `2026h`.
+    /// Checks whether the current synchronous `parse(buffer:)` chunk begins in `.ground` and
+    /// closes every DEC 2026 (`CSI ? ... 2026 h` / `l`, including compound params and 8-bit C1 CSI)
+    /// cleanly outside OSC/DCS/APC/PM/SOS strings.
     /// When true, no draw/scroll can observe intermediate state before `endSynchronizedOutput()`,
     /// so we can skip allocating a frozen display snapshot on single-chunk keystroke/TUI frames.
     private static func hasSelfContainedSyncEnd(in bytes: ArraySlice<UInt8>) -> Bool {
         let count = bytes.count
-        guard count >= 16 else { return false }
+        guard count >= 14 else { return false }
         let start = bytes.startIndex
         let end = bytes.endIndex
         var i = start
-        var inString = false
-        var lastBeginIdx = -1
-        var lastEndIdx = -1
+        var inOscString = false
+        var inOtherString = false
+        var sawBegin = false
+        var sawEnd = false
+        var syncActive = false
 
         while i < end {
             let b = bytes[i]
-            if inString {
-                if b == 0x07 { // BEL terminates OSC
-                    inString = false
+            if inOscString || inOtherString {
+                if inOscString && b == 0x07 { // BEL terminates OSC
+                    inOscString = false
                     i += 1
                     continue
                 }
-                if b == 0x1b, i + 1 < end, bytes[i + 1] == 0x5c { // ST: ESC backslash
-                    inString = false
-                    i += 2
+                if b == 0x9c || b == 0x18 || b == 0x1a { // C1 ST, CAN, SUB
+                    inOscString = false
+                    inOtherString = false
+                    i += 1
                     continue
+                }
+                if b == 0x1b {
+                    if i + 1 < end && bytes[i + 1] == 0x5c { // ST: ESC backslash
+                        inOscString = false
+                        inOtherString = false
+                        i += 2
+                        continue
+                    }
+                    // Lone ESC at end of buffer leaves string state uncertain
+                    if i + 1 >= end { return false }
                 }
                 i += 1
                 continue
             }
-            if b == 0x1b, i + 1 < end {
+
+            // C1 string initiators: DCS(0x90), SOS(0x98), OSC(0x9D), PM(0x9E), APC(0x9F)
+            if b == 0x9d {
+                inOscString = true
+                i += 1
+                continue
+            }
+            if b == 0x90 || b == 0x98 || b == 0x9e || b == 0x9f {
+                inOtherString = true
+                i += 1
+                continue
+            }
+
+            let isCsiStart: Bool
+            var csiCursor = i
+            if b == 0x9b {
+                isCsiStart = true
+                csiCursor = i + 1
+            } else if b == 0x1b {
+                guard i + 1 < end else { return false }
                 let next = bytes[i + 1]
-                // OSC (`]`), DCS (`P`), APC (`_`), PM (`^`), SOS (`X`)
-                if next == 0x5d || next == 0x50 || next == 0x5f || next == 0x5e || next == 0x58 {
-                    inString = true
+                if next == 0x5d { // OSC
+                    inOscString = true
                     i += 2
                     continue
                 }
-                // CSI `?2026h` / `?2026l` (8 bytes: 1B 5B 3F 32 30 32 36 68/6C)
-                if next == 0x5b, i + 7 < end,
-                   bytes[i + 2] == 0x3f,
-                   bytes[i + 3] == 0x32,
-                   bytes[i + 4] == 0x30,
-                   bytes[i + 5] == 0x32,
-                   bytes[i + 6] == 0x36 {
-                    let finalByte = bytes[i + 7]
-                    if finalByte == 0x68 {
-                        lastBeginIdx = i
-                        i += 8
-                        continue
-                    } else if finalByte == 0x6c {
-                        lastEndIdx = i
-                        i += 8
-                        continue
+                if next == 0x50 || next == 0x5f || next == 0x5e || next == 0x58 { // DCS, APC, PM, SOS
+                    inOtherString = true
+                    i += 2
+                    continue
+                }
+                if next == 0x5b {
+                    isCsiStart = true
+                    csiCursor = i + 2
+                } else {
+                    isCsiStart = false
+                }
+            } else {
+                isCsiStart = false
+            }
+
+            if isCsiStart {
+                guard csiCursor < end else { return false }
+                let isPrivateDec = (bytes[csiCursor] == 0x3f)
+                if isPrivateDec {
+                    csiCursor += 1
+                }
+                var has2026 = false
+                var currentParam = 0
+                var hasDigits = false
+                var hasIntermediate = false
+                var foundFinal: UInt8? = nil
+
+                while csiCursor < end {
+                    let c = bytes[csiCursor]
+                    if c >= 0x30 && c <= 0x39 {
+                        if currentParam <= 2026 {
+                            currentParam = currentParam * 10 + Int(c - 0x30)
+                        }
+                        hasDigits = true
+                        csiCursor += 1
+                    } else if c == 0x3b { // ';'
+                        if isPrivateDec && !hasIntermediate && hasDigits && currentParam == 2026 {
+                            has2026 = true
+                        }
+                        currentParam = 0
+                        hasDigits = false
+                        csiCursor += 1
+                    } else if c >= 0x20 && c <= 0x2f {
+                        hasIntermediate = true
+                        csiCursor += 1
+                    } else if c >= 0x40 && c <= 0x7e {
+                        if isPrivateDec && !hasIntermediate && hasDigits && currentParam == 2026 {
+                            has2026 = true
+                        }
+                        foundFinal = c
+                        csiCursor += 1
+                        break
+                    } else if c == 0x18 || c == 0x1a { // CAN / SUB aborts CSI
+                        csiCursor += 1
+                        break
+                    } else if c == 0x1b { // ESC restarts sequence
+                        break
+                    } else {
+                        // Other parameter bytes (e.g. ':' or private prefixes)
+                        hasIntermediate = true
+                        csiCursor += 1
                     }
                 }
+
+                guard let finalByte = foundFinal else {
+                    if csiCursor >= end { return false }
+                    i = csiCursor
+                    continue
+                }
+                if isPrivateDec && !hasIntermediate && has2026 {
+                    if finalByte == 0x68 { // 'h'
+                        sawBegin = true
+                        syncActive = true
+                    } else if finalByte == 0x6c { // 'l'
+                        sawEnd = true
+                        syncActive = false
+                    }
+                }
+                i = csiCursor
+                continue
             }
+
             i += 1
         }
-        return !inString && lastEndIdx >= 0 && lastEndIdx > lastBeginIdx
+        return !inOscString && !inOtherString && sawBegin && sawEnd && !syncActive
     }
 
     private func beginSynchronizedOutput ()
@@ -5689,6 +5817,7 @@ open class Terminal {
         }
         let skipSnapshotForSameFeed = !wasActive
             && synchronizedOutputBuffer == nil
+            && parseStartedInGroundState
             && activeParseSlice.map(Self.hasSelfContainedSyncEnd(in:)) == true
 
         if !synchronizedOutputActive {
@@ -5701,7 +5830,9 @@ open class Terminal {
             synchronizedOutputBuffer = snapshotBuffer(buffer)
             synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
         }
-        if !skipSnapshotForSameFeed {
+        // Monotonic hard timeout from initial `?2026h` entry: repeated `?2026h` frames must never
+        // extend the deadline indefinitely if a closing `?2026l` was lost.
+        if !skipSnapshotForSameFeed && synchronizedOutputTimeoutItem == nil {
             scheduleSynchronizedOutputTimeout()
         }
         if !wasActive {
@@ -5709,7 +5840,7 @@ open class Terminal {
         }
     }
 
-    private func endSynchronizedOutput ()
+    private func endSynchronizedOutput (notifyDelegate: Bool = true)
     {
         guard synchronizedOutputActive else {
             return
@@ -5727,10 +5858,12 @@ open class Terminal {
         if hadSnapshot || didScrollOrSwitch || getUpdateRange() == nil {
             refresh (startRow: 0, endRow: rows - 1)
         }
-        if hadSnapshot || didScrollOrSwitch {
-            tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        if notifyDelegate {
+            if hadSnapshot || didScrollOrSwitch {
+                tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+            }
+            tdel?.synchronizedOutputChanged(source: self, active: false)
         }
-        tdel?.synchronizedOutputChanged(source: self, active: false)
     }
 
     private func scheduleSynchronizedOutputTimeout ()
@@ -5753,10 +5886,98 @@ open class Terminal {
 
     func setViewYDisp (_ newValue: Int)
     {
-        buffer.yDisp = newValue
-        // Retain a manually inspected viewport while new output arrives.
-        userScrolling = newValue < buffer.yBase
-        synchronizedOutputBuffer?.yDisp = newValue
+        let clampedDisplay = max(0, min(newValue, displayBuffer.yBase))
+        if let syncBuf = synchronizedOutputBuffer {
+            syncBuf.yDisp = clampedDisplay
+            if clampedDisplay >= syncBuf.yBase {
+                buffer.yDisp = buffer.yBase
+                userScrolling = false
+            } else {
+                let distanceFromBottom = syncBuf.yBase - clampedDisplay
+                buffer.yDisp = max(0, buffer.yBase - distanceFromBottom)
+                userScrolling = buffer.yDisp < buffer.yBase
+            }
+        } else {
+            buffer.yDisp = clampedDisplay
+            // Retain a manually inspected viewport while new output arrives.
+            userScrolling = clampedDisplay < buffer.yBase
+        }
+    }
+
+    /// Atomically snaps the viewport to the live bottom and releases history scroll-lock,
+    /// safely reconciling both live and DEC 2026 synchronized-output snapshot buffers.
+    public func scrollToBottom ()
+    {
+        userScrolling = false
+        buffer.yDisp = buffer.yBase
+        if let syncBuf = synchronizedOutputBuffer {
+            syncBuf.yDisp = syncBuf.yBase
+        }
+    }
+
+    /// Resets transient VT/DEC/Kitty modes (DEC 2026 sync output, DECTCEM hidden cursor,
+    /// alternate screen, DECSTBM/DECLRMM scroll margins, origin mode, Kitty keyboard stack,
+    /// modifyOtherKeys, mouse/focus/bracketed-paste tracking, and parser state) and snaps
+    /// to the live bottom without wiping scrollback history.
+    public func resetTransientModes ()
+    {
+        let hadSyncOutput = synchronizedOutputActive
+        let wasAltBuffer = isCurrentBufferAlternate
+        let wasCursorHidden = cursorHidden
+
+        endSynchronizedOutput(notifyDelegate: false)
+        parser.reset()
+
+        if wasAltBuffer {
+            activateNormalBuffer(clearAlt: true)
+        }
+
+        originMode = false
+        setMarginMode(false)
+        setInsertMode(false)
+        setWraparound(true)
+        reverseWraparound = false
+        applicationCursor = false
+        applicationKeypad = false
+        bracketedPasteMode = false
+        sendFocus = false
+        mouseProtocol = .x10
+        mouseMode = .off
+        hyperLinkTracking = nil
+        curAttr = CharData.defaultAttr
+        charset = nil
+        setgLevel(0)
+
+        keyboardModeNormal = KeyboardModeState()
+        keyboardModeAlt = KeyboardModeState()
+
+        normalBuffer.scrollTop = 0
+        normalBuffer.scrollBottom = max(0, rows - 1)
+        normalBuffer.marginLeft = 0
+        normalBuffer.marginRight = max(0, cols - 1)
+        normalBuffer.hasPendingWrap = false
+
+        altBuffer.scrollTop = 0
+        altBuffer.scrollBottom = max(0, rows - 1)
+        altBuffer.marginLeft = 0
+        altBuffer.marginRight = max(0, cols - 1)
+        altBuffer.hasPendingWrap = false
+
+        cursorHidden = false
+        scrollToBottom()
+        restrictCursor()
+        refresh(startRow: 0, endRow: max(0, rows - 1))
+
+        if wasAltBuffer {
+            tdel?.bufferActivated(source: self)
+        }
+        if wasCursorHidden {
+            tdel?.showCursor(source: self)
+        }
+        if hadSyncOutput {
+            tdel?.synchronizedOutputChanged(source: self, active: false)
+        }
+        tdel?.scrolled(source: self, yDisp: buffer.yDisp)
     }
 
     /**

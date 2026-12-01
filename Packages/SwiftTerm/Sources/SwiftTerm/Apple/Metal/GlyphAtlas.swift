@@ -45,15 +45,19 @@ final class GlyphAtlas {
     private let format: GlyphAtlasFormat
     private let bytesPerPixel: Int
     private let maxSize: Int
+    private let gutter = 1
+
     private(set) var size: Int
     private(set) var texture: MTLTexture
+    private(set) var generation: UInt64 = 0
+    private(set) var didReset = false
+
     private var data: [UInt8]
     private var nextX = 0
     private var nextY = 0
     private var rowHeight = 0
-    private(set) var didReset = false
 
-    init?(device: MTLDevice, size: Int = 1024, maxSize: Int = 2048, format: GlyphAtlasFormat = .bgra) {
+    init?(device: MTLDevice, size: Int = 1024, maxSize: Int = 4096, format: GlyphAtlasFormat = .bgra) {
         self.device = device
         self.format = format
         self.bytesPerPixel = format.bytesPerPixel
@@ -75,11 +79,13 @@ final class GlyphAtlas {
         if let region = reserve(width: width, height: height) {
             return region
         }
-        if width > maxSize || height > maxSize {
+        let paddedWidth = width + gutter
+        let paddedHeight = height + gutter
+        if paddedWidth > maxSize || paddedHeight > maxSize {
             return nil
         }
         var newSize = size
-        while newSize < maxSize && (newSize < max(width, height) || !canFit(width: width, height: height, size: newSize)) {
+        while newSize < maxSize && (newSize < max(paddedWidth, paddedHeight) || !canFit(width: paddedWidth, height: paddedHeight, size: newSize)) {
             newSize *= 2
         }
         if newSize > maxSize {
@@ -87,7 +93,9 @@ final class GlyphAtlas {
         }
         if newSize > size {
             grow(to: newSize)
-            return reserve(width: width, height: height)
+            if let region = reserve(width: width, height: height) {
+                return region
+            }
         }
         reset()
         didReset = true
@@ -123,31 +131,33 @@ final class GlyphAtlas {
     }
 
     private func reserve(width: Int, height: Int) -> AtlasRegion? {
-        guard width <= size, height <= size else {
+        let paddedWidth = width + gutter
+        let paddedHeight = height + gutter
+        guard paddedWidth <= size, paddedHeight <= size else {
             return nil
         }
-        if nextX + width > size {
+        if nextX + paddedWidth > size {
             nextX = 0
             nextY += rowHeight
             rowHeight = 0
         }
-        guard nextY + height <= size else {
+        guard nextY + paddedHeight <= size else {
             return nil
         }
         let region = AtlasRegion(x: nextX, y: nextY, width: width, height: height)
-        nextX += width
-        rowHeight = max(rowHeight, height)
+        nextX += paddedWidth
+        rowHeight = max(rowHeight, paddedHeight)
         return region
     }
 
     private func canFit(width: Int, height: Int, size: Int) -> Bool {
-        if width > size || height > size {
+        guard width <= size, height <= size else {
             return false
         }
-        if nextY + height <= size {
+        if nextX + width <= size && nextY + height <= size {
             return true
         }
-        return false
+        return (nextY + rowHeight + height) <= size
     }
 
     private func grow(to newSize: Int) {
@@ -157,8 +167,7 @@ final class GlyphAtlas {
         guard let newTexture = GlyphAtlas.makeTexture(device: device, size: newSize, format: format) else {
             return
         }
-        let newData = Array(repeating: UInt8(0), count: newSize * newSize * bytesPerPixel)
-        var updatedData = newData
+        var updatedData = Array(repeating: UInt8(0), count: newSize * newSize * bytesPerPixel)
         let oldStride = size * bytesPerPixel
         let newStride = newSize * bytesPerPixel
         for row in 0..<size {
@@ -169,6 +178,7 @@ final class GlyphAtlas {
         size = newSize
         data = updatedData
         texture = newTexture
+        generation &+= 1
         data.withUnsafeBytes { raw in
             texture.replace(region: MTLRegionMake2D(0, 0, size, size),
                             mipmapLevel: 0,
@@ -182,6 +192,8 @@ final class GlyphAtlas {
         nextY = 0
         rowHeight = 0
         data = Array(repeating: UInt8(0), count: size * size * bytesPerPixel)
+        // Always allocate a fresh texture on reset so in-flight GPU command buffers still
+        // referencing the previous texture never sample cleared/overwritten texels.
         if let freshTexture = GlyphAtlas.makeTexture(device: device, size: size, format: format) {
             texture = freshTexture
         } else {
@@ -192,6 +204,7 @@ final class GlyphAtlas {
                                 bytesPerRow: size * bytesPerPixel)
             }
         }
+        generation &+= 1
     }
 
     private static func makeTexture(device: MTLDevice, size: Int, format: GlyphAtlasFormat) -> MTLTexture? {
@@ -205,4 +218,3 @@ final class GlyphAtlas {
     }
 }
 #endif
-

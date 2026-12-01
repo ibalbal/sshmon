@@ -3,6 +3,10 @@ import CoreGraphics
 import CoreText
 
 final class CoreTextGlyphRasterizer {
+    private static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private static let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+    private static let whiteColor = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+
     func rasterize(font: CTFont, glyph: CGGlyph) -> GlyphBitmap? {
         var glyphVar = glyph
         let rect = CTFontGetBoundingRectsForGlyphs(font, .default, &glyphVar, nil, 1)
@@ -26,17 +30,13 @@ final class CoreTextGlyphRasterizer {
             guard let base = raw.baseAddress else {
                 return false
             }
-            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
-                return false
-            }
-            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
             guard let context = CGContext(data: base,
                                           width: width,
                                           height: height,
                                           bitsPerComponent: 8,
                                           bytesPerRow: width * bytesPerPixel,
-                                          space: colorSpace,
-                                          bitmapInfo: bitmapInfo) else {
+                                          space: Self.sRGBColorSpace,
+                                          bitmapInfo: Self.bitmapInfo) else {
                 return false
             }
 
@@ -49,11 +49,11 @@ final class CoreTextGlyphRasterizer {
             context.setAllowsFontSmoothing(true)
             context.setShouldSmoothFonts(true)
 
-            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-            context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context.setFillColor(Self.whiteColor)
+            context.setStrokeColor(Self.whiteColor)
 
-            var positions = [CGPoint(x: -minX, y: -minY)]
-            CTFontDrawGlyphs(font, &glyphVar, &positions, 1, context)
+            var position = CGPoint(x: -minX, y: -minY)
+            CTFontDrawGlyphs(font, &glyphVar, &position, 1, context)
             return true
         }
         if !drew {
@@ -81,4 +81,3 @@ final class CoreTextGlyphRasterizer {
     }
 }
 #endif
-

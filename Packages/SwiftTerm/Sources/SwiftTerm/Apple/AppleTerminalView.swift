@@ -266,8 +266,18 @@ extension TerminalView {
     /// Returns true if this changed the number of columns/rows, false otherwise
     @discardableResult
     func processSizeChange (newSize: CGSize) -> Bool {
-        let newRows = Int (newSize.height / cellDimension.height)
-        let newCols = Int (getEffectiveWidth (size: newSize) / cellDimension.width)
+        guard cellDimension != nil, cellDimension.width > 0, cellDimension.height > 0 else {
+            return false
+        }
+        let effectiveWidth = getEffectiveWidth(size: newSize)
+        guard newSize.width > 0,
+              newSize.height > 0,
+              effectiveWidth >= cellDimension.width * CGFloat(terminal.MINIMUM_COLS),
+              newSize.height >= cellDimension.height * CGFloat(terminal.MINIMUM_ROWS) else {
+            return false
+        }
+        let newRows = max(terminal.MINIMUM_ROWS, Int(newSize.height / cellDimension.height))
+        let newCols = max(terminal.MINIMUM_COLS, Int(effectiveWidth / cellDimension.width))
         
         if newCols != terminal.cols || newRows != terminal.rows {
             selection.active = false
@@ -285,7 +295,7 @@ extension TerminalView {
             accessibility.invalidate ()
             search.invalidate ()
             
-            terminalDelegate?.sizeChanged (source: self, newCols: newCols, newRows: newRows)
+            terminalDelegate?.sizeChanged (source: self, newCols: terminal.cols, newRows: terminal.rows)
            
             updateScroller()
             return true
@@ -417,6 +427,12 @@ extension TerminalView {
         attributes = [:]
         #if os(macOS)
         rowRenderCache.removeAll(keepingCapacity: true)
+        renderPaletteVersion &+= 1
+        #if canImport(MetalKit)
+        if isUsingMetalRenderer {
+            metalRenderer?.invalidateRowCaches()
+        }
+        #endif
         #endif
         
         terminal.updateFullScreen ()
@@ -1403,11 +1419,25 @@ extension TerminalView {
     private func pruneRowRenderCacheIfNeeded() {
         let maxEntries = 1024
         guard rowRenderCache.count >= maxEntries else { return }
-        let targetKeep = 512
-        let sorted = rowRenderCache.sorted { $0.value.lastUsedTick < $1.value.lastUsedTick }
-        let dropCount = max(0, sorted.count - targetKeep)
-        for i in 0..<dropCount {
-            rowRenderCache.removeValue(forKey: sorted[i].key)
+        var minTick = UInt64.max
+        var maxTick: UInt64 = 0
+        for entry in rowRenderCache.values {
+            let tick = entry.lastUsedTick
+            if tick < minTick { minTick = tick }
+            if tick > maxTick { maxTick = tick }
+        }
+        let cutoff = minTick + ((maxTick &- minTick) / 2)
+        var staleKeys: [UInt64] = []
+        staleKeys.reserveCapacity(maxEntries / 2)
+        for (key, entry) in rowRenderCache where entry.lastUsedTick <= cutoff {
+            staleKeys.append(key)
+        }
+        if staleKeys.isEmpty || staleKeys.count >= rowRenderCache.count {
+            rowRenderCache.removeAll(keepingCapacity: true)
+            return
+        }
+        for key in staleKeys {
+            rowRenderCache.removeValue(forKey: key)
         }
     }
 
@@ -1555,10 +1585,7 @@ extension TerminalView {
 
         #if os(macOS)
         let activeCommitted: CommittedViewportSnapshot?
-        if !terminal.isSynchronizedOutputActive,
-           pendingFrameHasErase,
-           displayWorkItem != nil,
-           subRowPixelOffset <= 0.01,
+        if displayScheduler.shouldHoldCommittedViewport(terminal: terminal, subRowPixelOffset: subRowPixelOffset),
            let snap = committedViewport,
            snap.yDisp == bufferOffset,
            snap.linesTop == displayBuffer.linesTop,
@@ -2032,26 +2059,31 @@ extension TerminalView {
     {
         if terminal.isSynchronizedOutputActive {
             #if os(macOS)
-            displayWorkItem?.cancel()
-            displayWorkItem = nil
-            coalesceWindowStartNs = 0
+            displayScheduler.cancelPendingWork(clearEraseGuard: false)
             #endif
             pendingDisplay = false
             return
         }
         defer { pendingDisplay = false }
         #if os(macOS)
-        displayWorkItem?.cancel()
-        displayWorkItem = nil
-        coalesceWindowStartNs = 0
-        pendingFrameHasErase = false
-        completedSyncFrameInFeed = false
+        displayScheduler.didBeginFlush()
         if !terminal.userScrolling && terminal.displayBuffer.yDisp == terminal.displayBuffer.yBase {
             subRowPixelOffset = 0
         }
+        let cursorSnapshot = displayScheduler.makeCursorSnapshot(for: self)
+        let cursorChanged = cursorSnapshot != displayScheduler.lastCursorSnapshot
+        displayScheduler.lastCursorSnapshot = cursorSnapshot
         #endif
         updateCursorPosition()
         guard let (rowStart, rowEnd) = terminal.getUpdateRange () else {
+            #if os(macOS) && canImport(MetalKit)
+            if metalView != nil && cursorChanged {
+                if !cursorSnapshot.hidden {
+                    metalRenderer?.handleCursorStateChanged(resetBlink: true)
+                }
+                requestMetalDisplay()
+            }
+            #endif
             if notifyUpdateChanges {
                 let buffer = terminal.displayBuffer
                 let y = buffer.yDisp+buffer.y
@@ -2201,16 +2233,21 @@ extension TerminalView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if inViewport && caretView.frame.origin != newOrigin {
+        let originChanged = inViewport && caretView.frame.origin != newOrigin
+        if originChanged {
             caretView.frame.origin = newOrigin
         }
-        if caretView.isHidden != shouldHide {
+        let visibilityChanged = caretView.isHidden != shouldHide
+        if visibilityChanged {
             caretView.isHidden = shouldHide
             if shouldHide {
                 caretView.disableAnimations()
             } else {
                 caretView.updateCursorStyle()
+                caretView.resetBlinkPhase()
             }
+        } else if !shouldHide && originChanged {
+            caretView.resetBlinkPhase()
         }
         CATransaction.commit()
 
@@ -2256,159 +2293,7 @@ extension TerminalView {
     func queuePendingDisplay ()
     {
         #if os(macOS)
-        if isFeeding {
-            return
-        }
-        if terminal.consumePendingDestructiveErase() {
-            pendingFrameHasErase = true
-        }
-        if terminal.isSynchronizedOutputActive {
-            displayWorkItem?.cancel()
-            displayWorkItem = nil
-            coalesceWindowStartNs = 0
-            pendingDisplay = false
-            return
-        }
-
-        let minIntervalNs: UInt64 = 8_000_000
-        let quietSettleNs: UInt64 = 8_000_000
-        let maxCoalesceNs: UInt64 = 20_000_000
-        let now = DispatchTime.now().uptimeNanoseconds
-        let elapsed = now >= lastDisplayNanoseconds ? (now - lastDisplayNanoseconds) : minIntervalNs
-
-        // Cover realistic WAN/P2P SSH RTT (up to ~600ms) + AI CLI Ink/TUI render times so remote
-        // typing echoes never fall into the background streaming coalescer, while capping large
-        // multi-row bursts (> 4 rows) at the 120Hz `minIntervalNs` cadence.
-        let lastInput = terminal.lastUserInputNanoseconds
-        let isRecentUserInput = lastInput > 0 && now >= lastInput && (now - lastInput) <= 750_000_000
-
-        func flushDisplayNowOrAtMinInterval(bypassMinInterval: Bool = false) {
-            displayWorkItem?.cancel()
-            displayWorkItem = nil
-            coalesceWindowStartNs = 0
-            pendingFrameHasErase = false
-            completedSyncFrameInFeed = false
-            if bypassMinInterval || elapsed >= minIntervalNs {
-                if Thread.isMainThread && !isFeeding {
-                    updateDisplay()
-                } else {
-                    pendingDisplay = true
-                    let item = DispatchWorkItem { [weak self] in
-                        self?.updateDisplay()
-                    }
-                    displayWorkItem = item
-                    DispatchQueue.main.async(execute: item)
-                }
-            } else {
-                pendingDisplay = true
-                let remaining = minIntervalNs - elapsed
-                let item = DispatchWorkItem { [weak self] in
-                    self?.updateDisplay()
-                }
-                displayWorkItem = item
-                DispatchQueue.main.asyncAfter(
-                    deadline: DispatchTime(uptimeNanoseconds: now + remaining),
-                    execute: item)
-            }
-        }
-
-        // Case A: Completed DEC 2026 synchronized frame is atomic by definition.
-        if completedSyncFrameInFeed {
-            flushDisplayNowOrAtMinInterval(bypassMinInterval: isRecentUserInput || elapsed >= 4_000_000)
-            return
-        }
-
-        let updateRange = terminal.getUpdateRange()
-        let updatedRowSpan: Int
-        if let (rStart, rEnd) = updateRange {
-            updatedRowSpan = max(0, rEnd - rStart)
-        } else {
-            updatedRowSpan = 0
-        }
-        let isSingleRowUpdate = updatedRowSpan <= 1
-
-        // Case B: Recent interactive user input (<= 750ms RTT + TUI render window).
-        if isRecentUserInput {
-            let isInteractiveSmallUpdate = updatedRowSpan <= 4
-            if !pendingFrameHasErase {
-                flushDisplayNowOrAtMinInterval(bypassMinInterval: isInteractiveSmallUpdate)
-                return
-            }
-            // If the prompt/edit band (up to 4 rows for multi-line AI CLI boxes) already has
-            // non-empty content after an inline CSI 2K/0K redraw, flush immediately with zero delay.
-            let displayBuffer = terminal.displayBuffer
-            let hasPopulatedUpdatedRow: Bool = {
-                let cursorRow = displayBuffer.yBase + displayBuffer.y
-                if cursorRow >= 0 && cursorRow < displayBuffer.lines.count &&
-                    displayBuffer.lines[cursorRow].getTrimmedLength() > 0 {
-                    return true
-                }
-                if let (rStart, rEnd) = updateRange, isInteractiveSmallUpdate {
-                    let lo = max(0, min(rStart, rEnd))
-                    let hi = min(displayBuffer.rows - 1, max(rStart, rEnd))
-                    if lo <= hi {
-                        for relRow in lo...hi {
-                            let absRow = displayBuffer.yBase + relRow
-                            if absRow >= 0 && absRow < displayBuffer.lines.count &&
-                                displayBuffer.lines[absRow].getTrimmedLength() > 0 {
-                                return true
-                            }
-                        }
-                    }
-                }
-                return false
-            }()
-            if isInteractiveSmallUpdate && hasPopulatedUpdatedRow {
-                flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
-                return
-            }
-
-            let interactiveSettleNs: UInt64 = 2_000_000
-            let interactiveMaxCoalesceNs: UInt64 = 5_000_000
-            if !pendingDisplay || coalesceWindowStartNs == 0 {
-                coalesceWindowStartNs = now
-            }
-            let targetNs = min(now + interactiveSettleNs, coalesceWindowStartNs + interactiveMaxCoalesceNs)
-            if targetNs <= now {
-                flushDisplayNowOrAtMinInterval(bypassMinInterval: true)
-            } else {
-                pendingDisplay = true
-                displayWorkItem?.cancel()
-                let item = DispatchWorkItem { [weak self] in
-                    self?.updateDisplay()
-                }
-                displayWorkItem = item
-                DispatchQueue.main.asyncAfter(
-                    deadline: DispatchTime(uptimeNanoseconds: targetNs),
-                    execute: item)
-            }
-            return
-        }
-
-        // Case C: Normal visible-cursor single-row output.
-        if !pendingFrameHasErase && !terminal.cursorHidden && isSingleRowUpdate {
-            flushDisplayNowOrAtMinInterval()
-            return
-        }
-
-        // Case D: Background streaming / multi-packet TUI redraws.
-        if !pendingDisplay || coalesceWindowStartNs == 0 {
-            coalesceWindowStartNs = now
-        }
-        let targetNs = min(now + quietSettleNs, coalesceWindowStartNs + maxCoalesceNs)
-        if targetNs <= now {
-            flushDisplayNowOrAtMinInterval()
-        } else {
-            pendingDisplay = true
-            displayWorkItem?.cancel()
-            let item = DispatchWorkItem { [weak self] in
-                self?.updateDisplay()
-            }
-            displayWorkItem = item
-            DispatchQueue.main.asyncAfter(
-                deadline: DispatchTime(uptimeNanoseconds: targetNs),
-                execute: item)
-        }
+        displayScheduler.scheduleDisplay(in: self)
         #else
         if terminal.isSynchronizedOutputActive {
             return
@@ -2525,7 +2410,7 @@ extension TerminalView {
             if terminal.isDisplayBufferAlternate {
                 return 0
             }
-            let maxScrollback = displayBuffer.lines.count - displayBuffer.rows
+            let maxScrollback = max(0, displayBuffer.yBase)
             if maxScrollback <= 0 {
                 return 0
             }
@@ -2556,52 +2441,160 @@ extension TerminalView {
             let displayBuffer = terminal.displayBuffer
             return !terminal.isDisplayBufferAlternate &&
                 displayBuffer.hasScrollback &&
-                displayBuffer.lines.count > displayBuffer.rows
+                displayBuffer.yBase > 0
         }
     }
     
     public func scroll (toPosition: Double)
     {
         userScrolling = true
+        defer { userScrolling = false }
         let displayBuffer = terminal.displayBuffer
-        let oldPosition = displayBuffer.yDisp
-        
-        let maxScrollback = displayBuffer.lines.count - displayBuffer.rows
+        let maxScrollback = max(0, displayBuffer.yBase)
+        if toPosition >= 0.999999 {
+            scrollToBottom()
+            return
+        }
         var newScrollPosition = Int (Double (maxScrollback) * toPosition)
-        
         if newScrollPosition < 0 {
             newScrollPosition = 0
         }
         if newScrollPosition > maxScrollback {
             newScrollPosition = maxScrollback
         }
+        scrollTo(row: newScrollPosition)
+    }
 
-        if newScrollPosition != oldPosition {
-            scrollTo(row: newScrollPosition)
+    /// Atomically snaps the viewport to the live bottom, clears history scroll-lock and any
+    /// sub-row pixel offset, updates cursor/scroller state, and triggers a redraw (safe even
+    /// while DEC 2026 synchronized output is active).
+    public func scrollToBottom ()
+    {
+        guard terminal != nil else { return }
+        #if os(macOS)
+        subRowPixelOffset = 0
+        displayScheduler.cancelPendingWork(clearEraseGuard: true)
+        #endif
+        terminal.scrollToBottom()
+        terminal.clearUpdateRange()
+        #if os(macOS)
+        captureCommittedViewport()
+        #endif
+        updateCursorPosition()
+        #if canImport(MetalKit)
+        if metalView != nil {
+            markMetalDirtyRange(nil)
+            requestMetalDisplay()
+        } else {
+            setNeedsDisplay(bounds)
         }
-        userScrolling = false
+        #else
+        setNeedsDisplay(bounds)
+        #endif
+        terminalDelegate?.scrolled(source: self, position: scrollPosition)
+        updateScroller()
+        accessibility.invalidate()
+    }
+
+    /// Re-syncs backing scale/cell metrics if changed, clears Metal occlusion or pending-redraw
+    /// stalls, marks the viewport dirty, redraws Metal/CoreGraphics, updates cursor geometry,
+    /// and restores cursor blink & focus presentation.
+    public func refreshDisplayForSurfaceActivation (forceFullRedraw: Bool = true)
+    {
+        guard terminal != nil else { return }
+        #if os(macOS)
+        syncBackingScaleIfNeeded()
+        if !terminal.isUserScrolling && terminal.displayBuffer.yDisp == terminal.displayBuffer.yBase {
+            subRowPixelOffset = 0
+        }
+        updateCursorPosition()
+        caretView?.updateCursorStyle()
+        #if canImport(MetalKit)
+        if isUsingMetalRenderer, let mtkView = metalView {
+            syncMetalViewAppearance()
+            if mtkView.frame != bounds {
+                mtkView.frame = bounds
+            }
+            let needsRecovery = metalRenderer?.needsSurfaceRecovery ?? false
+            let shouldDraw = forceFullRedraw || needsRecovery || metalDirtyRange != nil
+            if forceFullRedraw || needsRecovery {
+                markMetalDirtyRange(nil)
+            }
+            metalRenderer?.handleSurfaceActivated(forceRedraw: shouldDraw)
+            if shouldDraw {
+                requestMetalDisplay()
+            }
+        } else if forceFullRedraw {
+            setNeedsDisplay(bounds)
+        }
+        #else
+        if forceFullRedraw {
+            setNeedsDisplay(bounds)
+        }
+        #endif
+        updateScroller()
+        #else
+        updateCursorPosition()
+        if forceFullRedraw {
+            setNeedsDisplay(bounds)
+        }
+        #endif
+    }
+
+    /// Resets the cursor blink phase to solid-visible immediately across CoreGraphics and Metal.
+    public func resetCursorBlink ()
+    {
+        #if os(macOS)
+        caretView?.resetBlinkPhase()
+        #if canImport(MetalKit)
+        if isUsingMetalRenderer {
+            metalRenderer?.resetCursorBlink()
+        }
+        #endif
+        #endif
+    }
+
+    /// Resets transient VT/DEC/Kitty modes (DEC 2026, hidden cursor, alt-screen, scroll margins,
+    /// origin mode, Kitty keyboard stack, modifyOtherKeys, mouse/focus/bracketed paste, parser)
+    /// and snaps cleanly to the live bottom without wiping scrollback history.
+    public func resetModesPreservingHistory ()
+    {
+        guard terminal != nil else { return }
+        #if os(macOS)
+        displayScheduler.cancelPendingWork(clearEraseGuard: true)
+        subRowPixelOffset = 0
+        committedViewport = nil
+        #endif
+        terminal.resetTransientModes()
+        #if os(macOS)
+        captureCommittedViewport()
+        #endif
+        updateCursorPosition()
+        resetCursorBlink()
+        refreshDisplayForSurfaceActivation(forceFullRedraw: true)
     }
     
     public func scrollTo (row: Int, notifyAccessibility: Bool = true)
     {
         let displayBuffer = terminal.displayBuffer
+        let clampedRow = max(0, min(row, max(0, displayBuffer.yBase)))
         #if os(macOS)
         let hadSubRowOffset = subRowPixelOffset != 0
         subRowPixelOffset = 0
         #else
         let hadSubRowOffset = false
         #endif
-        if row != displayBuffer.yDisp || hadSubRowOffset {
-            terminal.setViewYDisp (row)
+        let atBottomReleasingLock = clampedRow >= displayBuffer.yBase && terminal.isUserScrolling
+        if clampedRow != displayBuffer.yDisp || hadSubRowOffset || atBottomReleasingLock {
+            if clampedRow >= displayBuffer.yBase {
+                terminal.scrollToBottom()
+            } else {
+                terminal.setViewYDisp (clampedRow)
+            }
             terminal.clearUpdateRange ()
             #if os(macOS)
-            displayWorkItem?.cancel()
-            displayWorkItem = nil
-            pendingDisplay = false
-            coalesceWindowStartNs = 0
-            pendingFrameHasErase = false
-            completedSyncFrameInFeed = false
-            if row + displayBuffer.rows > displayBuffer.yBase {
+            displayScheduler.cancelPendingWork(clearEraseGuard: true)
+            if clampedRow + displayBuffer.rows > displayBuffer.yBase {
                 captureCommittedViewport()
             }
             #endif
@@ -2662,7 +2655,7 @@ extension TerminalView {
     public func scrollDown (lines: Int)
     {
         let displayBuffer = terminal.displayBuffer
-        let newPosition = max (0, min (displayBuffer.yDisp + lines, displayBuffer.lines.count - displayBuffer.rows))
+        let newPosition = max (0, min (displayBuffer.yDisp + lines, max(0, displayBuffer.yBase)))
         scrollTo (row: newPosition)
     }
       
@@ -2750,6 +2743,7 @@ extension TerminalView {
         }
         #endif
         terminal.recordUserInput()
+        resetCursorBlink()
         terminalDelegate?.send (source: self, data: data)
     }
     
