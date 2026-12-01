@@ -32,11 +32,15 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 - `POST /api/v1/auth/password` -> req `{"currentPassword": "...", "newPassword": "..."}` -> resp `{"ok": true}`
 
 ### 2.3 User & Node Endpoints (Available to any logged-in user; Web Portal + `sshmon-netd`)
-- `GET /api/v1/nodes` -> resp `{"nodes": []proto.NodeInfo}` (returns user's own nodes + nodes shared with user via active non-expired/non-revoked grants, with `isSharedWithMe: true` and fresh `grantTicket`)
-- `POST /api/v1/nodes/register` -> req `proto.RegisterNodeRequest` -> resp `proto.NodeInfo`
+- `GET /api/v1/nodes` -> resp `{"nodes": []proto.NodeInfo}` (returns user's own nodes + nodes shared with user via active non-expired/non-revoked grants, with `isSharedWithMe: true` and fresh `grantTicket`). Note: `proto.NodeInfo` never exposes `machineId`.
+- `POST /api/v1/nodes/register` -> req `proto.RegisterNodeRequest` (optional 64-char SHA-256 hex `machineId = hex(SHA-256("sshmon-machine-v1:" + lower(os) + ":" + normalizedRawID))`, signed with Ed25519 PoP) -> resp `proto.NodeInfo`:
+  - **Default auto-approval**: `PendingApproval = false` by default. Quarantine applies to subsequent new devices only when opt-in server env/flag `SSHMON_REQUIRE_NODE_APPROVAL=1` (`--require-node-approval`) or per-user `RequireNodeApproval` is explicitly enabled. Previously quarantined nodes auto-recover (`PendingApproval = false`) on PoP-verified owner re-registration when quarantine is disabled.
+  - **Same-owner deduplication**: strictly scoped to `owner_user_id == user.ID` and requiring `keyVerified == true`. Retires same-`machineId` duplicate rows (`id != req.NodeID`) and offline legacy ghosts (`machine_id == ""`, same `os_type`, same normalized hostname stripping `.local`/`.lan`, ignoring generic names like `localhost`/`iphone`/`ipad`/`mac`) via `deleteNodeAndCascade` before quota check, pushing fresh `peers_snapshot` to online sibling nodes.
+  - **Clean-wipe owner key rotation**: allowed for `(owner_user_id == user.ID, id == req.NodeID)` only when `keyVerified == true` AND `existing.MachineID != "" && req.MachineID == existing.MachineID`; rejects any privileged policy flags (`AllowHostPTY`, `AllowHostSSH`, `ActAsConnector`, non-`none` `SubnetPolicy`) during rotation with HTTP 403 and disconnects stale sessions.
+- `POST /api/v1/nodes/:id/approve` -> req `{"approved": bool}` -> resp `proto.NodeInfo` (pushes `peers_snapshot` + `peer_update` over WSS)
 - `PUT /api/v1/nodes/:id/policy` -> req `proto.NodeSelfPolicy` -> resp `proto.NodeInfo` (pushes `policy_updated` over WSS)
 - `PUT /api/v1/nodes/:id` -> req `{"name": "..."}` -> resp `proto.NodeInfo`
-- `DELETE /api/v1/nodes/:id` -> resp `{"ok": true}`
+- `DELETE /api/v1/nodes/:id` -> resp `{"ok": true}` (cascades shares/grants, disconnects node, pushes fresh `peers_snapshot` to owner's online sibling nodes)
 
 ### 2.4 Share Codes & Grants Endpoints (Available to any logged-in user)
 - `GET /api/v1/shares` -> resp `{"created": []proto.ShareCodeInfo, "grantsGiven": []proto.ShareGrantInfo, "grantsReceived": []proto.ShareGrantInfo}`
@@ -110,8 +114,15 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 - `POST /v1/shares/redeem` -> req `{"serverUrl": "...", "code": "..."}` -> resp `proto.ShareGrantInfo`
 - `POST /v1/peers/ping` -> req `{"nodeId": "..."}` -> resp `proto.PeerRuntimeStatus`
 - `POST /v1/peers/refresh` -> resp `proto.DaemonStatus`
+- `POST /v1/nodes/approve` -> req `{"nodeId": "...", "approved": bool}` -> proxies `POST /api/v1/nodes/{id}/approve` (auto-refreshing JWT on 401), refreshes directory -> resp `proto.DaemonStatus`
+- `POST /v1/nodes/delete` -> req `{"nodeId": "..."}` -> rejects empty or `selfNodeId` (HTTP 400), calls `DELETE /api/v1/nodes/{id}` (auto-refreshing JWT on 401), removes local peer/TOFU pin/keyConflict/active QUIC conn immediately, refreshes directory -> resp `proto.DaemonStatus`
 - `POST /v1/snapshots/report` -> req `proto.SnapshotReportRequest` -> forwards to `sshmon-server` `/api/v1/snapshots/report` using logged-in JWT (auto-refreshing on 401) -> resp `proto.SnapshotReportResponse`
 - `POST /v1/watch/token` -> proxies `POST /api/v1/watch/token` to `sshmon-server` (auto-refreshing on 401) -> resp `proto.WatchTokenResponse`
+
+### 3.2.1 Hardware Machine ID & Deterministic Node Identity
+- Fresh `identity.json` initialization derives a deterministic RFC-4122 v5 UUID `nodeId` from `SHA-256("sshmon-node-id-v1:" + machineId)` where `machineId = hex(SHA-256("sshmon-machine-v1:" + lower(os) + ":" + normalizedRawID))`.
+- Platform lookup order: `Config.MachineID` override -> `<stateDir>/device_machine_id` regular file (symlink-rejected, mode `0600`, raw Keychain UUID written by iOS Swift before `SMMobile_Init(stateDir)` or via `SMMobile_MeshCall({"action":"setDeviceMachineId","machineId":"..."})`) -> OS hardware ID (`IOPlatformUUID` via IOKit on macOS Direct & MAS, `/etc/machine-id` / `/var/lib/dbus/machine-id` / `/sys/class/dmi/id/product_uuid` on Linux, Registry `MachineGuid` on Windows; disabled under `go test` via `testing.Testing()` for multi-daemon test isolation).
+- Calling `OpenPeerStream` / `PingPeer` / `UpgradePeerToDirect` with `peerID == SelfNodeID()` returns `"无法通过组网隧道连接本机自身，请从其他设备连接本机"`.
 
 ### 3.3 Bridge CLI Subcommands (Used directly by Swift `SSHCoordinator` & `SSHTerminalSession`)
 1. **Subnet Connector TCP Bridge (for OpenSSH `ProxyCommand`)**:

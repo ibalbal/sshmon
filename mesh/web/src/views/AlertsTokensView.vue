@@ -1176,7 +1176,7 @@ onUnmounted(() => {
             <div class="space-y-1">
               <div class="text-sm font-medium text-foreground">新设备登录待审批隔离</div>
               <p class="text-xs leading-relaxed text-muted-foreground">
-                开启后，新注册登录的陌生设备默认进入「待审批隔离」态，未经手动放行无法建立打洞或中继连接。
+                默认关闭，同账号新设备自动入网；手动开启后，新注册登录的陌生设备将进入「待审批隔离」态，需在客户端或控制台批准放行后方可建立打洞或中继连接。
               </p>
             </div>
             <Switch

@@ -59,6 +59,7 @@ func (u *UserModel) ToProto() proto.UserInfo {
 type NodeModel struct {
 	ID               string    `gorm:"primaryKey;type:varchar(64)"`
 	OwnerUserID      string    `gorm:"type:varchar(64);not null;index"`
+	MachineID        string    `gorm:"type:varchar(128);index"`
 	Name             string    `gorm:"type:varchar(128);not null"`
 	Hostname         string    `gorm:"type:varchar(255)"`
 	OSType           string    `gorm:"type:varchar(32)"`

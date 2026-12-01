@@ -30,6 +30,7 @@ func main() {
 	flag.StringVar(&cfg.AdminPass, "admin-pass", cfg.AdminPass, "Optional bootstrap admin password")
 	flag.StringVar(&cfg.PublicServerURL, "public-url", cfg.PublicServerURL, "Optional public server URL for share links")
 	flag.StringVar(&allowedOriginsFlag, "allowed-origins", allowedOriginsFlag, "Optional comma-separated allowed CORS browser origins (e.g. https://sshmon.com,https://www.sshmon.com)")
+	flag.BoolVar(&cfg.RequireNodeApproval, "require-node-approval", cfg.RequireNodeApproval, "Opt-in quarantine requiring approval for subsequent new devices (default false)")
 	flag.Parse()
 
 	if strings.TrimSpace(allowedOriginsFlag) != "" {

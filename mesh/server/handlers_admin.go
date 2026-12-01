@@ -389,6 +389,7 @@ func (s *Server) handleAdminDeleteNode(w http.ResponseWriter, r *http.Request, _
 		writeError(w, http.StatusInternalServerError, "failed to delete node")
 		return
 	}
+	s.broadcastOwnerPeersSnapshot(node.OwnerUserID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

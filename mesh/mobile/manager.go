@@ -253,6 +253,7 @@ type meshCallEnvelope struct {
 	Password        string                     `json:"password,omitempty"`
 	TOTPCode        string                     `json:"totpCode,omitempty"`
 	DeviceName      string                     `json:"deviceName,omitempty"`
+	MachineID       string                     `json:"machineId,omitempty"`
 	Bundle          *AuthSessionBundle         `json:"bundle,omitempty"`
 	PeerID          string                     `json:"peerId,omitempty"`
 	NodeID          string                     `json:"nodeId,omitempty"`
@@ -696,6 +697,16 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 	defer cancel()
 
 	switch req.Action {
+	case "setDeviceMachineId":
+		hash, detNodeID, err := eng.SetDeviceMachineID(req.MachineID)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		return jsonOKString(map[string]any{
+			"machineIdHash":       hash,
+			"deterministicNodeId": detNodeID,
+		})
+
 	case "meshControl":
 		timeout := 20 * time.Second
 		if req.TimeoutSeconds > 0 {

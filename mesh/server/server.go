@@ -744,6 +744,35 @@ func (s *Server) buildAuthorizedNodesForUser(userID string, excludeNodeID string
 	return out
 }
 
+func (s *Server) effectiveRequireNodeApproval(user *UserModel) bool {
+	if s.cfg.RequireNodeApproval {
+		return true
+	}
+	return user != nil && user.RequireNodeApproval
+}
+
+func (s *Server) broadcastOwnerPeersSnapshot(ownerUserID string) {
+	if strings.TrimSpace(ownerUserID) == "" || s.signal == nil {
+		return
+	}
+	now := time.Now().UTC()
+	var ownerNodes []NodeModel
+	_ = s.db.Where("owner_user_id = ? AND pending_approval = ?", ownerUserID, false).Find(&ownerNodes).Error
+	for i := range ownerNodes {
+		peerID := ownerNodes[i].ID
+		if !s.signal.IsOnline(peerID) {
+			continue
+		}
+		peers := s.buildAuthorizedNodesForUser(ownerUserID, peerID, false)
+		s.signal.SendToNode(peerID, proto.SignalEnvelope{
+			Type:      "peers_snapshot",
+			ToNodeID:  peerID,
+			Peers:     peers,
+			Timestamp: now.Unix(),
+		})
+	}
+}
+
 func (s *Server) broadcastPeerUpdate(nodeID string) {
 	now := time.Now().UTC()
 	var node NodeModel

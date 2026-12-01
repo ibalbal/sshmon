@@ -30,14 +30,16 @@ import (
 )
 
 type Config struct {
-	StateDir              string
-	ControlSocket         string
-	UDPPort               int
-	STUNAddr1             string        // Optional override; defaults to <serverHost>:3478
-	STUNAddr2             string        // Optional override; defaults to <serverHost>:3479
-	MetricsInterval       time.Duration // Defaults to 1s (QUIC PEER_METRICS stream)
-	SignalMetricsInterval time.Duration // Defaults to 15s (/ws/signal scalar piggyback)
-	SandboxInProcess      bool          // App Sandbox in-process bridge mode: zero child-process helpers & AllowHostPTY disabled by default
+	StateDir                 string
+	ControlSocket            string
+	UDPPort                  int
+	STUNAddr1                string        // Optional override; defaults to <serverHost>:3478
+	STUNAddr2                string        // Optional override; defaults to <serverHost>:3479
+	MetricsInterval          time.Duration // Defaults to 1s (QUIC PEER_METRICS stream)
+	SignalMetricsInterval    time.Duration // Defaults to 15s (/ws/signal scalar piggyback)
+	SandboxInProcess         bool          // App Sandbox in-process bridge mode: zero child-process helpers & AllowHostPTY disabled by default
+	MachineID                string        // Optional raw hardware/device machine ID override (hashed with domain separation before use)
+	DisableHardwareMachineID bool          // Disable OS hardware ID and device_machine_id file lookup
 }
 
 type peerConnEntry struct {
@@ -135,6 +137,7 @@ type Daemon struct {
 
 	stateMu        sync.RWMutex
 	identity       *persistedIdentity
+	machineID      string
 	pubKey         ed25519.PublicKey
 	privKey        ed25519.PrivateKey
 	tlsCert        tls.Certificate
@@ -207,7 +210,8 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		cfg.SignalMetricsInterval = 15 * time.Second
 	}
 
-	id, pub, priv, err := loadOrCreateIdentity(cfg.StateDir)
+	machineID := resolveMachineID(cfg)
+	id, pub, priv, err := loadOrCreateIdentityWithMachineID(cfg.StateDir, machineID)
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +260,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		cancel:              cancel,
 		shutdownCh:          make(chan struct{}),
 		identity:            id,
+		machineID:           machineID,
 		pubKey:              pub,
 		privKey:             priv,
 		tlsCert:             tlsCert,
@@ -496,10 +501,19 @@ func (d *Daemon) ControlToken() string {
 // Identity, Directory, Policy & Revocation State Accessors
 // ============================================================================
 
+const errSelfPeerTunnel = "无法通过组网隧道连接本机自身，请从其他设备连接本机"
+
 func (d *Daemon) SelfNodeID() string {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	return d.identity.NodeID
+}
+
+// SelfMachineID returns the privacy-preserving hashed hardware/device machine ID (empty when unavailable or disabled in tests).
+func (d *Daemon) SelfMachineID() string {
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	return d.machineID
 }
 
 func (d *Daemon) SelfPublicKey() ed25519.PublicKey {
@@ -727,6 +741,116 @@ func encodeEd25519Base64(pub ed25519.PublicKey) string {
 	enc := json.NewEncoder(&b)
 	_ = enc
 	return encodeBase64Std(pub)
+}
+
+func (d *Daemon) closePeerConnImmediate(peerID string) {
+	var active *peerConnEntry
+	var subs []chan struct{}
+	d.connMu.Lock()
+	if entry, ok := d.activeConns[peerID]; ok {
+		active = entry
+		delete(d.activeConns, peerID)
+	}
+	if waiters, ok := d.directUpgradeSubs[peerID]; ok {
+		subs = waiters
+		delete(d.directUpgradeSubs, peerID)
+	}
+	d.connMu.Unlock()
+	for _, ch := range subs {
+		close(ch)
+	}
+	if active != nil {
+		active.closeGracefully()
+	}
+	if d.magicsock != nil {
+		d.magicsock.InvalidatePeerDirect(peerID)
+	}
+}
+
+func (d *Daemon) hasPeerOrPin(nodeID string) bool {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return false
+	}
+	d.stateMu.RLock()
+	_, inPeers := d.peers[nodeID]
+	_, inPins := d.knownPeerKeys[nodeID]
+	d.stateMu.RUnlock()
+	return inPeers || inPins
+}
+
+// RemovePeerLocal immediately evicts a deleted peer from local directory, TOFU pins, active QUIC connections, and MagicSock cache.
+func (d *Daemon) RemovePeerLocal(nodeID string) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return
+	}
+	d.closePeerConnImmediate(nodeID)
+
+	var pinnedSnap map[string]string
+	d.stateMu.Lock()
+	delete(d.peers, nodeID)
+	delete(d.punchPeers, nodeID)
+	delete(d.peerMeta, nodeID)
+	delete(d.peerLatestKeys, nodeID)
+	delete(d.peerKeyConflict, nodeID)
+	if _, hadPin := d.knownPeerKeys[nodeID]; hadPin {
+		delete(d.knownPeerKeys, nodeID)
+		pinnedSnap = copyStringMap(d.knownPeerKeys)
+	}
+	d.stateMu.Unlock()
+	if pinnedSnap != nil {
+		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
+	}
+}
+
+// SyncPeersFromList reconciles the local peer directory against an authoritative list from GET /api/v1/nodes,
+// upserting returned peers and pruning peers deleted or retired on the server.
+func (d *Daemon) SyncPeersFromList(nodes []proto.NodeInfo) {
+	selfID := d.SelfNodeID()
+	var removedIDs []string
+	var pinnedSnap map[string]string
+	var prewarmList []proto.NodeInfo
+
+	d.stateMu.Lock()
+	present := make(map[string]bool, len(nodes))
+	pinnedChanged := false
+	for _, n := range nodes {
+		if n.ID == "" || n.ID == selfID {
+			continue
+		}
+		present[n.ID] = true
+		if d.applyTOFUAndStorePeerLocked(n) {
+			pinnedChanged = true
+		}
+	}
+	for existingID := range d.peers {
+		if !present[existingID] {
+			delete(d.peers, existingID)
+			delete(d.peerMeta, existingID)
+			delete(d.peerLatestKeys, existingID)
+			delete(d.peerKeyConflict, existingID)
+			removedIDs = append(removedIDs, existingID)
+		}
+	}
+	if pinnedChanged {
+		pinnedSnap = copyStringMap(d.knownPeerKeys)
+	}
+	prewarmList = make([]proto.NodeInfo, 0, len(d.peers))
+	for pid, peer := range d.peers {
+		if !d.peerKeyConflict[pid] {
+			prewarmList = append(prewarmList, peer)
+		}
+	}
+	d.stateMu.Unlock()
+
+	for _, rid := range removedIDs {
+		d.closePeerConnImmediate(rid)
+	}
+	if pinnedChanged {
+		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
+	}
+	d.prewarmPeerDirectPaths(prewarmList)
 }
 
 func (d *Daemon) UpsertPeer(peer proto.NodeInfo) {
@@ -991,6 +1115,10 @@ func streamPrefersDirect(kind proto.StreamKind) bool {
 }
 
 func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
+	peerID = strings.TrimSpace(peerID)
+	if peerID != "" && peerID == d.SelfNodeID() {
+		return nil, proto.StreamOpenResponse{}, errors.New(errSelfPeerTunnel)
+	}
 	d.stateMu.RLock()
 	peer, ok := d.peers[peerID]
 	keyConflict := d.peerKeyConflict[peerID]
@@ -1974,6 +2102,10 @@ func (d *Daemon) UpdateNetPreferences(ctx context.Context, prefs proto.NetPrefer
 
 // UpgradePeerToDirect actively triggers NAT refresh + hole punch + direct QUIC upgrade for a peer.
 func (d *Daemon) UpgradePeerToDirect(ctx context.Context, peerID string) (proto.PeerRuntimeStatus, error) {
+	peerID = strings.TrimSpace(peerID)
+	if peerID != "" && peerID == d.SelfNodeID() {
+		return d.GetPeerStatus(peerID), errors.New(errSelfPeerTunnel)
+	}
 	d.stateMu.RLock()
 	peer, ok := d.peers[peerID]
 	d.stateMu.RUnlock()
@@ -2417,6 +2549,7 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 
 	d.stateMu.RLock()
 	nodeID := d.identity.NodeID
+	machineID := d.machineID
 	pubB64 := d.identity.PublicKey
 	policy := cloneSelfPolicy(d.identity.SelfPolicy)
 	devName := d.session.DeviceName
@@ -2439,6 +2572,7 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 	var registered proto.NodeInfo
 	regReq := proto.RegisterNodeRequest{
 		NodeID:     nodeID,
+		MachineID:  machineID,
 		Name:       devName,
 		Hostname:   host,
 		OSType:     runtime.GOOS,
@@ -2514,9 +2648,14 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 			pinnedChanged = true
 		}
 	}
+	var removedIDs []string
 	for existingID := range d.peers {
 		if !present[existingID] {
 			delete(d.peers, existingID)
+			delete(d.peerMeta, existingID)
+			delete(d.peerLatestKeys, existingID)
+			delete(d.peerKeyConflict, existingID)
+			removedIDs = append(removedIDs, existingID)
 		}
 	}
 	if sharesResp.Created != nil {
@@ -2540,6 +2679,9 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 		}
 	}
 	d.stateMu.Unlock()
+	for _, rid := range removedIDs {
+		d.closePeerConnImmediate(rid)
+	}
 	if pinnedChanged {
 		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
 	}
@@ -2913,9 +3055,14 @@ func (d *Daemon) processSignalEnvelopeWithMeta(env proto.SignalEnvelope, policyH
 				pinnedChanged = true
 			}
 		}
+		var removedIDs []string
 		for existingID := range d.peers {
 			if !present[existingID] {
 				delete(d.peers, existingID)
+				delete(d.peerMeta, existingID)
+				delete(d.peerLatestKeys, existingID)
+				delete(d.peerKeyConflict, existingID)
+				removedIDs = append(removedIDs, existingID)
 			}
 		}
 		var pinnedSnap map[string]string
@@ -2929,6 +3076,9 @@ func (d *Daemon) processSignalEnvelopeWithMeta(env proto.SignalEnvelope, policyH
 			}
 		}
 		d.stateMu.Unlock()
+		for _, rid := range removedIDs {
+			d.closePeerConnImmediate(rid)
+		}
 		if pinnedChanged {
 			_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
 		}

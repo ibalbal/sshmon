@@ -94,6 +94,18 @@ func (e *MeshMobileEngine) TrustStore() *HostKeyTrustStore {
 	return e.trustStore
 }
 
+// SetDeviceMachineID persists a raw stable device identifier (e.g. from iOS Keychain)
+// to <stateDir>/device_machine_id without hashing so netd hashes it once on startup
+// and derives a deterministic RFC-4122 nodeId across app reinstalls.
+func (e *MeshMobileEngine) SetDeviceMachineID(rawID string) (string, string, error) {
+	if err := netd.WriteDeviceMachineIDFile(e.stateDir, rawID); err != nil {
+		return "", "", err
+	}
+	hash := proto.HashMachineID(runtime.GOOS, rawID)
+	detNodeID := proto.DeterministicNodeIDFromMachineID(hash)
+	return hash, detNodeID, nil
+}
+
 func isMobileAllowedCleartextHost(host string) bool {
 	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
 	return h == "localhost" || h == "127.0.0.1" || h == "::1" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local")
@@ -315,9 +327,7 @@ func (e *MeshMobileEngine) restartDaemonLocked(ctx context.Context, bundle *Auth
 			Nodes []proto.NodeInfo `json:"nodes"`
 		}
 		if err := e.doJSON(ctx, bundle.ServerURL, bundle.AccessToken, http.MethodGet, "/api/v1/nodes", nil, &nodesResp); err == nil {
-			for _, n := range nodesResp.Nodes {
-				d.UpsertPeer(n)
-			}
+			d.SyncPeersFromList(nodesResp.Nodes)
 		}
 	}
 	return d, nil
@@ -519,9 +529,7 @@ func (e *MeshMobileEngine) RefreshPeers(ctx context.Context) (proto.DaemonStatus
 	if err := e.doJSON(ctx, b.ServerURL, b.AccessToken, http.MethodGet, "/api/v1/nodes", nil, &nodesResp); err != nil {
 		return d.BuildStatus(), err
 	}
-	for _, n := range nodesResp.Nodes {
-		d.UpsertPeer(n)
-	}
+	d.SyncPeersFromList(nodesResp.Nodes)
 	return d.BuildStatus(), nil
 }
 

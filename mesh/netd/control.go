@@ -116,6 +116,7 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/net-prefs", d.handleControlNetPrefs)
 	mux.HandleFunc("/v1/network-changed", d.handleControlNetworkChanged)
 	mux.HandleFunc("/v1/nodes/approve", d.handleControlApproveNode)
+	mux.HandleFunc("/v1/nodes/delete", d.handleControlDeleteNode)
 	mux.HandleFunc("/v1/snapshots/report", d.handleControlSnapshotsReport)
 	mux.HandleFunc("/v1/watch/token", d.handleControlWatchToken)
 
@@ -348,18 +349,50 @@ func (d *Daemon) handleControlApproveNode(w http.ResponseWriter, r *http.Request
 		writeControlError(w, http.StatusBadRequest, errors.New("nodeId is required"))
 		return
 	}
-	serverURL, token, err := d.ensureFreshToken(r.Context())
-	if err != nil {
-		writeControlError(w, http.StatusUnauthorized, err)
-		return
-	}
 	var updated proto.NodeInfo
-	if err := d.doServerJSON(r.Context(), serverURL, token, http.MethodPost, "/api/v1/nodes/"+url.PathEscape(strings.TrimSpace(req.NodeID))+"/approve", map[string]bool{
+	status, err := d.doAuthedServerJSON(r.Context(), http.MethodPost, "/api/v1/nodes/"+url.PathEscape(strings.TrimSpace(req.NodeID))+"/approve", map[string]bool{
 		"approved": req.Approved,
-	}, &updated); err != nil {
-		writeControlError(w, http.StatusBadRequest, err)
+	}, &updated)
+	if err != nil {
+		if status < 400 || status >= 600 {
+			status = http.StatusBadGateway
+		}
+		writeControlError(w, status, err)
 		return
 	}
+	_ = d.refreshDirectoryFromServer(r.Context())
+	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+}
+
+func (d *Daemon) handleControlDeleteNode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	var req struct {
+		NodeID string `json:"nodeId"`
+	}
+	if err := decodeControlBody(r, &req); err != nil || strings.TrimSpace(req.NodeID) == "" {
+		writeControlError(w, http.StatusBadRequest, errors.New("nodeId is required"))
+		return
+	}
+	nodeID := strings.TrimSpace(req.NodeID)
+	if nodeID == d.SelfNodeID() {
+		writeControlError(w, http.StatusBadRequest, errors.New("无法移除当前正在使用的本机节点，如需退出请使用退出登录"))
+		return
+	}
+	hadLocal := d.hasPeerOrPin(nodeID)
+	status, err := d.doAuthedServerJSON(r.Context(), http.MethodDelete, "/api/v1/nodes/"+url.PathEscape(nodeID), nil, nil)
+	if err != nil {
+		if status != http.StatusNotFound || !hadLocal {
+			if status < 400 || status >= 600 {
+				status = http.StatusBadGateway
+			}
+			writeControlError(w, status, err)
+			return
+		}
+	}
+	d.RemovePeerLocal(nodeID)
 	_ = d.refreshDirectoryFromServer(r.Context())
 	writeControlJSON(w, http.StatusOK, d.BuildStatus())
 }
@@ -486,16 +519,21 @@ func (d *Daemon) handleControlPingPeer(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusBadRequest, errors.New("nodeId is required"))
 		return
 	}
+	peerID := strings.TrimSpace(req.NodeID)
+	if peerID == d.SelfNodeID() {
+		writeControlError(w, http.StatusBadRequest, errors.New(errSelfPeerTunnel))
+		return
+	}
 	d.stateMu.RLock()
-	_, known := d.peers[req.NodeID]
+	_, known := d.peers[peerID]
 	d.stateMu.RUnlock()
 	if !known {
-		writeControlError(w, http.StatusNotFound, fmt.Errorf("unknown peer %q", req.NodeID))
+		writeControlError(w, http.StatusNotFound, fmt.Errorf("unknown peer %q", peerID))
 		return
 	}
 
 	pingCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	st, _ := d.PingPeer(pingCtx, req.NodeID)
+	st, _ := d.PingPeer(pingCtx, peerID)
 	cancel()
 	writeControlJSON(w, http.StatusOK, st)
 }

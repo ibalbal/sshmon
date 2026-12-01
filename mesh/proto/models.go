@@ -249,6 +249,7 @@ type NodeInfo struct {
 
 type RegisterNodeRequest struct {
 	NodeID     string              `json:"nodeId,omitempty"`
+	MachineID  string              `json:"machineId,omitempty"`
 	Name       string              `json:"name"`
 	Hostname   string              `json:"hostname"`
 	OSType     string              `json:"osType"`

@@ -170,7 +170,18 @@ func DecodeEd25519PrivateKey(s string) (ed25519.PrivateKey, error) {
 	return nil, errors.New("invalid base64 ed25519 private key")
 }
 
+func initialNodeID(machineID string) string {
+	if derived := proto.DeterministicNodeIDFromMachineID(machineID); derived != "" {
+		return derived
+	}
+	return uuid.NewString()
+}
+
 func loadOrCreateIdentity(stateDir string) (*persistedIdentity, ed25519.PublicKey, ed25519.PrivateKey, error) {
+	return loadOrCreateIdentityWithMachineID(stateDir, "")
+}
+
+func loadOrCreateIdentityWithMachineID(stateDir, machineID string) (*persistedIdentity, ed25519.PublicKey, ed25519.PrivateKey, error) {
 	if err := EnsureSecureDir(stateDir); err != nil {
 		return nil, nil, nil, err
 	}
@@ -188,7 +199,7 @@ func loadOrCreateIdentity(stateDir string) (*persistedIdentity, ed25519.PublicKe
 		pub := priv.Public().(ed25519.PublicKey)
 		id.PublicKey = base64.StdEncoding.EncodeToString(pub)
 		if id.NodeID == "" {
-			id.NodeID = uuid.NewString()
+			id.NodeID = initialNodeID(machineID)
 		}
 		if id.SelfPolicy.SubnetPolicy.Mode == "" {
 			id.SelfPolicy.SubnetPolicy.Mode = proto.SubnetNone
@@ -206,7 +217,7 @@ func loadOrCreateIdentity(stateDir string) (*persistedIdentity, ed25519.PublicKe
 		return nil, nil, nil, fmt.Errorf("generate ed25519 key: %w", err)
 	}
 	id := &persistedIdentity{
-		NodeID:     uuid.NewString(),
+		NodeID:     initialNodeID(machineID),
 		PrivateKey: base64.StdEncoding.EncodeToString(priv),
 		PublicKey:  base64.StdEncoding.EncodeToString(pub),
 		SelfPolicy: proto.NodeSelfPolicy{

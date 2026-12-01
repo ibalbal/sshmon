@@ -55,6 +55,86 @@ func subnetPolicyEscalates(oldPol, nextPol proto.SubnetPolicy) bool {
 	return false
 }
 
+func normalizeHostnameForDedup(h string) string {
+	s := strings.ToLower(strings.TrimSpace(h))
+	s = strings.TrimSuffix(s, ".")
+	for {
+		switch {
+		case strings.HasSuffix(s, ".local"):
+			s = strings.TrimSuffix(s, ".local")
+		case strings.HasSuffix(s, ".lan"):
+			s = strings.TrimSuffix(s, ".lan")
+		default:
+			return strings.TrimSpace(s)
+		}
+	}
+}
+
+func isGenericDedupHostname(normHost string) bool {
+	switch normHost {
+	case "", "localhost", "localhost.localdomain", "sshmon-node", "iphone", "ipad", "ipod", "mac":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) deduplicateOwnerNodes(ownerUserID, keepNodeID, machineID, osType, hostname string) (int, bool) {
+	if ownerUserID == "" || machineID == "" {
+		return 0, false
+	}
+
+	retiredIDs := make(map[string]struct{})
+	retiredCount := 0
+	replacedApprovedMachine := false
+
+	// 1. Exact same-owner, same-machineId duplicates (strictly scoped to owner_user_id == ownerUserID).
+	var exactDups []NodeModel
+	if err := s.db.Where("owner_user_id = ? AND machine_id = ? AND id <> ?", ownerUserID, machineID, keepNodeID).Find(&exactDups).Error; err == nil {
+		for i := range exactDups {
+			dup := &exactDups[i]
+			if !dup.PendingApproval {
+				replacedApprovedMachine = true
+			}
+			if err := s.deleteNodeAndCascade(dup); err == nil {
+				retiredIDs[dup.ID] = struct{}{}
+				retiredCount++
+			}
+		}
+	}
+
+	// 2. Legacy offline ghost cleanup: same-owner, empty machine_id, offline, same os_type,
+	// same normalized hostname (excluding generic/default hostnames).
+	normOS := strings.ToLower(strings.TrimSpace(osType))
+	normHost := normalizeHostnameForDedup(hostname)
+	if normOS != "" && !isGenericDedupHostname(normHost) {
+		var legacyCandidates []NodeModel
+		if err := s.db.Where("owner_user_id = ? AND (machine_id = '' OR machine_id IS NULL) AND online = ? AND id <> ?", ownerUserID, false, keepNodeID).Find(&legacyCandidates).Error; err == nil {
+			for i := range legacyCandidates {
+				cand := &legacyCandidates[i]
+				if _, already := retiredIDs[cand.ID]; already {
+					continue
+				}
+				if cand.Online || s.signal.IsOnline(cand.ID) {
+					continue
+				}
+				if strings.ToLower(strings.TrimSpace(cand.OSType)) != normOS {
+					continue
+				}
+				if normalizeHostnameForDedup(cand.Hostname) != normHost {
+					continue
+				}
+				if err := s.deleteNodeAndCascade(cand); err == nil {
+					retiredIDs[cand.ID] = struct{}{}
+					retiredCount++
+				}
+			}
+		}
+	}
+
+	return retiredCount, replacedApprovedMachine
+}
+
 func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user *UserModel) {
 	var req proto.RegisterNodeRequest
 	if err := decodeJSONBody(r, &req); err != nil {
@@ -65,6 +145,11 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 	nodeID := strings.TrimSpace(req.NodeID)
 	if len(nodeID) > relayNodeIDHeaderLen {
 		writeError(w, http.StatusBadRequest, "nodeId cannot exceed 36 characters")
+		return
+	}
+	reqMachineID, mErr := proto.NormalizeMachineIDHash(req.MachineID)
+	if mErr != nil {
+		writeError(w, http.StatusBadRequest, mErr.Error())
 		return
 	}
 
@@ -110,6 +195,7 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 	if req.Policy.AllowHostSSH {
 		sanitizedHostSSHUser = proto.SanitizeHostSSHUser(req.Policy.HostSSHUser)
 	}
+	requireApproval := s.effectiveRequireNodeApproval(user)
 
 	if nodeID != "" {
 		var existing NodeModel
@@ -119,13 +205,28 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				writeError(w, http.StatusForbidden, "node belongs to another user")
 				return
 			}
-			// Prevent overwriting an established node's Ed25519 public key with a different key!
-			if existing.PublicKey != "" && canonicalPub != "" && existing.PublicKey != canonicalPub {
-				writeError(w, http.StatusForbidden, "安全拦截：禁止覆盖篡改已注册节点的 Ed25519 公钥")
-				return
-			}
-			// If the node previously proved key ownership, any re-registration updating policy must also prove key ownership!
-			if existing.KeyVerified && !keyVerified {
+
+			keyRotating := existing.PublicKey != "" && canonicalPub != "" && existing.PublicKey != canonicalPub
+			if keyRotating {
+				// Allow clean-wipe key rotation ONLY for the authenticated owner presenting a valid
+				// Ed25519 PoP signature AND matching hardware machineId; never permit arbitrary key swaps.
+				canRotate := keyVerified && existing.MachineID != "" && reqMachineID != "" && existing.MachineID == reqMachineID
+				if !canRotate {
+					writeError(w, http.StatusForbidden, "安全拦截：禁止覆盖篡改已注册节点的 Ed25519 公钥")
+					return
+				}
+				// Zero-Trust lock on clean-wipe key rotation: reject any privileged host capabilities
+				// during key rotation (must be re-authorized locally via signed policy update afterward).
+				reqSubnetMode := req.Policy.SubnetPolicy.Mode
+				if reqSubnetMode == "" {
+					reqSubnetMode = proto.SubnetNone
+				}
+				if req.Policy.AllowHostPTY || req.Policy.AllowHostSSH || req.Policy.ActAsConnector || reqSubnetMode != proto.SubnetNone {
+					writeError(w, http.StatusForbidden, "安全拦截：节点密钥轮换时禁止开启终端、本机 SSH 或内网转发权限，请完成注册后在本机重新授权")
+					return
+				}
+			} else if existing.KeyVerified && !keyVerified {
+				// If the node previously proved key ownership, any re-registration updating policy must also prove key ownership!
 				escalatesPTY := req.Policy.AllowHostPTY && !existing.AllowHostPTY
 				escalatesHostSSH := proto.HostSSHPolicyEscalates(existing.AllowHostSSH, existing.HostSSHPort, req.Policy.AllowHostSSH, req.Policy.HostSSHPort)
 				escalatesConn := (req.Policy.ActAsConnector && !existing.ActAsConnector) ||
@@ -134,6 +235,17 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 					writeError(w, http.StatusForbidden, "安全拦截：未携带本机私钥签名的请求禁止开启终端、本机 SSH 或内网转发权限")
 					return
 				}
+			}
+
+			// Backfill empty MachineID ONLY on verified PoP; never overwrite an established non-empty MachineID.
+			if existing.MachineID == "" && reqMachineID != "" && keyVerified {
+				existing.MachineID = reqMachineID
+			}
+
+			autoApproved := false
+			if existing.PendingApproval && keyVerified && !requireApproval {
+				existing.PendingApproval = false
+				autoApproved = true
 			}
 
 			existing.Name = name
@@ -156,22 +268,31 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				existing.SetLANSubnets(req.LANSubnets)
 			}
 			existing.AllowHostMetrics = req.Policy.AllowHostMetrics
-			existing.AllowHostPTY = req.Policy.AllowHostPTY
-			existing.AllowHostSSH = req.Policy.AllowHostSSH
-			if req.Policy.HostSSHPort > 0 || keyVerified {
-				existing.HostSSHPort = normHostSSHPort
-			} else if existing.HostSSHPort <= 0 {
+			if keyRotating {
+				existing.AllowHostPTY = false
+				existing.AllowHostSSH = false
 				existing.HostSSHPort = proto.DefaultHostSSHPort
-			}
-			if req.Policy.AllowHostSSH {
-				if sanitizedHostSSHUser != "" {
-					existing.HostSSHUser = sanitizedHostSSHUser
-				}
-			} else {
 				existing.HostSSHUser = ""
+				existing.ActAsConnector = false
+				existing.SetSubnetPolicy(proto.SubnetPolicy{Mode: proto.SubnetNone})
+			} else {
+				existing.AllowHostPTY = req.Policy.AllowHostPTY
+				existing.AllowHostSSH = req.Policy.AllowHostSSH
+				if req.Policy.HostSSHPort > 0 || keyVerified {
+					existing.HostSSHPort = normHostSSHPort
+				} else if existing.HostSSHPort <= 0 {
+					existing.HostSSHPort = proto.DefaultHostSSHPort
+				}
+				if req.Policy.AllowHostSSH {
+					if sanitizedHostSSHUser != "" {
+						existing.HostSSHUser = sanitizedHostSSHUser
+					}
+				} else {
+					existing.HostSSHUser = ""
+				}
+				existing.ActAsConnector = req.Policy.ActAsConnector
+				existing.SetSubnetPolicy(req.Policy.SubnetPolicy)
 			}
-			existing.ActAsConnector = req.Policy.ActAsConnector
-			existing.SetSubnetPolicy(req.Policy.SubnetPolicy)
 			existing.LastSeenAt = now
 			existing.UpdatedAt = now
 
@@ -179,7 +300,26 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				writeError(w, http.StatusInternalServerError, "failed to update node")
 				return
 			}
+
+			if keyRotating {
+				s.relay.InvalidateAuthCache()
+				s.signal.DisconnectNode(existing.ID)
+				s.relay.DisconnectNode(existing.ID)
+				s.signal.invalidatePunchCache(existing.ID)
+			} else if autoApproved {
+				s.relay.InvalidateAuthCache()
+				s.signal.invalidatePunchCache(existing.ID)
+			}
+
+			retiredCount := 0
+			if keyVerified && reqMachineID != "" && existing.MachineID == reqMachineID {
+				retiredCount, _ = s.deduplicateOwnerNodes(user.ID, existing.ID, reqMachineID, existing.OSType, existing.Hostname)
+			}
+
 			s.signal.UpdateNodeMeta(existing.ID, existing.Name, existing.AllowHostMetrics)
+			if retiredCount > 0 || autoApproved {
+				s.broadcastOwnerPeersSnapshot(user.ID)
+			}
 			s.broadcastPeerUpdate(existing.ID)
 			writeJSON(w, http.StatusOK, existing.ToProto(user.Username, s.signal.IsOnline(existing.ID)))
 			return
@@ -187,6 +327,16 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 			writeError(w, http.StatusInternalServerError, "database error")
 			return
 		}
+	}
+
+	if nodeID == "" {
+		nodeID = uuid.NewString()
+	}
+
+	retiredCount := 0
+	replacedApprovedMachine := false
+	if keyVerified && reqMachineID != "" {
+		retiredCount, replacedApprovedMachine = s.deduplicateOwnerNodes(user.ID, nodeID, reqMachineID, strings.TrimSpace(req.OSType), strings.TrimSpace(req.Hostname))
 	}
 
 	var ownedCount int64
@@ -199,16 +349,20 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 
-	if nodeID == "" {
-		nodeID = uuid.NewString()
-	}
+	// Default PendingApproval = false; quarantine subsequent new devices ONLY when opt-in
+	// server flag/env (SSHMON_REQUIRE_NODE_APPROVAL=1) or per-user RequireNodeApproval is enabled,
+	// and never re-quarantine a PoP-verified replacement of an already-approved same-machineId node.
+	pendingApproval := ownedCount > 0 && requireApproval && !(keyVerified && replacedApprovedMachine)
 
-	// First device of an account is auto-approved; subsequent new devices enter quarantine if RequireNodeApproval is enabled!
-	pendingApproval := ownedCount > 0 && user.RequireNodeApproval
+	storedMachineID := ""
+	if keyVerified && reqMachineID != "" {
+		storedMachineID = reqMachineID
+	}
 
 	node := NodeModel{
 		ID:               nodeID,
 		OwnerUserID:      user.ID,
+		MachineID:        storedMachineID,
 		Name:             name,
 		Hostname:         strings.TrimSpace(req.Hostname),
 		OSType:           strings.TrimSpace(req.OSType),
@@ -237,7 +391,7 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 
-	if ownedCount > 0 && s.alerts != nil {
+	if ownedCount > 0 && !replacedApprovedMachine && s.alerts != nil {
 		if pendingApproval {
 			s.alerts.EmitSecurityEvent(
 				user.ID,
@@ -259,6 +413,9 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		}
 	}
 
+	if retiredCount > 0 {
+		s.broadcastOwnerPeersSnapshot(user.ID)
+	}
 	if !node.PendingApproval {
 		s.broadcastPeerUpdate(node.ID)
 	}
@@ -297,9 +454,11 @@ func (s *Server) handleApproveNode(w http.ResponseWriter, r *http.Request, user 
 	}
 
 	s.relay.InvalidateAuthCache()
+	s.signal.invalidatePunchCache(node.ID)
 	if node.PendingApproval {
 		s.relay.DisconnectNode(node.ID)
 	}
+	s.broadcastOwnerPeersSnapshot(node.OwnerUserID)
 	s.broadcastPeerUpdate(node.ID)
 
 	ownerName := user.Username
@@ -486,6 +645,7 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request, user *
 		writeError(w, http.StatusInternalServerError, "failed to delete node")
 		return
 	}
+	s.broadcastOwnerPeersSnapshot(node.OwnerUserID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -510,6 +670,7 @@ func (s *Server) deleteNodeAndCascade(node *NodeModel) error {
 	}
 
 	s.relay.InvalidateAuthCache()
+	s.signal.invalidatePunchCache(node.ID)
 	s.signal.DisconnectNode(node.ID)
 	s.relay.DisconnectNode(node.ID)
 	if s.snapshots != nil {
