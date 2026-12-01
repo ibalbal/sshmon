@@ -68,8 +68,8 @@ const (
 // as secondary-IP probes for true dual-IP Symmetric NAT detection and fallback when the
 // self-hosted server's UDP STUN ports are closed or proxied.
 var DefaultPublicSTUNServers = []string{
+	"stun.chat.bilibili.com:3478",
 	"stun.miwifi.com:3478",
-	"stun.qq.com:3478",
 	"stun.cloudflare.com:3478",
 }
 
@@ -114,7 +114,10 @@ func (p *rxPacket) release() {
 	}
 }
 
+var auxSocketSeq atomic.Uint64
+
 type auxSocket struct {
+	id       uint64
 	conn     *net.UDPConn
 	ipv4Only bool
 	closed   chan struct{}
@@ -124,12 +127,71 @@ type auxSocket struct {
 
 func newAuxSocket(conn *net.UDPConn) *auxSocket {
 	a := &auxSocket{
+		id:       auxSocketSeq.Add(1),
 		conn:     conn,
 		ipv4Only: true,
 		closed:   make(chan struct{}),
 	}
 	a.refs.Store(1)
 	return a
+}
+
+// auxUDPAddr binds a remote UDP endpoint to a specific Birthday-Paradox auxiliary socket so
+// quic-go and MagicSock keep primary-socket QUIC paths and aux-socket QUIC paths strictly isolated,
+// even when both talk to the exact same remote IP:port during path upgrades or graceful draining.
+type auxUDPAddr struct {
+	UDP *net.UDPAddr
+	aux *auxSocket
+}
+
+func (a auxUDPAddr) Network() string { return "udp-aux" }
+
+func (a auxUDPAddr) String() string {
+	if a.UDP == nil {
+		return ""
+	}
+	if a.aux == nil {
+		return a.UDP.String()
+	}
+	return fmt.Sprintf("%s#aux%d", a.UDP.String(), a.aux.id)
+}
+
+func (a *auxSocket) packetAddr(udp *net.UDPAddr) auxUDPAddr {
+	return auxUDPAddr{
+		UDP: canonicalizeUDPAddr(udp),
+		aux: a,
+	}
+}
+
+func displayRemoteAddr(addr net.Addr) string {
+	switch a := addr.(type) {
+	case nil:
+		return ""
+	case auxUDPAddr:
+		if a.UDP != nil {
+			return a.UDP.String()
+		}
+		return ""
+	case *auxUDPAddr:
+		if a != nil && a.UDP != nil {
+			return a.UDP.String()
+		}
+		return ""
+	default:
+		return addr.String()
+	}
+}
+
+func auxSocketFromAddr(addr net.Addr) *auxSocket {
+	switch a := addr.(type) {
+	case auxUDPAddr:
+		return a.aux
+	case *auxUDPAddr:
+		if a != nil {
+			return a.aux
+		}
+	}
+	return nil
 }
 
 func (a *auxSocket) retain() bool {
@@ -168,11 +230,6 @@ func (a *auxSocket) forceClose() {
 
 func (a *auxSocket) Close() {
 	a.forceClose()
-}
-
-type liveAuxBinding struct {
-	addr  netip.AddrPort
-	count int
 }
 
 type discoWorkItem struct {
@@ -217,11 +274,9 @@ type MagicSock struct {
 	stunMu      sync.Mutex
 	pendingSTUN map[[12]byte]chan netip.AddrPort
 
-	peerMu          sync.Mutex
-	peers           map[string]*peerDirectState
-	liveAuxConns    map[*auxSocket]liveAuxBinding
-	hasPinnedAux    atomic.Bool
-	pinnedAuxByAddr atomic.Pointer[map[netip.AddrPort]*auxSocket]
+	peerMu       sync.Mutex
+	peers        map[string]*peerDirectState
+	liveAuxConns map[*auxSocket]int
 
 	relayMu            sync.Mutex
 	relayWriteM        sync.Mutex
@@ -306,7 +361,7 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		discoCh:          make(chan discoWorkItem, discoQueueSize),
 		pendingSTUN:      make(map[[12]byte]chan netip.AddrPort),
 		peers:            make(map[string]*peerDirectState),
-		liveAuxConns:     make(map[*auxSocket]liveAuxBinding),
+		liveAuxConns:     make(map[*auxSocket]int),
 		relayWakeCh:      make(chan struct{}, 1),
 		deadlineWake:     make(chan struct{}, 1),
 		keepalivePeriod:  defaultKeepalivePeriod,
@@ -582,8 +637,7 @@ func (m *MagicSock) Close() error {
 		for aux := range m.liveAuxConns {
 			auxToClose = append(auxToClose, aux)
 		}
-		m.liveAuxConns = make(map[*auxSocket]liveAuxBinding)
-		m.rebuildPinnedAuxIndexLocked()
+		m.liveAuxConns = make(map[*auxSocket]int)
 		m.peerMu.Unlock()
 		for _, aux := range auxToClose {
 			aux.forceClose()
@@ -690,12 +744,17 @@ func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
 		}
 		return len(p), nil
 	case *net.UDPAddr:
-		if aux := m.findPinnedAuxByAddr(dst); aux != nil {
-			if n, err := aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(aux.ipv4Only, dst)); err == nil {
-				return n, nil
-			}
-		}
 		return m.writePrimaryUDP(p, dst)
+	case auxUDPAddr:
+		if dst.aux == nil || dst.UDP == nil {
+			return 0, errors.New("invalid aux udp destination")
+		}
+		return dst.aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(dst.aux.ipv4Only, dst.UDP))
+	case *auxUDPAddr:
+		if dst == nil || dst.aux == nil || dst.UDP == nil {
+			return 0, errors.New("invalid aux udp destination")
+		}
+		return dst.aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(dst.aux.ipv4Only, dst.UDP))
 	default:
 		ua, err := net.ResolveUDPAddr("udp", addr.String())
 		if err != nil {
@@ -749,71 +808,10 @@ func normalizeUDPAddrForIPv4Socket(ipv4Only bool, dst *net.UDPAddr) *net.UDPAddr
 	return dst
 }
 
-func udpAddrToAddrPort(dst *net.UDPAddr) (netip.AddrPort, bool) {
-	if dst == nil || dst.Port <= 0 || dst.Port > 65535 {
-		return netip.AddrPort{}, false
-	}
-	ip, ok := netip.AddrFromSlice(dst.IP)
-	if !ok {
-		return netip.AddrPort{}, false
-	}
-	return netip.AddrPortFrom(ip.Unmap(), uint16(dst.Port)), true
-}
-
-func (m *MagicSock) rebuildPinnedAuxIndexLocked() {
-	var primaryAddrs map[netip.AddrPort]struct{}
-	if len(m.liveAuxConns) > 0 {
-		for _, ps := range m.peers {
-			if ps.pinnedAux == nil && ps.bestAddr != nil && !ps.lastPong.IsZero() {
-				if ap, ok := udpAddrToAddrPort(ps.bestAddr); ok {
-					if primaryAddrs == nil {
-						primaryAddrs = make(map[netip.AddrPort]struct{})
-					}
-					primaryAddrs[ap] = struct{}{}
-				}
-			}
-		}
-	}
-
-	var next map[netip.AddrPort]*auxSocket
-	for aux, binding := range m.liveAuxConns {
-		if aux == nil || !binding.addr.IsValid() {
-			continue
-		}
-		if _, promotedToPrimary := primaryAddrs[binding.addr]; promotedToPrimary {
-			// Primary socket now owns this exact remote addr; keep old aux open for inbound
-			// packet drain until QUIC conn closes, while outbound dials/packets use primary.
-			continue
-		}
-		if next == nil {
-			next = make(map[netip.AddrPort]*auxSocket, len(m.liveAuxConns)+2)
-		}
-		next[binding.addr] = aux
-	}
-	for _, ps := range m.peers {
-		if ps.pinnedAux != nil && ps.bestAddr != nil {
-			if ap, ok := udpAddrToAddrPort(ps.bestAddr); ok {
-				if next == nil {
-					next = make(map[netip.AddrPort]*auxSocket, 2)
-				}
-				next[ap] = ps.pinnedAux
-			}
-		}
-	}
-	if len(next) == 0 {
-		m.pinnedAuxByAddr.Store(nil)
-		m.hasPinnedAux.Store(false)
-		return
-	}
-	m.pinnedAuxByAddr.Store(&next)
-	m.hasPinnedAux.Store(true)
-}
-
 // RetainAuxForAddr pins a live/draining QUIC connection's reference to the peer's Birthday aux socket
 // (if any) so a subsequent path switch never closes the aux socket underneath active streams.
 func (m *MagicSock) RetainAuxForAddr(peerID string, remoteAddr *net.UDPAddr) *auxSocket {
-	ap, ok := udpAddrToAddrPort(remoteAddr)
-	if !ok {
+	if remoteAddr == nil {
 		return nil
 	}
 	m.peerMu.Lock()
@@ -827,14 +825,28 @@ func (m *MagicSock) RetainAuxForAddr(peerID string, remoteAddr *net.UDPAddr) *au
 		return nil
 	}
 	if m.liveAuxConns == nil {
-		m.liveAuxConns = make(map[*auxSocket]liveAuxBinding)
+		m.liveAuxConns = make(map[*auxSocket]int)
 	}
-	b := m.liveAuxConns[aux]
-	b.addr = ap
-	b.count++
-	m.liveAuxConns[aux] = b
-	m.rebuildPinnedAuxIndexLocked()
+	m.liveAuxConns[aux]++
 	return aux
+}
+
+// RetainAuxSocket retains an already-identified aux socket (e.g. an inbound QUIC connection
+// accepted on an auxUDPAddr) for the lifetime of that QUIC connection.
+func (m *MagicSock) RetainAuxSocket(aux *auxSocket) bool {
+	if aux == nil {
+		return false
+	}
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	if !aux.retain() {
+		return false
+	}
+	if m.liveAuxConns == nil {
+		m.liveAuxConns = make(map[*auxSocket]int)
+	}
+	m.liveAuxConns[aux]++
+	return true
 }
 
 // ReleaseAux releases a QUIC connection's reference to an aux socket, closing it once all references drop.
@@ -843,32 +855,31 @@ func (m *MagicSock) ReleaseAux(aux *auxSocket) {
 		return
 	}
 	m.peerMu.Lock()
-	if b, ok := m.liveAuxConns[aux]; ok {
-		b.count--
-		if b.count <= 0 {
+	if count, ok := m.liveAuxConns[aux]; ok {
+		if count <= 1 {
 			delete(m.liveAuxConns, aux)
 		} else {
-			m.liveAuxConns[aux] = b
+			m.liveAuxConns[aux] = count - 1
 		}
-		m.rebuildPinnedAuxIndexLocked()
 	}
 	m.peerMu.Unlock()
 	aux.release()
 }
 
-func (m *MagicSock) findPinnedAuxByAddr(dst *net.UDPAddr) *auxSocket {
-	if dst == nil || !m.hasPinnedAux.Load() {
-		return nil
+// HasActiveAuxSockets reports whether any peer currently pins a Birthday aux socket or any live/draining
+// QUIC connection retains one.
+func (m *MagicSock) HasActiveAuxSockets() bool {
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	if len(m.liveAuxConns) > 0 {
+		return true
 	}
-	ap, ok := udpAddrToAddrPort(dst)
-	if !ok {
-		return nil
+	for _, ps := range m.peers {
+		if ps.pinnedAux != nil {
+			return true
+		}
 	}
-	tbl := m.pinnedAuxByAddr.Load()
-	if tbl == nil {
-		return nil
-	}
-	return (*tbl)[ap]
+	return false
 }
 
 func (m *MagicSock) discoWorkerLoop() {
@@ -980,8 +991,12 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 			copy(pkt, buf[:n])
 		}
 		normSrc := canonicalizeOwnedUDPAddr(src)
+		var pktAddr net.Addr = normSrc
+		if aux != nil {
+			pktAddr = auxUDPAddr{UDP: normSrc, aux: aux}
+		}
 		select {
-		case m.incomingCh <- rxPacket{data: pkt, poolBuf: poolBuf, addr: normSrc}:
+		case m.incomingCh <- rxPacket{data: pkt, poolBuf: poolBuf, addr: pktAddr}:
 		case <-m.closedCh:
 			if poolBuf != nil {
 				rxPacketBufPool.Put(poolBuf)
@@ -1428,15 +1443,75 @@ func (m *MagicSock) ProbeNAT(ctx context.Context, stunAddr1, stunAddr2 string) (
 	return m.ProbeNATWithOptions(ctx, stunAddr1, stunAddr2, NATProbeOptions{})
 }
 
+// selectDualSTUNSamples picks the best (sampleA, sampleB) pair for dual-IP NAT classification
+// and the most authoritative external stun4 endpoint to advertise.
+//   - Prefers true dual-IP pairs (our signaling server + a secondary-IP public STUN reply) so
+//     Destination-IP-Dependent Symmetric NATs (e.g. carrier CGNAT) are classified accurately.
+//   - When multiple public STUN servers reply, if ANY secondary-IP server confirms the exact same
+//     mapping as our server STUN, pairs them so a single proxied/anomalous third-party STUN
+//     server never falsely flips a genuine easy_cone node to hard_symmetric.
+//   - Prefers our own signaling server's observation for the advertised stun4 endpoint so a
+//     proxied overseas public STUN server never poisons our peer-facing IP:port.
+func selectDualSTUNSamples(mapped1, mapped2 netip.AddrPort, pubMapped []netip.AddrPort) (sampleA, sampleB, advertised netip.AddrPort) {
+	var validPub []netip.AddrPort
+	for _, ap := range pubMapped {
+		if ap.IsValid() {
+			validPub = append(validPub, ap)
+		}
+	}
+
+	serverPrimary := mapped1
+	if !serverPrimary.IsValid() {
+		serverPrimary = mapped2
+	}
+
+	switch {
+	case mapped1.IsValid():
+		advertised = mapped1
+	case mapped2.IsValid():
+		advertised = mapped2
+	case len(validPub) > 0:
+		advertised = validPub[0]
+	}
+
+	if serverPrimary.IsValid() && len(validPub) > 0 {
+		for _, p := range validPub {
+			if p == serverPrimary {
+				return serverPrimary, p, advertised
+			}
+		}
+		return serverPrimary, validPub[0], advertised
+	}
+	if mapped1.IsValid() && mapped2.IsValid() {
+		return mapped1, mapped2, mapped2
+	}
+	if len(validPub) >= 2 {
+		for i := 0; i < len(validPub); i++ {
+			for j := i + 1; j < len(validPub); j++ {
+				if validPub[i] == validPub[j] {
+					return validPub[i], validPub[j], advertised
+				}
+			}
+		}
+		return validPub[0], validPub[1], advertised
+	}
+	if serverPrimary.IsValid() {
+		return serverPrimary, netip.AddrPort{}, advertised
+	}
+	if len(validPub) == 1 {
+		return validPub[0], netip.AddrPort{}, advertised
+	}
+	return netip.AddrPort{}, netip.AddrPort{}, netip.AddrPort{}
+}
+
 // ProbeNATWithOptions runs concurrent server STUN + optional secondary-IP public STUN + IPv6 STUN + router UPnP/NAT-PMP endpoint injection.
 func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr2 string, opts NATProbeOptions) (proto.NATType, []proto.CandidateEndpoint, []string) {
 	candidates, lanSubnets, hasPublicIPv6 := DiscoverLocalInterfacesDualPort(m.UDPPort(), m.UDP6Port())
 
-	// Query server STUN1, server STUN2, and (when enabled & non-loopback) secondary-IP public STUN concurrently.
+	// Query server STUN1, server STUN2, and (when enabled & non-loopback) up to 3 secondary-IP public STUN servers concurrently.
 	var (
 		mapped1, mapped2 netip.AddrPort
-		pubMapped1       netip.AddrPort
-		pubMapped2       netip.AddrPort
+		pubMapped        []netip.AddrPort
 		mapped6          netip.AddrPort
 		wg               sync.WaitGroup
 	)
@@ -1465,36 +1540,34 @@ func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr
 		if len(pubServers) == 0 {
 			pubServers = DefaultPublicSTUNServers
 		}
-		if len(pubServers) >= 1 && strings.TrimSpace(pubServers[0]) != "" {
-			s := strings.TrimSpace(pubServers[0])
+		const maxPublicSTUNProbes = 3
+		cleanPub := make([]string, 0, maxPublicSTUNProbes)
+		for _, raw := range pubServers {
+			if s := strings.TrimSpace(raw); s != "" {
+				cleanPub = append(cleanPub, s)
+				if len(cleanPub) >= maxPublicSTUNProbes {
+					break
+				}
+			}
+		}
+		pubMapped = make([]netip.AddrPort, len(cleanPub))
+		for i, s := range cleanPub {
 			wg.Add(1)
-			go func() {
+			go func(idx int, srv string) {
 				defer wg.Done()
-				pctx, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
+				pctx, cancel := context.WithTimeout(ctx, 1400*time.Millisecond)
 				defer cancel()
 				// Best-effort third-party public STUN probes must NOT trigger bypassGuard blackhole suppression!
-				if ap, err := m.querySTUNOnceNetwork(pctx, "udp4", s, false); err == nil {
-					pubMapped1 = ap
+				if ap, err := m.querySTUNOnceNetwork(pctx, "udp4", srv, false); err == nil {
+					pubMapped[idx] = ap
 				}
-			}()
-		}
-		if len(pubServers) >= 2 && strings.TrimSpace(pubServers[1]) != "" {
-			s := strings.TrimSpace(pubServers[1])
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				pctx, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
-				defer cancel()
-				if ap, err := m.querySTUNOnceNetwork(pctx, "udp4", s, false); err == nil {
-					pubMapped2 = ap
-				}
-			}()
+			}(i, s)
 		}
 		// Optional IPv6 STUN check when we have an IPv6 socket and public IPv6 address
 		if m.udp6Conn != nil && hasPublicIPv6 {
 			s6 := stunAddr1
-			if s6 == "" && len(pubServers) > 0 {
-				s6 = pubServers[0]
+			if s6 == "" && len(cleanPub) > 0 {
+				s6 = cleanPub[0]
 			}
 			if s6 != "" {
 				wg.Add(1)
@@ -1511,30 +1584,13 @@ func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr
 	}
 	wg.Wait()
 
-	// Build two distinct STUN observations (preferring true dual-IP pairs to catch destination-IP-dependent Symmetric NATs!)
-	var sampleA, sampleB netip.AddrPort
-	if mapped1.IsValid() && pubMapped1.IsValid() {
-		// Server IP + Public STUN IP = true dual-IP EIM/EDM check!
-		sampleA, sampleB = mapped1, pubMapped1
-	} else if mapped1.IsValid() && mapped2.IsValid() {
-		sampleA, sampleB = mapped1, mapped2
-	} else if pubMapped1.IsValid() && pubMapped2.IsValid() {
-		sampleA, sampleB = pubMapped1, pubMapped2
-	} else if mapped1.IsValid() {
-		sampleA = mapped1
-	} else if mapped2.IsValid() {
-		sampleA = mapped2
-	} else if pubMapped1.IsValid() {
-		sampleA = pubMapped1
-	} else if pubMapped2.IsValid() {
-		sampleA = pubMapped2
-	}
-
+	sampleA, sampleB, chosenMapped := selectDualSTUNSamples(mapped1, mapped2, pubMapped)
 	natType, stride := ClassifyDualSTUN(sampleA, sampleB, hasPublicIPv6)
 	// Also compare mapped1 vs mapped2 if dual-IP returned hard_symmetric with a clean small stride on same server
 	if natType == proto.NATHardSymmetric && mapped1.IsValid() && mapped2.IsValid() {
 		if nt2, s2 := ClassifyDualSTUN(mapped1, mapped2, hasPublicIPv6); nt2 == proto.NATSequentialSymmetric && s2 != 0 {
 			natType, stride = nt2, s2
+			chosenMapped = mapped2
 		}
 	}
 
@@ -1570,10 +1626,6 @@ func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr
 		})
 	}
 
-	chosenMapped := sampleB
-	if !chosenMapped.IsValid() {
-		chosenMapped = sampleA
-	}
 	if chosenMapped.IsValid() {
 		addUniqueCandidate(proto.CandidateEndpoint{
 			Addr:   chosenMapped.String(),
@@ -1777,8 +1829,6 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 				canAdopt = aux.retain()
 			}
 			if canAdopt {
-				auxChanged := ps.pinnedAux != aux
-				addrChanged := !udpAddrEqual(ps.bestAddr, addr)
 				if ps.pinnedAux != nil && ps.pinnedAux != aux {
 					// Release our pin reference safely outside peerMu; if a live/draining QUIC conn still
 					// holds a ref via RetainAuxForAddr, the socket stays open until that QUIC conn closes!
@@ -1792,9 +1842,6 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 				}
 				ps.lastPong = now
 				bestUpdated = true
-				if auxChanged || (addrChanged && (ps.pinnedAux != nil || len(m.liveAuxConns) > 0)) {
-					m.rebuildPinnedAuxIndexLocked()
-				}
 			}
 		} else if udpAddrEqual(ps.bestAddr, addr) {
 			if rtt > 0 {
@@ -1946,7 +1993,6 @@ func (m *MagicSock) InvalidatePeerDirect(peerID string) {
 		}
 		ps.bestAddr = nil
 		ps.lastPong = time.Time{}
-		m.rebuildPinnedAuxIndexLocked()
 	}
 	m.peerMu.Unlock()
 	if releasedAux != nil {

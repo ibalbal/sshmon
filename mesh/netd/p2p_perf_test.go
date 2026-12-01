@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"sync"
 	"sync/atomic"
@@ -97,13 +98,10 @@ func TestMagicSockLockFreeAuxIndexZeroAllocAndSafeRefCounting(t *testing.T) {
 	}
 	defer ms.Close()
 
-	// 1. Lock-free fast path has hasPinnedAux == false initially.
+	// 1. No active aux sockets initially.
 	dst4 := &net.UDPAddr{IP: net.IP{203, 0, 113, 10}, Port: 51820}
-	if ms.hasPinnedAux.Load() {
-		t.Fatal("expected hasPinnedAux == false before any aux socket is pinned")
-	}
-	if aux := ms.findPinnedAuxByAddr(dst4); aux != nil {
-		t.Fatalf("expected nil aux on cold fast path, got %v", aux)
+	if ms.HasActiveAuxSockets() {
+		t.Fatal("expected HasActiveAuxSockets() == false before any aux socket is pinned")
 	}
 
 	// 2. Zero-alloc IPv4 normalization returns the exact same pointer for canonical 4-byte IPv4.
@@ -116,8 +114,8 @@ func TestMagicSockLockFreeAuxIndexZeroAllocAndSafeRefCounting(t *testing.T) {
 		t.Fatalf("expected 4-byte unmapped IPv4 addr, got %v (len=%d)", normMapped, len(normMapped.IP))
 	}
 
-	// 3. Ref-counted pinnedAux safety: switching peer bestAddr must NOT close an aux socket
-	// while a live QUIC connection still holds a RetainAuxForAddr reference.
+	// 3. Ref-counted pinnedAux + auxUDPAddr isolation: switching peer bestAddr must NOT close an aux
+	// socket while a live QUIC connection still holds a RetainAuxForAddr reference.
 	rawAuxConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 	if err != nil {
 		t.Fatal(err)
@@ -137,11 +135,12 @@ func TestMagicSockLockFreeAuxIndexZeroAllocAndSafeRefCounting(t *testing.T) {
 	// Release the simulated probe goroutine's initial owner ref now that ps.pinnedAux holds a ref.
 	aux.release()
 
-	if !ms.hasPinnedAux.Load() {
-		t.Fatal("expected hasPinnedAux == true after pinning aux socket")
+	if !ms.HasActiveAuxSockets() {
+		t.Fatal("expected HasActiveAuxSockets() == true after pinning aux socket")
 	}
-	if found := ms.findPinnedAuxByAddr(auxPeerAddr); found != aux {
-		t.Fatalf("expected lock-free index to return pinned aux, got %v", found)
+	pktAddr := aux.packetAddr(auxPeerAddr)
+	if pktAddr.Network() != "udp-aux" || displayRemoteAddr(pktAddr) != auxPeerAddr.String() {
+		t.Fatalf("unexpected auxUDPAddr formatting: net=%q str=%q display=%q", pktAddr.Network(), pktAddr.String(), displayRemoteAddr(pktAddr))
 	}
 
 	retained := ms.RetainAuxForAddr("peer-aux", auxPeerAddr)
@@ -158,18 +157,17 @@ func TestMagicSockLockFreeAuxIndexZeroAllocAndSafeRefCounting(t *testing.T) {
 	if auxIsClosed(aux) {
 		t.Fatal("pinnedAux was abruptly closed while still retained by a live QUIC connection!")
 	}
-	// Outbound packets to the draining QUIC conn's remote addr must still resolve to aux via liveAuxConns.
-	if found := ms.findPinnedAuxByAddr(auxPeerAddr); found != aux {
-		t.Fatalf("expected draining QUIC conn remote addr to remain routable via retained aux, got %v", found)
+	if !ms.HasActiveAuxSockets() {
+		t.Fatal("expected HasActiveAuxSockets() == true while draining QUIC conn retains aux")
 	}
 
-	// Once QUIC conn finishes draining and calls ReleaseAux, aux closes cleanly and index resets.
+	// Once QUIC conn finishes draining and calls ReleaseAux, aux closes cleanly.
 	ms.ReleaseAux(retained)
 	if !auxIsClosed(aux) {
 		t.Fatal("expected aux socket to close cleanly after final ReleaseAux")
 	}
-	if ms.hasPinnedAux.Load() {
-		t.Fatal("expected hasPinnedAux == false after final aux release")
+	if ms.HasActiveAuxSockets() {
+		t.Fatal("expected HasActiveAuxSockets() == false after final aux release")
 	}
 }
 
@@ -289,9 +287,13 @@ func TestStreamHostSSHPrefersDirectAndDialPolicies(t *testing.T) {
 		ID:        "peer-lan",
 		Endpoints: []proto.CandidateEndpoint{{Addr: "192.168.1.10:41234", Kind: "lan"}},
 	}
-	resumablePol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "sess-1"}, peerLAN, true, false)
-	if !resumablePol.resumablePTY || resumablePol.coldHeadStart > 350*time.Millisecond || resumablePol.relayUpgradeWait != 0 {
-		t.Fatalf("unexpected resumable PEER_PTY policy: %+v", resumablePol)
+	resumableFreshPol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "sess-1"}, peerLAN, true, false)
+	if !resumableFreshPol.resumablePTY || resumableFreshPol.coldHeadStart < 500*time.Millisecond || resumableFreshPol.coldHeadStart > time.Second || resumableFreshPol.relayUpgradeWait <= 0 {
+		t.Fatalf("unexpected fresh resumable PEER_PTY policy: %+v", resumableFreshPol)
+	}
+	resumableReattachPol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "sess-1", ResumeOffset: 4096}, peerLAN, true, false)
+	if !resumableReattachPol.resumablePTY || resumableReattachPol.coldHeadStart > 300*time.Millisecond || resumableReattachPol.relayUpgradeWait != 0 {
+		t.Fatalf("unexpected reattach resumable PEER_PTY policy: %+v", resumableReattachPol)
 	}
 	hostSSHPol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamHostSSH}, peerLAN, true, false)
 	if hostSSHPol.resumablePTY || !hostSSHPol.preferDirect || hostSSHPol.relayUpgradeWait <= 0 || hostSSHPol.coldHeadStart > 1500*time.Millisecond {
@@ -779,7 +781,7 @@ func TestBirthdayAuxReleasedAutomaticallyOnIdleQUICClose(t *testing.T) {
 	msA.recordLearnedAddr(peerB.SelfNodeID(), targetUDP, aux, true, nAux, time.Now())
 	// Release probe owner's initial ref so only ps.pinnedAux owns aux right now.
 	aux.release()
-	if !msA.hasPinnedAux.Load() {
+	if !msA.HasActiveAuxSockets() {
 		t.Fatal("precondition failed: expected Birthday aux to be pinned before OpenPeerStream")
 	}
 
@@ -818,16 +820,158 @@ func TestBirthdayAuxReleasedAutomaticallyOnIdleQUICClose(t *testing.T) {
 		t.Fatal("aux socket leaked after idle QUIC connection terminated naturally")
 	}
 
-	// Verify entry was also evicted from activeConns and liveAuxConns index cleared.
+	// Verify entry was also evicted from activeConns and no active aux sockets remain.
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		peerA.connMu.Lock()
 		cur := peerA.activeConns[peerB.SelfNodeID()]
 		peerA.connMu.Unlock()
-		if cur == nil && !msA.hasPinnedAux.Load() {
+		if cur == nil && !msA.HasActiveAuxSockets() {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("expected evicted activeConn and hasPinnedAux==false after idle QUIC close (hasPinnedAux=%v)", msA.hasPinnedAux.Load())
+	t.Fatalf("expected evicted activeConn and HasActiveAuxSockets()==false after idle QUIC close (hasActive=%v)", msA.HasActiveAuxSockets())
+}
+
+func TestBirthdayAuxAndPrimaryQUICCoexistOnSameRemoteAddr(t *testing.T) {
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+	connectSameAccountPair(t, peerA, peerB)
+
+	rawAuxConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aux := newAuxSocket(rawAuxConn)
+	msA := peerA.MagicSock()
+	msA.InvalidatePeerDirect(peerB.SelfNodeID())
+	go msA.readUDPLoop(aux.conn, aux)
+
+	targetUDP := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
+	nAux := msA.registerSentNonce(peerB.SelfNodeID())
+	msA.recordLearnedAddr(peerB.SelfNodeID(), targetUDP, aux, true, nAux, time.Now())
+	aux.release()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// 1. Open a long-lived PEER_METRICS stream over the Birthday aux QUIC connection to targetUDP.
+	auxStream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerMetrics})
+	if err != nil || resp.LinkType != proto.LinkDirect {
+		t.Fatalf("expected direct aux PEER_METRICS stream, got resp=%+v err=%v", resp, err)
+	}
+	defer auxStream.Close()
+
+	peerA.connMu.Lock()
+	auxEntry := peerA.activeConns[peerB.SelfNodeID()]
+	peerA.connMu.Unlock()
+	if auxEntry == nil || !auxEntry.usesAux {
+		t.Fatalf("expected active aux conn entry, got %+v", auxEntry)
+	}
+	if st := peerA.GetPeerStatus(peerB.SelfNodeID()); st.RemoteAddr != targetUDP.String() {
+		t.Fatalf("expected clean IP:port remoteAddr without #aux suffix, got %q want %q", st.RemoteAddr, targetUDP.String())
+	}
+
+	// 2. Now receive a primary-socket PONG from the EXACT SAME remote IP:port (targetUDP).
+	// Primary upgrade must succeed cleanly WITHOUT hijacking or breaking the live draining auxStream!
+	nPrimary := msA.registerSentNonce(peerB.SelfNodeID())
+	msA.recordLearnedAddr(peerB.SelfNodeID(), targetUDP, nil, true, nPrimary, time.Now())
+
+	deadline := time.Now().Add(4 * time.Second)
+	var primaryEntry *peerConnEntry
+	for time.Now().Before(deadline) {
+		peerA.connMu.Lock()
+		cur := peerA.activeConns[peerB.SelfNodeID()]
+		peerA.connMu.Unlock()
+		if cur != nil && cur != auxEntry && cur.linkType == proto.LinkDirect && !cur.usesAux {
+			primaryEntry = cur
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if primaryEntry == nil {
+		t.Fatal("expected primary-socket direct QUIC connection to upgrade on the exact same remote IP:port")
+	}
+
+	// 3. Verify the draining aux QUIC connection is STILL healthy and delivers fresh data on auxStream!
+	_ = auxStream.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, err := auxStream.br.ReadString('\n')
+	if err != nil || len(line) == 0 {
+		t.Fatalf("draining aux QUIC stream broke when primary upgraded on same remote IP:port: line=%q err=%v", line, err)
+	}
+
+	// 4. Verify new streams use the primary QUIC connection cleanly while aux is still open.
+	pingStream, pingResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPingDiag})
+	if err != nil || pingResp.LinkType != proto.LinkDirect {
+		t.Fatalf("expected primary direct PING_DIAG stream, got resp=%+v err=%v", pingResp, err)
+	}
+	if pingStream.entry != primaryEntry {
+		t.Fatalf("expected new stream on primaryEntry, got %+v", pingStream.entry)
+	}
+	_ = pingStream.Close()
+
+	// 5. Close the last draining stream on auxEntry -> aux socket closes cleanly and releases its FD!
+	_ = auxStream.Close()
+	select {
+	case <-aux.closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected draining aux socket to close cleanly after last stream closed")
+	}
+	if msA.HasActiveAuxSockets() {
+		t.Fatal("expected HasActiveAuxSockets() == false after draining aux closed")
+	}
+}
+
+func TestSelectDualSTUNSamplesConsensusAndAdvertisedEndpoint(t *testing.T) {
+	srv1 := netip.MustParseAddrPort("180.171.50.28:52227")
+	srv2 := netip.MustParseAddrPort("180.171.50.28:52227")
+	proxied := netip.MustParseAddrPort("68.64.130.24:36986")
+	pubMatch := netip.MustParseAddrPort("180.171.50.28:52227")
+
+	// 1. One proxied/anomalous public STUN + one matching public STUN -> stays easy_cone and advertises server STUN!
+	a, b, adv := selectDualSTUNSamples(srv1, srv2, []netip.AddrPort{proxied, pubMatch})
+	nat, stride := ClassifyDualSTUN(a, b, false)
+	if nat != proto.NATEasyCone || stride != 0 {
+		t.Fatalf("expected easy_cone when a secondary-IP STUN confirms server STUN, got nat=%s stride=%d (a=%v b=%v)", nat, stride, a, b)
+	}
+	if adv != srv1 {
+		t.Fatalf("expected advertised endpoint to prefer server STUN %v, got %v", srv1, adv)
+	}
+
+	// 2. Carrier CGNAT (Destination-IP-Dependent Symmetric): server STUN ports match, ALL secondary-IP STUNs differ!
+	cgnatSrv := netip.MustParseAddrPort("183.193.182.65:14437")
+	cgnatPub1 := netip.MustParseAddrPort("183.193.182.65:14117")
+	cgnatPub2 := netip.MustParseAddrPort("183.193.182.65:15902")
+	a, b, adv = selectDualSTUNSamples(cgnatSrv, cgnatSrv, []netip.AddrPort{cgnatPub1, cgnatPub2})
+	nat, _ = ClassifyDualSTUN(a, b, false)
+	if nat != proto.NATHardSymmetric {
+		t.Fatalf("expected Destination-IP-Dependent CGNAT to classify as hard_symmetric, got %s", nat)
+	}
+	if adv != cgnatSrv {
+		t.Fatalf("expected advertised endpoint to remain server STUN %v (not third-party), got %v", cgnatSrv, adv)
+	}
+
+	// 3. No public STUN replies + sequential stride on server STUN1/STUN2 -> sequential_symmetric advertising latest port (mapped2).
+	seq1 := netip.MustParseAddrPort("180.173.75.114:2374")
+	seq2 := netip.MustParseAddrPort("180.173.75.114:2373")
+	a, b, adv = selectDualSTUNSamples(seq1, seq2, nil)
+	nat, stride = ClassifyDualSTUN(a, b, false)
+	if nat != proto.NATSequentialSymmetric || stride != -1 || adv != seq2 {
+		t.Fatalf("expected sequential_symmetric stride=-1 adv=%v, got nat=%s stride=%d adv=%v", seq2, nat, stride, adv)
+	}
+}
+
+func TestRelayRecoveryIntervalBackoffProgression(t *testing.T) {
+	want := []time.Duration{
+		5 * time.Second,
+		10 * time.Second,
+		20 * time.Second,
+		30 * time.Second,
+		30 * time.Second,
+	}
+	for i, exp := range want {
+		if got := relayRecoveryInterval(i); got != exp {
+			t.Fatalf("relayRecoveryInterval(%d) = %v, want %v", i, got, exp)
+		}
+	}
 }

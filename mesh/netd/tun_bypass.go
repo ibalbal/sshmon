@@ -1125,7 +1125,7 @@ func resolveHostBypassTUN(ctx context.Context, ipNet, host string) ([]netip.Addr
 	bypassDNSMu.Lock()
 	bypassDNSCache[cacheKey] = cachedDNSRecord{
 		addrs:     append([]netip.Addr(nil), resolved...),
-		expiresAt: time.Now().Add(30 * time.Second),
+		expiresAt: time.Now().Add(120 * time.Second),
 	}
 	bypassDNSMu.Unlock()
 	return resolved, nil
