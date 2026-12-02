@@ -168,6 +168,16 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
         let row0First = firstBuild.rows[0].rowOffsetY
         let row0Second = secondBuild.rows[0].rowOffsetY
         XCTAssertNotEqual(row0First, row0Second, "Sub-row offset must shift rowOffsetY in GPU transform")
+
+        // Changing font size must reset `atlasStore.fontCache` so old CTFont references are released.
+        let oldNormalFont = view.fontSet.normal as CTFont
+        XCTAssertTrue(renderer.atlasStore.fontCache.retainedSourceFont(for: oldNormalFont) === oldNormalFont)
+        view.font = NSFont.monospacedSystemFont(ofSize: view.fontSet.normal.pointSize + 4, weight: .regular)
+        _ = renderer.buildDrawData(terminalView: view, scale: 2.0)
+        XCTAssertNil(
+            renderer.atlasStore.fontCache.retainedSourceFont(for: oldNormalFont),
+            "Font zoom/change must flush old CTFont entries from MetalFontMetricsCache"
+        )
     }
 
     func testGlyphAtlasGrowsWithGutterAndTracksIndependentGenerations() throws {
@@ -188,6 +198,39 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
         }
         XCTAssertEqual(atlas.size, 512)
         XCTAssertGreaterThan(atlas.generation, 0)
+    }
+
+    func testMetalFontMetricsCacheRetainsSourceFontsAndResetsCleanly() {
+        let cache = MetalFontMetricsCache()
+        let f1 = CTFontCreateWithName("Menlo-Regular" as CFString, 12.0, nil)
+        let f2 = CTFontCreateWithName("Menlo-Regular" as CFString, 18.0, nil)
+
+        let id1 = cache.identity(for: f1)
+        let id2 = cache.identity(for: f2)
+        XCTAssertEqual(id1.size, 12.0)
+        XCTAssertEqual(id2.size, 18.0)
+        XCTAssertTrue(cache.retainedSourceFont(for: f1) === f1, "Cache must retain sourceFont to prevent pointer ABA reuse")
+        XCTAssertTrue(cache.retainedSourceFont(for: f2) === f2)
+
+        let scaled1 = cache.scaledFont(for: f1, scale: 2.0)
+        let scaled2 = cache.scaledFont(for: f2, scale: 2.0)
+        XCTAssertEqual(CTFontGetSize(scaled1), 24.0, accuracy: 0.01)
+        XCTAssertEqual(CTFontGetSize(scaled2), 36.0, accuracy: 0.01)
+        XCTAssertEqual(cache.identityEntryCount, 2)
+        XCTAssertEqual(cache.scaledEntryCount, 2)
+
+        // Filling beyond maxEntries evicts cleanly without exceeding the cap.
+        for i in 0..<(MetalFontMetricsCache.maxEntries + 10) {
+            let f = CTFontCreateWithName("Menlo-Regular" as CFString, CGFloat(10) + CGFloat(i) * 0.05, nil)
+            _ = cache.identity(for: f)
+            _ = cache.scaledFont(for: f, scale: 2.0)
+        }
+        XCTAssertLessThanOrEqual(cache.identityEntryCount, MetalFontMetricsCache.maxEntries)
+        XCTAssertLessThanOrEqual(cache.scaledEntryCount, MetalFontMetricsCache.maxEntries)
+
+        cache.reset()
+        XCTAssertEqual(cache.identityEntryCount, 0)
+        XCTAssertEqual(cache.scaledEntryCount, 0)
     }
 
     func testBundledShadersMatchMetalSourceIdentically() throws {

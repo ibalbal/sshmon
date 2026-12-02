@@ -74,10 +74,19 @@ final class MetalBufferPool {
 
 /// Caches `CTFont` metadata & scaled copies keyed by `ObjectIdentifier` to eliminate
 /// per-glyph `CTFontCopyPostScriptName` CFString->String allocations.
+/// Each entry retains its `sourceFont` so freed `CTFont` pointers can never ABA-collide.
 final class MetalFontMetricsCache {
+    static let maxEntries = 256
+
     private struct FontIdentity {
+        let sourceFont: CTFont
         let postScriptName: String
         let size: CGFloat
+    }
+
+    private struct ScaledEntry {
+        let sourceFont: CTFont
+        let scaledFont: CTFont
     }
 
     private struct ScaledKey: Hashable {
@@ -86,18 +95,26 @@ final class MetalFontMetricsCache {
     }
 
     private var identityCache: [ObjectIdentifier: FontIdentity] = [:]
-    private var scaledFontCache: [ScaledKey: CTFont] = [:]
+    private var scaledFontCache: [ScaledKey: ScaledEntry] = [:]
+
+    var identityEntryCount: Int { identityCache.count }
+    var scaledEntryCount: Int { scaledFontCache.count }
+
+    func retainedSourceFont(for font: CTFont) -> CTFont? {
+        identityCache[ObjectIdentifier(font)]?.sourceFont
+    }
 
     func identity(for font: CTFont) -> (name: String, size: CGFloat) {
         let id = ObjectIdentifier(font)
-        if let cached = identityCache[id] {
+        if let cached = identityCache[id], cached.sourceFont === font {
             return (cached.postScriptName, cached.size)
         }
-        if identityCache.count > 256 {
+        if identityCache.count >= Self.maxEntries {
             identityCache.removeAll(keepingCapacity: true)
             scaledFontCache.removeAll(keepingCapacity: true)
         }
         let info = FontIdentity(
+            sourceFont: font,
             postScriptName: CTFontCopyPostScriptName(font) as String,
             size: CTFontGetSize(font)
         )
@@ -107,14 +124,14 @@ final class MetalFontMetricsCache {
 
     func scaledFont(for font: CTFont, scale: CGFloat) -> CTFont {
         let key = ScaledKey(fontID: ObjectIdentifier(font), scaleMilli: Int((scale * 1000).rounded()))
-        if let cached = scaledFontCache[key] {
-            return cached
+        if let cached = scaledFontCache[key], cached.sourceFont === font {
+            return cached.scaledFont
         }
-        if scaledFontCache.count > 256 {
+        if scaledFontCache.count >= Self.maxEntries {
             scaledFontCache.removeAll(keepingCapacity: true)
         }
         let scaled = CTFontCreateCopyWithAttributes(font, CTFontGetSize(font) * scale, nil, nil)
-        scaledFontCache[key] = scaled
+        scaledFontCache[key] = ScaledEntry(sourceFont: font, scaledFont: scaled)
         return scaled
     }
 

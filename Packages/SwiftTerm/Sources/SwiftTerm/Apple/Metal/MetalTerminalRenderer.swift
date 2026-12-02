@@ -314,7 +314,14 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             kittyStamp: kittyStamp
         )
         if signature != cacheSignature {
+            let fontOrScaleChanged = cacheSignature == nil
+                || cacheSignature?.fontName != signature.fontName
+                || cacheSignature?.fontSize != signature.fontSize
+                || cacheSignature?.scale != signature.scale
             rowCache.removeAll(keepingCapacity: true)
+            if fontOrScaleChanged {
+                atlasStore.fontCache.reset()
+            }
             cacheSignature = signature
         }
 
