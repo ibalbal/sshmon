@@ -72,19 +72,13 @@ extension TerminalConnectionDriver {
             }
             guard let self, !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
 
-            func hasFreshLiveOutput() -> Bool {
-                guard let lastOutput = terminal.lastLiveOutputAt else { return false }
-                if lastOutput >= checkStartedAt { return true }
-                return ContinuousClock.now - lastOutput <= Self.wakeLiveOutputGraceWindow
-            }
-
-            if terminal.isSessionRunning && hasFreshLiveOutput() {
+            if terminal.isSessionRunning && Self.hasFreshLiveOutput(terminal: terminal, since: checkStartedAt) {
                 return
             }
 
             let firstProbeAlive = await probeAlive()
             guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-            if (firstProbeAlive || hasFreshLiveOutput()) && terminal.isSessionRunning {
+            if (firstProbeAlive || Self.hasFreshLiveOutput(terminal: terminal, since: checkStartedAt)) && terminal.isSessionRunning {
                 return
             }
 
@@ -96,12 +90,12 @@ extension TerminalConnectionDriver {
                     do { try await Task.sleep(for: retryDelay) } catch { return }
                 }
                 guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-                if terminal.isSessionRunning && hasFreshLiveOutput() {
+                if terminal.isSessionRunning && Self.hasFreshLiveOutput(terminal: terminal, since: checkStartedAt) {
                     return
                 }
                 let secondProbeAlive = await probeAlive()
                 guard !Task.isCancelled, self.generation == expectedGeneration, isConnected() else { return }
-                if (secondProbeAlive || hasFreshLiveOutput()) && terminal.isSessionRunning {
+                if (secondProbeAlive || Self.hasFreshLiveOutput(terminal: terminal, since: checkStartedAt)) && terminal.isSessionRunning {
                     return
                 }
             }
@@ -112,5 +106,14 @@ extension TerminalConnectionDriver {
             self.disconnectActiveConnection()
             onBroken("网络变化或休眠导致会话中断，按回车重连。")
         }
+    }
+
+    private static func hasFreshLiveOutput(
+        terminal: SSHShellView,
+        since checkStartedAt: ContinuousClock.Instant
+    ) -> Bool {
+        guard let lastOutput = terminal.lastLiveOutputAt else { return false }
+        if lastOutput >= checkStartedAt { return true }
+        return ContinuousClock.now - lastOutput <= wakeLiveOutputGraceWindow
     }
 }

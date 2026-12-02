@@ -93,7 +93,7 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         let container = TerminalContainer(terminal: viewA)
         container.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         window.contentView = container
-        window.orderFront(nil)
+        window.orderFrontRegardless()
         container.layoutSubtreeIfNeeded()
 
         XCTAssertTrue(viewA.window === window)
