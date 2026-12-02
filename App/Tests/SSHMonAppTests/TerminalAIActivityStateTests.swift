@@ -268,13 +268,13 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         XCTAssertTrue(machine.shouldKeepBusyLeaseAlive(now: submitAt + .seconds(28), leaseDuration: .seconds(15)))
         XCTAssertEqual(machine.resolveActivityState(status: .connected, hasStarted: true), .runningCommand)
 
-        // 5. Mid-turn permission prompt (`.aiWaitingApproval`) transitions IMMEDIATELY to `.interactiveIdle`
+        // 5. Mid-turn permission prompt (`.aiWaitingApproval`) transitions IMMEDIATELY to `.waitingApproval`
         //    and triggers unread completion for background tabs, even if an OSC busy hint was active!
         machine.applyOSCTitleHint(.busy, inAlternateScreen: false, now: submitAt + .seconds(29))
         let approvalUpdate = machine.applyScreenSignal(.aiWaitingApproval, now: submitAt + .seconds(30))
         XCTAssertTrue(approvalUpdate.changed)
         XCTAssertTrue(approvalUpdate.explicitIdleAfterBusy)
-        XCTAssertEqual(machine.resolveActivityState(status: .connected, hasStarted: true), .interactiveIdle)
+        XCTAssertEqual(machine.resolveActivityState(status: .connected, hasStarted: true), .waitingApproval)
         let unreadOnApproval = machine.reconcileTransition(
             status: .connected,
             hasStarted: true,
@@ -365,7 +365,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         XCTAssertEqual(tmuxMachine.resolveActivityState(status: .connected, hasStarted: true), .runningCommand)
 
         _ = tmuxMachine.applyScreenSignal(.aiWaitingApproval, now: t0 + .seconds(4))
-        XCTAssertEqual(tmuxMachine.resolveActivityState(status: .connected, hasStarted: true), .interactiveIdle)
+        XCTAssertEqual(tmuxMachine.resolveActivityState(status: .connected, hasStarted: true), .waitingApproval)
 
         _ = tmuxMachine.handleAlternateScreenChanged(false, hasKittyFlags: false, now: t0 + .seconds(6))
         XCTAssertEqual(tmuxMachine.resolveActivityState(status: .connected, hasStarted: true), .idlePrompt)
@@ -430,7 +430,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         XCTAssertEqual(session.tabActivityState, .runningCommand)
         XCTAssertEqual(stateInvalidations.count, 0)
 
-        // Codex pauses for tool approval -> transitions promptly to .interactiveIdle and marks unread completion!
+        // Codex pauses for tool approval -> transitions promptly to .waitingApproval and marks unread completion!
         feedLive(
             "\u{1b}[?2026h\u{1b}[2J\u{1b}[HWould you like to run the following command?\r\n"
             + "$ swift test\r\n"
@@ -439,7 +439,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
             + "Press enter to confirm or esc to cancel\u{1b}[?2026l"
         )
         try await Task.sleep(for: .milliseconds(350))
-        XCTAssertEqual(session.tabActivityState, .interactiveIdle)
+        XCTAssertEqual(session.tabActivityState, .waitingApproval)
         XCTAssertTrue(session.hasCompletedUnreadTask)
         XCTAssertEqual(stateInvalidations.count, 1)
 
@@ -616,7 +616,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
             + "~/sshmon (main*)          gemini-2.5-pro (92% context left)\u{1b}[?2026l"
         )
         try await Task.sleep(for: .milliseconds(350))
-        XCTAssertEqual(session.tabActivityState, .interactiveIdle)
+        XCTAssertEqual(session.tabActivityState, .waitingApproval)
         XCTAssertTrue(session.hasCompletedUnreadTask)
     }
 

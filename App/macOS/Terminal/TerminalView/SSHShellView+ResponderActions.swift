@@ -9,8 +9,6 @@ extension SSHShellView {
         term.getActiveLine(row: screenRow)
     }
 
-    /// Translates an active screen row while omitting dim/faint ghost placeholder text
-    /// that appears after an AI CLI input prompt (e.g. Claude Code's `❯ Try "..."`).
     private func renderLineExcludingDimPlaceholders(_ line: BufferLine, term: Terminal) -> String {
         var sawPromptGlyph = false
         let translated = line.translateToString(trimRight: true, skipNullCellsFollowingWide: true) { cell in
@@ -26,9 +24,6 @@ extension SSHShellView {
         return translated.trimmingCharacters(in: CharacterSet(charactersIn: " "))
     }
 
-    /// Scans the active screen bottom-up to locate the actual AI CLI input prompt row
-    /// (`❯` / `›` / `➜` / `>`) even when Ink/TUI frameworks hide the hardware cursor
-    /// and park `buffer.y` on the bottom footer/status line.
     func currentInteractivePromptLine() -> String? {
         let term = getTerminal()
         let rows = term.rows
@@ -37,7 +32,6 @@ extension SSHShellView {
         let boxAndSpaceChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━═╌╍┄┅┈┉").union(.whitespacesAndNewlines)
         let promptGlyphs: Set<Character> = ["❯", "›", "➜", ">", "λ"]
 
-        // Find the bottom-most non-empty row on the active screen.
         var lastContentRow = min(rows - 1, max(0, term.buffer.y))
         for r in stride(from: rows - 1, through: 0, by: -1) {
             if let line = activeScreenLine(term, screenRow: r), line.getTrimmedLength() > 0 {
@@ -59,8 +53,6 @@ extension SSHShellView {
                 continue
             }
 
-            // Found the bottom-most active prompt row. Collect up to 2 wrapped continuation lines
-            // inside the input box (before closing box rule `───` / `╰──` or footer chrome).
             var combined = trimmed
             if r + 1 <= lastContentRow {
                 for contRow in (r + 1)...min(lastContentRow, r + 2) {
@@ -81,13 +73,9 @@ extension SSHShellView {
             if parsed.isSessionReset || parsed.topic != nil {
                 return combined
             }
-            // The active input prompt itself was empty (or rejected like `yes` / `1` / `/usage`).
-            // Stop scanning so we never pick up an older historical `❯` turn higher on the screen.
             return nil
         }
 
-        // Clean fallback for AI CLIs that do not render a recognized prompt glyph:
-        // use locally typed text (still filtered by `extractInteractiveCLIPromptTopic`), never footer chrome.
         let typed = typedPromptBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         if typed.count >= 2 {
             return "❯ \(typed)"
@@ -99,7 +87,6 @@ extension SSHShellView {
         let term = getTerminal()
         let raw = activeScreenLine(term, screenRow: term.buffer.y)?
             .translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        // Strip Zsh/p10k right-aligned RPROMPT separated by >= 4 spaces
         if let rpromptGap = raw.range(of: "    ") {
             return String(raw[..<rpromptGap.lowerBound])
         }
@@ -114,7 +101,26 @@ extension SSHShellView {
 
     @objc func contextOpenLink(_ sender: Any?) {
         guard let item = sender as? NSMenuItem, let url = item.representedObject as? URL else { return }
-        NSWorkspace.shared.open(url)
+        browserOpener(url)
+    }
+
+    @objc func contextOpenSemanticLink(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let hit = item.representedObject as? SemanticLinkHit else { return }
+        handleSemanticLinkActivation(hit: hit, rawLink: hit.displayString, params: [:])
+    }
+
+    @objc func contextPreviewRemoteFile(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let path = item.representedObject as? String, !path.isEmpty else { return }
+        openRemoteFileInQuickLookRequested?(path)
+    }
+
+    @objc func contextOpenLocalhostDirect(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let url = item.representedObject as? URL else { return }
+        if let openLocalhostDirectRequested {
+            openLocalhostDirectRequested(url)
+        } else {
+            browserOpener(url)
+        }
     }
 
     @objc func contextCopyLink(_ sender: Any?) {
@@ -122,6 +128,16 @@ extension SSHShellView {
         clipboard.clearContents()
         clipboard.setString(urlText, forType: .string)
         clipboardCopiedFeedback?()
+    }
+
+    @objc func contextCopySpecificBlockOutput(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let block = item.representedObject as? SemanticCommandBlock else { return }
+        _ = copyCommandBlockOutput(block, includeCommand: false)
+    }
+
+    @objc func contextCopySpecificBlockCommandAndOutput(_ sender: Any?) {
+        guard let item = sender as? NSMenuItem, let block = item.representedObject as? SemanticCommandBlock else { return }
+        _ = copyCommandBlockOutput(block, includeCommand: true)
     }
 
     @objc func contextPasteDirectly(_ sender: Any?) {
@@ -145,94 +161,64 @@ extension SSHShellView {
     @objc func contextUpgradePeerDirect(_ sender: Any?) { upgradePeerDirectRequested?() }
 
     @objc func contextToggleOptionAsMeta(_ sender: Any?) {
-        if let toggleOptionAsMetaRequested {
-            toggleOptionAsMetaRequested()
-        } else {
-            optionAsMetaKey.toggle()
-        }
+        if let toggleOptionAsMetaRequested { toggleOptionAsMetaRequested() }
+        else { optionAsMetaKey.toggle() }
     }
 
     @objc func contextToggleCopyOnSelect(_ sender: Any?) {
-        if let toggleCopyOnSelectRequested {
-            toggleCopyOnSelectRequested()
-        } else {
-            copyOnSelectEnabled.toggle()
-        }
+        if let toggleCopyOnSelectRequested { toggleCopyOnSelectRequested() }
+        else { copyOnSelectEnabled.toggle() }
     }
 
     @objc func contextToggleAllowOSC52(_ sender: Any?) {
-        if let toggleAllowOSC52Requested {
-            toggleAllowOSC52Requested()
-        } else {
-            allowOSC52ClipboardEnabled.toggle()
-        }
+        if let toggleAllowOSC52Requested { toggleAllowOSC52Requested() }
+        else { allowOSC52ClipboardEnabled.toggle() }
     }
 
     @objc func contextToggleMouseReporting(_ sender: Any?) {
-        if let toggleAllowMouseReportingRequested {
-            toggleAllowMouseReportingRequested()
-        } else {
-            allowMouseReporting.toggle()
-        }
+        if let toggleAllowMouseReportingRequested { toggleAllowMouseReportingRequested() }
+        else { allowMouseReporting.toggle() }
     }
 
     @objc func contextToggleRightClickMouseReporting(_ sender: Any?) {
-        if let toggleRightClickMouseReportingRequested {
-            toggleRightClickMouseReportingRequested()
-        } else {
-            allowRightClickMouseReporting.toggle()
-        }
+        if let toggleRightClickMouseReportingRequested { toggleRightClickMouseReportingRequested() }
+        else { allowRightClickMouseReporting.toggle() }
+    }
+
+    @objc func contextToggleFontLigatures(_ sender: Any?) {
+        if let toggleFontLigaturesRequested { toggleFontLigaturesRequested() }
+        else { fontLigaturesEnabled.toggle() }
+    }
+
+    @objc func contextToggleVisualBell(_ sender: Any?) {
+        if let toggleVisualBellRequested { toggleVisualBellRequested() }
+        else { visualBellEnabled.toggle() }
     }
 
     @objc func contextCloseSplitPane(_ sender: Any?) { closeSplitPaneRequested?() }
 
     @objc func contextToggleMetalRenderer(_ sender: Any?) {
-        if let toggleMetalRendererRequested {
-            toggleMetalRendererRequested()
-        } else {
-            metalRendererEnabled.toggle()
-        }
+        if let toggleMetalRendererRequested { toggleMetalRendererRequested() }
+        else { metalRendererEnabled.toggle() }
     }
 
-    @objc func sshmonSplitRight(_ sender: Any?) {
-        splitRightRequested?()
-    }
-
-    @objc func sshmonSplitDown(_ sender: Any?) {
-        splitDownRequested?()
-    }
-
-    @objc func sshmonCloseSplitOrTab(_ sender: Any?) {
-        closeTabRequested?()
-    }
-
-    @objc func sshmonFocusNextPane(_ sender: Any?) {
-        focusNextPaneRequested?()
-    }
-
-    @objc func sshmonFocusPreviousPane(_ sender: Any?) {
-        focusPreviousPaneRequested?()
-    }
-
-    @objc func sshmonClearScrollback(_ sender: Any?) {
-        clearRequested?()
-    }
-
-    @objc func sshmonZoomIn(_ sender: Any?) {
-        fontAdjustment?(1)
-    }
-
-    @objc func sshmonZoomOut(_ sender: Any?) {
-        fontAdjustment?(-1)
-    }
-
-    @objc func sshmonZoomReset(_ sender: Any?) {
-        resetFontRequested?()
-    }
-
-    @objc func sshmonReconnectSession(_ sender: Any?) {
-        reconnectRequested?()
-    }
+    @objc func sshmonSplitRight(_ sender: Any?) { splitRightRequested?() }
+    @objc func sshmonSplitDown(_ sender: Any?) { splitDownRequested?() }
+    @objc func sshmonCloseSplitOrTab(_ sender: Any?) { closeTabRequested?() }
+    @objc func sshmonFocusNextPane(_ sender: Any?) { focusNextPaneRequested?() }
+    @objc func sshmonFocusPreviousPane(_ sender: Any?) { focusPreviousPaneRequested?() }
+    @objc func sshmonClearScrollback(_ sender: Any?) { clearRequested?() }
+    @objc func sshmonZoomIn(_ sender: Any?) { fontAdjustment?(1) }
+    @objc func sshmonZoomOut(_ sender: Any?) { fontAdjustment?(-1) }
+    @objc func sshmonZoomReset(_ sender: Any?) { resetFontRequested?() }
+    @objc func sshmonReconnectSession(_ sender: Any?) { reconnectRequested?() }
+    @objc func sshmonJumpPreviousPrompt(_ sender: Any?) { _ = jumpToPreviousCommandPrompt() }
+    @objc func sshmonJumpNextPrompt(_ sender: Any?) { _ = jumpToNextCommandPrompt() }
+    @objc func sshmonCopyLastCommandOutput(_ sender: Any?) { _ = copyLastCommandOutput(includeCommand: false) }
+    @objc func sshmonCopyLastCommandAndOutput(_ sender: Any?) { _ = copyLastCommandOutput(includeCommand: true) }
+    @objc func sshmonOpenCommandPalette(_ sender: Any?) { openCommandPaletteRequested?() }
+    @objc func sshmonToggleBroadcastInput(_ sender: Any?) { toggleBroadcastInputRequested?() }
+    @objc func sshmonInjectShellIntegration(_ sender: Any?) { injectShellIntegrationRequested?() }
 
     @objc func contextPerformConnectionAction(_ sender: Any?) {
         if let item = sender as? NSMenuItem, let action = item.representedObject as? () -> Void {
@@ -254,7 +240,12 @@ extension SSHShellView {
         case #selector(selectAll(_:)),
              #selector(contextClearSelection(_:)),
              #selector(contextOpenLink(_:)),
+             #selector(contextOpenSemanticLink(_:)),
+             #selector(contextPreviewRemoteFile(_:)),
+             #selector(contextOpenLocalhostDirect(_:)),
              #selector(contextCopyLink(_:)),
+             #selector(contextCopySpecificBlockOutput(_:)),
+             #selector(contextCopySpecificBlockCommandAndOutput(_:)),
              #selector(contextFindInOutput(_:)),
              #selector(contextClearScreen(_:)),
              #selector(contextResetTerminalState(_:)),
@@ -263,9 +254,27 @@ extension SSHShellView {
              #selector(contextToggleAllowOSC52(_:)),
              #selector(contextToggleMouseReporting(_:)),
              #selector(contextToggleRightClickMouseReporting(_:)),
+             #selector(contextToggleFontLigatures(_:)),
+             #selector(contextToggleVisualBell(_:)),
              #selector(contextToggleMetalRenderer(_:)),
              #selector(contextPerformConnectionAction(_:)):
             return true
+        case #selector(sshmonJumpPreviousPrompt(_:)):
+            return !isAlternateScreen && !getTerminal().semanticCommandBlocks.isEmpty
+        case #selector(sshmonJumpNextPrompt(_:)):
+            return !isAlternateScreen && (!getTerminal().semanticCommandBlocks.isEmpty || scrollbackDistance > 0)
+        case #selector(sshmonCopyLastCommandOutput(_:)),
+             #selector(sshmonCopyLastCommandAndOutput(_:)):
+            return !getTerminal().semanticCommandBlocks.isEmpty
+        case #selector(sshmonInjectShellIntegration(_:)):
+            return injectShellIntegrationRequested != nil && acceptsShellInput
+        case #selector(sshmonOpenCommandPalette(_:)):
+            return openCommandPaletteRequested != nil
+        case #selector(sshmonToggleBroadcastInput(_:)):
+            if let menuItem = item as? NSMenuItem {
+                menuItem.state = (isBroadcastInputActiveProvider?() ?? false) ? .on : .off
+            }
+            return toggleBroadcastInputRequested != nil && (hasSplitsProvider?() ?? false)
         case #selector(sshmonSplitRight(_:)):
             return splitRightRequested != nil && (canSplitProvider?() ?? true)
         case #selector(sshmonSplitDown(_:)):
@@ -274,10 +283,8 @@ extension SSHShellView {
             return closeSplitPaneRequested != nil && (hasSplitsProvider?() ?? false)
         case #selector(sshmonCloseSplitOrTab(_:)):
             return closeTabRequested != nil
-        case #selector(sshmonFocusNextPane(_:)):
+        case #selector(sshmonFocusNextPane(_:)), #selector(sshmonFocusPreviousPane(_:)):
             return focusNextPaneRequested != nil && (hasSplitsProvider?() ?? false)
-        case #selector(sshmonFocusPreviousPane(_:)):
-            return focusPreviousPaneRequested != nil && (hasSplitsProvider?() ?? false)
         case #selector(sshmonClearScrollback(_:)):
             return clearRequested != nil
         case #selector(sshmonZoomIn(_:)), #selector(sshmonZoomOut(_:)):

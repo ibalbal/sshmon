@@ -121,7 +121,10 @@ extension TerminalSplitAndPasteSanitizationTests {
         }
 
         defaults.removeObject(forKey: key)
-        XCTAssertFalse(SSHTerminalSession.preferredMetalRendererEnabled(defaults: defaults))
+        XCTAssertTrue(SSHTerminalSession.preferredMetalRendererEnabled(defaults: defaults, hardwareSupported: true))
+        XCTAssertFalse(SSHTerminalSession.preferredMetalRendererEnabled(defaults: defaults, hardwareSupported: false))
+        let defaultExpected = SSHTerminalSession.isMetalHardwareSupported
+        XCTAssertEqual(SSHTerminalSession.preferredMetalRendererEnabled(defaults: defaults), defaultExpected)
 
         let server = ServerDefinition(name: "metal-host", host: "10.0.0.99", username: "deploy")
         let sessionA = SSHTerminalSession(server: server, isDemo: false, presenter: AuthenticationPresenter())
@@ -131,8 +134,16 @@ extension TerminalSplitAndPasteSanitizationTests {
             sessionB.stop()
         }
 
+        XCTAssertEqual(sessionA.metalRendererEnabled, defaultExpected)
+        XCTAssertEqual(sessionA.canvasState.metalRendererEnabled, defaultExpected)
+        XCTAssertEqual(sessionB.metalRendererEnabled, defaultExpected)
+
+        sessionA.metalDeviceAvailableOverrideForTesting = true
+        sessionB.metalDeviceAvailableOverrideForTesting = true
+
+        sessionA.setMetalRendererEnabled(false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertFalse(sessionA.metalRendererEnabled)
-        XCTAssertFalse(sessionA.canvasState.metalRendererEnabled)
         XCTAssertFalse(sessionB.metalRendererEnabled)
 
         sessionA.setMetalRendererEnabled(true)

@@ -16,6 +16,7 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     ]
 
     private var terminal: SSHShellView
+    private let semanticGutterView = SemanticCommandGutterView(frame: .zero)
     private var lastSyncedBackgroundColor: CGColor?
 
     init(terminal: SSHShellView) {
@@ -27,11 +28,17 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         configureBackingLayer()
         syncBackgroundColor()
         attachTerminalPreservingFocus(terminal)
+        semanticGutterView.terminal = terminal
+        addSubview(semanticGutterView, positioned: .above, relativeTo: terminal)
     }
 
     required init?(coder: NSCoder) { nil }
     override var isOpaque: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+
+    var visibleSemanticMarkersForTesting: [SemanticCommandGutterView.VisibleMarker] {
+        semanticGutterView.visibleMarkers
+    }
 
     private func configureBackingLayer() {
         layer?.masksToBounds = true
@@ -52,20 +59,34 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         }
     }
 
+    func refreshSemanticCommandGutter() {
+        if semanticGutterView.frame != bounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            semanticGutterView.frame = bounds
+            CATransaction.commit()
+        }
+        semanticGutterView.terminal = terminal
+        semanticGutterView.refresh(terminalFrame: terminal.frame)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         configureBackingLayer()
         syncBackgroundColor()
+        refreshSemanticCommandGutter()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         terminal.handleBackingPropertiesChanged()
+        refreshSemanticCommandGutter()
     }
 
     func install(terminal next: SSHShellView) {
         if terminal === next && next.superview === self {
             syncBackgroundColor()
+            refreshSemanticCommandGutter()
             return
         }
         let previous = terminal
@@ -73,8 +94,14 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
             previous.removeFromSuperview()
         }
         terminal = next
+        semanticGutterView.terminal = next
         syncBackgroundColor()
         attachTerminalPreservingFocus(next)
+        if semanticGutterView.superview !== self {
+            addSubview(semanticGutterView, positioned: .above, relativeTo: next)
+        } else {
+            addSubview(semanticGutterView, positioned: .above, relativeTo: next)
+        }
         if !next.geometrySuspended {
             let targetFrame = computedTerminalFrame(for: bounds)
             if targetFrame.width >= 60, targetFrame.height >= 36, next.frame != targetFrame {
@@ -84,6 +111,7 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
                 CATransaction.commit()
             }
         }
+        refreshSemanticCommandGutter()
         needsLayout = true
     }
 
@@ -99,7 +127,7 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         let hadResponder = (priorWindow != nil) && (priorWindow?.firstResponder === target)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        addSubview(target)
+        addSubview(target, positioned: .below, relativeTo: semanticGutterView.superview === self ? semanticGutterView : nil)
         CATransaction.commit()
         if hadResponder {
             if let currentWindow = window, currentWindow.isVisible {
@@ -124,14 +152,19 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         if terminal.superview !== self {
             attachTerminalPreservingFocus(terminal)
         }
-        guard !terminal.geometrySuspended else { return }
-        let targetFrame = computedTerminalFrame(for: bounds)
-        if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            terminal.frame = targetFrame
-            CATransaction.commit()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if semanticGutterView.frame != bounds {
+            semanticGutterView.frame = bounds
         }
+        if !terminal.geometrySuspended {
+            let targetFrame = computedTerminalFrame(for: bounds)
+            if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
+                terminal.frame = targetFrame
+            }
+        }
+        CATransaction.commit()
+        refreshSemanticCommandGutter()
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -81,6 +81,7 @@ struct MonitorDockView: View {
                 Text("\(model.servers.count) 台").font(.system(size: 11)).foregroundStyle(MonitorColor.secondary)
                 if model.isDemo { Text("DEMO").font(.system(size: 7, weight: .medium)).foregroundStyle(MonitorColor.copper) }
                 Spacer(minLength: 0)
+                AIApprovalActionBadge(serverID: nil, compact: true)
                 if alertCount > 0 || session.alertsOnly {
                     Button { session.alertsOnly.toggle() } label: {
                         Label(session.alertsOnly ? "仅看异常" : "\(alertCount) 台异常", systemImage: session.alertsOnly ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")

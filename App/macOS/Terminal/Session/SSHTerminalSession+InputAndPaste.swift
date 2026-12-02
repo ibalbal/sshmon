@@ -93,18 +93,8 @@ extension SSHTerminalSession {
     }
 
     func toggleAllowOSC52Clipboard() {
-        allowOSC52Clipboard.toggle()
-        terminal.allowOSC52ClipboardEnabled = allowOSC52Clipboard
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.allowOSC52Clipboard != allowOSC52Clipboard {
-                companion.allowOSC52Clipboard = allowOSC52Clipboard
-                companion.terminal.allowOSC52ClipboardEnabled = allowOSC52Clipboard
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredAllowOSC52Clipboard(allowOSC52Clipboard)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
+        let next: TerminalOSC52Policy = (osc52Policy == .block) ? .allow : .block
+        setOSC52Policy(next)
     }
 
     func toggleAllowMouseReporting() {
@@ -144,15 +134,11 @@ extension SSHTerminalSession {
 
     func toggleAutoReconnect() {
         autoReconnectEnabled.toggle()
-        if !autoReconnectEnabled {
-            cancelAutoReconnectState()
-        }
+        if !autoReconnectEnabled { cancelAutoReconnectState() }
         if let companions = _splitContainer?.companions {
             for companion in companions where companion.autoReconnectEnabled != autoReconnectEnabled {
                 companion.autoReconnectEnabled = autoReconnectEnabled
-                if !autoReconnectEnabled {
-                    companion.cancelAutoReconnectState()
-                }
+                if !autoReconnectEnabled { companion.cancelAutoReconnectState() }
             }
         }
         if !isDemo {
@@ -163,19 +149,11 @@ extension SSHTerminalSession {
 
     func toggleAntiIdle() {
         antiIdleEnabled.toggle()
-        if antiIdleEnabled {
-            startAntiIdleIfNeeded()
-        } else {
-            stopAntiIdle()
-        }
+        if antiIdleEnabled { startAntiIdleIfNeeded() } else { stopAntiIdle() }
         if let companions = _splitContainer?.companions {
             for companion in companions where companion.antiIdleEnabled != antiIdleEnabled {
                 companion.antiIdleEnabled = antiIdleEnabled
-                if antiIdleEnabled {
-                    companion.startAntiIdleIfNeeded()
-                } else {
-                    companion.stopAntiIdle()
-                }
+                if antiIdleEnabled { companion.startAntiIdleIfNeeded() } else { companion.stopAntiIdle() }
             }
         }
         if !isDemo {
@@ -242,12 +220,19 @@ extension SSHTerminalSession {
     }
 
     func sendShellCommand(_ rawCommand: String, execute: Bool = true) {
-        // Route to the pane the user is looking at (same as `insertEscapedPath`), so a
-        // hidden primary detached by closing its split never spawns a ghost SSH session.
-        if let active = _splitContainer?.displaySession, active !== self {
-            active.sendShellCommand(rawCommand, execute: execute)
+        let hostContainer = owningSplitContainer ?? _splitContainer
+        if let container = hostContainer, container.isBroadcastInputEnabled && container.hasSplits {
+            container.broadcastShellCommand(rawCommand, execute: execute)
             return
         }
+        if let active = hostContainer?.displaySession, active !== self {
+            active.sendSinglePaneShellCommand(rawCommand, execute: execute)
+            return
+        }
+        sendSinglePaneShellCommand(rawCommand, execute: execute)
+    }
+
+    func sendSinglePaneShellCommand(_ rawCommand: String, execute: Bool = true) {
         let sanitized = String(rawCommand.unicodeScalars.filter { $0 != "\r" && $0 != "\n" && $0 != "\0" })
         guard !sanitized.isEmpty else { return }
         if isDemo {
@@ -259,7 +244,7 @@ extension SSHTerminalSession {
         if status == .connected && terminal.acceptsShellInput {
             let payload = execute ? "\(sanitized)\r" : sanitized
             if execute { recordSubmittedCommandLine("$ \(sanitized)") }
-            terminal.sendSessionBytes(Array(payload.utf8))
+            terminal.sendBroadcastBytes(Array(payload.utf8)[...])
             terminal.window?.makeFirstResponder(terminal)
         } else {
             queuedCommandAfterConnect = (sanitized, execute)
@@ -268,22 +253,49 @@ extension SSHTerminalSession {
     }
 
     func flushQueuedCommandIfNeeded() {
-        guard let pending = queuedCommandAfterConnect else { return }
+        let pending = queuedCommandAfterConnect
         queuedCommandAfterConnect = nil
-        let cmd = pending.command
-        let exec = pending.execute
+
+        let persistentCmd: String?
+        if persistentSessionMode != .off && !isPeerDirect {
+            let muxName = TerminalShellIntegration.sanitizedSessionName(
+                basePrefix: "sshmon",
+                instanceNumber: instanceNumber,
+                paneSlot: splitPaneSlot
+            )
+            persistentCmd = TerminalShellIntegration.buildPersistentAttachCommand(
+                mode: persistentSessionMode,
+                sessionName: muxName,
+                initialDirectory: lastConnectedDirectory
+            )
+        } else {
+            persistentCmd = nil
+        }
+
+        let autoInjectShell = shellIntegrationAutoInject && persistentCmd == nil
+        guard pending != nil || persistentCmd != nil || autoInjectShell else { return }
+
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(220))
+            try? await Task.sleep(for: .milliseconds(200))
             guard let self, self.status == .connected, self.terminal.acceptsShellInput else { return }
-            let payload = exec ? "\(cmd)\r" : cmd
-            if exec { self.recordSubmittedCommandLine("$ \(cmd)") }
-            self.terminal.sendSessionBytes(Array(payload.utf8))
-            self.terminal.window?.makeFirstResponder(self.terminal)
+            if autoInjectShell && !self.hasReceivedNativeOSC133 && !self.hasInjectedShellIntegration {
+                self.injectShellIntegrationHook(silentToast: true)
+            }
+            if let persistentCmd {
+                self.terminal.sendKeepaliveBytes(Array("\(persistentCmd)\r".utf8))
+            }
+            if let pending {
+                let payload = pending.execute ? "\(pending.command)\r" : pending.command
+                if pending.execute { self.recordSubmittedCommandLine("$ \(pending.command)") }
+                self.terminal.sendBroadcastBytes(Array(payload.utf8)[...])
+                self.terminal.window?.makeFirstResponder(self.terminal)
+            }
         }
     }
 
     func insertEscapedPath(_ path: String) {
-        if let container = _splitContainer {
+        let hostContainer = owningSplitContainer ?? _splitContainer
+        if let container = hostContainer {
             let active = container.displaySession
             if active !== self {
                 active.insertEscapedPath(path)

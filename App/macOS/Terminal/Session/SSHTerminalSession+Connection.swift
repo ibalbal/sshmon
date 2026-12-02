@@ -15,8 +15,6 @@ extension SSHTerminalSession {
         let targetWidth = max(200, floor(paneWidth - 24))
         let targetHeight = max(80, floor(windowSize.height - 72))
         let targetFrame = NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
-        // Only pre-size unattached terminals before initial mount; once mounted inside
-        // `TerminalContainer`, `TerminalContainer.layout()` is the single source of truth for frame geometry.
         if terminal.superview == nil, terminal.frame.size != targetFrame.size {
             terminal.frame = targetFrame
             refreshDimensions()
@@ -101,6 +99,8 @@ extension SSHTerminalSession {
             autoReconnectAttempt = priorAutoReconnectAttempt
         }
         hasStarted = true
+        hasInjectedShellIntegration = false
+        hasReceivedNativeOSC133 = false
         remoteDirectory = ""
         fullRemoteDirectory = ""
         setOSCPromptDirectory(preservedPromptDir)
@@ -111,6 +111,7 @@ extension SSHTerminalSession {
         meshLinkType = .disconnected
         activityMachine.resetForLifecycle()
         syncActivityMachineToTabState()
+        TerminalApprovalRegistry.shared.remove(paneID: id)
         status = .connecting
         message = ""
         terminal.acceptsShellInput = false
@@ -184,7 +185,6 @@ extension SSHTerminalSession {
         )
     }
 
-    /// Stops only this single pane's SSH/PTY process without tearing down sibling split panes.
     func stopSinglePane() {
         stopInternal(userInitiated: true, clearAutoReconnectState: true)
     }
@@ -195,17 +195,26 @@ extension SSHTerminalSession {
     }
 
     func stopInternal(userInitiated: Bool, clearAutoReconnectState: Bool) {
-        if userInitiated {
-            userInitiatedStop = true
-        }
-        if clearAutoReconnectState {
-            cancelAutoReconnectState()
-        }
+        if userInitiated { userInitiatedStop = true }
+        if clearAutoReconnectState { cancelAutoReconnectState() }
         stopAntiIdle()
         cancelActivityTimers()
         bellToken = UUID(); bellTask?.cancel(); bellTask = nil
         copiedBannerToken = UUID(); copiedBannerTask?.cancel(); copiedBannerTask = nil
+        statusToastToken = UUID(); statusToastTask?.cancel(); statusToastTask = nil
         if copiedBannerVisible { copiedBannerVisible = false }
+        overlayState.statusToastMessage = nil
+        overlayState.pendingOSC52Clipboard = nil
+        overlayState.pendingLocalhostForward = nil
+        overlayState.stickyCommandBanner = nil
+        if userInitiated {
+            let hadEphemeralForwards = !overlayState.activeEphemeralForwards.isEmpty
+            overlayState.activeEphemeralForwards.removeAll()
+            if hadEphemeralForwards {
+                onCleanupEphemeralPortForwards?()
+            }
+            fallbackOwnedSFTPSession?.stop()
+        }
         directoryTracker.resetForStop()
         if !tabState.oscPromptDirectory.isEmpty { tabState.oscPromptDirectory = "" }
         if bellActive { bellActive = false }
@@ -218,6 +227,7 @@ extension SSHTerminalSession {
         if !isDemo { latencyMilliseconds = nil }
         activityMachine.resetForLifecycle()
         syncActivityMachineToTabState()
+        TerminalApprovalRegistry.shared.remove(paneID: id)
         pendingMultilinePaste = nil
         terminal.cancelPendingFocusRequest()
         terminal.cancelPendingResizeWork()
@@ -279,7 +289,8 @@ extension SSHTerminalSession {
                 self.cancelAutoReconnectState()
                 return
             }
-            if self.queuedCommandAfterConnect == nil,
+            if self.persistentSessionMode == .off,
+               self.queuedCommandAfterConnect == nil,
                let dir = self.lastConnectedDirectory,
                !dir.isEmpty, dir != "~",
                let cdCmd = Self.buildInitialDirectoryCommand(dir) {
@@ -301,8 +312,6 @@ extension SSHTerminalSession {
         return fatalKeywords.contains { lower.contains($0) }
     }
 
-    /// Anti-idle NUL keepalive is strictly restricted to idle normal shell prompts so it never
-    /// injects stray `0x00` (`Ctrl+Space`) bytes into normal-screen AI CLIs (Claude Code / Gemini CLI).
     var canSendShellAntiIdleKeepalive: Bool {
         guard status == .connected,
               terminal.acceptsShellInput,
@@ -412,16 +421,16 @@ extension SSHTerminalSession {
         terminal.feed(text: """
         \u{1b}[90mDEMO · 终端外观预览，未连接服务器\u{1b}[0m\r
         \r
-        deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:\u{1b}[38;2;139;172;196m~\u{1b}[0m$ uptime\r
-         14:42:08 up 12 days, 3:21, load average: 0.84, 0.72, 0.65\r
-        \r
-        deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:~$ docker ps\r
-        CONTAINER ID   IMAGE         STATUS       NAMES\r
+        \u{1b}]133;A\u{07}deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:\u{1b}[38;2;139;172;196m~\u{1b}[0m$ \u{1b}]133;B\u{07}uptime\r
+        \u{1b}]133;C\u{07} 14:42:08 up 12 days, 3:21, load average: 0.84, 0.72, 0.65\r
+        \u{1b}]133;D;0\u{07}\r
+        \u{1b}]133;A\u{07}deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:~$ \u{1b}]133;B\u{07}docker ps\r
+        \u{1b}]133;C\u{07}CONTAINER ID   IMAGE         STATUS       NAMES\r
         9e2b6a71c3f0   node:22       Up 3 days    api-server\r
         42c8d6ab09e1   postgres:16   Up 12 days   postgres\r
         7a13b924de08   redis:7       Up 3 days    redis\r
-        \r
-        deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:\u{1b}[38;2;139;172;196m\(promptDir)\u{1b}[0m$ 
+        \u{1b}]133;D;0\u{07}\r
+        \u{1b}]133;A\u{07}deploy\u{1b}[38;2;154;201;169m@\(cleanLabel(server.displayName))\u{1b}[0m:\u{1b}[38;2;139;172;196m\(promptDir)\u{1b}[0m$ \u{1b}]133;B\u{07}
         """)
     }
 
@@ -437,6 +446,7 @@ extension SSHTerminalSession {
         cancelActivityTimers()
         activityMachine.resetForLifecycle()
         syncActivityMachineToTabState()
+        TerminalApprovalRegistry.shared.remove(paneID: id)
         remoteDirectory = ""
         fullRemoteDirectory = ""
         setOSCPromptDirectory("")

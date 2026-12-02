@@ -277,6 +277,8 @@ enum TerminalTitleResolver {
             switch activityState {
             case .interactiveTUI:
                 return activeCommand.isEmpty ? "全屏交互" : activeCommand
+            case .waitingApproval:
+                return activeCommand.isEmpty ? "AI 待拍板确认" : "\(activeCommand) · 待拍板"
             case .interactiveIdle:
                 return activeCommand.isEmpty ? "等待输入" : "\(activeCommand) · 待输入"
             case .runningCommand:
@@ -288,6 +290,8 @@ enum TerminalTitleResolver {
             switch activityState {
             case .interactiveTUI:
                 return activeCommand.isEmpty ? "全屏交互" : activeCommand
+            case .waitingApproval:
+                return activeCommand.isEmpty ? "AI 待拍板确认" : "\(activeCommand) · 待拍板"
             case .interactiveIdle:
                 return activeCommand.isEmpty ? "等待输入" : "\(activeCommand) · 待输入"
             case .runningCommand:

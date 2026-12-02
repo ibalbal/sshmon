@@ -93,6 +93,15 @@ extension ApplicationDelegate {
         keyWorkspaceController()?.selectTabAtShortcutIndex(sender.tag)
     }
 
+    @objc func openCommandPalette(_ sender: Any?) {
+        guard let model else { return }
+        let workspace = keyWorkspaceController()
+        model.presentCommandPalette(
+            preferredSession: workspace?.terminalSession?.splitContainer.displaySession ?? workspace?.terminalSession,
+            activeWorkspace: workspace
+        )
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(quit):
@@ -137,6 +146,8 @@ extension ApplicationDelegate {
             return (keyWorkspaceController()?.openTabs.count ?? 0) > 1
         case #selector(selectWorkspaceTabByNumber(_:)):
             return !(keyWorkspaceController()?.openTabs.isEmpty ?? true)
+        case #selector(openCommandPalette(_:)):
+            return model.map { !$0.isUpdatingServers } ?? false
         default:
             return model != nil
         }
@@ -181,6 +192,15 @@ extension ApplicationDelegate {
         let shellTitle = tr("终端")
         let shellItem = NSMenuItem(title: shellTitle, action: nil, keyEquivalent: "")
         let shellMenu = NSMenu(title: shellTitle)
+        let commandPalette = NSMenuItem(title: tr("命令面板与代码片段库…"), action: #selector(openCommandPalette(_:)), keyEquivalent: "p")
+        commandPalette.keyEquivalentModifierMask = [.command, .shift]
+        commandPalette.target = self
+        shellMenu.addItem(commandPalette)
+        let quickOpen = NSMenuItem(title: tr("快速跳转服务器 / 会话…"), action: #selector(openCommandPalette(_:)), keyEquivalent: "o")
+        quickOpen.keyEquivalentModifierMask = [.command]
+        quickOpen.target = self
+        shellMenu.addItem(quickOpen)
+        shellMenu.addItem(.separator())
         let newTab = NSMenuItem(title: tr("新建标签页"), action: #selector(newTerminalTab(_:)), keyEquivalent: "t")
         newTab.target = self
         shellMenu.addItem(newTab)
@@ -195,6 +215,31 @@ extension ApplicationDelegate {
         splitDown.keyEquivalentModifierMask = [.command, .shift]
         splitDown.target = nil
         shellMenu.addItem(splitDown)
+        let broadcastInput = NSMenuItem(title: tr("广播输入到所有分屏"), action: #selector(SSHShellView.sshmonToggleBroadcastInput(_:)), keyEquivalent: "i")
+        broadcastInput.keyEquivalentModifierMask = [.command, .option]
+        broadcastInput.target = nil
+        shellMenu.addItem(broadcastInput)
+        shellMenu.addItem(.separator())
+        let upArrowKey = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        let downArrowKey = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let jumpPrevPrompt = NSMenuItem(title: tr("跳转到上一条命令提示符"), action: #selector(SSHShellView.sshmonJumpPreviousPrompt(_:)), keyEquivalent: upArrowKey)
+        jumpPrevPrompt.keyEquivalentModifierMask = [.command, .shift]
+        jumpPrevPrompt.target = nil
+        shellMenu.addItem(jumpPrevPrompt)
+        let jumpNextPrompt = NSMenuItem(title: tr("跳转到下一条命令提示符"), action: #selector(SSHShellView.sshmonJumpNextPrompt(_:)), keyEquivalent: downArrowKey)
+        jumpNextPrompt.keyEquivalentModifierMask = [.command, .shift]
+        jumpNextPrompt.target = nil
+        shellMenu.addItem(jumpNextPrompt)
+        let copyLastOutput = NSMenuItem(title: tr("复制上一条命令输出"), action: #selector(SSHShellView.sshmonCopyLastCommandOutput(_:)), keyEquivalent: "c")
+        copyLastOutput.keyEquivalentModifierMask = [.command, .option, .shift]
+        copyLastOutput.target = nil
+        shellMenu.addItem(copyLastOutput)
+        let copyLastCmdAndOutput = NSMenuItem(title: tr("复制上一条命令及输出"), action: #selector(SSHShellView.sshmonCopyLastCommandAndOutput(_:)), keyEquivalent: "")
+        copyLastCmdAndOutput.target = nil
+        shellMenu.addItem(copyLastCmdAndOutput)
+        let injectHook = NSMenuItem(title: tr("注入零侵入 Shell 语义集成 (OSC 133)"), action: #selector(SSHShellView.sshmonInjectShellIntegration(_:)), keyEquivalent: "")
+        injectHook.target = nil
+        shellMenu.addItem(injectHook)
         shellMenu.addItem(.separator())
         let clearScrollback = NSMenuItem(title: tr("清屏"), action: #selector(SSHShellView.sshmonClearScrollback(_:)), keyEquivalent: "k")
         clearScrollback.target = nil

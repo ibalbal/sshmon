@@ -73,6 +73,7 @@ struct DockServerRow: View {
                     HStack(spacing: 4) {
                         Text(state.isDemo ? "示例数据" : statusText)
                             .font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
+                        AIApprovalActionBadge(serverID: state.server.id, compact: true)
                         if terminalOpen || hovered {
                             Button(action: openTerminal) {
                                 Image(systemName: "terminal")

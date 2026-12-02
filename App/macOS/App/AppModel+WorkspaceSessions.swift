@@ -214,6 +214,7 @@ extension AppModel {
             guard let self, let session, self.existingTerminalSession(for: id)?.id == session.id else { return }
             self.sftpSessions[id]?.handleTerminalDirectoryChanged(dir, verified: false)
         }
+        wireTerminalFeatureBridges(for: session, hostID: id)
         if let lastSameHostIndex = terminalSessions.lastIndex(where: { $0.server.id == id }) {
             terminalSessions.insert(session, at: lastSameHostIndex + 1)
         } else {
@@ -330,6 +331,7 @@ extension AppModel {
         terminalSessions.removeAll { $0.server.id == id }
         activeTerminalByHost.removeValue(forKey: id)
         nextTerminalInstanceByHost.removeValue(forKey: id)
+        EphemeralPortForwardRegistry.shared.clearServer(id, model: self)
         for session in matching { session.stop() }
         if let sftp = sftpSessions.removeValue(forKey: id) {
             sftp.stop()

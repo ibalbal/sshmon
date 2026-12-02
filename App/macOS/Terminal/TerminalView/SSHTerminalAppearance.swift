@@ -9,17 +9,27 @@ enum SSHTerminalAppearance {
     static let autoFontID = "auto"
     static let systemMonoID = "sf_mono"
 
+    static let defaultScrollbackLimit = 10_000
+    static let minScrollbackLimit = 5_000
+    static let maxScrollbackLimit = 100_000
+    static let scrollbackLimitOptions: [Int] = [5_000, 10_000, 25_000, 50_000, 100_000]
+
     private static let fontSizeKey = "terminal.fontSize.v1"
     private static let optionAsMetaKey = "terminal.optionAsMeta.v1"
     private static let confirmMultilinePasteKey = "terminal.confirmMultilinePaste.v1"
     private static let copyOnSelectKey = "terminal.copyOnSelect.v1"
     private static let allowOSC52ClipboardKey = "terminal.allowOSC52Clipboard.v1"
+    private static let osc52PolicyKey = "terminal.osc52Policy.v1"
     private static let allowMouseReportingKey = "terminal.allowMouseReporting.v1"
     private static let rightClickMouseReportingKey = "terminal.rightClickMouseReporting.v1"
     private static let autoReconnectKey = "terminal.autoReconnect.v1"
     private static let antiIdleEnabledKey = "terminal.antiIdle.v1"
     private static let themeKey = "terminal.colorTheme.v1"
     private static let fontFamilyKey = "terminal.fontFamily.v1"
+    private static let fontLigaturesKey = "terminal.fontLigatures.v1"
+    private static let scrollbackLimitKey = "terminal.scrollbackLimit.v1"
+    private static let visualBellKey = "terminal.visualBell.v1"
+    private static let shellIntegrationAutoInjectKey = "terminal.shellIntegrationAutoInject.v1"
 
     /// Strictly 1-cell monospace Nerd Fonts for Powerlevel10k / Oh My Zsh / modern CLIs.
     /// Non-Mono Nerd Font families (e.g. "MesloLGS Nerd Font", "Hack Nerd Font") use 2-cell
@@ -72,6 +82,64 @@ enum SSHTerminalAppearance {
         return options
     }
 
+    static func clampScrollbackLimit(_ raw: Int) -> Int {
+        min(maxScrollbackLimit, max(minScrollbackLimit, raw))
+    }
+
+    static func preferredScrollbackLimit(defaults: UserDefaults? = .standard) -> Int {
+        guard let raw = defaults?.object(forKey: scrollbackLimitKey) as? Int else {
+            return defaultScrollbackLimit
+        }
+        return clampScrollbackLimit(raw)
+    }
+
+    static func savePreferredScrollbackLimit(_ limit: Int, defaults: UserDefaults? = .standard) {
+        defaults?.set(clampScrollbackLimit(limit), forKey: scrollbackLimitKey)
+    }
+
+    static func preferredFontLigaturesEnabled(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: fontLigaturesKey) as? Bool ?? true
+    }
+
+    static func savePreferredFontLigaturesEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: fontLigaturesKey)
+    }
+
+    static func preferredVisualBellEnabled(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: visualBellKey) as? Bool ?? true
+    }
+
+    static func savePreferredVisualBellEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: visualBellKey)
+    }
+
+    static func preferredShellIntegrationAutoInject(defaults: UserDefaults? = .standard) -> Bool {
+        defaults?.object(forKey: shellIntegrationAutoInjectKey) as? Bool ?? false
+    }
+
+    static func savePreferredShellIntegrationAutoInject(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+        defaults?.set(enabled, forKey: shellIntegrationAutoInjectKey)
+    }
+
+    static func preferredOSC52Policy(defaults: UserDefaults? = .standard) -> SSHTerminalSession.TerminalOSC52Policy {
+        if let raw = defaults?.string(forKey: osc52PolicyKey),
+           let policy = SSHTerminalSession.TerminalOSC52Policy(rawValue: raw) {
+            return policy
+        }
+        if let legacyBool = defaults?.object(forKey: allowOSC52ClipboardKey) as? Bool {
+            return legacyBool ? .allow : .block
+        }
+        return .allow
+    }
+
+    static func savePreferredOSC52Policy(
+        _ policy: SSHTerminalSession.TerminalOSC52Policy,
+        defaults: UserDefaults? = .standard
+    ) {
+        defaults?.set(policy.rawValue, forKey: osc52PolicyKey)
+        defaults?.set(policy != .block, forKey: allowOSC52ClipboardKey)
+    }
+
     static func preferredFontSize(defaults: UserDefaults? = .standard) -> CGFloat {
         guard let defaults, let raw = defaults.object(forKey: fontSizeKey) as? Double, raw.isFinite else {
             return defaultFontSize
@@ -109,11 +177,11 @@ enum SSHTerminalAppearance {
     }
 
     static func preferredAllowOSC52Clipboard(defaults: UserDefaults? = .standard) -> Bool {
-        defaults?.object(forKey: allowOSC52ClipboardKey) as? Bool ?? true
+        preferredOSC52Policy(defaults: defaults) != .block
     }
 
     static func savePreferredAllowOSC52Clipboard(_ enabled: Bool, defaults: UserDefaults? = .standard) {
-        defaults?.set(enabled, forKey: allowOSC52ClipboardKey)
+        savePreferredOSC52Policy(enabled ? .allow : .block, defaults: defaults)
     }
 
     static func preferredAllowMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
@@ -211,7 +279,6 @@ enum SSHTerminalAppearance {
             baseFont = .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
         }
 
-        // Attach fallback cascade so PUA Nerd Font v2/v3 glyphs & Chinese CJK characters always render cleanly
         var cascadeDescriptors: [NSFontDescriptor] = []
         for candidate in preferredNerdFontCandidates where availableFamilies.contains(candidate) && candidate != baseFont.familyName {
             if instantiateMonospaceFont(family: candidate, size: clampedSize) != nil {
@@ -236,18 +303,22 @@ enum SSHTerminalAppearance {
         to terminal: SSHShellView,
         fontSize: CGFloat = defaultFontSize,
         fontFamily: String = autoFontID,
+        fontLigatures: Bool = true,
+        scrollbackLimit: Int = defaultScrollbackLimit,
         theme: TerminalColorTheme = .adaptive,
         isDark: Bool = true
     ) {
         terminal.lineHeightMultiplier = lineHeight
+        terminal.fontLigaturesEnabled = fontLigatures
         terminal.font = resolvedFont(family: fontFamily, size: fontSize)
         terminal.clearsDefaultBackground = false
         terminal.disableFullRedrawOnAnyChanges = true
         terminal.layerContentsPlacement = .topLeft
         terminal.layerContentsRedrawPolicy = .duringViewResize
         terminal.useBrightColors = true
-        if terminal.getTerminal().options.scrollback < 10_000 {
-            terminal.changeScrollback(10_000)
+        let clampedScrollback = clampScrollbackLimit(scrollbackLimit)
+        if terminal.getTerminal().options.scrollback != clampedScrollback {
+            terminal.changeScrollback(clampedScrollback)
         }
         applyColors(to: terminal, theme: theme, isDark: isDark)
         terminal.configureScrollIndicator()

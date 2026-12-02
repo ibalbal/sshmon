@@ -26,6 +26,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
 
     let id: UUID
     let instanceNumber: Int
+    var splitPaneSlot: Int = 0
     let server: ServerDefinition
     let isDemo: Bool
     let terminal: SSHShellView
@@ -88,7 +89,20 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var optionAsMeta = false
     var confirmMultilinePaste = true
     var copyOnSelect = true
-    var allowOSC52Clipboard = true
+    var osc52Policy: TerminalOSC52Policy = .allow
+    var allowOSC52Clipboard: Bool {
+        get { osc52Policy != .block }
+        set {
+            let next: TerminalOSC52Policy = newValue ? .allow : .block
+            if osc52Policy != next { osc52Policy = next }
+            if terminal.osc52Policy != next { terminal.osc52Policy = next }
+        }
+    }
+    var fontLigaturesEnabled: Bool
+    var scrollbackLimit: Int
+    var visualBellEnabled: Bool
+    var shellIntegrationAutoInject: Bool
+    var persistentSessionMode: TerminalPersistentSessionMode
     var allowMouseReporting = true
     var allowRightClickMouseReporting = false
     var autoReconnectEnabled = true
@@ -217,6 +231,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
     @ObservationIgnored let selfMeshNodeIDProvider: () -> String?
     @ObservationIgnored var _splitContainer: TerminalSplitContainer?
+    @ObservationIgnored weak var owningSplitContainer: TerminalSplitContainer?
     var splitContainer: TerminalSplitContainer {
         if let existing = _splitContainer {
             return existing
@@ -240,6 +255,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var bellToken = UUID()
     @ObservationIgnored var copiedBannerTask: Task<Void, Never>?
     @ObservationIgnored var copiedBannerToken = UUID()
+    @ObservationIgnored var statusToastTask: Task<Void, Never>?
+    @ObservationIgnored var statusToastToken = UUID()
     @ObservationIgnored var directUpgradeTask: Task<Void, Never>?
     @ObservationIgnored var directUpgradeToken = UUID()
     @ObservationIgnored var autoReconnectTask: Task<Void, Never>?
@@ -251,6 +268,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var queuedCommandAfterConnect: (command: String, execute: Bool)?
     @ObservationIgnored private var preferencesObservation: NotificationObserverToken?
     @ObservationIgnored var previewShown = false
+    @ObservationIgnored var hasInjectedShellIntegration = false
+    @ObservationIgnored var hasReceivedNativeOSC133 = false
+    @ObservationIgnored var metalDeviceAvailableOverrideForTesting: Bool?
+    @ObservationIgnored var isAppActiveOverrideForTesting: Bool?
+    @ObservationIgnored var onRequestUserAttentionForTesting: ((NSApplication.RequestUserAttentionType) -> Void)?
+    @ObservationIgnored var fallbackOwnedSFTPSession: SSHSFTPSession?
 
     @ObservationIgnored var isPresented = false {
         didSet {
@@ -269,26 +292,39 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var onHeuristicDirectoryChanged: ((String) -> Void)?
     @ObservationIgnored var shouldLiveSyncDirectory: (() -> Bool)?
     @ObservationIgnored var onTabShortcut: ((TabShortcutAction) -> Void)?
-    @ObservationIgnored var onOpenTabInCurrentDirectory: (() -> Void)? {
+    @ObservationIgnored var sftpSessionProvider: (() -> SSHSFTPSession?)?
+    @ObservationIgnored var ephemeralPortForwarder: ((Int, URL) async throws -> Int)?
+    @ObservationIgnored var existingBoundLocalPortProvider: ((Int) -> Int?)?
+    @ObservationIgnored var onCleanupEphemeralPortForwards: (() -> Void)?
+    @ObservationIgnored var crossServerSessionFactory: ((ServerDefinition, Int) -> SSHTerminalSession?)?
+    @ObservationIgnored var onTerminalNotification: ((TerminalNotificationPayload) -> Void)?
+    @ObservationIgnored var onActivityStateChanged: (() -> Void)?
+    @ObservationIgnored var onOpenCommandPalette: (() -> Void)? {
         didSet {
-            terminal.newTabInCurrentDirectoryRequested = onOpenTabInCurrentDirectory
+            terminal.openCommandPaletteRequested = onOpenCommandPalette
+            _splitContainer?.companions.forEach { $0.onOpenCommandPalette = onOpenCommandPalette }
         }
     }
+    @ObservationIgnored var onOpenTabInCurrentDirectory: (() -> Void)? {
+        didSet { terminal.newTabInCurrentDirectoryRequested = onOpenTabInCurrentDirectory }
+    }
     @ObservationIgnored var onOpenSFTP: (() -> Void)? {
-        didSet {
-            terminal.openSFTPRequested = onOpenSFTP
-        }
+        didSet { terminal.openSFTPRequested = onOpenSFTP }
     }
     @ObservationIgnored var onPerformDirectUpgrade: (() async -> (isDirect: Bool, rttMillis: Int?, fallbackReason: String?))? {
         didSet {
             syncDirectUpgradeTerminalCallbacks()
-            _splitContainer?.companions.forEach { $0.onPerformDirectUpgrade = onPerformDirectUpgrade }
+            _splitContainer?.companions.forEach {
+                if $0.server.id == server.id { $0.onPerformDirectUpgrade = onPerformDirectUpgrade }
+            }
         }
     }
     @ObservationIgnored var onUpgradePeerDirect: (() -> Void)? {
         didSet {
             syncDirectUpgradeTerminalCallbacks()
-            _splitContainer?.companions.forEach { $0.onUpgradePeerDirect = onUpgradePeerDirect }
+            _splitContainer?.companions.forEach {
+                if $0.server.id == server.id { $0.onUpgradePeerDirect = onUpgradePeerDirect }
+            }
         }
     }
 
@@ -302,12 +338,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         }
         return "SSH 直连"
     }
-    var isRelayFallback: Bool {
-        server.peerNodeID != nil && meshLinkType == .relay
-    }
-    var activeInteractiveConnection: SSHInteractiveConnection? {
-        status == .connected ? connectionDriver.connection : nil
-    }
+    var isRelayFallback: Bool { server.peerNodeID != nil && meshLinkType == .relay }
+    var activeInteractiveConnection: SSHInteractiveConnection? { status == .connected ? connectionDriver.connection : nil }
 
     init(
         id: UUID = UUID(),
@@ -347,7 +379,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
         let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
         let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect()
-        let initialAllowOSC52 = isDemo ? true : SSHTerminalAppearance.preferredAllowOSC52Clipboard()
+        let initialOSC52Policy = isDemo ? TerminalOSC52Policy.allow : SSHTerminalAppearance.preferredOSC52Policy()
+        let initialLigatures = isDemo ? true : SSHTerminalAppearance.preferredFontLigaturesEnabled()
+        let initialScrollback = isDemo ? SSHTerminalAppearance.defaultScrollbackLimit : SSHTerminalAppearance.preferredScrollbackLimit()
+        let initialVisualBell = isDemo ? true : SSHTerminalAppearance.preferredVisualBellEnabled()
+        let initialShellHook = isDemo ? false : SSHTerminalAppearance.preferredShellIntegrationAutoInject()
+        let initialPersistentMode = isDemo ? TerminalPersistentSessionMode.off : TerminalShellIntegration.preferredPersistentSessionMode(for: server.id)
         let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting()
         let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting()
         let initialAutoReconnect = isDemo ? false : SSHTerminalAppearance.preferredAutoReconnect()
@@ -355,11 +392,17 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
         let initialMetal = isDemo ? false : Self.preferredMetalRendererEnabled()
         let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
+
         fontSize = initialFontSize
         optionAsMeta = initialOptionAsMeta
         confirmMultilinePaste = initialConfirmPaste
         copyOnSelect = initialCopyOnSelect
-        allowOSC52Clipboard = initialAllowOSC52
+        osc52Policy = initialOSC52Policy
+        fontLigaturesEnabled = initialLigatures
+        scrollbackLimit = initialScrollback
+        visualBellEnabled = initialVisualBell
+        shellIntegrationAutoInject = initialShellHook
+        persistentSessionMode = initialPersistentMode
         allowMouseReporting = initialAllowMouseReporting
         allowRightClickMouseReporting = initialRightClickMouseReporting
         autoReconnectEnabled = initialAutoReconnect
@@ -379,7 +422,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         terminal.optionAsMetaKey = initialOptionAsMeta
         terminal.confirmMultilinePasteEnabled = initialConfirmPaste
         terminal.copyOnSelectEnabled = initialCopyOnSelect
-        terminal.allowOSC52ClipboardEnabled = initialAllowOSC52
+        terminal.osc52Policy = initialOSC52Policy
+        terminal.visualBellEnabled = initialVisualBell
         terminal.allowMouseReporting = initialAllowMouseReporting
         terminal.allowRightClickMouseReporting = initialRightClickMouseReporting
         terminal.metalRendererEnabled = initialMetal
@@ -387,6 +431,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             to: terminal,
             fontSize: initialFontSize,
             fontFamily: initialFontFamily,
+            fontLigatures: initialLigatures,
+            scrollbackLimit: initialScrollback,
             theme: initialTheme,
             isDark: AppAppearanceStore.shared.resolvedIsDark(for: terminal)
         )
@@ -396,9 +442,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         }
         terminal.windowKeyFocusChanged = { [weak self] focused in
             guard let self else { return }
-            if self.inputFocused != focused {
-                self.inputFocused = focused
-            }
+            if self.inputFocused != focused { self.inputFocused = focused }
         }
         terminal.didBecomeFirstResponder = { [weak self] in
             guard let self else { return }
@@ -412,7 +456,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             }
         }
         configureTerminalCallbacks()
-        terminal.changeScrollback(10_000)
         terminal.getTerminal().setCursorStyle(.blinkBar)
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
@@ -421,12 +464,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
 
     deinit {
         let sessionID = id
-        Task { @MainActor in
-            TerminalActivityAssertion.shared.setActive(sessionID, active: false)
-        }
+        Task { @MainActor in TerminalActivityAssertion.shared.setActive(sessionID, active: false) }
     }
-
-    // MARK: - Basic State & Tab Accessors
 
     var statusText: String {
         switch status {
@@ -443,10 +482,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         return server.username.isEmpty ? (isDemo ? "deploy" : "SSH 配置") : cleanLabel(server.username)
     }
     var tabServerTitle: String { cleanLabel(server.displayName) }
-
-    var tabActivityState: TabActivityState {
-        tabState.activityState
-    }
+    var tabActivityState: TabActivityState { tabState.activityState }
 
     func setSimulatedLatencyForTesting(_ ms: Int?) { latencyMilliseconds = ms }
     func setSimulatedMeshLinkTypeForTesting(_ linkType: MeshLinkType) { meshLinkType = linkType }

@@ -31,11 +31,13 @@ struct TerminalTabChip: View {
         tab.splitContainer.displaySession
     }
     private var activityState: SSHTerminalSession.TabActivityState {
-        displayPane.tabActivityState
+        if tab.splitContainer.anyWaitingApproval {
+            return .waitingApproval
+        }
+        return displayPane.tabActivityState
     }
-    private var isAbnormal: Bool {
-        activityState == .abnormal
-    }
+    private var isAbnormal: Bool { activityState == .abnormal }
+    private var isWaitingApproval: Bool { activityState == .waitingApproval }
     private var showsUnreadCompletionHighlight: Bool {
         !isSelected
             && tab.splitContainer.anyCompletedUnreadTask
@@ -51,6 +53,9 @@ struct TerminalTabChip: View {
         return primary.hasPrefix("~/") || primary.hasPrefix("/") || primary.contains("\\")
     }
     private var surfaceFill: Color {
+        if isWaitingApproval && !isSelected {
+            return hovered ? TerminalActivityPalette.warmAmber.opacity(0.18) : TerminalActivityPalette.warmAmber.opacity(0.11)
+        }
         if isSelected {
             return isDark ? Color.white.opacity(0.095) : Color.black.opacity(0.065)
         }
@@ -63,6 +68,9 @@ struct TerminalTabChip: View {
         return .clear
     }
     private var borderStroke: Color {
+        if isWaitingApproval {
+            return TerminalActivityPalette.warmAmber.opacity(isSelected ? 0.50 : 0.36)
+        }
         if showsUnreadCompletionHighlight {
             return mint.opacity(0.24)
         }
@@ -113,8 +121,8 @@ struct TerminalTabChip: View {
                         }
 
                         Text(label.primary)
-                            .font(.system(size: 11.5, weight: isSelected ? .medium : .regular, design: label.isMonospaced ? .monospaced : .default))
-                            .foregroundStyle(isSelected ? primaryText : secondary.opacity(0.92))
+                            .font(.system(size: 11.5, weight: (isSelected || isWaitingApproval) ? .medium : .regular, design: label.isMonospaced ? .monospaced : .default))
+                            .foregroundStyle((isSelected || isWaitingApproval) ? primaryText : secondary.opacity(0.92))
                             .lineLimit(1)
                             .truncationMode(isPathLabel(label.primary) ? .middle : .tail)
                             .layoutPriority(1)
@@ -157,14 +165,8 @@ struct TerminalTabChip: View {
             .padding(.trailing, 5)
         }
         .frame(width: chipWidth, height: 27)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(surfaceFill)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(borderStroke, lineWidth: 0.65)
-        }
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(surfaceFill))
+        .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(borderStroke, lineWidth: 0.65) }
         .overlay(alignment: .bottom) {
             if isSelected {
                 Capsule()
@@ -178,15 +180,11 @@ struct TerminalTabChip: View {
             if !isHovering { closeHovered = false }
         }
         .contextMenu {
-            Button {
-                openTabInCurrentDirectory()
-            } label: {
+            Button(action: openTabInCurrentDirectory) {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }
             .disabled(!pane.canvasState.hasStarted)
-            Button {
-                addSameServerTab()
-            } label: {
+            Button(action: addSameServerTab) {
                 Label("新建空白标签页", systemImage: "plus.square.on.square")
             }
             Divider()
@@ -198,30 +196,22 @@ struct TerminalTabChip: View {
                     Label("复制当前远程路径", systemImage: "doc.on.doc")
                 }
             }
-            Button {
-                pane.clearScreen()
-            } label: {
+            Button(action: pane.clearScreen) {
                 Label("清屏并清空回滚", systemImage: "eraser")
             }
             .disabled(!pane.canvasState.hasStarted)
             if !pane.isDemo && (pane.tabState.status == .ended || pane.tabState.status == .failed || pane.tabState.status == .idle) {
-                Button {
-                    reconnectTab()
-                } label: {
+                Button(action: reconnectTab) {
                     Label("重新连接", systemImage: "arrow.clockwise")
                 }
             }
             Divider()
             if totalTabCount > 1 {
-                Button(role: .destructive) {
-                    closeOtherTabs()
-                } label: {
+                Button(role: .destructive, action: closeOtherTabs) {
                     Label("关闭其他标签页", systemImage: "xmark.square")
                 }
             }
-            Button(role: .destructive) {
-                close()
-            } label: {
+            Button(role: .destructive, action: close) {
                 Label("关闭标签页", systemImage: "xmark.circle")
             }
         }
@@ -238,6 +228,10 @@ struct TerminalTabChip: View {
             switch activityState {
             case .connecting, .runningCommand:
                 ITermMicroSpinner(tint: tint, paused: reduceMotion)
+
+            case .waitingApproval:
+                AmberApprovalPulsingDot(tint: tint, paused: reduceMotion)
+                    .help("AI 待拍板 · 点击处理")
 
             case .interactiveIdle:
                 if !isSelected && tab.splitContainer.anyCompletedUnreadTask {
@@ -289,11 +283,34 @@ struct TerminalTabChip: View {
     }
 
     private var tooltipText: String {
-        let pane = displayPane
+        let pane = tab.splitContainer.firstWaitingApprovalPane ?? displayPane
         var parts = [tooltipServerTitle, pane.tabActivitySubtitle]
         if !pane.remoteDirectory.isEmpty && !pane.tabActivitySubtitle.contains(pane.remoteDirectory) {
             parts.append(pane.remoteDirectory)
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct AmberApprovalPulsingDot: View {
+    let tint: Color
+    let paused: Bool
+
+    var body: some View {
+        if paused {
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(tint)
+        } else {
+            TimelineView(.periodic(from: .now, by: 0.7)) { context in
+                let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.7).isMultiple(of: 2)
+                Image(systemName: "hand.raised.fill")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(tint)
+                    .opacity(phase ? 1.0 : 0.52)
+                    .scaleEffect(phase ? 1.04 : 0.92)
+                    .animation(.easeInOut(duration: 0.55), value: phase)
+            }
+        }
     }
 }

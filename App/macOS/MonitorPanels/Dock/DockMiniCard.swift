@@ -29,6 +29,7 @@ struct DockMiniCard: View {
                     capsuleMetric("内存", value: readings.memoryValue)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).help("\(state.title) · CPU \(readings.cpu) · 内存 \(readings.memory)；悬停查看完整监控，点击固定")
+            AIApprovalActionBadge(serverID: state.server.id, fallbackFleetWide: true, compact: true)
             Button(action: session.toggleExpanded) {
                 Image(systemName: "chevron.up").font(.system(size: 9, weight: .semibold)).frame(width: 16, height: 24)
             }

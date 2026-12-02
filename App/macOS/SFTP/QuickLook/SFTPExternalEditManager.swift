@@ -4,6 +4,18 @@ import Foundation
 import SSHMonCore
 import SSHMonSSHMac
 
+struct SFTPEditorJumpLocation: Equatable, Sendable {
+    let line: Int?
+    let column: Int?
+
+    init(line: Int?, column: Int? = nil) {
+        self.line = line.flatMap { $0 > 0 ? $0 : nil }
+        self.column = column.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    var hasLineTarget: Bool { line != nil }
+}
+
 @MainActor
 final class SFTPExternalEditManager {
     typealias UploadHandler = @MainActor (SFTPDirectoryEntry, URL, Data) async throws -> Void
@@ -25,7 +37,12 @@ final class SFTPExternalEditManager {
     }
 
     var onItemsChanged: (([ExternalEditItem]) -> Void)?
-    var applicationOpener: @MainActor (URL, URL?) async throws -> Void
+    private var hasCustomApplicationOpener: Bool
+    var applicationOpener: @MainActor (URL, URL?) async throws -> Void {
+        didSet { hasCustomApplicationOpener = true }
+    }
+    var lineAwareApplicationOpener: (@MainActor (URL, URL?, SFTPEditorJumpLocation?) async throws -> Void)?
+    private(set) var lastOpenedJumpLocation: SFTPEditorJumpLocation?
 
     final class WatchContext {
         let id: UUID
@@ -73,6 +90,7 @@ final class SFTPExternalEditManager {
         self.sessionID = sessionID
         self.rootBaseDirectoryURL = rootBaseDirectoryURL
         self.debounceInterval = debounceInterval
+        self.hasCustomApplicationOpener = (applicationOpener != nil)
         self.applicationOpener = applicationOpener ?? Self.defaultOpenInApplication
     }
 
@@ -114,6 +132,7 @@ final class SFTPExternalEditManager {
     func startExternalEdit(
         for entry: SFTPDirectoryEntry,
         applicationURL: URL? = nil,
+        jumpLocation: SFTPEditorJumpLocation? = nil,
         launchApplication: Bool = true,
         downloader: @escaping @MainActor (SFTPDirectoryEntry, URL) async throws -> Void,
         uploader: @escaping UploadHandler
@@ -121,6 +140,7 @@ final class SFTPExternalEditManager {
         try await startStreamingExternalEdit(
             for: entry,
             applicationURL: applicationURL,
+            jumpLocation: jumpLocation,
             launchApplication: launchApplication,
             downloader: downloader,
             fileUploader: { targetEntry, localURL, _ in
@@ -138,6 +158,7 @@ final class SFTPExternalEditManager {
     func startStreamingExternalEdit(
         for entry: SFTPDirectoryEntry,
         applicationURL: URL? = nil,
+        jumpLocation: SFTPEditorJumpLocation? = nil,
         launchApplication: Bool = true,
         downloader: @escaping @MainActor (SFTPDirectoryEntry, URL) async throws -> Void,
         fileUploader: @escaping FileUploadHandler
@@ -151,7 +172,6 @@ final class SFTPExternalEditManager {
         }
         let safeName = try SFTPPath.validateSingleName(entry.name)
 
-        // Replace any existing watcher for the same remote file cleanly.
         if let existing = activeItems.first(where: { $0.remotePath == entry.path }) {
             stopWatching(existing.id)
         }
@@ -217,10 +237,23 @@ final class SFTPExternalEditManager {
             permissions: entry.permissions
         )
         activeItems.insert(item, at: 0)
+        lastOpenedJumpLocation = jumpLocation
 
         if launchApplication {
             do {
-                try await applicationOpener(localURL, applicationURL)
+                if let lineAwareApplicationOpener {
+                    try await lineAwareApplicationOpener(localURL, applicationURL, jumpLocation)
+                } else if hasCustomApplicationOpener {
+                    try await applicationOpener(localURL, applicationURL)
+                } else if let jumpLocation, jumpLocation.hasLineTarget {
+                    try await Self.openInCodeEditorAtLine(
+                        fileURL: localURL,
+                        applicationURL: applicationURL,
+                        location: jumpLocation
+                    )
+                } else {
+                    try await applicationOpener(localURL, applicationURL)
+                }
             } catch {
                 stopWatching(watchID)
                 throw error
