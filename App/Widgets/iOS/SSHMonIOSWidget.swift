@@ -18,5 +18,8 @@ struct SSHMonIOSHostWidget: Widget {
 struct SSHMonIOSWidgetBundle: WidgetBundle {
     var body: some Widget {
         SSHMonIOSHostWidget()
+        #if canImport(ActivityKit)
+        IOSTerminalLiveActivityWidget()
+        #endif
     }
 }

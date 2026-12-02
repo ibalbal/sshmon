@@ -86,6 +86,7 @@ public final class MobileAppModel {
         }
 
         bindCallbacks()
+        MobileLifecycleCoordinator.shared.attach(terminalStore: terminal, authStore: auth)
         _ = try? MobileBridgeClient.shared.prepareDeviceMachineID(
             vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString
         )
@@ -111,6 +112,13 @@ public final class MobileAppModel {
         pushCoordinator.onDeepLinkReceived = { [weak self] payload in
             self?.handleNotificationDeepLink(payload)
         }
+        pushCoordinator.onTerminalSessionDeepLink = { [weak self] sessionID in
+            guard let self else { return }
+            if self.terminalStore.sessions.contains(where: { $0.id == sessionID }) {
+                self.terminalStore.selectedSessionID = sessionID
+                self.isPresentingTerminal = true
+            }
+        }
     }
 
     /// Persists the current merged host catalog to the shared App Group for iOS Widgets (`SSHMonIOSWidget`).
@@ -128,6 +136,7 @@ public final class MobileAppModel {
             isBootstrapping = false
             updateFleetVisibility()
             fleetStore.startPolling(immediatePoll: false)
+            MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
         }
         try? MobileBridgeClient.shared.initializeIfNeeded()
         await authStore.refreshTrustedHostKeys()
@@ -158,15 +167,8 @@ public final class MobileAppModel {
     public func setSceneActive(_ active: Bool) {
         let wasActive = isSceneActive
         isSceneActive = active
+        MobileLifecycleCoordinator.shared.handleSceneActiveChanged(active)
         if active {
-            if !wasActive, let bgAt = backgroundedAt, Date().timeIntervalSince(bgAt) >= 30 {
-                // Only recover sessions whose transport actually dropped; never tear down a live
-                // connection or resurrect a session the remote shell explicitly exited.
-                for sess in terminalStore.sessions where sess.isDroppedConnection {
-                    sess.isAutoReconnectingAfterBackground = true
-                    sess.reconnect()
-                }
-            }
             backgroundedAt = nil
             updateFleetVisibility()
             Task {
@@ -289,6 +291,14 @@ public final class MobileAppModel {
     }
 
     public func handleIncomingURL(_ url: URL) {
+        if url.host == "terminal" {
+            if !terminalStore.sessions.isEmpty {
+                isPresentingTerminal = true
+            } else {
+                selectedTab = .terminal
+            }
+            return
+        }
         if let hostID = WidgetSnapshotContract.hostID(from: url) {
             selectedTab = .dashboard
             dashboardPath = [hostID]

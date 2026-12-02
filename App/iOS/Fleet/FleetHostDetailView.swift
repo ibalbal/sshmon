@@ -41,6 +41,8 @@ struct MobileHostDetailView: View {
     @State private var lastLivePromptDismissedAt: Date?
     @State private var liveStreamTask: Task<Void, Never>?
     @State private var showingConfigureSSH = false
+    @State private var showingSFTPSheet = false
+    @State private var showingPortForwardSheet = false
     @State private var showingDeleteConfirm = false
     @State private var sharingText: ShareTextItem?
     @State private var isManualRefreshing = false
@@ -158,6 +160,8 @@ struct MobileHostDetailView: View {
                 canConnect: terminalTarget != nil,
                 isManualRefreshing: isManualRefreshing,
                 onOpenTerminal: { _ = model.openTerminalForHost(hostID) },
+                onOpenSFTP: { showingSFTPSheet = true },
+                onOpenPortForwards: { showingPortForwardSheet = true },
                 onConfigureSSH: { showingConfigureSSH = true },
                 onRefresh: { Task { await refreshHostNow() } }
             )
@@ -212,6 +216,26 @@ struct MobileHostDetailView: View {
         .sheet(isPresented: $showingConfigureSSH) {
             ServerEditorSheet(existing: localServer, prefillID: hostID, prefillName: host.name)
         }
+        .sheet(isPresented: $showingSFTPSheet) {
+            if let target = terminalTarget {
+                MobileSFTPBrowserSheet(
+                    title: host.name,
+                    transport: target.transport,
+                    sshConfig: target.sshConfig,
+                    peerNodeID: target.peerNodeID
+                )
+            }
+        }
+        .sheet(isPresented: $showingPortForwardSheet) {
+            if let target = terminalTarget {
+                MobilePortForwardSheet(
+                    title: host.name,
+                    transport: target.transport,
+                    sshConfig: target.sshConfig,
+                    peerNodeID: target.peerNodeID
+                )
+            }
+        }
         .sheet(item: $sharingText) { item in
             ActivityShareSheet(items: [item.text]).presentationDetents([.medium, .large])
         }
@@ -228,6 +252,16 @@ struct MobileHostDetailView: View {
 
     private var moreActionsMenu: some View {
         Menu {
+            if terminalTarget != nil {
+                Button { showingSFTPSheet = true } label: {
+                    Label("SFTP 文件浏览与传输", systemImage: "folder")
+                }
+                Button { showingPortForwardSheet = true } label: {
+                    Label("端口转发与本地 Web 预览", systemImage: "globe")
+                }
+                Divider()
+            }
+
             Button { showingConfigureSSH = true } label: {
                 Label(localServer == nil ? "配置 SSH 凭据" : "编辑 SSH 配置", systemImage: "slider.horizontal.3")
             }

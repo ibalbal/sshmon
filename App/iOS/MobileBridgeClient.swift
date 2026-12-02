@@ -319,6 +319,19 @@ public final class MobileBridgeClient: Sendable {
                     peerNodeID: effectivePeerID
                 )
                 let effectiveTransport: MobileChannelTransport = usesPeerMetrics ? .meshPeer : transport
+                var meshDemandToken: UUID?
+                if effectiveTransport.requiresPeerNode {
+                    meshDemandToken = await MainActor.run {
+                        MobileLifecycleCoordinator.shared.acquireMeshDemand()
+                    }
+                }
+                defer {
+                    if let token = meshDemandToken {
+                        Task { @MainActor in
+                            MobileLifecycleCoordinator.shared.releaseMeshDemand(token)
+                        }
+                    }
+                }
 
                 let promptSID = usesPeerMetrics ? nil : "ios-col-\(UUID().uuidString.lowercased())"
                 var resolvedSSH = sshConfig

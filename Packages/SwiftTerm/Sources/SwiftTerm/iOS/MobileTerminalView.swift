@@ -2,79 +2,67 @@
 import UIKit
 import CoreText
 import CoreGraphics
+import QuartzCore
 
-public typealias TTImage = UIImage
-typealias TTColor = UIColor
-typealias TTFont = UIFont
-typealias TTRect = CGRect
-typealias TTBezierPath = UIBezierPath
-
-public protocol MobileTerminalViewDelegate: AnyObject {
-    func mobileTerminalSend(source: MobileTerminalView, data: Data)
-    func mobileTerminalSizeChanged(source: MobileTerminalView, cols: Int, rows: Int)
-    func mobileTerminalSetTitle(source: MobileTerminalView, title: String)
-    func mobileTerminalBell(source: MobileTerminalView)
-    func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int)
-    func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int)
-    func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool)
-    func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat)
-}
-
-public extension MobileTerminalViewDelegate {
-    func mobileTerminalSetTitle(source: MobileTerminalView, title: String) {}
-    func mobileTerminalBell(source: MobileTerminalView) {}
-    func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int) {}
-    func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool) {}
-    func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {}
-}
-
-/// Crisp UIKit terminal emulator view backed by SwiftTerm's VT100/ANSI/xterm-256color engine.
-open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDelegate {
+/// High-frequency UIKit terminal emulator backed by SwiftTerm's VT100/ANSI/xterm-256color engine,
+/// CoreText `CTLine` row-cached shaping, `DECSET 2026` synchronized output frame gating,
+/// 120Hz ProMotion kinetic scroll physics, and full `UITextInput` CJK IME preedit.
+open class MobileTerminalView: UIView, TerminalDelegate {
     public weak var mobileDelegate: MobileTerminalViewDelegate?
     public private(set) var terminal: Terminal!
 
-    // MARK: - UITextInputTraits
+    // MARK: - UITextInputTraits & IME Backing Storage
     public var autocapitalizationType: UITextAutocapitalizationType = .none
     public var autocorrectionType: UITextAutocorrectionType = .no
     public var spellCheckingType: UITextSpellCheckingType = .no
     public var smartQuotesType: UITextSmartQuotesType = .no
     public var smartDashesType: UITextSmartDashesType = .no
     public var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
-    public var keyboardType: UIKeyboardType = .asciiCapable
+    // `.default` enables native CJK Pinyin, Dictation, and Scribble while keeping autocorrect disabled
+    public var keyboardType: UIKeyboardType = .default
     public var keyboardAppearance: UIKeyboardAppearance = .dark
     public var returnKeyType: UIReturnKeyType = .default
 
-    // MARK: - Appearance & Metrics
-    private var isDarkAppearance: Bool = true
-    public var defaultBackgroundColor = UIColor(red: 0.039, green: 0.047, blue: 0.055, alpha: 1.0) {
-        didSet { backgroundColor = defaultBackgroundColor; setNeedsDisplay() }
+    public weak var inputDelegate: UITextInputDelegate?
+    lazy var textInputTokenizer = UITextInputStringTokenizer(textInput: self)
+    public internal(set) var markedTextBuffer: String?
+    public internal(set) var markedSelectedNSRange = NSRange(location: 0, length: 0)
+
+    /// Hardware keyboard `Option` acts as Meta (`ESC` prefix) by default.
+    public var optionAsMeta: Bool = true
+
+    // MARK: - Renderer, Palette & Geometry
+    let colorPalette = MobileTerminalColorPalette()
+    public private(set) var rowShaper: MobileTerminalRowShaper!
+
+    public var defaultBackgroundColor: UIColor {
+        get { colorPalette.defaultBackground }
+        set {
+            colorPalette.defaultBackground = newValue
+            colorPalette.invalidate()
+            backgroundColor = newValue
+            setNeedsDisplay()
+        }
     }
-    public var defaultForegroundColor = UIColor(red: 0.93, green: 0.95, blue: 0.94, alpha: 1.0) {
-        didSet { setNeedsDisplay() }
+    public var defaultForegroundColor: UIColor {
+        get { colorPalette.defaultForeground }
+        set { colorPalette.defaultForeground = newValue; colorPalette.invalidate(); setNeedsDisplay() }
     }
-    public var cursorTintColor = UIColor(red: 0.78, green: 0.94, blue: 0.42, alpha: 0.90) {
-        didSet { setNeedsDisplay() }
+    public var cursorTintColor: UIColor {
+        get { colorPalette.cursorTint }
+        set { colorPalette.cursorTint = newValue; setNeedsDisplay() }
     }
-    public var selectionTintColor = UIColor(red: 0.35, green: 0.78, blue: 0.98, alpha: 0.30) {
-        didSet { setNeedsDisplay() }
+    public var selectionTintColor: UIColor {
+        get { colorPalette.selectionTint }
+        set { colorPalette.selectionTint = newValue; setNeedsDisplay() }
     }
 
     public func applyAppearance(isDark: Bool) {
-        guard isDark != isDarkAppearance else { return }
-        isDarkAppearance = isDark
-        ansiColorCache = Array(repeating: nil, count: 256)
+        guard colorPalette.applyTheme(isDark: isDark) else { return }
         keyboardAppearance = isDark ? .dark : .light
-        if isDark {
-            defaultBackgroundColor = UIColor(red: 0.039, green: 0.047, blue: 0.055, alpha: 1.0)
-            defaultForegroundColor = UIColor(red: 0.93, green: 0.95, blue: 0.94, alpha: 1.0)
-            cursorTintColor = UIColor(red: 0.78, green: 0.94, blue: 0.42, alpha: 0.90)
-            selectionTintColor = UIColor(red: 0.50, green: 0.81, blue: 0.86, alpha: 0.28)
-        } else {
-            defaultBackgroundColor = UIColor(red: 0.969, green: 0.973, blue: 0.980, alpha: 1.0)
-            defaultForegroundColor = UIColor(red: 0.075, green: 0.098, blue: 0.125, alpha: 1.0)
-            cursorTintColor = UIColor(red: 0.118, green: 0.478, blue: 0.220, alpha: 0.88)
-            selectionTintColor = UIColor(red: 0.055, green: 0.459, blue: 0.569, alpha: 0.22)
-        }
+        backgroundColor = colorPalette.defaultBackground
+        updateSelectionHandleColors()
+        setNeedsDisplay()
         if isFirstResponder {
             reloadInputViews()
         }
@@ -83,49 +71,98 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     public private(set) var fontSize: CGFloat = 13.0
     public let minFontSize: CGFloat = 9.0
     public let maxFontSize: CGFloat = 24.0
+    public var cellWidth: CGFloat { rowShaper.cellWidth }
+    public var cellHeight: CGFloat { rowShaper.cellHeight }
+    let horizontalInset: CGFloat = 6.0
+    let verticalInset: CGFloat = 6.0
 
-    private var regularFont: UIFont = .monospacedSystemFont(ofSize: 13.0, weight: .regular)
-    private var boldFont: UIFont = .monospacedSystemFont(ofSize: 13.0, weight: .bold)
-    private var italicFont: UIFont = .italicSystemFont(ofSize: 13.0)
-    public private(set) var cellWidth: CGFloat = 8.0
-    public private(set) var cellHeight: CGFloat = 17.0
-    private let horizontalInset: CGFloat = 6.0
-    private let verticalInset: CGFloat = 6.0
-
-    // Sticky Ctrl modifier for touch input
-    public var isCtrlModifierActive: Bool = false {
+    // MARK: - Sticky Touch Modifiers (Ctrl / Alt / Cmd)
+    public var ctrlModifierState: MobileStickyModifierState = .inactive {
         didSet {
-            if oldValue != isCtrlModifierActive {
-                accessoryToolbar?.setCtrlActive(isCtrlModifierActive)
-                mobileDelegate?.mobileTerminalCtrlStateChanged(source: self, isActive: isCtrlModifierActive)
+            if oldValue != ctrlModifierState {
+                accessoryToolbar?.syncModifierStates()
+                mobileDelegate?.mobileTerminalCtrlStateChanged(source: self, isActive: ctrlModifierState.isActive)
             }
         }
     }
+    public var altModifierState: MobileStickyModifierState = .inactive {
+        didSet {
+            if oldValue != altModifierState { accessoryToolbar?.syncModifierStates() }
+        }
+    }
+    public var cmdModifierState: MobileStickyModifierState = .inactive {
+        didSet {
+            if oldValue != cmdModifierState { accessoryToolbar?.syncModifierStates() }
+        }
+    }
 
-    // Scrollback lock & pan state
+    public var isCtrlModifierActive: Bool {
+        get { ctrlModifierState.isActive }
+        set { ctrlModifierState = newValue ? .latched : .inactive }
+    }
+
+    // MARK: - DECSET 2026 Frame Gating & 120Hz Kinetic Scroll State
     public var isScrollbackLocked: Bool = false {
         didSet {
-            terminal.userScrolling = isScrollbackLocked || terminal.buffer.yDisp < terminal.buffer.yBase
+            terminal.userScrolling = isScrollbackLocked || terminal.displayBuffer.yDisp < terminal.displayBuffer.yBase
             notifyScrollState()
             setNeedsDisplay()
         }
     }
-    private var panResidualY: CGFloat = 0
-    private var pinchBaseFontSize: CGFloat = 13.0
-    private weak var scrollPanGesture: UIPanGestureRecognizer?
-    private var lastNotifiedScrollLocked: Bool?
-    private var lastNotifiedScrollDistance: Int?
-    private var ansiColorCache: [UIColor?] = Array(repeating: nil, count: 256)
 
-    // Touch text selection (buffer-invariant row + column)
-    public struct GridPoint: Equatable {
+    /// True while DECSET 2026 (`CSI ? 2026 h`) has buffered mutations awaiting atomic commit (`CSI ? 2026 l`).
+    public internal(set) var pendingSynchronizedFrameCommit: Bool = false
+    /// Diagnostic count of suppressed torn frames during DECSET 2026 synchronized output batches.
+    public private(set) var suppressedTornFramesCount: Int = 0
+
+    /// Smooth sub-row vertical pixel offset (`0 ..< cellHeight`) during 120Hz touch drag & momentum deceleration.
+    public internal(set) var subRowPixelOffset: CGFloat = 0
+    var scrollVelocityPointsPerSec: CGFloat = 0
+    var displayLink: CADisplayLink?
+    var lastDisplayLinkTimestamp: CFTimeInterval = 0
+    var selectionEdgeAutoScrollVelocity: CGFloat = 0
+
+    var pinchBaseFontSize: CGFloat = 13.0
+    weak var canvasPanGesture: UIPanGestureRecognizer?
+    var canvasPanMode: CanvasPanMode = .undecided
+    var lastNotifiedScrollLocked: Bool?
+    var lastNotifiedScrollDistance: Int?
+
+    enum CanvasPanMode {
+        case undecided
+        case verticalScroll
+        case horizontalSelection
+        case tuiMouseDrag
+    }
+
+    // MARK: - Touch Selection, Handles, Edit Menu & Search
+    public struct GridPoint: Equatable, Sendable {
         public var col: Int
         public var bufferRow: Int
+        public init(col: Int, bufferRow: Int) {
+            self.col = col
+            self.bufferRow = bufferRow
+        }
     }
-    public private(set) var selectionAnchor: GridPoint?
-    public private(set) var selectionFocus: GridPoint?
 
-    // Custom touch accessory toolbar
+    public struct SearchMatch: Equatable, Sendable {
+        public let bufferRow: Int
+        public let col: Int
+        public let length: Int
+    }
+
+    public internal(set) var selectionAnchor: GridPoint?
+    public internal(set) var selectionFocus: GridPoint?
+    let startSelectionHandle = MobileSelectionHandleView(isStart: true)
+    let endSelectionHandle = MobileSelectionHandleView(isStart: false)
+    var draggingHandleIsStart: Bool?
+    var editMenuInteraction: UIEditMenuInteraction?
+
+    lazy var searchService = SearchService(terminal: terminal)
+    public internal(set) var activeSearchQuery: String = ""
+    public internal(set) var searchMatches: [SearchMatch] = []
+    public internal(set) var activeSearchMatchIndex: Int?
+
     public var accessoryToolbar: MobileTerminalAccessoryToolbar? {
         didSet { reloadInputViews() }
     }
@@ -134,46 +171,7 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         accessoryToolbar
     }
 
-    // Standard tuned 16-color ANSI palettes matching SSHMon dark obsidian & quartz light instrument themes
-    private static let base16Palette: [(CGFloat, CGFloat, CGFloat)] = [
-        (0.11, 0.13, 0.15), // 0 black
-        (0.92, 0.36, 0.36), // 1 red
-        (0.45, 0.86, 0.62), // 2 green
-        (0.95, 0.72, 0.30), // 3 yellow
-        (0.38, 0.68, 0.96), // 4 blue
-        (0.76, 0.54, 0.96), // 5 magenta
-        (0.35, 0.82, 0.90), // 6 cyan
-        (0.85, 0.88, 0.87), // 7 white
-        (0.42, 0.46, 0.49), // 8 bright black
-        (1.00, 0.45, 0.45), // 9 bright red
-        (0.78, 0.94, 0.42), // 10 bright green (#C7F06B)
-        (1.00, 0.80, 0.38), // 11 bright yellow (#FFB340)
-        (0.48, 0.76, 1.00), // 12 bright blue
-        (0.85, 0.66, 1.00), // 13 bright magenta
-        (0.50, 0.81, 0.86), // 14 bright cyan
-        (0.97, 0.98, 0.97), // 15 bright white
-    ]
-
-    private static let light16Palette: [(CGFloat, CGFloat, CGFloat)] = [
-        (0.08, 0.10, 0.13), // 0 black
-        (0.78, 0.16, 0.19), // 1 red
-        (0.09, 0.50, 0.25), // 2 green
-        (0.68, 0.40, 0.02), // 3 yellow/amber
-        (0.08, 0.38, 0.76), // 4 blue
-        (0.54, 0.20, 0.74), // 5 magenta
-        (0.04, 0.45, 0.56), // 6 cyan
-        (0.34, 0.39, 0.45), // 7 white (muted slate on light bg)
-        (0.44, 0.49, 0.55), // 8 bright black
-        (0.84, 0.19, 0.22), // 9 bright red
-        (0.12, 0.48, 0.22), // 10 bright green
-        (0.76, 0.42, 0.02), // 11 bright yellow
-        (0.10, 0.44, 0.85), // 12 bright blue
-        (0.62, 0.24, 0.82), // 13 bright magenta
-        (0.05, 0.48, 0.60), // 14 bright cyan
-        (0.06, 0.08, 0.11), // 15 bright white (high-contrast ink on light bg)
-    ]
-
-    // MARK: - Initialization
+    // MARK: - Initialization & Lifecycle
 
     override public init(frame: CGRect) {
         super.init(frame: frame)
@@ -185,62 +183,70 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         commonInit()
     }
 
+    deinit {
+        displayLink?.invalidate()
+    }
+
     private func commonInit() {
         isOpaque = true
-        backgroundColor = defaultBackgroundColor
+        backgroundColor = colorPalette.defaultBackground
         contentMode = .redraw
         isMultipleTouchEnabled = true
+        clipsToBounds = true
 
-        recomputeFontMetrics()
-        let cols = max(20, Int(( max(bounds.width, 320) - horizontalInset * 2 ) / cellWidth))
-        let rows = max(6, Int(( max(bounds.height, 240) - verticalInset * 2 ) / cellHeight))
-        let opts = TerminalOptions(cols: cols, rows: rows, termName: "xterm-256color", scrollback: 2_500)
+        let initialScale = UIScreen.main.scale
+        rowShaper = MobileTerminalRowShaper(fontSize: fontSize, scale: initialScale)
+
+        let cols = max(20, Int((max(bounds.width, 320) - horizontalInset * 2) / cellWidth))
+        let rows = max(6, Int((max(bounds.height, 240) - verticalInset * 2) / cellHeight))
+        let opts = TerminalOptions(cols: cols, rows: rows, termName: "xterm-256color", scrollback: 5_000)
         terminal = Terminal(delegate: self, options: opts)
 
-        let toolbar = MobileTerminalAccessoryToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 46))
+        let toolbar = MobileTerminalAccessoryToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
         toolbar.attach(to: self)
         accessoryToolbar = toolbar
 
+        setupSelectionHandlesAndInteractions()
         setupGestures()
     }
 
-    private func setupGestures() {
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        addGestureRecognizer(tap)
-
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.maximumNumberOfTouches = 1
-        addGestureRecognizer(pan)
-        scrollPanGesture = pan
-
-        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
-        addGestureRecognizer(pinch)
-
-        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.38
-        addGestureRecognizer(longPress)
-    }
-
-    override open func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === scrollPanGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer {
-            let velocity = pan.velocity(in: self)
-            return abs(velocity.y) >= abs(velocity.x)
+    override open func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let winScale = window?.screen.scale, abs(winScale - rowShaper.backingScale) > 0.01 {
+            rowShaper.configureFonts(fontSize: fontSize, scale: winScale)
+            updateGridGeometry(forceNotify: false)
+            setNeedsDisplay()
         }
-        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        if window == nil {
+            stopKineticScroll()
+        }
     }
 
     override open var canBecomeFirstResponder: Bool { true }
 
-    public var hasText: Bool { true }
+    override open func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { setNeedsDisplay() }
+        return ok
+    }
 
-    // MARK: - Font & Geometry
+    override open func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { setNeedsDisplay() }
+        return ok
+    }
+
+    // MARK: - Font & Grid Geometry
 
     public func setFontSize(_ newSize: CGFloat) {
         let clamped = min(maxFontSize, max(minFontSize, (newSize * 2).rounded() / 2))
         guard abs(clamped - fontSize) >= 0.25 else { return }
         fontSize = clamped
-        recomputeFontMetrics()
+        let scale = window?.screen.scale ?? UIScreen.main.scale
+        rowShaper.configureFonts(fontSize: clamped, scale: scale)
+        subRowPixelOffset = 0
         updateGridGeometry(forceNotify: true)
+        layoutSelectionHandles()
         mobileDelegate?.mobileTerminalFontSizeChanged(source: self, fontSize: clamped)
         setNeedsDisplay()
     }
@@ -249,22 +255,14 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         setFontSize(fontSize + delta)
     }
 
-    private func recomputeFontMetrics() {
-        regularFont = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        boldFont = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
-        if let desc = regularFont.fontDescriptor.withSymbolicTraits(.traitItalic) {
-            italicFont = UIFont(descriptor: desc, size: fontSize)
-        } else {
-            italicFont = regularFont
-        }
-        let sample = ("W" as NSString).size(withAttributes: [.font: regularFont])
-        cellWidth = max(5.0, floor(sample.width * 100) / 100)
-        cellHeight = max(10.0, ceil(regularFont.ascender - regularFont.descender + regularFont.leading + 2.0))
-    }
-
     override open func layoutSubviews() {
         super.layoutSubviews()
+        let scale = window?.screen.scale ?? UIScreen.main.scale
+        if abs(scale - rowShaper.backingScale) > 0.01 {
+            rowShaper.configureFonts(fontSize: fontSize, scale: scale)
+        }
         updateGridGeometry(forceNotify: false)
+        layoutSelectionHandles()
     }
 
     private func updateGridGeometry(forceNotify: Bool) {
@@ -277,8 +275,13 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         if newCols != terminal.cols || newRows != terminal.rows {
             let wasAtBottom = terminal.buffer.yDisp >= terminal.buffer.yBase
             terminal.resize(cols: newCols, rows: newRows)
+            rowShaper.invalidateAll()
+            if !activeSearchQuery.isEmpty {
+                refreshSearchMatches(keepCurrentIndex: true)
+            }
             if wasAtBottom && !isScrollbackLocked {
                 terminal.buffer.yDisp = terminal.buffer.yBase
+                subRowPixelOffset = 0
             }
             mobileDelegate?.mobileTerminalSizeChanged(source: self, cols: newCols, rows: newRows)
             notifyScrollState()
@@ -288,21 +291,35 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
         }
     }
 
-    // MARK: - Data Feed & Input
+    // MARK: - Data Feed & DECSET 2026 Synchronized Output Gating
 
     public func feed(_ data: Data) {
         guard !data.isEmpty else { return }
         let savedDisp = terminal.buffer.yDisp
         let preserveScroll = isScrollbackLocked || (terminal.buffer.yDisp < terminal.buffer.yBase)
         terminal.userScrolling = preserveScroll
-        let bytes = [UInt8](data)
-        terminal.feed(byteArray: bytes)
+        terminal.feed(byteArray: [UInt8](data))
         if preserveScroll {
             terminal.buffer.yDisp = min(terminal.buffer.yBase, max(0, savedDisp))
         } else {
             terminal.buffer.yDisp = terminal.buffer.yBase
+            subRowPixelOffset = 0
         }
+
+        if !activeSearchQuery.isEmpty {
+            searchService.invalidate()
+        }
+
+        // DECSET 2026 (`CSI ? 2026 h`): hold committed displayBuffer snapshot without tearing mid-frame!
+        if terminal.isSynchronizedOutputActive {
+            pendingSynchronizedFrameCommit = true
+            suppressedTornFramesCount += 1
+            return
+        }
+
+        pendingSynchronizedFrameCommit = false
         notifyScrollState()
+        mobileDelegate?.mobileTerminalViewportDidUpdate(source: self)
         setNeedsDisplay()
     }
 
@@ -311,103 +328,29 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     }
 
     public func resetTerminal() {
+        stopKineticScroll()
         clearSelection()
+        clearSearch()
+        unmarkText()
         isScrollbackLocked = false
+        subRowPixelOffset = 0
+        rowShaper.invalidateAll()
         terminal.resetToInitialState()
         setNeedsDisplay()
     }
 
-    public func insertText(_ text: String) {
-        guard !text.isEmpty else { return }
+    public func resetModesPreservingHistory() {
+        stopKineticScroll()
         clearSelection()
-
-        if isCtrlModifierActive, text.count == 1, let scalar = text.unicodeScalars.first {
-            isCtrlModifierActive = false
-            let v = scalar.value
-            if v >= 0x40 && v <= 0x7F {
-                let ctrlByte = UInt8(v & 0x1F)
-                sendBytes([ctrlByte])
-                return
-            } else if scalar == " " {
-                sendBytes([0x00])
-                return
-            }
-        }
-
-        if text == "\n" || text == "\r" {
-            sendBytes(EscapeSequences.cmdRet)
-            return
-        }
-
-        if !isScrollbackLocked {
-            scrollToBottom()
-        }
-        sendBytes([UInt8](text.utf8))
+        unmarkText()
+        isScrollbackLocked = false
+        subRowPixelOffset = 0
+        terminal.resetTransientModes()
+        notifyScrollState()
+        setNeedsDisplay()
     }
 
-    public func deleteBackward() {
-        clearSelection()
-        if isCtrlModifierActive {
-            isCtrlModifierActive = false
-            sendBytes([0x08])
-            return
-        }
-        sendBytes(EscapeSequences.cmdDel)
-    }
-
-    public func sendBytes(_ bytes: [UInt8]) {
-        guard !bytes.isEmpty else { return }
-        mobileDelegate?.mobileTerminalSend(source: self, data: Data(bytes))
-    }
-
-    public func sendSpecialKey(_ key: SpecialKey) {
-        clearSelection()
-        let appCursor = terminal.applicationCursor
-        switch key {
-        case .esc:
-            sendBytes(EscapeSequences.cmdEsc)
-        case .tab:
-            sendBytes(EscapeSequences.cmdTab)
-        case .ctrlC:
-            isCtrlModifierActive = false
-            sendBytes([0x03])
-        case .ctrlD:
-            isCtrlModifierActive = false
-            sendBytes([0x04])
-        case .ctrlZ:
-            isCtrlModifierActive = false
-            sendBytes([0x1A])
-        case .ctrlL:
-            isCtrlModifierActive = false
-            sendBytes([0x0C])
-        case .up:
-            sendBytes(appCursor ? EscapeSequences.moveUpApp : EscapeSequences.moveUpNormal)
-        case .down:
-            sendBytes(appCursor ? EscapeSequences.moveDownApp : EscapeSequences.moveDownNormal)
-        case .left:
-            sendBytes(appCursor ? EscapeSequences.moveLeftApp : EscapeSequences.moveLeftNormal)
-        case .right:
-            sendBytes(appCursor ? EscapeSequences.moveRightApp : EscapeSequences.moveRightNormal)
-        case .home:
-            sendBytes(appCursor ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal)
-        case .end:
-            sendBytes(appCursor ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal)
-        case .pageUp:
-            sendBytes(EscapeSequences.cmdPageUp)
-        case .pageDown:
-            sendBytes(EscapeSequences.cmdPageDown)
-        case .literal(let s):
-            sendBytes([UInt8](s.utf8))
-        }
-    }
-
-    public enum SpecialKey {
-        case esc, tab, ctrlC, ctrlD, ctrlZ, ctrlL
-        case up, down, left, right, home, end, pageUp, pageDown
-        case literal(String)
-    }
-
-    // MARK: - Paste (with Multi-line Confirmation) & Copy
+    // MARK: - Paste (Sanitized against Bracketed-Paste Breakout)
 
     public func requestPasteFromClipboard() {
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
@@ -415,725 +358,138 @@ open class MobileTerminalView: UIView, UIKeyInput, UITextInputTraits, TerminalDe
     }
 
     public func requestPaste(_ text: String) {
-        guard !text.isEmpty else { return }
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
-        if lines.count > 1 || normalized.contains("\n") || normalized.contains("\r") {
-            let nonEmptyCount = max(1, lines.filter { !$0.isEmpty }.count)
-            if let mobileDelegate {
-                mobileDelegate.mobileTerminalRequestMultilinePaste(source: self, text: normalized, lineCount: nonEmptyCount)
-                return
-            }
+        let inspection = MobileTerminalPasteSanitizer.inspect(text)
+        guard !inspection.sanitizedText.isEmpty else { return }
+        if inspection.isMultiline, let mobileDelegate {
+            mobileDelegate.mobileTerminalRequestMultilinePaste(
+                source: self,
+                text: inspection.sanitizedText,
+                lineCount: inspection.lineCount
+            )
+            return
         }
-        confirmPaste(normalized)
+        confirmPaste(inspection.sanitizedText)
     }
 
     public func confirmPaste(_ text: String) {
-        guard !text.isEmpty else { return }
-        let wireText = text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
-        var payload: [UInt8] = []
-        if terminal.bracketedPasteMode {
-            payload.append(contentsOf: EscapeSequences.bracketedPasteStart)
-        }
-        payload.append(contentsOf: wireText.utf8)
-        if terminal.bracketedPasteMode {
-            payload.append(contentsOf: EscapeSequences.bracketedPasteEnd)
-        }
+        let payload = MobileTerminalPasteSanitizer.makeWirePayload(
+            for: text,
+            bracketedPasteMode: terminal.bracketedPasteMode
+        )
+        guard !payload.isEmpty else { return }
         if !isScrollbackLocked {
             scrollToBottom()
         }
         sendBytes(payload)
     }
 
-    public func copySelectionOrScreen() -> String {
-        let text = selectedText() ?? visibleScreenText()
-        if !text.isEmpty {
-            UIPasteboard.general.string = text
-        }
-        return text
-    }
-
-    public func selectedText() -> String? {
-        guard let range = orderedSelection() else { return nil }
-        var linesOut: [String] = []
-        for bRow in range.start.bufferRow...range.end.bufferRow {
-            guard bRow >= 0, bRow < terminal.buffer.lines.count else { continue }
-            let bufLine = terminal.buffer.lines[bRow]
-            let cStart = (bRow == range.start.bufferRow) ? max(0, range.start.col) : 0
-            let cEnd = (bRow == range.end.bufferRow) ? min(terminal.cols - 1, range.end.col) : (terminal.cols - 1)
-            guard cStart <= cEnd else { continue }
-            var rowStr = ""
-            var col = cStart
-            while col <= cEnd {
-                let cd = bufLine[col]
-                if cd.width == 0 {
-                    col += 1
-                    continue
-                }
-                let ch = terminal.getCharacter(for: cd)
-                rowStr.append(ch == "\0" ? " " : ch)
-                col += max(1, Int(cd.width))
-            }
-            linesOut.append(rowStr.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression))
-        }
-        let joined = linesOut.joined(separator: "\n").trimmingCharacters(in: .newlines)
-        return joined.isEmpty ? nil : joined
-    }
-
-    public func visibleScreenText() -> String {
-        var out: [String] = []
-        for row in 0..<terminal.rows {
-            guard let line = terminal.getLine(row: row) else { continue }
-            var s = ""
-            var col = 0
-            while col < terminal.cols {
-                let cd = line[col]
-                if cd.width == 0 { col += 1; continue }
-                let ch = terminal.getCharacter(for: cd)
-                s.append(ch == "\0" ? " " : ch)
-                col += max(1, Int(cd.width))
-            }
-            out.append(s.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression))
-        }
-        while let last = out.last, last.isEmpty { out.removeLast() }
-        return out.joined(separator: "\n")
-    }
-
-    public func clearSelection() {
-        if selectionAnchor != nil || selectionFocus != nil {
-            selectionAnchor = nil
-            selectionFocus = nil
-            setNeedsDisplay()
-        }
-    }
-
-    private func orderedSelection() -> (start: GridPoint, end: GridPoint)? {
-        guard let a = selectionAnchor, let b = selectionFocus else { return nil }
-        if a.bufferRow < b.bufferRow || (a.bufferRow == b.bufferRow && a.col <= b.col) {
-            return (a, b)
-        }
-        return (b, a)
-    }
-
-    private func isCellSelected(col: Int, bufferRow: Int) -> Bool {
-        guard let (s, e) = orderedSelection() else { return false }
-        if bufferRow < s.bufferRow || bufferRow > e.bufferRow { return false }
-        if s.bufferRow == e.bufferRow { return col >= s.col && col <= e.col }
-        if bufferRow == s.bufferRow { return col >= s.col }
-        if bufferRow == e.bufferRow { return col <= e.col }
-        return true
-    }
-
-    // MARK: - Scrollback Navigation
-
-    public func scrollToBottom() {
-        isScrollbackLocked = false
-        terminal.scrollToBottom()
-        notifyScrollState()
-        setNeedsDisplay()
-    }
-
-    public func resetModesPreservingHistory() {
-        clearSelection()
-        isScrollbackLocked = false
-        terminal.resetTransientModes()
-        notifyScrollState()
-        setNeedsDisplay()
-    }
-
-    public func scrollLines(_ deltaLines: Int) {
-        guard deltaLines != 0 else { return }
-        let target = min(terminal.buffer.yBase, max(0, terminal.buffer.yDisp + deltaLines))
-        if target != terminal.buffer.yDisp {
-            terminal.buffer.yDisp = target
-            terminal.userScrolling = isScrollbackLocked || (target < terminal.buffer.yBase)
-            notifyScrollState()
-            setNeedsDisplay()
-        }
-    }
-
-    private func notifyScrollState() {
-        let distance = max(0, terminal.buffer.yBase - terminal.buffer.yDisp)
-        let locked = isScrollbackLocked || distance > 0
-        guard locked != lastNotifiedScrollLocked || distance != lastNotifiedScrollDistance else {
-            return
-        }
-        lastNotifiedScrollLocked = locked
-        lastNotifiedScrollDistance = distance
-        mobileDelegate?.mobileTerminalScrollStateChanged(
-            source: self,
-            isScrollLocked: locked,
-            scrolledLinesFromBottom: distance
-        )
-    }
-
-    // MARK: - Hardware Keyboard Support
-
-    override open var keyCommands: [UIKeyCommand]? {
-        [
-            UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(hwUp)),
-            UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(hwDown)),
-            UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(hwLeft)),
-            UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(hwRight)),
-            UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(hwEsc)),
-            UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(hwTab)),
-            UIKeyCommand(input: "c", modifierFlags: [.control], action: #selector(hwCtrlC)),
-            UIKeyCommand(input: "d", modifierFlags: [.control], action: #selector(hwCtrlD)),
-            UIKeyCommand(input: "l", modifierFlags: [.control], action: #selector(hwCtrlL)),
-            UIKeyCommand(input: "z", modifierFlags: [.control], action: #selector(hwCtrlZ)),
-            UIKeyCommand(input: "c", modifierFlags: [.command], action: #selector(hwCopy)),
-            UIKeyCommand(input: "v", modifierFlags: [.command], action: #selector(hwPaste)),
-            UIKeyCommand(input: "=", modifierFlags: [.command], action: #selector(hwZoomIn)),
-            UIKeyCommand(input: "-", modifierFlags: [.command], action: #selector(hwZoomOut)),
-        ]
-    }
-
-    @objc private func hwUp() { sendSpecialKey(.up) }
-    @objc private func hwDown() { sendSpecialKey(.down) }
-    @objc private func hwLeft() { sendSpecialKey(.left) }
-    @objc private func hwRight() { sendSpecialKey(.right) }
-    @objc private func hwEsc() { sendSpecialKey(.esc) }
-    @objc private func hwTab() { sendSpecialKey(.tab) }
-    @objc private func hwCtrlC() { sendSpecialKey(.ctrlC) }
-    @objc private func hwCtrlD() { sendSpecialKey(.ctrlD) }
-    @objc private func hwCtrlL() { sendSpecialKey(.ctrlL) }
-    @objc private func hwCtrlZ() { sendSpecialKey(.ctrlZ) }
-    @objc private func hwCopy() { _ = copySelectionOrScreen() }
-    @objc private func hwPaste() { requestPasteFromClipboard() }
-    @objc private func hwZoomIn() { stepFontSize(delta: 1.0) }
-    @objc private func hwZoomOut() { stepFontSize(delta: -1.0) }
-
-    // MARK: - Gesture Handlers
-
-    private func gridPoint(at point: CGPoint) -> GridPoint {
-        let col = min(max(0, Int((point.x - horizontalInset) / max(1, cellWidth))), max(0, terminal.cols - 1))
-        let visRow = min(max(0, Int((point.y - verticalInset) / max(1, cellHeight))), max(0, terminal.rows - 1))
-        let bufRow = min(max(0, terminal.buffer.yDisp + visRow), max(0, terminal.buffer.lines.count - 1))
-        return GridPoint(col: col, bufferRow: bufRow)
-    }
-
-    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        if selectionAnchor != nil {
-            clearSelection()
-        }
-        if !isFirstResponder {
-            _ = becomeFirstResponder()
-        }
-    }
-
-    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
-        switch gesture.state {
-        case .began:
-            panResidualY = 0
-        case .changed:
-            let dy = gesture.translation(in: self).y
-            gesture.setTranslation(.zero, in: self)
-            panResidualY += dy
-            let step = Int(panResidualY / max(8, cellHeight))
-            if step != 0 {
-                panResidualY -= CGFloat(step) * cellHeight
-                // Dragging finger down scrolls back into earlier history (negative yDisp delta)
-                scrollLines(-step)
-            }
-        default:
-            panResidualY = 0
-        }
-    }
-
-    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-        switch gesture.state {
-        case .began:
-            pinchBaseFontSize = fontSize
-        case .changed:
-            let target = min(maxFontSize, max(minFontSize, pinchBaseFontSize * gesture.scale))
-            let rawDelta = target - fontSize
-            let stepped = (rawDelta * 2).rounded() / 2
-            if abs(stepped) >= 0.5 {
-                stepFontSize(delta: stepped)
-            }
-        default:
-            break
-        }
-    }
-
-    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        let pt = gesture.location(in: self)
-        let gp = gridPoint(at: pt)
-        switch gesture.state {
-        case .began:
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            // Expand initial anchor to full word boundaries on that line if non-space
-            let (startCol, endCol) = wordBounds(at: gp)
-            selectionAnchor = GridPoint(col: startCol, bufferRow: gp.bufferRow)
-            selectionFocus = GridPoint(col: endCol, bufferRow: gp.bufferRow)
-            setNeedsDisplay()
-        case .changed:
-            selectionFocus = gp
-            setNeedsDisplay()
-        case .ended:
-            if selectedText() != nil {
-                _ = copySelectionOrScreen()
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            }
-        default:
-            break
-        }
-    }
-
-    private func wordBounds(at gp: GridPoint) -> (Int, Int) {
-        guard gp.bufferRow >= 0, gp.bufferRow < terminal.buffer.lines.count else {
-            return (gp.col, gp.col)
-        }
-        let line = terminal.buffer.lines[gp.bufferRow]
-        func isWordChar(_ col: Int) -> Bool {
-            guard col >= 0, col < terminal.cols else { return false }
-            let ch = terminal.getCharacter(for: line[col])
-            return ch != "\0" && !ch.isWhitespace
-        }
-        guard isWordChar(gp.col) else { return (gp.col, gp.col) }
-        var left = gp.col
-        var right = gp.col
-        while left > 0 && isWordChar(left - 1) { left -= 1 }
-        while right + 1 < terminal.cols && isWordChar(right + 1) { right += 1 }
-        return (left, right)
-    }
-
-    // MARK: - CoreGraphics / CoreText Cell Drawing
+    // MARK: - CoreText Row-Cached Viewport Rendering
 
     override open func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), let terminal else { return }
 
-        ctx.setFillColor(defaultBackgroundColor.cgColor)
+        ctx.setFillColor(colorPalette.defaultBackground.cgColor)
         ctx.fill(bounds)
 
         let displayBuffer = terminal.displayBuffer
         let rows = terminal.rows
         let cols = terminal.cols
         let yDisp = displayBuffer.yDisp
+        let subOffset = (yDisp < displayBuffer.yBase) ? subRowPixelOffset : 0
+        let extraRow = subOffset > 0.1 ? 1 : 0
 
-        for row in 0..<rows {
-            let rowY = verticalInset + CGFloat(row) * cellHeight
+        let viewportClip = CGRect(
+            x: 0,
+            y: verticalInset,
+            width: bounds.width,
+            height: CGFloat(rows) * cellHeight
+        )
+        ctx.saveGState()
+        ctx.clip(to: viewportClip)
+
+        for row in 0..<(rows + extraRow) {
+            let rowY = verticalInset + CGFloat(row) * cellHeight - subOffset
             let rowRect = CGRect(x: 0, y: rowY, width: bounds.width, height: cellHeight)
-            if !rowRect.intersects(rect) { continue }
+            if !rowRect.intersects(rect) || !rowRect.intersects(viewportClip) { continue }
 
-            guard let line = terminal.getLine(row: row) else { continue }
             let bufferRow = yDisp + row
+            guard bufferRow >= 0, bufferRow < displayBuffer.lines.count else { continue }
+            let line = displayBuffer.lines[bufferRow]
 
-            // Pass 1: Cell backgrounds & selection highlights
-            var col = 0
-            while col < cols {
-                let cd = line[col]
-                let span = max(1, Int(cd.width == 0 ? 1 : cd.width))
-                let cellX = horizontalInset + CGFloat(col) * cellWidth
-                let cellRect = CGRect(x: cellX, y: rowY, width: cellWidth * CGFloat(span), height: cellHeight)
+            let layout = rowShaper.resolveRow(
+                line: line,
+                cols: cols,
+                terminal: terminal,
+                palette: colorPalette
+            )
 
-                let (_, resolvedBG) = resolveColors(for: cd.attribute)
-                if let bg = resolvedBG {
-                    ctx.setFillColor(bg.cgColor)
-                    ctx.fill(cellRect)
-                }
-                if isCellSelected(col: col, bufferRow: bufferRow) {
-                    ctx.setFillColor(selectionTintColor.cgColor)
-                    ctx.fill(cellRect)
-                }
-                col += span
-            }
+            // Pass 1: Coalesced cell backgrounds
+            rowShaper.drawRowBackgrounds(layout, in: ctx, originX: horizontalInset, rowY: rowY)
 
-            // Pass 2: Glyphs & underlines
-            col = 0
-            while col < cols {
-                let cd = line[col]
-                if cd.width == 0 {
-                    col += 1
-                    continue
-                }
-                let span = max(1, Int(cd.width))
-                let ch = terminal.getCharacter(for: cd)
-                if ch != "\0" && ch != " " && !cd.attribute.style.contains(.invisible) {
-                    let (fg, _) = resolveColors(for: cd.attribute)
-                    let font = pickFont(for: cd.attribute.style)
-                    let cellX = horizontalInset + CGFloat(col) * cellWidth
+            // Pass 2: Search match & touch selection highlights
+            drawSearchAndSelectionHighlights(forBufferRow: bufferRow, rowY: rowY, cols: cols, in: ctx)
 
-                    var attrs: [NSAttributedString.Key: Any] = [
-                        .font: font,
-                        .foregroundColor: fg,
-                    ]
-                    if cd.attribute.style.contains(.underline) {
-                        attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-                    }
-                    if cd.attribute.style.contains(.crossedOut) {
-                        attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                    }
-                    String(ch).draw(at: CGPoint(x: cellX, y: rowY + 1.0), withAttributes: attrs)
-                } else if cd.attribute.style.contains(.underline) {
-                    let (fg, _) = resolveColors(for: cd.attribute)
-                    let cellX = horizontalInset + CGFloat(col) * cellWidth
-                    ctx.setFillColor(fg.cgColor)
-                    ctx.fill(CGRect(x: cellX, y: rowY + cellHeight - 2.0, width: cellWidth * CGFloat(span), height: 1.0))
-                }
-                col += span
-            }
+            // Pass 3: Cached CoreText glyphs, procedural vector glyphs & underlines
+            rowShaper.drawRowForeground(layout, in: ctx, originX: horizontalInset, rowY: rowY)
         }
 
-        // Pass 3: Cursor rendering (when visible in viewport)
+        // Pass 4: Cursor + Inline CJK IME Marked-Text Preedit
         let cursorBufferRow = displayBuffer.yBase + displayBuffer.y
         let visibleCursorRow = cursorBufferRow - yDisp
-        if !terminal.isCursorHidden && visibleCursorRow >= 0 && visibleCursorRow < rows {
+        if visibleCursorRow >= 0 && visibleCursorRow < (rows + extraRow) {
             let curCol = min(max(0, displayBuffer.x), max(0, cols - 1))
             let cx = horizontalInset + CGFloat(curCol) * cellWidth
-            let cy = verticalInset + CGFloat(visibleCursorRow) * cellHeight
-            let curRect = CGRect(x: cx, y: cy, width: cellWidth, height: cellHeight)
+            let cy = verticalInset + CGFloat(visibleCursorRow) * cellHeight - subOffset
+            if let marked = markedTextBuffer, !marked.isEmpty {
+                drawMarkedTextPreedit(marked, at: CGPoint(x: cx, y: cy), in: ctx)
+            } else if !terminal.isCursorHidden {
+                drawCursor(atCol: curCol, bufferRow: cursorBufferRow, origin: CGPoint(x: cx, y: cy), in: ctx, displayBuffer: displayBuffer)
+            }
+        }
 
-            ctx.setFillColor(cursorTintColor.cgColor)
-            switch terminal.options.cursorStyle {
-            case .blinkBar, .steadyBar:
-                ctx.fill(CGRect(x: cx, y: cy, width: 2.0, height: cellHeight))
-            case .blinkUnderline, .steadyUnderline:
-                ctx.fill(CGRect(x: cx, y: cy + cellHeight - 2.5, width: cellWidth, height: 2.5))
-            case .blinkBlock, .steadyBlock:
-                if isFirstResponder {
-                    ctx.fill(curRect)
-                    if let cd = terminal.getCharData(col: curCol, row: visibleCursorRow) {
-                        let ch = terminal.getCharacter(for: cd)
-                        if ch != "\0" && ch != " " {
-                            String(ch).draw(
-                                at: CGPoint(x: cx, y: cy + 1.0),
-                                withAttributes: [
-                                    .font: pickFont(for: cd.attribute.style),
-                                    .foregroundColor: defaultBackgroundColor,
-                                ]
-                            )
-                        }
-                    }
-                } else {
-                    ctx.setStrokeColor(cursorTintColor.cgColor)
-                    ctx.setLineWidth(1.5)
-                    ctx.stroke(curRect.insetBy(dx: 0.75, dy: 0.75))
+        ctx.restoreGState()
+
+        // Pass 5: Right-edge scrollback search match tick marks & scroll indicator
+        drawScrollbarOverlays(in: ctx, displayBuffer: displayBuffer)
+    }
+
+    private func drawCursor(atCol curCol: Int, bufferRow: Int, origin: CGPoint, in ctx: CGContext, displayBuffer: Buffer) {
+        var spanCols = 1
+        var cursorChar: Character = " "
+        var cursorStyle: CharacterStyle = []
+        if bufferRow >= 0, bufferRow < displayBuffer.lines.count {
+            let cd = displayBuffer.lines[bufferRow][curCol]
+            spanCols = max(1, Int(cd.width == 0 ? 1 : cd.width))
+            cursorChar = terminal.getCharacter(for: cd)
+            cursorStyle = cd.attribute.style
+        }
+        let curRect = CGRect(x: origin.x, y: origin.y, width: cellWidth * CGFloat(spanCols), height: cellHeight)
+        ctx.setFillColor(colorPalette.cursorTint.cgColor)
+
+        switch terminal.options.cursorStyle {
+        case .blinkBar, .steadyBar:
+            ctx.fill(CGRect(x: origin.x, y: origin.y, width: 2.0, height: cellHeight))
+        case .blinkUnderline, .steadyUnderline:
+            ctx.fill(CGRect(x: origin.x, y: origin.y + cellHeight - 2.5, width: curRect.width, height: 2.5))
+        case .blinkBlock, .steadyBlock:
+            if isFirstResponder {
+                ctx.fill(curRect)
+                if cursorChar != "\0" && cursorChar != " " {
+                    rowShaper.drawSingleCursorCharacter(
+                        cursorChar,
+                        style: cursorStyle,
+                        spanCols: spanCols,
+                        color: colorPalette.defaultBackground,
+                        in: ctx,
+                        cellOrigin: origin
+                    )
                 }
-            }
-        }
-    }
-
-    private func pickFont(for style: CharacterStyle) -> UIFont {
-        if style.contains(.bold) { return boldFont }
-        if style.contains(.italic) { return italicFont }
-        return regularFont
-    }
-
-    private func resolveColors(for attr: Attribute) -> (fg: UIColor, bg: UIColor?) {
-        var fg = uiColor(for: attr.fg, isForeground: true, bold: attr.style.contains(.bold)) ?? defaultForegroundColor
-        var bg = uiColor(for: attr.bg, isForeground: false, bold: false)
-
-        if attr.style.contains(.inverse) {
-            let invFG = bg ?? defaultBackgroundColor
-            let invBG = fg
-            fg = invFG
-            bg = invBG
-        }
-        if attr.style.contains(.dim) {
-            fg = fg.withAlphaComponent(0.62)
-        }
-        return (fg, bg)
-    }
-
-    private func uiColor(for color: Attribute.Color, isForeground: Bool, bold: Bool) -> UIColor? {
-        switch color {
-        case .defaultColor:
-            return isForeground ? defaultForegroundColor : nil
-        case .defaultInvertedColor:
-            return isForeground ? defaultBackgroundColor : nil
-        case .trueColor(let r, let g, let b):
-            return UIColor(red: CGFloat(r) / 255.0, green: CGFloat(g) / 255.0, blue: CGFloat(b) / 255.0, alpha: 1.0)
-        case .ansi256(let code):
-            var idx = Int(code)
-            if bold && isForeground && idx < 8 {
-                idx += 8
-            }
-            if idx >= 0 && idx < ansiColorCache.count, let cached = ansiColorCache[idx] {
-                return cached
-            }
-            let resolved: UIColor
-            if idx < 16 {
-                let c = isDarkAppearance ? Self.base16Palette[idx] : Self.light16Palette[idx]
-                resolved = UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
-            } else if idx < 232 {
-                let cube = idx - 16
-                let r = cube / 36
-                let g = (cube % 36) / 6
-                let b = cube % 6
-                let levels: [CGFloat] = [0, 0.37, 0.53, 0.69, 0.84, 1.0]
-                resolved = UIColor(red: levels[r], green: levels[g], blue: levels[b], alpha: 1.0)
             } else {
-                let gray = CGFloat(8 + (idx - 232) * 10) / 255.0
-                resolved = UIColor(white: gray, alpha: 1.0)
+                ctx.setStrokeColor(colorPalette.cursorTint.cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.stroke(curRect.insetBy(dx: 0.75, dy: 0.75))
             }
-            if idx >= 0 && idx < ansiColorCache.count {
-                ansiColorCache[idx] = resolved
-            }
-            return resolved
         }
-    }
-
-    // MARK: - TerminalDelegate
-
-    public func send(source: Terminal, data: ArraySlice<UInt8>) {
-        mobileDelegate?.mobileTerminalSend(source: self, data: Data(data))
-    }
-
-    public func showCursor(source: Terminal) {
-        DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }
-    }
-
-    public func hideCursor(source: Terminal) {
-        DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }
-    }
-
-    public func setTerminalTitle(source: Terminal, title: String) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.mobileDelegate?.mobileTerminalSetTitle(source: self, title: title)
-        }
-    }
-
-    public func bell(source: Terminal) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            self.mobileDelegate?.mobileTerminalBell(source: self)
-        }
-    }
-
-    public func scrolled(source: Terminal, yDisp: Int) {
-        DispatchQueue.main.async { [weak self] in
-            self?.notifyScrollState()
-            self?.setNeedsDisplay()
-        }
-    }
-
-    public func bufferActivated(source: Terminal) {
-        DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }
-    }
-
-    public func colorChanged(source: Terminal, idx: Int?) {
-        DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }
-    }
-}
-
-/// Single-row 9-key equal-width touch toolbar attached to `MobileTerminalView.inputAccessoryView` (T8).
-public final class MobileTerminalAccessoryToolbar: UIInputView {
-    private weak var terminalView: MobileTerminalView?
-    private var ctrlButton: UIButton?
-    private let lightImpact = UIImpactFeedbackGenerator(style: .light)
-    private let selectionFeedback = UISelectionFeedbackGenerator()
-
-    public static let diagnosticSnippets: [(title: String, command: String)] = [
-        ("磁盘空间 (df -h)", "df -h\r"),
-        ("容器状态 (docker stats)", "docker stats --no-stream\r"),
-        ("实时进程 (top)", "top\r"),
-        ("最近日志 (journalctl)", "journalctl -n 50 --no-pager\r"),
-    ]
-
-    private static let barBg = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x1C / 255.0, green: 0x20 / 255.0, blue: 0x25 / 255.0, alpha: 1.0)
-            : UIColor.white
-    }
-
-    private static let topHairline = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x2A / 255.0, green: 0x2F / 255.0, blue: 0x35 / 255.0, alpha: 1.0)
-            : UIColor(red: 0xE3 / 255.0, green: 0xE5 / 255.0, blue: 0xE8 / 255.0, alpha: 1.0)
-    }
-
-    private static let keyCapBg = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x35 / 255.0, green: 0x3A / 255.0, blue: 0x40 / 255.0, alpha: 1.0)
-            : UIColor(red: 0xE5 / 255.0, green: 0xE7 / 255.0, blue: 0xEB / 255.0, alpha: 1.0)
-    }
-
-    private static let keyCapFg = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0xF2 / 255.0, green: 0xF4 / 255.0, blue: 0xF5 / 255.0, alpha: 1.0)
-            : UIColor(red: 0x11 / 255.0, green: 0x14 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
-    }
-
-    private static let ctrlActiveBg = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x3D / 255.0, green: 0xDC / 255.0, blue: 0x97 / 255.0, alpha: 1.0)
-            : UIColor(red: 0x0A / 255.0, green: 0x7D / 255.0, blue: 0x50 / 255.0, alpha: 1.0)
-    }
-
-    private static let ctrlActiveFg = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x06 / 255.0, green: 0x28 / 255.0, blue: 0x1A / 255.0, alpha: 1.0)
-            : UIColor.white
-    }
-
-    public init(frame: CGRect) {
-        super.init(frame: frame, inputViewStyle: .keyboard)
-        allowsSelfSizing = true
-        setupViews()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        allowsSelfSizing = true
-        setupViews()
-    }
-
-    public func attach(to view: MobileTerminalView) {
-        self.terminalView = view
-    }
-
-    public func setCtrlActive(_ active: Bool) {
-        guard let ctrlButton else { return }
-        var cfg = ctrlButton.configuration
-        cfg?.baseBackgroundColor = active ? Self.ctrlActiveBg : Self.keyCapBg
-        cfg?.baseForegroundColor = active ? Self.ctrlActiveFg : Self.keyCapFg
-        ctrlButton.configuration = cfg
-        ctrlButton.accessibilityValue = active ? "已开启" : "未开启"
-    }
-
-    private func setupViews() {
-        backgroundColor = Self.barBg
-        maximumContentSizeCategory = .extraLarge
-
-        let topBorder = UIView()
-        topBorder.translatesAutoresizingMaskIntoConstraints = false
-        topBorder.backgroundColor = Self.topHairline
-        addSubview(topBorder)
-
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.distribution = .fillEqually
-        stack.alignment = .fill
-        stack.spacing = 4
-        addSubview(stack)
-
-        // Exact 9-key prototype layout: Esc, Tab, Ctrl, ↑, ↓, ←, →, |, 粘贴
-        stack.addArrangedSubview(makeKeyButton("Esc") { [weak self] in
-            self?.terminalView?.sendSpecialKey(.esc)
-        })
-        stack.addArrangedSubview(makeKeyButton("Tab") { [weak self] in
-            self?.terminalView?.sendSpecialKey(.tab)
-        })
-
-        let ctrl = makeKeyButton("Ctrl", isStickyToggle: true) { [weak self] in
-            guard let tv = self?.terminalView else { return }
-            tv.isCtrlModifierActive.toggle()
-        }
-        ctrl.accessibilityLabel = "Ctrl 修饰键"
-        ctrl.accessibilityValue = "未开启"
-        self.ctrlButton = ctrl
-        stack.addArrangedSubview(ctrl)
-
-        stack.addArrangedSubview(makeKeyButton("↑") { [weak self] in
-            self?.terminalView?.sendSpecialKey(.up)
-        })
-        stack.addArrangedSubview(makeKeyButton("↓") { [weak self] in
-            self?.terminalView?.sendSpecialKey(.down)
-        })
-        stack.addArrangedSubview(makeKeyButton("←") { [weak self] in
-            self?.terminalView?.sendSpecialKey(.left)
-        })
-        stack.addArrangedSubview(makeKeyButton("→") { [weak self] in
-            self?.terminalView?.sendSpecialKey(.right)
-        })
-        stack.addArrangedSubview(makeKeyButton("|") { [weak self] in
-            self?.terminalView?.sendSpecialKey(.literal("|"))
-        })
-        stack.addArrangedSubview(makeKeyButton("粘贴", compactText: true) { [weak self] in
-            self?.terminalView?.requestPasteFromClipboard()
-        })
-
-        let bottomConstraint = stack.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -6)
-        bottomConstraint.priority = .defaultHigh
-
-        NSLayoutConstraint.activate([
-            topBorder.topAnchor.constraint(equalTo: topAnchor),
-            topBorder.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
-            topBorder.heightAnchor.constraint(equalToConstant: 0.5),
-
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            stack.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
-            stack.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
-            bottomConstraint,
-            stack.heightAnchor.constraint(equalToConstant: 38),
-        ])
-    }
-
-    override public var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: 50)
-    }
-
-    private func makeKeyButton(
-        _ title: String,
-        compactText: Bool = false,
-        isStickyToggle: Bool = false,
-        action: @escaping () -> Void
-    ) -> UIButton {
-        var cfg = UIButton.Configuration.filled()
-        cfg.title = title
-        cfg.cornerStyle = .fixed
-        cfg.background.cornerRadius = 7
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2)
-        cfg.baseBackgroundColor = Self.keyCapBg
-        cfg.baseForegroundColor = Self.keyCapFg
-        cfg.titleLineBreakMode = .byClipping
-
-        let baseSize: CGFloat = compactText ? 12.0 : 13.0
-        let maxSize: CGFloat = compactText ? 14.0 : 15.0
-        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            let base = UIFont.systemFont(ofSize: baseSize, weight: .semibold)
-            out.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: base, maximumPointSize: maxSize)
-            return out
-        }
-
-        let btn = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
-            if isStickyToggle {
-                self?.selectionFeedback.selectionChanged()
-            } else {
-                self?.lightImpact.impactOccurred()
-            }
-            action()
-        })
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.maximumContentSizeCategory = .extraLarge
-        btn.titleLabel?.adjustsFontSizeToFitWidth = true
-        btn.titleLabel?.minimumScaleFactor = 0.8
-
-        btn.addAction(UIAction { [weak btn] _ in
-            guard let btn else { return }
-            Self.animateKeyPress(btn, pressed: true)
-        }, for: .touchDown)
-
-        for event: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit] {
-            btn.addAction(UIAction { [weak btn] _ in
-                guard let btn else { return }
-                Self.animateKeyPress(btn, pressed: false)
-            }, for: event)
-        }
-
-        NSLayoutConstraint.activate([
-            btn.heightAnchor.constraint(equalToConstant: 38),
-        ])
-        return btn
-    }
-
-    private static func animateKeyPress(_ button: UIButton, pressed: Bool) {
-        if UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.12) {
-                button.alpha = pressed ? 0.80 : 1.0
-            }
-            return
-        }
-        let animator = UIViewPropertyAnimator(duration: 0.12, dampingRatio: 0.82) {
-            button.transform = pressed ? CGAffineTransform(scaleX: 0.92, y: 0.92) : .identity
-        }
-        animator.startAnimation()
     }
 }
 #endif

@@ -18,14 +18,34 @@ struct TerminalActiveSessionRow: View {
                     .fill(phaseDotColor(session.phase))
                     .frame(width: MobileMetrics.statusDotSize, height: MobileMetrics.statusDotSize)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.dynamicTitle.isEmpty ? session.title : session.dynamicTitle)
-                        .font(MobileType.bodyStrong)
-                        .foregroundStyle(MobilePalette.text)
-                        .lineLimit(1)
-                    Text(phaseStatusText(session.phase))
-                        .font(MobileType.caption)
-                        .foregroundStyle(MobilePalette.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(session.dynamicTitle.isEmpty ? session.title : session.dynamicTitle)
+                            .font(MobileType.bodyStrong)
+                            .foregroundStyle(MobilePalette.text)
+                            .lineLimit(1)
+                        if let aiBadge = session.aiActivityState.shortBadgeText {
+                            Text(aiBadge)
+                                .font(MobileType.monoMicro)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    (session.aiActivityState.isWaitingApproval ? MobilePalette.amber : MobilePalette.pulse).opacity(0.18),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(session.aiActivityState.isWaitingApproval ? MobilePalette.amber : MobilePalette.pulse)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(phaseStatusText(session.phase))
+                            .font(MobileType.caption)
+                            .foregroundStyle(MobilePalette.secondary)
+                            .lineLimit(1)
+                        if let link = session.linkDisplayBadge {
+                            Text("· \(link)")
+                                .font(MobileType.monoMicro)
+                                .foregroundStyle(session.activeLinkType == "direct" ? MobilePalette.pulse : MobilePalette.amber)
+                        }
+                    }
                 }
                 Spacer(minLength: 8)
                 Text("\(session.currentCols)×\(session.currentRows)")

@@ -11,6 +11,8 @@ struct HostDetailBottomOpsBar: View {
     let canConnect: Bool
     let isManualRefreshing: Bool
     let onOpenTerminal: () -> Void
+    var onOpenSFTP: (() -> Void)?
+    var onOpenPortForwards: (() -> Void)?
     let onConfigureSSH: () -> Void
     let onRefresh: () -> Void
 
@@ -49,6 +51,30 @@ struct HostDetailBottomOpsBar: View {
             .buttonStyle(PressableButtonStyle())
             .zoomTransitionSource(id: "terminalCover", in: terminalZoomNS)
             .sensoryFeedback(.impact(weight: .medium), trigger: openTerminalTrigger)
+
+            if canConnect, let onOpenSFTP {
+                Button(action: onOpenSFTP) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(MobilePalette.text)
+                        .frame(width: MobileMetrics.ctaButtonHeight, height: MobileMetrics.ctaButtonHeight)
+                        .liquidGlassChrome(in: Circle(), interactive: true)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("打开 SFTP 文件浏览")
+            }
+
+            if canConnect, let onOpenPortForwards {
+                Button(action: onOpenPortForwards) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(MobilePalette.text)
+                        .frame(width: MobileMetrics.ctaButtonHeight, height: MobileMetrics.ctaButtonHeight)
+                        .liquidGlassChrome(in: Circle(), interactive: true)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityLabel("打开端口转发与本地 Web 预览")
+            }
 
             Button {
                 manualRefreshTrigger += 1

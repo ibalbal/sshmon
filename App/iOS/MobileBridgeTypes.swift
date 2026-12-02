@@ -163,6 +163,9 @@ struct MobileTerminalOpenPayload: Codable, Sendable {
     var ssh: MobileBridgeSSHConfig
     var peerNodeId: String?
     var isPeerSelfHost: Bool?
+    var ptySessionId: String?
+    var sessionId: String?
+    var receivedBytes: UInt64?
     var cols: Int
     var rows: Int
     var term: String
@@ -170,9 +173,75 @@ struct MobileTerminalOpenPayload: Codable, Sendable {
 
 struct MobileTerminalMetaPayload: Decodable, Sendable {
     var state: String
+    var linkType: String?
+    var ptySessionId: String?
+    var resumed: Bool?
+    var receivedBytes: UInt64?
     var prompt: MobilePromptEvent?
     var exitCode: Int?
     var error: String?
+}
+
+public struct MobileMeshLocalForwardItem: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var peerNodeId: String
+    public var localPort: Int
+    public var remotePort: Int
+    public var bindAddr: String
+    public var localUrl: String
+    public var activeConnections: Int
+    public var bytesTx: UInt64
+    public var bytesRx: UInt64
+    public var linkType: String?
+    public var lastError: String?
+
+    public init(
+        id: String,
+        peerNodeId: String,
+        localPort: Int,
+        remotePort: Int,
+        bindAddr: String = "",
+        localUrl: String = "",
+        activeConnections: Int = 0,
+        bytesTx: UInt64 = 0,
+        bytesRx: UInt64 = 0,
+        linkType: String? = nil,
+        lastError: String? = nil
+    ) {
+        self.id = id
+        self.peerNodeId = peerNodeId
+        self.localPort = localPort
+        self.remotePort = remotePort
+        self.bindAddr = bindAddr.isEmpty ? "127.0.0.1:\(localPort)" : bindAddr
+        self.localUrl = localUrl.isEmpty ? "http://127.0.0.1:\(localPort)" : localUrl
+        self.activeConnections = activeConnections
+        self.bytesTx = bytesTx
+        self.bytesRx = bytesRx
+        self.linkType = linkType
+        self.lastError = lastError
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, peerNodeId, localPort, remotePort, bindAddr, localUrl
+        case activeConnections, bytesTx, bytesRx, linkType, lastError
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        peerNodeId = try c.decodeIfPresent(String.self, forKey: .peerNodeId) ?? ""
+        localPort = try c.decodeIfPresent(Int.self, forKey: .localPort) ?? 0
+        remotePort = try c.decodeIfPresent(Int.self, forKey: .remotePort) ?? 0
+        let rawBind = try c.decodeIfPresent(String.self, forKey: .bindAddr) ?? ""
+        bindAddr = rawBind.isEmpty ? "127.0.0.1:\(localPort)" : rawBind
+        let rawURL = try c.decodeIfPresent(String.self, forKey: .localUrl) ?? ""
+        localUrl = rawURL.isEmpty ? "http://127.0.0.1:\(localPort)" : rawURL
+        activeConnections = try c.decodeIfPresent(Int.self, forKey: .activeConnections) ?? 0
+        bytesTx = try c.decodeIfPresent(UInt64.self, forKey: .bytesTx) ?? 0
+        bytesRx = try c.decodeIfPresent(UInt64.self, forKey: .bytesRx) ?? 0
+        linkType = try c.decodeIfPresent(String.self, forKey: .linkType)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+    }
 }
 
 public enum MobileBridgeError: Error, LocalizedError, Equatable, Sendable {

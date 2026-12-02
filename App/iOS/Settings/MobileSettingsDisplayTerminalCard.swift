@@ -47,16 +47,22 @@ struct MobileSettingsDisplayTerminalCard: View {
                             .foregroundStyle(MobilePalette.text)
                         Spacer(minLength: 6)
                         HStack(spacing: 6) {
-                            fontStepButton(label: "A-", enabled: terminalFontSize > 10) {
-                                updateTerminalFontSize(max(10, terminalFontSize - 1))
+                            fontStepButton(
+                                label: "A-",
+                                enabled: terminalFontSize > MobileTerminalFontStore.minSize
+                            ) {
+                                updateTerminalFontSize(max(MobileTerminalFontStore.minSize, terminalFontSize - 1))
                             }
                             Text("\(Int(terminalFontSize.rounded()))pt")
                                 .font(MobileType.monoCaptionStrong)
                                 .foregroundStyle(MobilePalette.text)
                                 .contentTransition(.numericText(value: Double(terminalFontSize)))
                                 .frame(minWidth: 38)
-                            fontStepButton(label: "A+", enabled: terminalFontSize < 20) {
-                                updateTerminalFontSize(min(20, terminalFontSize + 1))
+                            fontStepButton(
+                                label: "A+",
+                                enabled: terminalFontSize < MobileTerminalFontStore.maxSize
+                            ) {
+                                updateTerminalFontSize(min(MobileTerminalFontStore.maxSize, terminalFontSize + 1))
                             }
                         }
                         .sensoryFeedback(.impact(weight: .light), trigger: fontStepTrigger)

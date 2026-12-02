@@ -1,0 +1,264 @@
+import CryptoKit
+import Foundation
+import SwiftTerm
+import UIKit
+
+public enum MobileTerminalFontStore {
+    public static let defaultsKey = "ios.terminal.fontSize.v1"
+    public static let defaultSize: CGFloat = 13.0
+    public static let minSize: CGFloat = 9.0
+    public static let maxSize: CGFloat = 24.0
+
+    public static var currentSize: CGFloat {
+        let saved = UserDefaults.standard.double(forKey: defaultsKey)
+        guard saved >= Double(minSize), saved <= Double(maxSize) else { return defaultSize }
+        return CGFloat(saved)
+    }
+
+    public static func save(_ size: CGFloat) {
+        let clamped = min(maxSize, max(minSize, size))
+        UserDefaults.standard.set(Double(clamped), forKey: defaultsKey)
+    }
+}
+
+// MARK: - View Delegate Bridge, Preview Builder & Deterministic Node UUID
+
+final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @unchecked Sendable {
+    weak var owner: MobileTerminalSessionController?
+
+    private func onMain(_ body: @escaping @MainActor (MobileTerminalSessionController) -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                guard let owner else { return }
+                body(owner)
+            }
+        } else {
+            DispatchQueue.main.async { [weak owner] in
+                MainActor.assumeIsolated {
+                    guard let owner else { return }
+                    body(owner)
+                }
+            }
+        }
+    }
+
+    func mobileTerminalSend(source: MobileTerminalView, data: Data) {
+        onMain { owner in
+            owner.sendData(data)
+            owner.onBroadcastInputData?(owner, data)
+        }
+    }
+
+    func mobileTerminalSizeChanged(source: MobileTerminalView, cols: Int, rows: Int) {
+        onMain { $0.resize(cols: cols, rows: rows) }
+    }
+
+    func mobileTerminalSetTitle(source: MobileTerminalView, title: String) {
+        onMain { owner in
+            if owner.dynamicTitle != title {
+                owner.dynamicTitle = title
+            }
+        }
+    }
+
+    func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int) {
+        onMain { $0.pendingMultilinePaste = PendingMultilinePasteItem(text: text, lineCount: lineCount) }
+    }
+
+    func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int) {
+        onMain { owner in
+            if owner.isScrollLocked != isScrollLocked { owner.isScrollLocked = isScrollLocked }
+            if owner.scrolledLinesFromBottom != scrolledLinesFromBottom { owner.scrolledLinesFromBottom = scrolledLinesFromBottom }
+        }
+    }
+
+    func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool) {
+        onMain { owner in
+            if owner.isCtrlActive != isActive { owner.isCtrlActive = isActive }
+        }
+    }
+
+    func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {
+        onMain { owner in
+            owner.fontSize = fontSize
+            MobileTerminalFontStore.save(fontSize)
+            owner.onFontSizePersisted?(fontSize)
+        }
+    }
+
+    func mobileTerminalOpenLink(source: MobileTerminalView, url: URL) {
+        onMain { owner in
+            if let host = url.host?.lowercased(),
+               (host == "localhost" || host == "127.0.0.1" || host == "0.0.0.0"),
+               let port = url.port {
+                owner.requestedPortForwardPort = port
+                owner.isShowingPortForwardSheet = true
+            } else {
+                UIApplication.shared.open(url)
+            }
+        }
+    }
+
+    func mobileTerminalPerformShortcut(source: MobileTerminalView, action: MobileTerminalShortcutAction) {
+        onMain { owner in
+            switch action {
+            case .toggleSearch:
+                owner.isSearchBarVisible.toggle()
+                if !owner.isSearchBarVisible {
+                    owner.terminalView.clearSearch()
+                }
+            case .openTextSnapshot:
+                owner.isShowingSnapshotSheet = true
+            case .openSnippets:
+                owner.isShowingSnippetsSheet = true
+            default:
+                owner.onShortcutAction?(action)
+            }
+        }
+    }
+
+    func mobileTerminalRequestSnapshotSheet(source: MobileTerminalView) {
+        onMain { $0.isShowingSnapshotSheet = true }
+    }
+
+    func mobileTerminalRequestSnippetsSheet(source: MobileTerminalView) {
+        onMain {
+            $0.pendingParameterSnippet = nil
+            $0.isShowingSnippetsSheet = true
+        }
+    }
+
+    func mobileTerminalNotification(source: MobileTerminalView, title: String, body: String) {
+        onMain { owner in
+            MobileLifecycleCoordinator.shared.notifySessionEventIfNeeded(
+                session: owner,
+                title: title.isEmpty ? owner.title : title,
+                body: body.isEmpty ? "终端收到通知" : body,
+                isApprovalRequired: false
+            )
+        }
+    }
+
+    func mobileTerminalViewportDidUpdate(source: MobileTerminalView) {
+        onMain { $0.evaluateViewportActivityThrottled() }
+    }
+}
+
+extension MobileTerminalSessionController {
+    func evaluateViewportActivityThrottled() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastViewportProbeUptime >= 0.25 else { return }
+        lastViewportProbeUptime = now
+
+        let prevActivity = aiActivityState
+        let result = MobileAICLIActivityDetector.analyzeViewport(text: terminalView.visibleScreenText())
+        if detectedLocalhostPort != result.detectedLocalhostPort {
+            detectedLocalhostPort = result.detectedLocalhostPort
+        }
+        guard result.activity != prevActivity else { return }
+        aiActivityState = result.activity
+        onPhaseOrActivityChanged?()
+
+        switch (prevActivity, result.activity) {
+        case (_, .aiWaitingApproval(let prompt)):
+            MobileLifecycleCoordinator.shared.notifySessionEventIfNeeded(
+                session: self,
+                title: "AI 待拍板 · \(title)",
+                body: prompt,
+                isApprovalRequired: true
+            )
+        case (.aiWorking, .idle):
+            MobileLifecycleCoordinator.shared.notifySessionEventIfNeeded(
+                session: self,
+                title: "AI 任务已完成 · \(title)",
+                body: "终端已回到交互就绪状态",
+                isApprovalRequired: false
+            )
+        default:
+            break
+        }
+    }
+}
+
+#if DEBUG
+extension MobileTerminalSessionController {
+    public func injectTestMeta(
+        state: String,
+        linkType: String? = nil,
+        ptySessionID: String? = nil,
+        resumed: Bool? = nil,
+        receivedBytes: UInt64? = nil
+    ) {
+        _ = handleMeta(MobileTerminalMetaPayload(
+            state: state,
+            linkType: linkType,
+            ptySessionId: ptySessionID,
+            resumed: resumed,
+            receivedBytes: receivedBytes,
+            prompt: nil,
+            exitCode: nil,
+            error: nil
+        ))
+    }
+
+    public static func makePreviewSession(
+        title: String,
+        subtitle: String = "deploy@prod-01:22",
+        transport: MobileChannelTransport = .direct,
+        phase: ConnectionPhase = .connected,
+        cols: Int = 120,
+        rows: Int = 40,
+        sampleOutput: String? = nil
+    ) -> MobileTerminalSessionController {
+        let cfg = MobileBridgeSSHConfig(
+            identifier: UUID().uuidString,
+            host: title,
+            port: 22,
+            timeoutSeconds: 20,
+            transport: transport,
+            auth: MobileBridgeSSHAuth(method: "password", username: "deploy"),
+            jump: nil,
+            peerNodeId: transport == .meshPeer ? "node-preview" : nil
+        )
+        let ctrl = MobileTerminalSessionController(
+            title: title,
+            subtitle: subtitle,
+            transport: transport,
+            serverID: nil,
+            peerNodeID: cfg.peerNodeId,
+            sshConfig: cfg
+        )
+        ctrl.setPreviewDimensionsAndPhase(phase: phase, cols: cols, rows: rows)
+        if let sampleOutput, !sampleOutput.isEmpty {
+            ctrl.terminalView.feedText(sampleOutput)
+        }
+        return ctrl
+    }
+}
+#endif
+
+/// Deterministic UUIDv5 (SHA-1 OID namespace) matching server-alerts for non-UUID node IDs.
+enum DeterministicNodeUUID {
+    private static let oidNamespaceBytes: [UInt8] = [
+        0x6b, 0xa7, 0xb8, 0x12, 0x9d, 0xad, 0x11, 0xd1,
+        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+    ]
+
+    static func uuid(forNodeID nodeID: String) -> UUID {
+        if let direct = UUID(uuidString: nodeID) {
+            return direct
+        }
+        var input = oidNamespaceBytes
+        input.append(contentsOf: ("sshmon-node:" + nodeID).utf8)
+        let digest = Array(Insecure.SHA1.hash(data: Data(input)))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+    }
+}
