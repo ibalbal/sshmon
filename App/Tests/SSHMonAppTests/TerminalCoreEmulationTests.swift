@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import QuartzCore
 import XCTest
 @testable import SwiftTerm
 @testable import SSHMonApp
@@ -141,12 +142,34 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         func blinkAnimation() -> CAAnimation? {
             session.terminal.subviews.compactMap { $0.layer?.animation(forKey: "opacity") }.first
         }
-        let initial = try XCTUnwrap(blinkAnimation())
+        // Detached caret views intentionally suppress CoreAnimation blinking until mounted in a visible window.
+        XCTAssertNil(blinkAnimation(), "Detached caret must suppress blinking until mounted in a visible window")
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 360),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.orderFrontRegardless()
+        session.terminal.caretViewTracksFocus = false
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
+        window.contentView = session.terminal
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+
+        let initial = try XCTUnwrap(blinkAnimation() as? CAKeyframeAnimation)
         XCTAssertGreaterThan(initial.duration, 0)
-        XCTAssertTrue(initial.autoreverses)
+        XCTAssertEqual(initial.repeatCount, .infinity)
         session.changeFont(by: 1)
         XCTAssertTrue(session.terminal.getTerminal().options.cursorStyle == .blinkBar)
-        XCTAssertNotNil(blinkAnimation(), "Resizing the font must keep the caret blinking")
+        let afterFontChange = try XCTUnwrap(
+            blinkAnimation() as? CAKeyframeAnimation,
+            "Resizing the font must keep the caret blinking"
+        )
+        XCTAssertGreaterThan(afterFontChange.duration, 0)
+        XCTAssertEqual(afterFontChange.repeatCount, .infinity)
     }
 
     @MainActor

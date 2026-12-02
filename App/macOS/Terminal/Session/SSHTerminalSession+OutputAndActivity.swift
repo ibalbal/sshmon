@@ -401,10 +401,16 @@ extension SSHTerminalSession {
     func refreshDimensions() {
         columns = terminal.getTerminal().cols
         rows = terminal.getTerminal().rows
+        if !terminal.geometrySuspended {
+            terminal.syncPtyWindowSizeIfNeeded()
+        }
         if let companions = _splitContainer?.companions {
             for companion in companions {
                 companion.columns = companion.terminal.getTerminal().cols
                 companion.rows = companion.terminal.getTerminal().rows
+                if !companion.terminal.geometrySuspended {
+                    companion.terminal.syncPtyWindowSizeIfNeeded()
+                }
             }
         }
     }

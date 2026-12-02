@@ -209,15 +209,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var geometryHolds = 0
     var geometrySuspended: Bool { geometryHolds > 0 }
     func beginGeometryTransition() { geometryHolds += 1 }
-    func endGeometryTransition() {
-        let wasSuspended = geometryHolds > 0
-        geometryHolds = max(0, geometryHolds - 1)
-        if wasSuspended && geometryHolds == 0 {
-            superview?.needsLayout = true
-            superview?.layoutSubtreeIfNeeded()
-            syncPtyWindowSizeIfNeeded()
-        }
-    }
+    func endGeometryTransition() { geometryHolds = max(0, geometryHolds - 1) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

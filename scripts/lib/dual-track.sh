@@ -206,13 +206,13 @@ sshmon_verify_bundle_track() {
   if [[ "$require_universal" -eq 1 ]]; then
     local arch
     for arch in arm64 x86_64; do
-      if ! /usr/bin/nm -arch "$arch" -gU "$main_bin" 2>/dev/null | grep -q 'SMMobile_Init'; then
+      if ! /usr/bin/nm -arch "$arch" -gU "$main_bin" 2>/dev/null | awk '/SMMobile_Init/ { found = 1 } END { exit !found }'; then
         echo "error: $main_bin ($arch) is missing exported SMMobile_Init symbol (libSSHMonCoreMac.a / SSHMonMobileCore not linked)." >&2
         return 1
       fi
     done
   else
-    if ! /usr/bin/nm -gU "$main_bin" 2>/dev/null | grep -q 'SMMobile_Init'; then
+    if ! /usr/bin/nm -gU "$main_bin" 2>/dev/null | awk '/SMMobile_Init/ { found = 1 } END { exit !found }'; then
       echo "error: $main_bin is missing exported SMMobile_Init symbol (libSSHMonCoreMac.a / SSHMonMobileCore not linked)." >&2
       return 1
     fi
