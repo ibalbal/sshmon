@@ -3,7 +3,66 @@ import Foundation
 import CoreText
 import Metal
 import MetalKit
+import QuartzCore
 import AppKit
+
+@available(macOS 14.0, *)
+final class MetalDisplayLinkDriver: NSObject, CAMetalDisplayLinkDelegate {
+    private weak var renderer: MetalTerminalRenderer?
+    private var displayLink: CAMetalDisplayLink?
+    private(set) var hasPendingFrame = false
+
+    init(metalLayer: CAMetalLayer, renderer: MetalTerminalRenderer) {
+        self.renderer = renderer
+        super.init()
+        let link = CAMetalDisplayLink(metalLayer: metalLayer)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.preferredFrameLatency = 1.0
+        link.isPaused = true
+        link.delegate = self
+        link.add(to: .main, forMode: .common)
+        self.displayLink = link
+    }
+
+    func requestFrame() {
+        hasPendingFrame = true
+        if displayLink?.isPaused == true {
+            displayLink?.isPaused = false
+        }
+    }
+
+    func pause() {
+        hasPendingFrame = false
+        if displayLink?.isPaused == false {
+            displayLink?.isPaused = true
+        }
+    }
+
+    func invalidate() {
+        hasPendingFrame = false
+        displayLink?.isPaused = true
+        displayLink?.remove(from: .main, forMode: .common)
+        displayLink?.delegate = nil
+        displayLink = nil
+    }
+
+    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        guard let renderer, let view = renderer.view, hasPendingFrame else {
+            pause()
+            return
+        }
+        if renderer.terminalView?.isInteractiveLiveResizeActive == true {
+            pause()
+            view.setNeedsDisplay(view.bounds)
+            return
+        }
+        hasPendingFrame = false
+        renderer.renderFrame(into: update.drawable, in: view)
+        if !hasPendingFrame {
+            link.isPaused = true
+        }
+    }
+}
 
 /// Orchestrates GPU terminal rendering via Metal with scroll-invariant row-local GPU buffer
 /// caching, resilient drawable/occlusion recovery, independent glyph atlases, and native IME
@@ -36,6 +95,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     var surfaceNeedsRecovery = false
     var consecutiveDrawableRetryCount = 0
     var drawableRetryWorkItem: DispatchWorkItem?
+    private var displayLinkStorage: AnyObject?
 
     var needsSurfaceRecovery: Bool {
         stateLock.lock()
@@ -67,11 +127,51 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         self.overlayBuilder = MetalCursorAndOverlayBuilder(atlasStore: atlasStore)
         self.terminalView = terminalView
         super.init()
+        if #available(macOS 14.0, *), let metalLayer = view.layer as? CAMetalLayer {
+            self.displayLinkStorage = MetalDisplayLinkDriver(metalLayer: metalLayer, renderer: self)
+        }
     }
 
     deinit {
+        if #available(macOS 14.0, *), let driver = displayLinkStorage as? MetalDisplayLinkDriver {
+            driver.invalidate()
+        }
         cursorBlinkTimer?.invalidate()
         drawableRetryWorkItem?.cancel()
+    }
+
+    func tearDownDisplayLink() {
+        if #available(macOS 14.0, *), let driver = displayLinkStorage as? MetalDisplayLinkDriver {
+            driver.invalidate()
+        }
+        displayLinkStorage = nil
+    }
+
+    /// Requests a VSync-aligned 120Hz ProMotion frame via `CAMetalDisplayLink` when attached to a visible window,
+    /// falling back to `MTKView.setNeedsDisplay` during live resize, off-window rendering, or macOS 13.
+    func requestVSyncFrame() {
+        guard let view else { return }
+        if #available(macOS 14.0, *),
+           terminalView?.isInteractiveLiveResizeActive != true,
+           let window = view.window,
+           window.occlusionState.contains(.visible) {
+            if displayLinkStorage == nil, let metalLayer = view.layer as? CAMetalLayer {
+                displayLinkStorage = MetalDisplayLinkDriver(metalLayer: metalLayer, renderer: self)
+            }
+            if let driver = displayLinkStorage as? MetalDisplayLinkDriver {
+                let scale = terminalView?.backingScaleFactor() ?? 2.0
+                let targetDrawableSize = CGSize(
+                    width: max(1, round(view.bounds.width * scale)),
+                    height: max(1, round(view.bounds.height * scale))
+                )
+                if view.drawableSize != targetDrawableSize {
+                    view.drawableSize = targetDrawableSize
+                }
+                driver.requestFrame()
+                return
+            }
+        }
+        view.setNeedsDisplay(view.bounds)
     }
 
     // MARK: - Surface & Cursor Lifecycle Hooks
@@ -102,6 +202,9 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
 
     func handleWindowVisibilityChanged(isVisible: Bool) {
         if !isVisible {
+            if #available(macOS 14.0, *), let driver = displayLinkStorage as? MetalDisplayLinkDriver {
+                driver.pause()
+            }
             stopCursorBlinkTimer()
             drawableRetryWorkItem?.cancel()
             drawableRetryWorkItem = nil
@@ -109,9 +212,9 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         }
         consecutiveDrawableRetryCount = 0
         syncBlinkTimerState()
-        if needsSurfaceRecovery, let view {
+        if needsSurfaceRecovery {
             setSurfaceNeedsRecovery(false)
-            view.setNeedsDisplay(view.bounds)
+            requestVSyncFrame()
         }
     }
 
@@ -139,6 +242,10 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        renderFrame(into: nil, in: view)
+    }
+
+    func renderFrame(into externalDrawable: CAMetalDrawable?, in view: MTKView) {
         guard let terminalView else { return }
         guard view.bounds.width > 0, view.bounds.height > 0 else {
             markSurfaceRecoveryNeeded(scheduleRetryIfVisible: false)
@@ -160,27 +267,36 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             markPendingRedraw()
             return
         }
-        if view.drawableSize != targetDrawableSize {
+        if externalDrawable == nil && view.drawableSize != targetDrawableSize {
             view.drawableSize = targetDrawableSize
         }
 
         syncBlinkTimerState()
 
-        guard let drawable = view.currentDrawable,
-              let passDescriptor = view.currentRenderPassDescriptor else {
+        let resolvedDrawable: CAMetalDrawable?
+        let resolvedPassDescriptor: MTLRenderPassDescriptor?
+        if let externalDrawable {
+            resolvedDrawable = externalDrawable
+            let desc = MTLRenderPassDescriptor()
+            desc.colorAttachments[0].texture = externalDrawable.texture
+            desc.colorAttachments[0].storeAction = .store
+            resolvedPassDescriptor = desc
+        } else {
+            resolvedDrawable = view.currentDrawable
+            resolvedPassDescriptor = view.currentRenderPassDescriptor
+        }
+
+        guard let drawable = resolvedDrawable,
+              let passDescriptor = resolvedPassDescriptor else {
             frameSemaphore.signal()
             markSurfaceRecoveryNeeded(scheduleRetryIfVisible: true)
             return
         }
 
-        if terminalView.clearsDefaultBackground {
-            passDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
-        } else {
-            let bgColor = MetalGeometry.colorToSIMD(terminalView.nativeBackgroundColor)
-            passDescriptor.colorAttachments[0].clearColor = MTLClearColorMake(
-                Double(bgColor.x), Double(bgColor.y), Double(bgColor.z), Double(bgColor.w)
-            )
-        }
+        passDescriptor.colorAttachments[0].clearColor = MetalColorSpace.linearClearColor(
+            from: terminalView.nativeBackgroundColor,
+            clearsDefaultBackground: terminalView.clearsDefaultBackground
+        )
         passDescriptor.colorAttachments[0].loadAction = .clear
 
         guard let commandBuffer = commandQueue.makeCommandBuffer(),
@@ -199,22 +315,23 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         drawableRetryWorkItem = nil
 
         let semaphore = self.frameSemaphore
-        commandBuffer.addCompletedHandler { [weak self, weak view] _ in
+        commandBuffer.addCompletedHandler { [weak self] _ in
             semaphore.signal()
-            guard let self, let view else { return }
+            guard let self else { return }
             if self.consumePendingRedraw() {
-                DispatchQueue.main.async {
-                    view.setNeedsDisplay(view.bounds)
+                DispatchQueue.main.async { [weak self] in
+                    self?.requestVSyncFrame()
                 }
             }
         }
 
         bufferPool.beginFrame()
-        let viewport = SIMD2<Float>(Float(view.drawableSize.width), Float(view.drawableSize.height))
+        let activeTex = drawable.texture
+        let viewport = SIMD2<Float>(Float(activeTex.width), Float(activeTex.height))
         encodeDrawData(drawData, encoder: encoder, viewport: viewport)
         encoder.endEncoding()
 
-        if view.presentsWithTransaction {
+        if externalDrawable == nil && view.presentsWithTransaction {
             bufferPool.commit(commandBuffer: commandBuffer)
             commandBuffer.commit()
             commandBuffer.waitUntilScheduled()
@@ -224,7 +341,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             bufferPool.commit(commandBuffer: commandBuffer)
             commandBuffer.commit()
         }
-        lastPresentedDrawableSize = targetDrawableSize
+        lastPresentedDrawableSize = CGSize(width: activeTex.width, height: activeTex.height)
     }
 
     // MARK: - Build Draw Data (Scroll-Invariant Row Caching)
@@ -310,6 +427,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             paletteVersion: terminalView.renderPaletteVersion,
             customBlockGlyphs: terminalView.customBlockGlyphs,
             antiAliasCustomBlockGlyphs: terminalView.antiAliasCustomBlockGlyphs,
+            fontLigaturesEnabled: terminalView.fontLigaturesEnabled,
             linkHighlightMode: terminalView.linkHighlightMode,
             kittyStamp: kittyStamp
         )
@@ -354,6 +472,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 renderVersion: line.renderVersion,
                 renderMode: line.renderMode,
                 selectionColumns: terminalView.selectedColumnsRange(row: row, cols: buffer.cols),
+                searchSpans: terminalView.search?.rowSpans(forRow: row) ?? [],
+                ligatureSuppressedColumns: terminalView.ligatureSuppressedColumnsForCursor(row: row, line: line, cols: buffer.cols),
                 hoveredLinkColumns: hoveredLinkColumns(forRow: row, terminalView: terminalView),
                 commandRelevant: cmdRelevant
             )

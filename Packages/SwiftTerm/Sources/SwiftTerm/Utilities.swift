@@ -377,5 +377,55 @@ struct UnicodeUtil {
 
         return 1
     }
+
+    /// Computes UAX #29 / DECSET 2027 cell width (`0`, `1`, or `2`) for a full extended grapheme cluster.
+    static func graphemeClusterColumnWidth(_ cluster: Character) -> Int {
+        let scalars = cluster.unicodeScalars
+        guard let first = scalars.first else { return 0 }
+        if scalars.count == 1 {
+            return max(0, columnWidth(rune: first))
+        }
+
+        var hasVS16 = false
+        var hasVS15 = false
+        var hasZWJ = false
+        var hasKeycap = false
+        var hasEmojiModifier = false
+        var hasEmojiTag = false
+        var regionalIndicatorCount = 0
+        var maxBaseWidth = 0
+
+        for s in scalars {
+            let v = s.value
+            if v == 0xFE0F { hasVS16 = true }
+            else if v == 0xFE0E { hasVS15 = true }
+            else if v == 0x200D { hasZWJ = true }
+            else if v == 0x20E3 { hasKeycap = true }
+            else if s.properties.isEmojiModifier { hasEmojiModifier = true }
+            else if (0xE0020...0xE007F).contains(v) { hasEmojiTag = true }
+
+            if isRegionalIndicator(s) {
+                regionalIndicatorCount += 1
+            }
+            let w = columnWidth(rune: s)
+            if w > maxBaseWidth {
+                maxBaseWidth = w
+            }
+        }
+
+        if hasVS15 && !hasZWJ && !hasKeycap && !hasEmojiModifier {
+            return 1
+        }
+        if regionalIndicatorCount >= 2 || hasKeycap || hasEmojiModifier || hasEmojiTag {
+            return 2
+        }
+        if hasVS16 && (isEmojiVs16Base(rune: first) || first.properties.isEmoji) {
+            return 2
+        }
+        if hasZWJ && scalars.contains(where: { $0.properties.isEmoji || columnWidth(rune: $0) == 2 }) {
+            return 2
+        }
+        return min(2, max(1, maxBaseWidth))
+    }
 }
 

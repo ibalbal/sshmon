@@ -3,8 +3,11 @@ import Foundation
 import Metal
 import MetalKit
 
-/// Owns compiled Metal shader pipelines and sampler state.
+/// Owns compiled Metal shader pipelines and sampler state configured for linear-space sRGB blending.
 struct MetalPipelineSet {
+    /// Linear-space sRGB render target format for physically accurate gamma-correct blending.
+    static let preferredColorPixelFormat: MTLPixelFormat = .bgra8Unorm_srgb
+
     let textPipeline: MTLRenderPipelineState
     let textGrayPipeline: MTLRenderPipelineState
     let colorPipeline: MTLRenderPipelineState

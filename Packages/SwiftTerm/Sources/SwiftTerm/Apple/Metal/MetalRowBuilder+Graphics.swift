@@ -21,17 +21,20 @@ extension MetalRowBuilder {
         let baseThicknessPx = max(minThicknessPx, Int(round(scale * terminalView.fontSet.underlineThickness() * 1.35)))
         let antiAliasBlocks = terminalView.antiAliasCustomBlockGlyphs
 
+        let proceduralStyle = SIMD4<Float>(0, 0, 1, 0)
+        let exactRowHeightPx = max(1, Int(ceil(cellHeightPx - 1e-4)))
+
         for item in lineInfo.boxDrawings {
-            let itemWidthPx = baseCellWidthPx * item.columnWidth
+            let pxX0 = Int(round(CGFloat(item.column) * cellWidthPx))
+            let pxX1 = Int(round(CGFloat(item.column + item.columnWidth) * cellWidthPx))
+            let itemWidthPx = max(1, pxX1 - pxX0)
             guard let entry = atlasStore.customGlyphEntry(
-                codePoint: item.codePoint, cellWidthPx: itemWidthPx, cellHeightPx: baseCellHeightPx,
+                codePoint: item.codePoint, cellWidthPx: itemWidthPx, cellHeightPx: exactRowHeightPx,
                 scale: scale, baseThicknessPx: baseThicknessPx, antiAlias: false
             ) else { continue }
             let curAtlasSize = Float(atlasStore.grayscaleAtlas.size)
-            let x0 = CGFloat(item.column * baseCellWidthPx)
-            let y1 = antiAliasBlocks ? cellHeightPx : CGFloat(baseCellHeightPx)
             let (tx0, ty0, tx1, ty1) = MetalGeometry.transformRect(
-                x0: x0, y0: 0, x1: x0 + CGFloat(itemWidthPx), y1: y1, renderMode: renderMode, pivotY: pivotY
+                x0: CGFloat(pxX0), y0: 0, x1: CGFloat(pxX1), y1: CGFloat(exactRowHeightPx), renderMode: renderMode, pivotY: pivotY
             )
             let u0 = Float(entry.region.x) / curAtlasSize
             let v0 = Float(entry.region.y) / curAtlasSize
@@ -41,24 +44,23 @@ extension MetalRowBuilder {
                 output.append(MetalGeometry.makeTextCell(
                     x0: clipped.x0, y0: clipped.y0, x1: clipped.x1, y1: clipped.y1,
                     u0: clipped.u0, v0: clipped.v0, u1: clipped.u1, v1: clipped.v1,
-                    color: MetalGeometry.colorToSIMD(item.foregroundColor)
+                    color: MetalGeometry.colorToSIMD(item.foregroundColor),
+                    styleParams: proceduralStyle
                 ))
             }
         }
 
         for element in lineInfo.blockElements {
-            let itemWidthPx = antiAliasBlocks
-                ? max(1, Int(round(cellWidthPx * CGFloat(element.columnWidth))))
-                : (baseCellWidthPx * element.columnWidth)
+            let pxX0 = Int(round(CGFloat(element.column) * cellWidthPx))
+            let pxX1 = Int(round(CGFloat(element.column + element.columnWidth) * cellWidthPx))
+            let itemWidthPx = max(1, pxX1 - pxX0)
             guard let entry = atlasStore.customGlyphEntry(
-                codePoint: element.codePoint, cellWidthPx: itemWidthPx, cellHeightPx: baseCellHeightPx,
+                codePoint: element.codePoint, cellWidthPx: itemWidthPx, cellHeightPx: exactRowHeightPx,
                 scale: scale, baseThicknessPx: 0, antiAlias: antiAliasBlocks
             ) else { continue }
             let curAtlasSize = Float(atlasStore.grayscaleAtlas.size)
-            let x0 = antiAliasBlocks ? (CGFloat(element.column) * cellWidthPx) : CGFloat(element.column * baseCellWidthPx)
-            let widthPx = antiAliasBlocks ? (cellWidthPx * CGFloat(element.columnWidth)) : CGFloat(itemWidthPx)
             let (tx0, ty0, tx1, ty1) = MetalGeometry.transformRect(
-                x0: x0, y0: 0, x1: x0 + widthPx, y1: CGFloat(baseCellHeightPx), renderMode: renderMode, pivotY: pivotY
+                x0: CGFloat(pxX0), y0: 0, x1: CGFloat(pxX1), y1: CGFloat(exactRowHeightPx), renderMode: renderMode, pivotY: pivotY
             )
             let u0 = Float(entry.region.x) / curAtlasSize
             let v0 = Float(entry.region.y) / curAtlasSize
@@ -68,7 +70,34 @@ extension MetalRowBuilder {
                 output.append(MetalGeometry.makeTextCell(
                     x0: clipped.x0, y0: clipped.y0, x1: clipped.x1, y1: clipped.y1,
                     u0: clipped.u0, v0: clipped.v0, u1: clipped.u1, v1: clipped.v1,
-                    color: MetalGeometry.colorToSIMD(element.foregroundColor)
+                    color: MetalGeometry.colorToSIMD(element.foregroundColor),
+                    styleParams: proceduralStyle
+                ))
+            }
+        }
+
+        for item in lineInfo.proceduralGlyphs {
+            let pxX0 = Int(round(CGFloat(item.column) * cellWidthPx))
+            let pxX1 = Int(round(CGFloat(item.column + item.columnWidth) * cellWidthPx))
+            let itemWidthPx = max(1, pxX1 - pxX0)
+            guard let entry = atlasStore.customGlyphEntry(
+                codePoint: item.codePoint, cellWidthPx: itemWidthPx, cellHeightPx: exactRowHeightPx,
+                scale: scale, baseThicknessPx: baseThicknessPx, antiAlias: true
+            ) else { continue }
+            let curAtlasSize = Float(atlasStore.grayscaleAtlas.size)
+            let (tx0, ty0, tx1, ty1) = MetalGeometry.transformRect(
+                x0: CGFloat(pxX0), y0: 0, x1: CGFloat(pxX1), y1: CGFloat(exactRowHeightPx), renderMode: renderMode, pivotY: pivotY
+            )
+            let u0 = Float(entry.region.x) / curAtlasSize
+            let v0 = Float(entry.region.y) / curAtlasSize
+            let u1 = Float(entry.region.x + entry.region.width) / curAtlasSize
+            let v1 = Float(entry.region.y + entry.region.height) / curAtlasSize
+            if let clipped = MetalGeometry.clipRect(tx0, ty0, tx1, ty1, u0, v0, u1, v1, clipRect) {
+                output.append(MetalGeometry.makeTextCell(
+                    x0: clipped.x0, y0: clipped.y0, x1: clipped.x1, y1: clipped.y1,
+                    u0: clipped.u0, v0: clipped.v0, u1: clipped.u1, v1: clipped.v1,
+                    color: MetalGeometry.colorToSIMD(item.foregroundColor),
+                    styleParams: proceduralStyle
                 ))
             }
         }

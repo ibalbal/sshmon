@@ -213,6 +213,13 @@ public protocol TerminalDelegate: AnyObject {
     func notify(source: Terminal, title: String, body: String)
 
     /**
+     * Invoked when OSC 133 semantic shell integration state changes (prompt/command/output/exit markers).
+     *
+     * The default implementation does nothing.
+     */
+    func semanticCommandStateChanged(source: Terminal)
+
+    /**
      * Invoked when the client application issues OSC 9;4 to report progress.
      *
      * The default implementation does nothing.
@@ -345,6 +352,9 @@ open class Terminal {
     public var isSynchronizedOutputActive: Bool {
         synchronizedOutputActive
     }
+
+    /// True when DECSET 2027 (`CSI ? 2027 h`) Unicode Grapheme Cluster width mode is active.
+    public internal(set) var isGraphemeClusterModeEnabled: Bool = false
 
     public var displayCursorHidden: Bool {
         synchronizedOutputActive ? synchronizedOutputCursorHidden : cursorHidden
@@ -907,6 +917,7 @@ open class Terminal {
         setInsertMode(false)
         setWraparound(true)
         bracketedPasteMode = false
+        isGraphemeClusterModeEnabled = false
 
         keyboardModeNormal = KeyboardModeState()
         keyboardModeAlt = KeyboardModeState()
@@ -1338,21 +1349,14 @@ open class Terminal {
             }
 
             if let firstScalar = ch.unicodeScalars.first {
-                // Check if we should try to combine this character with the previous one.
-                // This applies to:
-                // 1. Unicode combining characters (diacritics, etc.)
-                // 2. Emoji skin tone modifiers (e.g., 🖐 + 🏾 = 🖐🏾)
-                // 3. Zero Width Joiner (ZWJ) for emoji sequences (e.g., 👩 + ZWJ + 👩 + ZWJ + 👦 = 👩‍👩‍👦)
-                // 4. Variation selectors (e.g., U+FE0F for emoji presentation of ❤️)
-                // 5. Any character following a ZWJ (to complete the sequence)
+                let graphemeMode = isGraphemeClusterModeEnabled
                 var shouldTryCombine = chWidth == 0 ||
                                        firstScalar.properties.canonicalCombiningClass != .notReordered ||
-                                       firstScalar.properties.isEmojiModifier ||
                                        firstScalar.properties.isVariationSelector ||
-                                       firstScalar.value == 0x200D  // ZWJ
+                                       (graphemeMode && (firstScalar.properties.isEmojiModifier || firstScalar.value == 0x200D))
 
-                // Also check if the previous character ends with ZWJ - if so, we should combine
-                if !shouldTryCombine {
+                // In DECSET 2027 grapheme cluster mode, join ZWJ continuations and Regional Indicator flag pairs.
+                if !shouldTryCombine && graphemeMode {
                     let last = buffer.lastBufferStorage
                     if last.cols == cols && last.rows == rows && last.y >= 0 && last.y < buffer.lines.count {
                         let existingLine = buffer.lines [last.y]
@@ -1360,70 +1364,92 @@ open class Terminal {
                         let lastChar = getCharacter (for: existingLine [lastx])
                         if lastChar.unicodeScalars.last?.value == 0x200D {
                             shouldTryCombine = true
-                        }
-                        // Regional indicator combining: pair two RIs into a flag emoji
-                        else if UnicodeUtil.isRegionalIndicator(firstScalar),
-                                lastChar.unicodeScalars.count == 1,
-                                let lastScalar = lastChar.unicodeScalars.first,
-                                UnicodeUtil.isRegionalIndicator(lastScalar) {
+                        } else if UnicodeUtil.isRegionalIndicator(firstScalar),
+                                  lastChar.unicodeScalars.count == 1,
+                                  let lastScalar = lastChar.unicodeScalars.first,
+                                  UnicodeUtil.isRegionalIndicator(lastScalar) {
                             shouldTryCombine = true
                         }
                     }
                 }
 
                 if shouldTryCombine {
-                    // Determine if the last time we poked at a character is still valid
                     let last = buffer.lastBufferStorage
                     if last.cols == cols && last.rows == rows && last.y >= 0 && last.y < buffer.lines.count {
-                        // Fetch the old character, and attempt to combine it:
                         let existingLine = buffer.lines [last.y]
                         let lastx = last.x >= cols ? cols-1 : last.x
                         var cd = existingLine [lastx]
 
-                        // Attempt the combination
-                        let newStr = String ([getCharacter (for: cd), ch])
+                        let prevChar = getCharacter(for: cd)
+                        let newStr = String([prevChar, ch])
 
-                        // If the resulting string is 1 grapheme cluster, then it combined properly
-                        if newStr.count == 1 {
-                            if let newCh = newStr.first {
-                                let oldSize = cd.width
-                                let isVs16 = firstScalar.value == 0xFE0F
-                                let isVs15 = firstScalar.value == 0xFE0E
-                                let needsEmojiVariationCheck = isVs16 || isVs15
-                                if needsEmojiVariationCheck {
-                                    let baseScalar = getCharacter(for: cd).unicodeScalars.last
-                                    if baseScalar == nil || !UnicodeUtil.isEmojiVs16Base(rune: baseScalar!) {
-                                        continue
-                                    }
+                        if newStr.count == 1, let newCh = newStr.first {
+                            let oldSize = Int(cd.width)
+                            let isVs16 = firstScalar.value == 0xFE0F
+                            let isVs15 = firstScalar.value == 0xFE0E
+                            if !graphemeMode && (isVs16 || isVs15) {
+                                let baseScalar = prevChar.unicodeScalars.last
+                                if baseScalar == nil || !UnicodeUtil.isEmojiVs16Base(rune: baseScalar!) {
+                                    continue
                                 }
-                                if isVs16 {
-                                    if oldSize != 2 && lastx + 1 < cols {
-                                        updateCharData(&cd, char: newCh, size: 2)
-                                        let nextX = lastx + 1
-                                        let empty = makeCharData (attribute: cd.attribute, code: 0, size: 0)
-                                        existingLine [nextX] = empty
-                                        buffer.x += 1
-                                    } else {
-                                        updateCharData(&cd, char: newCh, size: Int32(oldSize))
-                                    }
-                                } else if isVs15 {
-                                    updateCharData(&cd, char: newCh, size: 1)
-                                    if oldSize == 2 && buffer.x > 0 {
-                                        buffer.x -= 1
-                                    }
-                                } else {
-                                    updateCharData(&cd, char: newCh, size: Int32 (cd.width))
-                                    if cd.width != oldSize {
-                                        buffer.x += 1
-                                    }
-                                }
-                                existingLine [lastx] = cd
-                                let relRow = last.y - buffer.yBase
-                                if relRow >= 0 && relRow < rows {
-                                    updateRange(borrowing: buffer, relRow)
-                                }
-                                continue
                             }
+
+                            let targetWidth: Int
+                            if graphemeMode {
+                                targetWidth = UnicodeUtil.graphemeClusterColumnWidth(newCh)
+                            } else if isVs16 {
+                                targetWidth = 2
+                            } else if isVs15 {
+                                targetWidth = 1
+                            } else {
+                                targetWidth = max(1, oldSize)
+                            }
+
+                            if targetWidth == 2 && oldSize == 1 {
+                                if lastx + 1 < cols {
+                                    updateCharData(&cd, char: newCh, size: 2)
+                                    existingLine[lastx] = cd
+                                    existingLine[lastx + 1] = makeCharData(attribute: cd.attribute, code: 0, size: 0)
+                                    if last.y == buffer.y + buffer.yBase && buffer.x == lastx + 1 {
+                                        buffer.x += 1
+                                        let right = marginMode ? buffer.marginRight : (cols - 1)
+                                        buffer.hasPendingWrap = (buffer.x > right)
+                                    }
+                                } else if graphemeMode && wraparound && last.y == buffer.y + buffer.yBase {
+                                    // Width 1 -> 2 promotion at rightmost column wraps the cluster cleanly onto the next row.
+                                    existingLine[lastx] = CharData(attribute: cd.attribute)
+                                    let promoted = makeCharData(attribute: cd.attribute, char: newCh, size: 2)
+                                    buffer.insertCharacter(promoted)
+                                    let relRow = last.y - buffer.yBase
+                                    if relRow >= 0 && relRow < rows {
+                                        updateRange(borrowing: buffer, relRow)
+                                    }
+                                    updateRange(borrowing: buffer, buffer.y)
+                                    continue
+                                } else {
+                                    updateCharData(&cd, char: newCh, size: Int32(oldSize))
+                                    existingLine[lastx] = cd
+                                }
+                            } else if targetWidth == 1 && oldSize == 2 {
+                                updateCharData(&cd, char: newCh, size: 1)
+                                existingLine[lastx] = cd
+                                if lastx + 1 < existingLine.count && existingLine[lastx + 1].width == 0 {
+                                    existingLine[lastx + 1] = CharData(attribute: cd.attribute)
+                                }
+                                if last.y == buffer.y + buffer.yBase && buffer.x > lastx + 1 {
+                                    buffer.x -= 1
+                                    buffer.hasPendingWrap = false
+                                }
+                            } else {
+                                updateCharData(&cd, char: newCh, size: Int32(max(1, oldSize)))
+                                existingLine[lastx] = cd
+                            }
+
+                            let relRow = last.y - buffer.yBase
+                            if relRow >= 0 && relRow < rows {
+                                updateRange(borrowing: buffer, relRow)
+                            }
+                            continue
                         }
                     }
                 }
@@ -1787,17 +1813,18 @@ open class Terminal {
             if let hlt = hyperLinkTracking {
                 let str = hlt.payload
                 if let urlToken = TinyAtom.lookup (value: str) {
-                    //print ("Setting the text from \(hlt.start) to \(buffer.x) on line \(buffer.y+buffer.yBase) to \(str)")
-                    
+                    let endRow = buffer.y + buffer.yBase
                     // Between the time the flag was set, and now `y` might have changed negatively,
                     // in that case, we do not flag any sequence as a hyperlink
-                    if hlt.start.row <= buffer.y+buffer.yBase {
-                        for y in hlt.start.row...(buffer.y+buffer.yBase) {
+                    if hlt.start.row <= endRow && !buffer.lines.isEmpty {
+                        let clampedEndRow = min(endRow, buffer.lines.count - 1)
+                        let rightLimit = marginMode ? min(cols, buffer.marginRight + 1) : cols
+                        for y in max(0, hlt.start.row)...clampedEndRow {
                             let line = buffer.lines [y]
-                            let startCol = y == hlt.start.row ? min (hlt.start.col, cols-1) : 0
-                            let endCol = y == buffer.y ? min (buffer.x, cols-1) : (marginMode ? buffer.marginRight : cols-1)
-                            if endCol > startCol {
-                                for x in startCol...endCol {
+                            let startCol = y == hlt.start.row ? min(max(0, hlt.start.col), cols) : 0
+                            let endColExclusive = y == endRow ? min(max(0, buffer.x), cols) : rightLimit
+                            if endColExclusive > startCol {
+                                for x in startCol..<min(endColExclusive, line.count) {
                                     var cd = line [x]
                                     cd.setPayload(atom: urlToken)
                                     line [x] = cd
@@ -1809,7 +1836,8 @@ open class Terminal {
             }
             hyperLinkTracking = nil
         } else {
-            hyperLinkTracking = (start: Position(col: buffer.x, row: buffer.y+buffer.yBase), payload: String (bytes:data, encoding: .ascii) ?? "")
+            let decoded = String(bytes: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+            hyperLinkTracking = (start: Position(col: buffer.x, row: buffer.y+buffer.yBase), payload: decoded)
         }
     }
     
@@ -1872,19 +1900,65 @@ open class Terminal {
     // Notifications:
     //    ESC ] 777 ; notify ; [title] ; [body] \a
     func oscNotification(_ data: ArraySlice<UInt8>) {
-        guard let text = String(bytes: data, encoding: .utf8) else {
-            return
-        }
-        
+        let text = String(bytes: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         let parts = text.components(separatedBy: ";")
-        guard parts.count >= 3,
+        guard parts.count >= 2,
               parts[0] == "notify" else {
             return
         }
         
         let title = parts[1]
-        let body = parts[2...].joined(separator: ";")
+        let body = parts.count >= 3 ? parts[2...].joined(separator: ";") : ""
         tdel?.notify(source: self, title: title, body: body)
+    }
+
+    // Semantic shell integration (FinalTerm / iTerm2 / Ghostty / WezTerm):
+    //    ESC ] 133 ; A [; ...] ST  (Prompt start)
+    //    ESC ] 133 ; B [; ...] ST  (Command start)
+    //    ESC ] 133 ; C [; ...] ST  (Command executed / output start)
+    //    ESC ] 133 ; D [; exitCode] [; ...] ST  (Command finished)
+    func oscShellIntegration(_ data: ArraySlice<UInt8>) {
+        guard !isCurrentBufferAlternate, !buffer.lines.isEmpty else {
+            return
+        }
+        let text = String(bytes: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        let parts = text.split(separator: ";", omittingEmptySubsequences: false)
+        guard let head = parts.first?.trimmingCharacters(in: .whitespaces),
+              let marker = head.first else {
+            return
+        }
+
+        let row = max(0, min(buffer.y + buffer.yBase, buffer.lines.count - 1))
+        let col = max(0, min(buffer.x, cols))
+
+        switch marker {
+        case "A":
+            buffer.semanticTracker.recordPromptStart(in: buffer, row: row, col: col)
+            tdel?.semanticCommandStateChanged(source: self)
+        case "B":
+            buffer.semanticTracker.recordCommandStart(in: buffer, row: row, col: col)
+            tdel?.semanticCommandStateChanged(source: self)
+        case "C":
+            buffer.semanticTracker.recordCommandExecuted(
+                in: buffer,
+                row: row,
+                col: col,
+                characterProvider: { self.getCharacter(for: $0) }
+            )
+            tdel?.semanticCommandStateChanged(source: self)
+        case "D":
+            var exitCode: Int?
+            if parts.count >= 2 {
+                let rawCode = parts[1].trimmingCharacters(in: .whitespaces)
+                if !rawCode.isEmpty {
+                    exitCode = Int(rawCode)
+                }
+            }
+            buffer.semanticTracker.recordCommandFinished(in: buffer, row: row, col: col, exitCode: exitCode)
+            tdel?.semanticCommandStateChanged(source: self)
+        default:
+            break
+        }
     }
 
     @discardableResult
@@ -3433,6 +3507,8 @@ open class Terminal {
                 res = bracketedPasteMode ? modeSet : modeReset
             case 2026:
                 res = synchronizedOutputActive ? modeSet : modeReset
+            case 2027:
+                res = isGraphemeClusterModeEnabled ? modeSet : modeReset
             default:
                 break
             }
@@ -4288,6 +4364,8 @@ open class Terminal {
                 break
             case 2026: // synchronized output (https://github.com/contour-terminal/vt-extensions)
                 endSynchronizedOutput ()
+            case 2027: // Unicode grapheme cluster width mode
+                isGraphemeClusterModeEnabled = false
             default:
                 log ("Unhandled DEC Private Mode Reset (DECRST) with \(par)")
                 break
@@ -4524,6 +4602,8 @@ open class Terminal {
                 bracketedPasteMode = true
             case 2026: // synchronized output (https://github.com/contour-terminal/vt-extensions)
                 beginSynchronizedOutput ()
+            case 2027: // Unicode grapheme cluster width mode
+                isGraphemeClusterModeEnabled = true
             default:
                 log ("Unhandled DEC Private Mode Set (DECSET) with \(par)")
                 break;
@@ -5940,6 +6020,7 @@ open class Terminal {
         applicationCursor = false
         applicationKeypad = false
         bracketedPasteMode = false
+        isGraphemeClusterModeEnabled = false
         sendFocus = false
         mouseProtocol = .x10
         mouseMode = .off
@@ -6322,6 +6403,87 @@ open class Terminal {
         return linkMatch(at: location, mode: mode)?.text
     }
 
+    /// Classifies an explicit (OSC 8) or implicit viewport link at `location` into a structured `SemanticLinkHit`.
+    public func semanticLinkHit(
+        at location: LinkLookupLocation,
+        mode: LinkLookupMode = .explicitAndImplicit,
+        currentDirectory: String? = nil
+    ) -> SemanticLinkHit? {
+        guard let raw = link(at: location, mode: mode) else {
+            return nil
+        }
+        let effectiveCwd = currentDirectory ?? hostCurrentDirectory
+        return SemanticLinkHit.classify(raw, currentDirectory: effectiveCwd)
+    }
+
+    // MARK: - OSC 133 Semantic Shell Integration Queries
+
+    /// All tracked OSC 133 command blocks in `displayBuffer`, ordered top-to-bottom by buffer row.
+    public var semanticCommandBlocks: [SemanticCommandBlock] {
+        let targetBuffer = isDisplayBufferAlternate ? normalBuffer : displayBuffer
+        return targetBuffer.semanticTracker.blocks(
+            in: targetBuffer,
+            characterProvider: { self.getCharacter(for: $0) }
+        )
+    }
+
+    /// Returns the semantic command block spanning `row` (`0 ..< displayBuffer.lines.count`), if any.
+    public func semanticCommandBlock(atBufferRow row: Int) -> SemanticCommandBlock? {
+        let blocks = semanticCommandBlocks
+        return blocks.last { $0.fullRowRange.contains(row) }
+    }
+
+    /// Most recently finished semantic command block, if any.
+    public var lastCompletedCommandBlock: SemanticCommandBlock? {
+        semanticCommandBlocks.last { $0.phase == .finished }
+    }
+
+    /// Currently running semantic command block (`OSC 133 ; C` received, `D` not yet received), if any.
+    public var activeRunningCommandBlock: SemanticCommandBlock? {
+        semanticCommandBlocks.last { $0.phase == .running }
+    }
+
+    /// Returns the 0-based buffer row of the nearest command prompt strictly above `bufferRow`
+    /// (defaults to `displayBuffer.yDisp` when `bufferRow` is `nil`).
+    public func previousCommandPromptRow(from bufferRow: Int? = nil) -> Int? {
+        let anchor = bufferRow ?? displayBuffer.yDisp
+        let blocks = semanticCommandBlocks
+        return blocks.last(where: { $0.promptStartRow < anchor })?.promptStartRow
+    }
+
+    /// Returns the 0-based buffer row of the nearest command prompt strictly below `bufferRow`
+    /// (defaults to `displayBuffer.yDisp` when `bufferRow` is `nil`).
+    public func nextCommandPromptRow(from bufferRow: Int? = nil) -> Int? {
+        let anchor = bufferRow ?? displayBuffer.yDisp
+        let blocks = semanticCommandBlocks
+        return blocks.first(where: { $0.promptStartRow > anchor })?.promptStartRow
+    }
+
+    /// Extracts clean text output (and optionally the command line) for a `SemanticCommandBlock`.
+    public func extractCommandOutput(for block: SemanticCommandBlock, includeCommand: Bool = false) -> String {
+        let targetBuffer = isDisplayBufferAlternate ? normalBuffer : displayBuffer
+        let outputText: String
+        if let outRange = block.outputRowRange {
+            outputText = BufferSemanticTracker.readSpanText(
+                in: targetBuffer,
+                startRow: outRange.lowerBound,
+                startCol: block.outputStartCol ?? 0,
+                endRow: outRange.upperBound,
+                endColExclusive: block.outputEndColExclusive,
+                characterProvider: { self.getCharacter(for: $0) }
+            ) ?? ""
+        } else {
+            outputText = ""
+        }
+        guard includeCommand, let cmd = block.commandText, !cmd.isEmpty else {
+            return outputText
+        }
+        if outputText.isEmpty {
+            return "$ \(cmd)"
+        }
+        return "$ \(cmd)\n\(outputText)"
+    }
+
     func getDisplayText (start: Position, end: Position) -> String
     {
         getText(start: start, end: end, buffer: displayBuffer)
@@ -6567,6 +6729,10 @@ open class Terminal {
             "(?:" + ipv6URLPattern + "|" + schemeURLChars + "+" + optionalBracketedWordSuffix + ")+" +
             noTrailingPunctuation
 
+        let bareLocalhostBranch =
+            #"(?<![\w/:@])(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|\[::1\]):[0-9]{1,5}(?:\/"# +
+            schemeURLChars + "*)*" + noTrailingPunctuation
+
         let rootedOrRelativePathPrefix = #"(?:\.\.\/|\.\/|(?<!\w)~\/|(?:[\w][\w\-.]*\/)*(?<!\w)\$[A-Za-z_]\w*\/|\.[\w][\w\-.]*\/|(?<![\w~\/])\/(?!\/))"#
         let rootedOrRelativePathBranch =
             rootedOrRelativePathPrefix +
@@ -6595,7 +6761,7 @@ open class Terminal {
             noTrailingColon +
             trailingSpacesAtEOL
 
-        let regex = schemeURLBranch + "|" + rootedOrRelativePathBranch + "|" + bareRelativePathBranch
+        let regex = schemeURLBranch + "|" + bareLocalhostBranch + "|" + rootedOrRelativePathBranch + "|" + bareRelativePathBranch
         return try? NSRegularExpression(pattern: regex, options: [])
     }()
 
@@ -7180,6 +7346,9 @@ public extension TerminalDelegate {
     }
     
     func notify(source: Terminal, title: String, body: String) {
+    }
+
+    func semanticCommandStateChanged(source: Terminal) {
     }
 
     func progressReport(source: Terminal, report: Terminal.ProgressReport) {

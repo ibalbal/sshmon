@@ -64,7 +64,7 @@ final class MetalRowBuilder {
         let lineInfo = terminalView.buildAttributedString(row: row, line: line, cols: cols)
         let shapedSegments = buildShapedSegments(lineInfo.segments, terminalView: terminalView)
 
-        if !lineInfo.boxDrawings.isEmpty || !lineInfo.blockElements.isEmpty {
+        if !lineInfo.boxDrawings.isEmpty || !lineInfo.blockElements.isEmpty || !lineInfo.proceduralGlyphs.isEmpty {
             appendCustomBoxAndBlockGlyphs(
                 lineInfo: lineInfo,
                 terminalView: terminalView,
@@ -93,6 +93,21 @@ final class MetalRowBuilder {
             output: &backgroundCells
         )
 
+        if !lineInfo.searchSpans.isEmpty {
+            appendSearchHighlightCells(
+                spans: lineInfo.searchSpans,
+                terminalView: terminalView,
+                cellWidthPx: cellWidthPx,
+                cellHeightPx: cellHeightPx,
+                scale: scale,
+                renderMode: renderMode,
+                clipRect: clipRect,
+                pivotY: pivotY,
+                backgroundOutput: &backgroundCells,
+                borderOutput: &decorationCells
+            )
+        }
+
         if let images = lineInfo.images, !images.isEmpty {
             appendLineImages(
                 images: images,
@@ -111,8 +126,10 @@ final class MetalRowBuilder {
 
         appendGlyphsAndDecorations(
             shapedSegments: shapedSegments,
+            searchSpans: lineInfo.searchSpans,
             terminalView: terminalView,
             cellWidth: cellWidth,
+            cellHeight: cellHeight,
             yOffset: yOffset,
             scale: scale,
             renderMode: renderMode,
@@ -185,7 +202,13 @@ final class MetalRowBuilder {
                 let text = fullString.substring(with: range)
                 guard !text.isEmpty else { return }
                 let runFont = (attributes[.font] as? TTFont) ?? terminalView.fontSet.normal
-                guard let shaped = shaperCache.shape(text: text, font: runFont as CTFont, fontCache: fontCache) else {
+                let runLigatures = ((attributes[.ligature] as? Int) ?? (terminalView.fontLigaturesEnabled ? 1 : 0)) != 0
+                guard let shaped = shaperCache.shape(
+                    text: text,
+                    font: runFont as CTFont,
+                    ligaturesEnabled: runLigatures,
+                    fontCache: fontCache
+                ) else {
                     return
                 }
                 shapedRuns.append(MetalShapedRun(attributes: attributes, utf16Offset: range.location, shaperRun: shaped))
@@ -273,10 +296,72 @@ final class MetalRowBuilder {
         }
     }
 
+    private func appendSearchHighlightCells(
+        spans: [RowSearchHighlightSpan],
+        terminalView: TerminalView,
+        cellWidthPx: CGFloat,
+        cellHeightPx: CGFloat,
+        scale: CGFloat,
+        renderMode: BufferLine.RenderLineMode,
+        clipRect: ClipRect?,
+        pivotY: CGFloat,
+        backgroundOutput: inout [ColorCell],
+        borderOutput: inout [ColorCell]
+    ) {
+        let palette = terminalView.searchHighlightColors()
+        let inactiveSIMD = MetalGeometry.colorToSIMD(palette.inactiveFill)
+        let activeSIMD = MetalGeometry.colorToSIMD(palette.activeFill)
+        let borderSIMD = MetalGeometry.colorToSIMD(palette.activeBorder)
+        let borderThickness = max(1, round(1.5 * scale))
+
+        for span in spans {
+            let x0 = CGFloat(span.columnRange.lowerBound) * cellWidthPx
+            let x1 = CGFloat(span.columnRange.upperBound) * cellWidthPx
+            guard x1 > x0 else { continue }
+            let insetY = min(1.0 * scale, cellHeightPx * 0.1)
+            let y0 = insetY
+            let y1 = max(y0 + 1, cellHeightPx - insetY)
+
+            let (tx0, ty0, tx1, ty1) = MetalGeometry.transformRect(
+                x0: x0, y0: y0, x1: x1, y1: y1,
+                renderMode: renderMode, pivotY: pivotY
+            )
+            if let clipped = MetalGeometry.clipRect(tx0, ty0, tx1, ty1, clipRect) {
+                backgroundOutput.append(MetalGeometry.makeColorCell(
+                    x0: clipped.0, y0: clipped.1, x1: clipped.2, y1: clipped.3,
+                    color: span.isActive ? activeSIMD : inactiveSIMD
+                ))
+            }
+
+            if span.isActive {
+                let edges: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+                    (x0, y0, x1, min(y1, y0 + borderThickness)),
+                    (x0, max(y0, y1 - borderThickness), x1, y1),
+                    (x0, y0 + borderThickness, min(x1, x0 + borderThickness), max(y0 + borderThickness, y1 - borderThickness)),
+                    (max(x0, x1 - borderThickness), y0 + borderThickness, x1, max(y0 + borderThickness, y1 - borderThickness)),
+                ]
+                for edge in edges where edge.2 > edge.0 && edge.3 > edge.1 {
+                    let t = MetalGeometry.transformRect(
+                        x0: edge.0, y0: edge.1, x1: edge.2, y1: edge.3,
+                        renderMode: renderMode, pivotY: pivotY
+                    )
+                    if let clipped = MetalGeometry.clipRect(t.0, t.1, t.2, t.3, clipRect) {
+                        borderOutput.append(MetalGeometry.makeColorCell(
+                            x0: clipped.0, y0: clipped.1, x1: clipped.2, y1: clipped.3,
+                            color: borderSIMD
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
     private func appendGlyphsAndDecorations(
         shapedSegments: [MetalShapedSegment],
+        searchSpans: [RowSearchHighlightSpan],
         terminalView: TerminalView,
         cellWidth: CGFloat,
+        cellHeight: CGFloat,
         yOffset: CGFloat,
         scale: CGFloat,
         renderMode: BufferLine.RenderLineMode,
@@ -289,6 +374,11 @@ final class MetalRowBuilder {
         let underlinePosition = terminalView.fontSet.underlinePosition()
         let underlineThickness = max(round(scale * terminalView.fontSet.underlineThickness()) / scale, 0.5)
         let decorationCellWidth = ceil(cellWidth)
+        let defaultBgLinear = MetalGeometry.colorToSIMD(terminalView.nativeBackgroundColor)
+        let cellHeightPx = cellHeight * scale
+        let searchColors = searchSpans.isEmpty ? nil : terminalView.searchHighlightColors()
+        let inactiveSearchLinear = searchColors.map { MetalGeometry.colorToSIMD($0.inactiveFill) } ?? .zero
+        let activeSearchLinear = searchColors.map { MetalGeometry.colorToSIMD($0.activeFill) } ?? .zero
 
         for shaped in shapedSegments {
             let isIsolated = shaped.segment.isIsolatedCell
@@ -303,9 +393,21 @@ final class MetalRowBuilder {
                 let textColor = (attrs[.foregroundColor] as? TTColor) ?? terminalView.nativeForegroundColor
                 let textColorSIMD = MetalGeometry.colorToSIMD(textColor)
 
+                var resolvedBg = defaultBgLinear
+                if let rawBg = attrs[.backgroundColor] as? TTColor, rawBg.cgColor.alpha > 0 {
+                    resolvedBg = MetalColorSpace.compositeLinearOver(src: MetalGeometry.colorToSIMD(rawBg), dst: defaultBgLinear)
+                }
+                if let selBg = attrs[.selectionBackgroundColor] as? TTColor, selBg.cgColor.alpha > 0 {
+                    resolvedBg = MetalColorSpace.compositeLinearOver(src: MetalGeometry.colorToSIMD(selBg), dst: resolvedBg)
+                }
+                let bgLuminance = MetalColorSpace.relativeLuminance(resolvedBg)
+                let grayStyleParams = SIMD4<Float>(bgLuminance, 0, 0, 0)
+                let colorStyleParams = SIMD4<Float>(bgLuminance, 1, 0, 0)
+
                 for glyphRun in run.shaperRun.glyphRuns {
                     let scaledFont = atlasStore.scaledFont(for: glyphRun.font, scale: scale)
                     let baseFirstX = glyphRun.positions.first?.x ?? 0
+                    let canAspectFitSingleIsolated = isIsolated && glyphRun.glyphs.count == 1
 
                     for i in 0..<glyphRun.glyphs.count {
                         let glyph = glyphRun.glyphs[i]
@@ -315,19 +417,40 @@ final class MetalRowBuilder {
                         }
                         let ctPos = glyphRun.positions[i]
                         let baseX: CGFloat
+                        let cellOriginPxX: CGFloat
+                        let maxBoxSizePx: CGSize?
                         if isIsolated {
                             baseX = segOriginX + (i == 0 ? 0 : (ctPos.x - baseFirstX))
+                            cellOriginPxX = (segOriginX * scale).rounded()
+                            maxBoxSizePx = canAspectFitSingleIsolated
+                                ? CGSize(width: CGFloat(max(1, segColWidth)) * cellWidth * scale, height: cellHeightPx)
+                                : nil
                         } else {
                             let colIndex = segCol + (run.utf16Offset + glyphRun.stringIndices[i]) * segColWidth
                             baseX = CGFloat(colIndex) * cellWidth
+                            cellOriginPxX = (baseX * scale).rounded()
+                            // Also clamp oversized single-cell PUA/symbol glyphs into their cell width
+                            let scalarVal = run.shaperRun.utf16Length == 1
+                                ? shaped.segment.attributedString.string.unicodeScalars.first?.value
+                                : nil
+                            let isPrivateUse = scalarVal.map { (0xE000...0xF8FF).contains($0) || (0xF0000...0x10FFFF).contains($0) } ?? false
+                            maxBoxSizePx = (isPrivateUse || entry.isColor)
+                                ? CGSize(width: CGFloat(max(1, segColWidth)) * cellWidth * scale, height: cellHeightPx)
+                                : nil
                         }
                         let baseY = yOffset + ctPos.y
-                        let pxX = baseX * scale + entry.bearing.x
-                        let pxY = baseY * scale + entry.bearing.y
+                        let placed = MetalGeometry.placementRectForGlyph(
+                            baseOriginPx: CGPoint(x: baseX * scale, y: baseY * scale),
+                            bearingPx: entry.bearing,
+                            glyphSizePx: entry.size,
+                            cellOriginPxX: cellOriginPxX,
+                            maxBoxSizePx: maxBoxSizePx,
+                            allowSubpixel: false
+                        )
 
                         let (tx0, ty0, tx1, ty1) = MetalGeometry.transformRect(
-                            x0: pxX, y0: pxY,
-                            x1: pxX + entry.size.width, y1: pxY + entry.size.height,
+                            x0: placed.minX, y0: placed.minY,
+                            x1: placed.maxX, y1: placed.maxY,
                             renderMode: renderMode, pivotY: pivotY
                         )
                         let atlasSize = Float(entry.atlasKind == .color ? atlasStore.colorAtlas.size : atlasStore.grayscaleAtlas.size)
@@ -336,12 +459,22 @@ final class MetalRowBuilder {
                         let u1 = Float(entry.region.x + entry.region.width) / atlasSize
                         let v1 = Float(entry.region.y + entry.region.height) / atlasSize
                         let color = entry.isColor ? SIMD4<Float>(1, 1, 1, 1) : textColorSIMD
+                        var styleParams = entry.isColor ? colorStyleParams : grayStyleParams
+                        if !entry.isColor, !searchSpans.isEmpty {
+                            let approxCol = isIsolated ? segCol : (segCol + (run.utf16Offset + glyphRun.stringIndices[i]) * segColWidth)
+                            if let matchedSpan = searchSpans.first(where: { $0.columnRange.contains(approxCol) }) {
+                                let overlay = matchedSpan.isActive ? activeSearchLinear : inactiveSearchLinear
+                                let composited = MetalColorSpace.compositeLinearOver(src: overlay, dst: resolvedBg)
+                                styleParams.x = MetalColorSpace.relativeLuminance(composited)
+                            }
+                        }
 
                         if let clipped = MetalGeometry.clipRect(tx0, ty0, tx1, ty1, u0, v0, u1, v1, clipRect) {
                             let cell = MetalGeometry.makeTextCell(
                                 x0: clipped.x0, y0: clipped.y0, x1: clipped.x1, y1: clipped.y1,
                                 u0: clipped.u0, v0: clipped.v0, u1: clipped.u1, v1: clipped.v1,
-                                color: color
+                                color: color,
+                                styleParams: styleParams
                             )
                             switch entry.atlasKind {
                             case .grayscale:
