@@ -133,6 +133,10 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         XCTAssertFalse(terminal.ownsInputResponder)
     }
 
+    private final class VisibleTestWindow: NSWindow {
+        override var occlusionState: NSWindow.OcclusionState { .visible }
+    }
+
     @MainActor
     func testDefaultBarCursorHasARealBlinkAnimationAfterFontChanges() throws {
         _ = NSApplication.shared
@@ -145,7 +149,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         // Detached caret views intentionally suppress CoreAnimation blinking until mounted in a visible window.
         XCTAssertNil(blinkAnimation(), "Detached caret must suppress blinking until mounted in a visible window")
 
-        let window = NSWindow(
+        let window = VisibleTestWindow(
             contentRect: NSRect(x: 40, y: 40, width: 640, height: 360),
             styleMask: [.titled, .resizable],
             backing: .buffered,
