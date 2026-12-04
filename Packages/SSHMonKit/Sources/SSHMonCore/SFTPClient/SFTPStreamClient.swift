@@ -63,6 +63,9 @@ public final class SFTPStreamClient: @unchecked Sendable {
     var nextRequestID: UInt32 = 1
     var closed = false
     var handlesClosed = false
+    var writeClosed = false
+    var readerLoopExited = false
+    var readHandleClosed = false
     var handshakeCompleted = false
     var supportsPosixRename = false
     var supportsOpenSSHLimits = false
@@ -356,20 +359,43 @@ public final class SFTPStreamClient: @unchecked Sendable {
             handlesClosed = true
             return true
         }
-        if shouldCloseHandles {
-            let readFD = readHandle.fileDescriptor
-            if readFD >= 0 {
-                _ = Darwin.shutdown(readFD, SHUT_RDWR)
-            }
-            let writeFD = writeHandle.fileDescriptor
-            if writeFD >= 0 && writeFD != readFD {
-                _ = Darwin.shutdown(writeFD, SHUT_RDWR)
-            }
-            try? writeHandle.close()
-            try? readHandle.close()
-            try? errorHandle?.close()
-            onCloseCallback?()
+        guard shouldCloseHandles else { return }
+
+        // Wake any blocked socket I/O before closing file descriptors so neither Darwin.read nor Darwin.write
+        // can race against FD reuse.
+        let readFD = readHandle.fileDescriptor
+        var readShutdownWokeSocket = false
+        if readFD >= 0 {
+            let rc = Darwin.shutdown(readFD, SHUT_RDWR)
+            let err = errno
+            readShutdownWokeSocket = (rc == 0 || err == ENOTCONN || err == EPIPE)
         }
+        let writeFD = writeHandle.fileDescriptor
+        if writeFD >= 0 && writeFD != readFD {
+            _ = Darwin.shutdown(writeFD, SHUT_RDWR)
+        }
+
+        // Acquire writeLock before closing writeHandle so concurrent writeRaw() finishes cleanly.
+        writeLock.lock()
+        writeClosed = true
+        try? writeHandle.close()
+        writeLock.unlock()
+
+        // For sockets where shutdown() wakes the reader loop, let startReaderLoop()'s defer close readHandle
+        // once Darwin.read unwinds; close immediately only if the reader loop already exited or readFD is a pipe.
+        let shouldCloseReadNow = lock.withLock { () -> Bool in
+            if readHandleClosed { return false }
+            if readerLoopExited || !readShutdownWokeSocket {
+                readHandleClosed = true
+                return true
+            }
+            return false
+        }
+        if shouldCloseReadNow, readHandle !== writeHandle {
+            try? readHandle.close()
+        }
+        try? errorHandle?.close()
+        onCloseCallback?()
     }
 
     deinit {

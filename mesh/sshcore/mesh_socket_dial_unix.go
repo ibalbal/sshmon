@@ -81,7 +81,17 @@ func dialMeshControlBridge(ctx context.Context, controlSocket string, pathAndQue
 		req.Header.Set(meshControlTokenHeader, tok)
 	}
 
+	handshakeDeadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		handshakeDeadline = time.Now().Add(10 * time.Second)
+	}
+	_ = conn.SetDeadline(handshakeDeadline)
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
+
 	if err := req.Write(conn); err != nil {
+		stopCancel()
 		_ = conn.Close()
 		return nil, fmt.Errorf("write mesh bridge request: %w", err)
 	}
@@ -89,11 +99,13 @@ func dialMeshControlBridge(ctx context.Context, controlSocket string, pathAndQue
 	br := bufio.NewReaderSize(conn, 32*1024)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
+		stopCancel()
 		_ = conn.Close()
 		return nil, fmt.Errorf("read mesh bridge response: %w", err)
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		stopCancel()
 		_ = resp.Body.Close()
 		_ = conn.Close()
 		var errObj struct {
@@ -104,6 +116,8 @@ func dialMeshControlBridge(ctx context.Context, controlSocket string, pathAndQue
 		}
 		return nil, fmt.Errorf("mesh bridge failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
+	stopCancel()
+	_ = conn.SetDeadline(time.Time{})
 
 	return &meshControlBridgeConn{
 		Conn:     conn,

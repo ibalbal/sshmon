@@ -30,6 +30,7 @@ type activeForward struct {
 	activeConns atomic.Int64
 	state       string
 	lastErr     string
+	stopped     bool
 	stopOnce    sync.Once
 	stopCh      chan struct{}
 }
@@ -38,6 +39,7 @@ func (f *activeForward) stop() {
 	f.stopOnce.Do(func() {
 		close(f.stopCh)
 		f.mu.Lock()
+		f.stopped = true
 		ln := f.listener
 		f.listener = nil
 		f.mu.Unlock()
@@ -63,8 +65,24 @@ func (f *activeForward) setState(state, errMsg string) {
 	f.mu.Unlock()
 }
 
-func (f *activeForward) swapRemoteListener(ln net.Listener, bound string) {
+func (f *activeForward) markActiveIfListening() {
 	f.mu.Lock()
+	if !f.stopped && f.listener != nil {
+		f.state = ForwardStateActive
+		f.lastErr = ""
+	}
+	f.mu.Unlock()
+}
+
+func (f *activeForward) swapRemoteListener(ln net.Listener, bound string) bool {
+	f.mu.Lock()
+	if f.stopped {
+		f.mu.Unlock()
+		if ln != nil {
+			_ = ln.Close()
+		}
+		return false
+	}
 	prev := f.listener
 	f.listener = ln
 	if bound != "" {
@@ -76,6 +94,7 @@ func (f *activeForward) swapRemoteListener(ln net.Listener, bound string) {
 	if prev != nil && prev != ln {
 		_ = prev.Close()
 	}
+	return true
 }
 
 func (f *activeForward) status() PortForwardStatus {
@@ -565,7 +584,16 @@ func (m *ForwardManager) watchServerConnection(sid string, sf *serverForwards, w
 		}
 
 		reconnCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		reconnDone := make(chan struct{})
+		go func() {
+			select {
+			case <-sf.stopCh:
+				cancel()
+			case <-reconnDone:
+			}
+		}()
 		_, err := m.ensureLiveClient(reconnCtx, sid)
+		close(reconnDone)
 		cancel()
 		if err == nil {
 			return
@@ -632,8 +660,8 @@ func (m *ForwardManager) ensureLiveClient(ctx context.Context, sid string) (*ssh
 	for _, af := range sf.entries {
 		if isRemoteBoundRule(af.rule) {
 			remoteEntries = append(remoteEntries, af)
-		} else if af.listener != nil {
-			af.setState(ForwardStateActive, "")
+		} else {
+			af.markActiveIfListening()
 		}
 	}
 	m.mu.Unlock()
@@ -648,8 +676,9 @@ func (m *ForwardManager) ensureLiveClient(ctx context.Context, sid string) (*ssh
 			af.setState(ForwardStateError, rerr.Error())
 			continue
 		}
-		af.swapRemoteListener(ln, bound)
-		go m.serveRemoteForward(af)
+		if af.swapRemoteListener(ln, bound) {
+			go m.serveRemoteForward(af)
+		}
 	}
 
 	go m.watchServerConnection(sid, sf, newPooled, gen)

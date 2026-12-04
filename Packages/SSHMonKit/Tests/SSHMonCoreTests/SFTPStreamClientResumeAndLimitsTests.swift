@@ -123,6 +123,51 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
         XCTAssertEqual(downloaded, sourceBytes, "Resumed file content must match byte-for-byte")
     }
 
+    func testChangedRemoteMtimeOrSizeRejectsStalePartFileAndDownloadsFreshFromZero() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("sftp-stale-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let finalURL = tmpDir.appendingPathComponent("release.tar")
+        let oldMtime = Date(timeIntervalSince1970: 1_730_000_000)
+        let newMtime = Date(timeIntervalSince1970: 1_730_003_600)
+        let newBytes = Data(repeating: 0x5A, count: 128 * 1024)
+
+        // Seed a stale `.sshmon-part-*` file from an older remote version containing poisoned 0xFF bytes!
+        let stalePartURL = SFTPStreamClient.partFileURL(
+            for: finalURL,
+            remotePath: "/srv/release.tar",
+            remoteSize: UInt64(newBytes.count),
+            remoteModifiedAt: oldMtime
+        )
+        try Data(repeating: 0xFF, count: 64 * 1024).write(to: stalePartURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stalePartURL.path))
+
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        let clientFD = fds[0]
+        let serverFD = fds[1]
+        let metrics = ServerMetricsBox()
+        let serverDone = expectation(description: "stale part rejection server")
+        DispatchQueue.global().async {
+            defer {
+                _ = Darwin.close(serverFD)
+                serverDone.fulfill()
+            }
+            Self.runMockSFTPServer(fd: serverFD, fileData: newBytes, mtime: newMtime, simulatedReadDelayMs: 0, metrics: metrics)
+        }
+
+        let client = try await SFTPStreamClient.connect(socketFD: clientFD)
+        try await client.downloadFile(remotePath: "/srv/release.tar", localURL: finalURL)
+        client.close()
+        await fulfillment(of: [serverDone], timeout: 5)
+
+        let offsets = metrics.lock.withLock { metrics.readOffsets }
+        XCTAssertEqual(offsets.min(), 0, "Changed remoteModifiedAt must restart cleanly at offset 0")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stalePartURL.path), "Stale mismatched part file must be pruned")
+        XCTAssertEqual(try Data(contentsOf: finalURL), newBytes, "Downloaded bytes must never mix stale partial prefix with new file")
+    }
+
     private static func runMockSFTPServer(
         fd: Int32,
         fileData: Data,

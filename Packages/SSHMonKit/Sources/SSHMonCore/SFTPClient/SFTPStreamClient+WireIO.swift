@@ -193,6 +193,7 @@ extension SFTPStreamClient {
     func writeRaw(_ data: Data) throws {
         writeLock.lock()
         defer { writeLock.unlock() }
+        guard !writeClosed else { throw SFTPError.disconnected }
         try withExtendedLifetime(writeHandle) {
             let fd = writeHandle.fileDescriptor
             guard fd >= 0 else { throw SFTPError.disconnected }
@@ -243,7 +244,25 @@ extension SFTPStreamClient {
 
     func startReaderLoop() {
         let handle = readHandle
+        let sameAsWrite = (readHandle === writeHandle)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer {
+                if let self {
+                    let closeDeferredRead = self.lock.withLock { () -> Bool in
+                        self.readerLoopExited = true
+                        if self.handlesClosed && !self.readHandleClosed {
+                            self.readHandleClosed = true
+                            return true
+                        }
+                        return false
+                    }
+                    if closeDeferredRead && !sameAsWrite {
+                        try? handle.close()
+                    }
+                } else if !sameAsWrite {
+                    try? handle.close()
+                }
+            }
             var buffer = Data()
             var cursor = 0
             while let chunk = Self.readFDChunk(from: handle, maxBytes: 262_144) {

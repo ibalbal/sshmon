@@ -22,52 +22,45 @@ extension SFTPStreamClient {
     }
 
     private static func locateResumablePartFile(
-        for localURL: URL,
         canonicalPartURL: URL,
         expectedTotal: UInt64?
     ) -> (url: URL, resumeOffset: UInt64)? {
         let fm = FileManager.default
-        if let attrs = try? fm.attributesOfItem(atPath: canonicalPartURL.path),
-           let sz = (attrs[.size] as? NSNumber)?.uint64Value {
-            if let total = expectedTotal {
-                if sz > 0 && sz < total {
-                    return (canonicalPartURL, sz)
-                } else if sz >= total && total > 0 {
-                    try? fm.removeItem(at: canonicalPartURL)
-                }
-            } else if sz > 0 {
-                return (canonicalPartURL, sz)
-            }
-        }
-        guard let total = expectedTotal, total > 0 else { return nil }
-        let parentDir = localURL.deletingLastPathComponent()
-        let prefix = ".\(localURL.lastPathComponent).sshmon-part-"
-        guard let siblings = try? fm.contentsOfDirectory(
-            at: parentDir,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
-            options: []
-        ) else {
+        guard let attrs = try? fm.attributesOfItem(atPath: canonicalPartURL.path),
+              let sz = (attrs[.size] as? NSNumber)?.uint64Value else {
             return nil
         }
-        let candidates = siblings.compactMap { candidate -> (url: URL, size: UInt64, mtime: Date)? in
-            let name = candidate.lastPathComponent
-            guard name.hasPrefix(prefix),
-                  let vals = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
-                  vals.isRegularFile == true,
-                  let fsize = vals.fileSize, fsize > 0, UInt64(fsize) < total else {
-                return nil
+        if let total = expectedTotal {
+            if sz > 0 && sz < total {
+                return (canonicalPartURL, sz)
             }
-            return (candidate, UInt64(fsize), vals.contentModificationDate ?? .distantPast)
-        }.sorted { $0.mtime > $1.mtime }
-
-        guard let best = candidates.first else { return nil }
-        if best.url.standardizedFileURL != canonicalPartURL.standardizedFileURL {
-            if (try? fm.moveItem(at: best.url, to: canonicalPartURL)) != nil {
-                return (canonicalPartURL, best.size)
+            if sz >= total && total > 0 {
+                try? fm.removeItem(at: canonicalPartURL)
             }
-            return (best.url, best.size)
+            return nil
         }
-        return (best.url, best.size)
+        return sz > 0 ? (canonicalPartURL, sz) : nil
+    }
+
+    private static func pruneStalePartFiles(for localURL: URL, keeping canonicalPartURL: URL) {
+        let fm = FileManager.default
+        let parentDir = localURL.deletingLastPathComponent()
+        let prefix = ".\(localURL.lastPathComponent).sshmon-part-"
+        let keepName = canonicalPartURL.lastPathComponent
+        guard let siblings = try? fm.contentsOfDirectory(
+            at: parentDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: []
+        ) else {
+            return
+        }
+        for candidate in siblings {
+            let name = candidate.lastPathComponent
+            guard name.hasPrefix(prefix), name != keepName else { continue }
+            if (try? candidate.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                try? fm.removeItem(at: candidate)
+            }
+        }
     }
 
     public func downloadFile(
@@ -103,7 +96,6 @@ extension SFTPStreamClient {
         let localWrite: FileHandle
         if allowResume,
            let resumed = Self.locateResumablePartFile(
-               for: localURL,
                canonicalPartURL: canonicalPartURL,
                expectedTotal: resolvedTotal
            ) {
@@ -116,6 +108,7 @@ extension SFTPStreamClient {
                 throw SFTPError.localFileError(error.localizedDescription)
             }
         } else {
+            Self.pruneStalePartFiles(for: localURL, keeping: canonicalPartURL)
             tempURL = canonicalPartURL
             do {
                 if FileManager.default.fileExists(atPath: tempURL.path) {
