@@ -63,9 +63,24 @@ final class MetalDisplayLinkDriver: NSObject {
             return
         }
         hasPendingFrame = false
-        renderer.renderFrame(into: nil, in: view)
+        // Must go through `MTKView.draw()` so MetalKit resets `_currentDrawable` after `draw(in:)`;
+        // calling `renderFrame(into: nil, in: view)` directly leaves `view.currentDrawable` cached
+        // and re-renders into the same already-presented drawable across VSync frames.
+        view.draw()
         if !hasPendingFrame {
             link.isPaused = true
+        }
+    }
+
+    func firePendingFrameForTesting() {
+        guard let renderer, let view = renderer.view, hasPendingFrame else {
+            pause()
+            return
+        }
+        hasPendingFrame = false
+        view.draw()
+        if !hasPendingFrame {
+            pause()
         }
     }
 }
@@ -102,6 +117,12 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     var consecutiveDrawableRetryCount = 0
     var drawableRetryWorkItem: DispatchWorkItem?
     private var displayLinkStorage: AnyObject?
+    var onDidPresentDrawableForTesting: ((CAMetalDrawable) -> Void)?
+
+    @available(macOS 14.0, *)
+    var displayLinkDriverForTesting: MetalDisplayLinkDriver? {
+        displayLinkStorage as? MetalDisplayLinkDriver
+    }
 
     var needsSurfaceRecovery: Bool {
         stateLock.lock()
@@ -351,6 +372,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             commandBuffer.commit()
         }
         lastPresentedDrawableSize = CGSize(width: activeTex.width, height: activeTex.height)
+        onDidPresentDrawableForTesting?(drawable)
     }
 
     // MARK: - Build Draw Data (Scroll-Invariant Row Caching)

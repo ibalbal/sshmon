@@ -243,5 +243,60 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
         let resourceTxt = try Data(contentsOf: packageRoot.appendingPathComponent("Resources/Shaders.metal.txt"))
         XCTAssertEqual(sourceMetal, resourceTxt, "Shaders.metal and Resources/Shaders.metal.txt must stay byte-identical")
     }
+
+    func testMetalDisplayLinkFramesRotateDrawablesAcrossSmoothScroll() throws {
+        guard #available(macOS 14.0, *) else {
+            throw XCTSkip("CADisplayLink Metal pacing requires macOS 14+")
+        }
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        try view.setUseMetal(true)
+        let renderer = try XCTUnwrap(view.metalRenderer)
+        let mtkView = try XCTUnwrap(view.metalView)
+        XCTAssertTrue(mtkView.isPaused)
+        XCTAssertTrue(mtkView.enableSetNeedsDisplay)
+
+        for i in 0..<80 {
+            view.feed(text: "scroll-drawable-test-row-\(i) 0123456789abcdef\r\n")
+        }
+
+        var presentedDrawables: [ObjectIdentifier] = []
+        renderer.onDidPresentDrawableForTesting = { drawable in
+            presentedDrawables.append(ObjectIdentifier(drawable as AnyObject))
+        }
+
+        let driver = try XCTUnwrap(renderer.displayLinkDriverForTesting)
+
+        // Simulate 4 consecutive smooth-scroll frames driven through MetalDisplayLinkDriver.
+        // Each tick must go through MTKView.draw() so MetalKit releases `_currentDrawable`
+        // instead of reusing the exact same already-presented CAMetalDrawable across frames.
+        for step in 0..<4 {
+            view.smoothScroll(pixelDeltaY: 6.0, began: step == 0, ended: step == 3)
+            driver.requestFrame(in: mtkView)
+            driver.firePendingFrameForTesting()
+        }
+
+        XCTAssertEqual(presentedDrawables.count, 4, "Every VSync scroll tick must present a frame through MTKView.draw()")
+        for i in 1..<presentedDrawables.count {
+            XCTAssertNotEqual(
+                presentedDrawables[i - 1],
+                presentedDrawables[i],
+                "Consecutive Metal VSync frames must never reuse the same cached CAMetalDrawable (frame \(i - 1) vs \(i))"
+            )
+        }
+    }
 }
 #endif
