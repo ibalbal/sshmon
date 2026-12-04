@@ -384,7 +384,14 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialScrollback = isDemo ? SSHTerminalAppearance.defaultScrollbackLimit : SSHTerminalAppearance.preferredScrollbackLimit()
         let initialVisualBell = isDemo ? true : SSHTerminalAppearance.preferredVisualBellEnabled()
         let initialShellHook = isDemo ? false : SSHTerminalAppearance.preferredShellIntegrationAutoInject()
-        let initialPersistentMode = isDemo ? TerminalPersistentSessionMode.off : TerminalShellIntegration.preferredPersistentSessionMode(for: server.id)
+        let storedPersistentMode = isDemo ? TerminalPersistentSessionMode.off : TerminalShellIntegration.preferredPersistentSessionMode(for: server.id)
+        let serverPersistentMode: TerminalPersistentSessionMode = switch server.persistentSessionMode {
+        case .none: .off
+        case .tmux: .tmux
+        case .zellij: .zellij
+        case .auto: .auto
+        }
+        let initialPersistentMode = storedPersistentMode != .off ? storedPersistentMode : (isDemo ? .off : serverPersistentMode)
         let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting()
         let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting()
         let initialAutoReconnect = isDemo ? false : SSHTerminalAppearance.preferredAutoReconnect()

@@ -304,7 +304,7 @@ enum SSHTerminalAppearance {
         fontSize: CGFloat = defaultFontSize,
         fontFamily: String = autoFontID,
         fontLigatures: Bool = true,
-        scrollbackLimit: Int = defaultScrollbackLimit,
+        scrollbackLimit: Int? = nil,
         theme: TerminalColorTheme = .adaptive,
         isDark: Bool = true
     ) {
@@ -316,9 +316,15 @@ enum SSHTerminalAppearance {
         terminal.layerContentsPlacement = .topLeft
         terminal.layerContentsRedrawPolicy = .duringViewResize
         terminal.useBrightColors = true
-        let clampedScrollback = clampScrollbackLimit(scrollbackLimit)
-        if terminal.getTerminal().options.scrollback != clampedScrollback {
-            terminal.changeScrollback(clampedScrollback)
+        let currentScrollback = terminal.getTerminal().options.scrollback
+        let targetScrollback: Int
+        if let scrollbackLimit {
+            targetScrollback = clampScrollbackLimit(scrollbackLimit)
+        } else {
+            targetScrollback = max(currentScrollback, defaultScrollbackLimit)
+        }
+        if currentScrollback != targetScrollback {
+            terminal.changeScrollback(targetScrollback)
         }
         applyColors(to: terminal, theme: theme, isDark: isDark)
         terminal.configureScrollIndicator()

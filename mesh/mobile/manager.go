@@ -711,6 +711,38 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 			"ptySessionId":  sid,
 			"receivedBytes": rx,
 		})
+
+	case "probeSSHCWD":
+		sid := strings.TrimSpace(req.ServerID)
+		if sid == "" {
+			return jsonErrorString(errors.New("serverId is required"))
+		}
+		timeout := 4 * time.Second
+		if req.TimeoutMs > 0 {
+			timeout = time.Duration(req.TimeoutMs) * time.Millisecond
+			if timeout > 15*time.Second {
+				timeout = 15 * time.Second
+			}
+		}
+		probeCtx, cancelProbe := context.WithTimeout(context.Background(), timeout)
+		defer cancelProbe()
+		cwd, err := m.ProbeSSHCWD(probeCtx, sid)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		return jsonOKString(map[string]any{
+			"serverId": sid,
+			"cwd":      cwd,
+		})
+
+	case "discoverSSHAgents":
+		agents := sshcore.DiscoverAgentSockets()
+		if agents == nil {
+			agents = []sshcore.AgentSocketCandidate{}
+		}
+		return jsonOKString(map[string]any{
+			"agents": agents,
+		})
 	}
 
 	eng, err := m.getEngine()

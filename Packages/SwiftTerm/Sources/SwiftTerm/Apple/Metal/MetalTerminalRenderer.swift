@@ -7,24 +7,29 @@ import QuartzCore
 import AppKit
 
 @available(macOS 14.0, *)
-final class MetalDisplayLinkDriver: NSObject, CAMetalDisplayLinkDelegate {
+final class MetalDisplayLinkDriver: NSObject {
     private weak var renderer: MetalTerminalRenderer?
-    private var displayLink: CAMetalDisplayLink?
+    private weak var boundView: MTKView?
+    private weak var boundWindow: NSWindow?
+    private var displayLink: CADisplayLink?
     private(set) var hasPendingFrame = false
 
-    init(metalLayer: CAMetalLayer, renderer: MetalTerminalRenderer) {
+    init(renderer: MetalTerminalRenderer) {
         self.renderer = renderer
         super.init()
-        let link = CAMetalDisplayLink(metalLayer: metalLayer)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.preferredFrameLatency = 1.0
-        link.isPaused = true
-        link.delegate = self
-        link.add(to: .main, forMode: .common)
-        self.displayLink = link
     }
 
-    func requestFrame() {
+    func requestFrame(in view: MTKView) {
+        if boundView !== view || boundWindow !== view.window || displayLink == nil {
+            invalidate()
+            let link = view.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.isPaused = true
+            link.add(to: .main, forMode: .common)
+            boundView = view
+            boundWindow = view.window
+            displayLink = link
+        }
         hasPendingFrame = true
         if displayLink?.isPaused == true {
             displayLink?.isPaused = false
@@ -42,11 +47,12 @@ final class MetalDisplayLinkDriver: NSObject, CAMetalDisplayLinkDelegate {
         hasPendingFrame = false
         displayLink?.isPaused = true
         displayLink?.remove(from: .main, forMode: .common)
-        displayLink?.delegate = nil
         displayLink = nil
+        boundView = nil
+        boundWindow = nil
     }
 
-    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+    @objc private func handleDisplayLink(_ link: CADisplayLink) {
         guard let renderer, let view = renderer.view, hasPendingFrame else {
             pause()
             return
@@ -57,7 +63,7 @@ final class MetalDisplayLinkDriver: NSObject, CAMetalDisplayLinkDelegate {
             return
         }
         hasPendingFrame = false
-        renderer.renderFrame(into: update.drawable, in: view)
+        renderer.renderFrame(into: nil, in: view)
         if !hasPendingFrame {
             link.isPaused = true
         }
@@ -127,8 +133,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         self.overlayBuilder = MetalCursorAndOverlayBuilder(atlasStore: atlasStore)
         self.terminalView = terminalView
         super.init()
-        if #available(macOS 14.0, *), let metalLayer = view.layer as? CAMetalLayer {
-            self.displayLinkStorage = MetalDisplayLinkDriver(metalLayer: metalLayer, renderer: self)
+        if #available(macOS 14.0, *) {
+            self.displayLinkStorage = MetalDisplayLinkDriver(renderer: self)
         }
     }
 
@@ -147,16 +153,19 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         displayLinkStorage = nil
     }
 
-    /// Requests a VSync-aligned 120Hz ProMotion frame via `CAMetalDisplayLink` when attached to a visible window,
-    /// falling back to `MTKView.setNeedsDisplay` during live resize, off-window rendering, or macOS 13.
+    /// Requests a VSync-aligned 120Hz ProMotion frame via `NSView.displayLink` (`CADisplayLink`)
+    /// when attached to a visible window, falling back to `MTKView.setNeedsDisplay` during live
+    /// resize, off-window rendering, or macOS 13. Using `CADisplayLink` instead of attaching
+    /// `CAMetalDisplayLink` to `MTKView`'s layer keeps `MTKView.currentDrawable` and
+    /// `presentsWithTransaction` live-resize redraws safe from `CAMetalLayerInvalidOperation`.
     func requestVSyncFrame() {
         guard let view else { return }
         if #available(macOS 14.0, *),
            terminalView?.isInteractiveLiveResizeActive != true,
            let window = view.window,
            window.occlusionState.contains(.visible) {
-            if displayLinkStorage == nil, let metalLayer = view.layer as? CAMetalLayer {
-                displayLinkStorage = MetalDisplayLinkDriver(metalLayer: metalLayer, renderer: self)
+            if displayLinkStorage == nil {
+                displayLinkStorage = MetalDisplayLinkDriver(renderer: self)
             }
             if let driver = displayLinkStorage as? MetalDisplayLinkDriver {
                 let scale = terminalView?.backingScaleFactor() ?? 2.0
@@ -167,7 +176,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 if view.drawableSize != targetDrawableSize {
                     view.drawableSize = targetDrawableSize
                 }
-                driver.requestFrame()
+                driver.requestFrame(in: view)
                 return
             }
         }

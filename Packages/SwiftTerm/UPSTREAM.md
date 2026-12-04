@@ -139,8 +139,9 @@ SSHMon terminal engine upgrades (0.7.0):
     raster margin, and snap glyph placement origins to integer device pixels
     (`MetalGeometry.placementRectForGlyph`) while aspect-fitting oversized isolated
     PUA/Nerd Font/emoji glyphs cleanly inside `columnWidth * cellWidth`.
-  - Drive Metal frames via `CAMetalDisplayLink` (`CAFrameRateRange(minimum: 60,
-    maximum: 120, preferred: 120)`, auto-paused at 0% idle CPU) on macOS 14+ and align
+  - Drive Metal frames via `NSView.displayLink` (`CADisplayLink` with `CAFrameRateRange(minimum: 60,
+    maximum: 120, preferred: 120)`, auto-paused at 0% idle CPU, preserving `MTKView.currentDrawable`
+    and `presentsWithTransaction` live-resize compatibility) on macOS 14+ and align
     `TerminalDisplayScheduler` streaming coalescing to `NSView.displayLink` VSync ticks
     (`minIntervalNs = 7.5 ms`).
 - Complete procedural pixel-perfect geometric glyph suite (`Apple/ProceduralGlyphCanvas.swift`,

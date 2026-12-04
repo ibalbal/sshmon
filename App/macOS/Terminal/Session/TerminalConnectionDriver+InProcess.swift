@@ -14,6 +14,7 @@ extension TerminalConnectionDriver {
         terminal: SSHShellView,
         focusOnConnect: Bool,
         allowsAuthenticationInteraction: Bool,
+        meshControlSocket: String? = nil,
         syncViewportBeforeStart: @escaping @MainActor () -> Void,
         onConnected: @escaping @MainActor (_ credentialWarning: Bool) -> Void,
         onLinkTypeChanged: (@MainActor (_ linkType: MeshLinkType) -> Void)?,
@@ -144,7 +145,7 @@ extension TerminalConnectionDriver {
                     allowsAuthenticationInteraction: allowsAuthenticationInteraction,
                     jumpHost: jumpHost,
                     netdURL: nil,
-                    meshControlSocket: nil,
+                    meshControlSocket: meshControlSocket,
                     bypassTUN: directBypassTUN
                 )
                 configuration.engineMode = .native

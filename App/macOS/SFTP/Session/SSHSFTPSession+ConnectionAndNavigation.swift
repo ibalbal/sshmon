@@ -107,11 +107,26 @@ extension SSHSFTPSession {
                 preferInProcess = self.isPeerDirect || self.server.sshEngineMode == .native
                 #endif
 
-                if preferInProcess && !SSHInProcessCoreRegistry.shared.isAvailable {
-                    _ = await self.ensureMeshDaemonReady()
+                if preferInProcess {
+                    #if SSHMON_MAS
+                    if !SSHInProcessCoreRegistry.shared.isAvailable { _ = await self.ensureMeshDaemonReady() }
+                    #else
+                    if self.isPeerDirect {
+                        if !SSHInProcessCoreRegistry.shared.isAvailable { _ = await self.ensureMeshDaemonReady() }
+                    } else {
+                        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+                        if !SSHInProcessCoreRegistry.shared.isAvailable && self.server.peerNodeID != nil {
+                            _ = await self.ensureMeshDaemonReady()
+                        }
+                    }
+                    #endif
                 }
-
-                if preferInProcess && SSHInProcessCoreRegistry.shared.isAvailable {
+                let fullInProcess = SSHInProcessCoreRegistry.shared.isAvailable
+                let canRunInProcess = preferInProcess && (self.isPeerDirect ? fullInProcess : SSHInProcessCoreRegistry.shared.isClientSSHAvailable)
+                let bridgeMeshSocket: String? = (!fullInProcess && !self.isPeerDirect && self.server.peerNodeID != nil)
+                    ? self.meshControlSocketProvider()
+                    : nil
+                if canRunInProcess && (self.isPeerDirect || fullInProcess || self.server.peerNodeID == nil || bridgeMeshSocket?.isEmpty == false) {
                     if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
                         guard MeshNodeIDValidator.isValid(peerNodeID) else {
                             throw SSHError.invalidConfiguration("组网节点标识格式无效。")
@@ -128,7 +143,7 @@ extension SSHSFTPSession {
                             useSavedCredentials: allowSaved,
                             jumpHost: self.jumpHost,
                             netdURL: nil,
-                            meshControlSocket: nil,
+                            meshControlSocket: bridgeMeshSocket,
                             bypassTUN: directBypassTUN
                         )
                         configuration.engineMode = .native

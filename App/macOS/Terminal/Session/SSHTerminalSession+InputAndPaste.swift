@@ -257,7 +257,7 @@ extension SSHTerminalSession {
         queuedCommandAfterConnect = nil
 
         let persistentCmd: String?
-        if persistentSessionMode != .off && !isPeerDirect {
+        if persistentSessionMode != .off && server.persistentSessionMode == .none && !isPeerDirect {
             let muxName = TerminalShellIntegration.sanitizedSessionName(
                 basePrefix: "sshmon",
                 instanceNumber: instanceNumber,

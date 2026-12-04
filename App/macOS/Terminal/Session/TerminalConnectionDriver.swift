@@ -138,20 +138,39 @@ final class TerminalConnectionDriver {
                 #endif
 
                 if preferInProcess {
+                    #if SSHMON_MAS
                     if !SSHInProcessCoreRegistry.shared.isAvailable {
                         _ = await self.ensureMeshDaemonReady()
                     }
+                    #else
+                    if self.isPeerDirect {
+                        if !SSHInProcessCoreRegistry.shared.isAvailable {
+                            _ = await self.ensureMeshDaemonReady()
+                        }
+                    } else {
+                        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+                        if !SSHInProcessCoreRegistry.shared.isAvailable && self.server.peerNodeID != nil {
+                            _ = await self.ensureMeshDaemonReady()
+                        }
+                    }
+                    #endif
                     guard !Task.isCancelled, self.generation == current else { return }
                     try Self.validateNotSelfMeshNode(
                         peerNodeID: self.server.peerNodeID,
                         selfNodeID: self.selfMeshNodeIDProvider()
                     )
-                    if SSHInProcessCoreRegistry.shared.isAvailable {
+                    let fullInProcess = SSHInProcessCoreRegistry.shared.isAvailable
+                    let canRunInProcess = self.isPeerDirect ? fullInProcess : SSHInProcessCoreRegistry.shared.isClientSSHAvailable
+                    let bridgeMeshSocket: String? = (!fullInProcess && !self.isPeerDirect && self.server.peerNodeID != nil)
+                        ? self.meshControlSocketProvider()
+                        : nil
+                    if canRunInProcess && (self.isPeerDirect || fullInProcess || self.server.peerNodeID == nil || bridgeMeshSocket?.isEmpty == false) {
                         try self.startInProcessConnection(
                             generation: current,
                             terminal: terminal,
                             focusOnConnect: focusOnConnect,
                             allowsAuthenticationInteraction: allowsAuthenticationInteraction,
+                            meshControlSocket: bridgeMeshSocket,
                             syncViewportBeforeStart: syncViewportBeforeStart,
                             onConnected: onConnected,
                             onLinkTypeChanged: onLinkTypeChanged,
