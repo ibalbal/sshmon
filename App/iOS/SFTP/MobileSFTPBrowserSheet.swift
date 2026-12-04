@@ -198,11 +198,9 @@ struct MobileSFTPBrowserSheet: View {
             }
             .onDisappear {
                 transferTask?.cancel()
-                let activeClient = client
+                transferTask = nil
+                client?.close()
                 client = nil
-                if let activeClient {
-                    Task { await activeClient.close() }
-                }
                 if let token = meshDemandToken {
                     MobileLifecycleCoordinator.shared.releaseMeshDemand(token)
                     meshDemandToken = nil
@@ -259,7 +257,7 @@ struct MobileSFTPBrowserSheet: View {
                     .font(MobileType.monoMicro)
                     .foregroundStyle(MobilePalette.secondary)
                 Button("取消") {
-                    transferTask?.cancel()
+                    cancelActiveTransfer()
                 }
                 .font(MobileType.captionStrong)
                 .foregroundStyle(MobilePalette.coral)

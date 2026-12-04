@@ -204,11 +204,18 @@ public enum MobileIOSFeatureVerificationSuite {
 
             let snippet = MobileSnippetEntry(
                 title: "Logs",
-                commandTemplate: "docker logs --tail {{lines:50}} {{svc}}"
+                commandTemplate: "docker logs --tail {{lines:50}} {{svc}}",
+                autoExecute: false
             )
+            let injectedRender = snippet.render(values: ["svc": "api\r\nrm -rf /\u{001B}[201~\u{009B}\0"])
             guard snippet.variables.count == 2,
-                  snippet.render(values: ["svc": "api"]) == "docker logs --tail 50 api" else {
-                throw TestFailure("Snippet variable extraction/rendering failed")
+                  snippet.render(values: ["svc": "api"]) == "docker logs --tail 50 api",
+                  !injectedRender.contains("\n"),
+                  !injectedRender.contains("\r"),
+                  !injectedRender.contains("\0"),
+                  !injectedRender.contains("\u{001B}"),
+                  !injectedRender.contains("\u{009B}") else {
+                throw TestFailure("Snippet variable extraction or control-char stripping failed: \(injectedRender)")
             }
         }
 
@@ -229,157 +236,11 @@ public enum MobileIOSFeatureVerificationSuite {
             }
         }
 
-        check("8. 12h Persistent PTY Reattach State, Live Link Badges & AI CLI Detector") {
-            let sess = MobileTerminalSessionController.makePreviewSession(
-                title: "mac-studio",
-                transport: .meshPeer,
-                phase: .connecting
-            )
-            let initialSID = sess.ptySessionID
-            guard initialSID.hasPrefix("mpty-") else {
-                throw TestFailure("Expected initial Mesh PTY session ID")
-            }
-
-            sess.injectTestMeta(state: "connected", linkType: "relay", ptySessionID: initialSID, resumed: false, receivedBytes: 2048)
-            guard sess.linkDisplayBadge == "中继", sess.receivedBytes == 2048 else {
-                throw TestFailure("Relay link state or receivedBytes not tracked")
-            }
-
-            sess.injectTestMeta(state: "link_changed", linkType: "direct", ptySessionID: initialSID, resumed: true, receivedBytes: 6144)
-            guard sess.linkDisplayBadge == "P2P 直连", sess.isResumedPersistentPTY, sess.receivedBytes == 6144, sess.ptySessionID == initialSID else {
-                throw TestFailure("link_changed failed to update live badge or preserve ptySessionID")
-            }
-
-            let approvalProbe = MobileAICLIActivityDetector.analyzeViewport(
-                text: "Vite ready at http://localhost:5173/\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
-            )
-            guard approvalProbe.activity.isWaitingApproval, approvalProbe.detectedLocalhostPort == 5173 else {
-                throw TestFailure("AI approval / localhost port detection failed: \(approvalProbe)")
-            }
-
-            let idlePolicy = MobileMeshHibernationPolicy(
-                hasLoggedInMeshBundle: true,
-                activeMeshTerminalCount: 0,
-                activeMeshDemandTokens: 0,
-                isMeshSettingsVisible: false
-            )
-            let activePolicy = MobileMeshHibernationPolicy(
-                hasLoggedInMeshBundle: true,
-                activeMeshTerminalCount: 1,
-                activeMeshDemandTokens: 0,
-                isMeshSettingsVisible: false
-            )
-            guard idlePolicy.shouldHibernate && !activePolicy.shouldHibernate && activePolicy.requiresAwakeMesh else {
-                throw TestFailure("On-demand Mesh hibernation policy mismatch")
-            }
-        }
-
-        await checkAsync("9. Native SFTP v3 + limits@openssh.com + .sshmon-part Resume over POSIX socketpair") {
-            var fds: [Int32] = [-1, -1]
-            guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
-                throw TestFailure("socketpair failed")
-            }
-            let serverFD = fds[0]
-            let clientFD = fds[1]
-
-            let payloadBytes = Data("Hello from SFTP resumable stream on iOS!\n".utf8)
-            let serverTask = Task.detached {
-                defer { _ = Darwin.close(serverFD) }
-                func readN(_ n: Int) -> Data? {
-                    var b = Data(count: n)
-                    let ok = b.withUnsafeMutableBytes { ptr -> Bool in
-                        guard let base = ptr.baseAddress else { return false }
-                        var off = 0
-                        while off < n {
-                            let r = Darwin.read(serverFD, base.advanced(by: off), n - off)
-                            if r <= 0 { return false }
-                            off += r
-                        }
-                        return true
-                    }
-                    return ok ? b : nil
-                }
-                func sendPkt(_ type: UInt8, _ body: Data) {
-                    var p = Data()
-                    var len = UInt32(1 + body.count).bigEndian
-                    withUnsafeBytes(of: &len) { p.append(contentsOf: $0) }
-                    p.append(type)
-                    p.append(body)
-                    _ = p.withUnsafeBytes { ptr in
-                        Darwin.write(serverFD, ptr.baseAddress!, p.count)
-                    }
-                }
-                func u32(_ v: UInt32) -> Data { var b = v.bigEndian; return Data(bytes: &b, count: 4) }
-                func u64(_ v: UInt64) -> Data { var b = v.bigEndian; return Data(bytes: &b, count: 8) }
-                func str(_ s: String) -> Data { let d = Data(s.utf8); return u32(UInt32(d.count)) + d }
-
-                while let hdr = readN(4) {
-                    let len = (Int(hdr[0]) << 24) | (Int(hdr[1]) << 16) | (Int(hdr[2]) << 8) | Int(hdr[3])
-                    guard let pkt = readN(len), !pkt.isEmpty else { break }
-                    let kind = pkt[0]
-                    let reqID: UInt32 = pkt.count >= 5
-                        ? ((UInt32(pkt[1]) << 24) | (UInt32(pkt[2]) << 16) | (UInt32(pkt[3]) << 8) | UInt32(pkt[4]))
-                        : 0
-                    switch kind {
-                    case 1: // INIT -> VERSION 3 + limits@openssh.com
-                        sendPkt(2, u32(3) + str("limits@openssh.com") + str("1"))
-                    case 200: // EXTENDED limits@openssh.com -> EXTENDED_REPLY (256 KiB)
-                        sendPkt(201, u32(reqID) + u64(262_144) + u64(262_144) + u64(262_144) + u64(64))
-                    case 16: // REALPATH -> NAME "/var/log"
-                        sendPkt(104, u32(reqID) + u32(1) + str("/var/log") + str("/var/log") + u32(0))
-                    case 3: // OPEN -> HANDLE
-                        sendPkt(102, u32(reqID) + str("fh1"))
-                    case 5: // READ (reqID + handle + offset + len)
-                        // handle is 4B len ("fh1" = 3B) => offset starts at 1 + 4 + 4 + 3 = 12
-                        let offHi = (UInt64(pkt[12]) << 24) | (UInt64(pkt[13]) << 16) | (UInt64(pkt[14]) << 8) | UInt64(pkt[15])
-                        let offLo = (UInt64(pkt[16]) << 24) | (UInt64(pkt[17]) << 16) | (UInt64(pkt[18]) << 8) | UInt64(pkt[19])
-                        let off = Int((offHi << 32) | offLo)
-                        if off >= payloadBytes.count {
-                            sendPkt(101, u32(reqID) + u32(1) + str("EOF") + str(""))
-                        } else {
-                            let slice = payloadBytes.subdata(in: off..<payloadBytes.count)
-                            sendPkt(103, u32(reqID) + u32(UInt32(slice.count)) + slice)
-                        }
-                    case 4: // CLOSE -> STATUS OK
-                        sendPkt(101, u32(reqID) + u32(0) + str("") + str(""))
-                    default:
-                        sendPkt(101, u32(reqID) + u32(0) + str("") + str(""))
-                    }
-                }
-            }
-
-            let client = try await MobileSFTPFDClient.connect(socketFD: clientFD)
-            let maxRead = await client.maxReadChunkBytes
-            guard maxRead == 262_144 else {
-                throw TestFailure("Expected negotiated 256KiB read chunk, got \(maxRead)")
-            }
-            let home = try await client.realPath(".")
-            guard home == "/var/log" else {
-                throw TestFailure("Unexpected realPath: \(home)")
-            }
-
-            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("sftp-unit-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-            let destURL = tempDir.appendingPathComponent("app.log")
-            let partURL = tempDir.appendingPathComponent(".app.log.sshmon-part")
-            // Seed first 10 bytes into `.sshmon-part` to verify byte-offset resume!
-            try payloadBytes.prefix(10).write(to: partURL)
-
-            try await client.downloadFile(remotePath: "/var/log/app.log", expectedSize: UInt64(payloadBytes.count), localURL: destURL)
-            let downloaded = try Data(contentsOf: destURL)
-            try? FileManager.default.removeItem(at: tempDir)
-            await client.close()
-            _ = await serverTask.value
-
-            guard downloaded == payloadBytes else {
-                throw TestFailure("Resumed SFTP download mismatch")
-            }
-        }
-
+        await runProtocolAndLifecycleChecks(check: check, checkAsync: checkAsync)
         return Report(passed: passed, failed: failures)
     }
 
-    private struct TestFailure: Error, CustomStringConvertible {
+    struct TestFailure: Error, CustomStringConvertible {
         let description: String
         init(_ description: String) { self.description = description }
     }

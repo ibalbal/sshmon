@@ -106,6 +106,7 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored private var handle: Int64 = 0
     @ObservationIgnored private var readerTask: Task<Void, Never>?
     @ObservationIgnored private var promptPollTask: Task<Void, Never>?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var inputDispatcher: TerminalInputDispatcher?
     @ObservationIgnored private var outputCoalescer: TerminalOutputCoalescer?
 
@@ -142,12 +143,12 @@ public final class MobileTerminalSessionController: Identifiable {
         bar.customSnippets = MobileSnippetVault.shared.toolbarItems
         bar.onSelectCustomSnippet = { [weak self] item in
             guard let self else { return }
-            if let entry = MobileSnippetVault.shared.snippets.first(where: { $0.id.uuidString == item.id }),
-               entry.requiresVariableInput {
+            let entry = MobileSnippetVault.shared.snippets.first(where: { $0.id.uuidString == item.id })
+            if let entry, entry.requiresVariableInput {
                 self.pendingParameterSnippet = entry
                 self.isShowingSnippetsSheet = true
             } else {
-                self.sendCommandText(item.command, executeImmediately: true)
+                self.sendCommandText(item.command, executeImmediately: entry?.autoExecute ?? true)
             }
         }
     }
@@ -291,10 +292,16 @@ public final class MobileTerminalSessionController: Identifiable {
 
     @discardableResult
     func handleMeta(_ meta: MobileTerminalMetaPayload) -> Bool {
+        let sessionChanged: Bool
         if let sid = meta.ptySessionId, !sid.isEmpty {
+            sessionChanged = !ptySessionID.isEmpty && sid != ptySessionID
             ptySessionID = sid
+        } else {
+            sessionChanged = false
         }
-        if let bytes = meta.receivedBytes, bytes >= receivedBytes {
+        if meta.resumed == false || sessionChanged {
+            receivedBytes = meta.receivedBytes ?? 0
+        } else if let bytes = meta.receivedBytes, bytes >= receivedBytes {
             receivedBytes = bytes
         }
         if let lt = meta.linkType, !lt.isEmpty {
@@ -410,13 +417,25 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     public func reconnect() {
+        guard reconnectTask == nil else { return }
         if transport == .meshPeer && handle > 0 {
             let oldHandle = handle
             handle = 0
-            Task { @MainActor [weak self] in
+            stopPromptPolling()
+            inputDispatcher?.invalidate()
+            inputDispatcher = nil
+            readerTask?.cancel()
+            readerTask = nil
+            outputCoalescer?.invalidate()
+            outputCoalescer = nil
+            phase = .connecting
+            onPhaseOrActivityChanged?()
+
+            reconnectTask = Task { @MainActor [weak self] in
+                defer { self?.reconnectTask = nil }
                 let detached = await MobileBridgeClient.shared.detachTerminal(handle: oldHandle)
                 Self.closeQueue.async { SMMobile_CloseTerminal(oldHandle) }
-                guard let self else { return }
+                guard !Task.isCancelled, let self else { return }
                 if let sid = detached.ptySessionID, !sid.isEmpty { self.ptySessionID = sid }
                 if let bytes = detached.receivedBytes, bytes >= self.receivedBytes { self.receivedBytes = bytes }
                 self.terminalView.resetModesPreservingHistory()
@@ -431,6 +450,10 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     public func stop(terminateRemotePTY: Bool = true) {
+        if terminateRemotePTY {
+            reconnectTask?.cancel()
+            reconnectTask = nil
+        }
         if case .awaitingInteractivePrompt(let pending) = phase {
             let pid = pending.promptId
             Task {

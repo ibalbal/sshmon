@@ -9,7 +9,7 @@ extension MobileSFTPBrowserSheet {
         errorMessage = ""
         do {
             if let old = client {
-                await old.close()
+                old.close()
                 client = nil
             }
             let fd = try await MobileBridgeClient.shared.openSFTPSocketFD(
@@ -91,6 +91,33 @@ extension MobileSFTPBrowserSheet {
         }
     }
 
+    func cancelActiveTransfer() {
+        transferTask?.cancel()
+        transferTask = nil
+        activeTransferLabel = nil
+        let targetDir = currentPath
+        client?.close()
+        client = nil
+        Task {
+            await reconnectDirectoryAfterCancel(targetPath: targetDir)
+        }
+    }
+
+    private func reconnectDirectoryAfterCancel(targetPath: String) async {
+        do {
+            let fd = try await MobileBridgeClient.shared.openSFTPSocketFD(
+                transport: transport,
+                sshConfig: sshConfig,
+                peerNodeID: peerNodeID
+            )
+            let sftp = try await MobileSFTPFDClient.connect(socketFD: fd)
+            self.client = sftp
+            self.entries = try await sftp.listDirectory(targetPath)
+        } catch {
+            // Leave `errorMessage` untouched unless user performs another explicit action
+        }
+    }
+
     func downloadEntry(_ entry: SFTPDirectoryEntry, forQuickLook: Bool) {
         guard let client else { return }
         transferTask?.cancel()
@@ -123,6 +150,10 @@ extension MobileSFTPBrowserSheet {
             } catch is CancellationError {
                 await MainActor.run { self.activeTransferLabel = nil }
             } catch {
+                guard !Task.isCancelled else {
+                    await MainActor.run { self.activeTransferLabel = nil }
+                    return
+                }
                 await MainActor.run {
                     self.activeTransferLabel = nil
                     self.errorMessage = error.localizedDescription

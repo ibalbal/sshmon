@@ -81,6 +81,20 @@ public struct MobileSnippetEntry: Identifiable, Codable, Equatable, Hashable, Se
         return out
     }
 
+    public static func sanitizeVariableValue(_ raw: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(raw.unicodeScalars.count)
+        for scalar in raw.unicodeScalars {
+            switch scalar.value {
+            case 0x00, 0x0A, 0x0D, 0x1B, 0x9B:
+                continue
+            default:
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars)
+    }
+
     public func render(values: [String: String] = [:]) -> String {
         guard let regex = try? NSRegularExpression(pattern: #"\{\{\s*([A-Za-z0-9_.\-]+)(?:[:=]([^}]*))?\s*\}\}"#) else {
             return commandTemplate
@@ -93,7 +107,8 @@ public struct MobileSnippetEntry: Identifiable, Codable, Equatable, Hashable, Se
             let fallback: String = (m.numberOfRanges >= 3 && m.range(at: 2).location != NSNotFound)
                 ? ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
                 : ""
-            let chosen = values[name]?.isEmpty == false ? values[name]! : fallback
+            let cleanProvided = values[name].map(Self.sanitizeVariableValue)
+            let chosen = (cleanProvided?.isEmpty == false) ? cleanProvided! : Self.sanitizeVariableValue(fallback)
             if let swiftRange = Range(m.range, in: result) {
                 result.replaceSubrange(swiftRange, with: chosen)
             }

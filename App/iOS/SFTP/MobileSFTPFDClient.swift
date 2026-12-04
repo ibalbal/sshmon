@@ -2,10 +2,14 @@ import Darwin
 import Foundation
 import SSHMonCore
 
-/// Native iOS SFTP v3 + OpenSSH `limits@openssh.com` client operating directly over the
-/// anonymous POSIX `socketpair` FD returned by `SMMobile_OpenSFTPFD` (supports Direct SSH,
-/// Jump Bastions, Mesh `SUBNET_TCP`, Mesh `HOST_SSH`, and zero-SSHD `PEER_SFTP`).
-public actor MobileSFTPFDClient {
+/// Native iOS SFTP v3 + OpenSSH `limits@openssh.com` client operating over the anonymous
+/// POSIX `socketpair` FD returned by `SMMobile_OpenSFTPFD`.
+///
+/// Blocking POSIX `Darwin.read` / `Darwin.write` calls execute exclusively on a dedicated serial
+/// `DispatchQueue` (never on Swift's cooperative thread pool), while `SocketState` guards the raw FD
+/// under `NSLock` so `nonisolated public func close()` can immediately call `shutdown(rawFD, SHUT_RDWR)`
+/// and wake any stalled socket operation without deadlocking.
+public final class MobileSFTPFDClient: @unchecked Sendable {
     enum PacketType: UInt8 {
         case initialize = 1
         case version = 2
@@ -31,51 +35,147 @@ public actor MobileSFTPFDClient {
         case extendedReply = 201
     }
 
+    final class SocketState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var fd: Int32
+        private var maxReadChunk: Int = 65_536
+        private var maxWriteChunk: Int = 65_536
+
+        init(fd: Int32) {
+            self.fd = fd
+        }
+
+        var currentFD: Int32 {
+            lock.lock()
+            defer { lock.unlock() }
+            return fd
+        }
+
+        var maxReadChunkBytes: Int {
+            get { lock.lock(); defer { lock.unlock() }; return maxReadChunk }
+            set { lock.lock(); maxReadChunk = newValue; lock.unlock() }
+        }
+
+        var maxWriteChunkBytes: Int {
+            get { lock.lock(); defer { lock.unlock() }; return maxWriteChunk }
+            set { lock.lock(); maxWriteChunk = newValue; lock.unlock() }
+        }
+
+        func takeFDForClose() -> Int32 {
+            lock.lock()
+            let raw = fd
+            fd = -1
+            lock.unlock()
+            return raw
+        }
+    }
+
+    final class CancellationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func markCancelled() {
+            lock.lock()
+            cancelled = true
+            lock.unlock()
+        }
+    }
+
     static let pflagRead: UInt32 = 0x0000_0001
     static let pflagWrite: UInt32 = 0x0000_0002
     static let pflagAppend: UInt32 = 0x0000_0004
     static let pflagCreat: UInt32 = 0x0000_0008
     static let pflagTrunc: UInt32 = 0x0000_0010
 
-    private var fd: Int32
-    private var nextRequestID: UInt32 = 1
-    private var supportsPosixRename: Bool = false
-    private var supportsLimitsExt: Bool = false
-    public private(set) var maxReadChunkBytes: Int = 65_536
-    public private(set) var maxWriteChunkBytes: Int = 65_536
+    let socketState: SocketState
+    let ioQueue: DispatchQueue
+
+    // Mutated exclusively on `ioQueue`
+    var nextRequestID: UInt32 = 1
+    var supportsPosixRename: Bool = false
+    var supportsLimitsExt: Bool = false
+
+    public var maxReadChunkBytes: Int { socketState.maxReadChunkBytes }
+    public var maxWriteChunkBytes: Int { socketState.maxWriteChunkBytes }
 
     public init(socketFD: Int32) throws {
         guard socketFD >= 0 else { throw SFTPError.disconnected }
         var one: Int32 = 1
         _ = Darwin.setsockopt(socketFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        self.fd = socketFD
+        self.socketState = SocketState(fd: socketFD)
+        self.ioQueue = DispatchQueue(
+            label: "com.sshmon.ios.sftp.io.\(socketFD).\(UUID().uuidString.prefix(6))",
+            qos: .userInitiated
+        )
     }
 
     deinit {
-        if fd >= 0 {
-            _ = Darwin.close(fd)
-        }
+        close()
     }
 
     public static func connect(socketFD: Int32) async throws -> MobileSFTPFDClient {
         let client = try MobileSFTPFDClient(socketFD: socketFD)
-        try await client.performHandshake()
-        return client
+        do {
+            try await client.performHandshake()
+            return client
+        } catch {
+            client.close()
+            throw error
+        }
     }
 
+    /// Immediately shuts down the underlying POSIX socket so any blocked `Darwin.read`/`Darwin.write`
+    /// on `ioQueue` wakes at once, then closes the descriptor on `ioQueue` after unwinding.
     public func close() {
-        if fd >= 0 {
-            _ = Darwin.shutdown(fd, SHUT_RDWR)
-            _ = Darwin.close(fd)
-            fd = -1
+        let rawFD = socketState.takeFDForClose()
+        guard rawFD >= 0 else { return }
+        _ = Darwin.shutdown(rawFD, SHUT_RDWR)
+        ioQueue.async {
+            _ = Darwin.close(rawFD)
+        }
+    }
+
+    func runOnIOQueue<T: Sendable>(
+        _ work: @Sendable @escaping (CancellationBox) throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let box = CancellationBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                ioQueue.async {
+                    if box.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    do {
+                        try continuation.resume(returning: work(box))
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            box.markCancelled()
         }
     }
 
     // MARK: - Handshake & OpenSSH Limits Negotiation
 
-    public func performHandshake() throws {
+    public func performHandshake() async throws {
+        try await runOnIOQueue { _ in
+            try self.performHandshakeSync()
+        }
+    }
+
+    private func performHandshakeSync() throws {
         var w = WireWriter()
-        w.writeUInt32(3) // SFTP protocol v3
+        w.writeUInt32(3)
         try sendPacket(type: .initialize, body: w.data)
 
         let (respType, respBody) = try receivePacket()
@@ -107,14 +207,14 @@ public actor MobileSFTPFDClient {
             if lt == .extendedReply {
                 var lr = WireReader(lb)
                 _ = try lr.readUInt32()
-                _ = try lr.readUInt64() // maxPacketLength
+                _ = try lr.readUInt64()
                 let maxRead = try lr.readUInt64()
                 let maxWrite = try lr.readUInt64()
                 if maxRead >= 32_768 {
-                    maxReadChunkBytes = Int(min(262_144, maxRead))
+                    socketState.maxReadChunkBytes = Int(min(262_144, maxRead))
                 }
                 if maxWrite >= 32_768 {
-                    maxWriteChunkBytes = Int(min(262_144, maxWrite))
+                    socketState.maxWriteChunkBytes = Int(min(262_144, maxWrite))
                 }
             }
         }
@@ -122,24 +222,32 @@ public actor MobileSFTPFDClient {
 
     // MARK: - Directory & Metadata Operations
 
-    public func realPath(_ path: String) throws -> String {
-        let reqID = allocateID()
-        var w = WireWriter()
-        w.writeUInt32(reqID)
-        w.writeString(path.isEmpty ? "." : path)
-        try sendPacket(type: .realpath, body: w.data)
+    public func realPath(_ path: String) async throws -> String {
+        try await runOnIOQueue { _ in
+            let reqID = self.allocateID()
+            var w = WireWriter()
+            w.writeUInt32(reqID)
+            w.writeString(path.isEmpty ? "." : path)
+            try self.sendPacket(type: .realpath, body: w.data)
 
-        let (t, b) = try receivePacket()
-        if t == .status { try throwStatus(from: b) }
-        guard t == .name else { throw SFTPError.protocolViolation("REALPATH 响应异常") }
-        var r = WireReader(b)
-        _ = try r.readUInt32()
-        let count = try r.readUInt32()
-        guard count >= 1 else { throw SFTPError.protocolViolation("REALPATH 空结果") }
-        return SFTPPath.normalize(try r.readString())
+            let (t, b) = try self.receivePacket()
+            if t == .status { try self.throwStatus(from: b) }
+            guard t == .name else { throw SFTPError.protocolViolation("REALPATH 响应异常") }
+            var r = WireReader(b)
+            _ = try r.readUInt32()
+            let count = try r.readUInt32()
+            guard count >= 1 else { throw SFTPError.protocolViolation("REALPATH 空结果") }
+            return SFTPPath.normalize(try r.readString())
+        }
     }
 
-    public func stat(_ path: String, followSymlinks: Bool = true) throws -> SFTPFileAttributes {
+    public func stat(_ path: String, followSymlinks: Bool = true) async throws -> SFTPFileAttributes {
+        try await runOnIOQueue { _ in
+            try self.statSync(path, followSymlinks: followSymlinks)
+        }
+    }
+
+    func statSync(_ path: String, followSymlinks: Bool) throws -> SFTPFileAttributes {
         let reqID = allocateID()
         var w = WireWriter()
         w.writeUInt32(reqID)
@@ -154,7 +262,13 @@ public actor MobileSFTPFDClient {
         return try r.readAttributes()
     }
 
-    public func listDirectory(_ directoryPath: String) throws -> [SFTPDirectoryEntry] {
+    public func listDirectory(_ directoryPath: String) async throws -> [SFTPDirectoryEntry] {
+        try await runOnIOQueue { box in
+            try self.listDirectorySync(directoryPath, cancelBox: box)
+        }
+    }
+
+    private func listDirectorySync(_ directoryPath: String, cancelBox: CancellationBox) throws -> [SFTPDirectoryEntry] {
         let normDir = SFTPPath.normalize(directoryPath)
         let openID = allocateID()
         var ow = WireWriter()
@@ -167,6 +281,7 @@ public actor MobileSFTPFDClient {
 
         var entries: [SFTPDirectoryEntry] = []
         while true {
+            if cancelBox.isCancelled { throw CancellationError() }
             let readID = allocateID()
             var rw = WireWriter()
             rw.writeUInt32(readID)
@@ -188,7 +303,7 @@ public actor MobileSFTPFDClient {
             let count = try nr.readUInt32()
             for _ in 0..<count {
                 let filename = try nr.readString()
-                _ = try nr.readString() // longname
+                _ = try nr.readString()
                 let attrs = try nr.readAttributes()
                 if filename == "." || filename == ".." || filename.isEmpty { continue }
                 let fullPath = SFTPPath.join(normDir, filename)
@@ -198,7 +313,7 @@ public actor MobileSFTPFDClient {
                     kind = .directory
                 } else if attrs.isSymlink {
                     kind = .symlink
-                    targetIsDir = (try? stat(fullPath, followSymlinks: true).isDirectory) ?? false
+                    targetIsDir = (try? statSync(fullPath, followSymlinks: true).isDirectory) ?? false
                 } else if attrs.isRegularFile {
                     kind = .regularFile
                 } else {
@@ -224,34 +339,44 @@ public actor MobileSFTPFDClient {
         }
     }
 
-    public func makeDirectory(_ path: String, permissions: UInt32 = 0o755) throws {
-        let reqID = allocateID()
-        var w = WireWriter()
-        w.writeUInt32(reqID)
-        w.writeString(path)
-        w.writeAttributes(SFTPFileAttributes(permissions: permissions))
-        try sendPacket(type: .mkdir, body: w.data)
-        try expectOKStatus()
-    }
-
-    public func rename(from oldPath: String, to newPath: String) throws {
-        let reqID = allocateID()
-        var w = WireWriter()
-        w.writeUInt32(reqID)
-        if supportsPosixRename {
-            w.writeString("posix-rename@openssh.com")
-            w.writeString(oldPath)
-            w.writeString(newPath)
-            try sendPacket(type: .extended, body: w.data)
-        } else {
-            w.writeString(oldPath)
-            w.writeString(newPath)
-            try sendPacket(type: .rename, body: w.data)
+    public func makeDirectory(_ path: String, permissions: UInt32 = 0o755) async throws {
+        try await runOnIOQueue { _ in
+            let reqID = self.allocateID()
+            var w = WireWriter()
+            w.writeUInt32(reqID)
+            w.writeString(path)
+            w.writeAttributes(SFTPFileAttributes(permissions: permissions))
+            try self.sendPacket(type: .mkdir, body: w.data)
+            try self.expectOKStatus()
         }
-        try expectOKStatus()
     }
 
-    public func removeFile(_ path: String) throws {
+    public func rename(from oldPath: String, to newPath: String) async throws {
+        try await runOnIOQueue { _ in
+            let reqID = self.allocateID()
+            var w = WireWriter()
+            w.writeUInt32(reqID)
+            if self.supportsPosixRename {
+                w.writeString("posix-rename@openssh.com")
+                w.writeString(oldPath)
+                w.writeString(newPath)
+                try self.sendPacket(type: .extended, body: w.data)
+            } else {
+                w.writeString(oldPath)
+                w.writeString(newPath)
+                try self.sendPacket(type: .rename, body: w.data)
+            }
+            try self.expectOKStatus()
+        }
+    }
+
+    public func removeFile(_ path: String) async throws {
+        try await runOnIOQueue { _ in
+            try self.removeFileSync(path)
+        }
+    }
+
+    private func removeFileSync(_ path: String) throws {
         let reqID = allocateID()
         var w = WireWriter()
         w.writeUInt32(reqID)
@@ -260,14 +385,21 @@ public actor MobileSFTPFDClient {
         try expectOKStatus()
     }
 
-    public func removeDirectoryRecursive(_ path: String, maxDepth: Int = 16) throws {
+    public func removeDirectoryRecursive(_ path: String, maxDepth: Int = 16) async throws {
+        try await runOnIOQueue { box in
+            try self.removeDirectoryRecursiveSync(path, maxDepth: maxDepth, cancelBox: box)
+        }
+    }
+
+    private func removeDirectoryRecursiveSync(_ path: String, maxDepth: Int, cancelBox: CancellationBox) throws {
         guard maxDepth > 0 else { throw SFTPError.protocolViolation("目录层级超过安全删除上限") }
-        let children = try listDirectory(path)
+        let children = try listDirectorySync(path, cancelBox: cancelBox)
         for item in children {
+            if cancelBox.isCancelled { throw CancellationError() }
             if item.kind == .directory {
-                try removeDirectoryRecursive(item.path, maxDepth: maxDepth - 1)
+                try removeDirectoryRecursiveSync(item.path, maxDepth: maxDepth - 1, cancelBox: cancelBox)
             } else {
-                try removeFile(item.path)
+                try removeFileSync(item.path)
             }
         }
         let reqID = allocateID()
@@ -276,124 +408,5 @@ public actor MobileSFTPFDClient {
         w.writeString(path)
         try sendPacket(type: .rmdir, body: w.data)
         try expectOKStatus()
-    }
-
-    // MARK: - Low-Level SFTP Helpers & POSIX Socket I/O
-
-    func allocateID() -> UInt32 {
-        defer { nextRequestID &+= 1 }
-        if nextRequestID == 0 { nextRequestID = 1 }
-        return nextRequestID
-    }
-
-    func openRemoteFile(path: String, pflags: UInt32, attrs: SFTPFileAttributes) throws -> Data {
-        let reqID = allocateID()
-        var w = WireWriter()
-        w.writeUInt32(reqID)
-        w.writeString(path)
-        w.writeUInt32(pflags)
-        w.writeAttributes(attrs)
-        try sendPacket(type: .open, body: w.data)
-        return try expectHandle()
-    }
-
-    func closeRemoteHandle(_ handle: Data) throws {
-        let reqID = allocateID()
-        var w = WireWriter()
-        w.writeUInt32(reqID)
-        w.writeData(handle)
-        try sendPacket(type: .close, body: w.data)
-        try expectOKStatus()
-    }
-
-    func expectHandle() throws -> Data {
-        let (t, b) = try receivePacket()
-        if t == .status { try throwStatus(from: b) }
-        guard t == .handle else { throw SFTPError.protocolViolation("未收到文件句柄") }
-        var r = WireReader(b)
-        _ = try r.readUInt32()
-        return try r.readData()
-    }
-
-    func expectOKStatus() throws {
-        let (t, b) = try receivePacket()
-        guard t == .status else { throw SFTPError.protocolViolation("预期 STATUS 响应") }
-        var r = WireReader(b)
-        _ = try r.readUInt32()
-        let code = try r.readUInt32()
-        if code != SFTPError.statusOK {
-            let msg = (try? r.readString()) ?? ""
-            throw SFTPError.remoteStatus(code: code, message: msg)
-        }
-    }
-
-    func throwStatus(from body: Data) throws -> Never {
-        var r = WireReader(body)
-        _ = try r.readUInt32()
-        let code = try r.readUInt32()
-        let msg = (try? r.readString()) ?? ""
-        throw SFTPError.remoteStatus(code: code, message: msg)
-    }
-
-    func sendPacket(type: PacketType, body: Data) throws {
-        guard fd >= 0 else { throw SFTPError.disconnected }
-        var packet = Data(capacity: 5 + body.count)
-        var lenBig = UInt32(1 + body.count).bigEndian
-        withUnsafeBytes(of: &lenBig) { packet.append(contentsOf: $0) }
-        packet.append(type.rawValue)
-        packet.append(body)
-        try writeAll(packet)
-    }
-
-    func receivePacket() throws -> (PacketType, Data) {
-        let header = try readExact(4)
-        let length = (UInt32(header[0]) << 24)
-            | (UInt32(header[1]) << 16)
-            | (UInt32(header[2]) << 8)
-            | UInt32(header[3])
-        guard length >= 1, length <= 16 * 1024 * 1024 else {
-            throw SFTPError.protocolViolation("SFTP 包长度异常: \(length)")
-        }
-        let payload = try readExact(Int(length))
-        guard let kind = PacketType(rawValue: payload[0]) else {
-            throw SFTPError.protocolViolation("未知 SFTP 包类型: \(payload[0])")
-        }
-        return (kind, payload.subdata(in: 1..<payload.count))
-    }
-
-    private func writeAll(_ data: Data) throws {
-        try data.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return }
-            var written = 0
-            while written < data.count {
-                guard fd >= 0 else { throw SFTPError.disconnected }
-                let n = Darwin.write(fd, base.advanced(by: written), data.count - written)
-                if n < 0 {
-                    if errno == EINTR { continue }
-                    throw SFTPError.disconnected
-                }
-                if n == 0 { throw SFTPError.disconnected }
-                written += n
-            }
-        }
-    }
-
-    private func readExact(_ count: Int) throws -> Data {
-        var buf = Data(count: count)
-        try buf.withUnsafeMutableBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return }
-            var offset = 0
-            while offset < count {
-                guard fd >= 0 else { throw SFTPError.disconnected }
-                let n = Darwin.read(fd, base.advanced(by: offset), count - offset)
-                if n < 0 {
-                    if errno == EINTR { continue }
-                    throw SFTPError.disconnected
-                }
-                if n == 0 { throw SFTPError.disconnected }
-                offset += n
-            }
-        }
-        return buf
     }
 }

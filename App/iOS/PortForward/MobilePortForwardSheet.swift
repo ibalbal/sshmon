@@ -16,28 +16,28 @@ struct MobilePortForwardSheet: View {
     let peerNodeID: String?
     var suggestedRemotePort: Int?
 
-    @State private var sshRules: [SSHPortForwardRule] = []
-    @State private var sshStatuses: [SSHPortForwardStatus] = []
-    @State private var meshForwards: [MobileMeshLocalForwardItem] = []
+    @State var sshRules: [SSHPortForwardRule] = []
+    @State var sshStatuses: [SSHPortForwardStatus] = []
+    @State var meshForwards: [MobileMeshLocalForwardItem] = []
 
-    @State private var newKind: SSHPortForwardKind = .local
-    @State private var remotePortInput: String = "5173"
-    @State private var localPortInput: String = "5173"
-    @State private var remoteHostInput: String = "127.0.0.1"
+    @State var newKind: SSHPortForwardKind = .local
+    @State var remotePortInput: String = "5173"
+    @State var localPortInput: String = "5173"
+    @State var remoteHostInput: String = "127.0.0.1"
 
-    @State private var isSyncing: Bool = false
-    @State private var errorMessage: String = ""
-    @State private var previewWebURL: IdentifiableWebURL?
+    @State var isSyncing: Bool = false
+    @State var errorMessage: String = ""
+    @State var previewWebURL: IdentifiableWebURL?
 
-    private var isZeroSSHDMesh: Bool {
+    var isZeroSSHDMesh: Bool {
         transport == .meshPeer
     }
 
-    private var meshDemandKey: String {
+    var meshDemandKey: String {
         "portforward:\(peerNodeID ?? sshConfig.identifier)"
     }
 
-    private var rulesPersistenceKey: String {
+    var rulesPersistenceKey: String {
         "ios.portforwards.\(sshConfig.identifier).v1"
     }
 
@@ -291,189 +291,9 @@ struct MobilePortForwardSheet: View {
             .disabled(isSyncing)
         }
     }
-
-    // MARK: - Operations
-
-    private func statusColor(for status: SSHPortForwardStatus?, enabled: Bool) -> Color {
-        guard enabled else { return MobilePalette.muted }
-        switch status?.state {
-        case .active: return MobilePalette.pulse
-        case .error: return MobilePalette.coral
-        default: return MobilePalette.amber
-        }
-    }
-
-    private func resolvedBoundPort(status: SSHPortForwardStatus?, fallback: Int) -> Int {
-        if let addr = status?.boundAddress,
-           let colon = addr.lastIndex(of: ":"),
-           let parsed = Int(addr[addr.index(after: colon)...]),
-           parsed > 0 {
-            return parsed
-        }
-        return fallback
-    }
-
-    private func loadSavedSSHRules() {
-        guard !isZeroSSHDMesh,
-              let data = UserDefaults.standard.data(forKey: rulesPersistenceKey),
-              let saved = try? JSONDecoder().decode([SSHPortForwardRule].self, from: data) else { return }
-        sshRules = saved
-    }
-
-    private func persistSSHRules() {
-        if let data = try? JSONEncoder().encode(sshRules) {
-            UserDefaults.standard.set(data, forKey: rulesPersistenceKey)
-        }
-    }
-
-    private func refreshStatuses() async {
-        if isZeroSSHDMesh {
-            meshForwards = await MobileBridgeClient.shared.listMeshLocalForwards(peerID: peerNodeID)
-            MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: !meshForwards.isEmpty)
-        } else {
-            sshStatuses = await MobileBridgeClient.shared.listSSHPortForwards(serverID: sshConfig.identifier)
-            if !sshRules.isEmpty && sshStatuses.isEmpty {
-                await syncSSHRules()
-            } else if transport.requiresPeerNode {
-                MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: sshRules.contains(where: \.enabled))
-            }
-        }
-    }
-
-    private func quickForwardAndPreview(remotePort: Int) async {
-        errorMessage = ""
-        isSyncing = true
-        defer { isSyncing = false }
-
-        if isZeroSSHDMesh {
-            guard let peerID = peerNodeID, !peerID.isEmpty else {
-                errorMessage = "缺少组网节点 ID"
-                return
-            }
-            MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: true)
-            do {
-                let fwd = try await MobileBridgeClient.shared.startMeshLocalForward(
-                    peerID: peerID,
-                    remotePort: remotePort,
-                    localPort: remotePort
-                )
-                meshForwards = await MobileBridgeClient.shared.listMeshLocalForwards(peerID: peerID)
-                if let url = URL(string: fwd.localUrl) {
-                    previewWebURL = IdentifiableWebURL(url: url)
-                }
-            } catch {
-                errorMessage = error.localizedDescription
-                MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: !meshForwards.isEmpty)
-            }
-            return
-        }
-
-        if !sshRules.contains(where: { $0.kind == .local && $0.targetPort == remotePort && $0.enabled }) {
-            let rule = SSHPortForwardRule(
-                enabled: true,
-                label: "Local :\(remotePort)",
-                kind: .local,
-                bindHost: "127.0.0.1",
-                bindPort: remotePort,
-                targetHost: "127.0.0.1",
-                targetPort: remotePort
-            )
-            sshRules.append(rule)
-            persistSSHRules()
-        }
-        await syncSSHRules()
-        if errorMessage.isEmpty,
-           let matchedRule = sshRules.first(where: { $0.kind == .local && $0.targetPort == remotePort }),
-           let url = URL(string: "http://127.0.0.1:\(matchedRule.bindPort)") {
-            previewWebURL = IdentifiableWebURL(url: url)
-        }
-    }
-
-    private func addCustomForward() async {
-        errorMessage = ""
-        guard let lPort = Int(localPortInput), (1...65535).contains(lPort) else {
-            errorMessage = "请输入有效的本机端口 (1–65535)"
-            return
-        }
-        let rPort = Int(remotePortInput) ?? lPort
-
-        if isZeroSSHDMesh {
-            guard let peerID = peerNodeID, !peerID.isEmpty else {
-                errorMessage = "缺少组网节点 ID"
-                return
-            }
-            isSyncing = true
-            defer { isSyncing = false }
-            MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: true)
-            do {
-                _ = try await MobileBridgeClient.shared.startMeshLocalForward(peerID: peerID, remotePort: rPort, localPort: lPort)
-                meshForwards = await MobileBridgeClient.shared.listMeshLocalForwards(peerID: peerID)
-            } catch {
-                errorMessage = error.localizedDescription
-                MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: !meshForwards.isEmpty)
-            }
-            return
-        }
-
-        let rule = SSHPortForwardRule(
-            enabled: true,
-            label: ":\(lPort)",
-            kind: newKind,
-            bindHost: "127.0.0.1",
-            bindPort: lPort,
-            targetHost: remoteHostInput.trimmingCharacters(in: .whitespacesAndNewlines),
-            targetPort: rPort
-        )
-        if let validation = rule.validationMessage {
-            errorMessage = validation
-            return
-        }
-        sshRules.append(rule)
-        persistSSHRules()
-        await syncSSHRules()
-    }
-
-    private func removeSSHRule(id: UUID) async {
-        sshRules.removeAll { $0.id == id }
-        persistSSHRules()
-        await syncSSHRules()
-    }
-
-    private func syncSSHRules() async {
-        isSyncing = true
-        defer { isSyncing = false }
-        let hasActiveRules = sshRules.contains(where: \.enabled)
-        if transport.requiresPeerNode && hasActiveRules {
-            MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: true)
-        }
-        do {
-            sshStatuses = try await MobileBridgeClient.shared.syncSSHPortForwards(
-                serverID: sshConfig.identifier,
-                sshConfig: sshConfig,
-                rules: sshRules
-            )
-            if transport.requiresPeerNode && !hasActiveRules {
-                MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: false)
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-            if transport.requiresPeerNode {
-                MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: sshStatuses.contains(where: { $0.state == .active }))
-            }
-        }
-    }
-
-    private func stopMeshForward(_ item: MobileMeshLocalForwardItem) async {
-        do {
-            meshForwards = try await MobileBridgeClient.shared.stopMeshLocalForward(forwardID: item.id)
-            MobileLifecycleCoordinator.shared.setKeyedMeshDemand(key: meshDemandKey, active: !meshForwards.isEmpty)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
 }
 
-private struct IdentifiableWebURL: Identifiable {
+struct IdentifiableWebURL: Identifiable {
     let id = UUID()
     let url: URL
 }
