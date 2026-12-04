@@ -64,21 +64,21 @@ public enum MobileIOSFeatureVerificationSuite {
             tv.feedText("│ 中文渲染测试 │ ▁▂▃▅▇█ ⠋⠙⠹\r\n")
             tv.feedText("╰──────────────╯ deploy@prod-01\r\n")
 
-            tv.rowShaper.resetStats()
-            let renderer = UIGraphicsImageRenderer(bounds: tv.bounds)
-            _ = renderer.image { ctx in tv.layer.render(in: ctx.cgContext) }
-            let firstPassMisses = tv.rowShaper.cacheMisses
-            guard firstPassMisses > 0 else {
-                throw TestFailure("Expected initial shaping misses > 0")
+            let expectedRows = UInt64(tv.terminal.rows)
+            let shaper: MobileTerminalRowShaper = tv.rowShaper
+            shaper.invalidateAll()
+            shaper.resetStats()
+            tv.setNeedsDisplay()
+            tv.layer.displayIfNeeded()
+            guard shaper.cacheMisses == expectedRows, shaper.cacheHits == 0 else {
+                throw TestFailure("Expected \(expectedRows) cold row misses and no hits, got \(shaper.cacheMisses) misses and \(shaper.cacheHits) hits")
             }
 
-            // Second render without buffer mutation must hit 100% row cache (0 new misses)
-            let beforeSecondMisses = tv.rowShaper.cacheMisses
-            let beforeSecondHits = tv.rowShaper.cacheHits
-            _ = renderer.image { ctx in tv.layer.render(in: ctx.cgContext) }
-            guard tv.rowShaper.cacheMisses == beforeSecondMisses,
-                  tv.rowShaper.cacheHits >= beforeSecondHits + UInt64(tv.terminal.rows) else {
-                throw TestFailure("Row cache did not hit cleanly: misses \(beforeSecondMisses)->\(tv.rowShaper.cacheMisses), hits \(beforeSecondHits)->\(tv.rowShaper.cacheHits)")
+            // Redraw the view so UIKit executes draw(_:) again with the same terminal rows.
+            tv.setNeedsDisplay()
+            tv.layer.displayIfNeeded()
+            guard shaper.cacheMisses == expectedRows, shaper.cacheHits == expectedRows else {
+                throw TestFailure("Expected \(expectedRows) row hits and no new misses on redraw, got \(shaper.cacheHits) hits and \(shaper.cacheMisses) total misses")
             }
         }
 
