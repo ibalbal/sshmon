@@ -241,20 +241,14 @@ struct NewTerminalSessionSheet: View {
             }
         }
 
-        var jumpEndpoint: MobileBridgeJumpEndpoint?
-        if transport == .jump {
-            guard let jid = selectedJumpID, let jump = fleetStore.jumpChannels.first(where: { $0.id == jid }) else {
-                validationError = "请选择一个已配置的跳板机通道。"
-                return
-            }
-            let jSec = MobileKeychainStore.shared.readJumpSecrets(jumpID: jump.id)
-            jumpEndpoint = MobileBridgeJumpEndpoint(
-                id: jump.id.uuidString, host: jump.host, port: jump.port,
-                auth: MobileBridgeSSHAuth(
-                    method: jump.authentication.rawValue, username: jump.username,
-                    password: jSec.password, privateKeyPem: jSec.privateKeyPEM, passphrase: jSec.passphrase
-                )
-            )
+        let jumpEndpoint: MobileBridgeJumpEndpoint?
+        do {
+            jumpEndpoint = transport == .jump
+                ? fleetStore.jumpEndpoint(for: try fleetStore.requiredJumpChannel(for: selectedJumpID))
+                : nil
+        } catch {
+            validationError = error.localizedDescription
+            return
         }
 
         if transport == .meshSubnet && trimmedPeerID.isEmpty {
@@ -285,11 +279,20 @@ struct NewTerminalSessionSheet: View {
                 validationError = message
                 return
             }
-            try? fleetStore.upsertServer(
-                srv,
-                secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase)
-            )
-            _ = model.openTerminalForHost(srv.id, presentImmediately: hostedInsideCover)
+            do {
+                try fleetStore.upsertServer(
+                    srv,
+                    secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase)
+                )
+            } catch {
+                validationError = error.localizedDescription
+                return
+            }
+            guard model.openTerminalForHost(srv.id, presentImmediately: hostedInsideCover) else {
+                validationError = fleetStore.connectionConfigurationError(for: srv.id)
+                    ?? String(localized: "主机连接通道当前不可用。")
+                return
+            }
             onConnected?()
             dismiss()
             return

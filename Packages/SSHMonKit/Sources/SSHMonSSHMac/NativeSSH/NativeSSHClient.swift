@@ -24,6 +24,7 @@ public struct NativeSSHClient: Sendable {
         interaction: SSHInteraction? = nil,
         timeout: TimeInterval = 35
     ) async throws -> SSHConnectionProbeReport {
+        try SSHConfigurationValidator.validateJumpRoute(configuration)
         prepareKnownHosts(for: configuration)
         let bridge = startBridgeIfNeeded(
             configuration: configuration,
@@ -69,6 +70,7 @@ public struct NativeSSHClient: Sendable {
         interaction: SSHInteraction? = nil,
         timeout: TimeInterval = 35
     ) async throws -> SSHPublicKeyDeployResult {
+        try SSHConfigurationValidator.validateJumpRoute(configuration)
         prepareKnownHosts(for: configuration)
         let bridge = startBridgeIfNeeded(
             configuration: configuration,
@@ -139,6 +141,7 @@ public struct NativeSSHClient: Sendable {
         var payload: NativeSSHConnectionPayload?
         var bridge: PromptBridge?
         if let configuration {
+            try SSHConfigurationValidator.validateJumpRoute(configuration)
             prepareKnownHosts(for: configuration)
             bridge = startBridgeIfNeeded(
                 configuration: configuration,
@@ -203,6 +206,7 @@ public struct NativeSSHClient: Sendable {
         timeoutSeconds: Int? = nil,
         timeout: TimeInterval = 15
     ) async throws -> NativeSSHTicketResponse {
+        try SSHConfigurationValidator.validateJumpRoute(configuration)
         prepareKnownHosts(for: configuration)
         let payload = NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore)
         let req = NativeSSHTicketRequest(

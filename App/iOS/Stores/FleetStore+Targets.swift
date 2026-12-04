@@ -97,6 +97,48 @@ extension FleetStore {
         String(localized: "\(user)@\(peerLabel)（本机 SSH 隧道）")
     }
 
+    func requiredJumpChannel(for id: UUID?) throws(MobileBridgeError) -> SSHJumpChannel {
+        guard let id else {
+            throw .message(String(localized: "请选择一个已配置的跳板通道。"))
+        }
+        guard let jump = jumpChannels.first(where: { $0.id == id }) else {
+            throw .message(String(localized: "所选跳板通道已不存在，请重新选择。"))
+        }
+        guard jump.parentJumpChannelID == nil else {
+            throw .message(String(localized: "iOS 当前只支持单级跳板，请选择没有上级跳板的通道。"))
+        }
+        return jump
+    }
+
+    func configuredJumpChannel(for server: ServerDefinition) throws(MobileBridgeError) -> SSHJumpChannel? {
+        guard let jumpID = server.jumpChannelID else { return nil }
+        guard server.peerNodeID == nil, !server.isPeerSelfHost else {
+            throw .message(String(localized: "iOS 无法同时使用 SSH 跳板和组网通道，请重新选择连接通道。"))
+        }
+        return try requiredJumpChannel(for: jumpID)
+    }
+
+    func connectionConfigurationError(for hostID: UUID) -> String? {
+        guard let server = localServers.first(where: { $0.id == hostID }) else { return nil }
+        do {
+            _ = try configuredJumpChannel(for: server)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func jumpEndpoint(for jump: SSHJumpChannel) -> MobileBridgeJumpEndpoint {
+        let secrets = MobileKeychainStore.shared.readJumpSecrets(jumpID: jump.id)
+        return MobileBridgeJumpEndpoint(
+            id: jump.id.uuidString, host: jump.host, port: jump.port,
+            auth: MobileBridgeSSHAuth(
+                method: jump.authentication.rawValue, username: jump.username,
+                password: secrets.password, privateKeyPem: secrets.privateKeyPEM, passphrase: secrets.passphrase
+            )
+        )
+    }
+
     public func buildTarget(
         from srv: ServerDefinition,
         daemonStatus: MeshDaemonStatus? = nil,
@@ -107,7 +149,14 @@ extension FleetStore {
         transport: MobileChannelTransport,
         sshConfig: MobileBridgeSSHConfig,
         peerNodeID: String?
-    ) {
+    )? {
+        let jump: SSHJumpChannel?
+        do {
+            jump = try configuredJumpChannel(for: srv)
+        } catch {
+            return nil
+        }
+
         let secrets = MobileKeychainStore.shared.readServerSecrets(serverID: srv.id)
         let authMethod: String
         switch srv.authentication {
@@ -174,19 +223,11 @@ extension FleetStore {
             return (title, Self.hostSSHSubtitle(user: srv.username, peerLabel: peerLabel), .meshHostSSH, cfg, peerID)
         }
 
-        if let jumpID = srv.jumpChannelID, let jump = jumpChannels.first(where: { $0.id == jumpID }) {
-            let jSecrets = MobileKeychainStore.shared.readJumpSecrets(jumpID: jump.id)
-            let jEndpoint = MobileBridgeJumpEndpoint(
-                id: jump.id.uuidString, host: jump.host, port: jump.port,
-                auth: MobileBridgeSSHAuth(
-                    method: jump.authentication.rawValue, username: jump.username,
-                    password: jSecrets.password, privateKeyPem: jSecrets.privateKeyPEM, passphrase: jSecrets.passphrase
-                )
-            )
+        if let jump {
             let cfg = MobileBridgeSSHConfig(
                 identifier: srv.id.uuidString, host: srv.host, port: srv.port,
                 timeoutSeconds: srv.connectionTimeoutSeconds,
-                transport: .jump, auth: auth, jump: jEndpoint, peerNodeId: nil
+                transport: .jump, auth: auth, jump: jumpEndpoint(for: jump), peerNodeId: nil
             )
             return (srv.displayName, "\(srv.username)@\(srv.host) (经 \(jump.displayName))", .jump, cfg, nil)
         }

@@ -183,7 +183,7 @@ func TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent(t *testing.T)
 
 	opts := DialOptions{
 		DirectDial: vnet.Dial,
-		CustomHostKeyCallback: func(_ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey) error {
+		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
 			return nil
 		},
 	}
@@ -438,7 +438,7 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndBulkPoolLane(t *testing.T) {
 
 	opts := DialOptions{
 		DirectDial: vnet.Dial,
-		CustomHostKeyCallback: func(_ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey) error {
+		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
 			return nil
 		},
 	}

@@ -102,6 +102,7 @@ public struct MobileSSHPromptItem: Identifiable, Codable, Equatable, Sendable {
 }
 
 public struct MobileNativeSSHJumpPayload: Codable, Sendable {
+    public var id: String?
     public var host: String
     public var port: Int
     public var username: String
@@ -111,6 +112,7 @@ public struct MobileNativeSSHJumpPayload: Codable, Sendable {
     public var passphrase: String?
 
     public init(
+        id: String? = nil,
         host: String,
         port: Int,
         username: String,
@@ -119,6 +121,7 @@ public struct MobileNativeSSHJumpPayload: Codable, Sendable {
         privateKeyPEM: String? = nil,
         passphrase: String? = nil
     ) {
+        self.id = id
         self.host = host
         self.port = port
         self.username = username
@@ -126,6 +129,21 @@ public struct MobileNativeSSHJumpPayload: Codable, Sendable {
         self.password = (password?.isEmpty == false) ? password : nil
         self.privateKeyPEM = (privateKeyPEM?.isEmpty == false) ? privateKeyPEM : nil
         self.passphrase = (passphrase?.isEmpty == false) ? passphrase : nil
+    }
+}
+
+extension MobileNativeSSHJumpPayload {
+    init(endpoint: MobileBridgeJumpEndpoint) {
+        self.init(
+            id: endpoint.id,
+            host: endpoint.host,
+            port: endpoint.port,
+            username: endpoint.auth.username,
+            authMethod: endpoint.auth.method,
+            password: endpoint.auth.password,
+            privateKeyPEM: endpoint.auth.privateKeyPem,
+            passphrase: endpoint.auth.passphrase
+        )
     }
 }
 

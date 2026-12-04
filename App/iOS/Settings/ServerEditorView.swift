@@ -27,6 +27,21 @@ struct ServerEditorSheet: View {
     @State private var lastAutoFilledUsername: String? = nil
 
     private static let hostSSHKind = "mesh_host_ssh"
+    private static let unresolvedKind = "unresolved"
+    private var existingCombinesJumpAndMesh: Bool {
+        guard let existing else { return false }
+        return existing.jumpChannelID != nil && (existing.isPeerSelfHost || existing.peerNodeID != nil)
+    }
+
+    private var selectedJumpError: String? {
+        guard channelKind == Self.unresolvedKind || (channelKind == "jump" && jumpID != nil) else { return nil }
+        do {
+            _ = try selectedJumpChannel()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
 
     private var isHostSSH: Bool { channelKind == Self.hostSSHKind }
 
@@ -53,11 +68,17 @@ struct ServerEditorSheet: View {
                 Section("基本信息与通道") {
                     TextField("显示名称（如 hk-prod-01）", text: $name)
                     Picker("连接通道", selection: $channelKind) {
+                        if existingCombinesJumpAndMesh {
+                            Text("请重新选择通道").tag(Self.unresolvedKind)
+                        }
                         Text("SSH 直连").tag("direct")
                         Text("SSH 跳板机").tag("jump")
                         Text("内网穿透（经组网）").tag("mesh_subnet")
                         Text("直连（免 SSHD）").tag("mesh_peer")
                         Text("本机 SSH（经组网隧道）").tag(Self.hostSSHKind)
+                    }
+                    if let selectedJumpError {
+                        Text(selectedJumpError).foregroundStyle(MobilePalette.coral).font(MobileType.caption)
                     }
                 }
 
@@ -65,6 +86,9 @@ struct ServerEditorSheet: View {
                     Section("跳板机") {
                         Picker("跳板通道", selection: $jumpID) {
                             Text("请选择…").tag(UUID?.none)
+                            if let jumpID, !fleetStore.jumpChannels.contains(where: { $0.id == jumpID }) {
+                                Text("原跳板通道已不存在").tag(UUID?.some(jumpID))
+                            }
                             ForEach(fleetStore.jumpChannels) { j in
                                 Text(j.displayName).tag(UUID?.some(j.id))
                             }
@@ -234,7 +258,8 @@ struct ServerEditorSheet: View {
             authMethod = srv.authentication == .privateKey ? .privateKey : .password
             jumpID = srv.jumpChannelID
             peerNodeID = srv.peerNodeID ?? ""
-            if srv.isPeerSelfHost { channelKind = "mesh_peer" }
+            if existingCombinesJumpAndMesh { channelKind = Self.unresolvedKind }
+            else if srv.isPeerSelfHost { channelKind = "mesh_peer" }
             else if srv.usesPeerHostSSH { channelKind = Self.hostSSHKind }
             else if srv.jumpChannelID != nil { channelKind = "jump" }
             else if srv.peerNodeID != nil { channelKind = "mesh_subnet" }
@@ -261,7 +286,25 @@ struct ServerEditorSheet: View {
         }
     }
 
+    private func selectedJumpChannel() throws(MobileBridgeError) -> SSHJumpChannel? {
+        if channelKind == "jump" {
+            return try fleetStore.requiredJumpChannel(for: jumpID)
+        }
+        if channelKind == Self.unresolvedKind, let existing {
+            return try fleetStore.configuredJumpChannel(for: existing)
+        }
+        return nil
+    }
+
     private func save() {
+        errorText = ""
+        let selectedJump: SSHJumpChannel?
+        do {
+            selectedJump = try selectedJumpChannel()
+        } catch {
+            errorText = error.localizedDescription
+            return
+        }
         let id = existing?.id ?? prefillID ?? UUID()
         let portNum = Int(port) ?? 22
         let isPeerSelf = channelKind == "mesh_peer"
@@ -306,7 +349,7 @@ struct ServerEditorSheet: View {
             privateKeyPath: authMethod == .privateKey ? "keychain://inline" : "",
             usesSSHConfig: false,
             connectionTimeoutSeconds: existing?.connectionTimeoutSeconds ?? 30,
-            jumpChannelID: channelKind == "jump" ? jumpID : nil,
+            jumpChannelID: selectedJump?.id,
             peerNodeID: usesPeer ? trimmedPeerID : nil,
             isPeerSelfHost: isPeerSelf,
             tunBypassPolicy: existing?.tunBypassPolicy ?? .inherit,
@@ -354,22 +397,13 @@ struct ServerEditorSheet: View {
             return .failure(.message("端口号应在 1–65535 之间。"))
         }
 
-        var jumpPayload: MobileNativeSSHJumpPayload?
-        if channelKind == "jump" {
-            guard let jid = jumpID,
-                  let jump = fleetStore.jumpChannels.first(where: { $0.id == jid }) else {
-                return .failure(.message("请先选择一个已配置的跳板机通道。"))
+        let jumpPayload: MobileNativeSSHJumpPayload?
+        do {
+            jumpPayload = try selectedJumpChannel().map {
+                MobileNativeSSHJumpPayload(endpoint: fleetStore.jumpEndpoint(for: $0))
             }
-            let jSec = MobileKeychainStore.shared.readJumpSecrets(jumpID: jump.id)
-            jumpPayload = MobileNativeSSHJumpPayload(
-                host: jump.host,
-                port: jump.port,
-                username: jump.username,
-                authMethod: jump.authentication.rawValue,
-                password: jSec.password,
-                privateKeyPEM: jSec.privateKeyPEM,
-                passphrase: jSec.passphrase
-            )
+        } catch {
+            return .failure(error)
         }
 
         var resolvedPeerNodeID: String?

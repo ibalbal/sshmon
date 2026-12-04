@@ -683,6 +683,76 @@ func TestPoolMultiplexingMeasureRTTAndDisconnect(t *testing.T) {
 	}
 }
 
+func TestPoolIdleExpiryOnlyClosesCurrentIdleEntry(t *testing.T) {
+	vnet := newMemNet()
+	srv := startTestSSHServer(t, vnet, "ops", "pool-test", "", nil)
+	host, port := srv.addr()
+	pool := NewPool()
+	t.Cleanup(pool.Close)
+	pool.SetIdleTTL(time.Hour)
+	req := ConnectionRequest{
+		ServerID:       "pool-idle",
+		Host:           host,
+		Port:           port,
+		Username:       "ops",
+		AuthMethod:     "password",
+		Password:       "pool-test",
+		KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"),
+	}
+	opts := DialOptions{
+		DirectDial: vnet.Dial,
+		Broker: NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+			return PromptResponse{Accepted: item.Kind == PromptHostKeyUnknown}, nil
+		}),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	first, err := pool.Acquire(ctx, req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Release()
+	entry := first.entry
+	oldGeneration := entry.idleGeneration
+
+	second, err := pool.Acquire(ctx, req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.entry != entry {
+		t.Fatal("expected to reuse the warm connection")
+	}
+	// Invoke the callback directly to check the lifecycle without depending on timer scheduling.
+	pool.expireIdleEntry(entry, oldGeneration)
+	if !second.IsAlive() {
+		t.Fatal("idle expiry closed a borrowed connection")
+	}
+	second.Release()
+
+	pool.expireIdleEntry(entry, oldGeneration)
+	if pool.ActiveCount() != 1 || !second.IsAlive() {
+		t.Fatal("an earlier idle period closed the newly idle connection")
+	}
+	pool.expireIdleEntry(entry, entry.idleGeneration)
+	if pool.ActiveCount() != 0 || second.IsAlive() {
+		t.Fatal("current idle period did not close the idle connection")
+	}
+
+	pool.SetIdleTTL(0)
+	fresh, err := pool.Acquire(ctx, req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.entry == entry {
+		t.Fatal("acquire reused a retired connection")
+	}
+	fresh.Release()
+	if pool.ActiveCount() != 0 || fresh.IsAlive() {
+		t.Fatal("zero idle lifetime did not retire the final lease on release")
+	}
+}
+
 func TestTestConnectionMultiStageProbe(t *testing.T) {
 	vnet := newMemNet()
 	srv := startTestSSHServer(t, vnet, "ubuntu", "pw-probe", "", nil)

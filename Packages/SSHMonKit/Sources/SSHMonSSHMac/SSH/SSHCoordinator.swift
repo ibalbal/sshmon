@@ -207,13 +207,13 @@ public actor SSHCoordinator {
         if let backend = SSHInProcessCoreRegistry.shared.effectiveSSHBackend {
             let client = InProcessSSHClient(backend: backend)
             if let hostSSHToken = configuration.hostSSHKnownHostToken {
-                try? client.resetKnownHostSync(
+                try client.resetKnownHostSync(
                     host: hostSSHToken,
                     port: 22,
                     knownHostsPath: appKnownHosts.path
                 )
             } else {
-                try? client.resetKnownHostSync(
+                try client.resetKnownHostSync(
                     host: configuration.host,
                     port: configuration.port ?? 22,
                     knownHostsPath: appKnownHosts.path

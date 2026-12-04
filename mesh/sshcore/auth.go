@@ -1,7 +1,6 @@
 package sshcore
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"sync"
 
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 var knownHostsMu sync.Mutex
@@ -773,55 +771,29 @@ func buildHostKeyCallback(
 		}
 
 		if opts.CustomHostKeyCallback != nil {
-			return opts.CustomHostKeyCallback(isJump, host, port, hostname, remote, key)
+			return opts.CustomHostKeyCallback(ctx, isJump, host, port, hostname, remote, key, opts.Broker, opts.PromptSessionID)
 		}
 
 		primaryPath := ExpandPath(knownHostsPath)
-		var files []string
-		if primaryPath != "" {
-			if st, err := os.Stat(primaryPath); err == nil && !st.IsDir() {
-				files = append(files, primaryPath)
-			}
-		}
+		var fallbackPaths []string
 		if runtime.GOOS != "ios" {
 			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				defaultKH := filepath.Join(home, ".ssh", "known_hosts")
+				defaultPath := filepath.Join(home, ".ssh", "known_hosts")
 				if primaryPath == "" {
-					primaryPath = defaultKH
-				}
-				if defaultKH != primaryPath {
-					if st, serr := os.Stat(defaultKH); serr == nil && !st.IsDir() {
-						files = append(files, defaultKH)
-					}
-				} else if len(files) == 0 {
-					if st, serr := os.Stat(defaultKH); serr == nil && !st.IsDir() {
-						files = append(files, defaultKH)
-					}
+					primaryPath = defaultPath
+				} else if primaryPath != defaultPath {
+					fallbackPaths = append(fallbackPaths, defaultPath)
 				}
 			}
 		}
 
-		isChanged := false
-		if len(files) > 0 {
-			knownHostsMu.Lock()
-			cb, cbErr := knownhosts.New(files...)
-			knownHostsMu.Unlock()
-			if cbErr == nil {
-				checkRemote := remote
-				if checkRemote == nil {
-					checkRemote = knownHostAddr(hostPort)
-				} else if _, _, serr := net.SplitHostPort(checkRemote.String()); serr != nil {
-					checkRemote = knownHostAddr(hostPort)
-				}
-				checkErr := cb(hostPort, checkRemote, key)
-				if checkErr == nil {
-					return nil
-				}
-				var keyErr *knownhosts.KeyError
-				if errors.As(checkErr, &keyErr) && len(keyErr.Want) > 0 {
-					isChanged = true
-				}
-			}
+		checkErr := VerifyKnownHost(host, port, remote, key, append([]string{primaryPath}, fallbackPaths...)...)
+		if checkErr == nil {
+			return nil
+		}
+		isChanged := errors.Is(checkErr, ErrHostKeyChanged)
+		if !isChanged && !errors.Is(checkErr, ErrHostKeyUnknown) {
+			return checkErr
 		}
 
 		if opts.Broker == nil {
@@ -862,66 +834,6 @@ func buildHostKeyCallback(
 			return fmt.Errorf("%w: %s", ErrHostTrustRejected, hostPort)
 		}
 
-		if primaryPath != "" {
-			if err := upsertKnownHostLine(primaryPath, hostPort, key, isChanged); err != nil {
-				return fmt.Errorf("persist known_hosts %s: %w", primaryPath, err)
-			}
-		}
-		return nil
+		return AcceptKnownHost(host, port, remote, key, isChanged, primaryPath, fallbackPaths...)
 	}
-}
-
-func upsertKnownHostLine(filePath, hostPort string, key ssh.PublicKey, replaceExisting bool) error {
-	knownHostsMu.Lock()
-	defer knownHostsMu.Unlock()
-
-	dir := filepath.Dir(filePath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-
-	normalized := knownhosts.Normalize(hostPort)
-	newLine := knownhosts.Line([]string{normalized}, key)
-
-	var kept []string
-	if raw, err := os.ReadFile(filePath); err == nil {
-		sc := bufio.NewScanner(strings.NewReader(string(raw)))
-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for sc.Scan() {
-			line := sc.Text()
-			trimmed := strings.TrimSpace(line)
-			if replaceExisting && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-				fields := strings.Fields(trimmed)
-				if len(fields) >= 3 && knownHostEntryMatches(fields[0], normalized) {
-					continue
-				}
-			}
-			kept = append(kept, line)
-		}
-	}
-	kept = append(kept, newLine)
-	content := strings.Join(kept, "\n") + "\n"
-
-	tmp := filePath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, filePath); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-func knownHostEntryMatches(hostsField, normalized string) bool {
-	for _, token := range strings.Split(hostsField, ",") {
-		if strings.TrimSpace(token) == normalized {
-			return true
-		}
-	}
-	return false
 }

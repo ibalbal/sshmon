@@ -13,6 +13,7 @@ struct HostDetailOperationsCard: View {
     /// Transport of the resolved connection target; `nil` when no SSH target is configured.
     let transport: MobileChannelTransport?
     var canStreamMetrics: Bool? = nil
+    var configurationError: String? = nil
     let isDemoMode: Bool
     let onStartStream: () -> Void
     let onStopStream: () -> Void
@@ -32,11 +33,14 @@ struct HostDetailOperationsCard: View {
 
     var body: some View {
         let sshStatusText: String = {
+            if let configurationError { return configurationError }
             if let transport {
                 return "\(transport.shortBadge) · 已就绪"
             }
             return "未配置 SSH 凭据"
         }()
+        let sshStatusColor = configurationError != nil ? MobilePalette.coral
+            : (hasConnectionTarget ? MobilePalette.pulse : MobilePalette.secondary)
 
         return VStack(spacing: 0) {
             DisclosureGroup(
@@ -94,7 +98,7 @@ struct HostDetailOperationsCard: View {
                             .frame(width: 6, height: 6)
                         Text(sshStatusText)
                             .font(MobileType.monoCaption)
-                            .foregroundStyle(hasConnectionTarget ? MobilePalette.pulse : MobilePalette.secondary)
+                            .foregroundStyle(sshStatusColor)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(MobilePalette.muted)

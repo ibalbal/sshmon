@@ -87,6 +87,7 @@ public struct InProcessSSHClient: Sendable {
         interaction: SSHInteraction? = nil,
         timeout: TimeInterval = 35
     ) async throws -> SSHConnectionProbeReport {
+        try SSHConfigurationValidator.validateJumpRoute(configuration)
         prepareKnownHosts(for: configuration)
         let bridge = startBridgeIfNeeded(configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: false)
         defer { bridge?.stop() }
@@ -122,6 +123,7 @@ public struct InProcessSSHClient: Sendable {
         interaction: SSHInteraction? = nil,
         timeout: TimeInterval = 35
     ) async throws -> SSHPublicKeyDeployResult {
+        try SSHConfigurationValidator.validateJumpRoute(configuration)
         prepareKnownHosts(for: configuration)
         let bridge = startBridgeIfNeeded(configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: false)
         defer { bridge?.stop() }
@@ -237,6 +239,7 @@ public struct InProcessSSHClient: Sendable {
         var payload: NativeSSHConnectionPayload?
         var bridge: PromptBridge?
         if let configuration {
+            try SSHConfigurationValidator.validateJumpRoute(configuration)
             prepareKnownHosts(for: configuration)
             bridge = startBridgeIfNeeded(configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: false)
             payload = NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore)
@@ -276,7 +279,8 @@ public struct InProcessSSHClient: Sendable {
     public func resetKnownHostSync(host: String, port: Int = 22, knownHostsPath: String? = nil) throws {
         struct Req: Encodable { var action = "resetKnownHost"; var host: String; var port: Int; var knownHostsPath: String? }
         let raw = backend.meshCall(requestJSON: try InProcessWireHelper.encodeJSON(Req(host: host, port: port, knownHostsPath: knownHostsPath)))
-        if let env = try? JSONDecoder().decode(InProcessBaseEnvelope.self, from: Data(raw.utf8)), env.ok == false {
+        let env = try JSONDecoder().decode(InProcessBaseEnvelope.self, from: Data(raw.utf8))
+        guard env.ok == true else {
             throw InProcessSSHError.bridgeError(env.error ?? "重置主机指纹失败")
         }
     }

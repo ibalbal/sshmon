@@ -1,6 +1,106 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "请选择一个已配置的跳板通道。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a configured SSH jump channel."
+          }
+        }
+      }
+    },
+    "所选跳板通道已不存在，请重新选择。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The selected SSH jump channel is missing. Choose another channel."
+          }
+        }
+      }
+    },
+    "iOS 当前只支持单级跳板，请选择没有上级跳板的通道。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS supports a single SSH jump. Choose a channel with no upstream jump."
+          }
+        }
+      }
+    },
+    "iOS 无法同时使用 SSH 跳板和组网通道，请重新选择连接通道。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS cannot combine an SSH jump with a mesh route. Choose a connection route."
+          }
+        }
+      }
+    },
+    "此跳板仍被主机使用，请先为关联主机改选通道。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A saved host uses this jump channel. Choose another channel for that host first."
+          }
+        }
+      }
+    },
+    "此跳板是其他通道的上级跳板，请先解除关联。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another channel uses this upstream jump. Remove that reference first."
+          }
+        }
+      }
+    },
+    "无法删除跳板通道" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could Not Delete Jump Channel"
+          }
+        }
+      }
+    },
+    "请重新选择通道" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a Connection Route"
+          }
+        }
+      }
+    },
+    "原跳板通道已不存在" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous Jump Channel Is Missing"
+          }
+        }
+      }
+    },
+    "主机连接通道当前不可用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The host's connection route is unavailable."
+          }
+        }
+      }
+    },
     "CPU" : {
       "localizations" : {
         "en" : {

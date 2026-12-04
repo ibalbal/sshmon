@@ -243,8 +243,12 @@ type DialOptions struct {
 	MeshSubnetDial func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error)
 	// MeshHostSSHDial opens a fail-closed Mesh HOST_SSH stream to peerNodeID's local loopback sshd.
 	MeshHostSSHDial func(ctx context.Context, peerNodeID string) (net.Conn, error)
-	// CustomHostKeyCallback overrides OpenSSH known_hosts file handling (used by iOS HostKeyTrustStore).
-	CustomHostKeyCallback func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error
+	// CustomHostKeyCallback overrides known_hosts handling with platform trust policy.
+	// Prompt-brokered implementations use the current dial context and a non-nil broker.
+	CustomHostKeyCallback func(
+		ctx context.Context, isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey,
+		broker *PromptBroker, promptSessionID string,
+	) error
 	// ExternalSign invokes platform hardware crypto (e.g. Apple Secure Enclave or FIDO2 bridge).
 	ExternalSign ExternalSignFunc
 	// Broker handles interactive host key, passphrase, password, 2FA/OTP, and externalSign prompts.
@@ -324,13 +328,8 @@ func HostSSHScopeKey(peerNodeID string) string {
 func EffectiveJumpChain(req ConnectionRequest) ([]JumpConfig, error) {
 	var chain []JumpConfig
 	if len(req.JumpChain) > 0 {
-		for _, hop := range req.JumpChain {
-			if strings.TrimSpace(hop.Host) == "" && strings.TrimSpace(hop.Username) == "" {
-				continue
-			}
-			chain = append(chain, hop)
-		}
-	} else if req.Jump != nil && strings.TrimSpace(req.Jump.Host) != "" {
+		chain = append([]JumpConfig(nil), req.JumpChain...)
+	} else if req.Jump != nil {
 		chain = []JumpConfig{*req.Jump}
 	}
 
@@ -383,14 +382,7 @@ func canonicalEndpointKey(host string, port int, user string, channelID string) 
 }
 
 func hasAnyJumpHop(req ConnectionRequest) bool {
-	if len(req.JumpChain) > 0 {
-		for _, h := range req.JumpChain {
-			if strings.TrimSpace(h.Host) != "" || strings.TrimSpace(h.Username) != "" {
-				return true
-			}
-		}
-	}
-	return req.Jump != nil && strings.TrimSpace(req.Jump.Host) != ""
+	return len(req.JumpChain) > 0 || req.Jump != nil
 }
 
 func validateHostAndUser(host, user string) error {

@@ -7,6 +7,7 @@ struct JumpChannelsSubpage: View {
     @State private var showingAddJump = false
     @State private var editingJump: SSHJumpChannel?
     @State private var pendingDeleteJump: SSHJumpChannel?
+    @State private var deleteError: String?
 
     var body: some View {
         Group {
@@ -51,7 +52,11 @@ struct JumpChannelsSubpage: View {
                             .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
-                                    pendingDeleteJump = jump
+                                    if let error = fleetStore.jumpChannelDeletionError(for: jump.id) {
+                                        deleteError = error
+                                    } else {
+                                        pendingDeleteJump = jump
+                                    }
                                 } label: {
                                     Label("删除", systemImage: "trash")
                                 }
@@ -96,10 +101,22 @@ struct JumpChannelsSubpage: View {
             presenting: pendingDeleteJump
         ) { jump in
             Button("删除「\(jump.displayName)」", role: .destructive) {
-                fleetStore.deleteJumpChannel(id: jump.id)
                 pendingDeleteJump = nil
+                do {
+                    try fleetStore.deleteJumpChannel(id: jump.id)
+                } catch {
+                    deleteError = error.localizedDescription
+                }
             }
             Button("取消", role: .cancel) { pendingDeleteJump = nil }
+        }
+        .alert("无法删除跳板通道", isPresented: Binding(
+            get: { deleteError != nil },
+            set: { if !$0 { deleteError = nil } }
+        )) {
+            Button("好", role: .cancel) { deleteError = nil }
+        } message: {
+            Text(deleteError ?? "")
         }
     }
 }
@@ -198,7 +215,8 @@ struct JumpChannelEditorSheet: View {
             port: portNum,
             username: username.trimmingCharacters(in: .whitespaces),
             authentication: auth,
-            identityFile: auth == .privateKey ? "keychain://inline" : ""
+            identityFile: auth == .privateKey ? "keychain://inline" : "",
+            parentJumpChannelID: existing?.parentJumpChannelID
         )
         do {
             try fleetStore.upsertJumpChannel(ch, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))

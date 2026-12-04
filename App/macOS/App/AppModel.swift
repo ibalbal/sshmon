@@ -10,7 +10,9 @@ import SSHMonShared
 @Observable
 final class AppModel {
     var servers: [ServerDefinition] = []
-    var jumpChannels: [SSHJumpChannel] = []
+    var jumpChannels: [SSHJumpChannel] = [] {
+        didSet { SSHJumpChannelRegistry.shared.replaceAll(jumpChannels) }
+    }
     var identities: [SSHIdentityProfile] = []
     var channelMessage = ""
     var selectedID: UUID?
@@ -112,6 +114,7 @@ final class AppModel {
            let saved = try? JSONDecoder().decode([SSHJumpChannel].self, from: data) {
             jumpChannels = saved
         }
+        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
         if !isDemo,
            let data = defaults.data(forKey: "ssh.identities.v1"),
            let saved = try? JSONDecoder().decode([SSHIdentityProfile].self, from: data) {

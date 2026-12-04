@@ -9,6 +9,7 @@ struct MobileTerminalWorkspaceView: View {
     @State private var showingNewConnectionSheet = false
     @State private var pendingPresentAfterSheet = false
     @State private var configuringHostSSHPeer: MeshPeerRuntimeStatus?
+    @State private var editingServer: ServerDefinition?
 
     private var recentTargets: [TerminalRecentTarget] {
         var resolved: [TerminalRecentTarget] = []
@@ -82,7 +83,7 @@ struct MobileTerminalWorkspaceView: View {
                             Section("最近连接") {
                                 ForEach(recentTargets) { target in
                                     TerminalRecentTargetRow(target: target) {
-                                        _ = model.openTerminalForHost(target.id)
+                                        openTerminalOrRepairConfiguration(target.id)
                                     }
                                 }
                             }
@@ -106,7 +107,7 @@ struct MobileTerminalWorkspaceView: View {
                             Section("本地 SSH 主机") {
                                 ForEach(fleetStore.localServers) { srv in
                                     TerminalLocalServerRow(server: srv) {
-                                        _ = model.openTerminalForHost(srv.id)
+                                        openTerminalOrRepairConfiguration(srv.id)
                                     }
                                 }
                             }
@@ -142,6 +143,9 @@ struct MobileTerminalWorkspaceView: View {
                     pendingPresentAfterSheet = true
                 }
             }
+            .sheet(item: $editingServer) { server in
+                ServerEditorSheet(existing: server)
+            }
             .sheet(item: $configuringHostSSHPeer) { peer in
                 ServerEditorSheet(
                     existing: nil,
@@ -150,6 +154,12 @@ struct MobileTerminalWorkspaceView: View {
                     prefillHostSSHPeerID: peer.node.id
                 )
             }
+        }
+    }
+
+    private func openTerminalOrRepairConfiguration(_ hostID: UUID) {
+        if !model.openTerminalForHost(hostID), fleetStore.connectionConfigurationError(for: hostID) != nil {
+            editingServer = fleetStore.localServers.first(where: { $0.id == hostID })
         }
     }
 }

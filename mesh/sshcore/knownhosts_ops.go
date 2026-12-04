@@ -2,12 +2,15 @@ package sshcore
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -20,53 +23,123 @@ type knownHostAddr string
 func (a knownHostAddr) Network() string { return "tcp" }
 func (a knownHostAddr) String() string  { return string(a) }
 
-// CheckKnownHostsFile checks whether key is trusted or changed for host:port in filePath
-// without touching ~/.ssh/known_hosts or spawning any external binary.
-func CheckKnownHostsFile(filePath, host string, port int, remote net.Addr, key ssh.PublicKey) (matched bool, changed bool) {
-	p := ExpandPath(filePath)
-	if p == "" || key == nil {
-		return false, false
-	}
-	st, err := os.Stat(p)
-	if err != nil || st.IsDir() {
-		return false, false
-	}
+// VerifyKnownHost checks the configured trust files. Only missing files or an
+// unknown key allow first-use trust. File, revocation, and certificate errors
+// are deliberate trust failures and must never reach a confirmation prompt.
+func VerifyKnownHost(host string, port int, remote net.Addr, key ssh.PublicKey, paths ...string) error {
 	hostPort := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(normalizePort(port)))
+	knownHostsMu.Lock()
+	defer knownHostsMu.Unlock()
+	return verifyKnownHostLocked(hostPort, remote, key, paths)
+}
+
+func verifyKnownHostLocked(hostPort string, remote net.Addr, key ssh.PublicKey, paths []string) error {
+	if key == nil {
+		return fmt.Errorf("%w: missing server public key", ErrHostTrustRejected)
+	}
+
+	var files []string
+	for _, path := range paths {
+		path = ExpandPath(path)
+		if path == "" {
+			continue
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%w: read known_hosts %s: %w", ErrHostTrustRejected, path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: known_hosts must be a regular file: %s", ErrHostTrustRejected, path)
+		}
+		files = append(files, path)
+	}
+
+	verify, err := knownhosts.New(files...)
+	if err != nil {
+		return fmt.Errorf("%w: load known_hosts: %w", ErrHostTrustRejected, err)
+	}
 	if remote == nil {
 		remote = knownHostAddr(hostPort)
-	} else if _, _, serr := net.SplitHostPort(remote.String()); serr != nil {
+	} else if _, _, err := net.SplitHostPort(remote.String()); err != nil {
 		remote = knownHostAddr(hostPort)
 	}
-
-	knownHostsMu.Lock()
-	cb, cbErr := knownhosts.New(p)
-	knownHostsMu.Unlock()
-	if cbErr != nil {
-		return false, false
+	if cert, ok := key.(*ssh.Certificate); ok {
+		// Check the keys as well as the certificate itself. The dependency's
+		// certificate revocation callback only checks the certificate blob.
+		for _, certKey := range []ssh.PublicKey{cert.Key, cert.SignatureKey} {
+			var revoked *knownhosts.RevokedError
+			if err := verify(hostPort, remote, certKey); errors.As(err, &revoked) {
+				return fmt.Errorf("%w: %w", ErrHostTrustRejected, err)
+			}
+		}
 	}
-	checkErr := cb(hostPort, remote, key)
-	if checkErr == nil {
-		return true, false
-	}
-	var keyErr *knownhosts.KeyError
-	if errors.As(checkErr, &keyErr) && len(keyErr.Want) > 0 {
-		return false, true
-	}
-	return false, false
-}
-
-// UpsertKnownHostLine persists key for host:port into filePath in OpenSSH known_hosts format.
-func UpsertKnownHostLine(filePath, host string, port int, key ssh.PublicKey, replaceExisting bool) error {
-	p := ExpandPath(filePath)
-	if p == "" || key == nil {
+	err = verify(hostPort, remote, key)
+	if err == nil {
 		return nil
 	}
-	hostPort := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(normalizePort(port)))
-	return upsertKnownHostLine(p, hostPort, key, replaceExisting)
+	var keyErr *knownhosts.KeyError
+	if errors.As(err, &keyErr) {
+		if len(keyErr.Want) > 0 {
+			return ErrHostKeyChanged
+		}
+		return ErrHostKeyUnknown
+	}
+	return fmt.Errorf("%w: %w", ErrHostTrustRejected, err)
 }
 
-// RemoveKnownHost removes all entries matching host:port (both plain and OpenSSH |1| hashed)
-// from an OpenSSH known_hosts file in pure Go with zero external subprocesses.
+// AcceptKnownHost persists a user-approved pin in primaryPath after verifying
+// that the current trust policy still permits it. A first-use approval cannot
+// replace a pin recorded by another connection while the prompt was open.
+func AcceptKnownHost(host string, port int, remote net.Addr, key ssh.PublicKey, allowChanged bool, primaryPath string, otherPaths ...string) error {
+	port = normalizePort(port)
+	host = strings.TrimSpace(host)
+	hostPort := net.JoinHostPort(host, strconv.Itoa(port))
+	primaryPath = ExpandPath(primaryPath)
+
+	knownHostsMu.Lock()
+	defer knownHostsMu.Unlock()
+	err := verifyKnownHostLocked(hostPort, remote, key, append([]string{primaryPath}, otherPaths...))
+	if err == nil {
+		return nil
+	}
+	changed := errors.Is(err, ErrHostKeyChanged)
+	if !errors.Is(err, ErrHostKeyUnknown) && !(changed && allowChanged) {
+		return err
+	}
+	if primaryPath == "" {
+		return nil
+	}
+	if err := upsertKnownHostLineLocked(primaryPath, host, port, key, changed); err != nil {
+		return fmt.Errorf("%w: persist known_hosts %s: %w", ErrHostTrustRejected, primaryPath, err)
+	}
+	return nil
+}
+
+func upsertKnownHostLineLocked(path, host string, port int, key ssh.PublicKey, replaceExisting bool) error {
+	hostPort := net.JoinHostPort(host, strconv.Itoa(port))
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	var targets []string
+	if replaceExisting {
+		targets = knownHostMatchTargets(host, port, hostPort)
+	}
+	kept, _, err := removeKnownHostPins(raw, targets)
+	if err != nil {
+		return err
+	}
+	kept = append(kept, knownhosts.Line([]string{hostPort}, key))
+	return writeKnownHosts(path, kept)
+}
+
+// RemoveKnownHost removes ordinary pins matching host:port from a known_hosts
+// file, including hashed pins. Host certificate authorities and revocations
+// are policy records, so a host trust reset leaves them intact.
 func RemoveKnownHost(filePath, host string, port int) (int, error) {
 	p := ExpandPath(filePath)
 	h := strings.TrimSpace(host)
@@ -81,97 +154,85 @@ func RemoveKnownHost(filePath, host string, port int) (int, error) {
 	defer knownHostsMu.Unlock()
 
 	raw, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return 0, nil
-		}
 		return 0, err
+	}
+
+	kept, removed, err := removeKnownHostPins(raw, targets)
+	if err != nil || removed == 0 {
+		return 0, err
+	}
+	if err := writeKnownHosts(p, kept); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
+func removeKnownHostPins(raw []byte, targets []string) ([]string, int, error) {
+	var kept []string
+	removed := 0
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line, count := removeKnownHostLinePins(sc.Text(), targets)
+		removed += count
+		if count == 0 || line != "" {
+			kept = append(kept, line)
+		}
+	}
+	return kept, removed, sc.Err()
+}
+
+func removeKnownHostLinePins(line string, targets []string) (string, int) {
+	trimmed := strings.TrimSpace(line)
+	if len(targets) == 0 || trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "@") {
+		return line, 0
+	}
+	sep := strings.IndexAny(trimmed, " \t")
+	if sep <= 0 {
+		return line, 0
 	}
 
 	var kept []string
 	removed := 0
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			kept = append(kept, line)
-			continue
+	for _, token := range strings.Split(trimmed[:sep], ",") {
+		if knownHostTokenMatchesAny(token, targets) {
+			removed++
+		} else {
+			kept = append(kept, token)
 		}
-
-		// Preserve leading @marker (e.g. @cert-authority / @revoked) if present.
-		marker := ""
-		rest := trimmed
-		if strings.HasPrefix(rest, "@") {
-			sp := strings.IndexAny(rest, " \t")
-			if sp <= 0 {
-				kept = append(kept, line)
-				continue
-			}
-			marker = rest[:sp]
-			rest = strings.TrimSpace(rest[sp:])
-		}
-
-		sp := strings.IndexAny(rest, " \t")
-		if sp <= 0 {
-			kept = append(kept, line)
-			continue
-		}
-		hostsField := rest[:sp]
-		tail := rest[sp:]
-
-		tokens := strings.Split(hostsField, ",")
-		var remain []string
-		lineRemoved := 0
-		for _, tok := range tokens {
-			t := strings.TrimSpace(tok)
-			if t == "" {
-				continue
-			}
-			if knownHostTokenMatchesAny(t, targets) {
-				lineRemoved++
-				continue
-			}
-			remain = append(remain, t)
-		}
-		if lineRemoved == 0 {
-			kept = append(kept, line)
-			continue
-		}
-		removed += lineRemoved
-		if len(remain) > 0 {
-			if marker != "" {
-				kept = append(kept, marker+" "+strings.Join(remain, ",")+tail)
-			} else {
-				kept = append(kept, strings.Join(remain, ",")+tail)
-			}
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return 0, err
 	}
 	if removed == 0 {
-		return 0, nil
+		return line, 0
 	}
+	if len(kept) == 0 {
+		return "", removed
+	}
+	return strings.Join(kept, ",") + trimmed[sep:], removed
+}
 
-	content := ""
-	if len(kept) > 0 {
-		content = strings.Join(kept, "\n") + "\n"
+func writeKnownHosts(path string, lines []string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
-		return 0, err
+	tmp, err := os.CreateTemp(dir, ".sshmon-known-hosts-*")
+	if err != nil {
+		return err
 	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
+	defer os.Remove(tmp.Name())
+	content := strings.Join(lines, "\n")
+	if len(lines) > 0 {
+		content += "\n"
 	}
-	if err := os.Rename(tmp, p); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
+	_, writeErr := tmp.WriteString(content)
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
+		return err
 	}
-	return removed, nil
+	return os.Rename(tmp.Name(), path)
 }
 
 func knownHostMatchTargets(host string, port int, hostPort string) []string {

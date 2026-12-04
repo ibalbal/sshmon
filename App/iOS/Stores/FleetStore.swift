@@ -84,6 +84,7 @@ public final class FleetStore {
     public func configureForPreview(
         cloudHosts: [HostSnapshot] = [],
         localServers: [ServerDefinition]? = nil,
+        jumpChannels: [SSHJumpChannel]? = nil,
         isDemoMode: Bool = false,
         hasCompletedInitialPoll: Bool = true,
         pollError: String = "",
@@ -94,6 +95,9 @@ public final class FleetStore {
         self.cloudHosts = cloudHosts
         if let localServers {
             self.localServers = localServers
+        }
+        if let jumpChannels {
+            self.jumpChannels = jumpChannels
         }
         self.isDemoMode = isDemoMode
         self.hasCompletedInitialPoll = hasCompletedInitialPoll
@@ -397,6 +401,7 @@ public final class FleetStore {
     }
 
     public func upsertServer(_ server: ServerDefinition, secrets: MobileKeychainStore.StoredSSHSecrets) throws {
+        _ = try configuredJumpChannel(for: server)
         try MobileKeychainStore.shared.saveServerSecrets(secrets, serverID: server.id)
         if let idx = localServers.firstIndex(where: { $0.id == server.id }) { localServers[idx] = server }
         else { localServers.append(server) }
@@ -436,7 +441,20 @@ public final class FleetStore {
         saveLocalConfigurations()
     }
 
-    public func deleteJumpChannel(id: UUID) {
+    func jumpChannelDeletionError(for id: UUID) -> String? {
+        if localServers.contains(where: { $0.jumpChannelID == id }) {
+            return String(localized: "此跳板仍被主机使用，请先为关联主机改选通道。")
+        }
+        if jumpChannels.contains(where: { $0.id != id && $0.parentJumpChannelID == id }) {
+            return String(localized: "此跳板是其他通道的上级跳板，请先解除关联。")
+        }
+        return nil
+    }
+
+    public func deleteJumpChannel(id: UUID) throws {
+        if let message = jumpChannelDeletionError(for: id) {
+            throw MobileBridgeError.message(message)
+        }
         jumpChannels.removeAll { $0.id == id }
         MobileKeychainStore.shared.deleteJumpSecrets(jumpID: id)
         saveLocalConfigurations()

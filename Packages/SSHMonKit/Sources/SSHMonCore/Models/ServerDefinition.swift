@@ -329,13 +329,7 @@ extension ServerDefinition {
             } else if let jumpHost {
                 pool.append(jumpHost)
             }
-            if let chain = try? SSHJumpChannel.resolveChain(leafID: jumpID, channels: pool), !chain.isEmpty {
-                resolvedChain = chain
-            } else if let jumpHost {
-                resolvedChain = [jumpHost]
-            } else {
-                resolvedChain = []
-            }
+            resolvedChain = (try? SSHJumpChannel.resolveChain(leafID: jumpID, channels: pool)) ?? []
         } else if let jumpHost {
             resolvedChain = [jumpHost]
         } else {
@@ -372,7 +366,6 @@ extension ServerDefinition {
             persistentSessionName: persistentSessionName.isEmpty ? nil : persistentSessionName
         )
         result.jumpChannelID = jumpChannelID
-        result.jumpHost = jumpHost ?? resolvedChain.last
         result.peerRouteMode = (peerNodeID != nil && !isPeerSelfHost) ? peerRouteMode : .subnet
         return result
     }

@@ -163,7 +163,7 @@ func (m *BridgeManager) OpenSFTPFD(reqJSON string) (int32, error) {
 		defer m.sshPrompts().CancelSession(promptSID)
 	}
 
-	pc, err := m.sshPool().Acquire(dialCtx, connReq, m.buildMobileSSHCoreDialOpts(dialCtx, eng, connReq, promptSID))
+	pc, err := m.sshPool().Acquire(dialCtx, connReq, m.buildMobileSSHCoreDialOpts(eng, connReq, promptSID))
 	if err != nil {
 		return -1, err
 	}

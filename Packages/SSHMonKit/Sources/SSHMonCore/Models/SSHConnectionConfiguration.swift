@@ -223,6 +223,21 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
 
 public enum SSHConfigurationValidator {
     public static func validate(_ value: SSHConnectionConfiguration) throws {
+        try validateJumpRoute(value)
+
+        if let peerNodeID = value.peerNodeID {
+            guard MeshNodeIDValidator.isValid(peerNodeID) else {
+                throw SSHError.invalidConfiguration("组网节点标识格式无效。")
+            }
+            guard let username = value.username, !username.isEmpty else {
+                throw SSHError.invalidConfiguration("通过组网设备连接时请输入目标服务器用户名。")
+            }
+        }
+
+        try validateSingleHopEndpoint(value)
+    }
+
+    package static func validateJumpRoute(_ value: SSHConnectionConfiguration) throws {
         let hops = value.effectiveJumpChain
         if let id = value.jumpChannelID {
             guard let leaf = hops.last, leaf.id == id else {
@@ -239,8 +254,8 @@ public enum SSHConfigurationValidator {
                 guard seenIDs.insert(hop.id).inserted else {
                     throw SSHError.invalidConfiguration("跳板通道存在循环引用（\(hop.displayName)）。")
                 }
-                if let expectedParent = hop.parentJumpChannelID, idx > 0 {
-                    guard hops[idx - 1].id == expectedParent else {
+                if let expectedParent = hop.parentJumpChannelID {
+                    guard idx > 0, hops[idx - 1].id == expectedParent else {
                         throw SSHError.invalidConfiguration("多级跳板通道顺序与上级跳板配置不一致。")
                     }
                 }
@@ -249,17 +264,6 @@ public enum SSHConfigurationValidator {
         } else if !hops.isEmpty {
             throw SSHError.invalidConfiguration("跳板通道标识不匹配。")
         }
-
-        if let peerNodeID = value.peerNodeID {
-            guard MeshNodeIDValidator.isValid(peerNodeID) else {
-                throw SSHError.invalidConfiguration("组网节点标识格式无效。")
-            }
-            guard let username = value.username, !username.isEmpty else {
-                throw SSHError.invalidConfiguration("通过组网设备连接时请输入目标服务器用户名。")
-            }
-        }
-
-        try validateSingleHopEndpoint(value)
     }
 
     private static func validateSingleHopEndpoint(_ value: SSHConnectionConfiguration) throws {

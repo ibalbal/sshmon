@@ -161,7 +161,7 @@ extension AppModel {
         guard !isUpdatingServers, !isShuttingDown else { return }
         isUpdatingServers = true
         Task {
-            let attached = servers.filter { $0.jumpChannelID == channel.id }
+            let attached = serversUsingJumpChannel(channel.id)
             for server in attached {
                 discardTerminal(for: server.id)
                 await connections[server.id]?.shutdown()
@@ -190,7 +190,16 @@ extension AppModel {
     }
 
     func channelUseCount(_ id: UUID) -> Int {
-        servers.filter { $0.jumpChannelID == id }.count
+        serversUsingJumpChannel(id).count
+    }
+
+    private func serversUsingJumpChannel(_ id: UUID) -> [ServerDefinition] {
+        servers.filter { server in
+            guard let leafID = server.jumpChannelID else { return false }
+            if leafID == id { return true }
+            let chain = try? SSHJumpChannel.resolveChain(leafID: leafID, channels: jumpChannels)
+            return chain?.contains { $0.id == id } == true
+        }
     }
 
     func saveJumpChannel(_ channel: SSHJumpChannel) {
@@ -198,7 +207,7 @@ extension AppModel {
         if let error = channel.validationMessage { channelMessage = error; return }
         isUpdatingServers = true
         Task {
-            let attached = servers.filter { $0.jumpChannelID == channel.id }
+            let attached = serversUsingJumpChannel(channel.id)
             for server in attached {
                 pendingPasswords.discard(for: server.id)
                 pendingPasswordsRevision &+= 1
@@ -222,7 +231,7 @@ extension AppModel {
         guard !isUpdatingServers, !isShuttingDown else { return }
         isUpdatingServers = true
         Task {
-            let attached = servers.filter { $0.jumpChannelID == channel.id }
+            let attached = serversUsingJumpChannel(channel.id)
             for server in attached {
                 discardTerminal(for: server.id)
                 await connections[server.id]?.shutdown()
@@ -242,6 +251,10 @@ extension AppModel {
 
     func deleteJumpChannel(_ channel: SSHJumpChannel) {
         guard !isUpdatingServers, !isShuttingDown else { return }
+        guard !jumpChannels.contains(where: { $0.parentJumpChannelID == channel.id }) else {
+            channelMessage = "请先为依赖此通道的跳板改选上级跳板，再删除。"
+            return
+        }
         guard channelUseCount(channel.id) == 0 else {
             channelMessage = "请先为关联服务器改选其他通道，再删除。"
             return

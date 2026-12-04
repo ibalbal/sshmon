@@ -322,6 +322,7 @@ public final class MobileAppModel {
 
     @discardableResult
     public func openTerminalForHost(_ hostID: UUID, presentImmediately: Bool = true) -> Bool {
+        guard fleetStore.connectionConfigurationError(for: hostID) == nil else { return false }
         let opened = terminalStore.openSessionForHost(
             hostID,
             resolvedTarget: resolveConnectionTarget(for: hostID),

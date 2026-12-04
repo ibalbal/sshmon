@@ -59,7 +59,7 @@ public enum SSHKnownHostsStore {
                 .appendingPathComponent(".ssh/known_hosts")
             if FileManager.default.fileExists(atPath: userKnownHosts.path) {
                 // Only remove the exact requested host/alias entries.
-                try? removeEntries(targets: targets, in: userKnownHosts)
+                try removeEntries(targets: targets, in: userKnownHosts)
             }
         }
     }
@@ -77,8 +77,11 @@ public enum SSHKnownHostsStore {
             keygen.standardOutput = FileHandle.nullDevice
             keygen.standardError = FileHandle.nullDevice
             keygen.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
-            try? keygen.run()
+            try keygen.run()
             keygen.waitUntilExit()
+            guard keygen.terminationStatus == 0 else {
+                throw SSHError.localPreparationFailed("无法更新 known_hosts 文件。")
+            }
         }
         // ssh-keygen -R leaves a .old backup file next to the target; remove only our appFile backup.
         if fileURL.lastPathComponent == "known_hosts" && fileURL.path.contains("/SSHMon/") {
@@ -131,7 +134,8 @@ public enum SSHKnownHostsStore {
         for line in rawContent.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let str = String(line)
             let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") {
+            // A user pin reset does not modify host CA or revocation policy.
+            if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix("@") {
                 keptLines.append(str)
                 continue
             }

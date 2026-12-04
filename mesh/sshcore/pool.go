@@ -574,15 +574,16 @@ type poolEntry struct {
 	lane        string
 	dialed      *dialedSSH
 
-	mu          sync.Mutex
-	refCount    int
-	idleTimer   *time.Timer
-	activeProbe *keepaliveProbe
-	closed      bool
-	lastAliveNs atomic.Int64
-	stopKeep    chan struct{}
-	closedCh    chan struct{}
-	closeOnce   sync.Once
+	mu             sync.Mutex
+	refCount       int
+	idleTimer      *time.Timer
+	idleGeneration uint64
+	activeProbe    *keepaliveProbe
+	closed         bool
+	lastAliveNs    atomic.Int64
+	stopKeep       chan struct{}
+	closedCh       chan struct{}
+	closeOnce      sync.Once
 
 	localeMu  sync.Mutex
 	localeMap map[string]RemoteLocalePlan
@@ -917,11 +918,7 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJum
 						p.releaseEntry(entry)
 						continue
 					}
-					entry.mu.Lock()
-					soleRef := entry.refCount == 1
-					entry.mu.Unlock()
-					if soleRef {
-						p.evictEntry(entry)
+					if p.evictAfterProbeTimeout(entry) {
 						p.releaseEntry(entry)
 						continue
 					}
@@ -996,6 +993,10 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJum
 // ActiveClient returns a ref-counted handle to an existing active connection for serverID without dialing,
 // preferring latency-sensitive interactive lane connections over bulk SFTP connections.
 func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
+	return p.activeClientWithFingerprint(serverID, "")
+}
+
+func (p *Pool) activeClientWithFingerprint(serverID, fingerprint string) (*PooledClient, bool) {
 	sid := strings.TrimSpace(serverID)
 	if sid == "" {
 		return nil, false
@@ -1005,7 +1006,10 @@ func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
 	set := p.byServer[sid]
 	var chosen *poolEntry
 	chosenRefs := 0
-	for _, entry := range set {
+	for key, entry := range set {
+		if fingerprint != "" && key != fingerprint {
+			continue
+		}
 		entry.mu.Lock()
 		isClosed := entry.closed
 		refs := entry.refCount
@@ -1115,37 +1119,76 @@ func (p *Pool) Close() {
 
 func (p *Pool) releaseEntry(entry *poolEntry) {
 	p.mu.Lock()
-	ttl := p.idleTTL
-	p.mu.Unlock()
-
 	entry.mu.Lock()
 	if entry.refCount > 0 {
 		entry.refCount--
 	}
-	shouldStartIdle := entry.refCount == 0 && !entry.closed
-	if shouldStartIdle {
-		if ttl <= 0 {
-			entry.mu.Unlock()
-			p.evictEntry(entry)
-			return
-		}
+	idle := entry.refCount == 0 && !entry.closed && p.entries[entry.fingerprint] == entry
+	closeNow := idle && p.idleTTL == 0
+	if closeNow {
+		p.removeEntryLocked(entry)
+	} else if idle {
 		if entry.idleTimer != nil {
 			entry.idleTimer.Stop()
 		}
-		entry.idleTimer = time.AfterFunc(ttl, func() {
-			entry.mu.Lock()
-			stillIdle := entry.refCount == 0 && !entry.closed
-			entry.mu.Unlock()
-			if stillIdle {
-				p.evictEntry(entry)
-			}
+		entry.idleGeneration++
+		generation := entry.idleGeneration
+		entry.idleTimer = time.AfterFunc(p.idleTTL, func() {
+			p.expireIdleEntry(entry, generation)
 		})
 	}
 	entry.mu.Unlock()
+	p.mu.Unlock()
+
+	if closeNow {
+		entry.closeUnderlying()
+	}
+}
+
+func (p *Pool) expireIdleEntry(entry *poolEntry, generation uint64) {
+	p.mu.Lock()
+	entry.mu.Lock()
+	// A stopped timer may already be running. Only the current idle period can expire the entry.
+	expired := entry.refCount == 0 && entry.idleGeneration == generation && p.entries[entry.fingerprint] == entry
+	if expired {
+		p.removeEntryLocked(entry)
+	}
+	entry.mu.Unlock()
+	p.mu.Unlock()
+
+	if expired {
+		entry.closeUnderlying()
+	}
+}
+
+func (p *Pool) evictAfterProbeTimeout(entry *poolEntry) bool {
+	p.mu.Lock()
+	entry.mu.Lock()
+	// A timeout alone only warrants eviction while the probing caller is the sole borrower.
+	unshared := entry.refCount == 1 && p.entries[entry.fingerprint] == entry
+	if unshared {
+		p.removeEntryLocked(entry)
+	}
+	entry.mu.Unlock()
+	p.mu.Unlock()
+
+	if unshared {
+		entry.closeUnderlying()
+	}
+	return unshared
 }
 
 func (p *Pool) evictEntry(entry *poolEntry) {
 	p.mu.Lock()
+	p.removeEntryLocked(entry)
+	p.mu.Unlock()
+
+	entry.closeUnderlying()
+}
+
+// removeEntryLocked detaches the connection from both indexes while p.mu is held.
+// Close the transport after unlocking because it may release an upstream jump lease.
+func (p *Pool) removeEntryLocked(entry *poolEntry) {
 	if cur, ok := p.entries[entry.fingerprint]; ok && cur == entry {
 		delete(p.entries, entry.fingerprint)
 	}
@@ -1157,9 +1200,6 @@ func (p *Pool) evictEntry(entry *poolEntry) {
 			delete(p.byServer, entry.serverKey)
 		}
 	}
-	p.mu.Unlock()
-
-	entry.closeUnderlying()
 }
 
 func (p *Pool) keepaliveLoop(entry *poolEntry, interval, timeout time.Duration, maxMissed int) {

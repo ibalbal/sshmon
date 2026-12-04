@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 	"sshmon/mesh/netd"
+	"sshmon/mesh/sshcore"
 )
 
 var (
@@ -124,6 +126,31 @@ func (s *HostKeyTrustStore) Trust(scopeKey, target, keyType, fingerprint string)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveKeyLocked(scopeKey, target, keyType, fingerprint)
+}
+
+// rememberApprovedKey binds a prompt approval to the pin observed before it
+// opened. The file policy is rechecked while competing pin writes are blocked.
+func (s *HostKeyTrustStore) rememberApprovedKey(scopeKey, target, keyType, fingerprint string, previous TrustedHostKey, verify func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.keys[scopeKey]
+	if current != previous && current.Fingerprint != fingerprint {
+		return fmt.Errorf("%w: %s", sshcore.ErrHostKeyChanged, target)
+	}
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
+	if current.Fingerprint == fingerprint {
+		return nil
+	}
+	return s.saveKeyLocked(scopeKey, target, keyType, fingerprint)
+}
+
+func (s *HostKeyTrustStore) saveKeyLocked(scopeKey, target, keyType, fingerprint string) error {
+	existing, found := s.keys[scopeKey]
 	s.keys[scopeKey] = TrustedHostKey{
 		ScopeKey:    scopeKey,
 		Target:      strings.TrimSpace(target),
@@ -131,15 +158,31 @@ func (s *HostKeyTrustStore) Trust(scopeKey, target, keyType, fingerprint string)
 		Fingerprint: fingerprint,
 		TrustedAt:   time.Now().UTC(),
 	}
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		if found {
+			s.keys[scopeKey] = existing
+		} else {
+			delete(s.keys, scopeKey)
+		}
+		return fmt.Errorf("%w: save host key: %w", sshcore.ErrHostTrustRejected, err)
+	}
+	return nil
 }
 
 func (s *HostKeyTrustStore) Reset(scopeKey string) error {
 	scopeKey = strings.TrimSpace(scopeKey)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	existing, found := s.keys[scopeKey]
+	if !found {
+		return nil
+	}
 	delete(s.keys, scopeKey)
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.keys[scopeKey] = existing
+		return err
+	}
+	return nil
 }
 
 // ResetByHostPort removes all trusted host keys matching host:port across direct, jump, and peer scopes.
@@ -160,19 +203,25 @@ func (s *HostKeyTrustStore) ResetByHostPort(host string, port int) (int, error) 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	removed := 0
+	removed := make(map[string]TrustedHostKey)
 	for k, v := range s.keys {
 		if strings.HasSuffix(strings.ToLower(k), suffix) ||
 			strings.EqualFold(strings.TrimSpace(v.Target), target) ||
 			(hostSSHScope != "" && (strings.EqualFold(k, hostSSHScope) || strings.EqualFold(strings.TrimSpace(v.Target), hostSSHScope))) {
 			delete(s.keys, k)
-			removed++
+			removed[k] = v
 		}
 	}
-	if removed == 0 {
+	if len(removed) == 0 {
 		return 0, nil
 	}
-	return removed, s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		for k, v := range removed {
+			s.keys[k] = v
+		}
+		return 0, err
+	}
+	return len(removed), nil
 }
 
 func (s *HostKeyTrustStore) List() []TrustedHostKey {
@@ -219,6 +268,19 @@ func MakeScopeKey(transport TransportMode, viaID, host string, port int) string 
 // Callback builds a strict ssh.HostKeyCallback backed by this store and an optional interactive prompt.
 func (s *HostKeyTrustStore) Callback(scopeKey, target string, isJumpHost bool, prompt HostKeyPromptFunc) ssh.HostKeyCallback {
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		host, portText, err := net.SplitHostPort(hostname)
+		if err != nil {
+			return fmt.Errorf("%w: %w", sshcore.ErrHostTrustRejected, err)
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil {
+			return fmt.Errorf("%w: %w", sshcore.ErrHostTrustRejected, err)
+		}
+		// This legacy mobile path has pins but no configured host CA files.
+		// A certificate rejected by the verifier must not become a raw pin.
+		if err := sshcore.VerifyKnownHost(host, port, remote, key); err != nil && !errors.Is(err, sshcore.ErrHostKeyUnknown) {
+			return err
+		}
 		fp := ssh.FingerprintSHA256(key)
 		kt := key.Type()
 		dispTarget := strings.TrimSpace(target)
@@ -261,6 +323,6 @@ func (s *HostKeyTrustStore) Callback(scopeKey, target string, isJumpHost bool, p
 			}
 			return fmt.Errorf("%w: %s", ErrHostTrustFailed, dispTarget)
 		}
-		return s.Trust(scopeKey, dispTarget, kt, fp)
+		return s.rememberApprovedKey(scopeKey, dispTarget, kt, fp, existing, nil)
 	}
 }

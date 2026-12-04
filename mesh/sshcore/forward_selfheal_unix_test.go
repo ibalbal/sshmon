@@ -357,7 +357,7 @@ func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
 			}
 			return vnet.Dial(ctx, net.JoinHostPort(sHost, strconv.Itoa(sPort)))
 		},
-		CustomHostKeyCallback: func(_ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey) error {
+		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
 			return nil
 		},
 	}

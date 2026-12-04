@@ -136,6 +136,13 @@ func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
 	if !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("expected self-loop jump chain to fail with ErrInvalidRequest, got %v", err)
 	}
+	_, err = EffectiveJumpChain(ConnectionRequest{
+		Host: "192.0.2.30", Port: 22, Username: "ops",
+		JumpChain: []JumpConfig{{}, {Host: "192.0.2.20", Username: "bastion"}},
+	})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected incomplete jump chain to be rejected, got %v", err)
+	}
 
 	meshVNet := newMemNet()
 	hop1 := startTestSSHServer(t, meshVNet, "j1", "p1", "", nil)
@@ -155,7 +162,7 @@ func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
 			meshDialCalls.Add(1)
 			return meshVNet.Dial(ctx, targetAddr)
 		},
-		CustomHostKeyCallback: func(_ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey) error {
+		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
 			return nil
 		},
 	}

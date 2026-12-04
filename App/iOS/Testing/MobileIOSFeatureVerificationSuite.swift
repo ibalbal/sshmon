@@ -236,6 +236,67 @@ public enum MobileIOSFeatureVerificationSuite {
             }
         }
 
+        check("Saved SSH routes require a supported configured jump channel") {
+            let parent = SSHJumpChannel(host: "bastion.example.invalid", username: "ops")
+            let child = SSHJumpChannel(
+                host: "nested.example.invalid", username: "ops", parentJumpChannelID: parent.id
+            )
+            let direct = ServerDefinition(host: "direct.example.invalid", username: "ops")
+            let singleHop = ServerDefinition(
+                host: "internal.example.invalid", username: "ops", jumpChannelID: parent.id
+            )
+            let missing = ServerDefinition(
+                host: "missing.example.invalid", username: "ops", jumpChannelID: UUID()
+            )
+            let nested = ServerDefinition(
+                host: "nested-target.example.invalid", username: "ops", jumpChannelID: child.id
+            )
+            let mixed = ServerDefinition(
+                host: "mesh-target.example.invalid", username: "ops",
+                jumpChannelID: parent.id, peerNodeID: "test-mesh-peer"
+            )
+            let store = FleetStore()
+            store.configureForPreview(
+                localServers: [direct, singleHop, missing, nested, mixed],
+                jumpChannels: [parent, child],
+                isDemoMode: store.isDemoMode
+            )
+            let daemon = MeshDaemonStatus()
+            guard store.resolveConnectionTarget(for: direct.id, daemonStatus: daemon)?.transport == .direct,
+                  let jump = store.resolveConnectionTarget(for: singleHop.id, daemonStatus: daemon),
+                  jump.transport == .jump, jump.sshConfig.jump?.id == parent.id.uuidString,
+                  MobileBridgeClient.makeNativeConnectionPayload(from: jump.sshConfig).jump?.id == parent.id.uuidString else {
+                throw TestFailure("Expected direct and single-hop routes to resolve")
+            }
+            for server in [missing, nested, mixed] {
+                guard store.resolveConnectionTarget(for: server.id, daemonStatus: daemon) == nil,
+                      store.resolveConnectionTarget(for: server.id, daemonStatus: daemon, purpose: .metrics) == nil,
+                      store.connectionConfigurationError(for: server.id) != nil else {
+                    throw TestFailure("Expected a route diagnostic for unsupported jump configuration")
+                }
+            }
+        }
+
+        check("SSH jump deletion protects saved host and upstream references") {
+            let referenced = SSHJumpChannel(host: "referenced.example.invalid", username: "ops")
+            let upstream = SSHJumpChannel(host: "upstream.example.invalid", username: "ops")
+            let child = SSHJumpChannel(
+                host: "child.example.invalid", username: "ops", parentJumpChannelID: upstream.id
+            )
+            let server = ServerDefinition(
+                host: "internal.example.invalid", username: "ops", jumpChannelID: referenced.id
+            )
+            let store = FleetStore()
+            store.configureForPreview(
+                localServers: [server], jumpChannels: [referenced, upstream, child], isDemoMode: store.isDemoMode
+            )
+            guard store.jumpChannelDeletionError(for: referenced.id) != nil,
+                  store.jumpChannelDeletionError(for: upstream.id) != nil,
+                  store.jumpChannelDeletionError(for: child.id) == nil else {
+                throw TestFailure("Expected deletion to check saved host and upstream references")
+            }
+        }
+
         await runProtocolAndLifecycleChecks(check: check, checkAsync: checkAsync)
         return Report(passed: passed, failed: failures)
     }

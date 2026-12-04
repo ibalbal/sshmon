@@ -138,7 +138,6 @@ extension AppModel {
         var skipped = 0
         var keysImported = 0
 
-        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
         let plan = SSHConfigImporter.synthesizeImportPlan(
             entries: entries,
             selectedAliases: Set(chosen.map(\.alias)),
@@ -172,7 +171,6 @@ extension AppModel {
             addedJumps = true
         }
         if addedJumps {
-            SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
             persistJumpChannels()
         }
 

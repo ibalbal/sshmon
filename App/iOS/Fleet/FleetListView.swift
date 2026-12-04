@@ -120,7 +120,11 @@ struct FleetDashboardView: View {
                     ServerEditorSheet(existing: srv)
                 }
                 .sheet(item: $prefillConfigHost) { host in
-                    ServerEditorSheet(existing: nil, prefillID: host.hostID, prefillName: host.name)
+                    ServerEditorSheet(
+                        existing: fleetStore.localServers.first(where: { $0.id == host.hostID }),
+                        prefillID: host.hostID,
+                        prefillName: host.name
+                    )
                 }
                 .sheet(item: $sharingText) { item in
                     ActivityShareSheet(items: [item.text])

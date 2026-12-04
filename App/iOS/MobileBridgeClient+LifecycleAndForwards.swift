@@ -134,17 +134,7 @@ extension MobileBridgeClient {
     // MARK: - SSH Port Forwards (`-L`, `-R`, `-D`) & Zero-SSHD Mesh Local Forwards
 
     public static func makeNativeConnectionPayload(from ssh: MobileBridgeSSHConfig) -> MobileNativeSSHConnectionPayload {
-        let jumpPayload: MobileNativeSSHJumpPayload? = ssh.jump.map { j in
-            MobileNativeSSHJumpPayload(
-                host: j.host,
-                port: j.port,
-                username: j.auth.username,
-                authMethod: j.auth.method,
-                password: j.auth.password,
-                privateKeyPEM: j.auth.privateKeyPem,
-                passphrase: j.auth.passphrase
-            )
-        }
+        let jumpPayload = ssh.jump.map(MobileNativeSSHJumpPayload.init(endpoint:))
         return MobileNativeSSHConnectionPayload(
             serverId: ssh.identifier,
             host: ssh.host,

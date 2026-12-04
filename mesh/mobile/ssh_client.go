@@ -341,7 +341,7 @@ func ConnectSSHWithPoolDialers(
 		DirectDial: func(dctx context.Context, addr string) (net.Conn, error) {
 			return dialTCP(dctx, addr, timeout)
 		},
-		CustomHostKeyCallback: func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error {
+		CustomHostKeyCallback: func(_ context.Context, isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey, _ *sshcore.PromptBroker, _ string) error {
 			targetAddr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", normalizePort(port)))
 			var scopeKey string
 			if isJump {

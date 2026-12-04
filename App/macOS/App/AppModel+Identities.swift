@@ -357,7 +357,6 @@ extension AppModel {
             jumpProbeStore.states[prepared.id] = .reachable(rttMs: report.totalMs, report: report, testedAt: Date())
             return report
         }
-        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
         if LocalNetworkPermissionService.isPrivateLANHost(prepared.host) { LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded() }
         var poolWithPrepared = jumpChannels
         if let idx = poolWithPrepared.firstIndex(where: { $0.id == prepared.id }) { poolWithPrepared[idx] = prepared } else { poolWithPrepared.append(prepared) }
@@ -427,7 +426,7 @@ extension AppModel {
             jumpChannels[idx].identityAgent = identity.identityAgent
             jChanged = true
         }
-        if jChanged { SSHJumpChannelRegistry.shared.replaceAll(jumpChannels); persistJumpChannels() }
+        if jChanged { persistJumpChannels() }
     }
 
     private func generateRawEd25519KeyPair(tagSource: String, fallbackShortID: String) async throws -> GeneratedSSHKeyInfo {
@@ -449,7 +448,6 @@ extension AppModel {
     }
 
     func buildServerTopology(draft: ServerDefinition, report: SSHConnectionProbeReport?, isTesting: Bool, liveRTTMillis: Int? = nil) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
-        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
         let peerSummary: SSHTopologyModelBuilder.MeshPeerTopologySummary? = draft.peerNodeID.flatMap { peerID in
             guard let peer = meshController.peer(for: peerID) else { return nil }
             return SSHTopologyModelBuilder.MeshPeerTopologySummary(
@@ -474,7 +472,6 @@ extension AppModel {
     }
 
     func buildJumpEditorTopology(draft: SSHJumpChannel, boundCount: Int, report: SSHConnectionProbeReport?, isTesting: Bool) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
-        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
         return SSHTopologyModelBuilder.buildJumpEditorTopology(
             draft: draft,
             allChannels: jumpChannels,

@@ -165,6 +165,8 @@ final class InProcessSSHBackendTests: XCTestCase {
         let khSeed = """
         [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaPlain
         \(hashedHost) ssh-ed25519 AAAAC3NzaHashed
+        @revoked [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaRevoked
+        @cert-authority [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaAuthority
         keep.example.com ssh-ed25519 AAAAC3NzaKeep
         """
         try Data(khSeed.utf8).write(to: khURL)
@@ -172,8 +174,10 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertEqual(mock.lastActionPayload("resetKnownHost")?["host"] as? String, "10.0.0.42")
         XCTAssertEqual(mock.lastActionPayload("resetKnownHost")?["port"] as? Int, 2222)
         let remaining = try String(contentsOf: khURL, encoding: .utf8)
-        XCTAssertFalse(remaining.contains("10.0.0.42"))
+        XCTAssertFalse(remaining.contains("AAAAC3NzaPlain"))
         XCTAssertFalse(remaining.contains("AAAAC3NzaHashed"))
+        XCTAssertTrue(remaining.contains("@revoked [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaRevoked"))
+        XCTAssertTrue(remaining.contains("@cert-authority [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaAuthority"))
         XCTAssertTrue(remaining.contains("keep.example.com"))
     }
 

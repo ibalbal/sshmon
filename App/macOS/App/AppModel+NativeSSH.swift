@@ -370,15 +370,6 @@ extension AppModel {
         defaults.removeObject(forKey: "ssh.keyvault.fp.\(id)")
     }
 
-    func resolveJumpChain(for draft: ServerDefinition) -> [SSHJumpChannel] {
-        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
-        guard let leafID = draft.jumpChannelID else { return [] }
-        if let chain = try? SSHJumpChannel.resolveChain(leafID: leafID, channels: jumpChannels) {
-            return chain
-        }
-        return jumpChannel(for: draft).map { [$0] } ?? []
-    }
-
     // MARK: - Private Helpers
 
     private func resolveNativeSSHBackend() async throws -> ResolvedNativeSSHClient {
@@ -428,15 +419,13 @@ extension AppModel {
         if !fullInProcess && draft.peerNodeID != nil {
             _ = await meshController.ensureDaemonRunningIfNeeded(silent: true)
         }
-        let chain = resolveJumpChain(for: draft)
         let meshSocket: String? = fullInProcess
             ? nil
             : ((draft.peerNodeID != nil || !clientInProcess) ? meshController.controlSocketPath : nil)
         var configuration = draft.sshConfiguration(
             useSavedCredentials: useSavedCredentials,
             allowsAuthenticationInteraction: allowsInteraction,
-            jumpHost: chain.last,
-            jumpChain: chain,
+            jumpHost: jumpChannel(for: draft),
             netdURL: clientInProcess ? nil : SSHAppSupport.netdURL(),
             meshControlSocket: meshSocket,
             bypassTUN: bypassTUN

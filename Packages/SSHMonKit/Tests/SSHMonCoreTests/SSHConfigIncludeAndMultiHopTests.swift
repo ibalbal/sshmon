@@ -140,4 +140,22 @@ final class SSHConfigIncludeAndMultiHopTests: XCTestCase {
         let alias = try XCTUnwrap(SSHConfigurationValidator.hostKeyAlias(sshCfg))
         XCTAssertTrue(alias.hasPrefix("sshmon-"))
     }
+
+    func testExplicitJumpRouteRequiresItsConfiguredUpstream() throws {
+        let upstream = SSHJumpChannel(host: "198.51.100.1", username: "ops")
+        let leaf = SSHJumpChannel(host: "192.0.2.1", username: "ops", parentJumpChannelID: upstream.id)
+        let server = ServerDefinition(
+            name: "internal", host: "192.0.2.2", username: "ops", usesSSHConfig: false, jumpChannelID: leaf.id
+        )
+        let unresolved = server.sshConfiguration(jumpHost: leaf)
+        XCTAssertEqual(unresolved.jumpChannelID, leaf.id)
+        XCTAssertTrue(unresolved.effectiveJumpChain.isEmpty)
+        XCTAssertThrowsError(try SSHConfigurationValidator.validate(unresolved))
+
+        let partial = server.sshConfiguration(jumpChain: [leaf])
+        XCTAssertThrowsError(try SSHConfigurationValidator.validate(partial))
+
+        let complete = server.sshConfiguration(jumpChain: [upstream, leaf])
+        XCTAssertNoThrow(try SSHConfigurationValidator.validate(complete))
+    }
 }

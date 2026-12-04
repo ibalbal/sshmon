@@ -65,7 +65,10 @@ struct LocalServersSubpage: View {
                                     .buttonStyle(.plain)
 
                                     Button {
-                                        _ = model.openTerminalForHost(srv.id)
+                                        if !model.openTerminalForHost(srv.id),
+                                           fleetStore.connectionConfigurationError(for: srv.id) != nil {
+                                            editingServer = srv
+                                        }
                                     } label: {
                                         Image(systemName: "terminal")
                                             .font(MobileType.subheadlineStrong)

@@ -707,7 +707,7 @@ func TestNativeSSHCWDAgentsAndSFTPBulkTicket(t *testing.T) {
 	// Pre-trust host key via callback
 	pc, err := d.NativeSSH().pool.Acquire(context.Background(), connReq, sshcore.DialOptions{
 		DirectDial: makeInMemoryMockSSHD(t, "ops", "secret"),
-		CustomHostKeyCallback: func(_ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey) error {
+		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *sshcore.PromptBroker, _ string) error {
 			return nil
 		},
 	})

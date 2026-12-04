@@ -137,6 +137,7 @@ struct MobileHostDetailView: View {
                     liveStreamStatus: liveStreamStatus,
                     transport: terminalTarget?.transport ?? metricsTarget?.transport,
                     canStreamMetrics: metricsTarget != nil,
+                    configurationError: fleetStore.connectionConfigurationError(for: hostID),
                     isDemoMode: fleetStore.isDemoMode,
                     onStartStream: startLiveStream,
                     onStopStream: stopLiveStream,

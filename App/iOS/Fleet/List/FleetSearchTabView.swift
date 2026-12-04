@@ -73,7 +73,11 @@ struct FleetSearchTabView: View {
                 MobileHostDetailView(hostID: hostID)
             }
             .sheet(item: $prefillConfigHost) { host in
-                ServerEditorSheet(existing: nil, prefillID: host.hostID, prefillName: host.name)
+                ServerEditorSheet(
+                    existing: fleetStore.localServers.first(where: { $0.id == host.hostID }),
+                    prefillID: host.hostID,
+                    prefillName: host.name
+                )
             }
         }
     }

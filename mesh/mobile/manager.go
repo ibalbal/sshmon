@@ -323,7 +323,6 @@ func jsonOKString(payload map[string]any) string {
 }
 
 func (m *BridgeManager) buildMobileSSHCoreDialOpts(
-	ctx context.Context,
 	eng *MeshMobileEngine,
 	connReq sshcore.ConnectionRequest,
 	promptSessionID string,
@@ -373,7 +372,7 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 		BypassTUNDial:   bypassDial,
 		Broker:          broker,
 		PromptSessionID: sid,
-		CustomHostKeyCallback: func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error {
+		CustomHostKeyCallback: func(ctx context.Context, isJump bool, host string, port int, _ string, remote net.Addr, key ssh.PublicKey, broker *sshcore.PromptBroker, promptSessionID string) error {
 			normPort := normalizePort(port)
 			targetAddr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", normPort))
 			khHost := host
@@ -399,25 +398,27 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 			fp := ssh.FingerprintSHA256(key)
 			algo := key.Type()
 
+			fileErr := sshcore.VerifyKnownHost(khHost, khPort, remote, key, knownHostsPath)
+			fileChanged := errors.Is(fileErr, sshcore.ErrHostKeyChanged)
+			if fileErr != nil && !fileChanged && !errors.Is(fileErr, sshcore.ErrHostKeyUnknown) {
+				return fileErr
+			}
+
 			existing, found := trustStore.Lookup(scopeKey)
-			if found && existing.Fingerprint == fp {
+			pinChanged := found && existing.Fingerprint != fp
+			if !fileChanged && found && !pinChanged {
 				return nil
 			}
-			changed := found
-			if !found && knownHostsPath != "" {
-				matched, fileChanged := sshcore.CheckKnownHostsFile(knownHostsPath, khHost, khPort, remote, key)
-				if matched {
-					_ = trustStore.Trust(scopeKey, targetAddr, algo, fp)
-					return nil
-				}
-				if fileChanged {
-					changed = true
-				}
+			if fileErr == nil && !found {
+				return trustStore.rememberApprovedKey(scopeKey, targetAddr, algo, fp, existing, func() error {
+					return sshcore.VerifyKnownHost(khHost, khPort, remote, key, knownHostsPath)
+				})
 			}
+			changed := fileChanged || pinChanged
 
 			if broker == nil {
 				if changed {
-					if found {
+					if pinChanged {
 						return fmt.Errorf("%w: %s (%s -> %s)", sshcore.ErrHostKeyChanged, targetAddr, existing.Fingerprint, fp)
 					}
 					return fmt.Errorf("%w: %s (%s %s)", sshcore.ErrHostKeyChanged, targetAddr, algo, fp)
@@ -433,7 +434,7 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 				promptText = fmt.Sprintf("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED for '%s'!\nPresented %s key fingerprint: %s.\nAccept new host key?", targetAddr, algo, fp)
 			}
 			resp, err := broker.Ask(ctx, sshcore.PromptItem{
-				SessionID:   sid,
+				SessionID:   promptSessionID,
 				Kind:        kind,
 				Host:        host,
 				Port:        normPort,
@@ -453,13 +454,9 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 				}
 				return fmt.Errorf("%w: %s", sshcore.ErrHostTrustRejected, targetAddr)
 			}
-			if err := trustStore.Trust(scopeKey, targetAddr, algo, fp); err != nil {
-				return err
-			}
-			if knownHostsPath != "" {
-				_ = sshcore.UpsertKnownHostLine(knownHostsPath, khHost, khPort, key, changed)
-			}
-			return nil
+			return trustStore.rememberApprovedKey(scopeKey, targetAddr, algo, fp, existing, func() error {
+				return sshcore.AcceptKnownHost(khHost, khPort, remote, key, changed, knownHostsPath)
+			})
 		},
 	}
 	if eng != nil {
@@ -541,7 +538,7 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		if sid != "" {
 			defer m.sshPrompts().CancelSession(sid)
 		}
-		report := sshcore.TestConnection(opCtx, connReq, m.buildMobileSSHCoreDialOpts(opCtx, engOrNil, connReq, sid))
+		report := sshcore.TestConnection(opCtx, connReq, m.buildMobileSSHCoreDialOpts(engOrNil, connReq, sid))
 		raw, _ := json.Marshal(report)
 		return string(raw)
 
@@ -563,7 +560,7 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		if sid != "" {
 			defer m.sshPrompts().CancelSession(sid)
 		}
-		res, _ := sshcore.DeployPublicKeyWithPool(opCtx, m.sshPool(), connReq, pubLine, m.buildMobileSSHCoreDialOpts(opCtx, engOrNil, connReq, sid))
+		res, _ := sshcore.DeployPublicKeyWithPool(opCtx, m.sshPool(), connReq, pubLine, m.buildMobileSSHCoreDialOpts(engOrNil, connReq, sid))
 		raw, _ := json.Marshal(res)
 		return string(raw)
 
@@ -628,7 +625,7 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		}
 		var dialOpts sshcore.DialOptions
 		if req.Connection != nil {
-			dialOpts = m.buildMobileSSHCoreDialOpts(opCtx, engOrNil, *req.Connection, promptSID)
+			dialOpts = m.buildMobileSSHCoreDialOpts(engOrNil, *req.Connection, promptSID)
 		}
 		statuses, err := m.sshForwards().SyncForwards(opCtx, sid, req.Connection, req.Rules, dialOpts)
 		if statuses == nil {
@@ -1127,7 +1124,7 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 			connReq.PeerRoute = sshcore.PeerRouteHostSSH
 		}
 		promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, req.SSH.PromptSessionID)
-		pc, aerr := m.sshPool().Acquire(cs.ctx, connReq, m.buildMobileSSHCoreDialOpts(cs.ctx, eng, connReq, promptSID))
+		pc, aerr := m.sshPool().Acquire(cs.ctx, connReq, m.buildMobileSSHCoreDialOpts(eng, connReq, promptSID))
 		if promptSID != "" {
 			m.sshPrompts().CancelSession(promptSID)
 		}
@@ -1315,7 +1312,7 @@ func (m *BridgeManager) ExecScript(reqJSON string) string {
 	}
 
 	eng := m.getEngineOrNil()
-	pc, err := m.sshPool().Acquire(execCtx, connReq, m.buildMobileSSHCoreDialOpts(execCtx, eng, connReq, promptSID))
+	pc, err := m.sshPool().Acquire(execCtx, connReq, m.buildMobileSSHCoreDialOpts(eng, connReq, promptSID))
 	if err != nil {
 		code := 255
 		if execCtx.Err() != nil {
@@ -1627,7 +1624,7 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 				connReq.PeerRoute = sshcore.PeerRouteHostSSH
 			}
 			promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, req.SSH.PromptSessionID)
-			pc, aerr := m.sshPool().Acquire(th.ctx, connReq, m.buildMobileSSHCoreDialOpts(th.ctx, eng, connReq, promptSID))
+			pc, aerr := m.sshPool().Acquire(th.ctx, connReq, m.buildMobileSSHCoreDialOpts(eng, connReq, promptSID))
 			if promptSID != "" {
 				m.sshPrompts().CancelSession(promptSID)
 			}
@@ -1737,9 +1734,10 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 }
 
 // ReadTerminal returns:
-//   kind = 0: timeout (no bytes or metadata yet)
-//   kind = 1: raw PTY output bytes
-//   kind = 2: JSON metadata event (connected, prompt, exited, error)
+//
+//	kind = 0: timeout (no bytes or metadata yet)
+//	kind = 1: raw PTY output bytes
+//	kind = 2: JSON metadata event (connected, prompt, exited, error)
 func (m *BridgeManager) ReadTerminal(handle int64, timeoutMs int) (kind int, data []byte, metaJSON string) {
 	val, ok := m.terminals.Load(handle)
 	if !ok {
