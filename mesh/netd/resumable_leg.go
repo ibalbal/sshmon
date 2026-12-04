@@ -102,23 +102,10 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 		_ = fw.WriteFrame(proto.ResumableFrameAck, ackBuf[:])
 	}
 
-	var upgradeMigrating chan struct{}
+	var upCh <-chan struct{}
 	var unsubUpgrade func()
 	if leg.entry != nil && leg.entry.canUpgradeToBetterDirect() {
-		upCh, unsub := c.daemon.subscribeConnUpgrade(c.peerID, leg.entry)
-		unsubUpgrade = unsub
-		upgradeMigrating = make(chan struct{})
-		go func() {
-			select {
-			case <-upCh:
-				close(upgradeMigrating)
-				_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
-				_ = fw.WriteFrame(proto.ResumableFrameMigrate, nil)
-				legCancel()
-				leg.CancelRead(0)
-			case <-legCtx.Done():
-			}
-		}()
+		upCh, unsubUpgrade = c.daemon.subscribeConnUpgrade(c.peerID, leg.entry)
 	}
 	defer func() {
 		legCancel()
@@ -188,6 +175,16 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 	lastAckSent := initConsumed
 	chunk := make([]byte, resumableMaxFrameChunk)
 	for {
+		if upCh != nil {
+			select {
+			case <-upCh:
+				migrating = true
+			default:
+			}
+			if migrating {
+				break
+			}
+		}
 		c.mu.Lock()
 		for !c.localClosed && !c.remoteClosed && legCtx.Err() == nil {
 			needData := txCursor < c.txRing.total
@@ -200,6 +197,10 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 			c.mu.Unlock()
 			select {
 			case <-w:
+			case <-upCh:
+				migrating = true
+				c.mu.Lock()
+				goto exitTXLoop
 			case <-legCtx.Done():
 			}
 			c.mu.Lock()
@@ -244,18 +245,28 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 		}
 		c.mu.Unlock()
 	}
+	goto afterTXLoop
+
+exitTXLoop:
+	c.mu.Unlock()
+
+afterTXLoop:
+	// Single-writer leg shutdown: send ResumableFrameClose or ResumableFrameMigrate exclusively
+	// from this TX goroutine so no concurrent PTYFrameWriter or SetWriteDeadline race can occur.
+	c.mu.Lock()
+	localClosed := c.localClosed
+	c.mu.Unlock()
+	if localClosed {
+		_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
+		_ = fw.WriteFrame(proto.ResumableFrameClose, nil)
+	} else if migrating {
+		_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
+		_ = fw.WriteFrame(proto.ResumableFrameMigrate, nil)
+	}
 
 	legCancel()
 	leg.CancelRead(0)
 	_ = leg.Close()
 	<-rxDone
-
-	if upgradeMigrating != nil {
-		select {
-		case <-upgradeMigrating:
-			return true
-		default:
-		}
-	}
-	return false
+	return migrating
 }

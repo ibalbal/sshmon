@@ -53,6 +53,7 @@ type lanDiscoverer struct {
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 	ifMu      sync.Mutex
+	txMu      sync.Mutex
 }
 
 func startLANDiscoverer(d *Daemon, portOverride int) *lanDiscoverer {
@@ -289,6 +290,13 @@ func (l *lanDiscoverer) broadcastPacket(msgType byte) {
 		return
 	}
 	ifaces, _ := net.Interfaces()
+	l.txMu.Lock()
+	defer l.txMu.Unlock()
+	select {
+	case <-l.closedCh:
+		return
+	default:
+	}
 	if l.conn4 != nil && l.p4 != nil {
 		dst4 := &net.UDPAddr{IP: lanMulticastIPv4, Port: l.port}
 		_, _ = l.conn4.WriteTo(pkt, dst4)

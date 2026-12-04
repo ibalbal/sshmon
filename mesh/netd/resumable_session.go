@@ -35,6 +35,7 @@ type resumableSession struct {
 	attachGen     uint64
 	activeCancel  context.CancelFunc
 	activeStream  *BufferedStream
+	activeDone    chan struct{}
 	detachTimer   *time.Timer
 
 	writeBackendMu sync.Mutex
@@ -60,6 +61,7 @@ func (s *resumableSession) terminate() {
 	s.activeCancel = nil
 	bs := s.activeStream
 	s.activeStream = nil
+	s.activeDone = nil
 	s.wakeLocked()
 	s.mu.Unlock()
 
@@ -138,27 +140,71 @@ func (s *resumableSession) serveAttachment(
 		_ = bs.Close()
 		return
 	}
-	if resumeOffset < s.txRing.base || resumeOffset > s.txRing.total {
-		s.mu.Unlock()
-		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
-			OK:       false,
-			Error:    fmt.Sprintf("resume offset %d outside server window [%d, %d]", resumeOffset, s.txRing.base, s.txRing.total),
-			LinkType: linkType,
-		})
-		_ = bs.Close()
-		return
-	}
 	if s.detachTimer != nil {
 		s.detachTimer.Stop()
 		s.detachTimer = nil
 	}
 	prevCancel := s.activeCancel
 	prevStream := s.activeStream
+	prevDone := s.activeDone
 	legCtx, legCancel := context.WithCancel(streamCtx)
+	myDone := make(chan struct{})
 	s.attachGen++
 	myGen := s.attachGen
 	s.activeCancel = legCancel
 	s.activeStream = bs
+	s.activeDone = myDone
+	s.mu.Unlock()
+
+	defer close(myDone)
+
+	// Terminate previous leg and wait for its RX loop to exit completely BEFORE snapshotting
+	// ServerReadOffset (s.rxTotal), guaranteeing zero duplicate writes to s.backend across migration.
+	if prevCancel != nil {
+		prevCancel()
+	}
+	if prevStream != nil {
+		prevStream.CancelRead(0)
+		_ = prevStream.Close()
+	}
+	if prevDone != nil {
+		select {
+		case <-prevDone:
+		case <-legCtx.Done():
+			legCancel()
+			_ = bs.Close()
+			s.onDetach(myGen)
+			return
+		}
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		legCancel()
+		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: "session closed", LinkType: linkType})
+		_ = bs.Close()
+		return
+	}
+	if s.attachGen != myGen || legCtx.Err() != nil {
+		s.mu.Unlock()
+		legCancel()
+		_ = bs.Close()
+		return
+	}
+	if resumeOffset < s.txRing.base || resumeOffset > s.txRing.total {
+		txBase, txTotal := s.txRing.base, s.txRing.total
+		s.mu.Unlock()
+		legCancel()
+		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
+			OK:       false,
+			Error:    fmt.Sprintf("resume offset %d outside server window [%d, %d]", resumeOffset, txBase, txTotal),
+			LinkType: linkType,
+		})
+		_ = bs.Close()
+		s.onDetach(myGen)
+		return
+	}
 	resp := proto.StreamOpenResponse{
 		OK:               true,
 		LinkType:         linkType,
@@ -170,16 +216,10 @@ func (s *resumableSession) serveAttachment(
 	}
 	s.mu.Unlock()
 
-	if prevCancel != nil {
-		prevCancel()
-	}
-	if prevStream != nil {
-		prevStream.CancelRead(0)
-		_ = prevStream.Close()
-	}
-
 	if err := WriteJSONLine(bs, resp); err != nil {
-		s.onDetach(myGen, streamCtx.Err() != nil)
+		legCancel()
+		_ = bs.Close()
+		s.onDetach(myGen)
 		return
 	}
 
@@ -198,7 +238,7 @@ func (s *resumableSession) serveAttachment(
 	rxDone := make(chan struct{})
 	go func() {
 		defer close(rxDone)
-		s.runAttachmentRX(legCancel, bs, fw)
+		s.runAttachmentRX(legCtx, legCancel, bs, fw)
 	}()
 
 	cursor := resumeOffset
@@ -248,18 +288,22 @@ func (s *resumableSession) serveAttachment(
 
 	legCancel()
 	close(legDone)
+	bs.CancelRead(0)
 	_ = bs.Close()
 	<-rxDone
-	s.onDetach(myGen, streamCtx.Err() != nil)
+	s.onDetach(myGen)
 }
 
-func (s *resumableSession) runAttachmentRX(legCancel context.CancelFunc, bs *BufferedStream, fw *PTYFrameWriter) {
+func (s *resumableSession) runAttachmentRX(legCtx context.Context, legCancel context.CancelFunc, bs *BufferedStream, fw *PTYFrameWriter) {
 	var scratch []byte
 	s.mu.Lock()
 	lastAckSent := s.rxTotal
 	s.mu.Unlock()
 
 	for {
+		if legCtx.Err() != nil {
+			return
+		}
 		var ft byte
 		var payload []byte
 		var err error
@@ -268,12 +312,22 @@ func (s *resumableSession) runAttachmentRX(legCancel context.CancelFunc, bs *Buf
 			legCancel()
 			return
 		}
+		if legCtx.Err() != nil {
+			return
+		}
 		switch ft {
 		case proto.ResumableFrameData:
 			if len(payload) == 0 {
 				continue
 			}
+			if legCtx.Err() != nil {
+				return
+			}
 			s.writeBackendMu.Lock()
+			if legCtx.Err() != nil {
+				s.writeBackendMu.Unlock()
+				return
+			}
 			werr := writeAll(s.backend, payload)
 			s.writeBackendMu.Unlock()
 			if werr != nil {
@@ -349,11 +403,7 @@ func (s *resumableSession) runAttachmentRX(legCancel context.CancelFunc, bs *Buf
 	}
 }
 
-func (s *resumableSession) onDetach(gen uint64, hardRevoked bool) {
-	if hardRevoked {
-		s.terminate()
-		return
-	}
+func (s *resumableSession) onDetach(gen uint64) {
 	ttl := defaultResumableTTL
 	if s.manager != nil {
 		s.manager.mu.Lock()
@@ -369,6 +419,7 @@ func (s *resumableSession) onDetach(gen uint64, hardRevoked bool) {
 	}
 	s.activeCancel = nil
 	s.activeStream = nil
+	s.activeDone = nil
 	if s.detachTimer != nil {
 		s.detachTimer.Stop()
 	}

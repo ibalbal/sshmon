@@ -254,21 +254,8 @@ func (c *ResumableClientStream) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.localClosed = true
-		leg := c.activeLeg
-		stopLeg := c.legStopFn
 		c.wakeLocked()
 		c.mu.Unlock()
-
-		if leg != nil {
-			fw := NewPTYFrameWriter(leg)
-			_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
-			_ = fw.WriteFrame(proto.ResumableFrameClose, nil)
-			leg.CancelRead(0)
-			_ = leg.Close()
-		}
-		if stopLeg != nil {
-			stopLeg()
-		}
 	})
 	return nil
 }

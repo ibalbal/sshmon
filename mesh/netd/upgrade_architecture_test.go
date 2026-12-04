@@ -7,9 +7,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,5 +301,180 @@ func TestResumableStreamSurvivesLegDropAndLivePolicyKillSwitch(t *testing.T) {
 	}
 	if peerB.resumableManager.ActiveCount() != 0 {
 		t.Fatalf("expected live policy kill-switch to terminate active ResumableStream, got active=%d", peerB.resumableManager.ActiveCount())
+	}
+}
+
+func TestResumableStreamBidirectionalStressAcrossRelayToDirectMigration(t *testing.T) {
+	// Bidirectional full-duplex backend: simultaneously verifies exact client->server byte stream
+	// (catching any duplicate-write corruption during Relay->Direct migration) AND streams an
+	// independent server->client payload concurrently!
+	const dirBytes = 192 * 1024
+	clientPayload := make([]byte, dirBytes)
+	serverPayload := make([]byte, dirBytes)
+	for i := range clientPayload {
+		clientPayload[i] = byte((i*31 + 7) & 0xFF)
+		serverPayload[i] = byte((i*17 + 13) & 0xFF)
+	}
+	wantClientHash := sha256.Sum256(clientPayload)
+	wantServerHash := sha256.Sum256(serverPayload)
+
+	backendLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen backend: %v", err)
+	}
+	defer backendLn.Close()
+	backendPort := backendLn.Addr().(*net.TCPAddr).Port
+
+	backendDone := make(chan error, 1)
+	go func() {
+		conn, aerr := backendLn.Accept()
+		if aerr != nil {
+			backendDone <- aerr
+			return
+		}
+		defer conn.Close()
+		var wg sync.WaitGroup
+		var txErr, rxErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for off := 0; off < len(serverPayload); off += 2048 {
+				end := min(off+2048, len(serverPayload))
+				if _, werr := conn.Write(serverPayload[off:end]); werr != nil {
+					txErr = werr
+					return
+				}
+			}
+			if tc, ok := conn.(*net.TCPConn); ok {
+				_ = tc.CloseWrite()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			got, rerr := io.ReadAll(conn)
+			if rerr != nil {
+				rxErr = rerr
+				return
+			}
+			if len(got) != len(clientPayload) || sha256.Sum256(got) != wantClientHash {
+				rxErr = fmt.Errorf("backend client->server mismatch: got %d bytes (want %d), hash=%x want=%x",
+					len(got), len(clientPayload), sha256.Sum256(got), wantClientHash)
+			}
+		}()
+		wg.Wait()
+		if rxErr != nil {
+			backendDone <- rxErr
+			return
+		}
+		backendDone <- txErr
+	}()
+
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
+	owner := proto.UserInfo{ID: "u-resumable-mig", Username: "miguser", Role: proto.RoleUser}
+	peerA.SetOwnerUserForTest(owner)
+	peerB.SetOwnerUserForTest(owner)
+	if err := peerB.SetSelfPolicyLocal(proto.NodeSelfPolicy{
+		AllowHostMetrics:   true,
+		AllowLocalForwards: true,
+		LocalForwardPorts:  []int{backendPort},
+	}); err != nil {
+		t.Fatalf("SetSelfPolicyLocal B: %v", err)
+	}
+
+	var relayedPackets atomic.Int64
+	relaySrv := startMockRelayServer(t, &relayedPackets)
+	peerA.MagicSock().ConfigureRelay(relaySrv.URL, "tok-mig-a", peerA.SelfNodeID())
+	peerB.MagicSock().ConfigureRelay(relaySrv.URL, "tok-mig-b", peerB.SelfNodeID())
+	time.Sleep(80 * time.Millisecond)
+
+	// Start with NO direct UDP candidates so stream #1 lands strictly on LinkRelay.
+	peerA.UpsertPeer(proto.NodeInfo{
+		ID: peerB.SelfNodeID(), OwnerUserID: owner.ID, Name: "mig-b",
+		PublicKey: peerB.SelfPublicKeyBase64(), Online: true,
+	})
+	peerB.UpsertPeer(proto.NodeInfo{
+		ID: peerA.SelfNodeID(), OwnerUserID: owner.ID, Name: "mig-a",
+		PublicKey: peerA.SelfPublicKeyBase64(), Online: true,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	stream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+		Kind:       proto.StreamLocalPort,
+		RemotePort: uint16(backendPort),
+	})
+	if err != nil {
+		t.Fatalf("OpenPeerStream over Relay: %v", err)
+	}
+	if resp.LinkType != proto.LinkRelay {
+		t.Fatalf("expected initial LinkRelay, got %s", resp.LinkType)
+	}
+	rcs := stream.resumable
+	if rcs == nil {
+		t.Fatal("expected *ResumableClientStream")
+	}
+
+	// Launch simultaneous heavy bidirectional transfer while upgrading Relay -> Direct AND forcing a leg drop!
+	var wg sync.WaitGroup
+	var clientTxErr, clientRxErr error
+	var gotServer []byte
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for off := 0; off < len(clientPayload); off += 1536 {
+			end := min(off+1536, len(clientPayload))
+			if _, werr := rcs.Write(clientPayload[off:end]); werr != nil {
+				clientTxErr = werr
+				return
+			}
+			// Trigger live Relay -> Direct upgrade mid-transfer!
+			if off == 1536*16 {
+				peerA.UpsertPeer(proto.NodeInfo{
+					ID: peerB.SelfNodeID(), OwnerUserID: owner.ID, Name: "mig-b",
+					PublicKey: peerB.SelfPublicKeyBase64(), Online: true,
+					Endpoints: []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerB.UDPPort()), Kind: "lan"}},
+				})
+				peerB.UpsertPeer(proto.NodeInfo{
+					ID: peerA.SelfNodeID(), OwnerUserID: owner.ID, Name: "mig-a",
+					PublicKey: peerA.SelfPublicKeyBase64(), Online: true,
+					Endpoints: []proto.CandidateEndpoint{{Addr: fmt.Sprintf("127.0.0.1:%d", peerA.UDPPort()), Kind: "lan"}},
+				})
+				go func() { _, _ = peerA.UpgradePeerToDirect(ctx, peerB.SelfNodeID()) }()
+			}
+			// Also trigger an abrupt mid-stream QUIC leg drop to stress roaming recovery!
+			if off == 1536*64 {
+				rcs.mu.Lock()
+				leg := rcs.activeLeg
+				rcs.mu.Unlock()
+				if leg != nil {
+					leg.CancelRead(0)
+					_ = leg.Close()
+				}
+			}
+		}
+		_ = rcs.CloseWrite()
+	}()
+	go func() {
+		defer wg.Done()
+		gotServer, clientRxErr = io.ReadAll(rcs)
+	}()
+	wg.Wait()
+
+	if clientTxErr != nil {
+		t.Fatalf("client bidirectional Write failed: %v", clientTxErr)
+	}
+	if clientRxErr != nil {
+		t.Fatalf("client bidirectional Read failed: %v", clientRxErr)
+	}
+	if len(gotServer) != len(serverPayload) || sha256.Sum256(gotServer) != wantServerHash {
+		t.Fatalf("client server->client mismatch: got %d bytes (want %d), hash=%x want=%x",
+			len(gotServer), len(serverPayload), sha256.Sum256(gotServer), wantServerHash)
+	}
+	if berr := <-backendDone; berr != nil {
+		t.Fatalf("backend integrity check failed: %v", berr)
+	}
+	if err := rcs.Close(); err != nil {
+		t.Fatalf("rcs.Close: %v", err)
 	}
 }
