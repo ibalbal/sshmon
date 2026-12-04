@@ -83,10 +83,16 @@ extension AppModel {
             prepared.hasSavedPassword = false; try? store?.deleteIdentityPassword(for: prepared.id)
         }
         if prepared.authentication == .privateKey {
-            if !trimmedPp.isEmpty { try store?.saveIdentityPassphrase(trimmedPp, for: prepared.id); prepared.hasSavedPassphrase = true }
-            if prepared.publicKey == nil, !prepared.usesKeychainPrivateKey { prepared.publicKey = readLocalPublicKey(forPrivateKeyPath: prepared.privateKeyPath) }
+            if !trimmedPp.isEmpty && !prepared.usesSecureEnclavePrivateKey {
+                try store?.saveIdentityPassphrase(trimmedPp, for: prepared.id)
+                prepared.hasSavedPassphrase = true
+            }
+            if prepared.publicKey == nil, !prepared.usesKeychainPrivateKey {
+                prepared.publicKey = readLocalPublicKey(forPrivateKeyPath: prepared.privateKeyPath)
+            }
         } else {
             prepared.hasSavedPassphrase = false; prepared.privateKeyPath = ""; prepared.privateKeyBookmarkBase64 = nil
+            prepared.certificatePath = nil; prepared.certificateBookmarkBase64 = nil
             prepared.publicKey = nil; prepared.fingerprint = nil
             try? store?.deleteIdentityPrivateKey(for: prepared.id); try? store?.deleteIdentityPassphrase(for: prepared.id)
         }
@@ -118,8 +124,10 @@ extension AppModel {
             servers[idx].identityID = nil
             if servers[idx].username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { servers[idx].username = profile.username }
             servers[idx].authentication = profile.authentication
-            if profile.usesKeychainPrivateKey { servers[idx].privateKeyPath = "" }
+            if profile.usesKeychainPrivateKey || profile.usesSecureEnclavePrivateKey { servers[idx].privateKeyPath = "" }
             else if servers[idx].privateKeyPath.isEmpty { servers[idx].privateKeyPath = profile.privateKeyPath; servers[idx].privateKeyBookmarkBase64 = profile.privateKeyBookmarkBase64 }
+            if servers[idx].certificatePath == nil { servers[idx].certificatePath = profile.certificatePath; servers[idx].certificateBookmarkBase64 = profile.certificateBookmarkBase64 }
+            if servers[idx].identityAgent == nil { servers[idx].identityAgent = profile.identityAgent }
             states[servers[idx].id]?.server = servers[idx]; touchedServers = true
         }
         var touchedJumps = false
@@ -127,8 +135,10 @@ extension AppModel {
             jumpChannels[idx].identityID = nil
             if jumpChannels[idx].username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { jumpChannels[idx].username = profile.username }
             jumpChannels[idx].authentication = profile.sshAuthenticationMethod
-            if profile.usesKeychainPrivateKey { jumpChannels[idx].identityFile = "" }
+            if profile.usesKeychainPrivateKey || profile.usesSecureEnclavePrivateKey { jumpChannels[idx].identityFile = "" }
             else if jumpChannels[idx].identityFile.isEmpty { jumpChannels[idx].identityFile = profile.privateKeyPath; jumpChannels[idx].privateKeyBookmarkBase64 = profile.privateKeyBookmarkBase64 }
+            if jumpChannels[idx].certificatePath == nil { jumpChannels[idx].certificatePath = profile.certificatePath; jumpChannels[idx].certificateBookmarkBase64 = profile.certificateBookmarkBase64 }
+            if jumpChannels[idx].identityAgent == nil { jumpChannels[idx].identityAgent = profile.identityAgent }
             touchedJumps = true
         }
         try? store?.deleteAllIdentitySecrets(for: profile.id)
@@ -199,6 +209,30 @@ extension AppModel {
         try CredentialsStore(allowInteraction: true).saveJumpPrivateKey(generated.privateKeyPEM, for: channelID)
         cacheKeychainPublicKey(generated.publicKey, fingerprint: generated.fingerprint, for: channelID)
         return GeneratedSSHKeyInfo(publicKey: generated.publicKey, privateKeyPEM: generated.privateKeyPEM, privateKeyPath: kcPath, fingerprint: generated.fingerprint, comment: generated.comment)
+    }
+
+    func generateSecureEnclaveKeyForIdentity(identityID: UUID, displayName: String = "") throws -> GeneratedSSHKeyInfo {
+        let shortID = String(identityID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        let seURI = SSHIdentityProfile.secureEnclavePrivateKeyPath(for: identityID)
+        if isDemo {
+            return GeneratedSSHKeyInfo(publicKey: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCE= sshmon-se-id-\(shortID)",
+                                       privateKeyPEM: "", privateKeyPath: seURI, fingerprint: "SHA256:DemoSEIdentityFP\(shortID)", comment: "sshmon-se-id-\(shortID)")
+        }
+        let safeTag = String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }.prefix(24))
+        return try SecureEnclaveKeyManager.shared.generateKey(keyURI: seURI, comment: "sshmon-\(safeTag.isEmpty ? shortID : safeTag)", credentialStore: CredentialsStore(allowInteraction: true)).generatedKeyInfo
+    }
+
+    func generateSecureEnclaveKeyForJumpChannel(channelID: UUID, displayName: String = "") throws -> GeneratedSSHKeyInfo {
+        let shortID = String(channelID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        let seURI = SSHJumpChannel.secureEnclavePrivateKeyPath(for: channelID)
+        if isDemo {
+            return GeneratedSSHKeyInfo(publicKey: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCE= sshmon-se-jump-\(shortID)",
+                                       privateKeyPEM: "", privateKeyPath: seURI, fingerprint: "SHA256:DemoSEJumpFP\(shortID)", comment: "sshmon-se-jump-\(shortID)")
+        }
+        let safeTag = String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }.prefix(24))
+        let generated = try SecureEnclaveKeyManager.shared.generateKey(keyURI: seURI, comment: "sshmon-\(safeTag.isEmpty ? shortID : safeTag)", credentialStore: CredentialsStore(allowInteraction: true)).generatedKeyInfo
+        cacheKeychainPublicKey(generated.publicKey, fingerprint: generated.fingerprint, for: channelID)
+        return generated
     }
 
     func importLocalKeyFileForIdentity(url: URL, copyIntoKeychain: Bool, identityID: UUID) throws -> (privateKeyPath: String, bookmarkBase64: String?, privateKeyPEM: String?, publicKey: String?) {
@@ -323,17 +357,25 @@ extension AppModel {
             jumpProbeStore.states[prepared.id] = .reachable(rttMs: report.totalMs, report: report, testedAt: Date())
             return report
         }
+        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
         if LocalNetworkPermissionService.isPrivateLANHost(prepared.host) { LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded() }
-        var config = prepared.configuration(useSavedCredentials: manualPassword?.isEmpty ?? true, allowsInteraction: allowInteraction, timeout: 25, identity: linked)
+        var poolWithPrepared = jumpChannels
+        if let idx = poolWithPrepared.firstIndex(where: { $0.id == prepared.id }) { poolWithPrepared[idx] = prepared } else { poolWithPrepared.append(prepared) }
+        let upstreamChain: [SSHJumpChannel] = try prepared.parentJumpChannelID.map { try SSHJumpChannel.resolveChain(leafID: $0, channels: poolWithPrepared) } ?? []
+        var config = prepared.configuration(useSavedCredentials: manualPassword?.isEmpty ?? true, allowsInteraction: allowInteraction, timeout: 25, identity: linked, upstreamChain: upstreamChain)
         config.engineMode = .native; config.bypassTUN = services.options.sshBypassTUNEnabled
         if let pw = manualPassword, !pw.isEmpty { config.passwordOverride = pw }
         if let pp = manualPassphrase, !pp.isEmpty { config.passphraseOverride = pp }
         let scope = UUID(); let presenter = self.presenter; let store = CredentialsStore(allowInteraction: allowInteraction)
         let interaction: SSHInteraction? = allowInteraction ? { @Sendable req in await presenter.respond(to: req, hostID: scope) } : nil
         do {
+            #if !SSHMON_MAS
+            _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+            #else
             if !SSHInProcessCoreRegistry.shared.isAvailable { _ = await meshController.ensureDaemonRunningIfNeeded(silent: true) }
+            #endif
             let report: SSHConnectionProbeReport
-            if let inProcess = try? InProcessSSHClient.current() {
+            if let inProcess = try? InProcessSSHClient.currentClientSSH() {
                 report = try await inProcess.testConnection(configuration: config, credentialStore: store, interaction: interaction, timeout: 25)
             } else {
                 #if SSHMON_MAS
@@ -371,22 +413,32 @@ extension AppModel {
         var sChanged = false
         for idx in servers.indices where servers[idx].identityID == identity.id {
             servers[idx].authentication = identity.authentication; servers[idx].privateKeyPath = identity.privateKeyPath
-            servers[idx].privateKeyBookmarkBase64 = identity.privateKeyBookmarkBase64; states[servers[idx].id]?.server = servers[idx]; sChanged = true
+            servers[idx].privateKeyBookmarkBase64 = identity.privateKeyBookmarkBase64
+            servers[idx].certificatePath = identity.certificatePath; servers[idx].certificateBookmarkBase64 = identity.certificateBookmarkBase64
+            servers[idx].identityAgent = identity.identityAgent
+            states[servers[idx].id]?.server = servers[idx]; sChanged = true
         }
         if sChanged { persist() }
         var jChanged = false
         for idx in jumpChannels.indices where jumpChannels[idx].identityID == identity.id {
             jumpChannels[idx].authentication = identity.sshAuthenticationMethod; jumpChannels[idx].identityFile = identity.privateKeyPath
-            jumpChannels[idx].privateKeyBookmarkBase64 = identity.privateKeyBookmarkBase64; jChanged = true
+            jumpChannels[idx].privateKeyBookmarkBase64 = identity.privateKeyBookmarkBase64
+            jumpChannels[idx].certificatePath = identity.certificatePath; jumpChannels[idx].certificateBookmarkBase64 = identity.certificateBookmarkBase64
+            jumpChannels[idx].identityAgent = identity.identityAgent
+            jChanged = true
         }
-        if jChanged { persistJumpChannels() }
+        if jChanged { SSHJumpChannelRegistry.shared.replaceAll(jumpChannels); persistJumpChannels() }
     }
 
     private func generateRawEd25519KeyPair(tagSource: String, fallbackShortID: String) async throws -> GeneratedSSHKeyInfo {
+        #if !SSHMON_MAS
+        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+        #else
         if !SSHInProcessCoreRegistry.shared.isAvailable { _ = await meshController.ensureDaemonRunningIfNeeded(silent: true) }
+        #endif
         let safeTag = String(tagSource.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }.prefix(24))
         let comment = "sshmon-\(safeTag.isEmpty ? fallbackShortID : safeTag)"
-        if let client = try? InProcessSSHClient.current() { return try await client.generateEd25519Key(comment: comment, savePath: "", overwrite: false) }
+        if let client = try? InProcessSSHClient.currentClientSSH() { return try await client.generateEd25519Key(comment: comment, savePath: "", overwrite: false) }
         #if SSHMON_MAS
         throw InProcessSSHError.backendUnavailable
         #else
@@ -397,80 +449,40 @@ extension AppModel {
     }
 
     func buildServerTopology(draft: ServerDefinition, report: SSHConnectionProbeReport?, isTesting: Bool, liveRTTMillis: Int? = nil) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
-        let bypassTUN = draft.peerNodeID == nil && draft.tunBypassPolicy.resolvesToBypass(globalEnabled: services.options.sshBypassTUNEnabled)
-        let localSub = draft.peerNodeID != nil ? "Mesh 守护通道" : (bypassTUN ? "物理网卡 · 绕过 TUN" : (draft.usesSSHConfig ? "SSH Config 路由" : "系统默认路由"))
-        let srvIdentity = identity(for: draft.identityID)
-        let effUser = draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (srvIdentity?.username ?? "") : draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawHost = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetAddr = rawHost.isEmpty ? "待填目标地址" : "\(effUser.isEmpty ? "" : effUser + "@")\(rawHost):\(draft.port)"
-        let targetBadge = srvIdentity.map { "🔑 \($0.displayName)" } ?? draft.authentication.title
-        let failedKind = report?.failedStageKind; let ok = report.map { $0.ok || $0.authenticated } ?? false
-
-        if let jumpID = draft.jumpChannelID {
-            let jump = jumpChannels.first { $0.id == jumpID }; let jIdentity = jump.flatMap { identity(for: $0.identityID) }
-            let jUser = jump.map { $0.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (jIdentity?.username ?? "") : $0.username } ?? ""
-            let jSub = jump.map { "\(jUser.isEmpty ? "" : jUser + "@")\($0.host):\($0.port)" } ?? "通道缺失"
-            let jBadge = jIdentity.map { "🔑 \($0.displayName)" } ?? jump.map { $0.authentication == .password ? "账号密码" : ($0.authentication == .privateKey ? "SSH 密钥" : "SSH 代理") }
-            let hop1Fail = failedKind == .tcp || jump == nil
-            let jAuthFail = failedKind == .jumpAuth || (failedKind == .jump && report?.jumpAuthStage != nil)
-            let hop2Fail = failedKind == .jumpForward || (failedKind == .jump && !jAuthFail)
-            let tgtFail = failedKind == .handshake || failedKind == .hostKey || failedKind == .auth || failedKind == .probe
-            let nodes = [
-                TopologyHopNode(id: "local", role: .localMac, title: "本机 Mac", subtitle: localSub, health: .active),
-                TopologyHopNode(id: "jump", role: .jumpBastion, title: jump?.displayName ?? "未知跳板", subtitle: jSub, badge: jBadge,
-                                health: (jump == nil || jAuthFail) ? .failed : (hop1Fail ? .unreachable : (report != nil ? .healthy : .active))),
-                TopologyHopNode(id: "target", role: .targetServer, title: draft.name.isEmpty ? (rawHost.isEmpty ? "目标服务器" : rawHost) : draft.displayName, subtitle: targetAddr, badge: targetBadge,
-                                health: (hop1Fail || jAuthFail || hop2Fail) ? .unreachable : (tgtFail ? .failed : ((ok || liveRTTMillis != nil) ? .healthy : .neutral)))
-            ]
-            let edges = [
-                TopologyHopEdge(id: "e1", protocolLabel: "TCP", latencyMs: report.flatMap { $0.tcpConnectMs > 0 || !hop1Fail ? $0.tcpConnectMs : nil }, health: isTesting ? .probing : (hop1Fail ? .failed : (report != nil ? .healthy : .neutral))),
-                TopologyHopEdge(id: "e2", protocolLabel: "SSH 隧道", latencyMs: (!hop1Fail && !jAuthFail && report != nil) ? (report!.jumpForwardDurationMs + report!.sshHandshakeMs) : liveRTTMillis, health: isTesting ? .probing : ((hop1Fail || jAuthFail) ? .unreachable : (hop2Fail ? .failed : (report != nil ? .healthy : .neutral))))
-            ]
-            return (nodes, edges)
+        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
+        let peerSummary: SSHTopologyModelBuilder.MeshPeerTopologySummary? = draft.peerNodeID.flatMap { peerID in
+            guard let peer = meshController.peer(for: peerID) else { return nil }
+            return SSHTopologyModelBuilder.MeshPeerTopologySummary(
+                displayName: peer.node.displayName,
+                online: peer.node.online,
+                isDirect: peer.linkType == .direct,
+                isRelay: peer.linkType == .relay,
+                rttMillis: peer.rttMillis > 0 ? Int(peer.rttMillis) : nil
+            )
         }
-        if let peerID = draft.peerNodeID, !draft.isPeerSelfHost {
-            let peer = meshController.peer(for: peerID); let online = peer?.node.online ?? false; let isDirect = peer?.linkType == .direct
-            let peerRtt = (peer?.rttMillis ?? 0) > 0 ? Int(peer!.rttMillis) : nil
-            let tcpFail = failedKind == .tcp; let tgtFail = failedKind != nil && !tcpFail
-            let isHostSSH = draft.usesPeerHostSSH
-            let remoteLoginLabel = AppLanguageStore.shared.tr("远程登录")
-            let hostSSHSub = effUser.isEmpty ? "\(remoteLoginLabel) :\(draft.port)" : "\(effUser)@\(remoteLoginLabel) :\(draft.port)"
-            let nodes = [
-                TopologyHopNode(id: "local", role: .localMac, title: "本机 Mac", subtitle: "QUIC 组网", health: .active),
-                TopologyHopNode(id: "mesh", role: .meshGateway(online: online, isDirect: isDirect), title: peer?.node.displayName ?? peerID, subtitle: online ? (isHostSSH ? "本机 SSH 隧道在线" : "组网入口在线") : "节点当前离线", badge: isDirect ? "已直连" : (peer?.linkType == .relay ? "中继连通" : "未连接"), health: online ? (isDirect ? .healthy : .warning) : .warning),
-                TopologyHopNode(id: "target", role: .targetServer, title: draft.name.isEmpty ? (isHostSSH ? "对端本机 SSH" : (rawHost.isEmpty ? "内网目标" : rawHost)) : draft.displayName, subtitle: isHostSSH ? hostSSHSub : targetAddr, badge: targetBadge, health: tcpFail ? .unreachable : (tgtFail ? .failed : (ok ? .healthy : .neutral)))
-            ]
-            let edges = [
-                TopologyHopEdge(id: "e1", protocolLabel: isDirect ? "P2P" : "中继", latencyMs: peerRtt, health: !online ? .warning : (isDirect ? .healthy : .warning)),
-                TopologyHopEdge(id: "e2", protocolLabel: isHostSSH ? "本机 SSH" : "子网转发", latencyMs: report?.tcpConnectMs ?? liveRTTMillis, health: isTesting ? .probing : (tcpFail ? .failed : (report != nil ? .healthy : .neutral)))
-            ]
-            return (nodes, edges)
-        }
-        let tcpFail = failedKind == .tcp; let tgtFail = failedKind != nil && !tcpFail
-        let nodes = [
-            TopologyHopNode(id: "local", role: .localMac, title: "本机 Mac", subtitle: localSub, health: .active),
-            TopologyHopNode(id: "target", role: .targetServer, title: draft.name.isEmpty ? (rawHost.isEmpty ? "目标服务器" : rawHost) : draft.displayName, subtitle: targetAddr, badge: targetBadge, health: tcpFail ? .unreachable : (tgtFail ? .failed : ((ok || liveRTTMillis != nil) ? .healthy : .neutral)))
-        ]
-        let edges = [TopologyHopEdge(id: "e1", protocolLabel: draft.isPeerSelfHost ? "QUIC" : "SSH", latencyMs: report?.totalMs ?? liveRTTMillis, health: isTesting ? .probing : (tcpFail ? .failed : ((ok || liveRTTMillis != nil) ? .healthy : .neutral)))]
-        return (nodes, edges)
+        return SSHTopologyModelBuilder.buildServerTopology(
+            draft: draft,
+            jumpChannels: jumpChannels,
+            identities: identities,
+            meshPeer: peerSummary,
+            globalBypassTUN: services.options.sshBypassTUNEnabled,
+            remoteLoginLabel: AppLanguageStore.shared.tr("远程登录"),
+            report: report,
+            isTesting: isTesting,
+            liveRTTMillis: liveRTTMillis
+        )
     }
 
     func buildJumpEditorTopology(draft: SSHJumpChannel, boundCount: Int, report: SSHConnectionProbeReport?, isTesting: Bool) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
-        let bypassTUN = services.options.sshBypassTUNEnabled; let linked = identity(for: draft.identityID)
-        let rawHost = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effUser = draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (linked?.username ?? "") : draft.username
-        let jumpAddr = rawHost.isEmpty ? "待填写跳板地址" : "\(effUser.isEmpty ? "" : effUser + "@")\(rawHost):\(draft.port)"
-        let badge = linked.map { "🔑 \($0.displayName)" } ?? (draft.authentication == .password ? "账号密码" : (draft.authentication == .privateKey ? "SSH 私钥" : "SSH 代理"))
-        let ok = report.map { $0.ok || $0.authenticated } ?? false; let tcpFail = report?.failedStageKind == .tcp; let jumpFail = report != nil && !ok && !tcpFail
-        let nodes = [
-            TopologyHopNode(id: "local", role: .localMac, title: "本机 Mac", subtitle: bypassTUN ? "绕过 TUN" : "系统默认路由", health: .active),
-            TopologyHopNode(id: "jump", role: .jumpBastion, title: draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (rawHost.isEmpty ? "跳板机" : rawHost) : draft.displayName, subtitle: jumpAddr, badge: badge, health: tcpFail ? .unreachable : (jumpFail ? .failed : (ok ? .healthy : .active))),
-            TopologyHopNode(id: "downstream", role: .boundTargetsSummary(count: boundCount), title: boundCount > 0 ? "\(boundCount) 台内网主机" : "内网目标主机", subtitle: boundCount > 0 ? "复用此加密跳板隧道" : "保存后可在服务器中选用", health: ok ? .healthy : .neutral)
-        ]
-        let edges = [
-            TopologyHopEdge(id: "e1", protocolLabel: "SSH", latencyMs: report.map { max(1, $0.totalMs) }, health: isTesting ? .probing : (tcpFail ? .failed : (ok ? .healthy : (jumpFail ? .warning : .neutral)))),
-            TopologyHopEdge(id: "e2", protocolLabel: "TCP 转发", health: ok ? .healthy : .neutral)
-        ]
-        return (nodes, edges)
+        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
+        return SSHTopologyModelBuilder.buildJumpEditorTopology(
+            draft: draft,
+            allChannels: jumpChannels,
+            identities: identities,
+            globalBypassTUN: services.options.sshBypassTUNEnabled,
+            boundCount: boundCount,
+            report: report,
+            isTesting: isTesting
+        )
     }
 }

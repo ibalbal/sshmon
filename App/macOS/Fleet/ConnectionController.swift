@@ -30,15 +30,16 @@ final class ConnectionController {
     /// while interactive terminal and SFTP on `HOST_SSH` nodes remain routed over SSH.
     static func usesPeerMetricsMonitoring(for server: ServerDefinition) -> Bool {
         guard server.peerNodeID != nil else { return false }
-        return server.isPeerSelfHost || server.usesPeerHostSSH
+        if server.isPeerSelfHost { return true }
+        return server.usesPeerHostSSH && server.jumpChannelID == nil
     }
 
     static func monitoringValidationMessage(for server: ServerDefinition) -> String? {
         guard usesPeerMetricsMonitoring(for: server) else {
             return server.validationMessage
         }
-        if server.jumpChannelID != nil {
-            return "不能同时选择 SSH 跳板通道与组网设备通道。"
+        if server.isPeerSelfHost && server.jumpChannelID != nil {
+            return "节点直连本机（零 SSHD）模式无需同时指定 SSH 跳板通道。"
         }
         guard let peerID = server.peerNodeID, MeshNodeIDValidator.isValid(peerID) else {
             return "组网节点标识格式无效。"
@@ -124,23 +125,36 @@ final class ConnectionController {
                 var resolvedControlSocket: String?
                 var runInProcess = false
                 if preferInProcess {
-                    if !SSHInProcessCoreRegistry.shared.isAvailable {
-                        _ = await (model?.ensureMeshDaemonReady?() ?? true)
+                    if usesPeerMetrics {
+                        if !SSHInProcessCoreRegistry.shared.isAvailable {
+                            _ = await (model?.ensureMeshDaemonReady?() ?? true)
+                        }
+                        runInProcess = SSHInProcessCoreRegistry.shared.isAvailable
+                    } else {
+                        #if !SSHMON_MAS
+                        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+                        #else
+                        if !SSHInProcessCoreRegistry.shared.isAvailable {
+                            _ = await (model?.ensureMeshDaemonReady?() ?? true)
+                        }
+                        #endif
+                        runInProcess = SSHInProcessCoreRegistry.shared.isClientSSHAvailable
                     }
-                    runInProcess = SSHInProcessCoreRegistry.shared.isAvailable
                     #if SSHMON_MAS
                     guard runInProcess else {
                         throw InProcessSSHError.backendUnavailable
                     }
                     #endif
                 }
-                if !runInProcess && (server.peerNodeID != nil || usesNativeEngine) {
+                let needsExternalMeshDaemon = (!runInProcess && (server.peerNodeID != nil || usesNativeEngine))
+                    || (runInProcess && !SSHInProcessCoreRegistry.shared.isAvailable && server.peerNodeID != nil)
+                if needsExternalMeshDaemon {
                     let daemonReady = await (model?.ensureMeshDaemonReady?() ?? true)
                     resolvedNetdURL = model?.netdURLProvider?() ?? SSHAppSupport.netdURL()
                     resolvedControlSocket = model?.meshControlSocketProvider?()
                     guard daemonReady, let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
                           let sock = resolvedControlSocket, !sock.isEmpty else {
-                        let reason = usesNativeEngine
+                        let reason = (!runInProcess && usesNativeEngine && server.peerNodeID == nil)
                             ? "内建原生 SSH 引擎守护进程（sshmon-netd）尚未就绪。"
                             : "本地组网守护进程（sshmon-netd）尚未就绪。"
                         throw SSHError.localPreparationFailed(reason)
@@ -185,7 +199,7 @@ final class ConnectionController {
                         allowsAuthenticationInteraction: !automatic,
                         jumpHost: jumpHost,
                         netdURL: runInProcess ? nil : resolvedNetdURL,
-                        meshControlSocket: runInProcess ? nil : resolvedControlSocket,
+                        meshControlSocket: (runInProcess && SSHInProcessCoreRegistry.shared.isAvailable) ? nil : resolvedControlSocket,
                         bypassTUN: directBypassTUN
                     )
                     if runInProcess {
@@ -370,7 +384,7 @@ final class ConnectionController {
         let callback = onPortForwardStatusesChanged
         Task {
             let statuses: [SSHPortForwardStatus]?
-            if useInProcess, let client = try? InProcessSSHClient.current() {
+            if useInProcess, let client = try? InProcessSSHClient.currentClientSSH() {
                 statuses = try? await client.syncPortForwards(
                     serverID: serverID.uuidString,
                     configuration: configuration,
@@ -402,7 +416,7 @@ final class ConnectionController {
         guard let model,
               !model.isDemo,
               !(model.server.isPeerSelfHost && model.server.peerNodeID != nil) else { return }
-        let useInProcess = activeUsesInProcess || SSHInProcessCoreRegistry.shared.isAvailable
+        let useInProcess = activeUsesInProcess || SSHInProcessCoreRegistry.shared.isClientSSHAvailable
         guard useInProcess || model.server.sshEngineMode == .native else { return }
         let hadForwards = didSyncPortForwardsForAttempt || !model.server.portForwards.isEmpty
         didSyncPortForwardsForAttempt = false
@@ -411,7 +425,7 @@ final class ConnectionController {
             onPortForwardStatusesChanged?(serverID, [])
         }
         guard disconnectPool || hadForwards else { return }
-        if useInProcess, let client = try? InProcessSSHClient.current() {
+        if useInProcess, let client = try? InProcessSSHClient.currentClientSSH() {
             Task {
                 if disconnectPool {
                     try? await client.disconnect(serverID: serverID.uuidString)

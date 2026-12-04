@@ -43,9 +43,12 @@ struct ServerInspectorPortForwardsSection: View {
 
             HStack(spacing: 8) {
                 Menu {
-                    Button("本地转发 (-L · 访问远端内网端口)") { addRule(kind: .local) }
-                    Button("远端转发 (-R · 暴露本机端口给远端)") { addRule(kind: .remote) }
+                    Button("本地端口转发 (-L · 访问远端内网端口)") { addRule(kind: .local) }
+                    Button("远端端口转发 (-R · 暴露本机端口给远端)") { addRule(kind: .remote) }
                     Button("动态 SOCKS5 代理 (-D)") { addRule(kind: .dynamicSOCKS5) }
+                    Divider()
+                    Button("本地 Unix 套接字转发 (-L · 如 docker.sock)") { addRule(kind: .localUnix) }
+                    Button("远端 Unix 套接字转发 (-R · 暴露本机 Socket)") { addRule(kind: .remoteUnix) }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "plus")
@@ -191,7 +194,7 @@ struct ServerInspectorPortForwardsSection: View {
 
             if expanded {
                 SettingsCardDivider()
-                ruleEditorForm(rule: rule)
+                ServerPortForwardRuleEditorView(rule: rule)
             }
         }
         .padding(.horizontal, 10)
@@ -200,49 +203,6 @@ struct ServerInspectorPortForwardsSection: View {
         .overlay {
             RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                 .strokeBorder(validationError != nil ? MonitorColor.coral.opacity(0.45) : SettingsPalette.cardBorder, lineWidth: 1)
-        }
-    }
-
-    private func ruleEditorForm(rule: Binding<SSHPortForwardRule>) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            SettingsSegmentedBar(
-                options: [
-                    (label: "本地 (-L)", value: SSHPortForwardKind.local),
-                    (label: "远端 (-R)", value: SSHPortForwardKind.remote),
-                    (label: "SOCKS5 (-D)", value: SSHPortForwardKind.dynamicSOCKS5)
-                ],
-                selection: rule.kind
-            )
-
-            HStack(spacing: 8) {
-                Text("备注")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 48, alignment: .leading)
-                SettingsTextInput(title: "选填，如 PostgreSQL / 代理", text: rule.label)
-            }
-
-            HStack(spacing: 8) {
-                Text("监听")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 48, alignment: .leading)
-                SettingsTextInput(title: "127.0.0.1", text: rule.bindHost, monospaced: true)
-                SettingsPortInput(value: rule.bindPort, title: "监听端口")
-                    .frame(width: 68)
-            }
-
-            if rule.wrappedValue.kind != .dynamicSOCKS5 {
-                HStack(spacing: 8) {
-                    Text("目标")
-                        .font(.system(size: 11))
-                        .foregroundStyle(MonitorColor.secondary)
-                        .frame(width: 48, alignment: .leading)
-                    SettingsTextInput(title: "127.0.0.1 或内网 IP", text: rule.targetHost, monospaced: true)
-                    SettingsPortInput(value: rule.targetPort, title: "目标端口")
-                        .frame(width: 68)
-                }
-            }
         }
     }
 
@@ -261,6 +221,8 @@ struct ServerInspectorPortForwardsSection: View {
             case .active:
                 let label = status.activeConnections > 0 ? "运行中 (\(status.activeConnections))" : "运行中"
                 SettingsTagPill(text: label, tint: MonitorColor.mint)
+            case .reconnecting:
+                SettingsTagPill(text: "自愈重连中", tint: MonitorColor.copper)
             case .error:
                 SettingsTagPill(text: "异常", tint: MonitorColor.coral)
             case .stopped:
@@ -273,8 +235,8 @@ struct ServerInspectorPortForwardsSection: View {
 
     private func flagTint(for kind: SSHPortForwardKind) -> Color {
         switch kind {
-        case .local: return MonitorColor.blue
-        case .remote: return MonitorColor.copper
+        case .local, .localUnix: return MonitorColor.blue
+        case .remote, .remoteUnix: return MonitorColor.copper
         case .dynamicSOCKS5: return MonitorColor.mint
         }
     }
@@ -288,6 +250,10 @@ struct ServerInspectorPortForwardsSection: View {
             newRule = SSHPortForwardRule(enabled: true, label: "", kind: .remote, bindHost: "127.0.0.1", bindPort: 8080, targetHost: "127.0.0.1", targetPort: 3000)
         case .dynamicSOCKS5:
             newRule = SSHPortForwardRule(enabled: true, label: "", kind: .dynamicSOCKS5, bindHost: "127.0.0.1", bindPort: 1080, targetHost: "", targetPort: 0)
+        case .localUnix:
+            newRule = SSHPortForwardRule(enabled: true, label: "Docker Socket", kind: .localUnix, bindSocketPath: "/tmp/sshmon-docker.sock", targetSocketPath: "/var/run/docker.sock")
+        case .remoteUnix:
+            newRule = SSHPortForwardRule(enabled: true, label: "", kind: .remoteUnix, bindSocketPath: "/tmp/remote-service.sock", targetSocketPath: "/tmp/local-service.sock")
         }
         draft.portForwards.append(newRule)
         expandedRuleID = newRule.id

@@ -170,6 +170,67 @@ public struct NativeSSHTicketResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct NativeSSHCWDRequest: Codable, Equatable, Sendable {
+    public var serverId: String
+
+    public init(serverId: String) {
+        self.serverId = serverId
+    }
+}
+
+public struct NativeSSHCWDResponse: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var serverId: String
+    public var cwd: String
+    public var error: String
+
+    public init(ok: Bool, serverId: String = "", cwd: String = "", error: String = "") {
+        self.ok = ok
+        self.serverId = serverId
+        self.cwd = cwd
+        self.error = error
+    }
+
+    enum CodingKeys: String, CodingKey { case ok, serverId, cwd, error }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        serverId = try c.decodeIfPresent(String.self, forKey: .serverId) ?? ""
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd) ?? ""
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+    }
+}
+
+public struct DiscoveredSSHAgentSocket: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: String { path }
+    public var kind: String
+    public var path: String
+
+    public init(kind: String, path: String) {
+        self.kind = kind
+        self.path = path
+    }
+}
+
+public struct NativeSSHAgentsResponse: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var agents: [DiscoveredSSHAgentSocket]
+
+    public init(ok: Bool = true, agents: [DiscoveredSSHAgentSocket] = []) {
+        self.ok = ok
+        self.agents = agents
+    }
+
+    enum CodingKeys: String, CodingKey { case ok, agents }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? true
+        agents = try c.decodeIfPresent([DiscoveredSSHAgentSocket].self, forKey: .agents) ?? []
+    }
+}
+
 public struct NativeSSHPromptItem: Identifiable, Codable, Equatable, Sendable {
     public var id: String { promptId }
     public var promptId: String
@@ -178,6 +239,7 @@ public struct NativeSSHPromptItem: Identifiable, Codable, Equatable, Sendable {
     public var host: String
     public var port: Int
     public var username: String
+    public var keyRef: String
     public var algorithm: String
     public var fingerprint: String
     public var title: String
@@ -192,6 +254,7 @@ public struct NativeSSHPromptItem: Identifiable, Codable, Equatable, Sendable {
         host: String = "",
         port: Int = 22,
         username: String = "",
+        keyRef: String = "",
         algorithm: String = "",
         fingerprint: String = "",
         title: String = "",
@@ -205,6 +268,7 @@ public struct NativeSSHPromptItem: Identifiable, Codable, Equatable, Sendable {
         self.host = host
         self.port = port
         self.username = username
+        self.keyRef = keyRef
         self.algorithm = algorithm
         self.fingerprint = fingerprint
         self.title = title
@@ -214,7 +278,7 @@ public struct NativeSSHPromptItem: Identifiable, Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case promptId, sessionId, kind, host, port, username, algorithm, fingerprint, title, instruction, promptText, echo
+        case promptId, sessionId, kind, host, port, username, keyRef, algorithm, fingerprint, title, instruction, promptText, echo
     }
 
     public init(from decoder: Decoder) throws {
@@ -225,6 +289,7 @@ public struct NativeSSHPromptItem: Identifiable, Codable, Equatable, Sendable {
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 22
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        keyRef = try c.decodeIfPresent(String.self, forKey: .keyRef) ?? ""
         algorithm = try c.decodeIfPresent(String.self, forKey: .algorithm) ?? ""
         fingerprint = try c.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""

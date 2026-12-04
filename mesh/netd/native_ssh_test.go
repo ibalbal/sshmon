@@ -672,3 +672,73 @@ func TestRunSSHPTYReconcilesResizeDuringHandshake(t *testing.T) {
 		t.Fatal("RunSSHPTY did not exit cleanly")
 	}
 }
+
+func TestNativeSSHCWDAgentsAndSFTPBulkTicket(t *testing.T) {
+	d, err := NewDaemon(Config{
+		StateDir:         t.TempDir(),
+		SandboxInProcess: true,
+	})
+	if err != nil {
+		t.Fatalf("NewDaemon: %v", err)
+	}
+	defer d.Close()
+
+	d.NativeSSH().SetDirectDialForTest(makeInMemoryMockSSHD(t, "ops", "secret"))
+	handler := d.ControlHandler()
+
+	// 1. GET /v1/ssh/agents
+	agRec := httptest.NewRecorder()
+	handler.ServeHTTP(agRec, httptest.NewRequest(http.MethodGet, "/v1/ssh/agents", nil))
+	if agRec.Code != http.StatusOK || !strings.Contains(agRec.Body.String(), `"ok":true`) {
+		t.Fatalf("unexpected /v1/ssh/agents response: code=%d body=%s", agRec.Code, agRec.Body.String())
+	}
+
+	// 2. Acquire pooled connection via SyncForwards or pool, then probe /v1/ssh/cwd
+	khFile := filepath.Join(t.TempDir(), "known_hosts")
+	connReq := sshcore.ConnectionRequest{
+		ServerID:       "srv-cwd-1",
+		Host:           "10.88.0.1",
+		Port:           22,
+		Username:       "ops",
+		AuthMethod:     "password",
+		Password:       "secret",
+		KnownHostsPath: khFile,
+	}
+	// Pre-trust host key via callback
+	pc, err := d.NativeSSH().pool.Acquire(context.Background(), connReq, sshcore.DialOptions{
+		DirectDial: makeInMemoryMockSSHD(t, "ops", "secret"),
+		CustomHostKeyCallback: func(_ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey) error {
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("pool.Acquire: %v", err)
+	}
+	defer pc.Release()
+
+	cwdBody, _ := json.Marshal(map[string]any{"serverId": "srv-cwd-1"})
+	cwdRec := httptest.NewRecorder()
+	handler.ServeHTTP(cwdRec, httptest.NewRequest(http.MethodPost, "/v1/ssh/cwd", bytes.NewReader(cwdBody)))
+	if cwdRec.Code != http.StatusOK || !strings.Contains(cwdRec.Body.String(), `"ok":true`) {
+		t.Fatalf("unexpected /v1/ssh/cwd response: code=%d body=%s", cwdRec.Code, cwdRec.Body.String())
+	}
+
+	// 3. Verify SFTP ticket defaults Connection.PoolLane to "bulk"
+	tBody, _ := json.Marshal(map[string]any{
+		"kind":       "sftp",
+		"connection": connReq,
+	})
+	tRec := httptest.NewRecorder()
+	handler.ServeHTTP(tRec, httptest.NewRequest(http.MethodPost, "/v1/ssh/ticket", bytes.NewReader(tBody)))
+	if tRec.Code != http.StatusOK {
+		t.Fatalf("sftp ticket failed: code=%d body=%s", tRec.Code, tRec.Body.String())
+	}
+	var tok struct {
+		Ticket string `json:"ticket"`
+	}
+	_ = json.Unmarshal(tRec.Body.Bytes(), &tok)
+	ticketObj, err := d.NativeSSH().consumeTicket(tok.Ticket, "sftp")
+	if err != nil || ticketObj.Connection.PoolLane != sshcore.PoolLaneBulk {
+		t.Fatalf("expected sftp ticket to default PoolLane=%q, got ticket=%+v err=%v", sshcore.PoolLaneBulk, ticketObj, err)
+	}
+}

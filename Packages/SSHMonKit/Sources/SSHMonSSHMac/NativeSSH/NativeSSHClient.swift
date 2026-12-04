@@ -107,6 +107,27 @@ public struct NativeSSHClient: Sendable {
         )
     }
 
+    public func probeWorkingDirectory(serverID: String, timeout: TimeInterval = 5) async throws -> String? {
+        let resp: NativeSSHCWDResponse = try await ipc.request(
+            method: "POST",
+            path: "/v1/ssh/cwd",
+            body: NativeSSHCWDRequest(serverId: serverID),
+            timeout: max(2, timeout)
+        )
+        let trimmed = resp.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (resp.ok && !trimmed.isEmpty) ? trimmed : nil
+    }
+
+    public func discoverAgentSockets(timeout: TimeInterval = 3) async -> [DiscoveredSSHAgentSocket] {
+        let resp: NativeSSHAgentsResponse? = try? await ipc.request(
+            method: "GET",
+            path: "/v1/ssh/agents",
+            body: Optional<MeshIPCClient.EmptyBody>.none,
+            timeout: max(1, timeout)
+        )
+        return resp?.agents ?? []
+    }
+
     public func syncPortForwards(
         serverID: String,
         configuration: SSHConnectionConfiguration? = nil,

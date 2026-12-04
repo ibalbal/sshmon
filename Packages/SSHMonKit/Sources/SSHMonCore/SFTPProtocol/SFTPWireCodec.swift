@@ -25,6 +25,7 @@ package enum SFTPPacketType: UInt8, Sendable {
     case name = 104
     case attrs = 105
     case extended = 200
+    case extendedReply = 201
 }
 
 package struct SFTPBufferWriter {

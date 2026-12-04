@@ -148,6 +148,9 @@ func (m *BridgeManager) OpenSFTPFD(reqJSON string) (int32, error) {
 	if req.Transport == TransportMeshHostSSH && !sshcore.IsHostSSHRoute(connReq.PeerRoute) {
 		connReq.PeerRoute = sshcore.PeerRouteHostSSH
 	}
+	if strings.TrimSpace(connReq.PoolLane) == "" {
+		connReq.PoolLane = sshcore.PoolLaneBulk
+	}
 
 	promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, sshPromptSID)
 	opTimeout := normalizeTimeout(connReq.TimeoutSeconds) + 15*time.Second

@@ -128,6 +128,32 @@ extension NativeSSHClient {
         }
 
         private func handle(_ item: NativeSSHPromptItem) async {
+            if item.kind == "externalSign" {
+                let keyURI = item.keyRef.isEmpty ? item.instruction : item.keyRef
+                do {
+                    let sigBase64 = try SecureEnclaveKeyManager.shared.signSSHChallenge(
+                        keyURI: keyURI,
+                        challengeBase64: item.promptText,
+                        allowUserInteraction: configuration.allowsAuthenticationInteraction,
+                        credentialStore: credentialStore
+                    )
+                    try? await client.respondPrompt(
+                        promptID: item.promptId,
+                        accepted: true,
+                        secret: sigBase64,
+                        remember: false
+                    )
+                } catch SecureEnclaveKeyError.interactionDisallowed {
+                    recordFailure(.authenticationRequired)
+                    try? await client.respondPrompt(promptID: item.promptId, accepted: false, secret: nil, remember: false)
+                    notifyCancel(.authenticationRequired)
+                } catch {
+                    recordFailure(.authenticationFailed)
+                    try? await client.respondPrompt(promptID: item.promptId, accepted: false, secret: nil, remember: false)
+                }
+                return
+            }
+
             let (request, targetConfig) = NativeSSHPromptMapper.convert(item, configuration: configuration)
             let response = await interaction(request)
             guard !isStopped, !Task.isCancelled else { return }

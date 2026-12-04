@@ -100,6 +100,10 @@ struct ServerInspectorAdvancedSection: View {
         if supportsSystemOpenSSH && !isPeerSelf && draft.sshEngineMode == .systemOpenSSH {
             pills.append(AdvancedSummaryPill(id: "engine", text: "OpenSSH", tone: .info))
         }
+        if !isPeerSelf && draft.persistentSessionMode != .none {
+            let label = draft.persistentSessionMode == .tmux ? "tmux" : (draft.persistentSessionMode == .zellij ? "Zellij" : L10n.tr("持久会话"))
+            pills.append(AdvancedSummaryPill(id: "persistent-session", text: label, tone: .accent))
+        }
         if !isPeerSelf && draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil {
             pills.append(AdvancedSummaryPill(id: "ssh-config", text: "SSH Config", tone: .info))
         }
@@ -204,6 +208,30 @@ struct ServerInspectorAdvancedSection: View {
             }
 
             if !isPeerSelf {
+                SettingsCardDivider()
+
+                SettingsInspectorRow("远端持久终端会话", subtitle: "连接终端时自动复用远端 tmux / Zellij 会话") {
+                    Menu {
+                        ForEach(SSHPersistentSessionMode.allCases, id: \.self) { mode in
+                            Button(mode.title) { draft.persistentSessionMode = mode }
+                        }
+                    } label: {
+                        Text(draft.persistentSessionMode.title)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                            .frame(width: 176, alignment: .leading)
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                }
+
+                if draft.persistentSessionMode != .none {
+                    SettingsInspectorRow("会话名称（选填）", subtitle: "留空默认 sshmon") {
+                        SettingsTextInput(title: "sshmon", text: $draft.persistentSessionName, monospaced: true)
+                            .frame(width: 150)
+                    }
+                }
+
                 SettingsCardDivider()
 
                 SettingsInspectorRow("建连与首帧超时") {

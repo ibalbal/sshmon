@@ -46,9 +46,11 @@ public final class SSHInProcessCoreRegistry: @unchecked Sendable {
 
     private let lock = NSLock()
     private var storedBackend: (any SSHInProcessCoreBackend)?
+    private var storedClientSSHBackend: (any SSHInProcessCoreBackend)?
 
     public init() {}
 
+    /// Full in-process Mesh + SSH backend (used by MAS sandboxed builds and full-core unit test mocks).
     public var backend: (any SSHInProcessCoreBackend)? {
         get {
             lock.lock()
@@ -62,8 +64,33 @@ public final class SSHInProcessCoreRegistry: @unchecked Sendable {
         }
     }
 
+    /// Dedicated in-process client SSH/Monitor/SFTP/Forwards backend for macOS Direct builds
+    /// while external `sshmon-netd` remains solely responsible for Mesh & inbound `allowHostPTY`.
+    public var clientSSHBackend: (any SSHInProcessCoreBackend)? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedClientSSHBackend
+        }
+        set {
+            lock.lock()
+            storedClientSSHBackend = newValue
+            lock.unlock()
+        }
+    }
+
+    public var effectiveSSHBackend: (any SSHInProcessCoreBackend)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedBackend ?? storedClientSSHBackend
+    }
+
     public var isAvailable: Bool {
         backend != nil
+    }
+
+    public var isClientSSHAvailable: Bool {
+        effectiveSSHBackend != nil
     }
 }
 #endif

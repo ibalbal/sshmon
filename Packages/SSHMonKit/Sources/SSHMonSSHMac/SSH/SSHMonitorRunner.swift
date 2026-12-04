@@ -15,6 +15,7 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
     private var slowGeneration = UUID()
     private let broker: SSHAuthenticationBroker
     private let server: SSHAskpassServer
+    private let ephemeralAgent: SSHEphemeralAgentServer?
     private let controlPath: String
     private let onFirstFrame: (@Sendable () -> Void)?
     private let onSnapshot: @Sendable (LinuxMetricsSnapshot) -> Void
@@ -51,11 +52,24 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         jump = try SSHJumpTransport.make(configuration: configuration, helperURL: helperURL, credentialStore: credentialStore, interaction: interaction)
         broker = SSHAuthenticationBroker(configuration: configuration, store: credentialStore, interaction: interaction)
         server = try SSHAskpassServer(helperURL: helperURL) { [broker] in broker.handle($0) }
-        controlPath = server.directory.appendingPathComponent("mux").path
-        // Verify Darwin's socket pathname limit before launching any process.
-        _ = try SSHLocalWire.address(controlPath)
+        do {
+            ephemeralAgent = try SSHEphemeralAgentServer.makeIfNeeded(
+                configuration: configuration,
+                directory: server.directory,
+                credentialStore: credentialStore
+            )
+            controlPath = server.directory.appendingPathComponent("mux").path
+            _ = try SSHLocalWire.address(controlPath)
+        } catch {
+            server.stop()
+            throw error
+        }
         master.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        master.arguments = SSHArguments.monitorMaster(configuration, controlPath: controlPath)
+        master.arguments = SSHArguments.monitorMaster(
+            configuration,
+            controlPath: controlPath,
+            ephemeralAgentSocketPath: ephemeralAgent?.socketPath
+        )
         var environment = ProcessInfo.processInfo.environment
         environment["LC_ALL"] = "C"
         environment["SSH_ASKPASS"] = helperURL.path
@@ -84,7 +98,7 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
     }
 
     func execute() throws -> SSHCommandResult {
-        defer { stopOwnedProcesses(); server.stop(); broker.stop(); broker.finishPersistence() }
+        defer { stopOwnedProcesses(); ephemeralAgent?.stop(); server.stop(); broker.stop(); broker.finishPersistence() }
         do { return try executeSessions() }
         catch let failure as SSHError {
             guard failure != .cancelled else { throw failure }
@@ -102,7 +116,11 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
             var prepared = configuration
             prepared.jumpProxyCommand = try jump.prepare(target: configuration)
             try throwIfStopped()
-            master.arguments = SSHArguments.monitorMaster(prepared, controlPath: controlPath)
+            master.arguments = SSHArguments.monitorMaster(
+                prepared,
+                controlPath: controlPath,
+                ephemeralAgentSocketPath: ephemeralAgent?.socketPath
+            )
         }
         let masterStderr = Pipe(); master.standardError = masterStderr
         do {
@@ -132,6 +150,7 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
         }
         guard ready else { throw SSHError.connectionFailed }
         keychainWarning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
+        ephemeralAgent?.stop()
         server.stopAccepting()
         broker.clearTransientSecrets()
         stage = .multiplexing
@@ -379,7 +398,7 @@ final class SSHMonitorRunner: SSHCancelable, @unchecked Sendable {
 
     func cancel(reason: SSHError) {
         lock.lock(); if self.reason == nil { self.reason = reason }; lock.unlock()
-        broker.stop(); server.stop(); stopOwnedProcesses()
+        broker.stop(); ephemeralAgent?.stop(); server.stop(); stopOwnedProcesses()
     }
 
     private func throwIfStopped() throws {

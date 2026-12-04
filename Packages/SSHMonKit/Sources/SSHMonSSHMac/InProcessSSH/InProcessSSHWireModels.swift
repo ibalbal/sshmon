@@ -236,9 +236,12 @@ enum InProcessWireHelper {
     static let hostSSHTransport = "mesh_host_ssh"
 
     static func transportMode(for configuration: SSHConnectionConfiguration) -> String {
-        if configuration.jumpHost != nil { return "jump" }
+        if let peer = configuration.peerNodeID, !peer.isEmpty, configuration.usesPeerHostSSH {
+            return hostSSHTransport
+        }
+        if !configuration.effectiveJumpChain.isEmpty { return "jump" }
         if let peer = configuration.peerNodeID, !peer.isEmpty {
-            return configuration.usesPeerHostSSH ? hostSSHTransport : "mesh_subnet"
+            return "mesh_subnet"
         }
         return "direct"
     }

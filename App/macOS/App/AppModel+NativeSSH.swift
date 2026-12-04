@@ -38,31 +38,18 @@ extension AppModel {
         let backend = try await resolveNativeSSHBackend()
         let allowSaved = (password?.isEmpty ?? true) && (states[prepared.id]?.useSavedCredentials ?? true)
         var configuration = await makeNativeSSHConfiguration(
-            for: prepared,
-            password: password,
-            useSavedCredentials: allowSaved,
-            allowsInteraction: true
+            for: prepared, password: password, useSavedCredentials: allowSaved, allowsInteraction: true
         )
         configuration.engineMode = .native
         let credentialStore = CredentialsStore(allowInteraction: true)
-        let presenter = self.presenter
-        let hostID = prepared.id
+        let presenter = self.presenter; let hostID = prepared.id
         let timeout = TimeInterval(max(15, prepared.connectionTimeoutSeconds))
+        let interaction: SSHInteraction = { request in await presenter.respond(to: request, hostID: hostID) }
         switch backend {
         case .inProcess(let client):
-            return try await client.testConnection(
-                configuration: configuration,
-                credentialStore: credentialStore,
-                interaction: { request in await presenter.respond(to: request, hostID: hostID) },
-                timeout: timeout
-            )
+            return try await client.testConnection(configuration: configuration, credentialStore: credentialStore, interaction: interaction, timeout: timeout)
         case .daemon(let client):
-            return try await client.testConnection(
-                configuration: configuration,
-                credentialStore: credentialStore,
-                interaction: { request in await presenter.respond(to: request, hostID: hostID) },
-                timeout: timeout
-            )
+            return try await client.testConnection(configuration: configuration, credentialStore: credentialStore, interaction: interaction, timeout: timeout)
         }
     }
 
@@ -74,48 +61,56 @@ extension AppModel {
         let shortID = String(serverID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
         let keychainPath = ServerDefinition.keychainPrivateKeyPath(for: serverID)
         if isDemo {
-            let demoInfo = GeneratedSSHKeyInfo(
+            return GeneratedSSHKeyInfo(
                 publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoKeyPreviewNotForProductionUseOnly sshmon-\(shortID)",
-                privateKeyPEM: "",
-                privateKeyPath: keychainPath,
-                publicKeyPath: "",
-                fingerprint: "SHA256:DemoPreviewFingerprintEd25519Key0123456",
-                comment: "sshmon-\(shortID)"
+                privateKeyPEM: "", privateKeyPath: keychainPath, publicKeyPath: "",
+                fingerprint: "SHA256:DemoPreviewFingerprintEd25519Key0123456", comment: "sshmon-\(shortID)"
             )
-            return demoInfo
         }
         let backend = try await resolveNativeSSHBackend()
         let rawHost = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let safeTag = rawHost.isEmpty
-            ? shortID
-            : String(rawHost.unicodeScalars.filter {
-                CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0)
-            }.prefix(24))
+        let safeTag = String(rawHost.unicodeScalars.filter { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }.prefix(24))
         let comment = "sshmon-\(safeTag.isEmpty ? shortID : safeTag)"
-
         let generated: GeneratedSSHKeyInfo
         switch backend {
-        case .inProcess(let client):
-            generated = try await client.generateEd25519Key(comment: comment, savePath: "", overwrite: false)
-        case .daemon(let client):
-            generated = try await client.generateEd25519Key(comment: comment, savePath: "", overwrite: false)
+        case .inProcess(let client): generated = try await client.generateEd25519Key(comment: comment, savePath: "", overwrite: false)
+        case .daemon(let client): generated = try await client.generateEd25519Key(comment: comment, savePath: "", overwrite: false)
         }
-
-        let trimmedPEM = generated.privateKeyPEM.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPEM.isEmpty else {
+        guard !generated.privateKeyPEM.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SSHError.localPreparationFailed("生成的私钥内容为空，未能存入钥匙串。")
         }
         try CredentialsStore(allowInteraction: true).saveSSHPrivateKey(generated.privateKeyPEM, for: serverID)
         cacheKeychainPublicKey(generated.publicKey, fingerprint: generated.fingerprint, for: serverID)
-
         return GeneratedSSHKeyInfo(
-            publicKey: generated.publicKey,
-            privateKeyPEM: generated.privateKeyPEM,
-            privateKeyPath: keychainPath,
-            publicKeyPath: "",
-            fingerprint: generated.fingerprint,
-            comment: generated.comment
+            publicKey: generated.publicKey, privateKeyPEM: generated.privateKeyPEM, privateKeyPath: keychainPath,
+            publicKeyPath: "", fingerprint: generated.fingerprint, comment: generated.comment
         )
+    }
+
+    func generateSecureEnclaveSSHKey(for serverID: UUID, displayName: String = "") throws -> GeneratedSSHKeyInfo {
+        let shortID = String(serverID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        let seURI = ServerDefinition.secureEnclavePrivateKeyPath(for: serverID)
+        if isDemo {
+            return GeneratedSSHKeyInfo(
+                publicKey: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCE= sshmon-se-\(shortID)",
+                privateKeyPEM: "",
+                privateKeyPath: seURI,
+                fingerprint: "SHA256:DemoSecureEnclaveP256Key\(shortID)",
+                comment: "sshmon-se-\(shortID)"
+            )
+        }
+        let rawHost = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeTag = String(rawHost.unicodeScalars.filter {
+            CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0)
+        }.prefix(24))
+        let comment = "sshmon-se-\(safeTag.isEmpty ? shortID : safeTag)"
+        let generated = try SecureEnclaveKeyManager.shared.generateKey(
+            keyURI: seURI,
+            comment: comment,
+            credentialStore: CredentialsStore(allowInteraction: true)
+        ).generatedKeyInfo
+        cacheKeychainPublicKey(generated.publicKey, fingerprint: generated.fingerprint, for: serverID)
+        return generated
     }
 
     func exportSSHKeyToDisk(
@@ -285,7 +280,10 @@ extension AppModel {
 
     func refreshPortForwardStatuses(for serverID: UUID) async {
         guard !isDemo, !isShuttingDown else { return }
-        if let client = try? InProcessSSHClient.current() {
+        #if !SSHMON_MAS
+        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+        #endif
+        if let client = try? InProcessSSHClient.currentClientSSH() {
             if let statuses = try? await client.listPortForwards(serverID: serverID.uuidString) {
                 portForwardStatusesByServer[serverID] = statuses
             }
@@ -304,7 +302,10 @@ extension AppModel {
     func disconnectNativeSSH(serverID: UUID) async {
         portForwardStatusesByServer.removeValue(forKey: serverID)
         guard !isDemo else { return }
-        if let client = try? InProcessSSHClient.current() {
+        #if !SSHMON_MAS
+        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+        #endif
+        if let client = try? InProcessSSHClient.currentClientSSH() {
             try? await client.disconnect(serverID: serverID.uuidString)
             return
         }
@@ -319,8 +320,20 @@ extension AppModel {
     func readLocalPublicKey(forPrivateKeyPath privateKeyPath: String) -> String? {
         let trimmed = privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        if SecureEnclaveKeyManager.isSecureEnclaveURI(trimmed) {
+            return SecureEnclaveKeyManager.shared.resolvePublicKeyLine(
+                keyURI: trimmed,
+                credentialStore: isDemo ? nil : CredentialsStore(allowInteraction: false)
+            )
+        }
         if let serverID = CredentialsStore.serverID(fromKeychainPrivateKeyPath: trimmed) {
             return cachedKeychainPublicKey(for: serverID)?.publicKey
+        }
+        if let jumpID = CredentialsStore.jumpChannelID(fromKeychainPrivateKeyPath: trimmed) {
+            return cachedKeychainPublicKey(for: jumpID)?.publicKey
+        }
+        if let identityID = CredentialsStore.identityID(fromKeychainPrivateKeyPath: trimmed) {
+            return identity(for: identityID)?.publicKey
         }
         let expanded = NSString(string: trimmed).expandingTildeInPath
         let pubPath = expanded.hasSuffix(".pub") ? expanded : expanded + ".pub"
@@ -357,13 +370,26 @@ extension AppModel {
         defaults.removeObject(forKey: "ssh.keyvault.fp.\(id)")
     }
 
+    func resolveJumpChain(for draft: ServerDefinition) -> [SSHJumpChannel] {
+        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
+        guard let leafID = draft.jumpChannelID else { return [] }
+        if let chain = try? SSHJumpChannel.resolveChain(leafID: leafID, channels: jumpChannels) {
+            return chain
+        }
+        return jumpChannel(for: draft).map { [$0] } ?? []
+    }
+
     // MARK: - Private Helpers
 
     private func resolveNativeSSHBackend() async throws -> ResolvedNativeSSHClient {
+        #if !SSHMON_MAS
+        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
+        #else
         if !SSHInProcessCoreRegistry.shared.isAvailable {
             _ = await meshController.ensureDaemonRunningIfNeeded(silent: true)
         }
-        if let client = try? InProcessSSHClient.current() {
+        #endif
+        if let client = try? InProcessSSHClient.currentClientSSH() {
             return .inProcess(client)
         }
         #if SSHMON_MAS
@@ -381,7 +407,7 @@ extension AppModel {
     private func sanitizedDraft(_ draft: ServerDefinition) -> ServerDefinition {
         var value = draft
         value.host = value.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.usesPeerHostSSH && value.host.isEmpty {
+        if value.usesPeerHostSSH && value.jumpChannelID == nil && value.host.isEmpty {
             value.host = ServerDefinition.hostSSHPlaceholderHost
         }
         value.username = value.username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -397,13 +423,22 @@ extension AppModel {
     ) async -> SSHConnectionConfiguration {
         let bypassTUN = draft.peerNodeID == nil
             && draft.tunBypassPolicy.resolvesToBypass(globalEnabled: services.options.sshBypassTUNEnabled)
-        let useInProcess = SSHInProcessCoreRegistry.shared.isAvailable
+        let fullInProcess = SSHInProcessCoreRegistry.shared.isAvailable
+        let clientInProcess = SSHInProcessCoreRegistry.shared.isClientSSHAvailable
+        if !fullInProcess && draft.peerNodeID != nil {
+            _ = await meshController.ensureDaemonRunningIfNeeded(silent: true)
+        }
+        let chain = resolveJumpChain(for: draft)
+        let meshSocket: String? = fullInProcess
+            ? nil
+            : ((draft.peerNodeID != nil || !clientInProcess) ? meshController.controlSocketPath : nil)
         var configuration = draft.sshConfiguration(
             useSavedCredentials: useSavedCredentials,
             allowsAuthenticationInteraction: allowsInteraction,
-            jumpHost: jumpChannel(for: draft),
-            netdURL: useInProcess ? nil : SSHAppSupport.netdURL(),
-            meshControlSocket: useInProcess ? nil : meshController.controlSocketPath,
+            jumpHost: chain.last,
+            jumpChain: chain,
+            netdURL: clientInProcess ? nil : SSHAppSupport.netdURL(),
+            meshControlSocket: meshSocket,
             bypassTUN: bypassTUN
         )
         configuration.jumpUsesSavedCredentials = useSavedCredentials
@@ -415,23 +450,16 @@ extension AppModel {
 
     private func makeDemoProbeReport(for draft: ServerDefinition) -> SSHConnectionProbeReport {
         let target = "\(draft.host):\(draft.port)"
-        let jumpStage = draft.jumpChannelID != nil
+        let hasJump = draft.jumpChannelID != nil
+        let jumpStage = hasJump
             ? SSHConnectionProbeStage(name: "jump", label: "跳板机隧道", status: "ok", durationMs: 14, detail: "经跳板建立至 \(target) 的隧道")
             : SSHConnectionProbeStage(name: "jump", label: "跳板机隧道", status: "skipped", durationMs: 0, detail: "未配置跳板机")
         return SSHConnectionProbeReport(
-            ok: true,
-            tcpConnectMs: 9,
-            jumpConnectMs: draft.jumpChannelID != nil ? 14 : 0,
-            sshHandshakeMs: 26,
-            totalMs: draft.jumpChannelID != nil ? 74 : 58,
-            serverVersion: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13",
-            hostKeyAlgorithm: "ssh-ed25519",
-            hostKeyFingerprint: "SHA256:DemoServerHostKeyFingerprintEd25519xyz0",
-            availableAuthMethods: ["publickey", "keyboard-interactive"],
-            authenticated: true,
+            ok: true, tcpConnectMs: 9, jumpConnectMs: hasJump ? 14 : 0, sshHandshakeMs: 26,
+            totalMs: hasJump ? 74 : 58, serverVersion: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13",
+            hostKeyAlgorithm: "ssh-ed25519", hostKeyFingerprint: "SHA256:DemoServerHostKeyFingerprintEd25519xyz0",
+            availableAuthMethods: ["publickey", "keyboard-interactive"], authenticated: true,
             remoteSystemSummary: "Linux 6.8.0-49-generic x86_64",
-            failedStage: "",
-            error: "",
             stages: [
                 SSHConnectionProbeStage(name: "tcp", label: "TCP 连接", status: "ok", durationMs: 9, detail: "已连接到 \(target)"),
                 jumpStage,

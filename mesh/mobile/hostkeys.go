@@ -190,13 +190,22 @@ func (s *HostKeyTrustStore) List() []TrustedHostKey {
 
 // MakeScopeKey isolates host keys across direct, jump-tunneled, mesh-subnet, and mesh-host-ssh networks.
 func MakeScopeKey(transport TransportMode, viaID, host string, port int) string {
+	h := strings.ToLower(strings.TrimSpace(host))
 	if transport == TransportMeshHostSSH {
-		return "mesh-host-ssh:" + strings.ToLower(strings.TrimSpace(viaID))
+		if h == "" || h == "127.0.0.1" || h == "localhost" || h == "::1" ||
+			strings.HasPrefix(h, "mesh-host-ssh:") || strings.HasPrefix(h, "mesh-host-ssh-") {
+			return "mesh-host-ssh:" + strings.ToLower(strings.TrimSpace(viaID))
+		}
+		if port <= 0 {
+			port = 22
+		}
+		addr := net.JoinHostPort(h, fmt.Sprintf("%d", port))
+		return "mesh-host-ssh:" + strings.ToLower(strings.TrimSpace(viaID)) + ":" + addr
 	}
 	if port <= 0 {
 		port = 22
 	}
-	addr := net.JoinHostPort(strings.ToLower(strings.TrimSpace(host)), fmt.Sprintf("%d", port))
+	addr := net.JoinHostPort(h, fmt.Sprintf("%d", port))
 	switch transport {
 	case TransportJump:
 		return "jump:" + strings.TrimSpace(viaID) + ":" + addr

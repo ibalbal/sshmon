@@ -3,7 +3,9 @@ package sshcore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ const (
 	PromptPassword       = "password"
 	PromptPassphrase     = "passphrase"
 	PromptOneTimeCode    = "oneTimeCode"
+	PromptExternalSign   = "externalSign"
 )
 
 // Port forward kinds.
@@ -24,13 +27,16 @@ const (
 	ForwardKindLocal         = "local"
 	ForwardKindRemote        = "remote"
 	ForwardKindDynamicSOCKS5 = "dynamicSOCKS5"
+	ForwardKindLocalUnix     = "localUnix"
+	ForwardKindRemoteUnix    = "remoteUnix"
 )
 
 // Port forward states.
 const (
-	ForwardStateActive  = "active"
-	ForwardStateStopped = "stopped"
-	ForwardStateError   = "error"
+	ForwardStateActive       = "active"
+	ForwardStateReconnecting = "reconnecting"
+	ForwardStateStopped      = "stopped"
+	ForwardStateError        = "error"
 )
 
 // Peer routing modes for Mesh-tunneled SSH connections.
@@ -38,6 +44,23 @@ const (
 	PeerRouteSubnetTCP = "SUBNET_TCP"
 	PeerRouteHostSSH   = "HOST_SSH"
 )
+
+// Pool lanes isolate bulk file transfers from latency-sensitive interactive PTYs.
+const (
+	PoolLaneInteractive = "interactive"
+	PoolLaneBulk        = "bulk"
+)
+
+// Persistent remote session wrapping modes.
+const (
+	PersistentSessionNone   = "none"
+	PersistentSessionTmux   = "tmux"
+	PersistentSessionZellij = "zellij"
+	PersistentSessionAuto   = "auto"
+)
+
+// MaxJumpChainHops caps multi-hop bastion chains against pathological configurations.
+const MaxJumpChainHops = 16
 
 // Sentinel errors for structured failure classification across macOS and iOS.
 var (
@@ -52,35 +75,69 @@ var (
 	ErrNotConnected       = errors.New("no active SSH connection")
 )
 
+// ExternalSignFunc performs hardware-bound signing (e.g. Apple Secure Enclave P-256 or FIDO2 sk-*).
+type ExternalSignFunc func(
+	ctx context.Context,
+	keyRef string,
+	publicKey ssh.PublicKey,
+	data []byte,
+	algorithm string,
+) (*ssh.Signature, error)
+
+// ExternalKeySpec describes a non-exportable hardware-backed SSH public key (and optional certificate)
+// whose private key never enters Go memory.
+type ExternalKeySpec struct {
+	KeyRef      string `json:"keyRef"`
+	PublicKey   string `json:"publicKey"`
+	Certificate string `json:"certificate,omitempty"`
+}
+
 // JumpConfig describes an SSH bastion / jump host hop.
 type JumpConfig struct {
-	Host           string `json:"host"`
-	Port           int    `json:"port"`
-	Username       string `json:"username"`
-	AuthMethod     string `json:"authMethod"` // "password" | "privateKey" | "agent" | "automatic"
-	Password       string `json:"password,omitempty"`
-	PrivateKeyPath string `json:"privateKeyPath,omitempty"`
-	PrivateKeyPEM  string `json:"privateKeyPEM,omitempty"`
-	Passphrase     string `json:"passphrase,omitempty"`
+	ID              string            `json:"id,omitempty"`
+	Host            string            `json:"host"`
+	Port            int               `json:"port"`
+	Username        string            `json:"username"`
+	AuthMethod      string            `json:"authMethod"` // "password" | "privateKey" | "agent" | "automatic"
+	Password        string            `json:"password,omitempty"`
+	PrivateKeyPath  string            `json:"privateKeyPath,omitempty"`
+	IdentityFiles   []string          `json:"identityFiles,omitempty"`
+	PrivateKeyPEM   string            `json:"privateKeyPEM,omitempty"`
+	Passphrase      string            `json:"passphrase,omitempty"`
+	CertificatePath string            `json:"certificatePath,omitempty"`
+	CertificatePEM  string            `json:"certificatePEM,omitempty"`
+	IdentityAgent   string            `json:"identityAgent,omitempty"`
+	ExternalKeys    []ExternalKeySpec `json:"externalKeys,omitempty"`
 }
 
 // ConnectionRequest is the unified cross-platform SSH connection contract.
 type ConnectionRequest struct {
-	ServerID       string      `json:"serverId"`
-	Host           string      `json:"host"`
-	Port           int         `json:"port"`
-	Username       string      `json:"username"`
-	AuthMethod     string      `json:"authMethod"` // "password" | "privateKey" | "agent" | "automatic"
-	Password       string      `json:"password,omitempty"`
-	PrivateKeyPath string      `json:"privateKeyPath,omitempty"`
-	PrivateKeyPEM  string      `json:"privateKeyPEM,omitempty"`
-	Passphrase     string      `json:"passphrase,omitempty"`
-	KnownHostsPath string      `json:"knownHostsPath,omitempty"`
-	TimeoutSeconds int         `json:"timeoutSeconds"`
-	BypassTUN      bool        `json:"bypassTUN"`
-	PeerNodeID     string      `json:"peerNodeId,omitempty"`
-	PeerRoute      string      `json:"peerRoute,omitempty"` // "" / "SUBNET_TCP" (default) | "HOST_SSH"
-	Jump           *JumpConfig `json:"jump,omitempty"`
+	ServerID              string            `json:"serverId"`
+	Host                  string            `json:"host"`
+	Port                  int               `json:"port"`
+	Username              string            `json:"username"`
+	AuthMethod            string            `json:"authMethod"` // "password" | "privateKey" | "agent" | "automatic"
+	Password              string            `json:"password,omitempty"`
+	PrivateKeyPath        string            `json:"privateKeyPath,omitempty"`
+	IdentityFiles         []string          `json:"identityFiles,omitempty"`
+	PrivateKeyPEM         string            `json:"privateKeyPEM,omitempty"`
+	Passphrase            string            `json:"passphrase,omitempty"`
+	CertificatePath       string            `json:"certificatePath,omitempty"`
+	CertificatePEM        string            `json:"certificatePEM,omitempty"`
+	IdentityAgent         string            `json:"identityAgent,omitempty"`
+	ExternalKeys          []ExternalKeySpec `json:"externalKeys,omitempty"`
+	KnownHostsPath        string            `json:"knownHostsPath,omitempty"`
+	TimeoutSeconds        int               `json:"timeoutSeconds"`
+	BypassTUN             bool              `json:"bypassTUN"`
+	PeerNodeID            string            `json:"peerNodeId,omitempty"`
+	PeerRoute             string            `json:"peerRoute,omitempty"` // "" / "SUBNET_TCP" (default) | "HOST_SSH"
+	MeshControlSocket     string            `json:"meshControlSocket,omitempty"`
+	Jump                  *JumpConfig       `json:"jump,omitempty"`
+	JumpChain             []JumpConfig      `json:"jumpChain,omitempty"` // Ordered outermost hop -> innermost hop
+	PoolLane              string            `json:"poolLane,omitempty"`  // ""/"interactive" | "bulk"
+	PreferredLocale       string            `json:"preferredLocale,omitempty"`
+	PersistentSessionMode string            `json:"persistentSessionMode,omitempty"` // "none" | "tmux" | "zellij" | "auto"
+	PersistentSessionName string            `json:"persistentSessionName,omitempty"`
 }
 
 // ProbeStage records one step of a multi-stage SSH connectivity probe.
@@ -128,35 +185,38 @@ type DeployKeyResult struct {
 	Message          string `json:"message"`
 }
 
-// PortForwardRule defines a Local (-L), Remote (-R), or Dynamic SOCKS5 (-D) tunnel rule.
+// PortForwardRule defines a Local (-L), Remote (-R), Dynamic SOCKS5 (-D), or Unix Socket tunnel rule.
 type PortForwardRule struct {
-	ID         string `json:"id"`
-	Enabled    bool   `json:"enabled"`
-	Label      string `json:"label"`
-	Kind       string `json:"kind"` // "local" | "remote" | "dynamicSOCKS5"
-	BindHost   string `json:"bindHost"`
-	BindPort   int    `json:"bindPort"`
-	TargetHost string `json:"targetHost"`
-	TargetPort int    `json:"targetPort"`
+	ID               string `json:"id"`
+	Enabled          bool   `json:"enabled"`
+	Label            string `json:"label"`
+	Kind             string `json:"kind"` // "local" | "remote" | "dynamicSOCKS5" | "localUnix" | "remoteUnix"
+	BindHost         string `json:"bindHost"`
+	BindPort         int    `json:"bindPort"`
+	TargetHost       string `json:"targetHost"`
+	TargetPort       int    `json:"targetPort"`
+	BindSocketPath   string `json:"bindSocketPath,omitempty"`
+	TargetSocketPath string `json:"targetSocketPath,omitempty"`
 }
 
 // PortForwardStatus describes live runtime state for one port forward rule.
 type PortForwardStatus struct {
 	RuleID            string `json:"ruleId"`
-	State             string `json:"state"` // "active" | "stopped" | "error"
+	State             string `json:"state"` // "active" | "reconnecting" | "stopped" | "error"
 	BoundAddress      string `json:"boundAddress"`
 	ActiveConnections int    `json:"activeConnections"`
 	Error             string `json:"error"`
 }
 
-// PromptItem is an interactive verification or secret prompt emitted by sshcore.
+// PromptItem is an interactive verification, secret, or hardware-signing prompt emitted by sshcore.
 type PromptItem struct {
 	PromptID    string `json:"promptId"`
 	SessionID   string `json:"sessionId"`
-	Kind        string `json:"kind"` // "hostKeyUnknown" | "hostKeyChanged" | "password" | "passphrase" | "oneTimeCode"
+	Kind        string `json:"kind"` // "hostKeyUnknown" | "hostKeyChanged" | "password" | "passphrase" | "oneTimeCode" | "externalSign"
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
 	Username    string `json:"username"`
+	KeyRef      string `json:"keyRef,omitempty"`
 	Algorithm   string `json:"algorithm"`
 	Fingerprint string `json:"fingerprint"`
 	Title       string `json:"title"`
@@ -165,7 +225,7 @@ type PromptItem struct {
 	Echo        bool   `json:"echo"`
 }
 
-// PromptResponse carries the user's answer to a pending PromptItem.
+// PromptResponse carries the user's answer (or hardware signature) to a pending PromptItem.
 type PromptResponse struct {
 	PromptID string `json:"promptId"`
 	Accepted bool   `json:"accepted"`
@@ -173,7 +233,7 @@ type PromptResponse struct {
 	Remember bool   `json:"remember,omitempty"`
 }
 
-// DialOptions injects platform-specific transport dialers, host-key verification, and prompt brokering.
+// DialOptions injects platform-specific transport dialers, host-key verification, external signers, and prompt brokering.
 type DialOptions struct {
 	// DirectDial dials standard TCP (defaults to net.Dialer).
 	DirectDial func(ctx context.Context, addr string) (net.Conn, error)
@@ -185,7 +245,9 @@ type DialOptions struct {
 	MeshHostSSHDial func(ctx context.Context, peerNodeID string) (net.Conn, error)
 	// CustomHostKeyCallback overrides OpenSSH known_hosts file handling (used by iOS HostKeyTrustStore).
 	CustomHostKeyCallback func(isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey) error
-	// Broker handles interactive host key, passphrase, password, and 2FA/OTP prompts.
+	// ExternalSign invokes platform hardware crypto (e.g. Apple Secure Enclave or FIDO2 bridge).
+	ExternalSign ExternalSignFunc
+	// Broker handles interactive host key, passphrase, password, 2FA/OTP, and externalSign prompts.
 	Broker *PromptBroker
 	// PromptSessionID routes Broker prompts to a specific caller polling session.
 	PromptSessionID string
@@ -215,12 +277,21 @@ func normalizeAuthMethod(m string) string {
 	switch strings.ToLower(strings.TrimSpace(m)) {
 	case "password":
 		return "password"
-	case "privatekey", "publickey", "key":
+	case "privatekey", "publickey", "key", "secureenclave", "fido2":
 		return "privateKey"
 	case "agent":
 		return "agent"
 	default:
 		return "automatic"
+	}
+}
+
+func NormalizePoolLane(lane string) string {
+	switch strings.ToLower(strings.TrimSpace(lane)) {
+	case PoolLaneBulk:
+		return PoolLaneBulk
+	default:
+		return PoolLaneInteractive
 	}
 }
 
@@ -248,6 +319,80 @@ func HostSSHScopeKey(peerNodeID string) string {
 	return "mesh-host-ssh:" + strings.ToLower(strings.TrimSpace(peerNodeID))
 }
 
+// EffectiveJumpChain returns the ordered outermost-to-innermost jump chain for req,
+// validating hop fields, maximum depth, and absence of cycles.
+func EffectiveJumpChain(req ConnectionRequest) ([]JumpConfig, error) {
+	var chain []JumpConfig
+	if len(req.JumpChain) > 0 {
+		for _, hop := range req.JumpChain {
+			if strings.TrimSpace(hop.Host) == "" && strings.TrimSpace(hop.Username) == "" {
+				continue
+			}
+			chain = append(chain, hop)
+		}
+	} else if req.Jump != nil && strings.TrimSpace(req.Jump.Host) != "" {
+		chain = []JumpConfig{*req.Jump}
+	}
+
+	if len(chain) == 0 {
+		return nil, nil
+	}
+	if len(chain) > MaxJumpChainHops {
+		return nil, fmt.Errorf("%w: jump chain exceeds %d hops", ErrInvalidRequest, MaxJumpChainHops)
+	}
+
+	seen := make(map[string]struct{}, len(chain)+1)
+	for idx, hop := range chain {
+		if idx == 0 && IsHostSSHRoute(req.PeerRoute) && strings.TrimSpace(req.PeerNodeID) != "" && strings.TrimSpace(hop.Host) == "" {
+			chain[idx].Host = "127.0.0.1"
+			hop = chain[idx]
+		}
+		if err := validateHostAndUser(hop.Host, hop.Username); err != nil {
+			return nil, fmt.Errorf("jump hop %d invalid: %w", idx+1, err)
+		}
+		hopKey := canonicalEndpointKey(hop.Host, hop.Port, hop.Username, hop.ID)
+		if _, dup := seen[hopKey]; dup {
+			return nil, fmt.Errorf("%w: jump chain cycle detected at %s", ErrInvalidRequest, net.JoinHostPort(strings.TrimSpace(hop.Host), strconv.Itoa(normalizePort(hop.Port))))
+		}
+		seen[hopKey] = struct{}{}
+	}
+
+	if strings.TrimSpace(req.Host) != "" {
+		targetEndpoint := canonicalEndpointKey(req.Host, req.Port, req.Username, "")
+		// Reject direct endpoint self-loop when no ID disambiguates a port-forwarded alias.
+		for _, hop := range chain {
+			if strings.TrimSpace(hop.ID) == "" && canonicalEndpointKey(hop.Host, hop.Port, hop.Username, "") == targetEndpoint {
+				return nil, fmt.Errorf("%w: jump chain loops back to target %s", ErrInvalidRequest, net.JoinHostPort(strings.TrimSpace(req.Host), strconv.Itoa(normalizePort(req.Port))))
+			}
+		}
+	}
+
+	return chain, nil
+}
+
+func canonicalEndpointKey(host string, port int, user string, channelID string) string {
+	if id := strings.ToLower(strings.TrimSpace(channelID)); id != "" {
+		return "id:" + id
+	}
+	return fmt.Sprintf(
+		"%s@%s:%d",
+		strings.TrimSpace(user),
+		strings.ToLower(strings.TrimSpace(host)),
+		normalizePort(port),
+	)
+}
+
+func hasAnyJumpHop(req ConnectionRequest) bool {
+	if len(req.JumpChain) > 0 {
+		for _, h := range req.JumpChain {
+			if strings.TrimSpace(h.Host) != "" || strings.TrimSpace(h.Username) != "" {
+				return true
+			}
+		}
+	}
+	return req.Jump != nil && strings.TrimSpace(req.Jump.Host) != ""
+}
+
 func validateHostAndUser(host, user string) error {
 	h := strings.TrimSpace(host)
 	u := strings.TrimSpace(user)
@@ -261,7 +406,11 @@ func validateHostAndUser(host, user string) error {
 }
 
 func validateConnectionRequest(req ConnectionRequest) error {
-	if IsHostSSHRoute(req.PeerRoute) {
+	if _, err := EffectiveJumpChain(req); err != nil {
+		return err
+	}
+	hasJump := hasAnyJumpHop(req)
+	if IsHostSSHRoute(req.PeerRoute) && !hasJump {
 		peerID := strings.TrimSpace(req.PeerNodeID)
 		if peerID == "" || strings.HasPrefix(peerID, "-") || strings.ContainsAny(peerID, "\r\n\x00 \t") {
 			return ErrInvalidRequest
@@ -276,11 +425,17 @@ func validateConnectionRequest(req ConnectionRequest) error {
 		}
 		return nil
 	}
+	if IsHostSSHRoute(req.PeerRoute) && hasJump {
+		peerID := strings.TrimSpace(req.PeerNodeID)
+		if peerID == "" || strings.HasPrefix(peerID, "-") || strings.ContainsAny(peerID, "\r\n\x00 \t") {
+			return ErrInvalidRequest
+		}
+	}
 	return validateHostAndUser(req.Host, req.Username)
 }
 
 func resolveTargetHostKeyIdentity(req ConnectionRequest) (displayHost string, khHost string, khPort int) {
-	if IsHostSSHRoute(req.PeerRoute) && (req.Jump == nil || strings.TrimSpace(req.Jump.Host) == "") {
+	if IsHostSSHRoute(req.PeerRoute) && !hasAnyJumpHop(req) {
 		display := strings.TrimSpace(req.Host)
 		if display == "" {
 			display = HostSSHScopeKey(req.PeerNodeID)

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -22,6 +23,12 @@ const (
 	defaultKeepaliveTimeout      = 10 * time.Second
 	defaultKeepaliveMaxMissed    = 6 // ~90s grace across transient stalls / heavy interactive AI output
 )
+
+var closedSignalChan = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
 
 // bannerSniffConn wraps a net.Conn to capture the server's SSH version banner line (SSH-2.0-...)
 // during initial reads without consuming bytes from ssh.NewClientConn.
@@ -78,11 +85,33 @@ func (b *bannerSniffConn) ServerVersion() string {
 type dialedSSH struct {
 	client             *ssh.Client
 	rawConn            net.Conn
-	jumpClient         *ssh.Client
-	jumpConn           net.Conn
+	jumpPooled         *PooledClient
+	jumpStandalone     *dialedSSH
 	serverVersion      string
 	hostKeyAlgorithm   string
 	hostKeyFingerprint string
+}
+
+func (d *dialedSSH) meshLinkType() string {
+	if d == nil {
+		return ""
+	}
+	if p, ok := d.rawConn.(meshLinkTypeProvider); ok {
+		if lt := p.MeshLinkType(); lt != "" {
+			return lt
+		}
+	}
+	if d.jumpPooled != nil {
+		if lt := d.jumpPooled.MeshLinkType(); lt != "" {
+			return lt
+		}
+	}
+	if d.jumpStandalone != nil {
+		if lt := d.jumpStandalone.meshLinkType(); lt != "" {
+			return lt
+		}
+	}
+	return ""
 }
 
 func (d *dialedSSH) closeAll() {
@@ -95,32 +124,60 @@ func (d *dialedSSH) closeAll() {
 	if d.rawConn != nil {
 		_ = d.rawConn.Close()
 	}
-	if d.jumpClient != nil {
-		_ = d.jumpClient.Close()
+	if d.jumpPooled != nil {
+		d.jumpPooled.Release()
 	}
-	if d.jumpConn != nil {
-		_ = d.jumpConn.Close()
+	if d.jumpStandalone != nil {
+		d.jumpStandalone.closeAll()
 	}
 }
 
-func dialTransport(ctx context.Context, addr string, timeout time.Duration, bypassTUN bool, peerNodeID string, peerRoute string, opts DialOptions) (net.Conn, error) {
+func dialTransport(
+	ctx context.Context,
+	addr string,
+	timeout time.Duration,
+	bypassTUN bool,
+	peerNodeID string,
+	peerRoute string,
+	opts DialOptions,
+) (net.Conn, error) {
+	return dialTransportWithControlSocket(ctx, addr, timeout, bypassTUN, peerNodeID, peerRoute, "", opts)
+}
+
+func dialTransportWithControlSocket(
+	ctx context.Context,
+	addr string,
+	timeout time.Duration,
+	bypassTUN bool,
+	peerNodeID string,
+	peerRoute string,
+	meshControlSocket string,
+	opts DialOptions,
+) (net.Conn, error) {
 	peerID := strings.TrimSpace(peerNodeID)
+	controlSock := strings.TrimSpace(meshControlSocket)
 	if IsHostSSHRoute(peerRoute) {
 		if peerID == "" {
 			return nil, errors.New("peerNodeId is required for HOST_SSH route")
 		}
-		if opts.MeshHostSSHDial == nil {
-			return nil, errors.New("mesh host SSH dialer is not configured")
+		if controlSock != "" {
+			return dialMeshHostSSHOverControlSocket(ctx, controlSock, peerID)
 		}
-		// Fail-closed: NEVER use addr or fall back to SUBNET_TCP / direct TCP for HOST_SSH.
-		return opts.MeshHostSSHDial(ctx, peerID)
+		if opts.MeshHostSSHDial != nil {
+			// Fail-closed: NEVER use addr or fall back to SUBNET_TCP / direct TCP for HOST_SSH.
+			return opts.MeshHostSSHDial(ctx, peerID)
+		}
+		return nil, errors.New("mesh host SSH dialer is not configured")
 	}
 	if peerID != "" {
-		if opts.MeshSubnetDial == nil {
-			return nil, errors.New("mesh subnet dialer is not configured")
+		if controlSock != "" {
+			return dialMeshSubnetOverControlSocket(ctx, controlSock, peerID, addr)
 		}
-		// Fail-closed: never fall back to local TCP when peerNodeId is specified.
-		return opts.MeshSubnetDial(ctx, peerID, addr)
+		if opts.MeshSubnetDial != nil {
+			// Fail-closed: never fall back to local TCP when peerNodeId is specified.
+			return opts.MeshSubnetDial(ctx, peerID, addr)
+		}
+		return nil, errors.New("mesh subnet dialer is not configured")
 	}
 	if bypassTUN && opts.BypassTUNDial != nil {
 		return opts.BypassTUNDial(ctx, addr)
@@ -215,11 +272,69 @@ func classifyHandshakeError(err error) error {
 	return err
 }
 
+func buildUpstreamJumpRequest(req ConnectionRequest, hops []JumpConfig) ConnectionRequest {
+	inner := hops[len(hops)-1]
+	outer := append([]JumpConfig(nil), hops[:len(hops)-1]...)
+
+	var chainParts []string
+	for _, h := range hops {
+		chainParts = append(chainParts, canonicalEndpointKey(h.Host, h.Port, h.Username, h.ID))
+	}
+	if peer := strings.TrimSpace(req.PeerNodeID); peer != "" {
+		chainParts = append(chainParts, "peer:"+peer+":"+NormalizePeerRoute(req.PeerRoute))
+	}
+	sum := sha256.Sum256([]byte(strings.Join(chainParts, "->")))
+	jumpSrvID := "jump:" + hex.EncodeToString(sum[:8])
+	if id := strings.TrimSpace(inner.ID); id != "" && len(outer) == 0 && strings.TrimSpace(req.PeerNodeID) == "" {
+		jumpSrvID = "jump:" + id
+	}
+
+	return ConnectionRequest{
+		ServerID:          jumpSrvID,
+		Host:              inner.Host,
+		Port:              inner.Port,
+		Username:          inner.Username,
+		AuthMethod:        inner.AuthMethod,
+		Password:          inner.Password,
+		PrivateKeyPath:    inner.PrivateKeyPath,
+		IdentityFiles:     inner.IdentityFiles,
+		PrivateKeyPEM:     inner.PrivateKeyPEM,
+		Passphrase:        inner.Passphrase,
+		CertificatePath:   inner.CertificatePath,
+		CertificatePEM:    inner.CertificatePEM,
+		IdentityAgent:     inner.IdentityAgent,
+		ExternalKeys:      inner.ExternalKeys,
+		KnownHostsPath:    req.KnownHostsPath,
+		TimeoutSeconds:    req.TimeoutSeconds,
+		BypassTUN:         req.BypassTUN,
+		PeerNodeID:        req.PeerNodeID,
+		PeerRoute:         req.PeerRoute,
+		MeshControlSocket: req.MeshControlSocket,
+		JumpChain:         outer,
+		PoolLane:          PoolLaneInteractive,
+	}
+}
+
 func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions) (*dialedSSH, error) {
+	return dialSSHClientWithPool(ctx, nil, req, false, opts)
+}
+
+func dialSSHClientWithPool(
+	ctx context.Context,
+	pool *Pool,
+	req ConnectionRequest,
+	isJumpHop bool,
+	opts DialOptions,
+) (*dialedSSH, error) {
 	if err := validateConnectionRequest(req); err != nil {
 		return nil, err
 	}
-	isHostSSH := IsHostSSHRoute(req.PeerRoute)
+	hops, err := EffectiveJumpChain(req)
+	if err != nil {
+		return nil, err
+	}
+
+	isHostSSH := IsHostSSHRoute(req.PeerRoute) && len(hops) == 0
 	displayHost, khHost, khPort := resolveTargetHostKeyIdentity(req)
 	port := normalizePort(req.Port)
 	user := strings.TrimSpace(req.Username)
@@ -227,90 +342,71 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 	targetAddr := net.JoinHostPort(displayHost, strconv.Itoa(port))
 	handshakeAddr := net.JoinHostPort(khHost, strconv.Itoa(khPort))
 
-	targetAuth, cleanupTargetAuth, err := buildAuthMethods(ctx, authSpec{
-		Host:           displayHost,
-		Port:           port,
-		Username:       user,
-		AuthMethod:     req.AuthMethod,
-		Password:       req.Password,
-		PrivateKeyPath: req.PrivateKeyPath,
-		PrivateKeyPEM:  req.PrivateKeyPEM,
-		Passphrase:     req.Passphrase,
-	}, opts.Broker, opts.PromptSessionID, nil, false)
+	targetAuth, cleanupTargetAuth, err := buildAuthMethods(
+		ctx,
+		authSpecFromRequest(req, displayHost, port, opts),
+		opts.Broker,
+		opts.PromptSessionID,
+		nil,
+		false,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanupTargetAuth()
 
 	var (
-		rawConn    net.Conn
-		jumpConn   net.Conn
-		jumpClient *ssh.Client
+		rawConn        net.Conn
+		jumpPooled     *PooledClient
+		jumpStandalone *dialedSSH
 	)
 
-	dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
-	defer cancelDial()
-
-	if req.Jump != nil && strings.TrimSpace(req.Jump.Host) != "" {
-		if err := validateHostAndUser(req.Jump.Host, req.Jump.Username); err != nil {
-			return nil, fmt.Errorf("jump host invalid: %w", err)
-		}
-		jHost := strings.TrimSpace(req.Jump.Host)
-		jPort := normalizePort(req.Jump.Port)
-		jUser := strings.TrimSpace(req.Jump.Username)
-		jAddr := net.JoinHostPort(jHost, strconv.Itoa(jPort))
-		jKHHost, jKHPort := jHost, jPort
-		if isHostSSH {
-			jKHHost = HostSSHKnownHostAlias(req.PeerNodeID)
-			jKHPort = 22
-		}
-		jHandshakeAddr := net.JoinHostPort(jKHHost, strconv.Itoa(jKHPort))
-
-		jAuth, cleanupJAuth, jErr := buildAuthMethods(ctx, authSpec{
-			Host:           jHost,
-			Port:           jPort,
-			Username:       jUser,
-			AuthMethod:     req.Jump.AuthMethod,
-			Password:       req.Jump.Password,
-			PrivateKeyPath: req.Jump.PrivateKeyPath,
-			PrivateKeyPEM:  req.Jump.PrivateKeyPEM,
-			Passphrase:     req.Jump.Passphrase,
-		}, opts.Broker, opts.PromptSessionID, nil, false)
-		if jErr != nil {
-			return nil, fmt.Errorf("jump auth setup: %w", jErr)
-		}
-		defer cleanupJAuth()
-
-		jumpConn, err = dialTransport(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
-		if err != nil {
-			return nil, fmt.Errorf("dial jump host %s: %w", jAddr, err)
-		}
-
-		jHK := buildHostKeyCallback(ctx, true, jKHHost, jKHPort, jUser, req.KnownHostsPath, opts, nil)
-		hsCtx := ctx
-		var cancelJHS context.CancelFunc
-		if opts.Broker == nil {
-			hsCtx, cancelJHS = context.WithTimeout(ctx, timeout)
+	if len(hops) > 0 {
+		upstreamReq := buildUpstreamJumpRequest(req, hops)
+		if pool != nil {
+			for attempt := 0; attempt < 2; attempt++ {
+				jp, jErr := pool.acquireInternal(ctx, upstreamReq, true, opts)
+				if jErr != nil {
+					return nil, fmt.Errorf("jump host %s: %w", net.JoinHostPort(strings.TrimSpace(upstreamReq.Host), strconv.Itoa(normalizePort(upstreamReq.Port))), jErr)
+				}
+				tunnelCtx, cancelTunnel := context.WithTimeout(ctx, timeout)
+				c, dErr := jp.Client().DialContext(tunnelCtx, "tcp", targetAddr)
+				cancelTunnel()
+				if dErr == nil {
+					jumpPooled = jp
+					rawConn = c
+					break
+				}
+				// If the cached jump transport died just as we dialed through it, evict and retry once.
+				if attempt == 0 && (!jp.IsAlive() || errors.Is(dErr, io.EOF) || errors.Is(dErr, net.ErrClosed)) {
+					_, dead, _ := jp.entry.probeAlive(ctx, 2*time.Second)
+					if dead || !jp.IsAlive() {
+						jp.Invalidate()
+						continue
+					}
+				}
+				jp.Release()
+				return nil, fmt.Errorf("jump tunnel to %s: %w", targetAddr, dErr)
+			}
 		} else {
-			hsCtx, cancelJHS = context.WithTimeout(ctx, 3*time.Minute)
-		}
-		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jHandshakeAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
-		cancelJHS()
-		if err != nil {
-			_ = jumpConn.Close()
-			return nil, fmt.Errorf("jump host handshake %s: %w", jAddr, err)
-		}
-
-		// Fail-closed tunnel through jump host; never falls back to local network.
-		tunnelCtx, cancelTunnel := context.WithTimeout(ctx, timeout)
-		rawConn, err = jumpClient.DialContext(tunnelCtx, "tcp", targetAddr)
-		cancelTunnel()
-		if err != nil {
-			_ = jumpClient.Close()
-			return nil, fmt.Errorf("jump tunnel to %s: %w", targetAddr, err)
+			js, jErr := dialSSHClientWithPool(ctx, nil, upstreamReq, true, opts)
+			if jErr != nil {
+				return nil, fmt.Errorf("jump host %s: %w", net.JoinHostPort(strings.TrimSpace(upstreamReq.Host), strconv.Itoa(normalizePort(upstreamReq.Port))), jErr)
+			}
+			tunnelCtx, cancelTunnel := context.WithTimeout(ctx, timeout)
+			c, dErr := js.client.DialContext(tunnelCtx, "tcp", targetAddr)
+			cancelTunnel()
+			if dErr != nil {
+				js.closeAll()
+				return nil, fmt.Errorf("jump tunnel to %s: %w", targetAddr, dErr)
+			}
+			jumpStandalone = js
+			rawConn = c
 		}
 	} else {
-		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
+		dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
+		rawConn, err = dialTransportWithControlSocket(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, req.MeshControlSocket, opts)
+		cancelDial()
 		if err != nil {
 			if isHostSSH {
 				return nil, fmt.Errorf("dial host SSH peer %s: %w", strings.TrimSpace(req.PeerNodeID), err)
@@ -320,7 +416,7 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 	}
 
 	var seenAlgo, seenFP string
-	targetHK := buildHostKeyCallback(ctx, false, khHost, khPort, user, req.KnownHostsPath, opts, func(algo, fp string) {
+	targetHK := buildHostKeyCallback(ctx, isJumpHop, khHost, khPort, user, req.KnownHostsPath, opts, func(algo, fp string) {
 		seenAlgo = algo
 		seenFP = fp
 	})
@@ -335,8 +431,11 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 	client, serverVer, err := handshakeSSH(hsCtx, rawConn, handshakeAddr, user, targetAuth, targetHK, timeout, opts.Broker != nil)
 	cancelHS()
 	if err != nil {
-		if jumpClient != nil {
-			_ = jumpClient.Close()
+		if jumpPooled != nil {
+			jumpPooled.Release()
+		}
+		if jumpStandalone != nil {
+			jumpStandalone.closeAll()
 		}
 		return nil, err
 	}
@@ -344,8 +443,8 @@ func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions)
 	return &dialedSSH{
 		client:             client,
 		rawConn:            rawConn,
-		jumpClient:         jumpClient,
-		jumpConn:           jumpConn,
+		jumpPooled:         jumpPooled,
+		jumpStandalone:     jumpStandalone,
 		serverVersion:      serverVer,
 		hostKeyAlgorithm:   seenAlgo,
 		hostKeyFingerprint: seenFP,
@@ -361,11 +460,43 @@ func hashSecret(s string) string {
 	return hex.EncodeToString(sum[:12])
 }
 
+func hashExternalKeys(specs []ExternalKeySpec) string {
+	if len(specs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, s := range specs {
+		b.WriteString(strings.TrimSpace(s.KeyRef))
+		b.WriteByte(':')
+		b.WriteString(strings.TrimSpace(s.PublicKey))
+		b.WriteByte(':')
+		b.WriteString(hashSecret(strings.TrimSpace(s.Certificate)))
+		b.WriteByte(';')
+	}
+	return hashSecret(b.String())
+}
+
+func hashIdentityFiles(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	expanded := make([]string, 0, len(files))
+	for _, f := range files {
+		if e := ExpandPath(f); e != "" {
+			expanded = append(expanded, e)
+		}
+	}
+	if len(expanded) == 0 {
+		return ""
+	}
+	return hashSecret(strings.Join(expanded, ","))
+}
+
 func normalizedServerKey(req ConnectionRequest) string {
 	if sid := strings.TrimSpace(req.ServerID); sid != "" {
 		return sid
 	}
-	if IsHostSSHRoute(req.PeerRoute) && (req.Jump == nil || strings.TrimSpace(req.Jump.Host) == "") {
+	if IsHostSSHRoute(req.PeerRoute) && !hasAnyJumpHop(req) {
 		return fmt.Sprintf("%s@%s", strings.TrimSpace(req.Username), HostSSHScopeKey(req.PeerNodeID))
 	}
 	return fmt.Sprintf("%s@%s:%d", strings.TrimSpace(req.Username), strings.ToLower(strings.TrimSpace(req.Host)), normalizePort(req.Port))
@@ -373,37 +504,57 @@ func normalizedServerKey(req ConnectionRequest) string {
 
 // ConnectionFingerprint returns a normalized deterministic key identifying one multiplexed SSH transport.
 func ConnectionFingerprint(req ConnectionRequest) string {
+	return connectionFingerprintInternal(req, false)
+}
+
+func connectionFingerprintInternal(req ConnectionRequest, isJumpHop bool) string {
 	_, khHost, khPort := resolveTargetHostKeyIdentity(req)
 	fpHost := strings.ToLower(strings.TrimSpace(req.Host))
 	fpPort := normalizePort(req.Port)
-	if IsHostSSHRoute(req.PeerRoute) && (req.Jump == nil || strings.TrimSpace(req.Jump.Host) == "") {
+	if IsHostSSHRoute(req.PeerRoute) && !hasAnyJumpHop(req) {
 		fpHost = khHost
 		fpPort = khPort
 	}
 	var parts []string
 	parts = append(parts,
 		"srv="+strings.TrimSpace(req.ServerID),
+		"lane="+NormalizePoolLane(req.PoolLane),
+		"jumpRole="+strconv.FormatBool(isJumpHop),
 		"host="+fpHost,
 		"port="+strconv.Itoa(fpPort),
 		"user="+strings.TrimSpace(req.Username),
 		"auth="+normalizeAuthMethod(req.AuthMethod),
 		"kp="+ExpandPath(req.PrivateKeyPath),
+		"ifiles="+hashIdentityFiles(req.IdentityFiles),
 		"kpem="+hashSecret(strings.TrimSpace(req.PrivateKeyPEM)),
 		"pw="+hashSecret(req.Password),
+		"certp="+ExpandPath(req.CertificatePath),
+		"certpem="+hashSecret(strings.TrimSpace(req.CertificatePEM)),
+		"iagent="+ExpandPath(req.IdentityAgent),
+		"extk="+hashExternalKeys(req.ExternalKeys),
 		"kh="+ExpandPath(req.KnownHostsPath),
 		"bypass="+strconv.FormatBool(req.BypassTUN),
 		"peer="+strings.TrimSpace(req.PeerNodeID),
 		"proute="+NormalizePeerRoute(req.PeerRoute),
+		"msock="+ExpandPath(req.MeshControlSocket),
 	)
-	if req.Jump != nil && strings.TrimSpace(req.Jump.Host) != "" {
+	hops, _ := EffectiveJumpChain(req)
+	for idx, hop := range hops {
+		prefix := fmt.Sprintf("j%d_", idx)
 		parts = append(parts,
-			"jhost="+strings.ToLower(strings.TrimSpace(req.Jump.Host)),
-			"jport="+strconv.Itoa(normalizePort(req.Jump.Port)),
-			"juser="+strings.TrimSpace(req.Jump.Username),
-			"jauth="+normalizeAuthMethod(req.Jump.AuthMethod),
-			"jkp="+ExpandPath(req.Jump.PrivateKeyPath),
-			"jkpem="+hashSecret(strings.TrimSpace(req.Jump.PrivateKeyPEM)),
-			"jpw="+hashSecret(req.Jump.Password),
+			prefix+"id="+strings.TrimSpace(hop.ID),
+			prefix+"host="+strings.ToLower(strings.TrimSpace(hop.Host)),
+			prefix+"port="+strconv.Itoa(normalizePort(hop.Port)),
+			prefix+"user="+strings.TrimSpace(hop.Username),
+			prefix+"auth="+normalizeAuthMethod(hop.AuthMethod),
+			prefix+"kp="+ExpandPath(hop.PrivateKeyPath),
+			prefix+"ifiles="+hashIdentityFiles(hop.IdentityFiles),
+			prefix+"kpem="+hashSecret(strings.TrimSpace(hop.PrivateKeyPEM)),
+			prefix+"pw="+hashSecret(hop.Password),
+			prefix+"certp="+ExpandPath(hop.CertificatePath),
+			prefix+"certpem="+hashSecret(strings.TrimSpace(hop.CertificatePEM)),
+			prefix+"iagent="+ExpandPath(hop.IdentityAgent),
+			prefix+"extk="+hashExternalKeys(hop.ExternalKeys),
 		)
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
@@ -420,6 +571,7 @@ type keepaliveProbe struct {
 type poolEntry struct {
 	fingerprint string
 	serverKey   string
+	lane        string
 	dialed      *dialedSSH
 
 	mu          sync.Mutex
@@ -429,7 +581,21 @@ type poolEntry struct {
 	closed      bool
 	lastAliveNs atomic.Int64
 	stopKeep    chan struct{}
+	closedCh    chan struct{}
 	closeOnce   sync.Once
+
+	localeMu  sync.Mutex
+	localeMap map[string]RemoteLocalePlan
+}
+
+func (e *poolEntry) isClosed() bool {
+	if e == nil {
+		return true
+	}
+	e.mu.Lock()
+	closed := e.closed
+	e.mu.Unlock()
+	return closed
 }
 
 func (e *poolEntry) markAlive() {
@@ -454,14 +620,12 @@ func (e *poolEntry) closeUnderlying() {
 		}
 		e.mu.Unlock()
 		close(e.stopKeep)
+		close(e.closedCh)
 		e.dialed.closeAll()
 	})
 }
 
 // probeAlive runs or coalesces onto a single-flight keepalive@openssh.com probe for this entry.
-// At most one SendRequest goroutine is active per pooled connection at a time, eliminating
-// goroutine leaks on repeated probe timeouts. transportDead is true only when the underlying
-// ssh.Client transport itself failed (or the entry is closed), never on caller cancellation or timeout.
 func (e *poolEntry) probeAlive(ctx context.Context, timeout time.Duration) (rttMs int64, transportDead bool, err error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return 0, false, ctxErr
@@ -529,7 +693,30 @@ type inFlightDial struct {
 type PooledClient struct {
 	pool        *Pool
 	entry       *poolEntry
+	lastReq     ConnectionRequest
 	releaseOnce sync.Once
+}
+
+// LastRequest returns a sanitized metadata view of the ConnectionRequest used to acquire this handle
+// (preserving non-secret interactive fields such as PreferredLocale and PersistentSessionMode/Name).
+func (pc *PooledClient) LastRequest() ConnectionRequest {
+	if pc == nil {
+		return ConnectionRequest{}
+	}
+	return pc.lastReq
+}
+
+func sanitizeRetainedRequestMeta(req ConnectionRequest) ConnectionRequest {
+	return ConnectionRequest{
+		ServerID:              req.ServerID,
+		Host:                  req.Host,
+		Port:                  req.Port,
+		Username:              req.Username,
+		PoolLane:              req.PoolLane,
+		PreferredLocale:       req.PreferredLocale,
+		PersistentSessionMode: req.PersistentSessionMode,
+		PersistentSessionName: req.PersistentSessionName,
+	}
 }
 
 // Client returns the underlying multiplexed *ssh.Client.
@@ -538,6 +725,30 @@ func (pc *PooledClient) Client() *ssh.Client {
 		return nil
 	}
 	return pc.entry.dialed.client
+}
+
+// IsAlive reports whether the underlying pooled SSH transport is still open and un-evicted.
+func (pc *PooledClient) IsAlive() bool {
+	if pc == nil || pc.entry == nil || pc.entry.dialed == nil || pc.entry.dialed.client == nil {
+		return false
+	}
+	return !pc.entry.isClosed()
+}
+
+// Done returns a channel that closes immediately when the underlying SSH transport terminates or is evicted.
+func (pc *PooledClient) Done() <-chan struct{} {
+	if pc == nil || pc.entry == nil || pc.entry.closedCh == nil {
+		return closedSignalChan
+	}
+	return pc.entry.closedCh
+}
+
+// Lane returns the pool lane ("interactive" or "bulk") associated with this handle.
+func (pc *PooledClient) Lane() string {
+	if pc == nil || pc.entry == nil {
+		return PoolLaneInteractive
+	}
+	return pc.entry.lane
 }
 
 // ServerVersion returns the SSH server version banner observed during handshake.
@@ -574,17 +785,7 @@ func (pc *PooledClient) MeshLinkType() string {
 	if pc == nil || pc.entry == nil || pc.entry.dialed == nil {
 		return ""
 	}
-	if p, ok := pc.entry.dialed.rawConn.(meshLinkTypeProvider); ok {
-		if lt := p.MeshLinkType(); lt != "" {
-			return lt
-		}
-	}
-	if p, ok := pc.entry.dialed.jumpConn.(meshLinkTypeProvider); ok {
-		if lt := p.MeshLinkType(); lt != "" {
-			return lt
-		}
-	}
-	return ""
+	return pc.entry.dialed.meshLinkType()
 }
 
 // Release decrements the ref count for this pooled connection.
@@ -606,7 +807,7 @@ func (pc *PooledClient) Invalidate() {
 	pc.Release()
 }
 
-// Pool manages ref-counted multiplexed *ssh.Client connections with keepalive and serverId lookup.
+// Pool manages ref-counted multiplexed *ssh.Client connections with keepalive, jump pooling, and lane isolation.
 type Pool struct {
 	mu                 sync.Mutex
 	entries            map[string]*poolEntry
@@ -668,11 +869,16 @@ func (p *Pool) SetKeepalivePolicy(interval, timeout time.Duration, maxMissed int
 
 // Acquire returns a ref-counted pooled *ssh.Client matching req, dialing if needed and coalescing concurrent dials.
 func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOptions) (*PooledClient, error) {
+	return p.acquireInternal(ctx, req, false, opts)
+}
+
+func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJumpHop bool, opts DialOptions) (*PooledClient, error) {
 	if err := validateConnectionRequest(req); err != nil {
 		return nil, err
 	}
-	fp := ConnectionFingerprint(req)
+	fp := connectionFingerprintInternal(req, isJumpHop)
 	srvKey := normalizedServerKey(req)
+	lane := NormalizePoolLane(req.PoolLane)
 
 	for {
 		p.mu.Lock()
@@ -711,9 +917,6 @@ func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOpti
 						p.releaseEntry(entry)
 						continue
 					}
-					// Probe timed out without a confirmed transport failure: only evict if no
-					// other callers are actively sharing this connection (e.g. stale warm idle
-					// connection after sleep); never kill live multiplexed terminals on transient lag.
 					entry.mu.Lock()
 					soleRef := entry.refCount == 1
 					entry.mu.Unlock()
@@ -724,7 +927,7 @@ func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOpti
 					}
 				}
 			}
-			return &PooledClient{pool: p, entry: entry}, nil
+			return &PooledClient{pool: p, entry: entry, lastReq: sanitizeRetainedRequestMeta(req)}, nil
 		}
 
 		if inf, ok := p.dialing[fp]; ok {
@@ -741,7 +944,7 @@ func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOpti
 		p.dialing[fp] = inf
 		p.mu.Unlock()
 
-		dialed, err := dialSSHClient(ctx, req, opts)
+		dialed, err := dialSSHClientWithPool(ctx, p, req, isJumpHop, opts)
 
 		p.mu.Lock()
 		delete(p.dialing, fp)
@@ -760,9 +963,11 @@ func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOpti
 		entry := &poolEntry{
 			fingerprint: fp,
 			serverKey:   srvKey,
+			lane:        lane,
 			dialed:      dialed,
 			refCount:    1,
 			stopKeep:    make(chan struct{}),
+			closedCh:    make(chan struct{}),
 		}
 		entry.markAlive()
 		p.entries[fp] = entry
@@ -775,12 +980,21 @@ func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOpti
 		kaMaxMissed := p.keepaliveMaxMissed
 		p.mu.Unlock()
 
+		// Evict immediately when the underlying SSH mux closes so IsAlive() and Done() are real-time.
+		go func(e *poolEntry, c *ssh.Client) {
+			if c != nil {
+				_ = c.Wait()
+			}
+			p.evictEntry(e)
+		}(entry, dialed.client)
+
 		go p.keepaliveLoop(entry, kaInterval, kaTimeout, kaMaxMissed)
-		return &PooledClient{pool: p, entry: entry}, nil
+		return &PooledClient{pool: p, entry: entry, lastReq: sanitizeRetainedRequestMeta(req)}, nil
 	}
 }
 
-// ActiveClient returns a ref-counted handle to an existing active connection for serverID without dialing.
+// ActiveClient returns a ref-counted handle to an existing active connection for serverID without dialing,
+// preferring latency-sensitive interactive lane connections over bulk SFTP connections.
 func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
 	sid := strings.TrimSpace(serverID)
 	if sid == "" {
@@ -790,6 +1004,7 @@ func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
 	defer p.mu.Unlock()
 	set := p.byServer[sid]
 	var chosen *poolEntry
+	chosenRefs := 0
 	for _, entry := range set {
 		entry.mu.Lock()
 		isClosed := entry.closed
@@ -798,8 +1013,23 @@ func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
 		if isClosed {
 			continue
 		}
-		if chosen == nil || refs > chosen.refCount || entry.lastAlive().After(chosen.lastAlive()) {
+		if chosen == nil {
 			chosen = entry
+			chosenRefs = refs
+			continue
+		}
+		// Prefer interactive lane over bulk lane.
+		if entry.lane == PoolLaneInteractive && chosen.lane != PoolLaneInteractive {
+			chosen = entry
+			chosenRefs = refs
+			continue
+		}
+		if entry.lane != PoolLaneInteractive && chosen.lane == PoolLaneInteractive {
+			continue
+		}
+		if refs > chosenRefs || entry.lastAlive().After(chosen.lastAlive()) {
+			chosen = entry
+			chosenRefs = refs
 		}
 	}
 	if chosen == nil {
@@ -829,9 +1059,6 @@ func (p *Pool) MeasureRTT(ctx context.Context, serverID string, timeout time.Dur
 
 	rttMs, transportDead, err := pc.entry.probeAlive(ctx, timeout)
 	if err != nil {
-		// Only invalidate the shared multiplexed *ssh.Client on a genuine SSH transport
-		// failure (e.g. EOF / broken pipe / disconnect). Never tear down active terminals
-		// on a single probe timeout or caller-cancelled context.
 		if transportDead {
 			pc.Invalidate()
 		}

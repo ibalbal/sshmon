@@ -12,11 +12,12 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         public let credentialWarning: Bool
     }
 
-    let configuration: SSHConnectionConfiguration
+    var configuration: SSHConnectionConfiguration
     private let needsLocaleNegotiation: Bool
     let master = Process()
     let broker: SSHAuthenticationBroker
     let server: SSHAskpassServer
+    let ephemeralAgent: SSHEphemeralAgentServer?
     let controlPath: String
     let jump: SSHJumpTransport?
     let lock = NSLock()
@@ -43,10 +44,24 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         jump = try SSHJumpTransport.make(configuration: configuration, helperURL: helperURL, credentialStore: credentialStore, interaction: interaction)
         broker = SSHAuthenticationBroker(configuration: configuration, store: credentialStore, interaction: interaction)
         server = try SSHAskpassServer(helperURL: helperURL) { [broker] in broker.handle($0) }
-        controlPath = server.directory.appendingPathComponent("terminal").path
-        _ = try SSHLocalWire.address(controlPath)
+        do {
+            ephemeralAgent = try SSHEphemeralAgentServer.makeIfNeeded(
+                configuration: configuration,
+                directory: server.directory,
+                credentialStore: credentialStore
+            )
+            controlPath = server.directory.appendingPathComponent("terminal").path
+            _ = try SSHLocalWire.address(controlPath)
+        } catch {
+            server.stop()
+            throw error
+        }
         master.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        master.arguments = SSHArguments.interactiveMaster(configuration, controlPath: controlPath)
+        master.arguments = SSHArguments.interactiveMaster(
+            configuration,
+            controlPath: controlPath,
+            ephemeralAgentSocketPath: ephemeralAgent?.socketPath
+        )
         var environment = ProcessInfo.processInfo.environment
         environment["LC_ALL"] = "C"
         environment["SSH_ASKPASS"] = helperURL.path
@@ -77,6 +92,17 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         }
     }
 
+    func overrideJumpProxyCommand(_ proxyCommand: String) {
+        lock.withLock {
+            configuration.jumpProxyCommand = proxyCommand
+            master.arguments = SSHArguments.interactiveMaster(
+                configuration,
+                controlPath: controlPath,
+                ephemeralAgentSocketPath: ephemeralAgent?.socketPath
+            )
+        }
+    }
+
     func authenticate() throws -> Launch {
         do {
             let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
@@ -84,7 +110,11 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             if let jump {
                 var prepared = configuration
                 prepared.jumpProxyCommand = try jump.prepare(target: configuration)
-                master.arguments = SSHArguments.interactiveMaster(prepared, controlPath: controlPath)
+                master.arguments = SSHArguments.interactiveMaster(
+                    prepared,
+                    controlPath: controlPath,
+                    ephemeralAgentSocketPath: ephemeralAgent?.socketPath
+                )
             }
             let error = Pipe()
             let errRead = error.fileHandleForReading
@@ -141,6 +171,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             guard ready, master.isRunning else { throw SSHError.connectionFailed }
             let negotiated = needsLocaleNegotiation ? probeRemoteUTF8Locale() : nil
             let warning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
+            ephemeralAgent?.stop()
             server.stopAccepting()
             broker.clearTransientSecrets()
             return Launch(
@@ -255,6 +286,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             }
         }
         broker.stop()
+        ephemeralAgent?.stop()
         server.stopAccepting()
         broker.finishPersistence()
         guard running else {

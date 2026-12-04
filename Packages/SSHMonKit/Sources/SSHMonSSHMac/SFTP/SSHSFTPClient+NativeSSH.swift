@@ -19,10 +19,14 @@ extension SSHSFTPClient {
             throw SSHError.localPreparationFailed("找不到内建 SSH 引擎组件 sshmon-netd。")
         }
 
+        var bulkConfig = configuration
+        if bulkConfig.poolLane == nil {
+            bulkConfig.poolLane = "bulk"
+        }
         let nativeClient = NativeSSHClient(socketPath: controlSocket)
         let promptBridge = NativeSSHClient.PromptBridge(
             client: nativeClient,
-            configuration: configuration,
+            configuration: bulkConfig,
             credentialStore: credentialStore,
             interaction: interaction,
             persistImmediately: false
@@ -33,7 +37,7 @@ extension SSHSFTPClient {
         do {
             ticketResponse = try await nativeClient.createSessionTicket(
                 kind: "sftp",
-                configuration: configuration,
+                configuration: bulkConfig,
                 promptSessionID: promptBridge.sessionID,
                 credentialStore: credentialStore,
                 timeoutSeconds: configuration.connectionTimeoutSeconds

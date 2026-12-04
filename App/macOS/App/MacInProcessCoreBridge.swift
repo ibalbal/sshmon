@@ -26,6 +26,13 @@ final class MacInProcessCoreBridge: SSHInProcessCoreBackend, @unchecked Sendable
         return appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
     }
 
+    static func defaultDirectClientSSHStateDirectory() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport.appendingPathComponent("SSHMon/ssh-inproc", isDirectory: true)
+    }
+
     /// Migrates `identity.json` (and companion session/TOFU state) from the legacy `SSHMon/mesh`
     /// directory into `SSHMon/mesh-inproc` on first run so this Mac preserves a single `nodeId`
     /// instead of registering a duplicate self-node under the same account.
@@ -80,6 +87,33 @@ final class MacInProcessCoreBridge: SSHInProcessCoreBackend, @unchecked Sendable
         } catch {
             return false
         }
+    }
+
+    /// Initializes the in-process Go `sshcore` engine for client SSH/Monitor/SFTP/Port-Forward
+    /// operations in macOS Direct builds without flipping `SSHInProcessCoreRegistry.shared.backend`
+    /// (so external `sshmon-netd` continues to own Mesh networking & inbound `allowHostPTY`).
+    @discardableResult
+    static func bootstrapDirectClientSSHIfNeeded(stateDirectory: URL? = nil) -> Bool {
+        #if SSHMON_MAS
+        return bootstrapIfNeeded(stateDirectory: stateDirectory)
+        #else
+        if stateDirectory == nil,
+           let existing = SSHInProcessCoreRegistry.shared.effectiveSSHBackend,
+           !(existing is MacInProcessCoreBridge) {
+            return true
+        }
+        if stateDirectory == nil, SSHInProcessCoreRegistry.shared.isClientSSHAvailable {
+            return true
+        }
+        let targetURL = stateDirectory ?? defaultDirectClientSSHStateDirectory()
+        do {
+            try shared.initialize(stateDirectory: targetURL.path)
+            SSHInProcessCoreRegistry.shared.clientSSHBackend = shared
+            return true
+        } catch {
+            return false
+        }
+        #endif
     }
 
     // MARK: - SSHInProcessCoreBackend
