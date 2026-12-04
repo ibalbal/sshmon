@@ -83,6 +83,10 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
     public var hostSSHPort: Int
     /// Advisory short login name auto-populated by the engine when `allowHostSSH` is on (unsigned, never ACL).
     public var hostSSHUser: String
+    /// Explicit zero-SSHD localhost port forwarding (`STREAM_LOCAL_PORT`, strictly isolated from `SUBNET_TCP`).
+    public var allowLocalForwards: Bool
+    /// Explicit loopback ports (`127.0.0.1:<port>`) permitted when `allowLocalForwards` is enabled.
+    public var localForwardPorts: [Int]
 
     public init(allowHostMetrics: Bool = true,
                 allowHostPTY: Bool = false,
@@ -90,7 +94,9 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
                 subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
                 allowHostSSH: Bool = false,
                 hostSSHPort: Int = 0,
-                hostSSHUser: String = "") {
+                hostSSHUser: String = "",
+                allowLocalForwards: Bool = false,
+                localForwardPorts: [Int] = []) {
         self.allowHostMetrics = allowHostMetrics
         self.allowHostPTY = allowHostPTY
         self.actAsConnector = actAsConnector
@@ -98,6 +104,8 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         self.allowHostSSH = allowHostSSH
         self.hostSSHPort = hostSSHPort
         self.hostSSHUser = hostSSHUser
+        self.allowLocalForwards = allowLocalForwards
+        self.localForwardPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
     }
 
     public var effectiveHostSSHPort: Int { MeshHostSSHPort.effective(hostSSHPort) }
@@ -110,6 +118,8 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         case allowHostSSH
         case hostSSHPort
         case hostSSHUser
+        case allowLocalForwards
+        case localForwardPorts
     }
 
     public init(from decoder: Decoder) throws {
@@ -121,6 +131,10 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         allowHostSSH = try c.decodeIfPresent(Bool.self, forKey: .allowHostSSH) ?? false
         hostSSHPort = try c.decodeIfPresent(Int.self, forKey: .hostSSHPort) ?? 0
         hostSSHUser = try c.decodeIfPresent(String.self, forKey: .hostSSHUser) ?? ""
+        allowLocalForwards = try c.decodeIfPresent(Bool.self, forKey: .allowLocalForwards) ?? false
+        localForwardPorts = MeshLocalForwardPorts.sanitize(
+            try c.decodeIfPresent([Int].self, forKey: .localForwardPorts) ?? []
+        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -136,6 +150,11 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         }
         if !hostSSHUser.isEmpty {
             try c.encode(hostSSHUser, forKey: .hostSSHUser)
+        }
+        try c.encode(allowLocalForwards, forKey: .allowLocalForwards)
+        let cleanPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
+        if !cleanPorts.isEmpty {
+            try c.encode(cleanPorts, forKey: .localForwardPorts)
         }
     }
 }
@@ -225,6 +244,7 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
     public var keyVerified: Bool
     public var pendingApproval: Bool
     public var natType: MeshNATType
+    public var homeRelayId: String
     public var online: Bool
     public var endpoints: [MeshCandidateEndpoint]
     public var lanSubnets: [String]
@@ -238,6 +258,9 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
     public var hostSSHPort: Int
     /// Optional advisory macOS short login name for prefilling the SSH username (never trusted for auth).
     public var hostSSHUser: String
+    /// Peer exposes selected localhost ports via `STREAM_LOCAL_PORT`.
+    public var allowLocalForwards: Bool
+    public var localForwardPorts: [Int]
     public var isSharedWithMe: Bool
     public var grantId: String?
     public var grantTicket: String?
@@ -256,6 +279,7 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
                 keyVerified: Bool = false,
                 pendingApproval: Bool = false,
                 natType: MeshNATType = .unknown,
+                homeRelayId: String = "",
                 online: Bool = false,
                 endpoints: [MeshCandidateEndpoint] = [],
                 lanSubnets: [String] = [],
@@ -266,6 +290,8 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
                 allowHostSSH: Bool = false,
                 hostSSHPort: Int = 0,
                 hostSSHUser: String = "",
+                allowLocalForwards: Bool = false,
+                localForwardPorts: [Int] = [],
                 isSharedWithMe: Bool = false,
                 grantId: String? = nil,
                 grantTicket: String? = nil,
@@ -283,6 +309,7 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         self.keyVerified = keyVerified
         self.pendingApproval = pendingApproval
         self.natType = natType
+        self.homeRelayId = homeRelayId
         self.online = online
         self.endpoints = endpoints
         self.lanSubnets = lanSubnets
@@ -293,6 +320,8 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         self.allowHostSSH = allowHostSSH
         self.hostSSHPort = hostSSHPort
         self.hostSSHUser = hostSSHUser
+        self.allowLocalForwards = allowLocalForwards
+        self.localForwardPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
         self.isSharedWithMe = isSharedWithMe
         self.grantId = grantId
         self.grantTicket = grantTicket
@@ -313,6 +342,7 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         case keyVerified
         case pendingApproval
         case natType
+        case homeRelayId
         case online
         case endpoints
         case lanSubnets
@@ -323,6 +353,8 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         case allowHostSSH
         case hostSSHPort
         case hostSSHUser
+        case allowLocalForwards
+        case localForwardPorts
         case isSharedWithMe
         case grantId
         case grantTicket
@@ -344,6 +376,7 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         keyVerified = try c.decodeIfPresent(Bool.self, forKey: .keyVerified) ?? false
         pendingApproval = try c.decodeIfPresent(Bool.self, forKey: .pendingApproval) ?? false
         natType = try c.decodeIfPresent(MeshNATType.self, forKey: .natType) ?? .unknown
+        homeRelayId = try c.decodeIfPresent(String.self, forKey: .homeRelayId) ?? ""
         online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
         endpoints = try c.decodeIfPresent([MeshCandidateEndpoint].self, forKey: .endpoints) ?? []
         lanSubnets = try c.decodeIfPresent([String].self, forKey: .lanSubnets) ?? []
@@ -354,6 +387,10 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
         allowHostSSH = try c.decodeIfPresent(Bool.self, forKey: .allowHostSSH) ?? false
         hostSSHPort = try c.decodeIfPresent(Int.self, forKey: .hostSSHPort) ?? 0
         hostSSHUser = try c.decodeIfPresent(String.self, forKey: .hostSSHUser) ?? ""
+        allowLocalForwards = try c.decodeIfPresent(Bool.self, forKey: .allowLocalForwards) ?? false
+        localForwardPorts = MeshLocalForwardPorts.sanitize(
+            try c.decodeIfPresent([Int].self, forKey: .localForwardPorts) ?? []
+        )
         isSharedWithMe = try c.decodeIfPresent(Bool.self, forKey: .isSharedWithMe) ?? false
         grantId = try c.decodeIfPresent(String.self, forKey: .grantId)
         grantTicket = try c.decodeIfPresent(String.self, forKey: .grantTicket)
@@ -379,6 +416,11 @@ public struct MeshNodeInfo: Identifiable, Codable, Equatable, Sendable {
     /// Approved peer reachable through the `HOST_SSH` Mesh tunnel (full terminal / SFTP via its own `sshd`).
     public var canUseHostSSH: Bool {
         allowHostSSH && !pendingApproval
+    }
+
+    /// Approved peer advertising zero-SSHD localhost port forwards (`STREAM_LOCAL_PORT`).
+    public var canUseLocalForwards: Bool {
+        allowLocalForwards && !localForwardPorts.isEmpty && !pendingApproval
     }
 
     /// Peer is worth listing as a connectable server (monitoring, zero-SSHD PTY, or `HOST_SSH`).

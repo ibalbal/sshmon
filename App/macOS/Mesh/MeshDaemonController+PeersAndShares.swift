@@ -21,11 +21,22 @@ extension MeshDaemonController {
         if next.actAsConnector && !current.actAsConnector {
             return "开启本机作为局域网穿透入口需要验证你的 Mac 管理员/登录身份"
         }
+        if next.allowLocalForwards && !current.allowLocalForwards {
+            return "开启本机本地服务端口转发授信需要验证你的 Mac 管理员/登录身份"
+        }
+        if next.allowLocalForwards && current.allowLocalForwards {
+            let currentSet = Set(MeshLocalForwardPorts.sanitize(current.localForwardPorts))
+            let nextSet = Set(MeshLocalForwardPorts.sanitize(next.localForwardPorts))
+            if !nextSet.isSubset(of: currentSet) {
+                return "新增对外开放的本机转发端口需要验证你的 Mac 管理员/登录身份"
+            }
+        }
         return nil
     }
 
     func updateSelfPolicy(_ requestedPolicy: MeshNodeSelfPolicy) async {
-        let nextPolicy = requestedPolicy
+        var nextPolicy = requestedPolicy
+        nextPolicy.localForwardPorts = MeshLocalForwardPorts.sanitize(nextPolicy.localForwardPorts)
         guard nextPolicy.hostSSHPort == 0 || MeshHostSSHPort.isValid(nextPolicy.hostSSHPort) else {
             setBanner("本机 SSH 端口应为 1–65535。", isError: true)
             policyRefreshToken &+= 1
@@ -35,6 +46,9 @@ extension MeshDaemonController {
             let enablingPTY = nextPolicy.allowHostPTY && !status.selfPolicy.allowHostPTY
             let touchesHostSSH = nextPolicy.allowHostSSH
                 && (!status.selfPolicy.allowHostSSH || nextPolicy.effectiveHostSSHPort != status.selfPolicy.effectiveHostSSHPort)
+            let touchesLocalForwards = nextPolicy.allowLocalForwards
+                && (!status.selfPolicy.allowLocalForwards
+                    || !Set(nextPolicy.localForwardPorts).isSubset(of: Set(status.selfPolicy.localForwardPorts)))
             let deniedMessage: String
             let cancelledMessage: String
             if enablingPTY {
@@ -43,6 +57,9 @@ extension MeshDaemonController {
             } else if touchesHostSSH {
                 deniedMessage = "未通过身份验证，本机 SSH 隧道设置保持不变。"
                 cancelledMessage = "身份验证已取消或失败，本机 SSH 隧道设置保持不变。"
+            } else if touchesLocalForwards {
+                deniedMessage = "未通过身份验证，本机端口转发授信保持不变。"
+                cancelledMessage = "身份验证已取消或失败，本机端口转发授信保持不变。"
             } else {
                 deniedMessage = "未通过身份验证，内网穿透入口保持关闭。"
                 cancelledMessage = "身份验证已取消或失败，内网穿透入口保持关闭。"
@@ -250,11 +267,15 @@ extension MeshDaemonController {
                      allowHostMetrics: Bool,
                      allowHostPTY: Bool,
                      allowHostSSH: Bool = false,
+                     allowLocalForwards: Bool = false,
+                     localForwardPorts: [Int] = [],
                      subnetPolicy: MeshSubnetPolicy,
                      maxUses: Int,
                      expiresInSeconds: Int64) async {
-        guard allowHostMetrics || allowHostPTY || allowHostSSH || subnetPolicy.mode != .none else {
-            setBanner("请至少勾选一项共享权限（本机监控、本机终端、本机 SSH 或内网访问范围）。", isError: true)
+        let cleanPorts = allowLocalForwards ? MeshLocalForwardPorts.sanitize(localForwardPorts) : []
+        let effectiveLocalForwards = allowLocalForwards && !cleanPorts.isEmpty
+        guard allowHostMetrics || allowHostPTY || allowHostSSH || effectiveLocalForwards || subnetPolicy.mode != .none else {
+            setBanner("请至少勾选一项共享权限（本机监控、本机终端、本机 SSH、本地端口转发或内网访问范围）。", isError: true)
             return
         }
 
@@ -273,6 +294,8 @@ extension MeshDaemonController {
                 allowHostPTY: allowHostPTY,
                 subnetPolicy: subnetPolicy,
                 allowHostSSH: allowHostSSH,
+                allowLocalForwards: effectiveLocalForwards,
+                localForwardPorts: cleanPorts,
                 maxUses: maxUses,
                 usedCount: 0,
                 maxSessions: 0,
@@ -296,7 +319,9 @@ extension MeshDaemonController {
             maxUses: maxUses,
             maxSessions: 0,
             expiresInSeconds: expiresInSeconds,
-            allowHostSSH: allowHostSSH
+            allowHostSSH: allowHostSSH,
+            allowLocalForwards: effectiveLocalForwards,
+            localForwardPorts: cleanPorts
         )
         do {
             let created = try await client.createShare(req)

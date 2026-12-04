@@ -101,8 +101,11 @@ func (r *RelayHub) InvalidateAuthCache() {
 
 func (r *RelayHub) UpdateUserLimiter(userID string, kbpsCap int) {
 	r.limMu.Lock()
-	defer r.limMu.Unlock()
 	r.limiters[userID] = buildUserLimiter(kbpsCap)
+	r.limMu.Unlock()
+	if r.srv != nil && r.srv.udpRelay != nil {
+		r.srv.udpRelay.UpdateUserLimiter(userID, kbpsCap)
+	}
 }
 
 func buildUserLimiter(kbpsCap int) *userRateLimiter {

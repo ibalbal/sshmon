@@ -30,12 +30,15 @@ struct MeshNetworkView: View {
     @State var peerUpgradeFeedback: [String: PeerUpgradeFeedback] = [:]
     @State var selfCustomRulesText = ""
     @State var hostSSHPortText = ""
+    @State var selfLocalForwardPortsText = ""
 
     // Share creation form state
     @State var shareNote = ""
     @State var shareAllowMetrics = true
     @State var shareAllowPTY = false
     @State var shareAllowHostSSH = false
+    @State var shareAllowLocalForwards = false
+    @State var shareLocalForwardPortsText = ""
     @State var shareSubnetMode: MeshSubnetMode = .none
     @State var shareSubnetRulesText = ""
     @State var shareMaxUses: Int = 1
@@ -148,6 +151,8 @@ struct MeshNetworkView: View {
             model.installMeshServerSyncHooksIfNeeded()
             selfCustomRulesText = MeshSubnetPolicy.formatRules(mesh.status.selfPolicy.subnetPolicy.allowedRules)
             hostSSHPortText = String(mesh.status.selfPolicy.effectiveHostSSHPort)
+            let formattedPorts = MeshLocalForwardPorts.format(mesh.status.selfPolicy.localForwardPorts)
+            selfLocalForwardPortsText = formattedPorts.isEmpty ? "3000, 5173, 8080" : formattedPorts
             if mesh.status.loggedIn && !mesh.redeemCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 tab = .shares
             }
@@ -160,8 +165,13 @@ struct MeshNetworkView: View {
         .onChange(of: mesh.status.selfPolicy.effectiveHostSSHPort) { _, port in
             hostSSHPortText = String(port)
         }
+        .onChange(of: mesh.status.selfPolicy.localForwardPorts) { _, ports in
+            if !ports.isEmpty { selfLocalForwardPortsText = MeshLocalForwardPorts.format(ports) }
+        }
         .onChange(of: mesh.policyRefreshToken) { _, _ in
             hostSSHPortText = String(mesh.status.selfPolicy.effectiveHostSSHPort)
+            let formatted = MeshLocalForwardPorts.format(mesh.status.selfPolicy.localForwardPorts)
+            if !formatted.isEmpty { selfLocalForwardPortsText = formatted }
         }
         .onChange(of: mesh.redeemCodeInput) { _, nextValue in
             if mesh.status.loggedIn && !inlineRedeemFocused && !nextValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

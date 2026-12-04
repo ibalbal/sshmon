@@ -1,0 +1,261 @@
+package netd
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"net"
+	"time"
+
+	"sshmon/mesh/proto"
+)
+
+func (c *ResumableClientStream) reconnectLeg(resumeOffset uint64, fastUpgrade bool) (*trackedStream, proto.StreamOpenResponse, error) {
+	deadline := time.Now().Add(resumableReconnectWindow)
+	backoff := 40 * time.Millisecond
+	if fastUpgrade {
+		backoff = 5 * time.Millisecond
+	}
+
+	for {
+		if c.daemon.ctx.Err() != nil {
+			return nil, proto.StreamOpenResponse{}, net.ErrClosed
+		}
+		c.mu.Lock()
+		closed := c.localClosed
+		c.mu.Unlock()
+		if closed {
+			return nil, proto.StreamOpenResponse{}, net.ErrClosed
+		}
+		if time.Now().After(deadline) {
+			return nil, proto.StreamOpenResponse{}, errors.New("resumable stream reconnect window expired")
+		}
+
+		c.daemon.stateMu.RLock()
+		peer, ok := c.daemon.peers[c.peerID]
+		conflict := c.daemon.peerKeyConflict[c.peerID]
+		c.daemon.stateMu.RUnlock()
+		if !ok || conflict || peer.PendingApproval {
+			return nil, proto.StreamOpenResponse{}, errors.New("peer quarantined or removed during stream recovery")
+		}
+
+		req := c.baseReq
+		req.SessionID = c.sessionID
+		req.Resumable = true
+		req.ResumeOffset = resumeOffset
+
+		netGenBefore := c.daemon.networkChangeGen.Load()
+		attemptCtx, cancel := context.WithTimeout(c.daemon.ctx, 5*time.Second)
+		leg, resp, err := c.daemon.openRawPeerStream(attemptCtx, c.peerID, req)
+		cancel()
+		if err == nil && leg != nil {
+			if !resp.Resumable {
+				_ = leg.Close()
+				return nil, proto.StreamOpenResponse{}, errors.New("peer rejected resumable reattach")
+			}
+			return leg, resp, nil
+		}
+		if err != nil && resp.Error != "" {
+			return nil, resp, err
+		}
+
+		if c.daemon.networkChangeGen.Load() != netGenBefore {
+			backoff = 20 * time.Millisecond
+			continue
+		}
+
+		timer := time.NewTimer(backoff)
+		c.mu.Lock()
+		w := c.wakeCh
+		c.mu.Unlock()
+		select {
+		case <-c.daemon.ctx.Done():
+			timer.Stop()
+			return nil, proto.StreamOpenResponse{}, net.ErrClosed
+		case <-w:
+			timer.Stop()
+		case <-timer.C:
+		}
+		if backoff < 800*time.Millisecond {
+			backoff *= 2
+		}
+	}
+}
+
+func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.StreamOpenResponse) (migrating bool) {
+	legCtx, legCancel := context.WithCancel(c.daemon.ctx)
+	c.mu.Lock()
+	c.legStopFn = legCancel
+	c.txRing.ack(resp.ServerReadOffset)
+	txCursor := resp.ServerReadOffset
+	if txCursor < c.txRing.base {
+		txCursor = c.txRing.base
+	}
+	initConsumed := c.rxConsumed
+	c.wakeLocked()
+	c.mu.Unlock()
+
+	fw := NewPTYFrameWriter(leg)
+	if initConsumed > 0 {
+		var ackBuf [8]byte
+		binary.BigEndian.PutUint64(ackBuf[:], initConsumed)
+		_ = fw.WriteFrame(proto.ResumableFrameAck, ackBuf[:])
+	}
+
+	var upgradeMigrating chan struct{}
+	var unsubUpgrade func()
+	if leg.entry != nil && leg.entry.canUpgradeToBetterDirect() {
+		upCh, unsub := c.daemon.subscribeConnUpgrade(c.peerID, leg.entry)
+		unsubUpgrade = unsub
+		upgradeMigrating = make(chan struct{})
+		go func() {
+			select {
+			case <-upCh:
+				close(upgradeMigrating)
+				_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
+				_ = fw.WriteFrame(proto.ResumableFrameMigrate, nil)
+				legCancel()
+				leg.CancelRead(0)
+			case <-legCtx.Done():
+			}
+		}()
+	}
+	defer func() {
+		legCancel()
+		if unsubUpgrade != nil {
+			unsubUpgrade()
+		}
+	}()
+
+	rxDone := make(chan struct{})
+	go func() {
+		defer close(rxDone)
+		var scratch []byte
+		for {
+			var ft byte
+			var payload []byte
+			var err error
+			ft, payload, scratch, err = ReadPTYFrameInto(leg, scratch)
+			if err != nil {
+				legCancel()
+				return
+			}
+			switch ft {
+			case proto.ResumableFrameData:
+				if len(payload) == 0 {
+					continue
+				}
+				c.mu.Lock()
+				c.rxBuf = append(c.rxBuf, payload...)
+				c.rxReceived += uint64(len(payload))
+				c.wakeLocked()
+				c.mu.Unlock()
+
+			case proto.ResumableFrameAck:
+				if len(payload) >= 8 {
+					ackOff := binary.BigEndian.Uint64(payload[:8])
+					c.mu.Lock()
+					c.txRing.ack(ackOff)
+					c.wakeLocked()
+					c.mu.Unlock()
+				}
+
+			case proto.ResumableFrameHalfClose:
+				if len(payload) >= 8 {
+					finalOff := binary.BigEndian.Uint64(payload[:8])
+					c.mu.Lock()
+					c.rxHasFinal = true
+					c.rxFinalOffset = finalOff
+					if c.localHalfClosed && c.rxReceived >= finalOff && c.txRing.base == c.txRing.total {
+						c.remoteClosed = true
+					}
+					c.wakeLocked()
+					c.mu.Unlock()
+				}
+
+			case proto.ResumableFrameClose:
+				c.mu.Lock()
+				c.remoteClosed = true
+				c.wakeLocked()
+				c.mu.Unlock()
+				legCancel()
+				return
+			}
+		}
+	}()
+
+	sentHalfClose := false
+	lastAckSent := initConsumed
+	chunk := make([]byte, resumableMaxFrameChunk)
+	for {
+		c.mu.Lock()
+		for !c.localClosed && !c.remoteClosed && legCtx.Err() == nil {
+			needData := txCursor < c.txRing.total
+			needAck := c.rxConsumed-lastAckSent >= resumableAckThreshold || (len(c.rxBuf) == 0 && c.rxConsumed > lastAckSent)
+			needEOF := c.localHalfClosed && !sentHalfClose && txCursor == c.txRing.total
+			if needData || needAck || needEOF {
+				break
+			}
+			w := c.wakeCh
+			c.mu.Unlock()
+			select {
+			case <-w:
+			case <-legCtx.Done():
+			}
+			c.mu.Lock()
+		}
+		if c.localClosed || c.remoteClosed || legCtx.Err() != nil {
+			c.mu.Unlock()
+			break
+		}
+		if c.rxConsumed-lastAckSent >= resumableAckThreshold || (len(c.rxBuf) == 0 && c.rxConsumed > lastAckSent) {
+			ackVal := c.rxConsumed
+			c.mu.Unlock()
+			var ackBuf [8]byte
+			binary.BigEndian.PutUint64(ackBuf[:], ackVal)
+			if fw.WriteFrame(proto.ResumableFrameAck, ackBuf[:]) != nil {
+				break
+			}
+			lastAckSent = ackVal
+			continue
+		}
+		if txCursor < c.txRing.total {
+			n, cerr := c.txRing.copyAt(txCursor, chunk)
+			c.mu.Unlock()
+			if cerr != nil {
+				break
+			}
+			if fw.WriteFrame(proto.ResumableFrameData, chunk[:n]) != nil {
+				break
+			}
+			txCursor += uint64(n)
+			continue
+		}
+		if c.localHalfClosed && !sentHalfClose && txCursor == c.txRing.total {
+			finalTX := c.txRing.total
+			c.mu.Unlock()
+			var eofBuf [8]byte
+			binary.BigEndian.PutUint64(eofBuf[:], finalTX)
+			if fw.WriteFrame(proto.ResumableFrameHalfClose, eofBuf[:]) != nil {
+				break
+			}
+			sentHalfClose = true
+			continue
+		}
+		c.mu.Unlock()
+	}
+
+	legCancel()
+	leg.CancelRead(0)
+	_ = leg.Close()
+	<-rxDone
+
+	if upgradeMigrating != nil {
+		select {
+		case <-upgradeMigrating:
+			return true
+		default:
+		}
+	}
+	return false
+}

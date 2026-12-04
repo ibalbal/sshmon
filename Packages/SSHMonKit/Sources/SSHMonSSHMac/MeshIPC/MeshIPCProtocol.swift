@@ -70,6 +70,11 @@ public protocol MeshIPCClientProtocol: Sendable {
     func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse
     /// `GET /v1/host-ssh/probe?port=<n>` — checks this Mac's own loopback Remote Login (`sshd`).
     func probeHostSSH(port: Int, timeout: TimeInterval) async throws -> MeshHostSSHProbeResult
+    func listLocalForwards(peerNodeID: String?, timeout: TimeInterval) async throws -> [MeshLocalForwardStatus]
+    func startLocalForward(_ request: MeshStartLocalForwardRequest, timeout: TimeInterval) async throws -> MeshLocalForwardsResponse
+    func stopLocalForward(_ request: MeshStopLocalForwardRequest, timeout: TimeInterval) async throws -> [MeshLocalForwardStatus]
+    func hibernateDaemon(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    func wakeDaemon(timeout: TimeInterval) async throws -> MeshDaemonStatus
 }
 
 public extension MeshIPCClientProtocol {
@@ -201,6 +206,50 @@ public extension MeshIPCClientProtocol {
 
     func probeHostSSH(port: Int = MeshHostSSHPort.defaultPort) async throws -> MeshHostSSHProbeResult {
         try await probeHostSSH(port: port, timeout: 5)
+    }
+
+    func listLocalForwards(peerNodeID: String? = nil, timeout: TimeInterval) async throws -> [MeshLocalForwardStatus] {
+        _ = peerNodeID
+        let st = try await status(timeout: timeout)
+        return st.localForwards
+    }
+
+    func listLocalForwards(peerNodeID: String? = nil) async throws -> [MeshLocalForwardStatus] {
+        try await listLocalForwards(peerNodeID: peerNodeID, timeout: 10)
+    }
+
+    func startLocalForward(_ request: MeshStartLocalForwardRequest, timeout: TimeInterval) async throws -> MeshLocalForwardsResponse {
+        _ = (request, timeout)
+        throw MeshIPCError.apiError(statusCode: 404, message: "当前组网引擎版本不支持本地端口转发。")
+    }
+
+    func startLocalForward(_ request: MeshStartLocalForwardRequest) async throws -> MeshLocalForwardsResponse {
+        try await startLocalForward(request, timeout: 15)
+    }
+
+    func stopLocalForward(_ request: MeshStopLocalForwardRequest, timeout: TimeInterval) async throws -> [MeshLocalForwardStatus] {
+        _ = (request, timeout)
+        throw MeshIPCError.apiError(statusCode: 404, message: "当前组网引擎版本不支持本地端口转发。")
+    }
+
+    func stopLocalForward(_ request: MeshStopLocalForwardRequest) async throws -> [MeshLocalForwardStatus] {
+        try await stopLocalForward(request, timeout: 10)
+    }
+
+    func hibernateDaemon(timeout: TimeInterval) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
+    }
+
+    func hibernateDaemon() async throws -> MeshDaemonStatus {
+        try await hibernateDaemon(timeout: 10)
+    }
+
+    func wakeDaemon(timeout: TimeInterval) async throws -> MeshDaemonStatus {
+        try await status(timeout: timeout)
+    }
+
+    func wakeDaemon() async throws -> MeshDaemonStatus {
+        try await wakeDaemon(timeout: 15)
     }
 }
 #endif

@@ -80,17 +80,23 @@ type TerminalOpenRequest struct {
 	IsPeerSelfHost  bool                       `json:"isPeerSelfHost,omitempty"`
 	PromptSessionID string                     `json:"promptSessionId,omitempty"`
 	SessionID       string                     `json:"sessionId,omitempty"`
+	PTYSessionID    string                     `json:"ptySessionId,omitempty"`
+	ReceivedBytes   uint64                     `json:"receivedBytes,omitempty"`
+	ResumeOffset    uint64                     `json:"resumeOffset,omitempty"`
 	Cols            int                        `json:"cols"`
 	Rows            int                        `json:"rows"`
 	Term            string                     `json:"term,omitempty"`
 }
 
 type TerminalMetaEvent struct {
-	State    string         `json:"state"` // "connected", "link_changed", "prompt", "exited", "error"
-	LinkType proto.LinkType `json:"linkType,omitempty"`
-	Prompt   *PromptEvent   `json:"prompt,omitempty"`
-	ExitCode int            `json:"exitCode,omitempty"`
-	Error    string         `json:"error,omitempty"`
+	State         string         `json:"state"` // "connected", "link_changed", "prompt", "exited", "error"
+	LinkType      proto.LinkType `json:"linkType,omitempty"`
+	PTYSessionID  string         `json:"ptySessionId,omitempty"`
+	Resumed       bool           `json:"resumed,omitempty"`
+	ReceivedBytes uint64         `json:"receivedBytes,omitempty"`
+	Prompt        *PromptEvent   `json:"prompt,omitempty"`
+	ExitCode      int            `json:"exitCode,omitempty"`
+	Error         string         `json:"error,omitempty"`
 }
 
 type terminalHandle struct {
@@ -288,6 +294,11 @@ type meshCallEnvelope struct {
 	Method          string                     `json:"method,omitempty"`
 	Path            string                     `json:"path,omitempty"`
 	Body            json.RawMessage            `json:"body,omitempty"`
+	Handle          int64                      `json:"handle,omitempty"`
+	ID              string                     `json:"id,omitempty"`
+	ForwardID       string                     `json:"forwardId,omitempty"`
+	RemotePort      int                        `json:"remotePort,omitempty"`
+	LocalPort       int                        `json:"localPort,omitempty"`
 }
 
 func jsonErrorString(err error) string {
@@ -690,6 +701,16 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 		return jsonOKString(map[string]any{
 			"entries": entries,
 		})
+
+	case "detachTerminal":
+		sid, rx, err := m.DetachTerminal(req.Handle)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		return jsonOKString(map[string]any{
+			"ptySessionId":  sid,
+			"receivedBytes": rx,
+		})
 	}
 
 	eng, err := m.getEngine()
@@ -859,6 +880,57 @@ func (m *BridgeManager) MeshCall(reqJSON string) string {
 			return jsonErrorString(err)
 		}
 		return jsonOKString(nil)
+
+	case "hibernate":
+		st := eng.Hibernate()
+		return jsonOKString(map[string]any{
+			"hibernated": true,
+			"status":     st,
+		})
+
+	case "wake", "wakeOnDemand":
+		st, err := eng.WakeOnDemand(ctx)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		return jsonOKString(map[string]any{
+			"hibernated": false,
+			"status":     st,
+		})
+
+	case "networkChanged":
+		st := eng.NotifyNetworkChanged(ctx)
+		return jsonOKString(map[string]any{
+			"hibernated": st.Hibernated,
+			"status":     st,
+		})
+
+	case "startMeshForward":
+		peerID := firstNonEmpty(req.PeerID, req.NodeID)
+		fwd, fwds, err := eng.StartLocalForward(ctx, peerID, req.RemotePort, req.LocalPort)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		return jsonOKString(map[string]any{
+			"forward":  fwd,
+			"forwards": fwds,
+		})
+
+	case "stopMeshForward":
+		fid := firstNonEmpty(req.ForwardID, req.ID)
+		fwds, err := eng.StopLocalForward(fid, req.LocalPort)
+		if err != nil {
+			return jsonErrorString(err)
+		}
+		return jsonOKString(map[string]any{
+			"forwards": fwds,
+		})
+
+	case "listMeshForwards":
+		peerID := firstNonEmpty(req.PeerID, req.NodeID)
+		return jsonOKString(map[string]any{
+			"forwards": eng.ListLocalForwards(peerID),
+		})
 
 	default:
 		return jsonErrorString(fmt.Errorf("未知操作 %q", req.Action))
@@ -1496,10 +1568,19 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 			connPeerID = req.Connection.PeerNodeID
 		}
 		peerID := firstNonEmpty(req.PeerNodeID, req.SSH.PeerNodeID, connPeerID)
-		ts, err = eng.OpenPeerPTY(th.ctx, peerID, cols, rows, req.Term)
+		ptySID := firstNonEmpty(req.PTYSessionID, req.SessionID)
+		resumeAt := req.ReceivedBytes
+		if resumeAt == 0 {
+			resumeAt = req.ResumeOffset
+		}
+		ts, err = eng.OpenPeerPTYWithOptions(th.ctx, peerID, cols, rows, req.Term, ptySID, resumeAt)
 		if err != nil {
 			if th.ctx.Err() == nil {
-				th.pushMeta(TerminalMetaEvent{State: "error", Error: err.Error()})
+				th.pushMeta(TerminalMetaEvent{
+					State:        "error",
+					PTYSessionID: sanitizeMobilePTYSessionID(ptySID),
+					Error:        err.Error(),
+				})
 			}
 			return
 		}
@@ -1596,15 +1677,24 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 	th.sshSes = sshSes
 	latestCols, latestRows := th.pendingCols, th.pendingRows
 	initialLink := ts.SetOnLinkChange(func(nextLink proto.LinkType) {
-		th.pushMeta(TerminalMetaEvent{State: "link_changed", LinkType: nextLink})
+		th.pushMeta(TerminalMetaEvent{
+			State:         "link_changed",
+			LinkType:      nextLink,
+			PTYSessionID:  ts.PTYSessionID(),
+			Resumed:       ts.Resumed(),
+			ReceivedBytes: ts.ReceivedBytes(),
+		})
 		ts.Wake()
 	})
 	if initialLink == "" && sshSes != nil {
 		initialLink = sshSes.MeshLinkType()
 	}
 	th.metaQueue = append(th.metaQueue, TerminalMetaEvent{
-		State:    "connected",
-		LinkType: initialLink,
+		State:         "connected",
+		LinkType:      initialLink,
+		PTYSessionID:  ts.PTYSessionID(),
+		Resumed:       ts.Resumed(),
+		ReceivedBytes: ts.ReceivedBytes(),
 	})
 	th.cond.Broadcast()
 	th.mu.Unlock()
@@ -1677,8 +1767,11 @@ func (m *BridgeManager) ReadTerminal(handle int64, timeoutMs int) (kind int, dat
 	}
 	if exited {
 		ev := TerminalMetaEvent{
-			State:    "exited",
-			ExitCode: exitCode,
+			State:         "exited",
+			PTYSessionID:  ts.PTYSessionID(),
+			Resumed:       ts.Resumed(),
+			ReceivedBytes: ts.ReceivedBytes(),
+			ExitCode:      exitCode,
 		}
 		if rerr != nil {
 			ev.Error = rerr.Error()
@@ -1756,4 +1849,36 @@ func (m *BridgeManager) CloseTerminal(handle int64) {
 	if sshSes != nil {
 		_ = sshSes.Close()
 	}
+}
+
+// DetachTerminal closes the local terminal stream handle without sending PTYFrameClose so the
+// remote 12-hour managedPTYSession remains alive for reattach using (ptySessionId, receivedBytes).
+func (m *BridgeManager) DetachTerminal(handle int64) (string, uint64, error) {
+	val, ok := m.terminals.LoadAndDelete(handle)
+	if !ok {
+		return "", 0, errors.New("terminal session not found")
+	}
+	th := val.(*terminalHandle)
+	th.mu.Lock()
+	th.closed = true
+	ts := th.termSess
+	sshSes := th.sshSes
+	th.cond.Broadcast()
+	th.mu.Unlock()
+
+	var sid string
+	var rx uint64
+	if ts != nil {
+		sid = ts.PTYSessionID()
+		rx = ts.ReceivedBytes()
+		_ = ts.Detach()
+	}
+	th.cancel()
+	if ts != nil && rx == 0 {
+		rx = ts.ReceivedBytes()
+	}
+	if sshSes != nil {
+		_ = sshSes.Close()
+	}
+	return sid, rx, nil
 }

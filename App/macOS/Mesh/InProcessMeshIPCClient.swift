@@ -109,7 +109,21 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
     }
 
     func pingPeer(nodeID: String, timeout: TimeInterval = 15) async throws -> MeshPeerRuntimeStatus {
-        try await request(method: "POST", path: "/v1/peers/ping", body: MeshPingPeerRequest(nodeId: nodeID), timeout: timeout)
+        try await pingPeer(nodeID: nodeID, preferCached: false, maxAgeMs: nil, timeout: timeout)
+    }
+
+    func pingPeer(
+        nodeID: String,
+        preferCached: Bool,
+        maxAgeMs: Int64? = nil,
+        timeout: TimeInterval = 15
+    ) async throws -> MeshPeerRuntimeStatus {
+        let payload = MeshPingPeerRequest(
+            nodeId: nodeID,
+            preferCached: preferCached ? true : nil,
+            maxAgeMs: preferCached ? maxAgeMs : nil
+        )
+        return try await request(method: "POST", path: "/v1/peers/ping", body: payload, timeout: timeout)
     }
 
     func upgradePeerDirect(nodeID: String, timeout: TimeInterval = 10) async throws -> MeshPeerRuntimeStatus {
@@ -153,6 +167,38 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     func probeHostSSH(port: Int = MeshHostSSHPort.defaultPort, timeout: TimeInterval = 5) async throws -> MeshHostSSHProbeResult {
         try await request(method: "GET", path: MeshHostSSHProbeResult.probePath(port: port), body: Optional<EmptyBody>.none, timeout: timeout)
+    }
+
+    func listLocalForwards(peerNodeID: String? = nil, timeout: TimeInterval = 10) async throws -> [MeshLocalForwardStatus] {
+        let trimmed = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let path: String
+        if trimmed.isEmpty {
+            path = "/v1/forwards"
+        } else {
+            let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
+            path = "/v1/forwards?peer=\(encoded)"
+        }
+        let res: MeshLocalForwardsResponse = try await request(method: "GET", path: path, body: Optional<EmptyBody>.none, timeout: timeout)
+        return res.forwards
+    }
+
+    func startLocalForward(_ forwardRequest: MeshStartLocalForwardRequest, timeout: TimeInterval = 15) async throws -> MeshLocalForwardsResponse {
+        try await request(method: "POST", path: "/v1/forwards/start", body: forwardRequest, timeout: timeout)
+    }
+
+    func stopLocalForward(_ stopRequest: MeshStopLocalForwardRequest, timeout: TimeInterval = 10) async throws -> [MeshLocalForwardStatus] {
+        let res: MeshLocalForwardsResponse = try await request(method: "POST", path: "/v1/forwards/stop", body: stopRequest, timeout: timeout)
+        return res.forwards
+    }
+
+    func hibernateDaemon(timeout: TimeInterval = 10) async throws -> MeshDaemonStatus {
+        let res: MeshHibernateStateResponse = try await request(method: "POST", path: "/v1/hibernate", body: EmptyBody(), timeout: timeout)
+        return res.status
+    }
+
+    func wakeDaemon(timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        let res: MeshHibernateStateResponse = try await request(method: "POST", path: "/v1/wake", body: EmptyBody(), timeout: timeout)
+        return res.status
     }
 
     // MARK: - In-Process Dispatch

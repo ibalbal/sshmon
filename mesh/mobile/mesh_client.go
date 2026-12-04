@@ -236,13 +236,15 @@ func (e *MeshMobileEngine) startFreshDaemonLocked() (*netd.Daemon, error) {
 	}
 	if runtime.GOOS == "ios" {
 		// Mobile client node never exposes inbound host metrics, inbound PTY, inbound HostSSH, or subnet forwarding.
+		d.SetLazyRelayDial(true)
 		_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
-			AllowHostMetrics: false,
-			AllowHostPTY:     false,
-			AllowHostSSH:     false,
-			HostSSHPort:      proto.DefaultHostSSHPort,
-			ActAsConnector:   false,
-			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+			AllowHostMetrics:   false,
+			AllowHostPTY:       false,
+			AllowHostSSH:       false,
+			HostSSHPort:        proto.DefaultHostSSHPort,
+			AllowLocalForwards: false,
+			ActAsConnector:     false,
+			SubnetPolicy:       proto.SubnetPolicy{Mode: proto.SubnetNone},
 		})
 	}
 	if err := d.Start(); err != nil {
@@ -268,6 +270,9 @@ func (e *MeshMobileEngine) getDaemonForPeer() (*netd.Daemon, error) {
 	if e.daemon != nil {
 		d := e.daemon
 		e.mu.Unlock()
+		if d.IsHibernated() {
+			d.WakeOnDemand(context.Background())
+		}
 		return d, nil
 	}
 	// On macOS in-process mode, if a persisted session.json exists from a prior run, lazily resume daemon.
@@ -298,15 +303,18 @@ func (e *MeshMobileEngine) restartDaemonLocked(ctx context.Context, bundle *Auth
 	if err != nil {
 		return nil, err
 	}
+	// Pure-client mobile sessions dial WSS /relay strictly on-demand when SMUR UDP is unavailable.
+	d.SetLazyRelayDial(true)
 	if runtime.GOOS == "ios" {
 		// Mobile client node never exposes inbound host metrics, inbound PTY, inbound HostSSH, or subnet forwarding.
 		_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
-			AllowHostMetrics: false,
-			AllowHostPTY:     false,
-			AllowHostSSH:     false,
-			HostSSHPort:      proto.DefaultHostSSHPort,
-			ActAsConnector:   false,
-			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
+			AllowHostMetrics:   false,
+			AllowHostPTY:       false,
+			AllowHostSSH:       false,
+			HostSSHPort:        proto.DefaultHostSSHPort,
+			AllowLocalForwards: false,
+			ActAsConnector:     false,
+			SubnetPolicy:       proto.SubnetPolicy{Mode: proto.SubnetNone},
 		})
 	}
 	if bundle != nil && bundle.ServerPublicKey != "" {
@@ -511,6 +519,100 @@ func (e *MeshMobileEngine) Status() proto.DaemonStatus {
 	return d.BuildStatus()
 }
 
+// IsHibernated reports whether the embedded Mesh daemon is currently parked in hibernation.
+func (e *MeshMobileEngine) IsHibernated() bool {
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	return d != nil && d.IsHibernated()
+}
+
+// Hibernate suspends background /ws/signal, WSS /relay, SMUR registration, LAN multicast, UPnP, and idle
+// QUIC keepalives while keeping credentials, TOFU peer keys, and remote 12h PTY sessions intact.
+func (e *MeshMobileEngine) Hibernate() proto.DaemonStatus {
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	if d == nil {
+		return proto.DaemonStatus{Running: false, LoggedIn: false, Hibernated: true}
+	}
+	return d.Hibernate()
+}
+
+// WakeOnDemand exits hibernation and restores signaling, relay configuration, and LAN discovery.
+func (e *MeshMobileEngine) WakeOnDemand(ctx context.Context) (proto.DaemonStatus, error) {
+	e.mu.Lock()
+	d := e.daemon
+	b := e.bundle
+	if d == nil && b != nil {
+		started, err := e.restartDaemonLocked(ctx, b)
+		e.mu.Unlock()
+		if err != nil {
+			return proto.DaemonStatus{}, err
+		}
+		return started.BuildStatus(), nil
+	}
+	e.mu.Unlock()
+	if d == nil {
+		return proto.DaemonStatus{Running: false, LoggedIn: false}, nil
+	}
+	return d.WakeOnDemand(ctx), nil
+}
+
+// NotifyNetworkChanged triggers interface & NAT re-probing when awake without waking a hibernated engine.
+func (e *MeshMobileEngine) NotifyNetworkChanged(ctx context.Context) proto.DaemonStatus {
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	if d == nil {
+		return proto.DaemonStatus{Running: false, LoggedIn: false}
+	}
+	if d.IsHibernated() {
+		return d.BuildStatus()
+	}
+	d.HandleNetworkChanged(ctx)
+	e.notifyUpgradeSignal()
+	return d.BuildStatus()
+}
+
+func (e *MeshMobileEngine) StartLocalForward(ctx context.Context, peerID string, remotePort, localPort int) (proto.LocalForwardStatus, []proto.LocalForwardStatus, error) {
+	d, err := e.getDaemonForPeer()
+	if err != nil {
+		return proto.LocalForwardStatus{}, nil, err
+	}
+	if d == nil {
+		return proto.LocalForwardStatus{}, nil, errors.New("组网引擎未登录，无法启动本地端口转发")
+	}
+	fwd, err := d.StartLocalForward(strings.TrimSpace(peerID), remotePort, localPort)
+	if err != nil {
+		return proto.LocalForwardStatus{}, nil, err
+	}
+	return fwd, d.ListLocalForwards(""), nil
+}
+
+func (e *MeshMobileEngine) StopLocalForward(forwardID string, localPort int) ([]proto.LocalForwardStatus, error) {
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	if d == nil {
+		return []proto.LocalForwardStatus{}, errors.New("组网引擎尚未启动")
+	}
+	if err := d.StopLocalForward(strings.TrimSpace(forwardID), localPort); err != nil {
+		return d.ListLocalForwards(""), err
+	}
+	return d.ListLocalForwards(""), nil
+}
+
+func (e *MeshMobileEngine) ListLocalForwards(peerID string) []proto.LocalForwardStatus {
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	if d == nil {
+		return []proto.LocalForwardStatus{}
+	}
+	return d.ListLocalForwards(strings.TrimSpace(peerID))
+}
+
 func (e *MeshMobileEngine) RefreshPeers(ctx context.Context) (proto.DaemonStatus, error) {
 	e.mu.Lock()
 	d := e.daemon
@@ -522,6 +624,9 @@ func (e *MeshMobileEngine) RefreshPeers(ctx context.Context) (proto.DaemonStatus
 
 	if d == nil || b.ServerURL == "" || b.AccessToken == "" {
 		return proto.DaemonStatus{}, errors.New("尚未登录组网账号")
+	}
+	if d.IsHibernated() {
+		d.WakeOnDemand(ctx)
 	}
 	var nodesResp struct {
 		Nodes []proto.NodeInfo `json:"nodes"`
@@ -546,6 +651,9 @@ func (e *MeshMobileEngine) PingPeerWithOptions(ctx context.Context, peerID strin
 	e.mu.Unlock()
 	if d == nil {
 		return proto.PeerRuntimeStatus{}, errors.New("组网引擎尚未启动")
+	}
+	if d.IsHibernated() {
+		d.WakeOnDemand(ctx)
 	}
 	return d.PingPeerWithOptions(ctx, strings.TrimSpace(peerID), preferCached, maxAge)
 }
@@ -736,7 +844,8 @@ func (w *inMemResponseWriter) Write(p []byte) (int, error) {
 	return w.body.Write(p)
 }
 
-// StreamPeerMetrics streams live SM2 frames directly from a peer node without sshd.
+// StreamPeerMetrics streams live SM2 frames directly from a peer node without sshd,
+// seamlessly hot-migrating from LinkRelay onto LinkDirect as soon as P2P hole-punching completes.
 func (e *MeshMobileEngine) StreamPeerMetrics(ctx context.Context, peerID string, onLine func(line string)) error {
 	d, derr := e.getDaemonForPeer()
 	if derr != nil {
@@ -745,39 +854,85 @@ func (e *MeshMobileEngine) StreamPeerMetrics(ctx context.Context, peerID string,
 	if d == nil {
 		return errors.New("组网引擎未登录，无法拉取节点实时采集流")
 	}
-	stream, _, err := d.OpenPeerStream(ctx, strings.TrimSpace(peerID), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerMetrics,
-	})
-	if err != nil {
+	pid := strings.TrimSpace(peerID)
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		stream, resp, err := d.OpenPeerStream(ctx, pid, proto.StreamOpenRequest{
+			Kind: proto.StreamPeerMetrics,
+		})
+		if err != nil {
+			return err
+		}
+
+		attemptDone := make(chan struct{})
+		var upgrading atomic.Bool
+		upCh, unsub := d.SubscribePeerLinkUpgrade(pid, resp.LinkType, stream.RemoteAddr())
+
+		go func() {
+			defer unsub()
+			var engUpCh <-chan struct{}
+			if resp.LinkType == proto.LinkRelay {
+				engUpCh = e.subscribeUpgradeSignal()
+			}
+			for {
+				select {
+				case <-ctx.Done():
+					_ = stream.Close()
+					return
+				case <-attemptDone:
+					return
+				case <-upCh:
+					upgrading.Store(true)
+					_ = stream.Close()
+					return
+				case <-engUpCh:
+					if lt, _ := d.ActivePeerLink(pid); lt == proto.LinkDirect {
+						upgrading.Store(true)
+						_ = stream.Close()
+						return
+					}
+					engUpCh = e.subscribeUpgradeSignal()
+				}
+			}
+		}()
+
+		err = readBoundedLines(stream, 2*1024*1024, func(line string) {
+			if strings.HasPrefix(line, "SM2\t") && onLine != nil {
+				onLine(line)
+			}
+		})
+		close(attemptDone)
+		_ = stream.Close()
+
+		if upgrading.Load() && ctx.Err() == nil {
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
 		return err
 	}
-	defer stream.Close()
-
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = stream.Close()
-		case <-done:
-		}
-	}()
-
-	err = readBoundedLines(stream, 2*1024*1024, func(line string) {
-		if strings.HasPrefix(line, "SM2\t") && onLine != nil {
-			onLine(line)
-		}
-	})
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	return err
 }
 
 // OpenPeerPTY opens an interactive zero-sshd PEER_PTY shell to a Mesh node.
-// When initially established over LinkRelay, it attaches with a persistent SessionID and
-// transparently hot-migrates at 0ms onto LinkDirect as soon as the peer upgrades.
 func (e *MeshMobileEngine) OpenPeerPTY(ctx context.Context, peerID string, cols, rows int, term string) (*TerminalSession, error) {
+	return e.OpenPeerPTYWithOptions(ctx, peerID, cols, rows, term, "", 0)
+}
+
+// OpenPeerPTYWithOptions opens or reattaches to a 12-hour persistent zero-sshd PEER_PTY shell.
+// When callerSessionID is provided, it reattaches from callerReceivedBytes without spawning a new UUID;
+// when empty, it generates a fresh cryptographic session ID.
+func (e *MeshMobileEngine) OpenPeerPTYWithOptions(
+	ctx context.Context,
+	peerID string,
+	cols, rows int,
+	term string,
+	callerSessionID string,
+	callerReceivedBytes uint64,
+) (*TerminalSession, error) {
 	d, derr := e.getDaemonForPeer()
 	if derr != nil {
 		return nil, derr
@@ -793,17 +948,35 @@ func (e *MeshMobileEngine) OpenPeerPTY(ctx context.Context, peerID string, cols,
 	}
 	term = sanitizeTermName(term)
 	peerID = strings.TrimSpace(peerID)
-	sessionID := newInProcessPTYSessionID()
+	sessionID := sanitizeMobilePTYSessionID(callerSessionID)
+	if sessionID == "" {
+		sessionID = newInProcessPTYSessionID()
+	}
 
 	stream, resp, err := d.OpenPeerStream(ctx, peerID, proto.StreamOpenRequest{
-		Kind:      proto.StreamPeerPTY,
-		Cols:      uint16(cols),
-		Rows:      uint16(rows),
-		Term:      term,
-		SessionID: sessionID,
+		Kind:         proto.StreamPeerPTY,
+		Cols:         uint16(cols),
+		Rows:         uint16(rows),
+		Term:         term,
+		SessionID:    sessionID,
+		ResumeOffset: callerReceivedBytes,
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	var initialOffset uint64
+	overflowed := false
+	if resp.Resumed {
+		initialOffset = callerReceivedBytes
+		if resp.BaseOffset > initialOffset {
+			initialOffset = resp.BaseOffset
+			overflowed = true
+		} else if resp.CurrentOffset > 0 && initialOffset > resp.CurrentOffset {
+			initialOffset = resp.CurrentOffset
+		}
+	} else {
+		initialOffset = resp.BaseOffset
 	}
 
 	coord := newInProcessPeerPTYCoordinator(
@@ -824,12 +997,18 @@ func (e *MeshMobileEngine) OpenPeerPTY(ctx context.Context, peerID string, cols,
 			return lt
 		},
 	)
+	coord.initialOffset = initialOffset
 	coord.curRemoteAddr = stream.RemoteAddr()
 	coord.subscribeUpgradeFn = func(lt proto.LinkType, ra string) (<-chan struct{}, func()) {
 		return d.SubscribePeerLinkUpgrade(peerID, lt, ra)
 	}
 	ts := NewTerminalSession(coord.Write, coord.Resize, coord.Close)
+	ts.SetDetachFunc(coord.Detach)
+	ts.SetPTYSessionMetadata(sessionID, resp.Resumed, initialOffset)
 	ts.SetLinkType(resp.LinkType)
+	if overflowed {
+		_ = ts.PushOutput([]byte(netd.PTYOverflowRecoverySequence))
+	}
 	coord.start(ts)
 	return ts, nil
 }
@@ -846,6 +1025,20 @@ func newInProcessPTYSessionID() string {
 		return fmt.Sprintf("mpty-%d", time.Now().UnixNano())
 	}
 	return "mpty-" + hex.EncodeToString(b[:])
+}
+
+func sanitizeMobilePTYSessionID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 128 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
+			return ""
+		}
+	}
+	return s
 }
 
 func isFatalInProcessPTYError(err error) bool {
@@ -880,6 +1073,7 @@ type inProcessPeerPTYCoordinator struct {
 	peerID             string
 	sessionID          string
 	term               string
+	initialOffset      uint64
 	openStreamFn       func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error)
 	activeLinkFn       func() proto.LinkType
 	subscribeUpgradeFn func(proto.LinkType, string) (<-chan struct{}, func())
@@ -1094,6 +1288,28 @@ func (c *inProcessPeerPTYCoordinator) Close() error {
 	return s.Close()
 }
 
+// Detach closes the active QUIC stream leg without sending PTYFrameClose so the remote
+// 12-hour managedPTYSession stays alive for future reattach with SessionID + ReceivedBytes.
+func (c *inProcessPeerPTYCoordinator) Detach() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	c.reattaching = false
+	s := c.curStream
+	close(c.closedCh)
+	c.cond.Broadcast()
+	c.mu.Unlock()
+
+	if s == nil {
+		return nil
+	}
+	s.CancelRead(0)
+	return s.Close()
+}
+
 func (c *inProcessPeerPTYCoordinator) start(ts *TerminalSession) {
 	go func() {
 		select {
@@ -1114,7 +1330,8 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 		maxReconnectWindow   = 2 * time.Minute
 	)
 
-	var receivedBytes uint64
+	receivedBytes := c.initialOffset
+	ts.SetReceivedBytes(receivedBytes)
 	readScratch := make([]byte, 0, 16*1024)
 
 	for {
@@ -1252,6 +1469,7 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 						return
 					}
 					receivedBytes += uint64(len(payload))
+					ts.SetReceivedBytes(receivedBytes)
 				}
 			case proto.PTYFramePong:
 				// keepalive ack recorded via lastRecvNs
@@ -1357,6 +1575,7 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 
 			if nextResp.BaseOffset > receivedBytes {
 				receivedBytes = nextResp.BaseOffset
+				ts.SetReceivedBytes(receivedBytes)
 				// Detached ring-buffer overflow: emit local VT mode recovery sequence before
 				// streaming the aligned ring tail without advancing receivedBytes.
 				if perr := ts.PushOutput([]byte(netd.PTYOverflowRecoverySequence)); perr != nil {

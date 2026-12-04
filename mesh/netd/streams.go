@@ -254,12 +254,10 @@ type activeGrantStream struct {
 }
 
 func connLinkType(conn quic.Connection) proto.LinkType {
-	switch conn.RemoteAddr().(type) {
-	case RelayAddr, *RelayAddr:
+	if conn != nil && isRelayAddr(conn.RemoteAddr()) {
 		return proto.LinkRelay
-	default:
-		return proto.LinkDirect
 	}
+	return proto.LinkDirect
 }
 
 func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream) {
@@ -334,10 +332,10 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 		}
 
 	case proto.StreamPeerSFTP:
-		d.serveInboundSFTP(streamCtx, bs, linkType)
+		d.serveInboundSFTP(streamCtx, bs, callerPub, req, ticketPayload, linkType)
 
 	case proto.StreamHostSSH:
-		d.serveInboundHostSSH(streamCtx, bs, cancelStream, linkType)
+		d.serveInboundHostSSH(streamCtx, bs, cancelStream, callerPub, req, ticketPayload, linkType)
 
 	case proto.StreamSubnetTCP:
 		var ticketSubnet *proto.SubnetPolicy
@@ -345,7 +343,10 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 			sp := ticketPayload.SubnetPolicy
 			ticketSubnet = &sp
 		}
-		d.serveInboundSubnetTCP(streamCtx, bs, req.Target, ticketSubnet, linkType)
+		d.serveInboundSubnetTCP(streamCtx, bs, callerPub, req, ticketPayload, ticketSubnet, linkType)
+
+	case proto.StreamLocalPort:
+		d.serveInboundLocalPort(streamCtx, bs, cancelStream, callerPub, req, ticketPayload, linkType)
 
 	default:
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
@@ -441,6 +442,10 @@ func (d *Daemon) authorizeInboundStream(
 		if payload.SubnetPolicy.Mode == proto.SubnetNone || payload.SubnetPolicy.Mode == "" {
 			return nil, nil, errors.New("grantTicket does not allow subnet access")
 		}
+	case proto.StreamLocalPort:
+		if !payload.AllowLocalForwards || len(payload.LocalForwardPorts) == 0 {
+			return nil, nil, errors.New("grantTicket does not allow localhost port forwards")
+		}
 	case proto.StreamPingDiag:
 	default:
 		return nil, nil, fmt.Errorf("unknown stream kind %q", req.Kind)
@@ -478,6 +483,10 @@ func checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind
 	case proto.StreamSubnetTCP:
 		if !policy.ActAsConnector || policy.SubnetPolicy.Mode == proto.SubnetNone || policy.SubnetPolicy.Mode == "" {
 			return errors.New("subnet connector disabled by target node self-policy")
+		}
+	case proto.StreamLocalPort:
+		if runtime.GOOS == "ios" || !policy.AllowLocalForwards || len(policy.LocalForwardPorts) == 0 {
+			return errors.New("localhost port forwarding disabled by target node self-policy")
 		}
 	case proto.StreamPingDiag:
 	default:
@@ -598,15 +607,31 @@ func sanitizeTerm(t string) string {
 func (d *Daemon) serveInboundSubnetTCP(
 	ctx context.Context,
 	bs *BufferedStream,
-	target string,
+	callerPub ed25519.PublicKey,
+	req proto.StreamOpenRequest,
+	ticketPayload *proto.GrantTicketPayload,
 	ticketSubnet *proto.SubnetPolicy,
 	linkType proto.LinkType,
 ) {
+	sid := sanitizePTYSessionID(req.SessionID)
+	if req.Resumable && sid != "" && d.resumableManager != nil {
+		existing, lerr := d.resumableManager.lookupExisting(sid, proto.StreamSubnetTCP, callerPub)
+		if lerr != nil {
+			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: lerr.Error(), LinkType: linkType})
+			_ = bs.Close()
+			return
+		}
+		if existing != nil {
+			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, linkType)
+			return
+		}
+	}
+
 	selfPolicy := d.GetSelfPolicy()
 	lanSubnets := d.GetSelfLANSubnets()
 
 	resolveCtx, cancelResolve := context.WithTimeout(ctx, 5*time.Second)
-	validatedAddr, err := resolveAndValidateSubnetTarget(resolveCtx, target, selfPolicy.SubnetPolicy, ticketSubnet, lanSubnets)
+	validatedAddr, err := resolveAndValidateSubnetTarget(resolveCtx, req.Target, selfPolicy.SubnetPolicy, ticketSubnet, lanSubnets)
 	cancelResolve()
 	if err != nil {
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: err.Error(), LinkType: linkType})
@@ -621,10 +646,26 @@ func (d *Daemon) serveInboundSubnetTCP(
 		_ = bs.Close()
 		return
 	}
-	defer tcpConn.Close()
 	if tc, ok := tcpConn.(*net.TCPConn); ok {
 		applyInteractiveTCPSocketOptions(tc)
 	}
+
+	if req.Resumable && sid != "" && d.resumableManager != nil {
+		var grantID, shareID string
+		if ticketPayload != nil {
+			grantID = ticketPayload.GrantID
+			shareID = ticketPayload.ShareCodeID
+		}
+		sess, rerr := d.resumableManager.registerNew(sid, proto.StreamSubnetTCP, 0, callerPub, grantID, shareID, tcpConn, nil)
+		if rerr != nil {
+			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: rerr.Error(), LinkType: linkType})
+			_ = bs.Close()
+			return
+		}
+		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, linkType)
+		return
+	}
+	defer tcpConn.Close()
 
 	if err := WriteJSONLine(bs, proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
 		_ = bs.Close()

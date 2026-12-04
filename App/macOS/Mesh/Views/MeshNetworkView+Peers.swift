@@ -8,6 +8,7 @@ extension MeshNetworkView {
     var devicesTabContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             thisMacStatusCard
+            activeLocalForwardsSection
             remoteDevicesSection
             if !mesh.staleLocalPeers.isEmpty {
                 staleLocalNodesSection
@@ -32,6 +33,7 @@ extension MeshNetworkView {
         capabilityLabels.append(policy.allowHostPTY ? "直连终端已开放" : "直连终端锁定")
         #endif
         if policy.allowHostSSH { capabilityLabels.append("本机 SSH 已开放") }
+        if policy.allowLocalForwards && !policy.localForwardPorts.isEmpty { capabilityLabels.append("端口转发已开放") }
         if policy.actAsConnector { capabilityLabels.append("内网入口已开启") }
 
         let statusSummary: LocalizedStringKey = mesh.status.signalConnected
@@ -182,6 +184,7 @@ extension MeshNetworkView {
             node.allowHostMetrics ? lang.tr("可监控") : nil,
             node.allowHostPTY ? lang.tr("可终端") : nil,
             node.allowHostSSH ? lang.tr("本机 SSH") : nil,
+            node.canUseLocalForwards ? lang.trFormat("端口 %@", MeshLocalForwardPorts.format(node.localForwardPorts)) : nil,
             node.canActAsSubnetEntry ? (!node.lanSubnets.isEmpty ? lang.trFormat("内网 %@", node.lanSubnets[0]) : lang.tr("内网入口")) : nil
         ].compactMap { $0 }.joined(separator: " · ")
 
@@ -252,6 +255,7 @@ extension MeshNetworkView {
                         Button("内网建连") { model.beginAddingServerViaPeer(node.id) }
                             .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                     }
+                    peerLocalForwardMenu(node)
                     if node.online && (peer.linkType == .relay || upgrading) {
                         Button { triggerPeerDirectUpgrade(nodeID: node.id) } label: {
                             HStack(spacing: 4) {

@@ -40,6 +40,7 @@ type Config struct {
 	SandboxInProcess         bool          // App Sandbox in-process bridge mode: zero child-process helpers & AllowHostPTY disabled by default
 	MachineID                string        // Optional raw hardware/device machine ID override (hashed with domain separation before use)
 	DisableHardwareMachineID bool          // Disable OS hardware ID and device_machine_id file lookup
+	LANMulticastPort         int           // Optional LAN discovery multicast port override (0 = default 41829, <0 = disable)
 }
 
 type peerConnEntry struct {
@@ -107,13 +108,20 @@ func (e *peerConnEntry) closeGracefully() {
 
 type trackedStream struct {
 	*BufferedStream
-	entry   *peerConnEntry
-	relOnce sync.Once
+	resumable *ResumableClientStream
+	entry     *peerConnEntry
+	relOnce   sync.Once
 }
 
 // LinkType returns the exact transport LinkType of the QUIC connection carrying this stream.
 func (ts *trackedStream) LinkType() proto.LinkType {
-	if ts == nil || ts.entry == nil {
+	if ts == nil {
+		return proto.LinkDisconnected
+	}
+	if ts.resumable != nil {
+		return ts.resumable.LinkType()
+	}
+	if ts.entry == nil {
 		return proto.LinkDisconnected
 	}
 	return ts.entry.linkType
@@ -121,10 +129,61 @@ func (ts *trackedStream) LinkType() proto.LinkType {
 
 // RemoteAddr returns the remote endpoint address of the QUIC connection carrying this stream.
 func (ts *trackedStream) RemoteAddr() string {
-	if ts == nil || ts.entry == nil {
+	if ts == nil {
+		return ""
+	}
+	if ts.resumable != nil {
+		return ts.resumable.RemoteAddr()
+	}
+	if ts.entry == nil {
 		return ""
 	}
 	return ts.entry.remoteAddr
+}
+
+func (ts *trackedStream) Read(p []byte) (int, error) {
+	if ts.resumable != nil {
+		return ts.resumable.Read(p)
+	}
+	return ts.BufferedStream.Read(p)
+}
+
+func (ts *trackedStream) Write(p []byte) (int, error) {
+	if ts.resumable != nil {
+		return ts.resumable.Write(p)
+	}
+	return ts.BufferedStream.Write(p)
+}
+
+func (ts *trackedStream) SetDeadline(t time.Time) error {
+	if ts.resumable != nil {
+		return ts.resumable.SetDeadline(t)
+	}
+	return ts.BufferedStream.SetDeadline(t)
+}
+
+func (ts *trackedStream) SetReadDeadline(t time.Time) error {
+	if ts.resumable != nil {
+		return ts.resumable.SetReadDeadline(t)
+	}
+	return ts.BufferedStream.SetReadDeadline(t)
+}
+
+func (ts *trackedStream) SetWriteDeadline(t time.Time) error {
+	if ts.resumable != nil {
+		return ts.resumable.SetWriteDeadline(t)
+	}
+	return ts.BufferedStream.SetWriteDeadline(t)
+}
+
+func (ts *trackedStream) CloseWrite() error {
+	if ts.resumable != nil {
+		return ts.resumable.CloseWrite()
+	}
+	if ts.BufferedStream != nil {
+		return ts.BufferedStream.Close()
+	}
+	return nil
 }
 
 func (ts *trackedStream) releaseRef() {
@@ -136,14 +195,29 @@ func (ts *trackedStream) releaseRef() {
 }
 
 func (ts *trackedStream) Close() error {
+	if ts.resumable != nil {
+		return ts.resumable.Close()
+	}
 	err := ts.BufferedStream.Close()
 	ts.releaseRef()
 	return err
 }
 
 func (ts *trackedStream) CancelRead(code quic.StreamErrorCode) {
+	if ts.resumable != nil {
+		ts.resumable.CancelRead(code)
+		return
+	}
 	ts.BufferedStream.CancelRead(code)
 	ts.releaseRef()
+}
+
+func (ts *trackedStream) CancelWrite(code quic.StreamErrorCode) {
+	if ts.resumable != nil {
+		ts.resumable.CancelWrite(code)
+		return
+	}
+	ts.BufferedStream.CancelWrite(code)
 }
 
 type peerRuntimeMeta struct {
@@ -177,6 +251,8 @@ type Daemon struct {
 	selfNAT         proto.NATType
 	selfEndpoints   []proto.CandidateEndpoint
 	selfLANSubnets  []string
+	homeRelayID     string
+	relayRegions    []proto.RelayRegion
 	netPrefs        proto.NetPreferences
 	peers           map[string]proto.NodeInfo
 	punchPeers      map[string]proto.NodeInfo // cross-account grantees introduced via server-verified punch_start
@@ -190,6 +266,7 @@ type Daemon struct {
 	receivedGrants  []proto.ShareGrantInfo
 
 	magicsock       *MagicSock
+	lanDiscoverer   *lanDiscoverer
 	portMapper      *PortMapper
 	tlsSessionCache tls.ClientSessionCache
 	quicTransport   *quic.Transport
@@ -201,20 +278,24 @@ type Daemon struct {
 	upgradingPeers    map[string]*directUpgradeFlight
 	directUpgradeSubs map[string][]chan struct{}
 
-	aclMu          sync.Mutex
-	nextStreamSeq  uint64
-	revokedGrants  map[string]bool
-	revokedShares  map[string]bool
-	grantStreams   map[uint64]*activeGrantStream
-	hostSSHStreams map[uint64]context.CancelFunc
-	ptyManager     *ptySessionManager
-	sshManager     *NativeSSHManager
+	aclMu            sync.Mutex
+	nextStreamSeq    uint64
+	revokedGrants    map[string]bool
+	revokedShares    map[string]bool
+	grantStreams     map[uint64]*activeGrantStream
+	hostSSHStreams   map[uint64]context.CancelFunc
+	localPortStreams map[uint64]activeLocalPortStream
+	ptyManager       *ptySessionManager
+	resumableManager *resumableSessionManager
+	forwardManager   *MeshForwardManager
+	sshManager       *NativeSSHManager
 
 	sigMu               sync.Mutex
 	sigWriteMu          sync.Mutex
 	sigConn             *websocket.Conn
 	sigLoopCancel       context.CancelFunc
 	signalConnected     atomic.Bool
+	hibernated          atomic.Bool
 	needsServerResync   atomic.Bool
 	networkChangeGen    atomic.Uint64
 	signalMetricsNs     atomic.Int64
@@ -321,10 +402,13 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		revokedShares:       make(map[string]bool),
 		grantStreams:        make(map[uint64]*activeGrantStream),
 		hostSSHStreams:      make(map[uint64]context.CancelFunc),
+		localPortStreams:    make(map[uint64]activeLocalPortStream),
 		ptyManager:          newPTYSessionManager(),
+		resumableManager:    newResumableSessionManager(),
 		sshManager:          NewNativeSSHManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
 	}
+	d.forwardManager = newMeshForwardManager(d)
 	d.httpTransport = &http.Transport{
 		DialContext:         d.dialServerContext,
 		ForceAttemptHTTP2:   true,
@@ -354,6 +438,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	ms.SetRelayAuthProvider(d.provideRelayAuth)
+	ms.SetHomeRelayCallback(d.onHomeRelayChanged)
 	ms.SetBypassTUN(netPrefs.BypassTUN && sess.ServerURL != "" && !isLoopbackServerURL(sess.ServerURL))
 	d.magicsock = ms
 	d.portMapper = NewPortMapper(ms.UDPPort(), netPrefs.EnablePortMap)
@@ -372,7 +457,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	}
 
 	serverTLS := BuildServerTLSConfig(tlsCert, d.verifyInboundHandshakeCaller)
-	ln, err := d.quicTransport.Listen(serverTLS, defaultQUICConfig())
+	ln, err := d.quicTransport.Listen(serverTLS, serverQUICConfig())
 	if err != nil {
 		_ = ms.Close()
 		cancel()
@@ -387,6 +472,17 @@ func defaultQUICConfig() *quic.Config {
 	return directQUICConfig()
 }
 
+func serverQUICConfig() *quic.Config {
+	cfg := directQUICConfig()
+	cfg.GetConfigForClient = func(info *quic.ClientHelloInfo) (*quic.Config, error) {
+		if info != nil && isRelayAddr(info.RemoteAddr) {
+			return relayQUICConfig(), nil
+		}
+		return directQUICConfig(), nil
+	}
+	return cfg
+}
+
 func directQUICConfig() *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout:           6 * time.Second,
@@ -399,9 +495,9 @@ func directQUICConfig() *quic.Config {
 		MaxIncomingStreams:             256,
 		MaxIncomingUniStreams:          64,
 		InitialPacketSize:              1200,
-		// MagicSock is not an OOB/DF-capable PacketConn; disabling DPLPMTUD avoids 1-2s
-		// MTU-blackhole stalls across PPPoE, CGNAT, cellular, and TUN/VPN links.
-		DisablePathMTUDiscovery:        true,
+		// MagicSock implements OOBCapablePacketConn + DF socket options, allowing DPLPMTUD
+		// to safely probe from 1200B up to 1452B on Direct UDP paths.
+		DisablePathMTUDiscovery:        false,
 	}
 }
 
@@ -422,6 +518,10 @@ func relayQUICConfig() *quic.Config {
 }
 
 func (d *Daemon) Start() error {
+	if d.lanDiscoverer == nil {
+		d.lanDiscoverer = startLANDiscoverer(d, d.cfg.LANMulticastPort)
+	}
+
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -470,6 +570,12 @@ func (d *Daemon) Close() error {
 		d.cancel()
 		d.stopSignalLoop()
 
+		if d.lanDiscoverer != nil {
+			d.lanDiscoverer.Close()
+		}
+		if d.forwardManager != nil {
+			d.forwardManager.CloseAll()
+		}
 		if d.portMapper != nil {
 			d.portMapper.Close()
 		}
@@ -495,7 +601,11 @@ func (d *Daemon) Close() error {
 		if d.ptyManager != nil {
 			d.ptyManager.CloseAll()
 		}
+		if d.resumableManager != nil {
+			d.resumableManager.CloseAll()
+		}
 		d.terminateAllHostSSHStreams()
+		d.terminateLocalPortStreams(true, nil)
 		if d.sshManager != nil {
 			d.sshManager.Close()
 		}
@@ -589,6 +699,9 @@ func cloneSelfPolicy(p proto.NodeSelfPolicy) proto.NodeSelfPolicy {
 	if len(p.SubnetPolicy.AllowedRules) > 0 {
 		out.SubnetPolicy.AllowedRules = append([]string(nil), p.SubnetPolicy.AllowedRules...)
 	}
+	if len(p.LocalForwardPorts) > 0 {
+		out.LocalForwardPorts = append([]int(nil), p.LocalForwardPorts...)
+	}
 	return out
 }
 
@@ -606,6 +719,8 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 		policy.AllowHostPTY = false
 		policy.AllowHostSSH = false
 		policy.HostSSHUser = ""
+		policy.AllowLocalForwards = false
+		policy.LocalForwardPorts = nil
 		policy.ActAsConnector = false
 		policy.SubnetPolicy = proto.SubnetPolicy{Mode: proto.SubnetNone}
 	} else {
@@ -621,16 +736,43 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 		} else {
 			policy.HostSSHUser = ""
 		}
+		policy.LocalForwardPorts = proto.SanitizeLocalForwardPorts(policy.LocalForwardPorts)
+		if !policy.AllowLocalForwards || len(policy.LocalForwardPorts) == 0 {
+			policy.AllowLocalForwards = false
+		}
 	}
 	d.stateMu.Lock()
 	wasMetrics := d.identity.SelfPolicy.AllowHostMetrics
+	wasPTY := d.identity.SelfPolicy.AllowHostPTY
 	wasHostSSH := d.identity.SelfPolicy.AllowHostSSH
+	wasLocalFwd := d.identity.SelfPolicy.AllowLocalForwards
+	wasConnector := d.identity.SelfPolicy.ActAsConnector
 	prevHostSSHPort := d.identity.SelfPolicy.EffectiveHostSSHPort()
 	d.identity.SelfPolicy = cloneSelfPolicy(policy)
 	idCopy := *d.identity
 	d.stateMu.Unlock()
 	if wasHostSSH && (!policy.AllowHostSSH || prevHostSSHPort != policy.EffectiveHostSSHPort()) {
 		d.terminateAllHostSSHStreams()
+		if d.resumableManager != nil {
+			d.resumableManager.TerminateByKind(proto.StreamHostSSH)
+		}
+	}
+	if wasLocalFwd && !policy.AllowLocalForwards {
+		d.terminateLocalPortStreams(true, nil)
+		if d.resumableManager != nil {
+			d.resumableManager.TerminateByKind(proto.StreamLocalPort)
+		}
+	} else if policy.AllowLocalForwards {
+		d.terminateLocalPortStreams(false, policy.LocalForwardPorts)
+		if d.resumableManager != nil {
+			d.resumableManager.TerminateDisallowedLocalPorts(policy.LocalForwardPorts)
+		}
+	}
+	if wasPTY && !policy.AllowHostPTY && d.resumableManager != nil {
+		d.resumableManager.TerminateByKind(proto.StreamPeerSFTP)
+	}
+	if wasConnector && (!policy.ActAsConnector || policy.SubnetPolicy.Mode == proto.SubnetNone) && d.resumableManager != nil {
+		d.resumableManager.TerminateByKind(proto.StreamSubnetTCP)
 	}
 	saveErr := saveIdentity(d.cfg.StateDir, &idCopy)
 	if !wasMetrics && policy.AllowHostMetrics {
@@ -749,6 +891,9 @@ func (d *Daemon) applyTOFUAndStorePeerLocked(peer proto.NodeInfo) (pinnedChanged
 	prevPeer, hadPrev := d.peers[peer.ID]
 	d.peers[peer.ID] = peer
 	d.indexPeerKeyLocked(peer.ID, peer.PublicKey, true)
+	if d.magicsock != nil {
+		d.magicsock.SetPeerHomeRelay(peer.ID, peer.HomeRelayID)
+	}
 	meta, ok := d.peerMeta[peer.ID]
 	if !ok {
 		d.peerMeta[peer.ID] = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
@@ -870,6 +1015,9 @@ func (d *Daemon) RemovePeerLocal(nodeID string) {
 		return
 	}
 	d.closePeerConnImmediate(nodeID)
+	if d.forwardManager != nil {
+		d.forwardManager.CloseByPeer(nodeID)
+	}
 
 	var pinnedSnap map[string]string
 	d.stateMu.Lock()
@@ -1168,6 +1316,9 @@ func (d *Daemon) RevokeGrantOrShare(grantID, shareID string) int {
 	if d.ptyManager != nil {
 		d.ptyManager.RevokeByGrantOrShare(grantID, shareID)
 	}
+	if d.resumableManager != nil {
+		d.resumableManager.RevokeByGrantOrShare(grantID, shareID)
+	}
 
 	// If we were the grantee of this revoked grant, prune it from local peer directory as well
 	if grantID != "" {
@@ -1200,9 +1351,11 @@ func (d *Daemon) acceptQUICLoop() {
 			continue
 		}
 		var retainedAux *auxSocket
-		if aux := auxSocketFromAddr(conn.RemoteAddr()); aux != nil && d.magicsock != nil {
-			if d.magicsock.RetainAuxSocket(aux) {
-				retainedAux = aux
+		if d.magicsock != nil {
+			if aux := d.magicsock.auxSocketFromAddr(conn.RemoteAddr()); aux != nil {
+				if d.magicsock.RetainAuxSocket(aux) {
+					retainedAux = aux
+				}
 			}
 		}
 		d.wg.Add(1)
@@ -1254,7 +1407,7 @@ type streamDialPolicy struct {
 
 func streamPrefersDirect(kind proto.StreamKind) bool {
 	switch kind {
-	case proto.StreamPeerPTY, proto.StreamHostSSH, proto.StreamSubnetTCP, proto.StreamPeerSFTP:
+	case proto.StreamPeerPTY, proto.StreamHostSSH, proto.StreamSubnetTCP, proto.StreamPeerSFTP, proto.StreamLocalPort:
 		return true
 	default:
 		return false
@@ -1278,14 +1431,13 @@ func peerHasFastDirectCandidate(peer proto.NodeInfo) bool {
 
 func resolveStreamDialPolicy(req proto.StreamOpenRequest, peer proto.NodeInfo, signalConnected bool, hasLearned bool) streamDialPolicy {
 	preferDirect := streamPrefersDirect(req.Kind)
-	resumablePTY := req.Kind == proto.StreamPeerPTY && strings.TrimSpace(req.SessionID) != ""
+	resumablePTY := (req.Kind == proto.StreamPeerPTY && strings.TrimSpace(req.SessionID) != "") ||
+		(req.Resumable && isResumableStreamKind(req.Kind))
 	hasFast := hasLearned || peerHasFastDirectCandidate(peer)
 
 	if resumablePTY {
-		// Resumable PEER_PTY supports 0ms seamless hot-migration from Relay -> Direct and
-		// worse-tier Direct -> better-tier Direct. Mid-session reattaches (ResumeOffset > 0)
-		// skip extra punch waits for instant recovery, while fresh terminal opens allow a
-		// bounded sub-second head-start so WAN/CGNAT punches land directly on LinkDirect.
+		// Resumable streams (PEER_PTY, HOST_SSH, SUBNET_TCP, PEER_SFTP, STREAM_LOCAL_PORT) support
+		// 0ms seamless hot-migration from Relay -> Direct and worse-tier Direct -> better-tier Direct.
 		if req.ResumeOffset > 0 {
 			headStart := 250 * time.Millisecond
 			if !signalConnected {
@@ -1350,6 +1502,34 @@ func resolveStreamDialPolicy(req proto.StreamOpenRequest, peer proto.NodeInfo, s
 }
 
 func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
+	if d.IsHibernated() {
+		d.WakeOnDemand(ctx)
+	}
+	if isResumableStreamKind(req.Kind) && !req.Resumable {
+		req.Resumable = true
+		if sanitizePTYSessionID(req.SessionID) == "" {
+			req.SessionID = newResumableSessionID()
+		}
+		leg, resp, err := d.openRawPeerStream(ctx, peerID, req)
+		if err != nil {
+			return nil, resp, err
+		}
+		if !resp.Resumable {
+			return leg, resp, nil
+		}
+		cs := newResumableClientStream(d, strings.TrimSpace(peerID), req, leg, resp)
+		return &trackedStream{
+			resumable: cs,
+			entry:     leg.entry,
+		}, resp, nil
+	}
+	return d.openRawPeerStream(ctx, peerID, req)
+}
+
+func (d *Daemon) openRawPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
+	if d.IsHibernated() {
+		return nil, proto.StreamOpenResponse{}, errors.New("daemon is hibernated")
+	}
 	peerID = strings.TrimSpace(peerID)
 	if peerID != "" && peerID == d.SelfNodeID() {
 		return nil, proto.StreamOpenResponse{}, errors.New(errSelfPeerTunnel)
@@ -1833,18 +2013,25 @@ func (d *Daemon) dialQUICWithAux(ctx context.Context, peerID string, addr net.Ad
 
 func (d *Daemon) dialQUIC(ctx context.Context, peerID string, addr net.Addr, expectedPub ed25519.PublicKey) (quic.Connection, error) {
 	qCfg := directQUICConfig()
-	switch a := addr.(type) {
-	case RelayAddr, *RelayAddr:
+	if isRelayAddr(addr) {
 		qCfg = relayQUICConfig()
-	case *net.UDPAddr:
-		addr = canonicalizeUDPAddr(a)
-	case auxUDPAddr:
-		if a.UDP != nil {
-			addr = auxUDPAddr{UDP: canonicalizeUDPAddr(a.UDP), aux: a.aux}
+	} else {
+		switch a := addr.(type) {
+		case *net.UDPAddr:
+			addr = canonicalizeUDPAddr(a)
+		case auxUDPAddr:
+			if a.UDP != nil {
+				addr = auxUDPAddr{UDP: canonicalizeUDPAddr(a.UDP), aux: a.aux}
+			}
+		case *auxUDPAddr:
+			if a != nil && a.UDP != nil {
+				addr = auxUDPAddr{UDP: canonicalizeUDPAddr(a.UDP), aux: a.aux}
+			}
 		}
-	case *auxUDPAddr:
-		if a != nil && a.UDP != nil {
-			addr = auxUDPAddr{UDP: canonicalizeUDPAddr(a.UDP), aux: a.aux}
+	}
+	if d.magicsock != nil {
+		if oobAddr := d.magicsock.toOOBUDPAddr(addr); oobAddr != nil {
+			addr = oobAddr
 		}
 	}
 	clientTLS, err := BuildClientTLSConfigWithCache(d.tlsCert, peerID, expectedPub, d.tlsSessionCache)
@@ -2551,7 +2738,13 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 	}
 	myShares := append([]proto.ShareCodeInfo{}, d.myShares...)
 	recGrants := append([]proto.ShareGrantInfo{}, d.receivedGrants...)
+	homeRelayID := d.homeRelayID
+	relayRegions := append([]proto.RelayRegion(nil), d.relayRegions...)
 	d.stateMu.RUnlock()
+
+	if homeRelayID == "" && d.magicsock != nil {
+		homeRelayID = d.magicsock.HomeRelayID()
+	}
 
 	sort.Strings(peerIDs)
 	peerStatuses := make([]proto.PeerRuntimeStatus, 0, len(peerIDs))
@@ -2567,6 +2760,7 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 
 	return proto.DaemonStatus{
 		Running:         true,
+		Hibernated:      d.hibernated.Load(),
 		Version:         DaemonVersion,
 		PID:             os.Getpid(),
 		LoggedIn:        loggedIn,
@@ -2579,6 +2773,9 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 		NetPrefs:        netPrefs,
 		PortMapStatus:   portMapStatus,
 		UDPRelayActive:  udpRelayActive,
+		HomeRelayID:     homeRelayID,
+		RelayRegions:    relayRegions,
+		LocalForwards:   d.ListLocalForwards(""),
 		User:            userCopy,
 		Peers:           peerStatuses,
 		MyShares:        myShares,
@@ -2751,9 +2948,16 @@ func (d *Daemon) UpgradePeerToDirect(ctx context.Context, peerID string) (proto.
 // and re-punches active/relay peers after Wi-Fi/VPN/sleep transitions.
 func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
 	d.networkChangeGen.Add(1)
+	if d.IsHibernated() {
+		return
+	}
 	InvalidateTUNBypassCache()
 	if d.httpTransport != nil {
 		d.httpTransport.CloseIdleConnections()
+	}
+	if d.lanDiscoverer != nil {
+		d.lanDiscoverer.RefreshInterfaces()
+		go d.lanDiscoverer.TriggerProbe()
 	}
 
 	d.stateMu.RLock()
@@ -3103,6 +3307,9 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 	}
 
 	d.stopSignalLoop()
+	if d.forwardManager != nil {
+		d.forwardManager.CloseAll()
+	}
 	if d.magicsock != nil {
 		d.magicsock.DisconnectRelay()
 		d.magicsock.SetBypassTUN(false)
@@ -3242,17 +3449,18 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 
 	var registered proto.NodeInfo
 	regReq := proto.RegisterNodeRequest{
-		NodeID:     nodeID,
-		MachineID:  machineID,
-		Name:       devName,
-		Hostname:   host,
-		OSType:     runtime.GOOS,
-		Version:    DaemonVersion,
-		PublicKey:  pubB64,
-		NATType:    nat,
-		Endpoints:  cands,
-		LANSubnets: subnets,
-		Policy:     policy,
+		NodeID:      nodeID,
+		MachineID:   machineID,
+		Name:        devName,
+		Hostname:    host,
+		OSType:      runtime.GOOS,
+		Version:     DaemonVersion,
+		PublicKey:   pubB64,
+		NATType:     nat,
+		HomeRelayID: d.GetHomeRelayID(),
+		Endpoints:   cands,
+		LANSubnets:  subnets,
+		Policy:      policy,
 	}
 	if signedReg, serr := proto.SignRegisterNodeRequest(regReq, nowUnix, d.privKey); serr == nil {
 		regReq = signedReg
@@ -3636,17 +3844,22 @@ func (d *Daemon) handleSignalSession(ctx context.Context, conn *websocket.Conn) 
 		_ = conn.Close()
 	}()
 
-	// Send initial hello with latest NATType, candidate endpoints, and physical LAN subnets
+	// Send initial hello with latest NATType, candidate endpoints, physical LAN subnets, and HomeRelayID
 	d.stateMu.RLock()
+	homeRelay := d.homeRelayID
 	hello := proto.SignalEnvelope{
-		Type:       "hello",
-		FromNodeID: d.identity.NodeID,
-		NATType:    d.selfNAT,
-		Endpoints:  append([]proto.CandidateEndpoint(nil), d.selfEndpoints...),
-		LANSubnets: append([]string(nil), d.selfLANSubnets...),
-		Timestamp:  time.Now().Unix(),
+		Type:        "hello",
+		FromNodeID:  d.identity.NodeID,
+		NATType:     d.selfNAT,
+		HomeRelayID: homeRelay,
+		Endpoints:   append([]proto.CandidateEndpoint(nil), d.selfEndpoints...),
+		LANSubnets:  append([]string(nil), d.selfLANSubnets...),
+		Timestamp:   time.Now().Unix(),
 	}
 	d.stateMu.RUnlock()
+	if hello.HomeRelayID == "" && d.magicsock != nil {
+		hello.HomeRelayID = d.magicsock.HomeRelayID()
+	}
 	_ = d.sendSignalEnvelope(hello)
 
 	done := make(chan struct{})
@@ -3671,7 +3884,7 @@ func (d *Daemon) handleSignalSession(ctx context.Context, conn *websocket.Conn) 
 		if err := json.Unmarshal(rawMsg, &env); err != nil {
 			return
 		}
-		d.processSignalEnvelopeWithMeta(env, signalPolicyHasHostSSHField(rawMsg))
+		d.processSignalEnvelopeWithFields(env, signalPolicyFieldPresence(rawMsg))
 	}
 }
 
@@ -3730,31 +3943,51 @@ func (d *Daemon) sendSignalEnvelope(env proto.SignalEnvelope) error {
 	return conn.WriteJSON(env)
 }
 
-func signalPolicyHasHostSSHField(rawMsg []byte) bool {
+type signalPolicyPresence struct {
+	hasHostSSH       bool
+	hasLocalForwards bool
+}
+
+func signalPolicyFieldPresence(rawMsg []byte) signalPolicyPresence {
 	var env struct {
 		Node map[string]json.RawMessage `json:"node"`
 	}
 	if err := json.Unmarshal(rawMsg, &env); err != nil || env.Node == nil {
-		return false
+		return signalPolicyPresence{}
 	}
-	_, ok := env.Node["allowHostSSH"]
-	return ok
+	_, hasSSH := env.Node["allowHostSSH"]
+	_, hasLF := env.Node["allowLocalForwards"]
+	return signalPolicyPresence{
+		hasHostSSH:       hasSSH,
+		hasLocalForwards: hasLF,
+	}
+}
+
+func signalPolicyHasHostSSHField(rawMsg []byte) bool {
+	return signalPolicyFieldPresence(rawMsg).hasHostSSH
 }
 
 func (d *Daemon) processSignalEnvelope(env proto.SignalEnvelope) {
-	d.processSignalEnvelopeWithMeta(env, true)
+	d.processSignalEnvelopeWithFields(env, signalPolicyPresence{hasHostSSH: true, hasLocalForwards: true})
 }
 
 func (d *Daemon) processSignalEnvelopeWithMeta(env proto.SignalEnvelope, policyHasHostSSHField bool) {
+	d.processSignalEnvelopeWithFields(env, signalPolicyPresence{hasHostSSH: policyHasHostSSHField, hasLocalForwards: policyHasHostSSHField})
+}
+
+func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, presence signalPolicyPresence) {
 	selfID := d.SelfNodeID()
 
 	switch env.Type {
 	case "peers_snapshot":
-		if env.UDPRelayPort > 0 && env.UDPRelayToken != "" {
-			d.stateMu.RLock()
-			srvURL := d.session.ServerURL
-			d.stateMu.RUnlock()
-			d.magicsock.ConfigureUDPRelay(srvURL, env.UDPRelayPort, env.UDPRelayToken)
+		d.stateMu.Lock()
+		srvURL := d.session.ServerURL
+		if len(env.RelayRegions) > 0 {
+			d.relayRegions = append([]proto.RelayRegion(nil), env.RelayRegions...)
+		}
+		d.stateMu.Unlock()
+		if (env.UDPRelayPort > 0 && env.UDPRelayToken != "") || len(env.RelayRegions) > 0 {
+			d.magicsock.ConfigureRelayRegions(srvURL, env.UDPRelayPort, env.UDPRelayToken, env.RelayRegions)
 		}
 		d.stateMu.Lock()
 		present := make(map[string]bool, len(env.Peers))
@@ -3872,7 +4105,7 @@ func (d *Daemon) processSignalEnvelopeWithMeta(env proto.SignalEnvelope, policyH
 	case "policy_updated":
 		if env.Node != nil {
 			if env.Node.ID == selfID {
-				d.applyRemoteSelfPolicyUpdateWithHostSSHField(*env.Node, policyHasHostSSHField)
+				d.applyRemoteSelfPolicyUpdateWithPresence(*env.Node, presence)
 			} else {
 				d.UpsertPeer(*env.Node)
 			}
@@ -3901,12 +4134,54 @@ func (d *Daemon) processSignalEnvelopeWithMeta(env proto.SignalEnvelope, policyH
 			Timestamp:  time.Now().Unix(),
 		})
 	case "pong":
-		if env.UDPRelayPort > 0 && env.UDPRelayToken != "" {
-			d.stateMu.RLock()
+		if (env.UDPRelayPort > 0 && env.UDPRelayToken != "") || len(env.RelayRegions) > 0 {
+			d.stateMu.Lock()
 			srvURL := d.session.ServerURL
-			d.stateMu.RUnlock()
-			d.magicsock.ConfigureUDPRelay(srvURL, env.UDPRelayPort, env.UDPRelayToken)
+			if len(env.RelayRegions) > 0 {
+				d.relayRegions = append([]proto.RelayRegion(nil), env.RelayRegions...)
+			}
+			regions := append([]proto.RelayRegion(nil), d.relayRegions...)
+			d.stateMu.Unlock()
+			d.magicsock.ConfigureRelayRegions(srvURL, env.UDPRelayPort, env.UDPRelayToken, regions)
 		}
+	}
+}
+
+// GetHomeRelayID returns the node's lowest-RTT regional relay identifier.
+func (d *Daemon) GetHomeRelayID() string {
+	d.stateMu.RLock()
+	id := d.homeRelayID
+	d.stateMu.RUnlock()
+	if id == "" && d.magicsock != nil {
+		id = d.magicsock.HomeRelayID()
+	}
+	return id
+}
+
+func (d *Daemon) onHomeRelayChanged(regionID string, _ time.Duration) {
+	regionID = strings.TrimSpace(regionID)
+	if regionID == "" {
+		return
+	}
+	d.stateMu.Lock()
+	changed := d.homeRelayID != regionID
+	d.homeRelayID = regionID
+	selfID := d.identity.NodeID
+	nat := d.selfNAT
+	eps := append([]proto.CandidateEndpoint(nil), d.selfEndpoints...)
+	subnets := append([]string(nil), d.selfLANSubnets...)
+	d.stateMu.Unlock()
+
+	if changed && d.signalConnected.Load() {
+		_ = d.sendSignalEnvelope(proto.SignalEnvelope{
+			Type:        "hello",
+			FromNodeID:  selfID,
+			NATType:     nat,
+			HomeRelayID: regionID,
+			Endpoints:   eps,
+			LANSubnets:  subnets,
+			Timestamp:   time.Now().Unix(),
+		})
 	}
 }
 
@@ -3987,39 +4262,50 @@ func localSubnetPolicyEscalates(oldPol, nextPol proto.SubnetPolicy) bool {
 // but MUST NEVER escalate AllowHostPTY, AllowHostSSH/HostSSHPort, or ActAsConnector/SubnetPolicy
 // unless cryptographically signed by THIS node's own Ed25519 private key.
 func (d *Daemon) applyRemoteSelfPolicyUpdate(remote proto.NodeInfo) {
-	d.applyRemoteSelfPolicyUpdateWithHostSSHField(remote, true)
+	d.applyRemoteSelfPolicyUpdateWithPresence(remote, signalPolicyPresence{hasHostSSH: true, hasLocalForwards: true})
 }
 
 func (d *Daemon) applyRemoteSelfPolicyUpdateWithHostSSHField(remote proto.NodeInfo, hasHostSSHField bool) {
+	d.applyRemoteSelfPolicyUpdateWithPresence(remote, signalPolicyPresence{hasHostSSH: hasHostSSHField, hasLocalForwards: hasHostSSHField})
+}
+
+func (d *Daemon) applyRemoteSelfPolicyUpdateWithPresence(remote proto.NodeInfo, presence signalPolicyPresence) {
 	cur := d.GetSelfPolicy()
-	if !hasHostSSHField {
+	if !presence.hasHostSSH {
 		// Legacy coordination servers omit "allowHostSSH" entirely; preserve local HostSSH policy
 		// so a legacy policy_updated echo never silently disables an active local SSH tunnel.
 		remote.AllowHostSSH = cur.AllowHostSSH
 		remote.HostSSHPort = cur.HostSSHPort
 		remote.HostSSHUser = cur.HostSSHUser
 	}
+	if !presence.hasLocalForwards {
+		remote.AllowLocalForwards = cur.AllowLocalForwards
+		remote.LocalForwardPorts = append([]int(nil), cur.LocalForwardPorts...)
+	}
 	if remote.HostSSHPort < 0 || remote.HostSSHPort > 65535 {
 		return
 	}
 	incoming := proto.NodeSelfPolicy{
-		AllowHostMetrics: remote.AllowHostMetrics,
-		AllowHostPTY:     remote.AllowHostPTY,
-		AllowHostSSH:     remote.AllowHostSSH,
-		HostSSHPort:      remote.HostSSHPort,
-		HostSSHUser:      remote.HostSSHUser,
-		ActAsConnector:   remote.ActAsConnector,
-		SubnetPolicy:     remote.SubnetPolicy,
-		SignedAt:         remote.PolicySignedAt,
-		Signature:        remote.PolicySignature,
+		AllowHostMetrics:   remote.AllowHostMetrics,
+		AllowHostPTY:       remote.AllowHostPTY,
+		AllowHostSSH:       remote.AllowHostSSH,
+		HostSSHPort:        remote.HostSSHPort,
+		HostSSHUser:        remote.HostSSHUser,
+		AllowLocalForwards: remote.AllowLocalForwards,
+		LocalForwardPorts:  remote.LocalForwardPorts,
+		ActAsConnector:     remote.ActAsConnector,
+		SubnetPolicy:       remote.SubnetPolicy,
+		SignedAt:           remote.PolicySignedAt,
+		Signature:          remote.PolicySignature,
 	}
 
 	escalatesPTY := incoming.AllowHostPTY && !cur.AllowHostPTY
 	escalatesHostSSH := proto.HostSSHPolicyEscalates(cur.AllowHostSSH, cur.HostSSHPort, incoming.AllowHostSSH, incoming.HostSSHPort)
+	escalatesLocalFwd := proto.LocalForwardPolicyEscalates(cur.AllowLocalForwards, cur.LocalForwardPorts, incoming.AllowLocalForwards, incoming.LocalForwardPorts)
 	escalatesConn := (incoming.ActAsConnector && !cur.ActAsConnector) ||
 		(incoming.ActAsConnector && localSubnetPolicyEscalates(cur.SubnetPolicy, incoming.SubnetPolicy))
 
-	if escalatesPTY || escalatesHostSSH || escalatesConn {
+	if escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesConn {
 		if err := proto.VerifyNodeSelfPolicy(d.SelfNodeID(), incoming, d.pubKey, time.Now()); err != nil {
 			// Block unauthorized remote privilege escalation while honoring any safe non-escalating revocations!
 			safe := cur
@@ -4029,7 +4315,9 @@ func (d *Daemon) applyRemoteSelfPolicyUpdateWithHostSSHField(remote proto.NodeIn
 			}
 			if !incoming.AllowHostSSH {
 				safe.AllowHostSSH = false
-				// Preserve existing HostSSHPort on unsigned emergency kill-switch to prevent port poisoning.
+			}
+			if !incoming.AllowLocalForwards {
+				safe.AllowLocalForwards = false
 			}
 			if !incoming.ActAsConnector {
 				safe.ActAsConnector = false
@@ -4048,12 +4336,14 @@ func (d *Daemon) applyRemoteSelfPolicyUpdateWithHostSSHField(remote proto.NodeIn
 	}
 
 	_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
-		AllowHostMetrics: incoming.AllowHostMetrics,
-		AllowHostPTY:     incoming.AllowHostPTY,
-		AllowHostSSH:     incoming.AllowHostSSH,
-		HostSSHPort:      nextPort,
-		HostSSHUser:      incoming.HostSSHUser,
-		ActAsConnector:   incoming.ActAsConnector,
-		SubnetPolicy:     incoming.SubnetPolicy,
+		AllowHostMetrics:   incoming.AllowHostMetrics,
+		AllowHostPTY:       incoming.AllowHostPTY,
+		AllowHostSSH:       incoming.AllowHostSSH,
+		HostSSHPort:        nextPort,
+		HostSSHUser:        incoming.HostSSHUser,
+		AllowLocalForwards: incoming.AllowLocalForwards,
+		LocalForwardPorts:  incoming.LocalForwardPorts,
+		ActAsConnector:     incoming.ActAsConnector,
+		SubnetPolicy:       incoming.SubnetPolicy,
 	})
 }

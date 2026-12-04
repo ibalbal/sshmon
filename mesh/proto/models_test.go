@@ -288,3 +288,70 @@ func TestHostSSHPolicySigningBackwardCompatAndAntiTamper(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalForwardPolicySigningAndDualACL(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	nowUnix := now.Unix()
+
+	// Unordered duplicate ports canonicalize identically and bind cryptographically.
+	polA, err := SignNodeSelfPolicy("node-dev", NodeSelfPolicy{
+		AllowHostMetrics:   true,
+		AllowLocalForwards: true,
+		LocalForwardPorts:  []int{5173, 3000, 5173},
+		SubnetPolicy:       SubnetPolicy{Mode: SubnetNone},
+	}, nowUnix, priv)
+	if err != nil {
+		t.Fatalf("SignNodeSelfPolicy: %v", err)
+	}
+	polSorted := polA
+	polSorted.LocalForwardPorts = []int{3000, 5173}
+	if err := VerifyNodeSelfPolicy("node-dev", polSorted, pub, now); err != nil {
+		t.Fatalf("expected canonicalized ports to verify: %v", err)
+	}
+
+	// Tampering by adding an unapproved port (e.g. Redis 6379) MUST fail verification.
+	tampered := polSorted
+	tampered.LocalForwardPorts = []int{3000, 5173, 6379}
+	if err := VerifyNodeSelfPolicy("node-dev", tampered, pub, now); err == nil {
+		t.Fatal("SECURITY FAILURE: signature verified after injecting port 6379 into LocalForwardPorts")
+	}
+
+	// Escalation matrix: emergency kill-switch never escalates; adding ports or enabling always escalates.
+	if !LocalForwardPolicyEscalates(false, []int{3000}, true, []int{3000}) {
+		t.Fatal("enabling AllowLocalForwards must escalate")
+	}
+	if !LocalForwardPolicyEscalates(true, []int{3000}, true, []int{3000, 5173}) {
+		t.Fatal("adding port 5173 must escalate")
+	}
+	if LocalForwardPolicyEscalates(true, []int{3000, 5173}, false, nil) {
+		t.Fatal("unsigned kill-switch true->false(nil) must NOT escalate")
+	}
+	if LocalForwardPolicyEscalates(true, []int{3000, 5173}, false, []int{3000, 5173}) {
+		t.Fatal("unsigned kill-switch true->false(same ports) must NOT escalate")
+	}
+	if !LocalForwardPolicyEscalates(true, []int{3000}, false, []int{6379}) {
+		t.Fatal("port poisoning while disabling MUST escalate")
+	}
+
+	// Dual-ACL check on STREAM_LOCAL_PORT (isolated from SUBNET_TCP's IsForbiddenTarget).
+	if err := CheckLocalForwardPortAllowed(polSorted, nil, 5173); err != nil {
+		t.Fatalf("expected port 5173 allowed: %v", err)
+	}
+	if err := CheckLocalForwardPortAllowed(polSorted, nil, 6379); err == nil {
+		t.Fatal("expected unallowlisted port 6379 rejected")
+	}
+	grantTicket := &GrantTicketPayload{
+		AllowLocalForwards: true,
+		LocalForwardPorts:  []int{3000},
+	}
+	if err := CheckLocalForwardPortAllowed(polSorted, grantTicket, 3000); err != nil {
+		t.Fatalf("expected Dual-ACL port 3000 allowed: %v", err)
+	}
+	if err := CheckLocalForwardPortAllowed(polSorted, grantTicket, 5173); err == nil {
+		t.Fatal("expected port 5173 blocked by narrower GrantTicket allowlist")
+	}
+}

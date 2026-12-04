@@ -3,6 +3,7 @@ package netd
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -240,6 +241,9 @@ func (d *Daemon) serveInboundHostSSH(
 	ctx context.Context,
 	bs *BufferedStream,
 	cancelStream context.CancelFunc,
+	callerPub ed25519.PublicKey,
+	req proto.StreamOpenRequest,
+	ticketPayload *proto.GrantTicketPayload,
 	linkType proto.LinkType,
 ) {
 	regID := d.registerHostSSHStream(cancelStream)
@@ -255,6 +259,21 @@ func (d *Daemon) serveInboundHostSSH(
 		_ = bs.Close()
 		return
 	}
+
+	sid := sanitizePTYSessionID(req.SessionID)
+	if req.Resumable && sid != "" && d.resumableManager != nil {
+		existing, lerr := d.resumableManager.lookupExisting(sid, proto.StreamHostSSH, callerPub)
+		if lerr != nil {
+			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: lerr.Error(), LinkType: linkType})
+			_ = bs.Close()
+			return
+		}
+		if existing != nil {
+			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, linkType)
+			return
+		}
+	}
+
 	port := selfPolicy.EffectiveHostSSHPort()
 
 	tcpConn, err := dialLocalHostSSH(ctx, port, hostSSHTunnelDialTimeout)
@@ -267,7 +286,6 @@ func (d *Daemon) serveInboundHostSSH(
 		_ = bs.Close()
 		return
 	}
-	defer tcpConn.Close()
 	if tc, ok := tcpConn.(*net.TCPConn); ok {
 		applyInteractiveTCPSocketOptions(tc)
 	}
@@ -276,6 +294,7 @@ func (d *Daemon) serveInboundHostSSH(
 	// SSH-2.0 banner BEFORE acknowledging the stream or forwarding a single byte from the peer!
 	_, initialBannerBytes, err := readAndVerifySSH2Banner(tcpConn, hostSSHBannerReadTimeout)
 	if err != nil {
+		_ = tcpConn.Close()
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
 			OK:       false,
 			Error:    fmt.Sprintf("local host SSH verification failed on port %d: %v", port, err),
@@ -287,6 +306,7 @@ func (d *Daemon) serveInboundHostSSH(
 
 	// Re-check policy right before going live in case kill-switch raced with handshake.
 	if ctx.Err() != nil || !d.GetSelfPolicy().AllowHostSSH {
+		_ = tcpConn.Close()
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
 			OK:       false,
 			Error:    "host SSH tunnel disabled by target node self-policy",
@@ -295,6 +315,23 @@ func (d *Daemon) serveInboundHostSSH(
 		_ = bs.Close()
 		return
 	}
+
+	if req.Resumable && sid != "" && d.resumableManager != nil {
+		var grantID, shareID string
+		if ticketPayload != nil {
+			grantID = ticketPayload.GrantID
+			shareID = ticketPayload.ShareCodeID
+		}
+		sess, rerr := d.resumableManager.registerNew(sid, proto.StreamHostSSH, port, callerPub, grantID, shareID, tcpConn, initialBannerBytes)
+		if rerr != nil {
+			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: rerr.Error(), LinkType: linkType})
+			_ = bs.Close()
+			return
+		}
+		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, linkType)
+		return
+	}
+	defer tcpConn.Close()
 
 	if err := WriteJSONLine(bs, proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
 		_ = bs.Close()

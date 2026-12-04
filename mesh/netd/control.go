@@ -116,6 +116,11 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/peers/trust-key", d.handleControlTrustPeerKey)
 	mux.HandleFunc("/v1/net-prefs", d.handleControlNetPrefs)
 	mux.HandleFunc("/v1/network-changed", d.handleControlNetworkChanged)
+	mux.HandleFunc("/v1/hibernate", d.handleControlHibernate)
+	mux.HandleFunc("/v1/wake", d.handleControlWake)
+	mux.HandleFunc("/v1/forwards", d.handleControlForwards)
+	mux.HandleFunc("/v1/forwards/start", d.handleControlForwardStart)
+	mux.HandleFunc("/v1/forwards/stop", d.handleControlForwardStop)
 	mux.HandleFunc("/v1/nodes/approve", d.handleControlApproveNode)
 	mux.HandleFunc("/v1/nodes/delete", d.handleControlDeleteNode)
 	mux.HandleFunc("/v1/snapshots/report", d.handleControlSnapshotsReport)
@@ -310,6 +315,26 @@ func (d *Daemon) handleControlSelfPolicy(w http.ResponseWriter, r *http.Request)
 					writeControlError(w, http.StatusConflict, fmt.Errorf("协调服务器拒绝了本机 SSH 隧道签名（通常因服务端尚未升级至新版 sshmon-server）：%w", syncErr))
 					return
 				}
+				writeControlError(w, statusCode, syncErr)
+				return
+			}
+		}
+		if effective.AllowLocalForwards {
+			if syncErr == nil {
+				rawVal, hasLFKey := rawUpdated["allowLocalForwards"]
+				if !hasLFKey {
+					_ = d.SetSelfPolicyLocal(prevPolicy)
+					writeControlError(w, http.StatusConflict, errors.New("协调服务器版本过旧，暂不支持本机端口转发策略同步，请先升级部署新版 sshmon-server"))
+					return
+				}
+				var srvAllow bool
+				if err := json.Unmarshal(rawVal, &srvAllow); err == nil && !srvAllow {
+					_ = d.SetSelfPolicyLocal(prevPolicy)
+					writeControlError(w, http.StatusConflict, errors.New("协调服务器未启用本机端口转发策略，请检查服务端版本或节点状态"))
+					return
+				}
+			} else if statusCode >= 400 && statusCode < 500 {
+				_ = d.SetSelfPolicyLocal(prevPolicy)
 				writeControlError(w, statusCode, syncErr)
 				return
 			}
@@ -735,7 +760,7 @@ func bridgeHalfCloseBidirectional(uconn *hijackedUnixConn, qstream *trackedStrea
 			_ = qstream.Close()
 			_ = uconn.Close()
 		} else {
-			_ = qstream.Close() // Sends QUIC STREAM FIN (write half-close)
+			_ = qstream.CloseWrite() // Sends QUIC STREAM FIN / ResumableFrameHalfClose
 		}
 		done <- struct{}{}
 	}()

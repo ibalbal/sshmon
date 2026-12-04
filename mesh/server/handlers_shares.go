@@ -61,25 +61,27 @@ func (s *Server) shareCodeToProto(sc *ShareCodeModel, nodeNames map[string]strin
 		}
 	}
 	return proto.ShareCodeInfo{
-		ID:               sc.ID,
-		Code:             sc.Code,
-		ShareURL:         s.buildShareURL(sc.Code, publicURL),
-		NodeID:           sc.NodeID,
-		NodeName:         nodeName,
-		OwnerUserID:      sc.OwnerUserID,
-		OwnerUsername:    ownerName,
-		Note:             sc.Note,
-		AllowHostMetrics: sc.AllowHostMetrics,
-		AllowHostPTY:     sc.AllowHostPTY,
-		AllowHostSSH:     sc.AllowHostSSH,
-		HostSSHPort:      hostSSHPort,
-		SubnetPolicy:     sc.SubnetPolicy(),
-		MaxUses:          sc.MaxUses,
-		UsedCount:        sc.UsedCount,
-		MaxSessions:      sc.MaxSessions,
-		ExpiresAt:        sc.ExpiresAt,
-		RevokedAt:        sc.RevokedAt,
-		CreatedAt:        sc.CreatedAt,
+		ID:                 sc.ID,
+		Code:               sc.Code,
+		ShareURL:           s.buildShareURL(sc.Code, publicURL),
+		NodeID:             sc.NodeID,
+		NodeName:           nodeName,
+		OwnerUserID:        sc.OwnerUserID,
+		OwnerUsername:      ownerName,
+		Note:               sc.Note,
+		AllowHostMetrics:   sc.AllowHostMetrics,
+		AllowHostPTY:       sc.AllowHostPTY,
+		AllowHostSSH:       sc.AllowHostSSH,
+		HostSSHPort:        hostSSHPort,
+		AllowLocalForwards: sc.AllowLocalForwards,
+		LocalForwardPorts:  sc.LocalForwardPorts(),
+		SubnetPolicy:       sc.SubnetPolicy(),
+		MaxUses:            sc.MaxUses,
+		UsedCount:          sc.UsedCount,
+		MaxSessions:        sc.MaxSessions,
+		ExpiresAt:          sc.ExpiresAt,
+		RevokedAt:          sc.RevokedAt,
+		CreatedAt:          sc.CreatedAt,
 	}
 }
 
@@ -130,26 +132,28 @@ func (s *Server) shareGrantToProto(g *ShareGrantModel, includeTicket bool, nodeN
 	}
 
 	return proto.ShareGrantInfo{
-		ID:               g.ID,
-		ShareCodeID:      g.ShareCodeID,
-		Code:             g.Code,
-		NodeID:           g.NodeID,
-		NodeName:         nodeName,
-		OwnerUserID:      g.OwnerUserID,
-		OwnerUsername:    ownerName,
-		GranteeUserID:    g.GranteeUserID,
-		GranteeUsername:  granteeName,
-		AllowHostMetrics: g.AllowHostMetrics,
-		AllowHostPTY:     g.AllowHostPTY,
-		AllowHostSSH:     g.AllowHostSSH,
-		HostSSHPort:      hostSSHPort,
-		SubnetPolicy:     g.SubnetPolicy(),
-		MaxSessions:      g.MaxSessions,
-		UsedSessions:     g.UsedSessions,
-		ExpiresAt:        g.ExpiresAt,
-		RevokedAt:        g.RevokedAt,
-		GrantTicket:      ticket,
-		CreatedAt:        g.CreatedAt,
+		ID:                 g.ID,
+		ShareCodeID:        g.ShareCodeID,
+		Code:               g.Code,
+		NodeID:             g.NodeID,
+		NodeName:           nodeName,
+		OwnerUserID:        g.OwnerUserID,
+		OwnerUsername:      ownerName,
+		GranteeUserID:      g.GranteeUserID,
+		GranteeUsername:    granteeName,
+		AllowHostMetrics:   g.AllowHostMetrics,
+		AllowHostPTY:       g.AllowHostPTY,
+		AllowHostSSH:       g.AllowHostSSH,
+		HostSSHPort:        hostSSHPort,
+		AllowLocalForwards: g.AllowLocalForwards,
+		LocalForwardPorts:  g.LocalForwardPorts(),
+		SubnetPolicy:       g.SubnetPolicy(),
+		MaxSessions:        g.MaxSessions,
+		UsedSessions:       g.UsedSessions,
+		ExpiresAt:          g.ExpiresAt,
+		RevokedAt:          g.RevokedAt,
+		GrantTicket:        ticket,
+		CreatedAt:          g.CreatedAt,
 	}
 }
 
@@ -206,6 +210,11 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, user 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	normLocalFwdPorts, fwdErr := proto.NormalizeLocalForwardPorts(req.LocalForwardPorts)
+	if fwdErr != nil {
+		writeError(w, http.StatusBadRequest, fwdErr.Error())
+		return
+	}
 	shareHostSSHPort := 0
 	if req.AllowHostSSH && req.HostSSHPort > 0 {
 		shareHostSSHPort = req.HostSSHPort
@@ -237,22 +246,24 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request, user 
 			return
 		}
 		sc = ShareCodeModel{
-			ID:               uuid.NewString(),
-			Code:             code,
-			NodeID:           node.ID,
-			OwnerUserID:      user.ID,
-			Note:             strings.TrimSpace(req.Note),
-			AllowHostMetrics: req.AllowHostMetrics,
-			AllowHostPTY:     req.AllowHostPTY,
-			AllowHostSSH:     req.AllowHostSSH,
-			HostSSHPort:      shareHostSSHPort,
-			MaxUses:          req.MaxUses,
-			UsedCount:        0,
-			MaxSessions:      req.MaxSessions,
-			ExpiresAt:        expPtr,
-			CreatedAt:        now,
-			UpdatedAt:        now,
+			ID:                 uuid.NewString(),
+			Code:               code,
+			NodeID:             node.ID,
+			OwnerUserID:        user.ID,
+			Note:               strings.TrimSpace(req.Note),
+			AllowHostMetrics:   req.AllowHostMetrics,
+			AllowHostPTY:       req.AllowHostPTY,
+			AllowHostSSH:       req.AllowHostSSH,
+			HostSSHPort:        shareHostSSHPort,
+			AllowLocalForwards: req.AllowLocalForwards,
+			MaxUses:            req.MaxUses,
+			UsedCount:          0,
+			MaxSessions:        req.MaxSessions,
+			ExpiresAt:          expPtr,
+			CreatedAt:          now,
+			UpdatedAt:          now,
 		}
+		sc.SetLocalForwardPorts(normLocalFwdPorts)
 		sc.SetSubnetPolicy(req.SubnetPolicy)
 		if err := s.db.Create(&sc).Error; err == nil {
 			created = true
@@ -360,6 +371,8 @@ func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user 
 			grant.AllowHostPTY = sc.AllowHostPTY
 			grant.AllowHostSSH = sc.AllowHostSSH
 			grant.HostSSHPort = sc.HostSSHPort
+			grant.AllowLocalForwards = sc.AllowLocalForwards
+			grant.LocalForwardPortsJSON = sc.LocalForwardPortsJSON
 			grant.SubnetPolicyJSON = sc.SubnetPolicyJSON
 			grant.MaxSessions = sc.MaxSessions
 			grant.ExpiresAt = sc.ExpiresAt
@@ -372,23 +385,25 @@ func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user 
 			}
 		} else if errors.Is(err, gorm.ErrRecordNotFound) {
 			grant = ShareGrantModel{
-				ID:               uuid.NewString(),
-				ShareCodeID:      sc.ID,
-				Code:             sc.Code,
-				NodeID:           sc.NodeID,
-				OwnerUserID:      sc.OwnerUserID,
-				GranteeUserID:    user.ID,
-				AllowHostMetrics: sc.AllowHostMetrics,
-				AllowHostPTY:     sc.AllowHostPTY,
-				AllowHostSSH:     sc.AllowHostSSH,
-				HostSSHPort:      sc.HostSSHPort,
-				SubnetPolicyJSON: sc.SubnetPolicyJSON,
-				MaxSessions:      sc.MaxSessions,
-				UsedSessions:     0,
-				ExpiresAt:        sc.ExpiresAt,
-				RevokedAt:        nil,
-				CreatedAt:        now,
-				UpdatedAt:        now,
+				ID:                    uuid.NewString(),
+				ShareCodeID:           sc.ID,
+				Code:                  sc.Code,
+				NodeID:                sc.NodeID,
+				OwnerUserID:           sc.OwnerUserID,
+				GranteeUserID:         user.ID,
+				AllowHostMetrics:      sc.AllowHostMetrics,
+				AllowHostPTY:          sc.AllowHostPTY,
+				AllowHostSSH:          sc.AllowHostSSH,
+				HostSSHPort:           sc.HostSSHPort,
+				AllowLocalForwards:    sc.AllowLocalForwards,
+				LocalForwardPortsJSON: sc.LocalForwardPortsJSON,
+				SubnetPolicyJSON:      sc.SubnetPolicyJSON,
+				MaxSessions:           sc.MaxSessions,
+				UsedSessions:          0,
+				ExpiresAt:             sc.ExpiresAt,
+				RevokedAt:             nil,
+				CreatedAt:             now,
+				UpdatedAt:             now,
 			}
 			if err := tx.Create(&grant).Error; err != nil {
 				statusErr = http.StatusInternalServerError

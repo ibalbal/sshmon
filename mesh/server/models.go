@@ -57,30 +57,33 @@ func (u *UserModel) ToProto() proto.UserInfo {
 }
 
 type NodeModel struct {
-	ID               string    `gorm:"primaryKey;type:varchar(64)"`
-	OwnerUserID      string    `gorm:"type:varchar(64);not null;index"`
-	MachineID        string    `gorm:"type:varchar(128);index"`
-	Name             string    `gorm:"type:varchar(128);not null"`
-	Hostname         string    `gorm:"type:varchar(255)"`
-	OSType           string    `gorm:"type:varchar(32)"`
-	Version          string    `gorm:"type:varchar(64)"`
-	PublicKey        string    `gorm:"type:varchar(255)"`
-	KeyVerified      bool      `gorm:"not null;default:false"`
-	PendingApproval  bool      `gorm:"not null;default:false;index"`
-	NATType          string    `gorm:"type:varchar(32);not null;default:'unknown'"`
-	Online           bool      `gorm:"not null;default:false;index"`
-	EndpointsJSON    string    `gorm:"type:text"`
-	LANSubnetsJSON   string    `gorm:"type:text"`
-	AllowHostMetrics bool      `gorm:"not null;default:false"`
-	AllowHostPTY     bool      `gorm:"not null;default:false"`
-	AllowHostSSH     bool      `gorm:"not null;default:false"`
-	HostSSHPort      int       `gorm:"not null;default:22"`
-	HostSSHUser      string    `gorm:"type:varchar(64)"`
-	ActAsConnector   bool      `gorm:"not null;default:false"`
-	SubnetPolicyJSON string    `gorm:"type:text"`
-	LastSeenAt       time.Time `gorm:"not null"`
-	CreatedAt        time.Time `gorm:"not null"`
-	UpdatedAt        time.Time `gorm:"not null"`
+	ID                    string    `gorm:"primaryKey;type:varchar(64)"`
+	OwnerUserID           string    `gorm:"type:varchar(64);not null;index"`
+	MachineID             string    `gorm:"type:varchar(128);index"`
+	Name                  string    `gorm:"type:varchar(128);not null"`
+	Hostname              string    `gorm:"type:varchar(255)"`
+	OSType                string    `gorm:"type:varchar(32)"`
+	Version               string    `gorm:"type:varchar(64)"`
+	PublicKey             string    `gorm:"type:varchar(255)"`
+	KeyVerified           bool      `gorm:"not null;default:false"`
+	PendingApproval       bool      `gorm:"not null;default:false;index"`
+	NATType               string    `gorm:"type:varchar(32);not null;default:'unknown'"`
+	HomeRelayID           string    `gorm:"type:varchar(64)"`
+	Online                bool      `gorm:"not null;default:false;index"`
+	EndpointsJSON         string    `gorm:"type:text"`
+	LANSubnetsJSON        string    `gorm:"type:text"`
+	AllowHostMetrics      bool      `gorm:"not null;default:false"`
+	AllowHostPTY          bool      `gorm:"not null;default:false"`
+	AllowHostSSH          bool      `gorm:"not null;default:false"`
+	HostSSHPort           int       `gorm:"not null;default:22"`
+	HostSSHUser           string    `gorm:"type:varchar(64)"`
+	AllowLocalForwards    bool      `gorm:"not null;default:false"`
+	LocalForwardPortsJSON string    `gorm:"type:text"`
+	ActAsConnector        bool      `gorm:"not null;default:false"`
+	SubnetPolicyJSON      string    `gorm:"type:text"`
+	LastSeenAt            time.Time `gorm:"not null"`
+	CreatedAt             time.Time `gorm:"not null"`
+	UpdatedAt             time.Time `gorm:"not null"`
 }
 
 func (NodeModel) TableName() string { return "nodes" }
@@ -144,6 +147,25 @@ func (n *NodeModel) EffectiveHostSSHPort() int {
 	return proto.NormalizeHostSSHPort(n.HostSSHPort)
 }
 
+func (n *NodeModel) LocalForwardPorts() []int {
+	if strings.TrimSpace(n.LocalForwardPortsJSON) == "" {
+		return nil
+	}
+	var out []int
+	_ = json.Unmarshal([]byte(n.LocalForwardPortsJSON), &out)
+	return proto.SanitizeLocalForwardPorts(out)
+}
+
+func (n *NodeModel) SetLocalForwardPorts(ports []int) {
+	norm := proto.SanitizeLocalForwardPorts(ports)
+	if len(norm) == 0 {
+		n.LocalForwardPortsJSON = "[]"
+		return
+	}
+	b, _ := json.Marshal(norm)
+	n.LocalForwardPortsJSON = string(b)
+}
+
 func (n *NodeModel) ToProto(ownerUsername string, online bool) proto.NodeInfo {
 	nat := proto.NATType(n.NATType)
 	if nat == "" {
@@ -158,54 +180,78 @@ func (n *NodeModel) ToProto(ownerUsername string, online bool) proto.NodeInfo {
 		hostSSHPort = n.EffectiveHostSSHPort()
 	}
 	return proto.NodeInfo{
-		ID:               n.ID,
-		OwnerUserID:      n.OwnerUserID,
-		OwnerUsername:    ownerUsername,
-		Name:             n.Name,
-		Hostname:         n.Hostname,
-		OSType:           n.OSType,
-		Version:          n.Version,
-		PublicKey:        n.PublicKey,
-		KeyFingerprint:   proto.PublicKeyFingerprint(n.PublicKey),
-		KeyVerified:      n.KeyVerified,
-		PendingApproval:  n.PendingApproval,
-		NATType:          nat,
-		Online:           online,
-		Endpoints:        n.Endpoints(),
-		LANSubnets:       n.LANSubnets(),
-		AllowHostMetrics: n.AllowHostMetrics,
-		AllowHostPTY:     n.AllowHostPTY,
-		AllowHostSSH:     n.AllowHostSSH,
-		HostSSHPort:      hostSSHPort,
-		HostSSHUser:      hostSSHUser,
-		ActAsConnector:   n.ActAsConnector,
-		SubnetPolicy:     n.SubnetPolicy(),
-		LastSeenAt:       n.LastSeenAt,
-		CreatedAt:        n.CreatedAt,
+		ID:                 n.ID,
+		OwnerUserID:        n.OwnerUserID,
+		OwnerUsername:      ownerUsername,
+		Name:               n.Name,
+		Hostname:           n.Hostname,
+		OSType:             n.OSType,
+		Version:            n.Version,
+		PublicKey:          n.PublicKey,
+		KeyFingerprint:     proto.PublicKeyFingerprint(n.PublicKey),
+		KeyVerified:        n.KeyVerified,
+		PendingApproval:    n.PendingApproval,
+		NATType:            nat,
+		HomeRelayID:        strings.TrimSpace(n.HomeRelayID),
+		Online:             online,
+		Endpoints:          n.Endpoints(),
+		LANSubnets:         n.LANSubnets(),
+		AllowHostMetrics:   n.AllowHostMetrics,
+		AllowHostPTY:       n.AllowHostPTY,
+		AllowHostSSH:       n.AllowHostSSH,
+		HostSSHPort:        hostSSHPort,
+		HostSSHUser:        hostSSHUser,
+		AllowLocalForwards: n.AllowLocalForwards,
+		LocalForwardPorts:  n.LocalForwardPorts(),
+		ActAsConnector:     n.ActAsConnector,
+		SubnetPolicy:       n.SubnetPolicy(),
+		LastSeenAt:         n.LastSeenAt,
+		CreatedAt:          n.CreatedAt,
 	}
 }
 
 type ShareCodeModel struct {
-	ID               string     `gorm:"primaryKey;type:varchar(64)"`
-	Code             string     `gorm:"type:varchar(32);uniqueIndex;not null"`
-	NodeID           string     `gorm:"type:varchar(64);not null;index"`
-	OwnerUserID      string     `gorm:"type:varchar(64);not null;index"`
-	Note             string     `gorm:"type:varchar(512)"`
-	AllowHostMetrics bool       `gorm:"not null;default:false"`
-	AllowHostPTY     bool       `gorm:"not null;default:false"`
-	AllowHostSSH     bool       `gorm:"not null;default:false"`
-	HostSSHPort      int        `gorm:"not null;default:0"`
-	SubnetPolicyJSON string     `gorm:"type:text"`
-	MaxUses          int        `gorm:"not null;default:0"`
-	UsedCount        int        `gorm:"not null;default:0"`
-	MaxSessions      int        `gorm:"not null;default:0"`
-	ExpiresAt        *time.Time `gorm:"index"`
-	RevokedAt        *time.Time `gorm:"index"`
-	CreatedAt        time.Time  `gorm:"not null"`
-	UpdatedAt        time.Time  `gorm:"not null"`
+	ID                    string     `gorm:"primaryKey;type:varchar(64)"`
+	Code                  string     `gorm:"type:varchar(32);uniqueIndex;not null"`
+	NodeID                string     `gorm:"type:varchar(64);not null;index"`
+	OwnerUserID           string     `gorm:"type:varchar(64);not null;index"`
+	Note                  string     `gorm:"type:varchar(512)"`
+	AllowHostMetrics      bool       `gorm:"not null;default:false"`
+	AllowHostPTY          bool       `gorm:"not null;default:false"`
+	AllowHostSSH          bool       `gorm:"not null;default:false"`
+	HostSSHPort           int        `gorm:"not null;default:0"`
+	AllowLocalForwards    bool       `gorm:"not null;default:false"`
+	LocalForwardPortsJSON string     `gorm:"type:text"`
+	SubnetPolicyJSON      string     `gorm:"type:text"`
+	MaxUses               int        `gorm:"not null;default:0"`
+	UsedCount             int        `gorm:"not null;default:0"`
+	MaxSessions           int        `gorm:"not null;default:0"`
+	ExpiresAt             *time.Time `gorm:"index"`
+	RevokedAt             *time.Time `gorm:"index"`
+	CreatedAt             time.Time  `gorm:"not null"`
+	UpdatedAt             time.Time  `gorm:"not null"`
 }
 
 func (ShareCodeModel) TableName() string { return "share_codes" }
+
+func (sc *ShareCodeModel) LocalForwardPorts() []int {
+	if strings.TrimSpace(sc.LocalForwardPortsJSON) == "" {
+		return nil
+	}
+	var out []int
+	_ = json.Unmarshal([]byte(sc.LocalForwardPortsJSON), &out)
+	return proto.SanitizeLocalForwardPorts(out)
+}
+
+func (sc *ShareCodeModel) SetLocalForwardPorts(ports []int) {
+	norm := proto.SanitizeLocalForwardPorts(ports)
+	if len(norm) == 0 {
+		sc.LocalForwardPortsJSON = "[]"
+		return
+	}
+	b, _ := json.Marshal(norm)
+	sc.LocalForwardPortsJSON = string(b)
+}
 
 func (sc *ShareCodeModel) SubnetPolicy() proto.SubnetPolicy {
 	var sp proto.SubnetPolicy
@@ -227,26 +273,47 @@ func (sc *ShareCodeModel) SetSubnetPolicy(sp proto.SubnetPolicy) {
 }
 
 type ShareGrantModel struct {
-	ID               string     `gorm:"primaryKey;type:varchar(64)"`
-	ShareCodeID      string     `gorm:"type:varchar(64);not null;index"`
-	Code             string     `gorm:"type:varchar(32);not null"`
-	NodeID           string     `gorm:"type:varchar(64);not null;index"`
-	OwnerUserID      string     `gorm:"type:varchar(64);not null;index"`
-	GranteeUserID    string     `gorm:"type:varchar(64);not null;index"`
-	AllowHostMetrics bool       `gorm:"not null;default:false"`
-	AllowHostPTY     bool       `gorm:"not null;default:false"`
-	AllowHostSSH     bool       `gorm:"not null;default:false"`
-	HostSSHPort      int        `gorm:"not null;default:0"`
-	SubnetPolicyJSON string     `gorm:"type:text"`
-	MaxSessions      int        `gorm:"not null;default:0"`
-	UsedSessions     int        `gorm:"not null;default:0"`
-	ExpiresAt        *time.Time `gorm:"index"`
-	RevokedAt        *time.Time `gorm:"index"`
-	CreatedAt        time.Time  `gorm:"not null"`
-	UpdatedAt        time.Time  `gorm:"not null"`
+	ID                    string     `gorm:"primaryKey;type:varchar(64)"`
+	ShareCodeID           string     `gorm:"type:varchar(64);not null;index"`
+	Code                  string     `gorm:"type:varchar(32);not null"`
+	NodeID                string     `gorm:"type:varchar(64);not null;index"`
+	OwnerUserID           string     `gorm:"type:varchar(64);not null;index"`
+	GranteeUserID         string     `gorm:"type:varchar(64);not null;index"`
+	AllowHostMetrics      bool       `gorm:"not null;default:false"`
+	AllowHostPTY          bool       `gorm:"not null;default:false"`
+	AllowHostSSH          bool       `gorm:"not null;default:false"`
+	HostSSHPort           int        `gorm:"not null;default:0"`
+	AllowLocalForwards    bool       `gorm:"not null;default:false"`
+	LocalForwardPortsJSON string     `gorm:"type:text"`
+	SubnetPolicyJSON      string     `gorm:"type:text"`
+	MaxSessions           int        `gorm:"not null;default:0"`
+	UsedSessions          int        `gorm:"not null;default:0"`
+	ExpiresAt             *time.Time `gorm:"index"`
+	RevokedAt             *time.Time `gorm:"index"`
+	CreatedAt             time.Time  `gorm:"not null"`
+	UpdatedAt             time.Time  `gorm:"not null"`
 }
 
 func (ShareGrantModel) TableName() string { return "share_grants" }
+
+func (sg *ShareGrantModel) LocalForwardPorts() []int {
+	if strings.TrimSpace(sg.LocalForwardPortsJSON) == "" {
+		return nil
+	}
+	var out []int
+	_ = json.Unmarshal([]byte(sg.LocalForwardPortsJSON), &out)
+	return proto.SanitizeLocalForwardPorts(out)
+}
+
+func (sg *ShareGrantModel) SetLocalForwardPorts(ports []int) {
+	norm := proto.SanitizeLocalForwardPorts(ports)
+	if len(norm) == 0 {
+		sg.LocalForwardPortsJSON = "[]"
+		return
+	}
+	b, _ := json.Marshal(norm)
+	sg.LocalForwardPortsJSON = string(b)
+}
 
 func (sg *ShareGrantModel) SubnetPolicy() proto.SubnetPolicy {
 	var sp proto.SubnetPolicy

@@ -1,25 +1,32 @@
 package server
 
 import (
+	"encoding/json"
+	"net"
 	"os"
 	"strconv"
 	"strings"
+
+	"sshmon/mesh/proto"
 )
 
 // Config configures an SSH Mon Mesh Server instance.
 type Config struct {
-	ListenAddr        string
-	TLSCertFile       string
-	TLSKeyFile        string
-	DBDriver          string // "sqlite" or "mysql"
-	DBDSN             string
-	STUNPort1         int // 3478 default, 0 for ephemeral port, <0 to disable
-	STUNPort2         int // 3479 default, 0 for ephemeral port, <0 to disable
-	UDPRelayPort      int // 3480 default, 0 for ephemeral port, <0 to disable
-	StaticDir         string
-	AdminUser         string
-	AdminPass         string
-	PublicServerURL   string
+	ListenAddr          string
+	TLSCertFile         string
+	TLSKeyFile          string
+	DBDriver            string // "sqlite" or "mysql"
+	DBDSN               string
+	STUNPort1           int // 3478 default, 0 for ephemeral port, <0 to disable
+	STUNPort2           int // 3479 default, 0 for ephemeral port, <0 to disable
+	UDPRelayPort        int // 3480 default, 0 for ephemeral port, <0 to disable
+	RelayRegionID       string
+	RelayRegionName     string
+	RelayRegions        []proto.RelayRegion // Optional multi-region SMUR/WSS relay endpoints
+	StaticDir           string
+	AdminUser           string
+	AdminPass           string
+	PublicServerURL     string
 	TrustedProxies      []string // CIDR or IP list from SSHMON_TRUSTED_PROXIES; empty = trust none
 	AllowedOrigins      []string // Extra allowed browser origins (e.g. https://sshmon.com) from SSHMON_ALLOWED_ORIGINS
 	MinPasswordLength   int      // Default 8 characters
@@ -37,6 +44,9 @@ func DefaultConfig() Config {
 		STUNPort1:           envIntOrDefault("SSHMON_STUN_PORT_1", 3478),
 		STUNPort2:           envIntOrDefault("SSHMON_STUN_PORT_2", 3479),
 		UDPRelayPort:        envIntOrDefault("SSHMON_UDP_RELAY_PORT", 3480),
+		RelayRegionID:       envOrDefault("SSHMON_RELAY_REGION_ID", "default"),
+		RelayRegionName:     envOrDefault("SSHMON_RELAY_REGION_NAME", "Primary"),
+		RelayRegions:        parseEnvRelayRegions(os.Getenv("SSHMON_RELAY_REGIONS")),
 		StaticDir:           envOrDefault("SSHMON_STATIC_DIR", ""),
 		AdminUser:           envOrDefault("SSHMON_ADMIN_USER", ""),
 		AdminPass:           envOrDefault("SSHMON_ADMIN_PASS", ""),
@@ -46,6 +56,84 @@ func DefaultConfig() Config {
 		MinPasswordLength:   envIntOrDefault("SSHMON_MIN_PASSWORD_LEN", defaultMinPasswordLength),
 		RequireNodeApproval: envBoolOrDefault("SSHMON_REQUIRE_NODE_APPROVAL", false),
 	}
+}
+
+// parseEnvRelayRegions parses either a JSON array of RelayRegion objects or a semicolon-delimited
+// spec (`ap-east=hk.relay.example.com:3480;us-west=sfo.relay.example.com:3480`).
+func parseEnvRelayRegions(raw string) []proto.RelayRegion {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if strings.HasPrefix(s, "[") {
+		var regions []proto.RelayRegion
+		if err := json.Unmarshal([]byte(s), &regions); err == nil {
+			return sanitizeRelayRegions(regions)
+		}
+	}
+	var out []proto.RelayRegion
+	for _, entry := range strings.Split(s, ";") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		eq := strings.IndexByte(entry, '=')
+		if eq <= 0 || eq >= len(entry)-1 {
+			continue
+		}
+		id := strings.TrimSpace(entry[:eq])
+		hostPort := strings.TrimSpace(entry[eq+1:])
+		host, portStr, err := net.SplitHostPort(hostPort)
+		if err != nil {
+			continue
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port <= 0 || port > 65535 {
+			continue
+		}
+		out = append(out, proto.RelayRegion{
+			ID:           id,
+			Name:         id,
+			Host:         strings.Trim(host, "[]"),
+			UDPRelayPort: port,
+		})
+	}
+	return sanitizeRelayRegions(out)
+}
+
+func sanitizeRelayRegions(in []proto.RelayRegion) []proto.RelayRegion {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]proto.RelayRegion, 0, len(in))
+	for _, r := range in {
+		id := strings.TrimSpace(r.ID)
+		if id == "" || len(id) > 64 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		if r.UDPRelayPort < 0 || r.UDPRelayPort > 65535 {
+			continue
+		}
+		if r.UDPRelayPort == 0 && strings.TrimSpace(r.WSSURL) == "" {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, proto.RelayRegion{
+			ID:           id,
+			Name:         strings.TrimSpace(r.Name),
+			Host:         strings.Trim(strings.TrimSpace(r.Host), "[]"),
+			UDPRelayPort: r.UDPRelayPort,
+			WSSURL:       strings.TrimSpace(r.WSSURL),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func envOrDefault(key, fallback string) string {

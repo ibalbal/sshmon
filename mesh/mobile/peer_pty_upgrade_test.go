@@ -519,3 +519,182 @@ func TestCondTimeoutNoLostWakeupUnderRace(t *testing.T) {
 		t.Fatal("BridgeManager PollCollector/ReadTerminal hung on lost wakeup during 1ms timeout stress")
 	}
 }
+
+func TestMobilePeerPTYDetachPreservesRemoteSessionWithoutCloseFrame(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	engine := &MeshMobileEngine{}
+	const callerSessionID = "mpty-ios-persistent-12h-001"
+	stream1 := newFakePeerPTYStream()
+
+	var gotCloseFrame atomic.Bool
+	go func() {
+		for {
+			ft, _, err := netd.ReadPTYFrame(stream1.clientToServerR)
+			if err != nil {
+				return
+			}
+			if ft == proto.PTYFrameClose {
+				gotCloseFrame.Store(true)
+			}
+		}
+	}()
+
+	coord := newInProcessPeerPTYCoordinator(
+		ctx,
+		engine,
+		"node-peer-12h",
+		callerSessionID,
+		100,
+		30,
+		"xterm-256color",
+		stream1,
+		proto.LinkDirect,
+		nil,
+		func() proto.LinkType { return proto.LinkDirect },
+	)
+	coord.initialOffset = 1024
+	ts := NewTerminalSession(coord.Write, coord.Resize, coord.Close)
+	ts.SetDetachFunc(coord.Detach)
+	ts.SetPTYSessionMetadata(callerSessionID, true, 1024)
+	ts.SetLinkType(proto.LinkDirect)
+	coord.start(ts)
+
+	bm := &BridgeManager{}
+	thCtx, thCancel := context.WithCancel(ctx)
+	th := &terminalHandle{
+		ctx:      thCtx,
+		cancel:   thCancel,
+		termSess: ts,
+	}
+	th.cond = sync.NewCond(&th.mu)
+	th.pushMeta(TerminalMetaEvent{
+		State:         "connected",
+		LinkType:      proto.LinkDirect,
+		PTYSessionID:  ts.PTYSessionID(),
+		Resumed:       ts.Resumed(),
+		ReceivedBytes: ts.ReceivedBytes(),
+	})
+	handle := bm.nextID.Add(1)
+	bm.terminals.Store(handle, th)
+
+	// 1. Verify connected metadata carries exact ptySessionId, resumed, and receivedBytes.
+	kind, _, metaJSON := bm.ReadTerminal(handle, 500)
+	if kind != 2 {
+		t.Fatalf("expected connected meta event, got kind=%d", kind)
+	}
+	var connected TerminalMetaEvent
+	if err := json.Unmarshal([]byte(metaJSON), &connected); err != nil {
+		t.Fatalf("unmarshal connected: %v", err)
+	}
+	if connected.PTYSessionID != callerSessionID || !connected.Resumed || connected.ReceivedBytes != 1024 {
+		t.Fatalf("unexpected connected metadata: %+v", connected)
+	}
+
+	// 2. Deliver 10 bytes of output and verify receivedBytes advances to 1034.
+	if err := netd.NewPTYFrameWriter(stream1.serverToClientW).WriteData([]byte("HELLO_10B!")); err != nil {
+		t.Fatalf("write PTY data: %v", err)
+	}
+	k2, data, _ := bm.ReadTerminal(handle, 1000)
+	if k2 != 1 || string(data) != "HELLO_10B!" {
+		t.Fatalf("expected HELLO_10B!, got kind=%d data=%q", k2, string(data))
+	}
+
+	// 3. Call MeshCall({"action": "detachTerminal", "handle": handle}) and verify:
+	//    - returns exact ptySessionId & receivedBytes (1034)
+	//    - does NOT send PTYFrameClose to the remote peer!
+	rawResp := bm.MeshCall(`{"action":"detachTerminal","handle":` + string(mustMarshalInt64(handle)) + `}`)
+	var detachResp struct {
+		OK            bool   `json:"ok"`
+		PTYSessionID  string `json:"ptySessionId"`
+		ReceivedBytes uint64 `json:"receivedBytes"`
+		Error         string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(rawResp), &detachResp); err != nil {
+		t.Fatalf("unmarshal detachResp: %v (raw=%s)", err, rawResp)
+	}
+	if !detachResp.OK || detachResp.PTYSessionID != callerSessionID || detachResp.ReceivedBytes != 1034 {
+		t.Fatalf("unexpected detachTerminal response: %+v", detachResp)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if gotCloseFrame.Load() {
+		t.Fatal("DetachTerminal must NOT send PTYFrameClose to remote 12h managedPTYSession")
+	}
+}
+
+func mustMarshalInt64(v int64) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func TestMobileHibernateWakeNetworkChangedAndLazyRelayDial(t *testing.T) {
+	bm := &BridgeManager{}
+	if err := bm.Init(t.TempDir()); err != nil {
+		t.Fatalf("BridgeManager.Init: %v", err)
+	}
+	eng, err := bm.getEngine()
+	if err != nil {
+		t.Fatalf("getEngine: %v", err)
+	}
+	defer eng.Close()
+
+	d, err := eng.EnsureDaemon()
+	if err != nil {
+		t.Fatalf("EnsureDaemon: %v", err)
+	}
+	d.SetLazyRelayDial(true)
+	if d.IsWSSRelayConnected() {
+		t.Fatal("lazy relay dial must keep WSS /relay disconnected while idle")
+	}
+
+	// 1. Hibernate via MeshCall.
+	hibRaw := bm.MeshCall(`{"action":"hibernate"}`)
+	var hibEnv struct {
+		OK         bool               `json:"ok"`
+		Hibernated bool               `json:"hibernated"`
+		Status     proto.DaemonStatus `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(hibRaw), &hibEnv); err != nil || !hibEnv.OK || !hibEnv.Hibernated || !hibEnv.Status.Hibernated {
+		t.Fatalf("hibernate failed: err=%v resp=%s", err, hibRaw)
+	}
+
+	// 2. status & networkChanged MUST NOT wake a hibernated mobile engine.
+	stRaw := bm.MeshCall(`{"action":"status"}`)
+	var stEnv struct {
+		OK     bool               `json:"ok"`
+		Status proto.DaemonStatus `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(stRaw), &stEnv); err != nil || !stEnv.OK || !stEnv.Status.Hibernated {
+		t.Fatalf("status unexpectedly woke hibernated engine: err=%v resp=%s", err, stRaw)
+	}
+	ncRaw := bm.MeshCall(`{"action":"networkChanged"}`)
+	var ncEnv struct {
+		OK         bool `json:"ok"`
+		Hibernated bool `json:"hibernated"`
+	}
+	if err := json.Unmarshal([]byte(ncRaw), &ncEnv); err != nil || !ncEnv.OK || !ncEnv.Hibernated {
+		t.Fatalf("networkChanged unexpectedly woke hibernated engine: err=%v resp=%s", err, ncRaw)
+	}
+
+	// 3. Wake via MeshCall({"action":"wakeOnDemand"}).
+	wakeRaw := bm.MeshCall(`{"action":"wakeOnDemand"}`)
+	var wakeEnv struct {
+		OK         bool               `json:"ok"`
+		Hibernated bool               `json:"hibernated"`
+		Status     proto.DaemonStatus `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(wakeRaw), &wakeEnv); err != nil || !wakeEnv.OK || wakeEnv.Hibernated || wakeEnv.Status.Hibernated {
+		t.Fatalf("wakeOnDemand failed: err=%v resp=%s", err, wakeRaw)
+	}
+
+	// 4. listMeshForwards returns empty list cleanly when no forwards are active.
+	listRaw := bm.MeshCall(`{"action":"listMeshForwards"}`)
+	var listEnv struct {
+		OK       bool                       `json:"ok"`
+		Forwards []proto.LocalForwardStatus `json:"forwards"`
+	}
+	if err := json.Unmarshal([]byte(listRaw), &listEnv); err != nil || !listEnv.OK || len(listEnv.Forwards) != 0 {
+		t.Fatalf("listMeshForwards failed: err=%v resp=%s", err, listRaw)
+	}
+}
