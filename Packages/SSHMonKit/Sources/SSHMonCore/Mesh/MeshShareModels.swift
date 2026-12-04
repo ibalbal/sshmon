@@ -13,6 +13,8 @@ public struct MeshCreateShareRequest: Codable, Equatable, Sendable {
     public var allowHostSSH: Bool
     /// `0` = follow this node's configured port; `1...65535` pins the grant to that port.
     public var hostSSHPort: Int
+    public var allowLocalForwards: Bool
+    public var localForwardPorts: [Int]
 
     public init(nodeId: String,
                 note: String = "",
@@ -23,7 +25,9 @@ public struct MeshCreateShareRequest: Codable, Equatable, Sendable {
                 maxSessions: Int = 0,
                 expiresInSeconds: Int64 = 86_400,
                 allowHostSSH: Bool = false,
-                hostSSHPort: Int = 0) {
+                hostSSHPort: Int = 0,
+                allowLocalForwards: Bool = false,
+                localForwardPorts: [Int] = []) {
         self.nodeId = nodeId
         self.note = note
         self.allowHostMetrics = allowHostMetrics
@@ -34,10 +38,13 @@ public struct MeshCreateShareRequest: Codable, Equatable, Sendable {
         self.expiresInSeconds = expiresInSeconds
         self.allowHostSSH = allowHostSSH
         self.hostSSHPort = hostSSHPort
+        self.allowLocalForwards = allowLocalForwards
+        self.localForwardPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
     }
 
     enum CodingKeys: String, CodingKey {
-        case nodeId, note, allowHostMetrics, allowHostPTY, subnetPolicy, maxUses, maxSessions, expiresInSeconds, allowHostSSH, hostSSHPort
+        case nodeId, note, allowHostMetrics, allowHostPTY, subnetPolicy, maxUses, maxSessions, expiresInSeconds
+        case allowHostSSH, hostSSHPort, allowLocalForwards, localForwardPorts
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -54,6 +61,11 @@ public struct MeshCreateShareRequest: Codable, Equatable, Sendable {
         if hostSSHPort != 0 {
             try c.encode(hostSSHPort, forKey: .hostSSHPort)
         }
+        try c.encode(allowLocalForwards, forKey: .allowLocalForwards)
+        let cleanPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
+        if !cleanPorts.isEmpty {
+            try c.encode(cleanPorts, forKey: .localForwardPorts)
+        }
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +80,10 @@ public struct MeshCreateShareRequest: Codable, Equatable, Sendable {
         expiresInSeconds = try c.decodeIfPresent(Int64.self, forKey: .expiresInSeconds) ?? 86_400
         allowHostSSH = try c.decodeIfPresent(Bool.self, forKey: .allowHostSSH) ?? false
         hostSSHPort = try c.decodeIfPresent(Int.self, forKey: .hostSSHPort) ?? 0
+        allowLocalForwards = try c.decodeIfPresent(Bool.self, forKey: .allowLocalForwards) ?? false
+        localForwardPorts = MeshLocalForwardPorts.sanitize(
+            try c.decodeIfPresent([Int].self, forKey: .localForwardPorts) ?? []
+        )
     }
 }
 
@@ -85,6 +101,8 @@ public struct MeshShareCodeInfo: Identifiable, Codable, Equatable, Sendable {
     public var subnetPolicy: MeshSubnetPolicy
     public var allowHostSSH: Bool
     public var hostSSHPort: Int
+    public var allowLocalForwards: Bool
+    public var localForwardPorts: [Int]
     public var maxUses: Int
     public var usedCount: Int
     public var maxSessions: Int
@@ -105,6 +123,8 @@ public struct MeshShareCodeInfo: Identifiable, Codable, Equatable, Sendable {
                 subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
                 allowHostSSH: Bool = false,
                 hostSSHPort: Int = 0,
+                allowLocalForwards: Bool = false,
+                localForwardPorts: [Int] = [],
                 maxUses: Int = 0,
                 usedCount: Int = 0,
                 maxSessions: Int = 0,
@@ -124,6 +144,8 @@ public struct MeshShareCodeInfo: Identifiable, Codable, Equatable, Sendable {
         self.subnetPolicy = subnetPolicy
         self.allowHostSSH = allowHostSSH
         self.hostSSHPort = hostSSHPort
+        self.allowLocalForwards = allowLocalForwards
+        self.localForwardPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
         self.maxUses = maxUses
         self.usedCount = usedCount
         self.maxSessions = maxSessions
@@ -134,7 +156,8 @@ public struct MeshShareCodeInfo: Identifiable, Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, code, shareUrl, nodeId, nodeName, ownerUserId, ownerUsername, note
-        case allowHostMetrics, allowHostPTY, subnetPolicy, allowHostSSH, hostSSHPort, maxUses, usedCount, maxSessions
+        case allowHostMetrics, allowHostPTY, subnetPolicy, allowHostSSH, hostSSHPort
+        case allowLocalForwards, localForwardPorts, maxUses, usedCount, maxSessions
         case expiresAt, revokedAt, createdAt
     }
 
@@ -153,6 +176,10 @@ public struct MeshShareCodeInfo: Identifiable, Codable, Equatable, Sendable {
         subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
         allowHostSSH = try c.decodeIfPresent(Bool.self, forKey: .allowHostSSH) ?? false
         hostSSHPort = try c.decodeIfPresent(Int.self, forKey: .hostSSHPort) ?? 0
+        allowLocalForwards = try c.decodeIfPresent(Bool.self, forKey: .allowLocalForwards) ?? false
+        localForwardPorts = MeshLocalForwardPorts.sanitize(
+            try c.decodeIfPresent([Int].self, forKey: .localForwardPorts) ?? []
+        )
         maxUses = try c.decodeIfPresent(Int.self, forKey: .maxUses) ?? 0
         usedCount = try c.decodeIfPresent(Int.self, forKey: .usedCount) ?? 0
         maxSessions = try c.decodeIfPresent(Int.self, forKey: .maxSessions) ?? 0
@@ -177,6 +204,8 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
     public var subnetPolicy: MeshSubnetPolicy
     public var allowHostSSH: Bool
     public var hostSSHPort: Int
+    public var allowLocalForwards: Bool
+    public var localForwardPorts: [Int]
     public var maxSessions: Int
     public var usedSessions: Int
     public var expiresAt: Date?
@@ -198,6 +227,8 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
                 subnetPolicy: MeshSubnetPolicy = MeshSubnetPolicy(),
                 allowHostSSH: Bool = false,
                 hostSSHPort: Int = 0,
+                allowLocalForwards: Bool = false,
+                localForwardPorts: [Int] = [],
                 maxSessions: Int = 0,
                 usedSessions: Int = 0,
                 expiresAt: Date? = nil,
@@ -218,6 +249,8 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
         self.subnetPolicy = subnetPolicy
         self.allowHostSSH = allowHostSSH
         self.hostSSHPort = hostSSHPort
+        self.allowLocalForwards = allowLocalForwards
+        self.localForwardPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
         self.maxSessions = maxSessions
         self.usedSessions = usedSessions
         self.expiresAt = expiresAt
@@ -229,6 +262,7 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, shareCodeId, code, nodeId, nodeName, ownerUserId, ownerUsername
         case granteeUserId, granteeUsername, allowHostMetrics, allowHostPTY, subnetPolicy, allowHostSSH, hostSSHPort
+        case allowLocalForwards, localForwardPorts
         case maxSessions, usedSessions, expiresAt, revokedAt, grantTicket, createdAt
     }
 
@@ -248,6 +282,10 @@ public struct MeshShareGrantInfo: Identifiable, Codable, Equatable, Sendable {
         subnetPolicy = try c.decodeIfPresent(MeshSubnetPolicy.self, forKey: .subnetPolicy) ?? MeshSubnetPolicy()
         allowHostSSH = try c.decodeIfPresent(Bool.self, forKey: .allowHostSSH) ?? false
         hostSSHPort = try c.decodeIfPresent(Int.self, forKey: .hostSSHPort) ?? 0
+        allowLocalForwards = try c.decodeIfPresent(Bool.self, forKey: .allowLocalForwards) ?? false
+        localForwardPorts = MeshLocalForwardPorts.sanitize(
+            try c.decodeIfPresent([Int].self, forKey: .localForwardPorts) ?? []
+        )
         maxSessions = try c.decodeIfPresent(Int.self, forKey: .maxSessions) ?? 0
         usedSessions = try c.decodeIfPresent(Int.self, forKey: .usedSessions) ?? 0
         expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)

@@ -233,14 +233,18 @@ func TestMagicSockDiscoWorkerOffloadDoesNotBlockQUIC(t *testing.T) {
 
 func TestDirectQUICConfigDisablesPMTUD(t *testing.T) {
 	directCfg := directQUICConfig()
-	if !directCfg.DisablePathMTUDiscovery {
-		t.Fatal("expected directQUICConfig().DisablePathMTUDiscovery == true to prevent non-OOB PMTUD blackholes")
+	if directCfg.DisablePathMTUDiscovery {
+		t.Fatal("expected directQUICConfig().DisablePathMTUDiscovery == false now that MagicSock implements OOBCapablePacketConn + DF")
 	}
 	if directCfg.InitialPacketSize != 1200 {
 		t.Fatalf("expected directQUICConfig().InitialPacketSize == 1200, got %d", directCfg.InitialPacketSize)
 	}
-	if !defaultQUICConfig().DisablePathMTUDiscovery {
-		t.Fatal("expected defaultQUICConfig().DisablePathMTUDiscovery == true")
+	relayCfg := relayQUICConfig()
+	if !relayCfg.DisablePathMTUDiscovery {
+		t.Fatal("expected relayQUICConfig().DisablePathMTUDiscovery == true to prevent SMUR/Relay PMTUD blackholes")
+	}
+	if relayCfg.InitialPacketSize != 1200 {
+		t.Fatalf("expected relayQUICConfig().InitialPacketSize == 1200, got %d", relayCfg.InitialPacketSize)
 	}
 }
 

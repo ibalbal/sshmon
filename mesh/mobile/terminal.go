@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sshmon/mesh/proto"
@@ -18,18 +19,22 @@ type TerminalSession struct {
 	writeFn  func([]byte) (int, error)
 	resizeFn func(cols, rows int) error
 	closeFn  func() error
+	detachFn func() error
 
-	mu           sync.Mutex
-	cond         *sync.Cond
-	buf          bytes.Buffer
-	linkType     proto.LinkType
-	onLinkChange func(proto.LinkType)
-	wakeSeq      uint64
-	closed       bool
-	exited       bool
-	exitCode     int
-	streamErr    error
-	closeOnce    sync.Once
+	mu            sync.Mutex
+	cond          *sync.Cond
+	buf           bytes.Buffer
+	linkType      proto.LinkType
+	onLinkChange  func(proto.LinkType)
+	ptySessionID  string
+	resumed       bool
+	receivedBytes atomic.Uint64
+	wakeSeq       uint64
+	closed        bool
+	exited        bool
+	exitCode      int
+	streamErr     error
+	closeOnce     sync.Once
 }
 
 func NewTerminalSession(
@@ -75,6 +80,41 @@ func (ts *TerminalSession) SetOnLinkChange(fn func(proto.LinkType)) proto.LinkTy
 	cur := ts.linkType
 	ts.mu.Unlock()
 	return cur
+}
+
+// SetPTYSessionMetadata records persistent Mesh PEER_PTY session identity and resume state.
+func (ts *TerminalSession) SetPTYSessionMetadata(sessionID string, resumed bool, initialOffset uint64) {
+	ts.mu.Lock()
+	ts.ptySessionID = sessionID
+	ts.resumed = resumed
+	ts.mu.Unlock()
+	ts.receivedBytes.Store(initialOffset)
+}
+
+func (ts *TerminalSession) PTYSessionID() string {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.ptySessionID
+}
+
+func (ts *TerminalSession) Resumed() bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.resumed
+}
+
+func (ts *TerminalSession) ReceivedBytes() uint64 {
+	return ts.receivedBytes.Load()
+}
+
+func (ts *TerminalSession) SetReceivedBytes(offset uint64) {
+	ts.receivedBytes.Store(offset)
+}
+
+func (ts *TerminalSession) SetDetachFunc(fn func() error) {
+	ts.mu.Lock()
+	ts.detachFn = fn
+	ts.mu.Unlock()
 }
 
 // Wake interrupts any blocked ReadChunk call immediately so pending metadata events can be delivered at 0ms.
@@ -209,6 +249,26 @@ func (ts *TerminalSession) Close() error {
 		ts.mu.Unlock()
 		if ts.closeFn != nil {
 			err = ts.closeFn()
+		}
+	})
+	return err
+}
+
+// Detach closes the local stream leg without sending PTYFrameClose so the remote 12h
+// managedPTYSession stays alive for future reattachment.
+func (ts *TerminalSession) Detach() error {
+	var err error
+	ts.closeOnce.Do(func() {
+		ts.mu.Lock()
+		ts.closed = true
+		fn := ts.detachFn
+		fallback := ts.closeFn
+		ts.cond.Broadcast()
+		ts.mu.Unlock()
+		if fn != nil {
+			err = fn()
+		} else if fallback != nil {
+			err = fallback()
 		}
 	})
 	return err

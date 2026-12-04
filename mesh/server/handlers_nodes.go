@@ -191,9 +191,18 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		writeError(w, http.StatusBadRequest, portErr.Error())
 		return
 	}
+	normLocalFwdPorts, fwdErr := proto.NormalizeLocalForwardPorts(req.Policy.LocalForwardPorts)
+	if fwdErr != nil {
+		writeError(w, http.StatusBadRequest, fwdErr.Error())
+		return
+	}
 	sanitizedHostSSHUser := ""
 	if req.Policy.AllowHostSSH {
 		sanitizedHostSSHUser = proto.SanitizeHostSSHUser(req.Policy.HostSSHUser)
+	}
+	homeRelayID := strings.TrimSpace(req.HomeRelayID)
+	if len(homeRelayID) > 64 {
+		homeRelayID = ""
 	}
 	requireApproval := s.effectiveRequireNodeApproval(user)
 
@@ -221,18 +230,19 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				if reqSubnetMode == "" {
 					reqSubnetMode = proto.SubnetNone
 				}
-				if req.Policy.AllowHostPTY || req.Policy.AllowHostSSH || req.Policy.ActAsConnector || reqSubnetMode != proto.SubnetNone {
-					writeError(w, http.StatusForbidden, "安全拦截：节点密钥轮换时禁止开启终端、本机 SSH 或内网转发权限，请完成注册后在本机重新授权")
+				if req.Policy.AllowHostPTY || req.Policy.AllowHostSSH || req.Policy.AllowLocalForwards || len(normLocalFwdPorts) > 0 || req.Policy.ActAsConnector || reqSubnetMode != proto.SubnetNone {
+					writeError(w, http.StatusForbidden, "安全拦截：节点密钥轮换时禁止开启终端、本机 SSH、端口暴露或内网转发权限，请完成注册后在本机重新授权")
 					return
 				}
 			} else if existing.KeyVerified && !keyVerified {
 				// If the node previously proved key ownership, any re-registration updating policy must also prove key ownership!
 				escalatesPTY := req.Policy.AllowHostPTY && !existing.AllowHostPTY
 				escalatesHostSSH := proto.HostSSHPolicyEscalates(existing.AllowHostSSH, existing.HostSSHPort, req.Policy.AllowHostSSH, req.Policy.HostSSHPort)
+				escalatesLocalFwd := proto.LocalForwardPolicyEscalates(existing.AllowLocalForwards, existing.LocalForwardPorts(), req.Policy.AllowLocalForwards, normLocalFwdPorts)
 				escalatesConn := (req.Policy.ActAsConnector && !existing.ActAsConnector) ||
 					(req.Policy.ActAsConnector && subnetPolicyEscalates(existing.SubnetPolicy(), req.Policy.SubnetPolicy))
-				if escalatesPTY || escalatesHostSSH || escalatesConn {
-					writeError(w, http.StatusForbidden, "安全拦截：未携带本机私钥签名的请求禁止开启终端、本机 SSH 或内网转发权限")
+				if escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesConn {
+					writeError(w, http.StatusForbidden, "安全拦截：未携带本机私钥签名的请求禁止开启终端、本机 SSH、端口暴露或内网转发权限")
 					return
 				}
 			}
@@ -261,6 +271,9 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 			if req.NATType != "" {
 				existing.NATType = string(req.NATType)
 			}
+			if homeRelayID != "" {
+				existing.HomeRelayID = homeRelayID
+			}
 			if req.Endpoints != nil {
 				existing.SetEndpoints(req.Endpoints)
 			}
@@ -273,6 +286,8 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				existing.AllowHostSSH = false
 				existing.HostSSHPort = proto.DefaultHostSSHPort
 				existing.HostSSHUser = ""
+				existing.AllowLocalForwards = false
+				existing.SetLocalForwardPorts(nil)
 				existing.ActAsConnector = false
 				existing.SetSubnetPolicy(proto.SubnetPolicy{Mode: proto.SubnetNone})
 			} else {
@@ -289,6 +304,10 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 					}
 				} else {
 					existing.HostSSHUser = ""
+				}
+				existing.AllowLocalForwards = req.Policy.AllowLocalForwards
+				if keyVerified || req.Policy.AllowLocalForwards || len(normLocalFwdPorts) > 0 || !existing.KeyVerified {
+					existing.SetLocalForwardPorts(normLocalFwdPorts)
 				}
 				existing.ActAsConnector = req.Policy.ActAsConnector
 				existing.SetSubnetPolicy(req.Policy.SubnetPolicy)
@@ -309,6 +328,10 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 			} else if autoApproved {
 				s.relay.InvalidateAuthCache()
 				s.signal.invalidatePunchCache(existing.ID)
+				s.signal.SetNodePendingApproval(existing.ID, false)
+				if s.udpRelay != nil {
+					s.udpRelay.InvalidateNodeMeta(existing.ID)
+				}
 			}
 
 			retiredCount := 0
@@ -360,30 +383,33 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 	}
 
 	node := NodeModel{
-		ID:               nodeID,
-		OwnerUserID:      user.ID,
-		MachineID:        storedMachineID,
-		Name:             name,
-		Hostname:         strings.TrimSpace(req.Hostname),
-		OSType:           strings.TrimSpace(req.OSType),
-		Version:          strings.TrimSpace(req.Version),
-		PublicKey:        canonicalPub,
-		KeyVerified:      keyVerified,
-		PendingApproval:  pendingApproval,
-		NATType:          nat,
-		Online:           false,
-		AllowHostMetrics: req.Policy.AllowHostMetrics,
-		AllowHostPTY:     req.Policy.AllowHostPTY,
-		AllowHostSSH:     req.Policy.AllowHostSSH,
-		HostSSHPort:      normHostSSHPort,
-		HostSSHUser:      sanitizedHostSSHUser,
-		ActAsConnector:   req.Policy.ActAsConnector,
-		LastSeenAt:       now,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		ID:                 nodeID,
+		OwnerUserID:        user.ID,
+		MachineID:          storedMachineID,
+		Name:               name,
+		Hostname:           strings.TrimSpace(req.Hostname),
+		OSType:             strings.TrimSpace(req.OSType),
+		Version:            strings.TrimSpace(req.Version),
+		PublicKey:          canonicalPub,
+		KeyVerified:        keyVerified,
+		PendingApproval:    pendingApproval,
+		NATType:            nat,
+		HomeRelayID:        homeRelayID,
+		Online:             false,
+		AllowHostMetrics:   req.Policy.AllowHostMetrics,
+		AllowHostPTY:       req.Policy.AllowHostPTY,
+		AllowHostSSH:       req.Policy.AllowHostSSH,
+		HostSSHPort:        normHostSSHPort,
+		HostSSHUser:        sanitizedHostSSHUser,
+		AllowLocalForwards: req.Policy.AllowLocalForwards,
+		ActAsConnector:     req.Policy.ActAsConnector,
+		LastSeenAt:         now,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	node.SetEndpoints(req.Endpoints)
 	node.SetLANSubnets(req.LANSubnets)
+	node.SetLocalForwardPorts(normLocalFwdPorts)
 	node.SetSubnetPolicy(req.Policy.SubnetPolicy)
 
 	if err := s.db.Create(&node).Error; err != nil {
@@ -455,8 +481,15 @@ func (s *Server) handleApproveNode(w http.ResponseWriter, r *http.Request, user 
 
 	s.relay.InvalidateAuthCache()
 	s.signal.invalidatePunchCache(node.ID)
+	s.signal.SetNodePendingApproval(node.ID, node.PendingApproval)
+	if s.udpRelay != nil {
+		s.udpRelay.InvalidateNodeMeta(node.ID)
+	}
 	if node.PendingApproval {
 		s.relay.DisconnectNode(node.ID)
+		if s.signal.IsOnline(node.ID) {
+			s.signal.SendToNode(node.ID, s.buildPeersSnapshotEnvelope(node.ID, node.OwnerUserID, true, now))
+		}
 	}
 	s.broadcastOwnerPeersSnapshot(node.OwnerUserID)
 	s.broadcastPeerUpdate(node.ID)
@@ -493,13 +526,19 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, portErr.Error())
 		return
 	}
+	normLocalFwdPorts, fwdErr := proto.NormalizeLocalForwardPorts(req.LocalForwardPorts)
+	if fwdErr != nil {
+		writeError(w, http.StatusBadRequest, fwdErr.Error())
+		return
+	}
 
 	now := time.Now().UTC()
 	escalatesPTY := req.AllowHostPTY && !node.AllowHostPTY
 	escalatesHostSSH := proto.HostSSHPolicyEscalates(node.AllowHostSSH, node.HostSSHPort, req.AllowHostSSH, req.HostSSHPort)
+	escalatesLocalFwd := proto.LocalForwardPolicyEscalates(node.AllowLocalForwards, node.LocalForwardPorts(), req.AllowLocalForwards, normLocalFwdPorts)
 	escalatesConnector := (req.ActAsConnector && !node.ActAsConnector) ||
 		(req.ActAsConnector && subnetPolicyEscalates(node.SubnetPolicy(), req.SubnetPolicy))
-	escalates := escalatesPTY || escalatesHostSSH || escalatesConnector
+	escalates := escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesConnector
 
 	var verifiedSig string
 	var verifiedSignedAt int64
@@ -550,6 +589,11 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 		}
 	} else {
 		node.HostSSHUser = ""
+	}
+	node.AllowLocalForwards = req.AllowLocalForwards
+	// Preserve existing LocalForwardPorts on unsigned remote emergency kill-switch when localForwardPorts is omitted.
+	if verifiedSig != "" || req.AllowLocalForwards || len(normLocalFwdPorts) > 0 || !node.KeyVerified {
+		node.SetLocalForwardPorts(normLocalFwdPorts)
 	}
 	node.ActAsConnector = req.ActAsConnector
 	node.SetSubnetPolicy(req.SubnetPolicy)

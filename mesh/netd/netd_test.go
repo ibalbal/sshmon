@@ -153,19 +153,21 @@ func newTestPeerPair(t *testing.T, metricsInterval time.Duration) (*Daemon, *Dae
 	sockB := filepath.Join(baseDir, "sock-b", "control.sock")
 
 	peerA, err := NewDaemon(Config{
-		StateDir:        stateA,
-		ControlSocket:   sockA,
-		UDPPort:         0,
-		MetricsInterval: metricsInterval,
+		StateDir:         stateA,
+		ControlSocket:    sockA,
+		UDPPort:          0,
+		LANMulticastPort: -1,
+		MetricsInterval:  metricsInterval,
 	})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}
 	peerB, err := NewDaemon(Config{
-		StateDir:        stateB,
-		ControlSocket:   sockB,
-		UDPPort:         0,
-		MetricsInterval: metricsInterval,
+		StateDir:         stateB,
+		ControlSocket:    sockB,
+		UDPPort:          0,
+		LANMulticastPort: -1,
+		MetricsInterval:  metricsInterval,
 	})
 	if err != nil {
 		_ = peerA.Close()

@@ -58,8 +58,34 @@ const (
 	StreamPeerSFTP    StreamKind = "PEER_SFTP"
 	StreamHostSSH     StreamKind = "HOST_SSH"
 	StreamSubnetTCP   StreamKind = "SUBNET_TCP"
+	StreamLocalPort   StreamKind = "STREAM_LOCAL_PORT"
 	StreamPingDiag    StreamKind = "PING_DIAG"
 )
+
+// RelayRegion advertises one regional SMUR UDP / WSS relay endpoint managed by sshmon-server.
+type RelayRegion struct {
+	ID           string `json:"id"`
+	Name         string `json:"name,omitempty"`
+	Host         string `json:"host,omitempty"`
+	UDPRelayPort int    `json:"udpRelayPort,omitempty"`
+	WSSURL       string `json:"wssUrl,omitempty"`
+}
+
+// LocalForwardStatus describes one daemon-managed local loopback port forward (`127.0.0.1:<localPort> -> peer 127.0.0.1:<remotePort>`).
+type LocalForwardStatus struct {
+	ID                string    `json:"id"`
+	PeerNodeID        string    `json:"peerNodeId"`
+	LocalPort         int       `json:"localPort"`
+	RemotePort        int       `json:"remotePort"`
+	BindAddr          string    `json:"bindAddr"`
+	LocalURL          string    `json:"localUrl"`
+	ActiveConnections int       `json:"activeConnections"`
+	BytesTX           int64     `json:"bytesTx"`
+	BytesRX           int64     `json:"bytesRx"`
+	LinkType          LinkType  `json:"linkType,omitempty"`
+	LastError         string    `json:"lastError,omitempty"`
+	CreatedAt         time.Time `json:"createdAt"`
+}
 
 const DefaultHostSSHPort = 22
 
@@ -177,15 +203,17 @@ type SubnetPolicy struct {
 }
 
 type NodeSelfPolicy struct {
-	AllowHostMetrics bool         `json:"allowHostMetrics"`
-	AllowHostPTY     bool         `json:"allowHostPTY"`
-	AllowHostSSH     bool         `json:"allowHostSSH"`
-	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
-	HostSSHUser      string       `json:"hostSSHUser,omitempty"`
-	ActAsConnector   bool         `json:"actAsConnector"`
-	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
-	SignedAt         int64        `json:"signedAt,omitempty"`
-	Signature        string       `json:"signature,omitempty"`
+	AllowHostMetrics   bool         `json:"allowHostMetrics"`
+	AllowHostPTY       bool         `json:"allowHostPTY"`
+	AllowHostSSH       bool         `json:"allowHostSSH"`
+	HostSSHPort        int          `json:"hostSSHPort,omitempty"`
+	HostSSHUser        string       `json:"hostSSHUser,omitempty"`
+	AllowLocalForwards bool         `json:"allowLocalForwards"`
+	LocalForwardPorts  []int        `json:"localForwardPorts,omitempty"`
+	ActAsConnector     bool         `json:"actAsConnector"`
+	SubnetPolicy       SubnetPolicy `json:"subnetPolicy"`
+	SignedAt           int64        `json:"signedAt,omitempty"`
+	Signature          string       `json:"signature,omitempty"`
 }
 
 func (p NodeSelfPolicy) EffectiveHostSSHPort() int {
@@ -216,51 +244,55 @@ type NetPreferences struct {
 }
 
 type NodeInfo struct {
-	ID               string              `json:"id"`
-	OwnerUserID      string              `json:"ownerUserId"`
-	OwnerUsername    string              `json:"ownerUsername"`
-	Name             string              `json:"name"`
-	Hostname         string              `json:"hostname"`
-	OSType           string              `json:"osType"` // "darwin", "linux", "windows"
-	Version          string              `json:"version"`
-	PublicKey        string              `json:"publicKey"` // base64 raw Ed25519 (32 bytes)
-	KeyFingerprint   string              `json:"keyFingerprint,omitempty"`
-	KeyVerified      bool                `json:"keyVerified,omitempty"`
-	PendingApproval  bool                `json:"pendingApproval,omitempty"`
-	NATType          NATType             `json:"natType"`
-	Online           bool                `json:"online"`
-	Endpoints        []CandidateEndpoint `json:"endpoints,omitempty"`
-	LANSubnets       []string            `json:"lanSubnets,omitempty"` // auto-detected physical LAN CIDRs on node
-	AllowHostMetrics bool                `json:"allowHostMetrics"`
-	AllowHostPTY     bool                `json:"allowHostPTY"`
-	AllowHostSSH     bool                `json:"allowHostSSH"`
-	HostSSHPort      int                 `json:"hostSSHPort,omitempty"`
-	HostSSHUser      string              `json:"hostSSHUser,omitempty"`
-	ActAsConnector   bool                `json:"actAsConnector"`
-	SubnetPolicy     SubnetPolicy        `json:"subnetPolicy"`
-	PolicySignedAt   int64               `json:"policySignedAt,omitempty"`
-	PolicySignature  string              `json:"policySignature,omitempty"`
-	IsSharedWithMe   bool                `json:"isSharedWithMe,omitempty"`
-	GrantID          string              `json:"grantId,omitempty"`
-	GrantTicket      string              `json:"grantTicket,omitempty"` // signed ticket if shared
-	LastSeenAt       time.Time           `json:"lastSeenAt"`
-	CreatedAt        time.Time           `json:"createdAt"`
+	ID                 string              `json:"id"`
+	OwnerUserID        string              `json:"ownerUserId"`
+	OwnerUsername      string              `json:"ownerUsername"`
+	Name               string              `json:"name"`
+	Hostname           string              `json:"hostname"`
+	OSType             string              `json:"osType"` // "darwin", "linux", "windows"
+	Version            string              `json:"version"`
+	PublicKey          string              `json:"publicKey"` // base64 raw Ed25519 (32 bytes)
+	KeyFingerprint     string              `json:"keyFingerprint,omitempty"`
+	KeyVerified        bool                `json:"keyVerified,omitempty"`
+	PendingApproval    bool                `json:"pendingApproval,omitempty"`
+	NATType            NATType             `json:"natType"`
+	HomeRelayID        string              `json:"homeRelayId,omitempty"`
+	Online             bool                `json:"online"`
+	Endpoints          []CandidateEndpoint `json:"endpoints,omitempty"`
+	LANSubnets         []string            `json:"lanSubnets,omitempty"` // auto-detected physical LAN CIDRs on node
+	AllowHostMetrics   bool                `json:"allowHostMetrics"`
+	AllowHostPTY       bool                `json:"allowHostPTY"`
+	AllowHostSSH       bool                `json:"allowHostSSH"`
+	HostSSHPort        int                 `json:"hostSSHPort,omitempty"`
+	HostSSHUser        string              `json:"hostSSHUser,omitempty"`
+	AllowLocalForwards bool                `json:"allowLocalForwards"`
+	LocalForwardPorts  []int               `json:"localForwardPorts,omitempty"`
+	ActAsConnector     bool                `json:"actAsConnector"`
+	SubnetPolicy       SubnetPolicy        `json:"subnetPolicy"`
+	PolicySignedAt     int64               `json:"policySignedAt,omitempty"`
+	PolicySignature    string              `json:"policySignature,omitempty"`
+	IsSharedWithMe     bool                `json:"isSharedWithMe,omitempty"`
+	GrantID            string              `json:"grantId,omitempty"`
+	GrantTicket        string              `json:"grantTicket,omitempty"` // signed ticket if shared
+	LastSeenAt         time.Time           `json:"lastSeenAt"`
+	CreatedAt          time.Time           `json:"createdAt"`
 }
 
 type RegisterNodeRequest struct {
-	NodeID     string              `json:"nodeId,omitempty"`
-	MachineID  string              `json:"machineId,omitempty"`
-	Name       string              `json:"name"`
-	Hostname   string              `json:"hostname"`
-	OSType     string              `json:"osType"`
-	Version    string              `json:"version"`
-	PublicKey  string              `json:"publicKey"`
-	NATType    NATType             `json:"natType"`
-	Endpoints  []CandidateEndpoint `json:"endpoints,omitempty"`
-	LANSubnets []string            `json:"lanSubnets,omitempty"`
-	Policy     NodeSelfPolicy      `json:"policy"`
-	SignedAt   int64               `json:"signedAt,omitempty"`
-	Signature  string              `json:"signature,omitempty"`
+	NodeID      string              `json:"nodeId,omitempty"`
+	MachineID   string              `json:"machineId,omitempty"`
+	Name        string              `json:"name"`
+	Hostname    string              `json:"hostname"`
+	OSType      string              `json:"osType"`
+	Version     string              `json:"version"`
+	PublicKey   string              `json:"publicKey"`
+	NATType     NATType             `json:"natType"`
+	HomeRelayID string              `json:"homeRelayId,omitempty"`
+	Endpoints   []CandidateEndpoint `json:"endpoints,omitempty"`
+	LANSubnets  []string            `json:"lanSubnets,omitempty"`
+	Policy      NodeSelfPolicy      `json:"policy"`
+	SignedAt    int64               `json:"signedAt,omitempty"`
+	Signature   string              `json:"signature,omitempty"`
 }
 
 // PublicKeyFingerprint computes a compact SHA256 fingerprint ("SHA256:xxxxxxxxxxxx") for a 32-byte Ed25519 public key.
@@ -285,20 +317,26 @@ func PublicKeyFingerprint(pubB64 string) string {
 }
 
 type canonicalSelfPolicyPayload struct {
-	NodeID           string     `json:"nid"`
-	AllowHostMetrics bool       `json:"hm"`
-	AllowHostPTY     bool       `json:"hp"`
-	AllowHostSSH     bool       `json:"hs,omitempty"`
-	HostSSHPort      int        `json:"hsp,omitempty"`
-	ActAsConnector   bool       `json:"ac"`
-	Mode             SubnetMode `json:"sm"`
-	AllowedRules     []string   `json:"sr,omitempty"`
-	SignedAt         int64      `json:"iat"`
+	NodeID             string     `json:"nid"`
+	AllowHostMetrics   bool       `json:"hm"`
+	AllowHostPTY       bool       `json:"hp"`
+	AllowHostSSH       bool       `json:"hs,omitempty"`
+	HostSSHPort        int        `json:"hsp,omitempty"`
+	AllowLocalForwards bool       `json:"lf,omitempty"`
+	LocalForwardPorts  []int      `json:"lfp,omitempty"`
+	ActAsConnector     bool       `json:"ac"`
+	Mode               SubnetMode `json:"sm"`
+	AllowedRules       []string   `json:"sr,omitempty"`
+	SignedAt           int64      `json:"iat"`
 }
 
 func buildSelfPolicySignBytes(nodeID string, p NodeSelfPolicy, signedAt int64) ([]byte, error) {
 	if p.HostSSHPort < 0 || p.HostSSHPort > 65535 {
 		return nil, fmt.Errorf("invalid hostSSHPort %d", p.HostSSHPort)
+	}
+	normFwdPorts, err := NormalizeLocalForwardPorts(p.LocalForwardPorts)
+	if err != nil {
+		return nil, err
 	}
 	mode := p.SubnetPolicy.Mode
 	if mode == "" {
@@ -318,15 +356,17 @@ func buildSelfPolicySignBytes(nodeID string, p NodeSelfPolicy, signedAt int64) (
 		canonHostSSHPort = p.HostSSHPort
 	}
 	raw, err := json.Marshal(canonicalSelfPolicyPayload{
-		NodeID:           strings.TrimSpace(nodeID),
-		AllowHostMetrics: p.AllowHostMetrics,
-		AllowHostPTY:     p.AllowHostPTY,
-		AllowHostSSH:     p.AllowHostSSH,
-		HostSSHPort:      canonHostSSHPort,
-		ActAsConnector:   p.ActAsConnector,
-		Mode:             mode,
-		AllowedRules:     rules,
-		SignedAt:         signedAt,
+		NodeID:             strings.TrimSpace(nodeID),
+		AllowHostMetrics:   p.AllowHostMetrics,
+		AllowHostPTY:       p.AllowHostPTY,
+		AllowHostSSH:       p.AllowHostSSH,
+		HostSSHPort:        canonHostSSHPort,
+		AllowLocalForwards: p.AllowLocalForwards,
+		LocalForwardPorts:  normFwdPorts,
+		ActAsConnector:     p.ActAsConnector,
+		Mode:               mode,
+		AllowedRules:       rules,
+		SignedAt:           signedAt,
 	})
 	if err != nil {
 		return nil, err
@@ -448,38 +488,42 @@ func VerifyRegisterNodeRequest(req RegisterNodeRequest, pub ed25519.PublicKey, n
 }
 
 type CreateShareRequest struct {
-	NodeID           string       `json:"nodeId"`
-	Note             string       `json:"note"`
-	AllowHostMetrics bool         `json:"allowHostMetrics"`
-	AllowHostPTY     bool         `json:"allowHostPTY"`
-	AllowHostSSH     bool         `json:"allowHostSSH"`
-	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
-	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
-	MaxUses          int          `json:"maxUses"`          // 0 = unlimited redemptions
-	MaxSessions      int          `json:"maxSessions"`      // 0 = unlimited connections per grant
-	ExpiresInSeconds int64        `json:"expiresInSeconds"` // 0 = never expires
+	NodeID             string       `json:"nodeId"`
+	Note               string       `json:"note"`
+	AllowHostMetrics   bool         `json:"allowHostMetrics"`
+	AllowHostPTY       bool         `json:"allowHostPTY"`
+	AllowHostSSH       bool         `json:"allowHostSSH"`
+	HostSSHPort        int          `json:"hostSSHPort,omitempty"`
+	AllowLocalForwards bool         `json:"allowLocalForwards"`
+	LocalForwardPorts  []int        `json:"localForwardPorts,omitempty"`
+	SubnetPolicy       SubnetPolicy `json:"subnetPolicy"`
+	MaxUses            int          `json:"maxUses"`          // 0 = unlimited redemptions
+	MaxSessions        int          `json:"maxSessions"`      // 0 = unlimited connections per grant
+	ExpiresInSeconds   int64        `json:"expiresInSeconds"` // 0 = never expires
 }
 
 type ShareCodeInfo struct {
-	ID               string       `json:"id"`
-	Code             string       `json:"code"`      // e.g. SM-8K2P-9X4A
-	ShareURL         string       `json:"shareUrl"`  // sshmon://share/SM-8K2P-9X4A?server=...
-	NodeID           string       `json:"nodeId"`
-	NodeName         string       `json:"nodeName"`
-	OwnerUserID      string       `json:"ownerUserId"`
-	OwnerUsername    string       `json:"ownerUsername"`
-	Note             string       `json:"note"`
-	AllowHostMetrics bool         `json:"allowHostMetrics"`
-	AllowHostPTY     bool         `json:"allowHostPTY"`
-	AllowHostSSH     bool         `json:"allowHostSSH"`
-	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
-	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
-	MaxUses          int          `json:"maxUses"`
-	UsedCount        int          `json:"usedCount"`
-	MaxSessions      int          `json:"maxSessions"`
-	ExpiresAt        *time.Time   `json:"expiresAt,omitempty"`
-	RevokedAt        *time.Time   `json:"revokedAt,omitempty"`
-	CreatedAt        time.Time    `json:"createdAt"`
+	ID                 string       `json:"id"`
+	Code               string       `json:"code"`     // e.g. SM-8K2P-9X4A
+	ShareURL           string       `json:"shareUrl"` // sshmon://share/SM-8K2P-9X4A?server=...
+	NodeID             string       `json:"nodeId"`
+	NodeName           string       `json:"nodeName"`
+	OwnerUserID        string       `json:"ownerUserId"`
+	OwnerUsername      string       `json:"ownerUsername"`
+	Note               string       `json:"note"`
+	AllowHostMetrics   bool         `json:"allowHostMetrics"`
+	AllowHostPTY       bool         `json:"allowHostPTY"`
+	AllowHostSSH       bool         `json:"allowHostSSH"`
+	HostSSHPort        int          `json:"hostSSHPort,omitempty"`
+	AllowLocalForwards bool         `json:"allowLocalForwards"`
+	LocalForwardPorts  []int        `json:"localForwardPorts,omitempty"`
+	SubnetPolicy       SubnetPolicy `json:"subnetPolicy"`
+	MaxUses            int          `json:"maxUses"`
+	UsedCount          int          `json:"usedCount"`
+	MaxSessions        int          `json:"maxSessions"`
+	ExpiresAt          *time.Time   `json:"expiresAt,omitempty"`
+	RevokedAt          *time.Time   `json:"revokedAt,omitempty"`
+	CreatedAt          time.Time    `json:"createdAt"`
 }
 
 type RedeemShareRequest struct {
@@ -487,45 +531,49 @@ type RedeemShareRequest struct {
 }
 
 type ShareGrantInfo struct {
-	ID               string       `json:"id"`
-	ShareCodeID      string       `json:"shareCodeId"`
-	Code             string       `json:"code"`
-	NodeID           string       `json:"nodeId"`
-	NodeName         string       `json:"nodeName"`
-	OwnerUserID      string       `json:"ownerUserId"`
-	OwnerUsername    string       `json:"ownerUsername"`
-	GranteeUserID    string       `json:"granteeUserId"`
-	GranteeUsername  string       `json:"granteeUsername"`
-	AllowHostMetrics bool         `json:"allowHostMetrics"`
-	AllowHostPTY     bool         `json:"allowHostPTY"`
-	AllowHostSSH     bool         `json:"allowHostSSH"`
-	HostSSHPort      int          `json:"hostSSHPort,omitempty"`
-	SubnetPolicy     SubnetPolicy `json:"subnetPolicy"`
-	MaxSessions      int          `json:"maxSessions"`
-	UsedSessions     int          `json:"usedSessions"`
-	ExpiresAt        *time.Time   `json:"expiresAt,omitempty"`
-	RevokedAt        *time.Time   `json:"revokedAt,omitempty"`
-	GrantTicket      string       `json:"grantTicket,omitempty"`
-	CreatedAt        time.Time    `json:"createdAt"`
+	ID                 string       `json:"id"`
+	ShareCodeID        string       `json:"shareCodeId"`
+	Code               string       `json:"code"`
+	NodeID             string       `json:"nodeId"`
+	NodeName           string       `json:"nodeName"`
+	OwnerUserID        string       `json:"ownerUserId"`
+	OwnerUsername      string       `json:"ownerUsername"`
+	GranteeUserID      string       `json:"granteeUserId"`
+	GranteeUsername    string       `json:"granteeUsername"`
+	AllowHostMetrics   bool         `json:"allowHostMetrics"`
+	AllowHostPTY       bool         `json:"allowHostPTY"`
+	AllowHostSSH       bool         `json:"allowHostSSH"`
+	HostSSHPort        int          `json:"hostSSHPort,omitempty"`
+	AllowLocalForwards bool         `json:"allowLocalForwards"`
+	LocalForwardPorts  []int        `json:"localForwardPorts,omitempty"`
+	SubnetPolicy       SubnetPolicy `json:"subnetPolicy"`
+	MaxSessions        int          `json:"maxSessions"`
+	UsedSessions       int          `json:"usedSessions"`
+	ExpiresAt          *time.Time   `json:"expiresAt,omitempty"`
+	RevokedAt          *time.Time   `json:"revokedAt,omitempty"`
+	GrantTicket        string       `json:"grantTicket,omitempty"`
+	CreatedAt          time.Time    `json:"createdAt"`
 }
 
 // GrantTicketPayload is cryptographically signed by sshmon-server's Ed25519 private key
 // and verified locally by the target peer node on every cross-account stream open.
 type GrantTicketPayload struct {
-	GrantID          string       `json:"gid"`
-	ShareCodeID      string       `json:"sid"`
-	TargetNodeID     string       `json:"nid"`
-	OwnerUserID      string       `json:"oid"`
-	GranteeUserID    string       `json:"uid"`
-	AllowedPubKeys   []string     `json:"pks"` // base64 Ed25519 pubkeys of grantee's nodes
-	AllowHostMetrics bool         `json:"hm"`
-	AllowHostPTY     bool         `json:"hp"`
-	AllowHostSSH     bool         `json:"hs,omitempty"`
-	HostSSHPort      int          `json:"hsp,omitempty"`
-	SubnetPolicy     SubnetPolicy `json:"sp"`
-	MaxSessions      int          `json:"ms"`
-	IssuedAt         int64        `json:"iat"`
-	ExpiresAt        int64        `json:"exp"` // 0 = no expiry
+	GrantID            string       `json:"gid"`
+	ShareCodeID        string       `json:"sid"`
+	TargetNodeID       string       `json:"nid"`
+	OwnerUserID        string       `json:"oid"`
+	GranteeUserID      string       `json:"uid"`
+	AllowedPubKeys     []string     `json:"pks"` // base64 Ed25519 pubkeys of grantee's nodes
+	AllowHostMetrics   bool         `json:"hm"`
+	AllowHostPTY       bool         `json:"hp"`
+	AllowHostSSH       bool         `json:"hs,omitempty"`
+	HostSSHPort        int          `json:"hsp,omitempty"`
+	AllowLocalForwards bool         `json:"lf,omitempty"`
+	LocalForwardPorts  []int        `json:"lfp,omitempty"`
+	SubnetPolicy       SubnetPolicy `json:"sp"`
+	MaxSessions        int          `json:"ms"`
+	IssuedAt           int64        `json:"iat"`
+	ExpiresAt          int64        `json:"exp"` // 0 = no expiry
 }
 
 func SignGrantTicket(payload GrantTicketPayload, priv ed25519.PrivateKey) (string, error) {
@@ -589,6 +637,7 @@ type SignalEnvelope struct {
 	FromNodeID      string              `json:"fromNodeId,omitempty"`
 	ToNodeID        string              `json:"toNodeId,omitempty"`
 	NATType         NATType             `json:"natType,omitempty"`
+	HomeRelayID     string              `json:"homeRelayId,omitempty"`
 	Endpoints       []CandidateEndpoint `json:"endpoints,omitempty"`
 	LANSubnets      []string            `json:"lanSubnets,omitempty"`
 	Peers           []NodeInfo          `json:"peers,omitempty"`
@@ -599,6 +648,7 @@ type SignalEnvelope struct {
 	IntervalSeconds int                 `json:"intervalSeconds,omitempty"`
 	UDPRelayPort    int                 `json:"udpRelayPort,omitempty"`
 	UDPRelayToken   string              `json:"udpRelayToken,omitempty"`
+	RelayRegions    []RelayRegion       `json:"relayRegions,omitempty"`
 	Timestamp       int64               `json:"timestamp,omitempty"`
 }
 
@@ -606,24 +656,39 @@ type SignalEnvelope struct {
 type StreamOpenRequest struct {
 	Kind         StreamKind `json:"kind"`
 	Target       string     `json:"target,omitempty"`       // host:port for SUBNET_TCP
+	RemotePort   uint16     `json:"remotePort,omitempty"`   // loopback port for STREAM_LOCAL_PORT
 	Cols         uint16     `json:"cols,omitempty"`         // initial columns for PEER_PTY
 	Rows         uint16     `json:"rows,omitempty"`         // initial rows for PEER_PTY
 	Term         string     `json:"term,omitempty"`         // e.g. xterm-256color
-	SessionID    string     `json:"sessionId,omitempty"`    // optional persistent resumable PTY session ID
+	SessionID    string     `json:"sessionId,omitempty"`    // optional persistent resumable PTY/stream session ID
+	Resumable    bool       `json:"resumable,omitempty"`    // true when client requests framed ResumableStream layer
 	ResumeOffset uint64     `json:"resumeOffset,omitempty"` // byte offset already received by client
 	GrantTicket  string     `json:"grantTicket,omitempty"`  // required if cross-account
 	ClientTime   int64      `json:"clientTime,omitempty"`   // unix nano for PING_DIAG
 }
 
 type StreamOpenResponse struct {
-	OK            bool     `json:"ok"`
-	Error         string   `json:"error,omitempty"`
-	LinkType      LinkType `json:"linkType,omitempty"`
-	ServerTime    int64    `json:"serverTime,omitempty"`
-	Resumed       bool     `json:"resumed,omitempty"`       // true when reattached to an existing live PTY session
-	BaseOffset    uint64   `json:"baseOffset,omitempty"`    // earliest offset available in session replay ring
-	CurrentOffset uint64   `json:"currentOffset,omitempty"` // latest produced byte offset on remote PTY
+	OK               bool     `json:"ok"`
+	Error            string   `json:"error,omitempty"`
+	LinkType         LinkType `json:"linkType,omitempty"`
+	ServerTime       int64    `json:"serverTime,omitempty"`
+	Resumable        bool     `json:"resumable,omitempty"`        // true when server accepted framed ResumableStream layer
+	Resumed          bool     `json:"resumed,omitempty"`          // true when reattached to an existing live PTY/stream session
+	BaseOffset       uint64   `json:"baseOffset,omitempty"`       // earliest offset available in session replay ring
+	CurrentOffset    uint64   `json:"currentOffset,omitempty"`    // latest produced byte offset on remote session
+	ServerReadOffset uint64   `json:"serverReadOffset,omitempty"` // cumulative client->server bytes already committed on server
 }
+
+// ResumableStream frame types: 1 byte type + 4 byte big-endian length.
+const (
+	ResumableFrameData      byte = 1 // raw stream bytes
+	ResumableFrameAck       byte = 2 // 8-byte big-endian cumulative received byte offset
+	ResumableFrameHalfClose byte = 3 // 8-byte big-endian final byte offset before EOF/CloseWrite
+	ResumableFrameClose     byte = 4 // explicit session teardown
+	ResumableFramePing      byte = 5 // keepalive probe
+	ResumableFramePong      byte = 6 // keepalive ack
+	ResumableFrameMigrate   byte = 7 // graceful hot-migration leg switch
+)
 
 // PTYFrameHeader frames PEER_PTY stream messages: 1 byte type + 4 byte big-endian length.
 const (
@@ -682,23 +747,27 @@ type PeerRuntimeStatus struct {
 }
 
 type DaemonStatus struct {
-	Running         bool                `json:"running"`
-	Version         string              `json:"version,omitempty"`
-	PID             int                 `json:"pid,omitempty"`
-	LoggedIn        bool                `json:"loggedIn"`
-	ServerURL       string              `json:"serverUrl"`
-	SignalConnected bool                `json:"signalConnected"`
-	SelfNodeID      string              `json:"selfNodeId"`
-	SelfPublicKey   string              `json:"selfPublicKey"`
-	SelfNATType     NATType             `json:"selfNatType"`
-	SelfPolicy      NodeSelfPolicy      `json:"selfPolicy"`
-	NetPrefs        NetPreferences      `json:"netPrefs"`
-	PortMapStatus   string              `json:"portMapStatus,omitempty"`
-	UDPRelayActive  bool                `json:"udpRelayActive,omitempty"`
-	User            *UserInfo           `json:"user,omitempty"`
-	Peers           []PeerRuntimeStatus `json:"peers"`
-	MyShares        []ShareCodeInfo     `json:"myShares"`
-	ReceivedGrants  []ShareGrantInfo    `json:"receivedGrants"`
+	Running         bool                 `json:"running"`
+	Hibernated      bool                 `json:"hibernated,omitempty"`
+	Version         string               `json:"version,omitempty"`
+	PID             int                  `json:"pid,omitempty"`
+	LoggedIn        bool                 `json:"loggedIn"`
+	ServerURL       string               `json:"serverUrl"`
+	SignalConnected bool                 `json:"signalConnected"`
+	SelfNodeID      string               `json:"selfNodeId"`
+	SelfPublicKey   string               `json:"selfPublicKey"`
+	SelfNATType     NATType              `json:"selfNatType"`
+	HomeRelayID     string               `json:"homeRelayId,omitempty"`
+	RelayRegions    []RelayRegion        `json:"relayRegions,omitempty"`
+	SelfPolicy      NodeSelfPolicy       `json:"selfPolicy"`
+	NetPrefs        NetPreferences       `json:"netPrefs"`
+	PortMapStatus   string               `json:"portMapStatus,omitempty"`
+	UDPRelayActive  bool                 `json:"udpRelayActive,omitempty"`
+	User            *UserInfo            `json:"user,omitempty"`
+	Peers           []PeerRuntimeStatus  `json:"peers"`
+	MyShares        []ShareCodeInfo      `json:"myShares"`
+	ReceivedGrants  []ShareGrantInfo     `json:"receivedGrants"`
+	LocalForwards   []LocalForwardStatus `json:"localForwards,omitempty"`
 }
 
 // EpochMillis decodes JSON numbers represented as either integer or floating-point milliseconds

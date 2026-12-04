@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +103,8 @@ type rxPacket struct {
 	data    []byte
 	poolBuf *[]byte
 	addr    net.Addr
+	oob     [128]byte
+	oobLen  uint8
 }
 
 func (p *rxPacket) release() {
@@ -119,6 +119,7 @@ var auxSocketSeq atomic.Uint64
 type auxSocket struct {
 	id       uint64
 	conn     *net.UDPConn
+	owner    *MagicSock
 	ipv4Only bool
 	closed   chan struct{}
 	once     sync.Once
@@ -126,6 +127,7 @@ type auxSocket struct {
 }
 
 func newAuxSocket(conn *net.UDPConn) *auxSocket {
+	applyInteractiveUDPSocketOptions(conn)
 	a := &auxSocket{
 		id:       auxSocketSeq.Add(1),
 		conn:     conn,
@@ -164,9 +166,13 @@ func (a *auxSocket) packetAddr(udp *net.UDPAddr) auxUDPAddr {
 }
 
 func displayRemoteAddr(addr net.Addr) string {
-	switch a := addr.(type) {
-	case nil:
+	if addr == nil {
 		return ""
+	}
+	if nid, ok := extractRelayNodeID(addr); ok {
+		return "relay://" + nid
+	}
+	switch a := addr.(type) {
 	case auxUDPAddr:
 		if a.UDP != nil {
 			return a.UDP.String()
@@ -177,6 +183,14 @@ func displayRemoteAddr(addr net.Addr) string {
 			return a.UDP.String()
 		}
 		return ""
+	case *net.UDPAddr:
+		if a == nil {
+			return ""
+		}
+		if origZone, _, ok := decodeAuxZone(a.Zone); ok {
+			return (&net.UDPAddr{IP: a.IP, Port: a.Port, Zone: origZone}).String()
+		}
+		return a.String()
 	default:
 		return addr.String()
 	}
@@ -192,6 +206,14 @@ func auxSocketFromAddr(addr net.Addr) *auxSocket {
 		}
 	}
 	return nil
+}
+
+func (m *MagicSock) auxSocketFromAddr(addr net.Addr) *auxSocket {
+	if aux := auxSocketFromAddr(addr); aux != nil {
+		return aux
+	}
+	aux, _ := m.resolveAuxFromAddr(addr)
+	return aux
 }
 
 func (a *auxSocket) retain() bool {
@@ -223,6 +245,9 @@ func (a *auxSocket) forceClose() {
 		return
 	}
 	a.once.Do(func() {
+		if a.owner != nil {
+			a.owner.unregisterAuxSocket(a.id)
+		}
 		close(a.closed)
 		_ = a.conn.Close()
 	})
@@ -277,6 +302,8 @@ type MagicSock struct {
 	peerMu       sync.Mutex
 	peers        map[string]*peerDirectState
 	liveAuxConns map[*auxSocket]int
+	auxByIDMu    sync.RWMutex
+	auxByID      map[uint64]*auxSocket
 
 	relayMu            sync.Mutex
 	relayWriteM        sync.Mutex
@@ -286,12 +313,20 @@ type MagicSock struct {
 	relayDialer        *websocket.Dialer
 	relayAuthFn        RelayAuthProvider
 	relayWakeCh        chan struct{}
+	lazyRelayDial      atomic.Bool
 	lastRelayRxNs      atomic.Int64
 	udpRelayMu         sync.RWMutex
 	udpRelayAddr       *net.UDPAddr
 	udpRelayToken      [udpRelayTokenSize]byte
 	udpRelayHasToken   bool
+	udpRelayRegions    []*udpRelayRegionEndpoint
+	homeRelayID        string
+	peerRelayHints     map[string]string
+	onHomeRelayChanged func(regionID string, rtt time.Duration)
 	lastUDPRelayPongNs atomic.Int64
+	fragMu             sync.Mutex
+	fragAssembler      clientFragReassembler
+	fragSeq            atomic.Uint32
 
 	deadlineMu   sync.Mutex
 	readDeadline time.Time
@@ -652,77 +687,15 @@ func (m *MagicSock) Close() error {
 
 func (m *MagicSock) ReadFrom(p []byte) (int, net.Addr, error) {
 	m.readMu.Lock()
-	defer m.readMu.Unlock()
-
-	for {
-		select {
-		case <-m.closedCh:
-			return 0, nil, net.ErrClosed
-		default:
-		}
-
-		m.deadlineMu.Lock()
-		dl := m.readDeadline
-		m.deadlineMu.Unlock()
-
-		var timeoutCh <-chan time.Time
-		if !dl.IsZero() {
-			wait := time.Until(dl)
-			if wait <= 0 {
-				return 0, nil, os.ErrDeadlineExceeded
-			}
-			// Fast non-blocking drain before arming/resetting the deadline timer.
-			select {
-			case <-m.closedCh:
-				return 0, nil, net.ErrClosed
-			case pkt := <-m.incomingCh:
-				n := copy(p, pkt.data)
-				addr := pkt.addr
-				pkt.release()
-				return n, addr, nil
-			default:
-			}
-			if m.readTimer == nil {
-				m.readTimer = time.NewTimer(wait)
-			} else {
-				if !m.readTimer.Stop() {
-					select {
-					case <-m.readTimer.C:
-					default:
-					}
-				}
-				m.readTimer.Reset(wait)
-			}
-			timeoutCh = m.readTimer.C
-		}
-
-		stopActiveTimer := func() {
-			if timeoutCh != nil && m.readTimer != nil {
-				if !m.readTimer.Stop() {
-					select {
-					case <-m.readTimer.C:
-					default:
-					}
-				}
-			}
-		}
-
-		select {
-		case <-m.closedCh:
-			stopActiveTimer()
-			return 0, nil, net.ErrClosed
-		case pkt := <-m.incomingCh:
-			stopActiveTimer()
-			n := copy(p, pkt.data)
-			addr := pkt.addr
-			pkt.release()
-			return n, addr, nil
-		case <-timeoutCh:
-			return 0, nil, os.ErrDeadlineExceeded
-		case <-m.deadlineWake:
-			stopActiveTimer()
-		}
+	pkt, err := m.dequeuePacketLocked()
+	m.readMu.Unlock()
+	if err != nil {
+		return 0, nil, err
 	}
+	n := copy(p, pkt.data)
+	addr := pkt.addr
+	pkt.release()
+	return n, addr, nil
 }
 
 func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
@@ -732,35 +705,36 @@ func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
 	default:
 	}
 
+	if nodeID, ok := extractRelayNodeID(addr); ok {
+		if err := m.writeRelayPacket(nodeID, p); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
+	if aux, realUDP := m.resolveAuxFromAddr(addr); aux != nil || isAuxAddrType(addr) {
+		if aux == nil || realUDP == nil {
+			return 0, errors.New("invalid aux udp destination")
+		}
+		return aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(aux.ipv4Only, realUDP))
+	}
 	switch dst := addr.(type) {
-	case RelayAddr:
-		if err := m.writeRelayPacket(dst.NodeID, p); err != nil {
-			return 0, err
-		}
-		return len(p), nil
-	case *RelayAddr:
-		if err := m.writeRelayPacket(dst.NodeID, p); err != nil {
-			return 0, err
-		}
-		return len(p), nil
 	case *net.UDPAddr:
 		return m.writePrimaryUDP(p, dst)
-	case auxUDPAddr:
-		if dst.aux == nil || dst.UDP == nil {
-			return 0, errors.New("invalid aux udp destination")
-		}
-		return dst.aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(dst.aux.ipv4Only, dst.UDP))
-	case *auxUDPAddr:
-		if dst == nil || dst.aux == nil || dst.UDP == nil {
-			return 0, errors.New("invalid aux udp destination")
-		}
-		return dst.aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(dst.aux.ipv4Only, dst.UDP))
 	default:
 		ua, err := net.ResolveUDPAddr("udp", addr.String())
 		if err != nil {
 			return 0, fmt.Errorf("unsupported packet addr %T (%s): %w", addr, addr.String(), err)
 		}
 		return m.writePrimaryUDP(p, ua)
+	}
+}
+
+func isAuxAddrType(addr net.Addr) bool {
+	switch addr.(type) {
+	case auxUDPAddr, *auxUDPAddr:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -907,8 +881,9 @@ func udpAddrEqual(a, b *net.UDPAddr) bool {
 
 func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 	buf := make([]byte, 65535)
+	var oobScratch [128]byte
 	for {
-		n, src, err := conn.ReadFromUDP(buf)
+		n, oobn, src, err := readConnMsgUDP(conn, buf, oobScratch[:])
 		if err != nil {
 			select {
 			case <-m.closedCh:
@@ -995,8 +970,18 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 		if aux != nil {
 			pktAddr = auxUDPAddr{UDP: normSrc, aux: aux}
 		}
+		rp := rxPacket{data: pkt, poolBuf: poolBuf, addr: pktAddr}
+		if oobn > 0 {
+			keepOOB := oobScratch[:oobn]
+			if aux != nil || conn == m.udp6Conn {
+				keepOOB = filterNonPktInfoOOB(keepOOB)
+			}
+			if len(keepOOB) > 0 && len(keepOOB) <= len(rp.oob) {
+				rp.oobLen = uint8(copy(rp.oob[:], keepOOB))
+			}
+		}
 		select {
-		case m.incomingCh <- rxPacket{data: pkt, poolBuf: poolBuf, addr: pktAddr}:
+		case m.incomingCh <- rp:
 		case <-m.closedCh:
 			if poolBuf != nil {
 				rxPacketBufPool.Put(poolBuf)
@@ -1406,6 +1391,23 @@ func DiscoverLocalInterfacesDualPort(udp4Port, udp6Port int) (candidates []proto
 				if !seenSubnet[pfx] {
 					seenSubnet[pfx] = true
 					lanSubnets = append(lanSubnets, pfx)
+				}
+			} else if addr.Is6() && addr.IsPrivate() {
+				// RFC 4193 IPv6 Unique Local Address (fc00::/7) — Tier-0 LAN candidate & subnet
+				ep := net.JoinHostPort(addr.String(), port6Str)
+				if !seenCandidate[ep] {
+					seenCandidate[ep] = true
+					candidates = append(candidates, proto.CandidateEndpoint{
+						Addr: ep,
+						Kind: "lan",
+					})
+				}
+				if bits == 128 && ones > 0 {
+					pfx := netip.PrefixFrom(addr, ones).Masked().String()
+					if !seenSubnet[pfx] {
+						seenSubnet[pfx] = true
+						lanSubnets = append(lanSubnets, pfx)
+					}
 				}
 			} else if addr.Is6() && !addr.IsPrivate() {
 				hasPublicIPv6 = true
@@ -2090,12 +2092,15 @@ func (m *MagicSock) sleepWithCancel(ctx context.Context, d time.Duration) bool {
 func (m *MagicSock) runStaticPunchLoop(ctx context.Context, peerID string, targets []*net.UDPAddr) {
 	const maxRounds = 6
 	for round := 0; round < maxRounds; round++ {
-		if addr, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
-			tier := udpAddrTier(addr)
-			// Stop immediately on Tier-0 (LAN/local) verification even on round 0/1;
-			// stop on Tier-1 (IPv6) after round 0 gives LAN a chance; stop on Tier-2 (WAN) after round 2.
-			if tier == 0 || (tier == 1 && round >= 1) || round >= 2 {
-				return
+		if round > 0 {
+			if addr, _, ok := m.VerifiedUDPAddr(peerID, 5*time.Second); ok {
+				tier := udpAddrTier(addr)
+				// Always emit round 0 on an explicit StartPunch/punch_start so a peer that
+				// lost its direct mapping still receives an inbound PING (triggering reverse-PING),
+				// then stop immediately on round >= 1 once Tier-0/Tier-1/Tier-2 is verified.
+				if tier == 0 || (tier == 1 && round >= 1) || round >= 2 {
+					return
+				}
 			}
 		}
 		for _, dst := range targets {
@@ -2341,6 +2346,8 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 			}
 		}
 		aux := newAuxSocket(c)
+		aux.owner = m
+		m.registerAuxSocket(aux)
 		auxList = append(auxList, aux)
 		go m.readUDPLoop(c, aux)
 
@@ -2454,54 +2461,38 @@ func (m *MagicSock) ConfigureUDPRelay(serverURL string, port int, tokenB64 strin
 		m.clearUDPRelay()
 		return
 	}
-	rawTok, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(tokenB64))
-	if err != nil || len(rawTok) != udpRelayTokenSize {
-		return
-	}
-	u, err := url.Parse(strings.TrimSpace(serverURL))
-	if err != nil || u.Hostname() == "" {
-		return
-	}
-	rCtx, rCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	ua, err := resolveUDPAddrBypassTUN(rCtx, "udp4", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)), m.bypassTUN.Load())
-	rCancel()
-	if err != nil || ua == nil {
-		return
-	}
-	norm := canonicalizeUDPAddr(ua)
-
-	m.udpRelayMu.Lock()
-	addrChanged := m.udpRelayAddr == nil || !udpAddrEqual(m.udpRelayAddr, norm)
-	m.udpRelayAddr = norm
-	copy(m.udpRelayToken[:], rawTok)
-	m.udpRelayHasToken = true
-	if addrChanged {
-		m.lastUDPRelayPongNs.Store(0)
-	}
-	m.udpRelayMu.Unlock()
-
-	// Immediately register & probe UDP relay reachability
-	m.sendUDPRelayRegister()
+	m.ConfigureRelayRegions(serverURL, port, tokenB64, nil)
 }
 
 func (m *MagicSock) clearUDPRelay() {
 	m.udpRelayMu.Lock()
 	m.udpRelayAddr = nil
 	m.udpRelayHasToken = false
+	m.udpRelayRegions = nil
+	m.homeRelayID = ""
 	m.lastUDPRelayPongNs.Store(0)
 	m.udpRelayMu.Unlock()
 }
 
 // IsUDPRelayActive reports whether stateless UDP relay is configured and acknowledged a PONG recently.
 func (m *MagicSock) IsUDPRelayActive() bool {
+	nowNs := time.Now().UnixNano()
+	cutoff := nowNs - int64(udpRelayFreshWindow)
+
 	m.udpRelayMu.RLock()
+	for _, r := range m.udpRelayRegions {
+		if r.hasToken && r.udpAddr != nil && r.lastPongNs >= cutoff {
+			m.udpRelayMu.RUnlock()
+			return true
+		}
+	}
 	configured := m.udpRelayAddr != nil && m.udpRelayHasToken
 	m.udpRelayMu.RUnlock()
 	if !configured {
 		return false
 	}
 	last := m.lastUDPRelayPongNs.Load()
-	return last > 0 && time.Since(time.Unix(0, last)) <= udpRelayFreshWindow
+	return last >= cutoff
 }
 
 func (m *MagicSock) sendUDPRelayRegister() {
@@ -2509,96 +2500,206 @@ func (m *MagicSock) sendUDPRelayRegister() {
 	if selfID == "" || len(selfID) > relayHeaderSize {
 		return
 	}
-	m.udpRelayMu.RLock()
-	addr := m.udpRelayAddr
-	hasTok := m.udpRelayHasToken
-	tok := m.udpRelayToken
-	m.udpRelayMu.RUnlock()
-	if addr == nil || !hasTok {
-		return
+	type probeTarget struct {
+		ep   *udpRelayRegionEndpoint
+		addr *net.UDPAddr
+		tok  [udpRelayTokenSize]byte
 	}
-	var pkt [6 + relayHeaderSize + udpRelayTokenSize]byte
-	copy(pkt[0:4], udpRelayMagic)
-	pkt[4] = udpRelayVersion
-	pkt[5] = udpRelayTypeRegister
-	copy(pkt[6:6+relayHeaderSize], selfID)
-	copy(pkt[6+relayHeaderSize:], tok[:])
-	_, _ = m.writePrimaryUDPTracked(pkt[:], addr, true)
+	var targets []probeTarget
+
+	nowNs := time.Now().UnixNano()
+	m.udpRelayMu.Lock()
+	if len(m.udpRelayRegions) > 0 {
+		for _, r := range m.udpRelayRegions {
+			if r.hasToken && r.udpAddr != nil {
+				r.lastProbeSentNs = nowNs
+				targets = append(targets, probeTarget{ep: r, addr: r.udpAddr, tok: r.token})
+			}
+		}
+	} else if m.udpRelayAddr != nil && m.udpRelayHasToken {
+		targets = append(targets, probeTarget{addr: m.udpRelayAddr, tok: m.udpRelayToken})
+	}
+	m.udpRelayMu.Unlock()
+
+	for _, t := range targets {
+		var pkt [6 + relayHeaderSize + udpRelayTokenSize]byte
+		copy(pkt[0:4], udpRelayMagic)
+		pkt[4] = udpRelayVersion
+		pkt[5] = udpRelayTypeRegister
+		copy(pkt[6:6+relayHeaderSize], selfID)
+		copy(pkt[6+relayHeaderSize:], t.tok[:])
+		_, _ = m.writePrimaryUDPTracked(pkt[:], t.addr, true)
+	}
 }
 
 func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 	if len(pkt) < 6 {
 		return
 	}
-	m.udpRelayMu.RLock()
-	expected := m.udpRelayAddr
-	m.udpRelayMu.RUnlock()
-	if expected == nil || !udpAddrEqual(expected, canonicalizeUDPAddr(src)) {
+	normSrc := canonicalizeUDPAddr(src)
+	now := time.Now()
+	nowNs := now.UnixNano()
+	isPong := pkt[5] == udpRelayTypePong
+
+	var homeChangedID string
+	var homeChangedRTT time.Duration
+	var homeChangedFn func(string, time.Duration)
+	matched := false
+
+	m.udpRelayMu.Lock()
+	for _, r := range m.udpRelayRegions {
+		if r.udpAddr != nil && udpAddrEqual(r.udpAddr, normSrc) {
+			matched = true
+			r.lastPongNs = nowNs
+			if isPong && r.lastProbeSentNs > 0 && nowNs >= r.lastProbeSentNs {
+				rtt := nowNs - r.lastProbeSentNs
+				if rtt <= 0 {
+					rtt = 1
+				}
+				r.rttNs = rtt
+			}
+		}
+	}
+	if !matched && m.udpRelayAddr != nil && udpAddrEqual(m.udpRelayAddr, normSrc) {
+		matched = true
+	}
+	if matched && len(m.udpRelayRegions) > 0 {
+		if best := pickBestUDPRelayRegionLocked(m.udpRelayRegions, m.homeRelayID, nowNs); best != nil {
+			prevHome := m.homeRelayID
+			m.homeRelayID = best.id
+			m.udpRelayAddr = best.udpAddr
+			m.udpRelayToken = best.token
+			m.udpRelayHasToken = best.hasToken
+			if best.id != "" && best.id != prevHome && m.onHomeRelayChanged != nil {
+				homeChangedID = best.id
+				homeChangedRTT = time.Duration(best.rttNs)
+				homeChangedFn = m.onHomeRelayChanged
+			}
+		}
+	}
+	m.udpRelayMu.Unlock()
+
+	if !matched {
 		return
 	}
+	m.lastUDPRelayPongNs.Store(nowNs)
+	if homeChangedFn != nil {
+		go homeChangedFn(homeChangedID, homeChangedRTT)
+	}
+	// Once stateless SMUR UDP is healthy, close any idle WSS /relay fallback socket to save battery/FDs.
+	m.closeIdleWSSRelayIfUDPActive(nowNs)
+
 	switch pkt[5] {
 	case udpRelayTypePong:
-		m.lastUDPRelayPongNs.Store(time.Now().UnixNano())
+		return
+
 	case udpRelayTypeData:
 		if len(pkt) <= 6+relayHeaderSize {
 			return
 		}
-		m.lastUDPRelayPongNs.Store(time.Now().UnixNano())
 		srcNodeID := strings.TrimRight(string(pkt[6:6+relayHeaderSize]), "\x00 ")
 		if srcNodeID == "" || srcNodeID == m.getSelfNodeID() {
 			return
 		}
-		payloadLen := len(pkt) - (6 + relayHeaderSize)
-		var payload []byte
-		var poolBuf *[]byte
-		if payloadLen <= pooledPacketSize {
-			poolBuf = rxPacketBufPool.Get().(*[]byte)
-			payload = (*poolBuf)[:payloadLen]
-			copy(payload, pkt[6+relayHeaderSize:])
-		} else {
-			payload = make([]byte, payloadLen)
-			copy(payload, pkt[6+relayHeaderSize:])
+		m.deliverIncomingRelayPayload(srcNodeID, pkt[6+relayHeaderSize:])
+
+	case udpRelayTypeServerFrag:
+		const hdrLen = 6 + relayHeaderSize + 4
+		if len(pkt) <= hdrLen {
+			return
 		}
-		select {
-		case m.incomingCh <- rxPacket{data: payload, poolBuf: poolBuf, addr: RelayAddr{NodeID: srcNodeID}}:
-		case <-m.closedCh:
-			if poolBuf != nil {
-				rxPacketBufPool.Put(poolBuf)
-			}
-		default:
-			if poolBuf != nil {
-				rxPacketBufPool.Put(poolBuf)
-			}
+		srcNodeID := strings.TrimRight(string(pkt[6:6+relayHeaderSize]), "\x00 ")
+		if srcNodeID == "" || srcNodeID == m.getSelfNodeID() {
+			return
+		}
+		msgID := binary.BigEndian.Uint16(pkt[6+relayHeaderSize : 6+relayHeaderSize+2])
+		fragIdx := pkt[6+relayHeaderSize+2]
+		fragCnt := pkt[6+relayHeaderSize+3]
+		m.fragMu.Lock()
+		full := m.fragAssembler.push(srcNodeID, msgID, fragIdx, fragCnt, pkt[hdrLen:], now)
+		m.fragMu.Unlock()
+		if len(full) > 0 {
+			m.deliverIncomingRelayPayload(srcNodeID, full)
+		}
+	}
+}
+
+func (m *MagicSock) deliverIncomingRelayPayload(srcNodeID string, raw []byte) {
+	payloadLen := len(raw)
+	var payload []byte
+	var poolBuf *[]byte
+	if payloadLen <= pooledPacketSize {
+		poolBuf = rxPacketBufPool.Get().(*[]byte)
+		payload = (*poolBuf)[:payloadLen]
+		copy(payload, raw)
+	} else {
+		payload = make([]byte, payloadLen)
+		copy(payload, raw)
+	}
+	select {
+	case m.incomingCh <- rxPacket{data: payload, poolBuf: poolBuf, addr: RelayAddr{NodeID: srcNodeID}}:
+	case <-m.closedCh:
+		if poolBuf != nil {
+			rxPacketBufPool.Put(poolBuf)
+		}
+	default:
+		if poolBuf != nil {
+			rxPacketBufPool.Put(poolBuf)
 		}
 	}
 }
 
 func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool {
-	if !m.IsUDPRelayActive() {
-		return false
-	}
 	selfID := m.getSelfNodeID()
-	if selfID == "" || len(selfID) > relayHeaderSize || len(destNodeID) == 0 || len(destNodeID) > relayHeaderSize {
+	if selfID == "" || len(selfID) > relayHeaderSize || len(destNodeID) == 0 || len(destNodeID) > relayHeaderSize || len(payload) == 0 {
 		return false
 	}
-	m.udpRelayMu.RLock()
-	addr := m.udpRelayAddr
-	hasTok := m.udpRelayHasToken
-	tok := m.udpRelayToken
-	m.udpRelayMu.RUnlock()
-	if addr == nil || !hasTok {
+	addr, tok, ok := m.selectUDPRelayTarget(destNodeID)
+	if !ok || addr == nil {
 		return false
 	}
+
+	// Enforce <= 1120B inner SMUR payload cap so outer IPv4/IPv6 UDP stays <= 1274B (< 1280B MTU)
+	// across PPPoE, cellular GTP, WireGuard, and IPsec tunnels without IP fragmentation blackholes.
+	if len(payload) > udpRelayMaxInnerPayload {
+		fragCnt := (len(payload) + udpRelayMaxInnerPayload - 1) / udpRelayMaxInnerPayload
+		if fragCnt > udpRelayMaxFrags {
+			return false
+		}
+		msgID := uint16(m.fragSeq.Add(1))
+		chunkSize := (len(payload) + fragCnt - 1) / fragCnt
+		const fragHdrLen = 6 + relayHeaderSize + relayHeaderSize + udpRelayTokenSize + 4
+		offset := 0
+		for idx := 0; idx < fragCnt; idx++ {
+			end := offset + chunkSize
+			if end > len(payload) || idx == fragCnt-1 {
+				end = len(payload)
+			}
+			slice := payload[offset:end]
+			var stackBuf [fragHdrLen + udpRelayMaxInnerPayload]byte
+			frame := stackBuf[:fragHdrLen+len(slice)]
+			copy(frame[0:4], udpRelayMagic)
+			frame[4] = udpRelayVersion
+			frame[5] = udpRelayTypeClientFrag
+			copy(frame[6:6+relayHeaderSize], selfID)
+			copy(frame[6+relayHeaderSize:6+relayHeaderSize*2], destNodeID)
+			tokEnd := 6 + relayHeaderSize*2 + udpRelayTokenSize
+			copy(frame[6+relayHeaderSize*2:tokEnd], tok[:])
+			binary.BigEndian.PutUint16(frame[tokEnd:tokEnd+2], msgID)
+			frame[tokEnd+2] = byte(idx)
+			frame[tokEnd+3] = byte(fragCnt)
+			copy(frame[fragHdrLen:], slice)
+			if _, err := m.writePrimaryUDP(frame, addr); err != nil {
+				return false
+			}
+			offset = end
+		}
+		return true
+	}
+
 	const hdrLen = 6 + relayHeaderSize + relayHeaderSize + udpRelayTokenSize
-	var stackBuf [hdrLen + 1500]byte
-	var frame []byte
-	if hdrLen+len(payload) <= len(stackBuf) {
-		frame = stackBuf[:hdrLen+len(payload)]
-		// Zero nodeID header slots before copying
-		clear(frame[6 : 6+relayHeaderSize*2])
-	} else {
-		frame = make([]byte, hdrLen+len(payload))
-	}
+	var stackBuf [hdrLen + udpRelayMaxInnerPayload]byte
+	frame := stackBuf[:hdrLen+len(payload)]
 	copy(frame[0:4], udpRelayMagic)
 	frame[4] = udpRelayVersion
 	frame[5] = udpRelayTypeData
@@ -2613,6 +2714,42 @@ func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool 
 // ============================================================================
 // Encrypted Zero-Knowledge WebSocket Relay (/relay)
 // ============================================================================
+
+// SetLazyRelayDial enables on-demand WSS /relay dialing (used by pure-client mobile engines):
+// /relay WSS is never dialed in the background and is opened strictly when SMUR UDP is unavailable
+// and an outbound packet actually targets RelayAddr.
+func (m *MagicSock) SetLazyRelayDial(lazy bool) {
+	m.lazyRelayDial.Store(lazy)
+	if lazy {
+		m.closeIdleWSSRelayIfUDPActive(time.Now().UnixNano())
+	} else {
+		m.wakeRelayLoop()
+	}
+}
+
+// IsWSSRelayConnected reports whether a fallback /relay WebSocket connection is currently open.
+func (m *MagicSock) IsWSSRelayConnected() bool {
+	m.relayMu.Lock()
+	defer m.relayMu.Unlock()
+	return m.relayConn != nil
+}
+
+func (m *MagicSock) closeIdleWSSRelayIfUDPActive(nowNs int64) {
+	if !m.IsUDPRelayActive() {
+		return
+	}
+	lastRx := m.lastRelayRxNs.Load()
+	if lastRx > 0 && time.Duration(nowNs-lastRx) < 15*time.Second {
+		return
+	}
+	m.relayMu.Lock()
+	conn := m.relayConn
+	m.relayConn = nil
+	m.relayMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
 
 func toWebSocketURL(serverURL, pathPath string, query url.Values) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(serverURL))
@@ -2652,7 +2789,8 @@ func (m *MagicSock) ConfigureRelay(serverURL, accessToken, selfNodeID string) {
 		old = m.relayConn
 		m.relayConn = nil
 	}
-	needConnect := serverURL != "" && accessToken != "" && selfNodeID != "" && m.relayConn == nil
+	needConnect := serverURL != "" && accessToken != "" && selfNodeID != "" && m.relayConn == nil &&
+		!m.lazyRelayDial.Load() && !m.IsUDPRelayActive()
 	m.relayMu.Unlock()
 
 	if old != nil {
@@ -2663,21 +2801,26 @@ func (m *MagicSock) ConfigureRelay(serverURL, accessToken, selfNodeID string) {
 	}
 }
 
-// WakeRelay immediately triggers a /relay check or reconnect (e.g. when a peer sends punch_start).
+// WakeRelay immediately triggers a /relay check or reconnect when SMUR UDP is unavailable (e.g. punch_start).
 func (m *MagicSock) WakeRelay() {
-	if !m.HasRelay() {
+	if !m.HasRelay() || m.lazyRelayDial.Load() || m.IsUDPRelayActive() {
 		return
 	}
 	m.wakeRelayLoop()
 	go func() {
-		_, _ = m.ensureRelayConnected()
+		if !m.lazyRelayDial.Load() && !m.IsUDPRelayActive() {
+			_, _ = m.ensureRelayConnected()
+		}
 	}()
 }
 
-// ForceReconnectRelay drops a potentially stale /relay socket and establishes a fresh one immediately.
-// If the shared /relay WebSocket had healthy inbound traffic within the last 10s, keep it intact so
-// one peer's transient dial error never kicks another peer's active relay session.
+// ForceReconnectRelay drops a potentially stale /relay socket and establishes a fresh one immediately
+// if SMUR UDP is not active.
 func (m *MagicSock) ForceReconnectRelay() {
+	if m.IsUDPRelayActive() {
+		m.sendUDPRelayRegister()
+		return
+	}
 	lastRx := m.lastRelayRxNs.Load()
 	if lastRx > 0 && time.Since(time.Unix(0, lastRx)) < 10*time.Second {
 		m.relayMu.Lock()
@@ -2694,9 +2837,11 @@ func (m *MagicSock) ForceReconnectRelay() {
 	if old != nil {
 		_ = old.Close()
 	}
-	if m.HasRelay() {
+	if m.HasRelay() && !m.IsUDPRelayActive() {
 		_, _ = m.ensureRelayConnected()
-		m.wakeRelayLoop()
+		if !m.lazyRelayDial.Load() {
+			m.wakeRelayLoop()
+		}
 	}
 }
 
@@ -2722,6 +2867,15 @@ func (m *MagicSock) HasRelay() bool {
 	return m.relayURL != "" && (m.relayToken != "" || m.relayAuthFn != nil)
 }
 
+func (m *MagicSock) shouldMaintainBackgroundWSSRelay() bool {
+	if m.lazyRelayDial.Load() || m.IsUDPRelayActive() {
+		return false
+	}
+	m.relayMu.Lock()
+	defer m.relayMu.Unlock()
+	return m.relayURL != "" && (m.relayToken != "" || m.relayAuthFn != nil)
+}
+
 func (m *MagicSock) relayMaintainLoop() {
 	backoff := 500 * time.Millisecond
 	for {
@@ -2731,7 +2885,7 @@ func (m *MagicSock) relayMaintainLoop() {
 		default:
 		}
 
-		if m.HasRelay() {
+		if m.shouldMaintainBackgroundWSSRelay() {
 			m.relayMu.Lock()
 			alreadyConnected := m.relayConn != nil
 			m.relayMu.Unlock()

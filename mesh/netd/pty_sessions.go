@@ -532,7 +532,7 @@ func (s *managedPTYSession) attach(
 	alreadyExited := s.exited
 	cursor := req.ResumeOffset
 	respBaseOffset := rawBase
-	if !resumed && cursor == 0 {
+	if !resumed {
 		cursor = 0
 		if cursor < rawBase {
 			cursor = s.alignReplayOffsetLocked(rawBase)

@@ -73,6 +73,8 @@ extension MeshNetworkView {
             }
             .id(refreshToken)
 
+            localForwardPolicyGroup
+
             SettingsInspectorGroup("内网穿透入口 (Subnet Connector)") {
                 SettingsInspectorRow("将本机作为内部网络入口通道", subtitle: "允许远端经本机连接局域网 Linux 主机（自动拦截 127.0.0.1 回环地址）") {
                     Toggle("作为内部网络入口通道", isOn: Binding(
@@ -240,20 +242,6 @@ extension MeshNetworkView {
             .id(refreshToken)
         }
         .frame(maxWidth: 720)
-    }
-
-    var portMapSubtitle: String {
-        let status = mesh.status.portMapStatus.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !mesh.status.netPrefs.enablePortMap || status == "disabled" {
-            return "已关闭；仅依赖 STUN 地址协商建立点对点直连"
-        }
-        if status.hasPrefix("upnp:") || status.hasPrefix("natpmp:") || status.hasPrefix("pcp:") {
-            return "已自动映射本机加密 UDP 端口（\(status)），显著提升跨网直连成功率"
-        }
-        if status == "unavailable" {
-            return "当前路由器未开启 UPnP/NAT-PMP，已静默跳过并自动使用 STUN 协商直连"
-        }
-        return "默认开启，仅映射本机单条加密 UDP 端口，不修改路由器管理密码或全局配置"
     }
 
     // MARK: - Tab 3: Calm Shares & Grants

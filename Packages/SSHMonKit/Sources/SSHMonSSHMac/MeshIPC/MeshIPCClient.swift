@@ -191,6 +191,38 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         try await request(method: "GET", path: MeshHostSSHProbeResult.probePath(port: port), body: Optional<EmptyBody>.none, timeout: timeout)
     }
 
+    public func listLocalForwards(peerNodeID: String? = nil, timeout: TimeInterval = 10) async throws -> [MeshLocalForwardStatus] {
+        let trimmed = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let path: String
+        if trimmed.isEmpty {
+            path = "/v1/forwards"
+        } else {
+            let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
+            path = "/v1/forwards?peer=\(encoded)"
+        }
+        let res: MeshLocalForwardsResponse = try await request(method: "GET", path: path, body: Optional<EmptyBody>.none, timeout: timeout)
+        return res.forwards
+    }
+
+    public func startLocalForward(_ forwardRequest: MeshStartLocalForwardRequest, timeout: TimeInterval = 15) async throws -> MeshLocalForwardsResponse {
+        try await request(method: "POST", path: "/v1/forwards/start", body: forwardRequest, timeout: timeout)
+    }
+
+    public func stopLocalForward(_ stopRequest: MeshStopLocalForwardRequest, timeout: TimeInterval = 10) async throws -> [MeshLocalForwardStatus] {
+        let res: MeshLocalForwardsResponse = try await request(method: "POST", path: "/v1/forwards/stop", body: stopRequest, timeout: timeout)
+        return res.forwards
+    }
+
+    public func hibernateDaemon(timeout: TimeInterval = 10) async throws -> MeshDaemonStatus {
+        let res: MeshHibernateStateResponse = try await request(method: "POST", path: "/v1/hibernate", body: EmptyBody(), timeout: timeout)
+        return res.status
+    }
+
+    public func wakeDaemon(timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
+        let res: MeshHibernateStateResponse = try await request(method: "POST", path: "/v1/wake", body: EmptyBody(), timeout: timeout)
+        return res.status
+    }
+
     // MARK: - HTTP-over-Unix-Socket Transport
 
     struct EmptyBody: Encodable {}

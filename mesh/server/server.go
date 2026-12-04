@@ -30,11 +30,15 @@ type Server struct {
 	serverPrivKey ed25519.PrivateKey
 	serverPubB64  string
 
-	signal      *SignalHub
-	relay       *RelayHub
-	udpRelay    *UDPRelayServer
-	stun        *STUNServer
-	snapshots   *SnapshotPool
+	signal         *SignalHub
+	relay          *RelayHub
+	udpRelay       *UDPRelayServer
+	extraRelaysMu  sync.Mutex
+	extraRelays    []*UDPRelayServer
+	regionsMu      sync.RWMutex
+	relayRegions   []proto.RelayRegion
+	stun           *STUNServer
+	snapshots      *SnapshotPool
 	alerts         *AlertEngine
 	apns           *APNsNotifier
 	authLimiter    *AuthRateLimiter
@@ -91,12 +95,13 @@ func New(cfg Config) (*Server, error) {
 		serverPubKey:  pub,
 		serverPrivKey: priv,
 		serverPubB64:  base64.StdEncoding.EncodeToString(pub),
-		stun:          stunSrv,
+		stun:           stunSrv,
 		snapshots:      NewSnapshotPool(),
 		alerts:         NewAlertEngine(db, true),
 		authLimiter:    newAuthRateLimiter(),
 		webauthn:       NewWebAuthnChallengeStore(),
 		trustedProxies: parseTrustedProxies(cfg.TrustedProxies),
+		relayRegions:   sanitizeRelayRegions(cfg.RelayRegions),
 	}
 	s.apns = NewAPNsNotifier(s)
 	s.alerts.RegisterNotifier(s.apns)
@@ -175,6 +180,104 @@ func (s *Server) UDPRelayPort() int {
 	return s.udpRelay.Port()
 }
 
+// EffectiveRelayRegions returns the ordered list of multi-region SMUR/WSS relay endpoints advertised to nodes.
+func (s *Server) EffectiveRelayRegions() []proto.RelayRegion {
+	s.regionsMu.RLock()
+	configured := append([]proto.RelayRegion(nil), s.relayRegions...)
+	s.regionsMu.RUnlock()
+
+	primaryPort := s.UDPRelayPort()
+	primaryID := strings.TrimSpace(s.cfg.RelayRegionID)
+	if primaryID == "" {
+		primaryID = "default"
+	}
+	primaryName := strings.TrimSpace(s.cfg.RelayRegionName)
+	if primaryName == "" {
+		primaryName = "Primary"
+	}
+
+	var out []proto.RelayRegion
+	seen := make(map[string]struct{}, len(configured)+1)
+	if primaryPort > 0 {
+		out = append(out, proto.RelayRegion{
+			ID:           primaryID,
+			Name:         primaryName,
+			UDPRelayPort: primaryPort,
+		})
+		seen[primaryID] = struct{}{}
+	}
+	for _, r := range configured {
+		if _, dup := seen[r.ID]; dup {
+			continue
+		}
+		seen[r.ID] = struct{}{}
+		out = append(out, r)
+	}
+	return out
+}
+
+// SetRelayRegions dynamically updates the advertised regional relay directory.
+func (s *Server) SetRelayRegions(regions []proto.RelayRegion) {
+	clean := sanitizeRelayRegions(regions)
+	s.regionsMu.Lock()
+	s.relayRegions = clean
+	s.regionsMu.Unlock()
+}
+
+// StartExtraRegionalUDPRelay starts an additional in-process regional SMUR UDP relay sharing this server's
+// HMAC key and registers it in EffectiveRelayRegions (useful for multi-IP/multi-region edge deployments and tests).
+func (s *Server) StartExtraRegionalUDPRelay(regionID, regionName, listenIP, advertiseHost string, port int) (*UDPRelayServer, error) {
+	regionID = strings.TrimSpace(regionID)
+	if regionID == "" {
+		return nil, errors.New("regionID is required")
+	}
+	rel, err := StartUDPRelayWithKey(s, s.serverPrivKey[:32], listenIP, port)
+	if err != nil {
+		return nil, err
+	}
+	s.extraRelaysMu.Lock()
+	s.extraRelays = append(s.extraRelays, rel)
+	s.extraRelaysMu.Unlock()
+
+	if strings.TrimSpace(advertiseHost) == "" {
+		advertiseHost = listenIP
+	}
+	if strings.TrimSpace(regionName) == "" {
+		regionName = regionID
+	}
+	s.regionsMu.Lock()
+	filtered := make([]proto.RelayRegion, 0, len(s.relayRegions)+1)
+	for _, r := range s.relayRegions {
+		if r.ID != regionID {
+			filtered = append(filtered, r)
+		}
+	}
+	filtered = append(filtered, proto.RelayRegion{
+		ID:           regionID,
+		Name:         strings.TrimSpace(regionName),
+		Host:         strings.Trim(strings.TrimSpace(advertiseHost), "[]"),
+		UDPRelayPort: rel.Port(),
+	})
+	s.relayRegions = filtered
+	s.regionsMu.Unlock()
+	return rel, nil
+}
+
+// IssueUDPRelayToken issues a 2-hour HMAC-SHA256 SMUR token valid across all regional UDPRelayServers sharing serverPrivKey.
+func (s *Server) IssueUDPRelayToken(nodeID string, now time.Time) string {
+	if s == nil || nodeID == "" {
+		return ""
+	}
+	if s.udpRelay != nil {
+		return s.udpRelay.IssueToken(nodeID, now)
+	}
+	if len(s.serverPrivKey) < 32 {
+		return ""
+	}
+	tmp := &UDPRelayServer{hmacKey: s.serverPrivKey[:32]}
+	return tmp.IssueToken(nodeID, now)
+}
+
 // ListenAndServe starts the HTTP (or HTTPS if TLS cert/key configured) listener and blocks until closed.
 func (s *Server) ListenAndServe() error {
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
@@ -215,6 +318,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	if s.udpRelay != nil {
 		_ = s.udpRelay.Close()
+	}
+	s.extraRelaysMu.Lock()
+	extras := s.extraRelays
+	s.extraRelays = nil
+	s.extraRelaysMu.Unlock()
+	for _, rel := range extras {
+		_ = rel.Close()
 	}
 	if s.stun != nil {
 		_ = s.stun.Close()
@@ -522,20 +632,22 @@ func (s *Server) signGrantTicketForGrant(grant *ShareGrantModel, pubKeys []strin
 		expUnix = grant.ExpiresAt.Unix()
 	}
 	payload := proto.GrantTicketPayload{
-		GrantID:          grant.ID,
-		ShareCodeID:      grant.ShareCodeID,
-		TargetNodeID:     grant.NodeID,
-		OwnerUserID:      grant.OwnerUserID,
-		GranteeUserID:    grant.GranteeUserID,
-		AllowedPubKeys:   pubKeys,
-		AllowHostMetrics: grant.AllowHostMetrics,
-		AllowHostPTY:     grant.AllowHostPTY,
-		AllowHostSSH:     grant.AllowHostSSH,
-		HostSSHPort:      grant.HostSSHPort,
-		SubnetPolicy:     grant.SubnetPolicy(),
-		MaxSessions:      grant.MaxSessions,
-		IssuedAt:         now.Unix(),
-		ExpiresAt:        expUnix,
+		GrantID:            grant.ID,
+		ShareCodeID:        grant.ShareCodeID,
+		TargetNodeID:       grant.NodeID,
+		OwnerUserID:        grant.OwnerUserID,
+		GranteeUserID:      grant.GranteeUserID,
+		AllowedPubKeys:     pubKeys,
+		AllowHostMetrics:   grant.AllowHostMetrics,
+		AllowHostPTY:       grant.AllowHostPTY,
+		AllowHostSSH:       grant.AllowHostSSH,
+		HostSSHPort:        grant.HostSSHPort,
+		AllowLocalForwards: grant.AllowLocalForwards,
+		LocalForwardPorts:  grant.LocalForwardPorts(),
+		SubnetPolicy:       grant.SubnetPolicy(),
+		MaxSessions:        grant.MaxSessions,
+		IssuedAt:           now.Unix(),
+		ExpiresAt:          expUnix,
 	}
 	return proto.SignGrantTicket(payload, s.serverPrivKey)
 }
@@ -613,6 +725,14 @@ func applyGrantHostSSHProjection(info *proto.NodeInfo, target *NodeModel, g *Sha
 		info.HostSSHPort = 0
 		info.HostSSHUser = ""
 	}
+	allowFwd, fwdPorts := proto.IntersectLocalForwardPorts(
+		target.AllowLocalForwards,
+		target.LocalForwardPorts(),
+		g.AllowLocalForwards,
+		g.LocalForwardPorts(),
+	)
+	info.AllowLocalForwards = allowFwd
+	info.LocalForwardPorts = fwdPorts
 }
 
 func (s *Server) buildPeerNodeInfoForViewer(target *NodeModel, ownerUsername, viewerUserID string, now time.Time) proto.NodeInfo {
@@ -751,6 +871,33 @@ func (s *Server) effectiveRequireNodeApproval(user *UserModel) bool {
 	return user != nil && user.RequireNodeApproval
 }
 
+func (s *Server) buildPeersSnapshotEnvelope(nodeID, ownerUserID string, pendingApproval bool, now time.Time) proto.SignalEnvelope {
+	peers := []proto.NodeInfo{}
+	var udpRelayPort int
+	var udpRelayToken string
+	var relayRegions []proto.RelayRegion
+	if !pendingApproval {
+		peers = s.buildAuthorizedNodesForUser(ownerUserID, nodeID, false)
+		relayRegions = s.EffectiveRelayRegions()
+		udpRelayPort = s.UDPRelayPort()
+		if udpRelayPort == 0 && len(relayRegions) > 0 {
+			udpRelayPort = relayRegions[0].UDPRelayPort
+		}
+		if udpRelayPort > 0 || len(relayRegions) > 0 {
+			udpRelayToken = s.IssueUDPRelayToken(nodeID, now)
+		}
+	}
+	return proto.SignalEnvelope{
+		Type:          "peers_snapshot",
+		ToNodeID:      nodeID,
+		Peers:         peers,
+		UDPRelayPort:  udpRelayPort,
+		UDPRelayToken: udpRelayToken,
+		RelayRegions:  relayRegions,
+		Timestamp:     now.Unix(),
+	}
+}
+
 func (s *Server) broadcastOwnerPeersSnapshot(ownerUserID string) {
 	if strings.TrimSpace(ownerUserID) == "" || s.signal == nil {
 		return
@@ -763,13 +910,7 @@ func (s *Server) broadcastOwnerPeersSnapshot(ownerUserID string) {
 		if !s.signal.IsOnline(peerID) {
 			continue
 		}
-		peers := s.buildAuthorizedNodesForUser(ownerUserID, peerID, false)
-		s.signal.SendToNode(peerID, proto.SignalEnvelope{
-			Type:      "peers_snapshot",
-			ToNodeID:  peerID,
-			Peers:     peers,
-			Timestamp: now.Unix(),
-		})
+		s.signal.SendToNode(peerID, s.buildPeersSnapshotEnvelope(peerID, ownerUserID, false, now))
 	}
 }
 
@@ -796,14 +937,15 @@ func (s *Server) broadcastPeerUpdate(nodeID string) {
 		}
 		viewCopy := ownerView
 		s.signal.SendToNode(peerID, proto.SignalEnvelope{
-			Type:       "peer_update",
-			FromNodeID: node.ID,
-			ToNodeID:   peerID,
-			NATType:    viewCopy.NATType,
-			Endpoints:  viewCopy.Endpoints,
-			LANSubnets: viewCopy.LANSubnets,
-			Node:       &viewCopy,
-			Timestamp:  now.Unix(),
+			Type:        "peer_update",
+			FromNodeID:  node.ID,
+			ToNodeID:    peerID,
+			NATType:     viewCopy.NATType,
+			HomeRelayID: viewCopy.HomeRelayID,
+			Endpoints:   viewCopy.Endpoints,
+			LANSubnets:  viewCopy.LANSubnets,
+			Node:        &viewCopy,
+			Timestamp:   now.Unix(),
 		})
 	}
 
@@ -855,14 +997,15 @@ func (s *Server) broadcastPeerUpdate(nodeID string) {
 			}
 			vc := granteeView
 			s.signal.SendToNode(gnID, proto.SignalEnvelope{
-				Type:       "peer_update",
-				FromNodeID: node.ID,
-				ToNodeID:   gnID,
-				NATType:    vc.NATType,
-				Endpoints:  vc.Endpoints,
-				LANSubnets: vc.LANSubnets,
-				Node:       &vc,
-				Timestamp:  now.Unix(),
+				Type:        "peer_update",
+				FromNodeID:  node.ID,
+				ToNodeID:    gnID,
+				NATType:     vc.NATType,
+				HomeRelayID: vc.HomeRelayID,
+				Endpoints:   vc.Endpoints,
+				LANSubnets:  vc.LANSubnets,
+				Node:        &vc,
+				Timestamp:   now.Unix(),
 			})
 		}
 	}

@@ -38,10 +38,11 @@ type signalConn struct {
 	metaMu           sync.Mutex
 	nodeName         string
 	allowHostMetrics bool
+	pendingApproval  bool
 	lastMetricsRate  int
 }
 
-func newSignalConn(nodeID, userID, nodeName string, allowHostMetrics bool, ws *websocket.Conn) *signalConn {
+func newSignalConn(nodeID, userID, nodeName string, allowHostMetrics bool, pendingApproval bool, ws *websocket.Conn) *signalConn {
 	return &signalConn{
 		nodeID:           nodeID,
 		userID:           userID,
@@ -50,6 +51,7 @@ func newSignalConn(nodeID, userID, nodeName string, allowHostMetrics bool, ws *w
 		closeCh:          make(chan struct{}),
 		nodeName:         nodeName,
 		allowHostMetrics: allowHostMetrics,
+		pendingApproval:  pendingApproval,
 		lastMetricsRate:  idleSyncIntervalSeconds,
 	}
 }
@@ -74,6 +76,19 @@ func (c *signalConn) updateMeta(name string, allowMetrics bool) {
 		c.nodeName = name
 	}
 	c.allowHostMetrics = allowMetrics
+	c.metaMu.Unlock()
+}
+
+func (c *signalConn) isPendingApproval() bool {
+	c.metaMu.Lock()
+	pending := c.pendingApproval
+	c.metaMu.Unlock()
+	return pending
+}
+
+func (c *signalConn) setPendingApproval(pending bool) {
+	c.metaMu.Lock()
+	c.pendingApproval = pending
 	c.metaMu.Unlock()
 }
 
@@ -257,6 +272,15 @@ func (h *SignalHub) UpdateNodeMeta(nodeID string, name string, allowMetrics bool
 	}
 }
 
+func (h *SignalHub) SetNodePendingApproval(nodeID string, pending bool) {
+	h.mu.RLock()
+	c := h.conns[nodeID]
+	h.mu.RUnlock()
+	if c != nil {
+		c.setPendingApproval(pending)
+	}
+}
+
 func (h *SignalHub) NotifyNodeMetricsRate(nodeID string, intervalSec int) {
 	h.mu.RLock()
 	c := h.conns[nodeID]
@@ -320,31 +344,12 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(256 * 1024)
 
-	sc := newSignalConn(nodeID, user.ID, node.Name, node.AllowHostMetrics, ws)
+	sc := newSignalConn(nodeID, user.ID, node.Name, node.AllowHostMetrics, node.PendingApproval, ws)
 
 	now := time.Now().UTC()
 	// Enqueue initial peers_snapshot BEFORE publishing sc into h.conns so peers_snapshot
 	// is strictly guaranteed to be the first message delivered on the WebSocket.
-	var peers []proto.NodeInfo
-	if !node.PendingApproval {
-		peers = h.srv.buildAuthorizedNodesForUser(user.ID, nodeID, false)
-	} else {
-		peers = []proto.NodeInfo{}
-	}
-	var udpRelayPort int
-	var udpRelayToken string
-	if !node.PendingApproval && h.srv.udpRelay != nil && h.srv.udpRelay.Port() > 0 {
-		udpRelayPort = h.srv.udpRelay.Port()
-		udpRelayToken = h.srv.udpRelay.IssueToken(nodeID, now)
-	}
-	sc.Send(proto.SignalEnvelope{
-		Type:          "peers_snapshot",
-		ToNodeID:      nodeID,
-		Peers:         peers,
-		UDPRelayPort:  udpRelayPort,
-		UDPRelayToken: udpRelayToken,
-		Timestamp:     now.Unix(),
-	})
+	sc.Send(h.srv.buildPeersSnapshotEnvelope(nodeID, user.ID, node.PendingApproval, now))
 
 	if h.srv.snapshots != nil {
 		if recRate := h.srv.snapshots.RecommendedIntervalSeconds(user.ID, now); sc.setMetricsRateIfChanged(recRate) {
@@ -419,15 +424,23 @@ func (h *SignalHub) handleEnvelope(sc *signalConn, env proto.SignalEnvelope) {
 		_ = h.srv.db.Model(&NodeModel{}).Where("id = ?", sc.nodeID).Update("last_seen_at", now).Error
 		var udpRelayPort int
 		var udpRelayToken string
-		if h.srv.udpRelay != nil && h.srv.udpRelay.Port() > 0 {
-			udpRelayPort = h.srv.udpRelay.Port()
-			udpRelayToken = h.srv.udpRelay.IssueToken(sc.nodeID, now)
+		var relayRegions []proto.RelayRegion
+		if !sc.isPendingApproval() {
+			relayRegions = h.srv.EffectiveRelayRegions()
+			udpRelayPort = h.srv.UDPRelayPort()
+			if udpRelayPort == 0 && len(relayRegions) > 0 {
+				udpRelayPort = relayRegions[0].UDPRelayPort
+			}
+			if udpRelayPort > 0 || len(relayRegions) > 0 {
+				udpRelayToken = h.srv.IssueUDPRelayToken(sc.nodeID, now)
+			}
 		}
 		sc.Send(proto.SignalEnvelope{
 			Type:          "pong",
 			ToNodeID:      sc.nodeID,
 			UDPRelayPort:  udpRelayPort,
 			UDPRelayToken: udpRelayToken,
+			RelayRegions:  relayRegions,
 			Timestamp:     now.Unix(),
 		})
 
@@ -457,6 +470,9 @@ func (h *SignalHub) handleEnvelope(sc *signalConn, env proto.SignalEnvelope) {
 		}
 		if env.NATType != "" {
 			node.NATType = string(env.NATType)
+		}
+		if hr := strings.TrimSpace(env.HomeRelayID); hr != "" && len(hr) <= 64 {
+			node.HomeRelayID = hr
 		}
 		if env.Endpoints != nil {
 			node.SetEndpoints(env.Endpoints)
@@ -506,24 +522,26 @@ func (h *SignalHub) handlePunchRequest(sc *signalConn, targetNodeID string, now 
 
 	// Send punch_start simultaneously to BOTH fromNodeId and toNodeId.
 	envForFrom := proto.SignalEnvelope{
-		Type:       "punch_start",
-		FromNodeID: toNode.ID,
-		ToNodeID:   fromNode.ID,
-		NATType:    infoToForFrom.NATType,
-		Endpoints:  infoToForFrom.Endpoints,
-		LANSubnets: infoToForFrom.LANSubnets,
-		Node:       &infoToForFrom,
-		Timestamp:  now.Unix(),
+		Type:        "punch_start",
+		FromNodeID:  toNode.ID,
+		ToNodeID:    fromNode.ID,
+		NATType:     infoToForFrom.NATType,
+		HomeRelayID: infoToForFrom.HomeRelayID,
+		Endpoints:   infoToForFrom.Endpoints,
+		LANSubnets:  infoToForFrom.LANSubnets,
+		Node:        &infoToForFrom,
+		Timestamp:   now.Unix(),
 	}
 	envForTo := proto.SignalEnvelope{
-		Type:       "punch_start",
-		FromNodeID: fromNode.ID,
-		ToNodeID:   toNode.ID,
-		NATType:    infoFromForTo.NATType,
-		Endpoints:  infoFromForTo.Endpoints,
-		LANSubnets: infoFromForTo.LANSubnets,
-		Node:       &infoFromForTo,
-		Timestamp:  now.Unix(),
+		Type:        "punch_start",
+		FromNodeID:  fromNode.ID,
+		ToNodeID:    toNode.ID,
+		NATType:     infoFromForTo.NATType,
+		HomeRelayID: infoFromForTo.HomeRelayID,
+		Endpoints:   infoFromForTo.Endpoints,
+		LANSubnets:  infoFromForTo.LANSubnets,
+		Node:        &infoFromForTo,
+		Timestamp:   now.Unix(),
 	}
 
 	sc.Send(envForFrom)

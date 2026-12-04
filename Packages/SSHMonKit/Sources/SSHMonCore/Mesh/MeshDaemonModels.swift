@@ -37,6 +37,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     public static let minimumRequiredDaemonVersion = "0.7.9"
 
     public var running: Bool
+    public var hibernated: Bool
     public var version: String
     public var pid: Int
     public var loggedIn: Bool
@@ -49,12 +50,16 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     public var netPrefs: MeshNetPreferences
     public var portMapStatus: String
     public var udpRelayActive: Bool
+    public var homeRelayId: String
+    public var relayRegions: [MeshRelayRegion]
+    public var localForwards: [MeshLocalForwardStatus]
     public var user: MeshUserInfo?
     public var peers: [MeshPeerRuntimeStatus]
     public var myShares: [MeshShareCodeInfo]
     public var receivedGrants: [MeshShareGrantInfo]
 
     public init(running: Bool = false,
+                hibernated: Bool = false,
                 version: String = "",
                 pid: Int = 0,
                 loggedIn: Bool = false,
@@ -67,11 +72,15 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
                 netPrefs: MeshNetPreferences = MeshNetPreferences(),
                 portMapStatus: String = "",
                 udpRelayActive: Bool = false,
+                homeRelayId: String = "",
+                relayRegions: [MeshRelayRegion] = [],
+                localForwards: [MeshLocalForwardStatus] = [],
                 user: MeshUserInfo? = nil,
                 peers: [MeshPeerRuntimeStatus] = [],
                 myShares: [MeshShareCodeInfo] = [],
                 receivedGrants: [MeshShareGrantInfo] = []) {
         self.running = running
+        self.hibernated = hibernated
         self.version = version
         self.pid = pid
         self.loggedIn = loggedIn
@@ -84,6 +93,9 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         self.netPrefs = netPrefs
         self.portMapStatus = portMapStatus
         self.udpRelayActive = udpRelayActive
+        self.homeRelayId = homeRelayId
+        self.relayRegions = relayRegions
+        self.localForwards = localForwards
         self.user = user
         self.peers = peers
         self.myShares = myShares
@@ -128,15 +140,16 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case running, version, pid, loggedIn, serverUrl, signalConnected
+        case running, hibernated, version, pid, loggedIn, serverUrl, signalConnected
         case selfNodeId, selfPublicKey, selfNatType, selfPolicy
-        case netPrefs, portMapStatus, udpRelayActive
+        case netPrefs, portMapStatus, udpRelayActive, homeRelayId, relayRegions, localForwards
         case user, peers, myShares, receivedGrants
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        hibernated = try c.decodeIfPresent(Bool.self, forKey: .hibernated) ?? false
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
         pid = try c.decodeIfPresent(Int.self, forKey: .pid) ?? 0
         loggedIn = try c.decodeIfPresent(Bool.self, forKey: .loggedIn) ?? false
@@ -149,6 +162,9 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         netPrefs = try c.decodeIfPresent(MeshNetPreferences.self, forKey: .netPrefs) ?? MeshNetPreferences()
         portMapStatus = try c.decodeIfPresent(String.self, forKey: .portMapStatus) ?? ""
         udpRelayActive = try c.decodeIfPresent(Bool.self, forKey: .udpRelayActive) ?? false
+        homeRelayId = try c.decodeIfPresent(String.self, forKey: .homeRelayId) ?? ""
+        relayRegions = try c.decodeIfPresent([MeshRelayRegion].self, forKey: .relayRegions) ?? []
+        localForwards = try c.decodeIfPresent([MeshLocalForwardStatus].self, forKey: .localForwards) ?? []
         user = try c.decodeIfPresent(MeshUserInfo.self, forKey: .user)
         peers = try c.decodeIfPresent([MeshPeerRuntimeStatus].self, forKey: .peers) ?? []
         myShares = try c.decodeIfPresent([MeshShareCodeInfo].self, forKey: .myShares) ?? []

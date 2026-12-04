@@ -50,6 +50,24 @@ extension MeshNetworkView {
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 SettingsCardDivider()
+                SettingsInspectorRow(
+                    "包含本机端口转发",
+                    subtitle: mesh.status.selfPolicy.allowLocalForwards ? "免 SSHD 开放指定 127.0.0.1 服务端口" : "需先在授信策略中开启本机端口转发"
+                ) {
+                    Toggle("包含本机端口转发", isOn: $shareAllowLocalForwards)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                if shareAllowLocalForwards {
+                    SettingsCardDivider()
+                    SettingsTextInput(
+                        title: MeshLocalForwardPorts.format(mesh.status.selfPolicy.localForwardPorts).isEmpty
+                            ? "3000, 5173"
+                            : MeshLocalForwardPorts.format(mesh.status.selfPolicy.localForwardPorts),
+                        text: $shareLocalForwardPortsText,
+                        monospaced: true
+                    )
+                }
+                SettingsCardDivider()
                 SettingsInspectorRow("共享内网范围") {
                     Picker("共享内网范围", selection: $shareSubnetMode) {
                         Text("不允许内网穿透").tag(MeshSubnetMode.none)
@@ -107,17 +125,25 @@ extension MeshNetworkView {
                         #else
                         effectiveAllowPTY = shareAllowPTY
                         #endif
+                        let parsedSharePorts = MeshLocalForwardPorts.parse(shareLocalForwardPortsText)
+                        let effectiveSharePorts = parsedSharePorts.isEmpty
+                            ? MeshLocalForwardPorts.sanitize(mesh.status.selfPolicy.localForwardPorts)
+                            : parsedSharePorts
                         await mesh.createShare(
                             note: shareNote,
                             allowHostMetrics: shareAllowMetrics,
                             allowHostPTY: effectiveAllowPTY,
                             allowHostSSH: shareAllowHostSSH,
+                            allowLocalForwards: shareAllowLocalForwards,
+                            localForwardPorts: shareAllowLocalForwards ? effectiveSharePorts : [],
                             subnetPolicy: policy,
                             maxUses: shareMaxUses,
                             expiresInSeconds: shareExpiresInSeconds
                         )
                         shareNote = ""
                         shareAllowHostSSH = false
+                        shareAllowLocalForwards = false
+                        shareLocalForwardPortsText = ""
                         shareCreatorPresented = false
                         tab = .shares
                     }
@@ -169,6 +195,7 @@ extension MeshNetworkView {
             item.allowHostMetrics ? "本机监控" : nil,
             item.allowHostPTY ? "直连终端" : nil,
             item.allowHostSSH ? "本机 SSH" : nil,
+            item.allowLocalForwards ? "端口转发" : nil,
             item.subnetPolicy.mode != .none ? "内网穿透" : nil
         ].compactMap { $0 }.joined(separator: " / ")
         let notePart = item.note.isEmpty ? "" : " · \(cleanLabel(item.note))"
@@ -180,6 +207,7 @@ extension MeshNetworkView {
             grant.allowHostMetrics ? "监控" : nil,
             grant.allowHostPTY ? "终端" : nil,
             grant.allowHostSSH ? "本机 SSH" : nil,
+            grant.allowLocalForwards ? "端口转发" : nil,
             grant.subnetPolicy.mode != .none ? "内网通道" : nil
         ].compactMap { $0 }.joined(separator: " / ")
     }
