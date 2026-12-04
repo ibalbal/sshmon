@@ -187,9 +187,13 @@ struct IdentityCredentialSelectorSection: View {
             HStack(spacing: 6) {
                 SettingsTagPill(text: profile.authentication.title, tint: MonitorColor.mint)
                 if profile.authentication == .privateKey {
-                    SettingsTagPill(text: profile.usesKeychainPrivateKey ? "钥匙串私钥" : "本地私钥", tint: MonitorColor.blue)
+                    let keyTag = profile.usesSecureEnclavePrivateKey ? "安全隔区密钥" : (profile.usesKeychainPrivateKey ? "钥匙串私钥" : "本地私钥")
+                    SettingsTagPill(text: keyTag, tint: MonitorColor.blue)
                 } else if profile.authentication == .password && profile.hasSavedPassword {
                     SettingsTagPill(text: "密码已存钥匙串", tint: MonitorColor.blue)
+                }
+                if !(profile.certificatePath?.isEmpty ?? true) {
+                    SettingsTagPill(text: "SSH 证书", tint: MonitorColor.copper)
                 }
                 Spacer(minLength: 4)
                 if let pub = profile.publicKey, !pub.isEmpty {
@@ -223,7 +227,22 @@ struct IdentityCredentialSelectorSection: View {
                 }
             }
         } else if authentication == .privateKey {
-            manualPrivateKeyControls
+            IdentityCredentialManualKeyControls(
+                model: model,
+                authentication: $authentication,
+                privateKeyPath: $privateKeyPath,
+                privateKeyBookmarkBase64: $privateKeyBookmarkBase64,
+                passphrase: $passphrase,
+                invalidPrivateKey: invalidField == .privateKey,
+                ownerServerIDForKeygen: ownerServerIDForKeygen,
+                ownerJumpIDForKeygen: ownerJumpIDForKeygen,
+                ownerDisplayName: ownerDisplayName,
+                resolvedManualPublicKey: resolvedManualPublicKey,
+                onDeployPublicKey: onDeployPublicKey,
+                onGeneratedKey: { info, msg in generatedKeyInfo = info; inlineFeedback = (true, msg) },
+                onClearGeneratedKey: { generatedKeyInfo = nil },
+                onFeedback: { ok, msg in inlineFeedback = (ok, msg) }
+            )
         } else {
             SettingsNote(text: "自动使用当前系统会话的 ssh-agent 密钥代理认证。", icon: "lock.shield")
         }
@@ -237,44 +256,6 @@ struct IdentityCredentialSelectorSection: View {
             SettingsInspectorRow("凭证名称（必填）", subtitle: "请为该可复用身份凭证起一个清晰的名称") {
                 SettingsTextInput(title: "必填，如 生产通用密钥 / 运维账号", text: $newIdentityName, invalid: invalidField == .newIdentityName).frame(width: 196)
             }
-        }
-    }
-
-    @ViewBuilder
-    private var manualPrivateKeyControls: some View {
-        SettingsCardDivider()
-        if privateKeyPath.lowercased().hasPrefix("keychain://") {
-            SettingsInspectorRow("私钥来源") {
-                HStack(spacing: 6) {
-                    SettingsTagPill(text: "钥匙串内建私钥", tint: MonitorColor.mint)
-                    Button("更换本地文件…", action: chooseManualPrivateKey).controlSize(.small).fixedSize()
-                }
-            }
-        } else {
-            SettingsInspectorRow("私钥路径") {
-                HStack(spacing: 6) {
-                    SettingsTextInput(title: "~/.ssh/id_ed25519", text: $privateKeyPath, monospaced: true, invalid: invalidField == .privateKey).frame(width: 134)
-                    Button("选择…", action: chooseManualPrivateKey).controlSize(.small).fixedSize()
-                }
-            }
-        }
-        HStack(spacing: 8) {
-            if ownerServerIDForKeygen != nil || ownerJumpIDForKeygen != nil {
-                Button(action: generateManualEd25519Key) {
-                    HStack(spacing: 4) {
-                        if isGeneratingKey { ProgressView().controlSize(.mini) } else { Image(systemName: "key.fill").font(.system(size: 10.5, weight: .semibold)) }
-                        Text("生成 Ed25519 密钥")
-                    }
-                }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize().disabled(isGeneratingKey || isDeployingKey)
-            }
-            if let pub = resolvedManualPublicKey, !pub.isEmpty {
-                copyPubButton(pub)
-                if let onDeployPublicKey { deployPubButton(pub, via: onDeployPublicKey) }
-            }
-            Spacer(minLength: 0)
-        }.padding(.vertical, 2)
-        SettingsInspectorRow("私钥口令（选填）", subtitle: "加密私钥可预填口令存入钥匙串") {
-            SettingsPasswordInput(text: $passphrase, placeholder: "无加密口令请留空").frame(width: 196).disabled(model.isDemo)
         }
     }
 
@@ -317,29 +298,5 @@ struct IdentityCredentialSelectorSection: View {
         authentication = profile.authentication; privateKeyPath = profile.privateKeyPath; privateKeyBookmarkBase64 = profile.privateKeyBookmarkBase64
         let pUser = profile.username.trimmingCharacters(in: .whitespacesAndNewlines)
         if !overrideUsernameInSavedMode || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { username = pUser; overrideUsernameInSavedMode = pUser.isEmpty }
-    }
-
-    private func chooseManualPrivateKey() {
-        let picker = NSOpenPanel(); picker.title = "选择 SSH 私钥"; picker.canChooseDirectories = false
-        picker.allowsMultipleSelection = false; picker.showsHiddenFiles = true; picker.directoryURL = model.defaultSSHDirectoryURL()
-        picker.presentNonBlocking { response in
-            guard response == .OK, let url = picker.url else { return }
-            privateKeyPath = url.path; privateKeyBookmarkBase64 = try? CredentialsStore.makeSecurityScopedBookmarkBase64(for: url); generatedKeyInfo = nil
-        }
-    }
-
-    private func generateManualEd25519Key() {
-        isGeneratingKey = true; inlineFeedback = nil
-        Task {
-            defer { isGeneratingKey = false }
-            do {
-                let info: GeneratedSSHKeyInfo
-                if let sid = ownerServerIDForKeygen { info = try await model.generateEd25519SSHKey(for: sid, displayName: ownerDisplayName) }
-                else if let jid = ownerJumpIDForKeygen { info = try await model.generateEd25519KeyForJumpChannel(channelID: jid, displayName: ownerDisplayName) }
-                else { return }
-                generatedKeyInfo = info; privateKeyPath = info.privateKeyPath; privateKeyBookmarkBase64 = nil; authentication = .privateKey
-                inlineFeedback = (true, "已生成 Ed25519 密钥并存入钥匙串。")
-            } catch { inlineFeedback = (false, SSHOutputSanitizer.clean(error.localizedDescription)) }
-        }
     }
 }

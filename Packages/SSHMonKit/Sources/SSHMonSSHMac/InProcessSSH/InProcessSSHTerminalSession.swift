@@ -48,7 +48,7 @@ public final class InProcessSSHTerminalSession: @unchecked Sendable {
         onClosed: @escaping @Sendable (Int32, String?) -> Void
     ) throws {
         try SSHArguments.validate(configuration)
-        guard let backend = explicitBackend ?? SSHInProcessCoreRegistry.shared.backend else {
+        guard let backend = explicitBackend ?? SSHInProcessCoreRegistry.shared.effectiveSSHBackend else {
             throw InProcessSSHError.backendUnavailable
         }
         let knownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL

@@ -43,6 +43,8 @@ public extension CredentialsStoring {
         try deleteIdentityPrivateKey(for: identityID)
         try deleteIdentityPassword(for: identityID)
         try deleteIdentityPassphrase(for: identityID)
+        let seURI = SSHIdentityProfile.secureEnclavePrivateKeyPath(for: identityID)
+        try? SecureEnclaveKeyManager.shared.deleteKey(keyURI: seURI, credentialStore: self)
     }
 
     func saveJumpPrivateKey(_ pem: String, for channelID: UUID) throws {

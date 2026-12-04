@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reusable, credential-free SSH identity metadata persisted in UserDefaults / configuration archives.
-/// Actual secrets (passwords, private key PEMs, key passphrases) live exclusively in Keychain.
+/// Actual secrets (passwords, private key PEMs, key passphrases) live exclusively in Keychain or Secure Enclave.
 public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var name: String
@@ -9,6 +9,9 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
     public var authentication: AuthenticationMethod
     public var privateKeyPath: String
     public var privateKeyBookmarkBase64: String?
+    public var certificatePath: String?
+    public var certificateBookmarkBase64: String?
+    public var identityAgent: String?
     public var publicKey: String?
     public var fingerprint: String?
     public var hasSavedPassword: Bool
@@ -19,13 +22,20 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
     public init(
         id: UUID = UUID(), name: String = "", username: String = "",
         authentication: AuthenticationMethod = .privateKey, privateKeyPath: String = "",
-        privateKeyBookmarkBase64: String? = nil, publicKey: String? = nil, fingerprint: String? = nil,
+        privateKeyBookmarkBase64: String? = nil,
+        certificatePath: String? = nil,
+        certificateBookmarkBase64: String? = nil,
+        identityAgent: String? = nil,
+        publicKey: String? = nil, fingerprint: String? = nil,
         hasSavedPassword: Bool = false, hasSavedPassphrase: Bool = false,
         createdAt: Date = Date(), updatedAt: Date = Date()
     ) {
         self.id = id; self.name = name; self.username = username
         self.authentication = authentication; self.privateKeyPath = privateKeyPath
         self.privateKeyBookmarkBase64 = (privateKeyBookmarkBase64?.isEmpty == false) ? privateKeyBookmarkBase64 : nil
+        self.certificatePath = Self.nonEmptyTrimmed(certificatePath)
+        self.certificateBookmarkBase64 = (certificateBookmarkBase64?.isEmpty == false) ? certificateBookmarkBase64 : nil
+        self.identityAgent = Self.nonEmptyTrimmed(identityAgent)
         self.publicKey = Self.nonEmptyTrimmed(publicKey)
         self.fingerprint = Self.nonEmptyTrimmed(fingerprint)
         self.hasSavedPassword = hasSavedPassword
@@ -35,6 +45,7 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
 
     enum CodingKeys: String, CodingKey {
         case id, name, username, authentication, privateKeyPath, privateKeyBookmarkBase64
+        case certificatePath, certificateBookmarkBase64, identityAgent
         case publicKey, fingerprint, hasSavedPassword, hasSavedPassphrase, createdAt, updatedAt
     }
 
@@ -47,6 +58,10 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
         privateKeyPath = try c.decodeIfPresent(String.self, forKey: .privateKeyPath) ?? ""
         let bookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
         privateKeyBookmarkBase64 = (bookmark?.isEmpty == false) ? bookmark : nil
+        certificatePath = Self.nonEmptyTrimmed(try c.decodeIfPresent(String.self, forKey: .certificatePath))
+        let certBookmark = try c.decodeIfPresent(String.self, forKey: .certificateBookmarkBase64)
+        certificateBookmarkBase64 = (certBookmark?.isEmpty == false) ? certBookmark : nil
+        identityAgent = Self.nonEmptyTrimmed(try c.decodeIfPresent(String.self, forKey: .identityAgent))
         publicKey = Self.nonEmptyTrimmed(try c.decodeIfPresent(String.self, forKey: .publicKey))
         fingerprint = Self.nonEmptyTrimmed(try c.decodeIfPresent(String.self, forKey: .fingerprint))
         hasSavedPassword = try c.decodeIfPresent(Bool.self, forKey: .hasSavedPassword) ?? false
@@ -60,7 +75,13 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
         "keychain://identity/\(identityID.uuidString.lowercased())"
     }
 
+    public static func secureEnclavePrivateKeyPath(for identityID: UUID) -> String {
+        "se://identity/\(identityID.uuidString.lowercased())"
+    }
+
     public var usesKeychainPrivateKey: Bool { privateKeyPath.lowercased().hasPrefix("keychain://") }
+
+    public var usesSecureEnclavePrivateKey: Bool { privateKeyPath.lowercased().hasPrefix("se://") }
 
     public var sshAuthenticationMethod: SSHAuthenticationMethod {
         switch authentication {
@@ -77,9 +98,12 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
         copy.name = copy.name.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.username = copy.username.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.privateKeyPath = copy.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.certificatePath = Self.nonEmptyTrimmed(copy.certificatePath)
+        copy.identityAgent = Self.nonEmptyTrimmed(copy.identityAgent)
         copy.publicKey = Self.nonEmptyTrimmed(copy.publicKey)
         copy.fingerprint = Self.nonEmptyTrimmed(copy.fingerprint)
         if copy.privateKeyBookmarkBase64?.isEmpty == true { copy.privateKeyBookmarkBase64 = nil }
+        if copy.certificateBookmarkBase64?.isEmpty == true { copy.certificateBookmarkBase64 = nil }
         return copy
     }
 
@@ -101,10 +125,20 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
         if authentication == .privateKey {
             let trimmedKey = privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
             let hasBookmark = !(privateKeyBookmarkBase64?.isEmpty ?? true)
-            guard !trimmedKey.isEmpty || hasBookmark else { return "请选择或生成 SSH 私钥。" }
+            let hasCustomAgent = !(identityAgent?.isEmpty ?? true) && identityAgent?.lowercased() != "none"
+            guard !trimmedKey.isEmpty || hasBookmark || hasCustomAgent else { return "请选择或生成 SSH 私钥。" }
             if trimmedKey.contains("\0") || trimmedKey.contains("\n") || trimmedKey.contains("\r") {
                 return "私钥路径无效。"
             }
+            if usesSecureEnclavePrivateKey && (publicKey?.isEmpty ?? true) {
+                return "安全隔区（Secure Enclave）密钥缺少公钥元数据，请重新生成。"
+            }
+        }
+        if let cert = certificatePath, cert.contains("\0") || cert.contains("\n") || cert.contains("\r") {
+            return "SSH 证书路径无效。"
+        }
+        if let agent = identityAgent, agent.contains("\0") || agent.contains("\n") || agent.contains("\r") {
+            return "SSH Agent 套接字路径无效。"
         }
         return nil
     }
@@ -345,9 +379,14 @@ public struct SSHMonConfigurationArchive: Codable, Equatable, Sendable {
                 throw ArchiveError.invalidEntry("身份凭证「\(identity.displayName.isEmpty ? identity.id.uuidString : identity.displayName)」无效：\(message)")
             }
         }
+        let validChannelIDs = Set(archive.jumpChannels.map(\.id))
         for channel in archive.jumpChannels {
             let linked = channel.identityID.flatMap { identityByID[$0] }
             do {
+                if let parentID = channel.parentJumpChannelID, !validChannelIDs.contains(parentID) {
+                    throw SSHError.invalidConfiguration("引用的上级跳板通道不在备份文件中。")
+                }
+                _ = try SSHJumpChannel.resolveChain(leafID: channel.id, channels: archive.jumpChannels)
                 let effectiveUser = channel.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? (linked?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
                     : channel.username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -357,13 +396,14 @@ public struct SSHMonConfigurationArchive: Codable, Equatable, Sendable {
                 throw ArchiveError.invalidEntry("跳板通道「\(channel.displayName)」无效：\(error.localizedDescription)")
             }
         }
-        let validChannelIDs = Set(archive.jumpChannels.map(\.id))
         for var server in archive.servers {
             if let id = server.identityID, let linked = identityByID[id] {
                 if server.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { server.username = linked.username }
                 server.authentication = linked.authentication
                 if server.privateKeyPath.isEmpty { server.privateKeyPath = linked.privateKeyPath }
                 if server.privateKeyBookmarkBase64 == nil { server.privateKeyBookmarkBase64 = linked.privateKeyBookmarkBase64 }
+                if server.certificatePath == nil { server.certificatePath = linked.certificatePath }
+                if server.identityAgent == nil { server.identityAgent = linked.identityAgent }
             }
             if let message = server.validationMessage {
                 throw ArchiveError.invalidEntry("服务器「\(server.displayName)」无效：\(message)")

@@ -2,6 +2,7 @@ package sshcore
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -40,14 +41,68 @@ func ExpandPath(p string) string {
 }
 
 type authSpec struct {
-	Host           string
-	Port           int
-	Username       string
-	AuthMethod     string
-	Password       string
-	PrivateKeyPath string
-	PrivateKeyPEM  string
-	Passphrase     string
+	Host            string
+	Port            int
+	Username        string
+	AuthMethod      string
+	Password        string
+	PrivateKeyPath  string
+	IdentityFiles   []string
+	PrivateKeyPEM   string
+	Passphrase      string
+	CertificatePath string
+	CertificatePEM  string
+	IdentityAgent   string
+	ExternalKeys    []ExternalKeySpec
+	ExternalSign    ExternalSignFunc
+}
+
+func authSpecFromRequest(req ConnectionRequest, host string, port int, opts DialOptions) authSpec {
+	user := strings.TrimSpace(req.Username)
+	extSign := opts.ExternalSign
+	if extSign == nil && opts.Broker != nil {
+		extSign = BrokerExternalSignFunc(opts.Broker, opts.PromptSessionID, host, port, user)
+	}
+	return authSpec{
+		Host:            host,
+		Port:            port,
+		Username:        user,
+		AuthMethod:      req.AuthMethod,
+		Password:        req.Password,
+		PrivateKeyPath:  req.PrivateKeyPath,
+		IdentityFiles:   req.IdentityFiles,
+		PrivateKeyPEM:   req.PrivateKeyPEM,
+		Passphrase:      req.Passphrase,
+		CertificatePath: req.CertificatePath,
+		CertificatePEM:  req.CertificatePEM,
+		IdentityAgent:   req.IdentityAgent,
+		ExternalKeys:    req.ExternalKeys,
+		ExternalSign:    extSign,
+	}
+}
+
+func authSpecFromJump(hop JumpConfig, host string, port int, opts DialOptions) authSpec {
+	user := strings.TrimSpace(hop.Username)
+	extSign := opts.ExternalSign
+	if extSign == nil && opts.Broker != nil {
+		extSign = BrokerExternalSignFunc(opts.Broker, opts.PromptSessionID, host, port, user)
+	}
+	return authSpec{
+		Host:            host,
+		Port:            port,
+		Username:        user,
+		AuthMethod:      hop.AuthMethod,
+		Password:        hop.Password,
+		PrivateKeyPath:  hop.PrivateKeyPath,
+		IdentityFiles:   hop.IdentityFiles,
+		PrivateKeyPEM:   hop.PrivateKeyPEM,
+		Passphrase:      hop.Passphrase,
+		CertificatePath: hop.CertificatePath,
+		CertificatePEM:  hop.CertificatePEM,
+		IdentityAgent:   hop.IdentityAgent,
+		ExternalKeys:    hop.ExternalKeys,
+		ExternalSign:    extSign,
+	}
 }
 
 type authObserver struct {
@@ -124,34 +179,24 @@ func isPasswordPrompt(question string) bool {
 	return strings.Contains(q, "password") || strings.Contains(q, "密码")
 }
 
-func loadPrivateKeySigner(
+func isVirtualKeyURI(p string) bool {
+	lower := strings.ToLower(strings.TrimSpace(p))
+	return strings.HasPrefix(lower, "se://") || strings.HasPrefix(lower, "keychain://")
+}
+
+func parsePrivateKeyBytes(
 	ctx context.Context,
+	pemBytes []byte,
+	keyDesc string,
 	spec authSpec,
 	broker *PromptBroker,
 	sessionID string,
 ) (ssh.Signer, error) {
-	var pemBytes []byte
-	keyDesc := "inline key"
-	if strings.TrimSpace(spec.PrivateKeyPEM) != "" {
-		pemBytes = []byte(strings.TrimSpace(spec.PrivateKeyPEM))
-	} else if strings.TrimSpace(spec.PrivateKeyPath) != "" {
-		expanded := ExpandPath(spec.PrivateKeyPath)
-		keyDesc = expanded
-		raw, err := os.ReadFile(expanded)
-		if err != nil {
-			return nil, fmt.Errorf("read private key %s: %w", expanded, err)
-		}
-		pemBytes = raw
-	} else {
-		return nil, errors.New("missing private key path or PEM")
-	}
-
 	if spec.Passphrase != "" {
 		signer, err := ssh.ParsePrivateKeyWithPassphrase(pemBytes, []byte(spec.Passphrase))
 		if err == nil {
 			return signer, nil
 		}
-		// Fall back to unencrypted parse if the key is actually unencrypted.
 		if plain, perr := ssh.ParsePrivateKey(pemBytes); perr == nil {
 			return plain, nil
 		}
@@ -193,6 +238,213 @@ func loadPrivateKeySigner(
 	return signer, nil
 }
 
+func wrapCompanionCertIfPresent(privateKeyPath string, baseSigner ssh.Signer) []ssh.Signer {
+	if baseSigner == nil {
+		return nil
+	}
+	if cert := discoverCompanionUserCert(privateKeyPath, baseSigner.PublicKey()); cert != nil {
+		if cs, err := ssh.NewCertSigner(cert, baseSigner); err == nil {
+			return []ssh.Signer{cs, baseSigner}
+		}
+	}
+	return []ssh.Signer{baseSigner}
+}
+
+func deduplicateSigners(signers []ssh.Signer) []ssh.Signer {
+	if len(signers) <= 1 {
+		return signers
+	}
+	out := make([]ssh.Signer, 0, len(signers))
+	var seen [][]byte
+	for _, s := range signers {
+		if s == nil || s.PublicKey() == nil {
+			continue
+		}
+		blob := s.PublicKey().Marshal()
+		dup := false
+		for _, prev := range seen {
+			if bytes.Equal(prev, blob) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			seen = append(seen, blob)
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func hasExplicitKeyMaterial(spec authSpec) bool {
+	if len(spec.ExternalKeys) > 0 ||
+		strings.TrimSpace(spec.PrivateKeyPEM) != "" ||
+		strings.TrimSpace(spec.PrivateKeyPath) != "" ||
+		strings.TrimSpace(spec.CertificatePEM) != "" ||
+		strings.TrimSpace(spec.CertificatePath) != "" {
+		return true
+	}
+	for _, f := range spec.IdentityFiles {
+		if strings.TrimSpace(f) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func loadConfiguredKeySigners(
+	ctx context.Context,
+	spec authSpec,
+	broker *PromptBroker,
+	sessionID string,
+	lazyAgent func() []ssh.Signer,
+) ([]ssh.Signer, error) {
+	var signers []ssh.Signer
+
+	// 1. Hardware-bound external keys (Apple Secure Enclave P-256 / FIDO2 sk-*).
+	if len(spec.ExternalKeys) > 0 {
+		if spec.ExternalSign == nil {
+			return nil, fmt.Errorf("%w: hardware external key %q requires an active ExternalSign bridge", ErrAuthFailed, spec.ExternalKeys[0].KeyRef)
+		}
+		extSigners, err := buildExternalKeySigners(ctx, spec.ExternalKeys, spec.ExternalSign)
+		if err != nil {
+			return nil, err
+		}
+		signers = append(signers, extSigners...)
+	}
+
+	resolvePEMOrSK := func(pemBytes []byte, keyPath string, keyDesc string) ([]ssh.Signer, error) {
+		if skPub, ok := extractFIDO2SKPublicKeyFromPrivateKeyStub(pemBytes, keyPath); ok {
+			skBlob := skPub.Marshal()
+			for _, ag := range lazyAgent() {
+				if ag != nil && ag.PublicKey() != nil && bytes.Equal(ag.PublicKey().Marshal(), skBlob) {
+					return wrapCompanionCertIfPresent(keyPath, ag), nil
+				}
+			}
+			if spec.ExternalSign != nil {
+				ref := strings.TrimSpace(keyPath)
+				if ref == "" {
+					ref = "fido2:" + ssh.FingerprintSHA256(skPub)
+				}
+				return wrapCompanionCertIfPresent(keyPath, NewExternalSSHSigner(ctx, skPub, ref, spec.ExternalSign)), nil
+			}
+			return nil, fmt.Errorf("%w: FIDO2 security key (%s) requires SSH agent (SSH_AUTH_SOCK / IdentityAgent) or hardware signer", ErrAuthFailed, skPub.Type())
+		}
+		baseSigner, err := parsePrivateKeyBytes(ctx, pemBytes, keyDesc, spec, broker, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		return wrapCompanionCertIfPresent(keyPath, baseSigner), nil
+	}
+
+	// 2. Inline PrivateKeyPEM (Keychain / security-scoped bookmark / iOS Keychain).
+	if strings.TrimSpace(spec.PrivateKeyPEM) != "" {
+		desc := "inline key"
+		if strings.TrimSpace(spec.PrivateKeyPath) != "" {
+			desc = ExpandPath(spec.PrivateKeyPath)
+		}
+		loaded, err := resolvePEMOrSK([]byte(strings.TrimSpace(spec.PrivateKeyPEM)), spec.PrivateKeyPath, desc)
+		if err != nil {
+			return nil, err
+		}
+		signers = append(signers, loaded...)
+	}
+
+	// 3. File-based PrivateKeyPath + multi-key IdentityFiles.
+	var fileCandidates []string
+	seenPaths := make(map[string]struct{})
+	addCandidate := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || isVirtualKeyURI(trimmed) {
+			return
+		}
+		expanded := ExpandPath(trimmed)
+		if _, dup := seenPaths[expanded]; dup {
+			return
+		}
+		seenPaths[expanded] = struct{}{}
+		fileCandidates = append(fileCandidates, expanded)
+	}
+	if strings.TrimSpace(spec.PrivateKeyPEM) == "" {
+		addCandidate(spec.PrivateKeyPath)
+	}
+	for _, f := range spec.IdentityFiles {
+		addCandidate(f)
+	}
+
+	var firstFileErr error
+	for _, candidate := range fileCandidates {
+		raw, rerr := os.ReadFile(candidate)
+		if rerr != nil {
+			if firstFileErr == nil {
+				firstFileErr = fmt.Errorf("read private key %s: %w", candidate, rerr)
+			}
+			// When multiple IdentityFiles are configured (e.g. ~/.ssh/config), tolerate non-existent fallback paths.
+			if len(fileCandidates) > 1 && errors.Is(rerr, os.ErrNotExist) {
+				continue
+			}
+			if len(signers) == 0 && len(fileCandidates) == 1 {
+				return nil, firstFileErr
+			}
+			continue
+		}
+		loaded, perr := resolvePEMOrSK(raw, candidate, candidate)
+		if perr != nil {
+			if errors.Is(perr, ErrPassphraseRequired) || errors.Is(perr, ErrPromptCancelled) || errors.Is(perr, ErrPromptTimedOut) {
+				return nil, perr
+			}
+			if firstFileErr == nil {
+				firstFileErr = perr
+			}
+			if len(fileCandidates) == 1 && len(signers) == 0 {
+				return nil, perr
+			}
+			continue
+		}
+		signers = append(signers, loaded...)
+	}
+
+	// 4. Explicit SSH User Certificate (CertificatePEM / CertificatePath).
+	explicitCert, certErr := resolveExplicitCertificate(spec.CertificatePEM, spec.CertificatePath)
+	if certErr != nil {
+		return nil, certErr
+	}
+	if explicitCert != nil {
+		// Allow binding an explicit user certificate against an IdentityAgent-held key (e.g. 1Password / Secretive / YubiKey)
+		// when no file/PEM signer matched yet.
+		withCert, bindErr := attachExplicitCertificateToSigners(signers, explicitCert)
+		if bindErr != nil {
+			agSigners := lazyAgent()
+			if len(agSigners) > 0 {
+				combined := append(append([]ssh.Signer(nil), signers...), agSigners...)
+				withCert, bindErr = attachExplicitCertificateToSigners(combined, explicitCert)
+			}
+			if bindErr != nil {
+				return nil, bindErr
+			}
+		}
+		signers = withCert
+	}
+
+	if len(signers) == 0 {
+		// Check if an explicit IdentityAgent was configured alongside privateKey mode.
+		if strings.TrimSpace(spec.IdentityAgent) != "" && !strings.EqualFold(strings.TrimSpace(spec.IdentityAgent), "none") {
+			if ag := lazyAgent(); len(ag) > 0 {
+				return deduplicateSigners(ag), nil
+			}
+		}
+		if firstFileErr != nil {
+			return nil, firstFileErr
+		}
+		if isVirtualKeyURI(spec.PrivateKeyPath) {
+			return nil, fmt.Errorf("%w: hardware/keychain key %q was not resolved before handshake", ErrAuthFailed, spec.PrivateKeyPath)
+		}
+		return nil, errors.New("missing private key path or PEM")
+	}
+
+	return deduplicateSigners(signers), nil
+}
+
 func loadDefaultUserSigners() []ssh.Signer {
 	if runtime.GOOS == "ios" {
 		return nil
@@ -210,10 +462,10 @@ func loadDefaultUserSigners() []ssh.Signer {
 			continue
 		}
 		if s, perr := ssh.ParsePrivateKey(raw); perr == nil {
-			signers = append(signers, s)
+			signers = append(signers, wrapCompanionCertIfPresent(p, s)...)
 		}
 	}
-	return signers
+	return deduplicateSigners(signers)
 }
 
 func buildAuthMethods(
@@ -233,6 +485,23 @@ func buildAuthMethods(
 				fn()
 			}
 		}
+	}
+
+	var agentOnce sync.Once
+	var cachedAgentSigners []ssh.Signer
+	var hasAgentConn bool
+	getAgentSigners := func() []ssh.Signer {
+		agentOnce.Do(func() {
+			agSigners, agClose, ok := collectAgentSignersWithConfig(spec.IdentityAgent)
+			if ok {
+				hasAgentConn = true
+				cachedAgentSigners = agSigners
+				if agClose != nil {
+					cleanups = append(cleanups, agClose)
+				}
+			}
+		})
+		return cachedAgentSigners
 	}
 
 	var kbdMu sync.Mutex
@@ -355,14 +624,14 @@ func buildAuthMethods(
 
 	switch method {
 	case "privateKey":
-		signer, err := loadPrivateKeySigner(ctx, spec, broker, sessionID)
+		signers, err := loadConfiguredKeySigners(ctx, spec, broker, sessionID, getAgentSigners)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
 		methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 			obs.record("publickey")
-			return []ssh.Signer{signer}, nil
+			return signers, nil
 		}))
 		hasPublicKey = true
 		if broker != nil {
@@ -372,19 +641,21 @@ func buildAuthMethods(
 		}
 
 	case "agent":
-		defaultSigners := loadDefaultUserSigners()
-		agSigners, agClose, hasAgent := collectAgentSigners()
-		if hasAgent && agClose != nil {
-			cleanups = append(cleanups, agClose)
-		}
+		agSigners := getAgentSigners()
 		var combined []ssh.Signer
-		combined = append(combined, agSigners...)
-		combined = append(combined, defaultSigners...)
-		if spec.PrivateKeyPEM != "" || spec.PrivateKeyPath != "" {
-			if signer, err := loadPrivateKeySigner(ctx, spec, broker, sessionID); err == nil {
-				combined = append(combined, signer)
+		if hasExplicitKeyMaterial(spec) {
+			if configured, err := loadConfiguredKeySigners(ctx, spec, broker, sessionID, getAgentSigners); err == nil {
+				combined = append(combined, configured...)
+			} else if strings.TrimSpace(spec.CertificatePEM) != "" || strings.TrimSpace(spec.CertificatePath) != "" {
+				cleanup()
+				return nil, nil, err
 			}
 		}
+		combined = append(combined, agSigners...)
+		if !strings.EqualFold(strings.TrimSpace(spec.IdentityAgent), "none") {
+			combined = append(combined, loadDefaultUserSigners()...)
+		}
+		combined = deduplicateSigners(combined)
 		if len(combined) > 0 {
 			methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 				obs.record("publickey")
@@ -412,38 +683,33 @@ func buildAuthMethods(
 		hasKbdInt = true
 
 	default: // "automatic"
-		if strings.TrimSpace(spec.PrivateKeyPEM) != "" || strings.TrimSpace(spec.PrivateKeyPath) != "" {
-			signer, err := loadPrivateKeySigner(ctx, spec, broker, sessionID)
+		var combined []ssh.Signer
+		if hasExplicitKeyMaterial(spec) {
+			configured, err := loadConfiguredKeySigners(ctx, spec, broker, sessionID, getAgentSigners)
 			if err != nil {
 				cleanup()
 				return nil, nil, err
 			}
+			combined = append(combined, configured...)
+			// When multi-IdentityFile or custom IdentityAgent is also configured in automatic mode, append agent keys after explicit keys.
+			if strings.TrimSpace(spec.IdentityAgent) != "" && !strings.EqualFold(strings.TrimSpace(spec.IdentityAgent), "none") {
+				combined = append(combined, getAgentSigners()...)
+			}
+		} else {
+			agSigners := getAgentSigners()
+			defaultSigners := loadDefaultUserSigners()
+			if hasAgentConn {
+				combined = append(combined, agSigners...)
+			}
+			combined = append(combined, defaultSigners...)
+		}
+		combined = deduplicateSigners(combined)
+		if len(combined) > 0 {
 			methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 				obs.record("publickey")
-				return []ssh.Signer{signer}, nil
+				return combined, nil
 			}))
 			hasPublicKey = true
-		} else {
-			defaultSigners := loadDefaultUserSigners()
-			if agSigners, closeFn, ok := collectAgentSigners(); ok {
-				if closeFn != nil {
-					cleanups = append(cleanups, closeFn)
-				}
-				all := append(agSigners, defaultSigners...)
-				if len(all) > 0 {
-					methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
-						obs.record("publickey")
-						return all, nil
-					}))
-					hasPublicKey = true
-				}
-			} else if len(defaultSigners) > 0 {
-				methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
-					obs.record("publickey")
-					return defaultSigners, nil
-				}))
-				hasPublicKey = true
-			}
 		}
 		if spec.Password != "" || broker != nil {
 			methods = append(methods, makePasswordCallback())

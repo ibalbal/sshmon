@@ -9,6 +9,7 @@ final class SSHProcessRunner: SSHCancelable, @unchecked Sendable {
     private let process = Process()
     private let broker: SSHAuthenticationBroker
     private var server: SSHAskpassServer!
+    private var ephemeralAgent: SSHEphemeralAgentServer?
     private let script: Data
     private let timeout: TimeInterval
     private let lock = NSLock()
@@ -24,8 +25,21 @@ final class SSHProcessRunner: SSHCancelable, @unchecked Sendable {
         jump = try SSHJumpTransport.make(configuration: configuration, helperURL: helperURL, credentialStore: credentialStore, interaction: interaction)
         broker = SSHAuthenticationBroker(configuration: configuration, store: credentialStore, interaction: interaction)
         server = try SSHAskpassServer(helperURL: helperURL) { [broker] in broker.handle($0) }
+        do {
+            ephemeralAgent = try SSHEphemeralAgentServer.makeIfNeeded(
+                configuration: configuration,
+                directory: server.directory,
+                credentialStore: credentialStore
+            )
+        } catch {
+            server.stop()
+            throw error
+        }
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = SSHArguments.make(configuration)
+        process.arguments = SSHArguments.make(
+            configuration,
+            ephemeralAgentSocketPath: ephemeralAgent?.socketPath
+        )
         var environment = ProcessInfo.processInfo.environment
         environment["SSH_ASKPASS"] = helperURL.path
         environment["SSH_ASKPASS_REQUIRE"] = "force"
@@ -38,11 +52,14 @@ final class SSHProcessRunner: SSHCancelable, @unchecked Sendable {
     }
 
     func execute() throws -> SSHCommandResult {
-        defer { jump?.cancel(); broker.stop(); server.stop(); broker.finishPersistence() }
+        defer { jump?.cancel(); ephemeralAgent?.stop(); broker.stop(); server.stop(); broker.finishPersistence() }
         if let jump {
             var prepared = configuration
             prepared.jumpProxyCommand = try jump.prepare(target: configuration)
-            process.arguments = SSHArguments.make(prepared)
+            process.arguments = SSHArguments.make(
+                prepared,
+                ephemeralAgentSocketPath: ephemeralAgent?.socketPath
+            )
         }
         let output = Pipe(); let error = Pipe(); let input = Pipe()
         let outRead = output.fileHandleForReading, errRead = error.fileHandleForReading
@@ -110,7 +127,7 @@ final class SSHProcessRunner: SSHCancelable, @unchecked Sendable {
         if stopReason == nil { stopReason = reason }
         let shouldTerminate = started && process.isRunning
         lock.unlock()
-        broker.stop(); server.stop()
+        broker.stop(); ephemeralAgent?.stop(); server.stop()
         if shouldTerminate {
             process.terminate()
             let proc = process

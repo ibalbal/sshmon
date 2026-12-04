@@ -79,7 +79,8 @@ public extension CredentialsStore {
 
         if let rawPath = configuration.identityFile,
            !rawPath.isEmpty,
-           !rawPath.hasPrefix("keychain://") {
+           !rawPath.lowercased().hasPrefix("keychain://"),
+           !rawPath.lowercased().hasPrefix("se://") {
             let expanded = NSString(string: rawPath).expandingTildeInPath
             if let pem = readBoundedKeyFile(at: URL(fileURLWithPath: expanded)) {
                 return pem
@@ -87,6 +88,47 @@ public extension CredentialsStore {
         }
 
         return nil
+    }
+
+    static func resolveCertificateAuthorizedKey(for configuration: SSHConnectionConfiguration) -> String? {
+        if let inline = configuration.certificatePEMOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !inline.isEmpty {
+            return inline
+        }
+        if let certBookmark = configuration.certificateBookmarkBase64,
+           !certBookmark.isEmpty,
+           let text = readPEMFromBookmarkBase64(certBookmark)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty {
+            return text
+        }
+        if let certPath = configuration.certificatePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !certPath.isEmpty {
+            let expanded = NSString(string: certPath).expandingTildeInPath
+            if let text = readBoundedKeyFile(at: URL(fileURLWithPath: expanded))?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                return text
+            }
+        }
+        if let rawKey = configuration.identityFile?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawKey.isEmpty,
+           !rawKey.lowercased().hasPrefix("keychain://"),
+           !rawKey.lowercased().hasPrefix("se://") {
+            let expanded = NSString(string: rawKey).expandingTildeInPath
+            let base = expanded.hasSuffix(".pub") ? String(expanded.dropLast(4)) : expanded
+            let companion = base + "-cert.pub"
+            if let text = readBoundedKeyFile(at: URL(fileURLWithPath: companion))?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                return text
+            }
+        }
+        return nil
+    }
+
+    static func resolveCertificatePublicBlob(for configuration: SSHConnectionConfiguration) -> Data? {
+        guard let line = resolveCertificateAuthorizedKey(for: configuration) else { return nil }
+        let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+        guard parts.count >= 2, parts[0].contains("-cert-v01@openssh.com") else { return nil }
+        return Data(base64Encoded: String(parts[1]))
     }
 
     private static func readPEMFromBookmarkBase64(_ base64: String) -> String? {

@@ -37,6 +37,7 @@ struct ServerInspectorRouteSection: View {
     }
 
     private var routeBadgeText: String {
+        if draft.peerNodeID != nil && draft.jumpChannelID != nil { return "组网 + 跳板" }
         if draft.usesPeerHostSSH { return "本机 SSH 隧道" }
         if draft.peerNodeID != nil { return "组网入口" }
         if draft.jumpChannelID != nil { return "SSH 跳板" }
@@ -45,22 +46,25 @@ struct ServerInspectorRouteSection: View {
 
     private var currentRouteLabel: String {
         let lang = AppLanguageStore.shared
-        if draft.jumpChannelID != nil {
-            if let jump = resolvedJumpChannel {
-                return lang.trFormat("跳板 · %@", cleanLabel(jump.displayName))
-            }
-            return lang.tr("跳板不可用（请重选）")
-        }
         if let peerID = draft.peerNodeID {
+            let peerName = model.meshController.peer(for: peerID).map { cleanLabel($0.node.displayName) } ?? peerID
+            if let jump = resolvedJumpChannel {
+                return lang.trFormat("组网 · %@ → %@", peerName, cleanLabel(jump.displayName))
+            }
             if draft.usesPeerHostSSH {
-                let name = model.meshController.peer(for: peerID).map { cleanLabel($0.node.displayName) } ?? peerID
-                return lang.trFormat("本机 SSH · %@", name)
+                return lang.trFormat("本机 SSH · %@", peerName)
             }
             if let peer = model.meshController.peer(for: peerID) {
                 let stateNote = lang.tr(peer.node.online ? "在线" : "离线")
                 return lang.trFormat("组网 · %@ (%@)", cleanLabel(peer.node.displayName), stateNote)
             }
             return lang.trFormat("组网 · %@", peerID)
+        }
+        if draft.jumpChannelID != nil {
+            if let jump = resolvedJumpChannel {
+                return lang.trFormat("跳板 · %@", cleanLabel(jump.displayName))
+            }
+            return lang.tr("跳板不可用（请重选）")
         }
         return lang.tr("直接连接")
     }
@@ -90,7 +94,7 @@ struct ServerInspectorRouteSection: View {
 
     var body: some View {
         let isAliasMode = draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil
-        let isHostSSHRoute = draft.usesPeerHostSSH
+        let isHostSSHRoute = draft.usesPeerHostSSH && draft.jumpChannelID == nil
         let hostTrimmed = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let namePlaceholder: LocalizedStringKey = hostTrimmed.isEmpty ? "选填，默认显示主机地址" : "选填，默认 \(hostTrimmed)"
 
@@ -206,13 +210,31 @@ struct ServerInspectorRouteSection: View {
                     .controlSize(.small)
 
                     if let jump = resolvedJumpChannel {
-                        Button("编辑…") {
-                            onEditJumpChannel(jump)
-                        }
-                        .controlSize(.small)
-                        .fixedSize()
-                        .help("编辑当前选中的跳板通道")
+                        Button("编辑…") { onEditJumpChannel(jump) }
+                            .controlSize(.small).fixedSize().help("编辑当前选中的跳板通道")
                     }
+                }
+            }
+
+            if draft.peerNodeID != nil && !draft.isPeerSelfHost && (!model.jumpChannels.isEmpty || draft.jumpChannelID != nil) {
+                SettingsCardDivider()
+                SettingsInspectorRow("叠加跳板通道", subtitle: "经组网节点后再级联 SSH 跳板访问内网主机") {
+                    Menu {
+                        Button("无（组网直达目标）") {
+                            draft.jumpChannelID = nil
+                            if draft.usesPeerHostSSH && draft.host.isEmpty { draft.host = ServerDefinition.hostSSHPlaceholderHost }
+                        }
+                        Divider()
+                        ForEach(model.jumpChannels) { channel in
+                            Button(cleanLabel(channel.displayName)) {
+                                if draft.usesPeerHostSSH && draft.host == ServerDefinition.hostSSHPlaceholderHost { draft.host = "" }
+                                draft.jumpChannelID = channel.id
+                            }
+                        }
+                    } label: {
+                        Text(resolvedJumpChannel.map { cleanLabel($0.displayName) } ?? "无（组网直达目标）")
+                            .font(.system(size: 11.5, weight: .medium)).lineLimit(1).frame(width: 176, alignment: .leading)
+                    }.menuStyle(.borderedButton).controlSize(.small)
                 }
             }
 

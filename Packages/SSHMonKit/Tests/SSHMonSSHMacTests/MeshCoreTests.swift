@@ -178,9 +178,9 @@ final class MeshCoreTests: XCTestCase {
         orphanSelf.peerNodeID = nil
         XCTAssertNotNil(orphanSelf.validationMessage)
 
-        // Mutual exclusion: jumpChannelID + peerNodeID cannot both be set
-        let bothRoutes = ServerDefinition(
-            name: "conflict",
+        // Mesh SUBNET_TCP + JumpChannel composition is supported (multi-hop bastion reached over Mesh)
+        let meshPlusJump = ServerDefinition(
+            name: "mesh-plus-jump",
             host: "192.168.1.50",
             port: 22,
             username: "root",
@@ -189,7 +189,12 @@ final class MeshCoreTests: XCTestCase {
             peerNodeID: "node-gw-01",
             isPeerSelfHost: false
         )
-        XCTAssertNotNil(bothRoutes.validationMessage)
+        XCTAssertNil(meshPlusJump.validationMessage)
+
+        // Zero-SSHD peer-self mode still cannot combine with jumpChannelID
+        var selfPlusJump = meshPlusJump
+        selfPlusJump.isPeerSelfHost = true
+        XCTAssertNotNil(selfPlusJump.validationMessage)
 
         // Mode B: Subnet connector requires username just like jumpChannelID
         var subnetEntry = ServerDefinition(

@@ -171,7 +171,13 @@ struct SSHConfigImportSheet: View {
                         SettingsTagPill(text: "已存在", tint: MonitorColor.secondary)
                     }
                     if entry.identityFile != nil {
-                        SettingsTagPill(text: "含私钥", tint: MonitorColor.mint)
+                        SettingsTagPill(text: entry.identityFiles.count > 1 ? "\(entry.identityFiles.count) 个私钥" : "含私钥", tint: MonitorColor.mint)
+                    }
+                    if entry.certificateFile != nil {
+                        SettingsTagPill(text: "含证书", tint: MonitorColor.blue)
+                    }
+                    if !entry.portForwards.isEmpty {
+                        SettingsTagPill(text: "\(entry.portForwards.count) 条转发", tint: MonitorColor.blue)
                     }
                     if let jump = entry.proxyJump, !jump.isEmpty {
                         SettingsTagPill(text: "跳板: \(cleanLabel(jump))", tint: MonitorColor.copper)
@@ -215,13 +221,14 @@ struct SSHConfigImportSheet: View {
         let host = entry.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetHost = host.isEmpty ? entry.alias : host
         let user = entry.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasJump = !(entry.proxyJump?.isEmpty ?? true)
         return model.servers.contains {
             !$0.isPeerSelfHost
-                && $0.jumpChannelID == nil
+                && (($0.jumpChannelID != nil) == hasJump)
                 && $0.peerNodeID == nil
                 && $0.host.caseInsensitiveCompare(targetHost) == .orderedSame
                 && $0.port == entry.port
-                && $0.username == user
+                && ($0.username == user || (hasJump && user.isEmpty && $0.username == NSUserName()))
         }
     }
 

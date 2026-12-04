@@ -25,7 +25,7 @@ public actor SSHCoordinator {
         let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
         SSHKnownHostsStore.ensurePrepared(at: appKnownHosts)
 
-        if configuration.engineMode == .native, let backend = SSHInProcessCoreRegistry.shared.backend {
+        if configuration.engineMode == .native, let backend = SSHInProcessCoreRegistry.shared.effectiveSSHBackend {
             let token = InProcessCancelToken()
             active = token
             defer { active = nil }
@@ -95,7 +95,7 @@ public actor SSHCoordinator {
         let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
         SSHKnownHostsStore.ensurePrepared(at: appKnownHosts)
 
-        if configuration.engineMode == .native, let backend = SSHInProcessCoreRegistry.shared.backend {
+        if configuration.engineMode == .native, let backend = SSHInProcessCoreRegistry.shared.effectiveSSHBackend {
             let runner = try InProcessSSHMonitorRunner(
                 configuration: configuration,
                 backend: backend,
@@ -204,7 +204,7 @@ public actor SSHCoordinator {
 
     public func resetHostTrust(configuration: SSHConnectionConfiguration, includeUserKnownHosts: Bool = true) throws {
         let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
-        if let backend = SSHInProcessCoreRegistry.shared.backend {
+        if let backend = SSHInProcessCoreRegistry.shared.effectiveSSHBackend {
             let client = InProcessSSHClient(backend: backend)
             if let hostSSHToken = configuration.hostSSHKnownHostToken {
                 try? client.resetKnownHostSync(

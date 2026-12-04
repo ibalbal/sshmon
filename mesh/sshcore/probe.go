@@ -43,6 +43,17 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		return finalize("tcp", err)
 	}
 
+	hops, err := EffectiveJumpChain(req)
+	if err != nil {
+		report.Stages = append(report.Stages, ProbeStage{
+			Name:   "tcp",
+			Label:  "TCP 连接",
+			Status: "failed",
+			Detail: err.Error(),
+		})
+		return finalize("tcp", err)
+	}
+
 	isHostSSH := IsHostSSHRoute(req.PeerRoute)
 	displayHost, khHost, khPort := resolveTargetHostKeyIdentity(req)
 	port := normalizePort(req.Port)
@@ -52,133 +63,152 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 	handshakeAddr := net.JoinHostPort(khHost, strconv.Itoa(khPort))
 
 	var (
-		rawConn    net.Conn
-		jumpConn   net.Conn
-		jumpClient *ssh.Client
+		rawConn     net.Conn
+		jumpConns   []net.Conn
+		jumpClients []*ssh.Client
 	)
 	defer func() {
 		if rawConn != nil {
 			_ = rawConn.Close()
 		}
-		if jumpClient != nil {
-			_ = jumpClient.Close()
+		for i := len(jumpClients) - 1; i >= 0; i-- {
+			_ = jumpClients[i].Close()
 		}
-		if jumpConn != nil {
-			_ = jumpConn.Close()
+		for i := len(jumpConns) - 1; i >= 0; i-- {
+			_ = jumpConns[i].Close()
 		}
 	}()
 
-	hasJump := req.Jump != nil && strings.TrimSpace(req.Jump.Host) != ""
 	dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
 	defer cancelDial()
 
-	if hasJump {
-		if err := validateHostAndUser(req.Jump.Host, req.Jump.Username); err != nil {
-			report.Stages = append(report.Stages, ProbeStage{
-				Name:   "tcp",
-				Label:  "TCP 连接",
-				Status: "failed",
-				Detail: "跳板机地址或用户名无效",
-			})
-			return finalize("tcp", fmt.Errorf("jump host invalid: %w", err))
-		}
-		jHost := strings.TrimSpace(req.Jump.Host)
-		jPort := normalizePort(req.Jump.Port)
-		jUser := strings.TrimSpace(req.Jump.Username)
-		jAddr := net.JoinHostPort(jHost, strconv.Itoa(jPort))
-		jKHHost, jKHPort := jHost, jPort
-		if isHostSSH {
-			jKHHost = HostSSHKnownHostAlias(req.PeerNodeID)
-			jKHPort = 22
-		}
-		jHandshakeAddr := net.JoinHostPort(jKHHost, strconv.Itoa(jKHPort))
+	if len(hops) > 0 {
+		jumpOverallStart := time.Now()
+		for idx, hop := range hops {
+			jHost := strings.TrimSpace(hop.Host)
+			jPort := normalizePort(hop.Port)
+			jUser := strings.TrimSpace(hop.Username)
+			jAddr := net.JoinHostPort(jHost, strconv.Itoa(jPort))
+			jKHHost, jKHPort := jHost, jPort
+			if idx == 0 && isHostSSH {
+				jKHHost = HostSSHKnownHostAlias(req.PeerNodeID)
+				jKHPort = 22
+			}
+			jHandshakeAddr := net.JoinHostPort(jKHHost, strconv.Itoa(jKHPort))
 
-		// Stage 1: TCP to jump host
-		tcpStart := time.Now()
-		var err error
-		jumpConn, err = dialTransport(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
-		report.TCPConnectMs = time.Since(tcpStart).Milliseconds()
-		if err != nil {
-			report.Stages = append(report.Stages, ProbeStage{
-				Name:       "tcp",
-				Label:      "TCP 连接",
-				Status:     "failed",
-				DurationMs: report.TCPConnectMs,
-				Detail:     fmt.Sprintf("连接跳板机 %s 失败: %v", jAddr, err),
-			})
-			return finalize("tcp", err)
-		}
-		report.Stages = append(report.Stages, ProbeStage{
-			Name:       "tcp",
-			Label:      "TCP 连接",
-			Status:     "ok",
-			DurationMs: report.TCPConnectMs,
-			Detail:     fmt.Sprintf("已连接到跳板机 %s", jAddr),
-		})
+			hopLabelSuffix := ""
+			if len(hops) > 1 {
+				hopLabelSuffix = fmt.Sprintf(" #%d", idx+1)
+			}
 
-		// Stage 2: Jump SSH handshake + authentication
-		jumpStart := time.Now()
-		jAuth, cleanupJAuth, jErr := buildAuthMethods(ctx, authSpec{
-			Host:           jHost,
-			Port:           jPort,
-			Username:       jUser,
-			AuthMethod:     req.Jump.AuthMethod,
-			Password:       req.Jump.Password,
-			PrivateKeyPath: req.Jump.PrivateKeyPath,
-			PrivateKeyPEM:  req.Jump.PrivateKeyPEM,
-			Passphrase:     req.Jump.Passphrase,
-		}, opts.Broker, opts.PromptSessionID, nil, false)
-		if jErr != nil {
-			jumpAuthMs := time.Since(jumpStart).Milliseconds()
-			report.JumpConnectMs = jumpAuthMs
+			var hopConn net.Conn
+			if idx == 0 {
+				tcpStart := time.Now()
+				hopConn, err = dialTransportWithControlSocket(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, req.MeshControlSocket, opts)
+				report.TCPConnectMs = time.Since(tcpStart).Milliseconds()
+				if err != nil {
+					report.Stages = append(report.Stages, ProbeStage{
+						Name:       "tcp",
+						Label:      "TCP 连接",
+						Status:     "failed",
+						DurationMs: report.TCPConnectMs,
+						Detail:     fmt.Sprintf("连接跳板机 %s 失败: %v", jAddr, err),
+					})
+					return finalize("tcp", err)
+				}
+				report.Stages = append(report.Stages, ProbeStage{
+					Name:       "tcp",
+					Label:      "TCP 连接",
+					Status:     "ok",
+					DurationMs: report.TCPConnectMs,
+					Detail:     fmt.Sprintf("已连接到跳板机%s %s", hopLabelSuffix, jAddr),
+				})
+			} else {
+				prevClient := jumpClients[len(jumpClients)-1]
+				hopTunStart := time.Now()
+				tunCtx, cancelTun := context.WithTimeout(ctx, timeout)
+				hopConn, err = prevClient.DialContext(tunCtx, "tcp", jAddr)
+				cancelTun()
+				hopTunMs := time.Since(hopTunStart).Milliseconds()
+				if err != nil {
+					report.JumpConnectMs = time.Since(jumpOverallStart).Milliseconds()
+					report.Stages = append(report.Stages, ProbeStage{
+						Name:       "jumpForward",
+						Label:      "多级跳板转发" + hopLabelSuffix,
+						Status:     "failed",
+						DurationMs: hopTunMs,
+						Detail:     fmt.Sprintf("转发至下一跳 %s 失败: %v", jAddr, err),
+					})
+					return finalize("jumpForward", err)
+				}
+			}
+			jumpConns = append(jumpConns, hopConn)
+
+			hopAuthStart := time.Now()
+			jAuth, cleanupJAuth, jErr := buildAuthMethods(
+				ctx,
+				authSpecFromJump(hop, jHost, jPort, opts),
+				opts.Broker,
+				opts.PromptSessionID,
+				nil,
+				false,
+			)
+			if jErr != nil {
+				hopAuthMs := time.Since(hopAuthStart).Milliseconds()
+				report.JumpConnectMs = time.Since(jumpOverallStart).Milliseconds()
+				report.Stages = append(report.Stages, ProbeStage{
+					Name:       "jumpAuth",
+					Label:      "跳板机认证" + hopLabelSuffix,
+					Status:     "failed",
+					DurationMs: hopAuthMs,
+					Detail:     jErr.Error(),
+				})
+				return finalize("jumpAuth", jErr)
+			}
+
+			jHK := buildHostKeyCallback(ctx, true, jKHHost, jKHPort, jUser, req.KnownHostsPath, opts, nil)
+			hsCtx := ctx
+			var cancelJHS context.CancelFunc
+			if opts.Broker == nil {
+				hsCtx, cancelJHS = context.WithTimeout(ctx, timeout)
+			} else {
+				hsCtx, cancelJHS = context.WithTimeout(ctx, 3*time.Minute)
+			}
+			hopClient, _, hErr := handshakeSSH(hsCtx, hopConn, jHandshakeAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
+			cancelJHS()
+			cleanupJAuth()
+			hopAuthMs := time.Since(hopAuthStart).Milliseconds()
+			if hErr != nil {
+				report.JumpConnectMs = time.Since(jumpOverallStart).Milliseconds()
+				report.Stages = append(report.Stages, ProbeStage{
+					Name:       "jumpAuth",
+					Label:      "跳板机认证" + hopLabelSuffix,
+					Status:     "failed",
+					DurationMs: hopAuthMs,
+					Detail:     hErr.Error(),
+				})
+				return finalize("jumpAuth", hErr)
+			}
+			jumpClients = append(jumpClients, hopClient)
 			report.Stages = append(report.Stages, ProbeStage{
 				Name:       "jumpAuth",
-				Label:      "跳板机认证",
-				Status:     "failed",
-				DurationMs: jumpAuthMs,
-				Detail:     jErr.Error(),
+				Label:      "跳板机认证" + hopLabelSuffix,
+				Status:     "ok",
+				DurationMs: hopAuthMs,
+				Detail:     fmt.Sprintf("跳板机%s %s@%s 认证通过", hopLabelSuffix, jUser, jAddr),
 			})
-			return finalize("jumpAuth", jErr)
 		}
-		defer cleanupJAuth()
 
-		jHK := buildHostKeyCallback(ctx, true, jKHHost, jKHPort, jUser, req.KnownHostsPath, opts, nil)
-		hsCtx := ctx
-		var cancelJHS context.CancelFunc
-		if opts.Broker == nil {
-			hsCtx, cancelJHS = context.WithTimeout(ctx, timeout)
-		} else {
-			hsCtx, cancelJHS = context.WithTimeout(ctx, 3*time.Minute)
-		}
-		jumpClient, _, err = handshakeSSH(hsCtx, jumpConn, jHandshakeAddr, jUser, jAuth, jHK, timeout, opts.Broker != nil)
-		cancelJHS()
-		jumpAuthMs := time.Since(jumpStart).Milliseconds()
-		if err != nil {
-			report.JumpConnectMs = jumpAuthMs
-			report.Stages = append(report.Stages, ProbeStage{
-				Name:       "jumpAuth",
-				Label:      "跳板机认证",
-				Status:     "failed",
-				DurationMs: jumpAuthMs,
-				Detail:     err.Error(),
-			})
-			return finalize("jumpAuth", err)
-		}
-		report.Stages = append(report.Stages, ProbeStage{
-			Name:       "jumpAuth",
-			Label:      "跳板机认证",
-			Status:     "ok",
-			DurationMs: jumpAuthMs,
-			Detail:     fmt.Sprintf("跳板机 %s@%s 认证通过", jUser, jAddr),
-		})
-
-		// Stage 3: Inner TCP forward tunnel through authenticated jump host
+		// Inner TCP forward tunnel through innermost jump host
+		lastJump := jumpClients[len(jumpClients)-1]
+		lastHop := hops[len(hops)-1]
+		lastAddr := net.JoinHostPort(strings.TrimSpace(lastHop.Host), strconv.Itoa(normalizePort(lastHop.Port)))
 		jumpFwdStart := time.Now()
 		tunCtx, cancelTun := context.WithTimeout(ctx, timeout)
-		rawConn, err = jumpClient.DialContext(tunCtx, "tcp", targetAddr)
+		rawConn, err = lastJump.DialContext(tunCtx, "tcp", targetAddr)
 		cancelTun()
 		jumpFwdMs := time.Since(jumpFwdStart).Milliseconds()
-		report.JumpConnectMs = time.Since(jumpStart).Milliseconds()
+		report.JumpConnectMs = time.Since(jumpOverallStart).Milliseconds()
 		if err != nil {
 			report.Stages = append(report.Stages, ProbeStage{
 				Name:       "jumpForward",
@@ -194,13 +224,12 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			Label:      "内网隧道转发",
 			Status:     "ok",
 			DurationMs: jumpFwdMs,
-			Detail:     fmt.Sprintf("经 %s 建立至 %s 的隧道", jAddr, targetAddr),
+			Detail:     fmt.Sprintf("经 %s 建立至 %s 的隧道", lastAddr, targetAddr),
 		})
 	} else {
 		// Stage 1: Direct / BypassTUN / Mesh SUBNET_TCP / Mesh HOST_SSH
 		tcpStart := time.Now()
-		var err error
-		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, opts)
+		rawConn, err = dialTransportWithControlSocket(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, req.MeshControlSocket, opts)
 		report.TCPConnectMs = time.Since(tcpStart).Milliseconds()
 		if err != nil {
 			report.Stages = append(report.Stages, ProbeStage{
@@ -227,7 +256,6 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			DurationMs: report.TCPConnectMs,
 			Detail:     detail,
 		})
-		// Stage 2: Jump skipped
 		report.Stages = append(report.Stages, ProbeStage{
 			Name:       "jump",
 			Label:      "跳板机隧道",
@@ -239,16 +267,14 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 
 	// Stage 3, 4, 5: SSH Handshake + Host Key + Auth
 	obs := newAuthObserver()
-	targetAuth, cleanupTargetAuth, err := buildAuthMethods(ctx, authSpec{
-		Host:           displayHost,
-		Port:           port,
-		Username:       user,
-		AuthMethod:     req.AuthMethod,
-		Password:       req.Password,
-		PrivateKeyPath: req.PrivateKeyPath,
-		PrivateKeyPEM:  req.PrivateKeyPEM,
-		Passphrase:     req.Passphrase,
-	}, opts.Broker, opts.PromptSessionID, obs, true)
+	targetAuth, cleanupTargetAuth, err := buildAuthMethods(
+		ctx,
+		authSpecFromRequest(req, displayHost, port, opts),
+		opts.Broker,
+		opts.PromptSessionID,
+		obs,
+		true,
+	)
 	if err != nil {
 		report.Stages = append(report.Stages, ProbeStage{
 			Name:   "auth",
@@ -261,14 +287,14 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 	defer cleanupTargetAuth()
 
 	var (
-		stageMu          sync.Mutex
-		handshakeStart   = time.Now()
-		hostKeyCalled    bool
-		hostKeyErr       error
-		hostKeyStart     time.Time
-		hostKeyDurMs     int64
-		handshakeDurMs   int64
-		authStart        time.Time
+		stageMu        sync.Mutex
+		handshakeStart = time.Now()
+		hostKeyCalled  bool
+		hostKeyErr     error
+		hostKeyStart   time.Time
+		hostKeyDurMs   int64
+		handshakeDurMs int64
+		authStart      time.Time
 	)
 
 	baseHK := buildHostKeyCallback(ctx, false, khHost, khPort, user, req.KnownHostsPath, opts, func(algo, fp string) {
@@ -319,7 +345,6 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 	stageMu.Unlock()
 
 	if !hkCalled {
-		// Failed before host key verification (banner/KEX failure)
 		report.SSHHandshakeMs = time.Since(handshakeStart).Milliseconds()
 		report.Stages = append(report.Stages, ProbeStage{
 			Name:       "handshake",
@@ -377,7 +402,6 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		return finalize("auth", hsErr)
 	}
 	defer client.Close()
-	// Prevent double-close of rawConn since client.Close() closes it.
 	rawConn = nil
 
 	report.Authenticated = true
@@ -393,7 +417,6 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		Detail:     authDetail,
 	})
 
-	// Stage 6: Remote system probe (`uname -srm`)
 	probeStart := time.Now()
 	probeCtx, cancelProbe := context.WithTimeout(ctx, minDuration(timeout, 10*time.Second))
 	summary, probeErr := runShortProbeCommand(probeCtx, client, "uname -srm")
@@ -432,6 +455,7 @@ func runShortProbeCommand(ctx context.Context, client *ssh.Client, cmd string) (
 	defer sess.Close()
 
 	var stdout, stderr bytes.Buffer
+	sess.Stdin = bytes.NewReader(nil)
 	sess.Stdout = &stdout
 	sess.Stderr = &stderr
 

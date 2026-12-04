@@ -3,35 +3,19 @@ import Darwin
 import Foundation
 import SSHMonCore
 
-/// Pure-Swift SFTP v3 binary client operating over standard input/output pipes
-/// (such as `/usr/bin/ssh ... -s sftp` or `/usr/libexec/sftp-server`).
+/// macOS SFTP client backed by the shared `SSHMonCore.SFTPStreamClient` engine (`limits@openssh.com`
+/// up to 256 KiB chunks, BDP-adaptive 4–8 MiB sliding window, and `.sshmon-part` download resume),
+/// adding macOS `Process` / `SSHInteractiveConnection` / `sshmon-netd` transport factories.
 public final class SSHSFTPClient: @unchecked Sendable {
-    public static let maxPacketLength: UInt32 = 4 * 1_024 * 1_024
-    public static let transferChunkSize: Int = 65_536
-    public static let readChunkSize: Int = 32_768
-    public static let maxPipelineDepth: Int = 8
-    public static let maxEditableTextBytes: UInt64 = 512 * 1_024
+    public static let maxPacketLength: UInt32 = SFTPStreamClient.defaultMaxPacketLength
+    public static let transferChunkSize: Int = SFTPStreamClient.fallbackWriteChunkSize
+    public static let readChunkSize: Int = SFTPStreamClient.fallbackReadChunkSize
+    public static let maxPipelineDepth: Int = SFTPStreamClient.minPipelineDepth
+    public static let maxEditableTextBytes: UInt64 = SFTPStreamClient.maxEditableTextBytes
 
-    static let openRead: UInt32 = 0x0000_0001
-    static let openWrite: UInt32 = 0x0000_0002
-    static let openCreate: UInt32 = 0x0000_0008
-    static let openTruncate: UInt32 = 0x0000_0010
-
-    let writeHandle: FileHandle
-    let readHandle: FileHandle
-    let errorHandle: FileHandle?
+    public let coreClient: SFTPStreamClient
     let process: Process?
     let ownedConnection: SSHInteractiveConnection?
-
-    let lock = NSLock()
-    let writeLock = NSLock()
-    var nextRequestID: UInt32 = 1
-    var closed = false
-    var handlesClosed = false
-    var handshakeCompleted = false
-    var supportsPosixRename = false
-    var handshakeWaiter: CheckedContinuation<(UInt8, Data), Error>?
-    var pendingRequests: [UInt32: CheckedContinuation<(UInt8, Data), Error>] = [:]
 
     public init(
         writeHandle: FileHandle,
@@ -40,15 +24,29 @@ public final class SSHSFTPClient: @unchecked Sendable {
         process: Process? = nil,
         ownedConnection: SSHInteractiveConnection? = nil
     ) {
-        self.writeHandle = writeHandle
-        self.readHandle = readHandle
-        self.errorHandle = errorHandle
         self.process = process
         self.ownedConnection = ownedConnection
-        _ = fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
-        var noSigPipe: Int32 = 1
-        _ = setsockopt(writeHandle.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        startReaderLoop()
+        self.coreClient = SFTPStreamClient(
+            writeHandle: writeHandle,
+            readHandle: readHandle,
+            errorHandle: errorHandle,
+            livenessCheck: {
+                if let process, !process.isRunning { return false }
+                return true
+            },
+            onClose: {
+                if let process, process.isRunning {
+                    process.terminate()
+                }
+                ownedConnection?.cancel()
+            }
+        )
+    }
+
+    public init(coreClient: SFTPStreamClient) {
+        self.coreClient = coreClient
+        self.process = nil
+        self.ownedConnection = nil
     }
 
     public static func connect(
@@ -78,7 +76,6 @@ public final class SSHSFTPClient: @unchecked Sendable {
             try? input.fileHandleForReading.close()
             try? output.fileHandleForWriting.close()
             try? err.fileHandleForWriting.close()
-            // Drain stderr asynchronously so stderr pipe never fills up.
             let errRead = err.fileHandleForReading
             DispatchQueue.global(qos: .utility).async {
                 defer { try? errRead.close() }
@@ -258,86 +255,27 @@ public final class SSHSFTPClient: @unchecked Sendable {
         return .peerDirectFailed(SSHOutputSanitizer.clean(fallback.localizedDescription))
     }
 
-    public var isConnected: Bool {
-        lock.lock()
-        let active = !closed && handshakeCompleted
-        lock.unlock()
-        if let process, !process.isRunning { return false }
-        return active
-    }
+    public var isConnected: Bool { coreClient.isConnected }
+    public var negotiatedLimits: SFTPServerLimits? { coreClient.negotiatedLimits }
+    public var transferMetrics: SFTPTransferMetrics { coreClient.transferMetrics }
+    public var effectiveReadChunkSize: Int { coreClient.effectiveReadChunkSize }
+    public var effectiveWriteChunkSize: Int { coreClient.effectiveWriteChunkSize }
 
     public func performHandshake() async throws {
-        var initWriter = SFTPBufferWriter()
-        initWriter.writeUInt32(3)
-        let packet = initWriter.framedPacket(type: .initialize)
+        try await coreClient.performHandshake()
+    }
 
-        let (respType, payload): (UInt8, Data) = try await withCheckedThrowingContinuation { continuation in
-            lock.lock()
-            if closed {
-                lock.unlock()
-                continuation.resume(throwing: SFTPError.disconnected)
-                return
-            }
-            handshakeWaiter = continuation
-            lock.unlock()
-            do {
-                try writeRaw(packet)
-            } catch {
-                lock.lock()
-                let waiter = handshakeWaiter
-                handshakeWaiter = nil
-                lock.unlock()
-                waiter?.resume(throwing: error)
-            }
-        }
-
-        guard respType == SFTPPacketType.version.rawValue else {
-            throw SFTPError.protocolViolation("握手响应类型无效 (\(respType))")
-        }
-        var reader = SFTPBufferReader(payload)
-        let serverVersion = try reader.readUInt32()
-        guard serverVersion >= 3 else {
-            throw SFTPError.protocolViolation("不支持的远端 SFTP 协议版本 (v\(serverVersion))")
-        }
-        var posixRename = false
-        while reader.remaining > 0 {
-            guard let extName = try? reader.readString(), let extData = try? reader.readString() else { break }
-            if extName == "posix-rename@openssh.com" && extData == "1" {
-                posixRename = true
-            }
-        }
-        lock.withLock {
-            handshakeCompleted = true
-            supportsPosixRename = posixRename
-        }
+    public func hintLinkRTTMilliseconds(_ rttMilliseconds: Int) {
+        coreClient.hintLinkRTTMilliseconds(rttMilliseconds)
     }
 
     public func close() {
-        failAllPending(with: SFTPError.disconnected)
-        let shouldCloseHandles = lock.withLock { () -> Bool in
-            if handlesClosed { return false }
-            handlesClosed = true
-            return true
-        }
-        if shouldCloseHandles {
-            let readFD = readHandle.fileDescriptor
-            if readFD >= 0 {
-                _ = Darwin.shutdown(readFD, SHUT_RDWR)
-            }
-            try? writeHandle.close()
-            try? readHandle.close()
-            try? errorHandle?.close()
-        }
-        if let process, process.isRunning {
-            process.terminate()
-        }
-        ownedConnection?.cancel()
+        coreClient.close()
     }
 
     deinit {
         close()
     }
-
 }
 
 private final class PeerSFTPStderrCollector: @unchecked Sendable {

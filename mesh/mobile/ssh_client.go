@@ -34,11 +34,14 @@ var (
 )
 
 type SSHAuthConfig struct {
-	Method        string `json:"method"` // "automatic", "password", "privateKey"
-	Username      string `json:"username"`
-	Password      string `json:"password,omitempty"`
-	PrivateKeyPEM string `json:"privateKeyPem,omitempty"`
-	Passphrase    string `json:"passphrase,omitempty"`
+	Method         string                    `json:"method"` // "automatic", "password", "privateKey", "agent"
+	Username       string                    `json:"username"`
+	Password       string                    `json:"password,omitempty"`
+	PrivateKeyPEM  string                    `json:"privateKeyPem,omitempty"`
+	Passphrase     string                    `json:"passphrase,omitempty"`
+	CertificatePEM string                    `json:"certificatePem,omitempty"`
+	IdentityAgent  string                    `json:"identityAgent,omitempty"`
+	ExternalKeys   []sshcore.ExternalKeySpec `json:"externalKeys,omitempty"`
 }
 
 type SSHJumpEndpoint struct {
@@ -49,15 +52,21 @@ type SSHJumpEndpoint struct {
 }
 
 type SSHConnectConfig struct {
-	Identifier      string           `json:"identifier"`
-	Host            string           `json:"host"`
-	Port            int              `json:"port"`
-	TimeoutSeconds  int              `json:"timeoutSeconds"`
-	Transport       TransportMode    `json:"transport"`
-	Auth            SSHAuthConfig    `json:"auth"`
-	Jump            *SSHJumpEndpoint `json:"jump,omitempty"`
-	PeerNodeID      string           `json:"peerNodeId,omitempty"`
-	PromptSessionID string           `json:"promptSessionId,omitempty"`
+	Identifier            string            `json:"identifier"`
+	Host                  string            `json:"host"`
+	Port                  int               `json:"port"`
+	TimeoutSeconds        int               `json:"timeoutSeconds"`
+	Transport             TransportMode     `json:"transport"`
+	Auth                  SSHAuthConfig     `json:"auth"`
+	Jump                  *SSHJumpEndpoint  `json:"jump,omitempty"`
+	JumpChain             []SSHJumpEndpoint `json:"jumpChain,omitempty"`
+	PeerNodeID            string            `json:"peerNodeId,omitempty"`
+	MeshControlSocket     string            `json:"meshControlSocket,omitempty"`
+	PoolLane              string            `json:"poolLane,omitempty"`
+	PreferredLocale       string            `json:"preferredLocale,omitempty"`
+	PersistentSessionMode string            `json:"persistentSessionMode,omitempty"`
+	PersistentSessionName string            `json:"persistentSessionName,omitempty"`
+	PromptSessionID       string            `json:"promptSessionId,omitempty"`
 }
 
 // SubnetDialerFunc opens a fail-closed TCP stream through a Mesh connector node (SUBNET_TCP).
@@ -107,20 +116,42 @@ func resolveTransportMode(cfg SSHConnectConfig) TransportMode {
 	if cfg.Transport != "" {
 		return cfg.Transport
 	}
-	if cfg.Jump != nil {
-		return TransportJump
-	}
 	if strings.TrimSpace(cfg.PeerNodeID) != "" {
 		return TransportMeshSubnet
 	}
+	if len(cfg.JumpChain) > 0 || cfg.Jump != nil {
+		return TransportJump
+	}
 	return TransportDirect
+}
+
+func convertJumpEndpoint(ep SSHJumpEndpoint) (sshcore.JumpConfig, error) {
+	jHost := strings.TrimSpace(ep.Host)
+	jUser := strings.TrimSpace(ep.Auth.Username)
+	if jHost == "" || jUser == "" {
+		return sshcore.JumpConfig{}, fmt.Errorf("%w: 跳板机地址与用户名不能为空", ErrInvalidConfig)
+	}
+	return sshcore.JumpConfig{
+		ID:             strings.TrimSpace(ep.ID),
+		Host:           jHost,
+		Port:           normalizePort(ep.Port),
+		Username:       jUser,
+		AuthMethod:     strings.TrimSpace(ep.Auth.Method),
+		Password:       ep.Auth.Password,
+		PrivateKeyPEM:  ep.Auth.PrivateKeyPEM,
+		Passphrase:     ep.Auth.Passphrase,
+		CertificatePEM: ep.Auth.CertificatePEM,
+		IdentityAgent:  ep.Auth.IdentityAgent,
+		ExternalKeys:   ep.Auth.ExternalKeys,
+	}, nil
 }
 
 func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, TransportMode, error) {
 	transport := resolveTransportMode(cfg)
 	host := strings.TrimSpace(cfg.Host)
 	user := strings.TrimSpace(cfg.Auth.Username)
-	if transport == TransportMeshHostSSH {
+	hasJump := len(cfg.JumpChain) > 0 || cfg.Jump != nil
+	if transport == TransportMeshHostSSH && !hasJump {
 		peerID := strings.TrimSpace(cfg.PeerNodeID)
 		if peerID == "" {
 			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少目标组网节点 ID", ErrInvalidConfig)
@@ -139,37 +170,59 @@ func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, Transpor
 	}
 
 	req := sshcore.ConnectionRequest{
-		ServerID:       strings.TrimSpace(cfg.Identifier),
-		Host:           host,
-		Port:           normalizePort(cfg.Port),
-		Username:       user,
-		AuthMethod:     strings.TrimSpace(cfg.Auth.Method),
-		Password:       cfg.Auth.Password,
-		PrivateKeyPEM:  cfg.Auth.PrivateKeyPEM,
-		Passphrase:     cfg.Auth.Passphrase,
-		TimeoutSeconds: cfg.TimeoutSeconds,
+		ServerID:              strings.TrimSpace(cfg.Identifier),
+		Host:                  host,
+		Port:                  normalizePort(cfg.Port),
+		Username:              user,
+		AuthMethod:            strings.TrimSpace(cfg.Auth.Method),
+		Password:              cfg.Auth.Password,
+		PrivateKeyPEM:         cfg.Auth.PrivateKeyPEM,
+		Passphrase:            cfg.Auth.Passphrase,
+		CertificatePEM:        cfg.Auth.CertificatePEM,
+		IdentityAgent:         cfg.Auth.IdentityAgent,
+		ExternalKeys:          cfg.Auth.ExternalKeys,
+		TimeoutSeconds:        cfg.TimeoutSeconds,
+		MeshControlSocket:     strings.TrimSpace(cfg.MeshControlSocket),
+		PoolLane:              strings.TrimSpace(cfg.PoolLane),
+		PreferredLocale:       strings.TrimSpace(cfg.PreferredLocale),
+		PersistentSessionMode: strings.TrimSpace(cfg.PersistentSessionMode),
+		PersistentSessionName: strings.TrimSpace(cfg.PersistentSessionName),
+	}
+
+	if len(cfg.JumpChain) > 0 {
+		chain := make([]sshcore.JumpConfig, 0, len(cfg.JumpChain))
+		for _, ep := range cfg.JumpChain {
+			converted, err := convertJumpEndpoint(ep)
+			if err != nil {
+				return sshcore.ConnectionRequest{}, "", err
+			}
+			chain = append(chain, converted)
+		}
+		req.JumpChain = chain
+		last := chain[len(chain)-1]
+		req.Jump = &last
+	} else if cfg.Jump != nil {
+		converted, err := convertJumpEndpoint(*cfg.Jump)
+		if err != nil {
+			return sshcore.ConnectionRequest{}, "", err
+		}
+		req.Jump = &converted
+		req.JumpChain = []sshcore.JumpConfig{converted}
 	}
 
 	switch transport {
 	case TransportDirect:
-		// Direct TCP
+		if peerID := strings.TrimSpace(cfg.PeerNodeID); peerID != "" {
+			req.PeerNodeID = peerID
+			req.PeerRoute = sshcore.PeerRouteSubnetTCP
+		}
 	case TransportJump:
-		if cfg.Jump == nil {
+		if len(req.JumpChain) == 0 && req.Jump == nil {
 			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 未提供跳板机配置", ErrInvalidConfig)
 		}
-		jHost := strings.TrimSpace(cfg.Jump.Host)
-		jUser := strings.TrimSpace(cfg.Jump.Auth.Username)
-		if jHost == "" || jUser == "" {
-			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 跳板机地址与用户名不能为空", ErrInvalidConfig)
-		}
-		req.Jump = &sshcore.JumpConfig{
-			Host:          jHost,
-			Port:          normalizePort(cfg.Jump.Port),
-			Username:      jUser,
-			AuthMethod:    strings.TrimSpace(cfg.Jump.Auth.Method),
-			Password:      cfg.Jump.Auth.Password,
-			PrivateKeyPEM: cfg.Jump.Auth.PrivateKeyPEM,
-			Passphrase:    cfg.Jump.Auth.Passphrase,
+		if peerID := strings.TrimSpace(cfg.PeerNodeID); peerID != "" {
+			req.PeerNodeID = peerID
+			req.PeerRoute = sshcore.PeerRouteSubnetTCP
 		}
 	case TransportMeshSubnet:
 		peerID := strings.TrimSpace(cfg.PeerNodeID)
@@ -179,12 +232,19 @@ func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, Transpor
 		req.PeerNodeID = peerID
 		req.PeerRoute = sshcore.PeerRouteSubnetTCP
 	case TransportMeshHostSSH:
-		req.PeerNodeID = strings.TrimSpace(cfg.PeerNodeID)
+		peerID := strings.TrimSpace(cfg.PeerNodeID)
+		if peerID == "" {
+			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少目标组网节点 ID", ErrInvalidConfig)
+		}
+		req.PeerNodeID = peerID
 		req.PeerRoute = sshcore.PeerRouteHostSSH
 	default:
 		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 不支持的传输模式 %q", ErrInvalidConfig, transport)
 	}
 
+	if _, err := sshcore.EffectiveJumpChain(req); err != nil {
+		return sshcore.ConnectionRequest{}, "", mapSSHCoreError(err)
+	}
 	return req, transport, nil
 }
 
@@ -257,10 +317,10 @@ func ConnectSSHWithPoolDialers(
 	if err != nil {
 		return nil, err
 	}
-	if transport == TransportMeshSubnet && subnetDialer == nil {
+	if (transport == TransportMeshSubnet || (transport == TransportJump && strings.TrimSpace(req.PeerNodeID) != "")) && subnetDialer == nil && strings.TrimSpace(req.MeshControlSocket) == "" {
 		return nil, errors.New("组网引擎未就绪，无法建立 SUBNET_TCP 隧道")
 	}
-	if transport == TransportMeshHostSSH && hostSSHDialer == nil {
+	if transport == TransportMeshHostSSH && hostSSHDialer == nil && strings.TrimSpace(req.MeshControlSocket) == "" {
 		return nil, errors.New("组网引擎未就绪，无法建立 HOST_SSH 隧道")
 	}
 
@@ -715,7 +775,11 @@ func (s *SSHClientSession) OpenPTY(ctx context.Context, cols, rows int, term str
 		return nil, err
 	}
 
-	if err := sess.Shell(); err != nil {
+	var reqMeta sshcore.ConnectionRequest
+	if s.pooled != nil {
+		reqMeta = s.pooled.LastRequest()
+	}
+	if err := sshcore.StartInteractiveSession(ctx, s.pooled, sess, reqMeta); err != nil {
 		_ = sess.Close()
 		return nil, fmt.Errorf("启动远端 Shell 失败: %w", err)
 	}
@@ -801,4 +865,14 @@ func sanitizeTermName(t string) string {
 		}
 	}
 	return t
+}
+
+// ProbeServerCWD performs an out-of-band working directory probe on an active pooled SSH connection.
+func ProbeServerCWD(ctx context.Context, pool *sshcore.Pool, serverID string) (string, error) {
+	return sshcore.ProbeInteractiveCWD(ctx, pool, serverID)
+}
+
+// ProbeSSHCWD probes the active interactive working directory for serverID on BridgeManager's SSH pool.
+func (m *BridgeManager) ProbeSSHCWD(ctx context.Context, serverID string) (string, error) {
+	return sshcore.ProbeInteractiveCWD(ctx, m.sshPool(), serverID)
 }

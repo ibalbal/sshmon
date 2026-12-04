@@ -138,11 +138,48 @@ extension AppModel {
         var skipped = 0
         var keysImported = 0
 
-        for entry in chosen {
-            var server = SSHConfigImporter.makeServerDefinition(from: entry)
+        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
+        let plan = SSHConfigImporter.synthesizeImportPlan(
+            entries: entries,
+            selectedAliases: Set(chosen.map(\.alias)),
+            existingJumpChannels: jumpChannels
+        )
+
+        var addedJumps = false
+        for var jump in plan.synthesizedJumpChannels {
+            if !jump.identityFile.isEmpty {
+                let secured = resolveAndSecureImportedJumpKey(
+                    rawKeyPath: jump.identityFile,
+                    channelID: jump.id,
+                    authorizedSSHDir: scopedDirURL,
+                    realHome: realHome
+                )
+                if let kcPath = secured.keychainPath {
+                    jump.identityFile = kcPath
+                    jump.privateKeyBookmarkBase64 = nil
+                    keysImported += 1
+                } else if let bm = secured.bookmarkBase64 {
+                    jump.identityFile = secured.resolvedPath
+                    jump.privateKeyBookmarkBase64 = bm
+                }
+            }
+            if let rawCert = jump.certificatePath, !rawCert.isEmpty {
+                let certURL = resolveImportedPathURL(rawPath: rawCert, authorizedSSHDir: scopedDirURL, realHome: realHome)
+                jump.certificatePath = certURL.path
+                jump.certificateBookmarkBase64 = try? CredentialsStore.makeSecurityScopedBookmarkBase64(for: certURL)
+            }
+            jumpChannels.append(jump)
+            addedJumps = true
+        }
+        if addedJumps {
+            SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
+            persistJumpChannels()
+        }
+
+        for var server in plan.servers {
             let duplicate = servers.contains {
                 !$0.isPeerSelfHost
-                    && $0.jumpChannelID == nil
+                    && $0.jumpChannelID == server.jumpChannelID
                     && $0.peerNodeID == nil
                     && $0.host.caseInsensitiveCompare(server.host) == .orderedSame
                     && $0.port == server.port
@@ -153,9 +190,9 @@ extension AppModel {
                 continue
             }
 
-            if let rawKeyPath = entry.identityFile, !rawKeyPath.isEmpty {
+            if !server.privateKeyPath.isEmpty {
                 let imported = resolveAndSecureImportedKey(
-                    rawKeyPath: rawKeyPath,
+                    rawKeyPath: server.privateKeyPath,
                     serverID: server.id,
                     authorizedSSHDir: scopedDirURL,
                     realHome: realHome
@@ -168,6 +205,11 @@ extension AppModel {
                     server.privateKeyPath = imported.resolvedPath
                     server.privateKeyBookmarkBase64 = bookmark
                 }
+            }
+            if let rawCert = server.certificatePath, !rawCert.isEmpty {
+                let certURL = resolveImportedPathURL(rawPath: rawCert, authorizedSSHDir: scopedDirURL, realHome: realHome)
+                server.certificatePath = certURL.path
+                server.certificateBookmarkBase64 = try? CredentialsStore.makeSecurityScopedBookmarkBase64(for: certURL)
             }
 
             createSession(server)
@@ -212,7 +254,7 @@ extension AppModel {
         }
         guard let data = try? Data(contentsOf: configURL),
               data.count <= Self.maxSSHConfigBytes,
-              let content = String(data: data, encoding: .utf8) else {
+              String(data: data, encoding: .utf8) != nil else {
             return SSHConfigDiscoveryResult(
                 entries: [],
                 authorizedDirectoryPath: dirPath,
@@ -220,13 +262,52 @@ extension AppModel {
                 message: "无法读取 SSH config 文件内容。"
             )
         }
-        let parsed = SSHConfigImporter.parse(content)
+        let parsed = SSHConfigImporter.parseFile(
+            at: configURL,
+            homeDirectory: Self.realUserHomeDirectoryURL().path
+        )
         return SSHConfigDiscoveryResult(
             entries: parsed,
             authorizedDirectoryPath: dirPath,
             bookmarkAuthorized: bookmarkAuthorized,
             message: parsed.isEmpty ? "未在配置文件中发现具体的 Host 条目（已忽略仅含通配符的 Host *）。" : nil
         )
+    }
+
+    private func resolveImportedPathURL(rawPath: String, authorizedSSHDir: URL?, realHome: String) -> URL {
+        let expanded = SSHConfigImporter.expandTilde(rawPath, homeDirectory: realHome)
+        if expanded.hasPrefix("/") {
+            return URL(fileURLWithPath: expanded)
+        }
+        if let authorizedSSHDir {
+            return authorizedSSHDir.appendingPathComponent(expanded)
+        }
+        return URL(fileURLWithPath: expanded)
+    }
+
+    private func resolveAndSecureImportedJumpKey(
+        rawKeyPath: String,
+        channelID: UUID,
+        authorizedSSHDir: URL?,
+        realHome: String
+    ) -> (keychainPath: String?, bookmarkBase64: String?, resolvedPath: String) {
+        let candidateURL = resolveImportedPathURL(rawPath: rawKeyPath, authorizedSSHDir: authorizedSSHDir, realHome: realHome)
+        if !isDemo,
+           let pem = readBoundedUTF8(at: candidateURL, maxBytes: Self.maxImportedKeyBytes),
+           pem.contains("PRIVATE KEY") {
+            do {
+                try CredentialsStore(allowInteraction: false).saveJumpPrivateKey(pem, for: channelID)
+                let pubURL = URL(fileURLWithPath: candidateURL.path + ".pub")
+                if let pub = readBoundedUTF8(at: pubURL, maxBytes: 16 * 1024) {
+                    cacheKeychainPublicKey(pub, fingerprint: "", for: channelID)
+                }
+                return (SSHJumpChannel.keychainPrivateKeyPath(for: channelID), nil, candidateURL.path)
+            } catch {
+                // Fall back to security-scoped bookmark below.
+            }
+        }
+        let bookmark = try? CredentialsStore.makeSecurityScopedBookmarkBase64(for: candidateURL)
+        return (nil, bookmark, candidateURL.path)
     }
 
     private func resolveAndSecureImportedKey(

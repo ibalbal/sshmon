@@ -119,7 +119,10 @@ struct SSHIdentityEditorSheet: View {
             case .password: passwordSection
             case .agent:
                 SettingsCardDivider()
-                SettingsNote(text: "自动使用当前系统会话的 ssh-agent 密钥代理认证，适合硬件密钥或统一代理。", icon: "terminal")
+                SSHIdentityAgentRow(identityAgent: $draft.identityAgent)
+                SettingsCardDivider()
+                SSHIdentityCertificateRow(model: model, certificatePath: $draft.certificatePath, certificateBookmarkBase64: $draft.certificateBookmarkBase64)
+                SettingsNote(text: "支持系统 ssh-agent、1Password、Secretive 与 FIDO2 sk-* 硬件代理认证。", icon: "terminal")
             }
         }.disabled(busy)
 
@@ -134,18 +137,28 @@ struct SSHIdentityEditorSheet: View {
     @ViewBuilder
     private var privateKeySection: some View {
         SettingsCardDivider()
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button(action: generateEd25519Key) {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     if isGeneratingKey { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: "key.fill").font(.system(size: 11, weight: .semibold)) }
-                    Text("一键生成 Ed25519 密钥")
+                    else { Image(systemName: "key.fill").font(.system(size: 10.5, weight: .semibold)) }
+                    Text("生成 Ed25519")
                 }
             }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize()
 
+            if model.isDemo || SecureEnclaveKeyManager.shared.isHardwareAvailable {
+                Button(action: generateSecureEnclaveKey) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "touchid").font(.system(size: 10.5, weight: .semibold))
+                        Text("安全隔区密钥")
+                    }
+                }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize()
+                .help("在 Apple 安全隔区生成不可导出的 P-256 硬件私钥（Touch ID 签名）")
+            }
+
             Button(action: chooseLocalPrivateKey) {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder").font(.system(size: 11, weight: .medium))
+                HStack(spacing: 4) {
+                    Image(systemName: "folder").font(.system(size: 10.5, weight: .medium))
                     Text("导入本地私钥…")
                 }
             }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize()
@@ -159,7 +172,9 @@ struct SSHIdentityEditorSheet: View {
         if !draft.privateKeyPath.isEmpty || !copyImportedKeyToKeychain {
             SettingsCardDivider()
             SettingsInspectorRow("私钥来源") {
-                if draft.usesKeychainPrivateKey {
+                if draft.usesSecureEnclavePrivateKey {
+                    SettingsTagPill(text: "安全隔区硬件绑定 (Touch ID)", tint: MonitorColor.mint)
+                } else if draft.usesKeychainPrivateKey {
                     SettingsTagPill(text: "钥匙串安全托管", tint: MonitorColor.mint)
                 } else {
                     SettingsTextInput(title: "~/.ssh/id_ed25519", text: $draft.privateKeyPath, monospaced: true, invalid: invalidField == .privateKey)
@@ -170,16 +185,27 @@ struct SSHIdentityEditorSheet: View {
 
         if let pub = draft.publicKey, !pub.isEmpty {
             SettingsCardDivider()
-            publicKeyBox(pub)
+            SSHIdentityPublicKeyBox(
+                model: model,
+                identityID: draft.id,
+                publicKey: pub,
+                fingerprint: draft.fingerprint,
+                onFeedback: { ok, msg in keyFeedback = (ok, msg) }
+            )
         }
 
         SettingsCardDivider()
-        SettingsInspectorRow(
-            "私钥口令（选填）",
-            subtitle: draft.hasSavedPassphrase && passphrase.isEmpty ? "钥匙串已存口令，留空保持不变" : "仅加密私钥需填写，直接写入钥匙串"
-        ) {
-            SettingsPasswordInput(text: $passphrase, placeholder: draft.hasSavedPassphrase ? "已保存口令（留空不修改）" : "无口令请留空")
-                .frame(width: 218)
+        SSHIdentityCertificateRow(model: model, certificatePath: $draft.certificatePath, certificateBookmarkBase64: $draft.certificateBookmarkBase64)
+
+        if !draft.usesSecureEnclavePrivateKey {
+            SettingsCardDivider()
+            SettingsInspectorRow(
+                "私钥口令（选填）",
+                subtitle: draft.hasSavedPassphrase && passphrase.isEmpty ? "钥匙串已存口令，留空保持不变" : "仅加密私钥需填写，直接写入钥匙串"
+            ) {
+                SettingsPasswordInput(text: $passphrase, placeholder: draft.hasSavedPassphrase ? "已保存口令（留空不修改）" : "无口令请留空")
+                    .frame(width: 218)
+            }
         }
 
         if let keyFeedback {
@@ -202,40 +228,6 @@ struct SSHIdentityEditorSheet: View {
             ).frame(width: 218)
         }
         SettingsNote(text: "密码仅存储在 macOS 钥匙串（ThisDeviceOnly），绝不写入明文配置或导出备份。", icon: "lock.shield")
-    }
-
-    private func publicKeyBox(_ publicKey: String) -> some View {
-        let shortID = String(draft.id.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("公钥 (.pub)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(MonitorColor.secondary)
-                if let fp = draft.fingerprint, !fp.isEmpty { SettingsTagPill(text: cleanLabel(fp), tint: MonitorColor.blue) }
-                Spacer(minLength: 4)
-                Button {
-                    model.exportSSHKeyToDisk(content: publicKey, suggestedFilename: "sshmon_identity_\(shortID).pub") { res in
-                        switch res {
-                        case .success(let url): keyFeedback = (true, "已导出公钥至：\(cleanLabel(url.lastPathComponent))")
-                        case .failure(let err): keyFeedback = (false, "导出失败：\(SSHOutputSanitizer.clean(err.localizedDescription))")
-                        }
-                    }
-                } label: { Text("导出…").font(.system(size: 10.5, weight: .medium)).foregroundStyle(MonitorColor.secondary) }.buttonStyle(.plain)
-
-                Button {
-                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(publicKey, forType: .string)
-                    copiedPublicKey = true
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copiedPublicKey = false }
-                } label: {
-                    Text(copiedPublicKey ? "✓ 已复制" : "复制公钥")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(copiedPublicKey ? MonitorColor.mint : MonitorColor.blue)
-                }.buttonStyle(.plain)
-            }
-            Text(publicKey).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(MonitorColor.text.opacity(0.88))
-                .lineLimit(2).truncationMode(.middle).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(SettingsPalette.cardBorder, lineWidth: 1) }
     }
 
     private var footerBar: some View {
@@ -283,10 +275,20 @@ struct SSHIdentityEditorSheet: View {
                 draft.publicKey = info.publicKey; draft.fingerprint = info.fingerprint
                 stagedPrivateKeyPEM = info.privateKeyPEM
                 keyFeedback = (true, "已生成 Ed25519 密钥并存入钥匙串，点击保存即可全局复用。")
-            } catch {
-                keyFeedback = (false, SSHOutputSanitizer.clean(error.localizedDescription))
-            }
+            } catch { keyFeedback = (false, SSHOutputSanitizer.clean(error.localizedDescription)) }
         }
+    }
+
+    private func generateSecureEnclaveKey() {
+        isGeneratingKey = true; keyFeedback = nil; validation = nil
+        defer { isGeneratingKey = false }
+        do {
+            let info = try model.generateSecureEnclaveKeyForIdentity(identityID: draft.id, displayName: draft.name)
+            draft.privateKeyPath = info.privateKeyPath; draft.privateKeyBookmarkBase64 = nil
+            draft.publicKey = info.publicKey; draft.fingerprint = info.fingerprint
+            stagedPrivateKeyPEM = nil; passphrase = ""
+            keyFeedback = (true, "已在安全隔区生成硬件私钥（签名时需 Touch ID 验证）。")
+        } catch { keyFeedback = (false, SSHOutputSanitizer.clean(error.localizedDescription)) }
     }
 
     private func chooseLocalPrivateKey() {

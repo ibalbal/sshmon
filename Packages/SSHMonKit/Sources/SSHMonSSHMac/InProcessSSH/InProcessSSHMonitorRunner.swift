@@ -39,7 +39,7 @@ public final class InProcessSSHMonitorRunner: SSHCancelable, @unchecked Sendable
         interaction: @escaping SSHInteraction
     ) throws {
         try SSHArguments.validate(configuration)
-        guard let resolved = backend ?? SSHInProcessCoreRegistry.shared.backend else {
+        guard let resolved = backend ?? SSHInProcessCoreRegistry.shared.effectiveSSHBackend else {
             throw SSHError.localPreparationFailed("内建进程内 SSH 引擎尚未就绪。")
         }
         self.mode = .ssh(configuration)

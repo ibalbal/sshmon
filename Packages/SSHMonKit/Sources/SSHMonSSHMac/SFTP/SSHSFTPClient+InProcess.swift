@@ -11,23 +11,27 @@ extension SSHSFTPClient {
         backend: (any SSHInProcessCoreBackend)? = nil
     ) async throws -> (client: SSHSFTPClient, credentialWarning: Bool) {
         try SSHArguments.validate(configuration)
-        guard let core = backend ?? SSHInProcessCoreRegistry.shared.backend else {
+        guard let core = backend ?? SSHInProcessCoreRegistry.shared.effectiveSSHBackend else {
             throw SSHError.localPreparationFailed("内建进程内 SSH 引擎尚未就绪。")
         }
         let knownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
         SSHKnownHostsStore.ensurePrepared(at: knownHosts)
 
         let inProcessClient = InProcessSSHClient(backend: core)
+        var bulkConfig = configuration
+        if bulkConfig.poolLane == nil {
+            bulkConfig.poolLane = "bulk"
+        }
         let promptBridge = InProcessSSHClient.PromptBridge(
             client: inProcessClient,
-            configuration: configuration,
+            configuration: bulkConfig,
             credentialStore: credentialStore,
             interaction: interaction,
             persistImmediately: false
         )
         promptBridge.start()
 
-        let payload = NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore)
+        let payload = NativeSSHConnectionPayload.from(configuration: bulkConfig, credentialStore: credentialStore)
         let req = InProcessOpenSFTPRequest(
             transport: InProcessWireHelper.transportMode(for: configuration),
             connection: payload,
@@ -133,17 +137,7 @@ extension SSHSFTPClient {
     }
 
     private static func makeSocketPairClient(fd: Int32) throws -> SSHSFTPClient {
-        guard fd >= 0 else {
-            throw SSHError.localPreparationFailed("内建 SSH 引擎返回了无效的 SFTP 通道描述符。")
-        }
-        let writeFD = Darwin.dup(fd)
-        guard writeFD >= 0 else {
-            Darwin.close(fd)
-            throw SSHError.localPreparationFailed("无法复制 SFTP 通道描述符。")
-        }
-        let writeHandle = FileHandle(fileDescriptor: writeFD, closeOnDealloc: true)
-        let readHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        return SSHSFTPClient(writeHandle: writeHandle, readHandle: readHandle)
+        try makeFromSocketFD(fd)
     }
 }
 #endif

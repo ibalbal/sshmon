@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/sshcore"
 )
 
 const (
@@ -117,7 +118,7 @@ func (d *Daemon) handleBridgeSSHPTY(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
 	}
-	if err := sess.Shell(); err != nil {
+	if err := sshcore.StartInteractiveSession(r.Context(), pc, sess, ticket.Connection); err != nil {
 		writeControlError(w, http.StatusBadGateway, fmt.Errorf("start remote shell: %w", err))
 		return
 	}
@@ -217,7 +218,11 @@ func (d *Daemon) handleBridgeSSHSFTP(w http.ResponseWriter, r *http.Request) {
 		defer d.NativeSSH().prompts.CancelSession(ticket.PromptSessionID)
 	}
 
-	pc, err := d.NativeSSH().pool.Acquire(r.Context(), ticket.Connection, d.sshDialOptions(ticket.PromptSessionID))
+	connReq := ticket.Connection
+	if strings.TrimSpace(connReq.PoolLane) == "" {
+		connReq.PoolLane = sshcore.PoolLaneBulk
+	}
+	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return

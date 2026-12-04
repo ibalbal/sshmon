@@ -10,10 +10,14 @@ public struct InProcessSSHClient: Sendable {
     }
 
     public static func current() throws -> InProcessSSHClient {
-        guard let backend = SSHInProcessCoreRegistry.shared.backend else {
+        guard let backend = SSHInProcessCoreRegistry.shared.effectiveSSHBackend else {
             throw InProcessSSHError.backendUnavailable
         }
         return InProcessSSHClient(backend: backend)
+    }
+
+    public static func currentClientSSH() throws -> InProcessSSHClient {
+        try current()
     }
 
     public func rawMeshCall(requestJSON: String) async -> String {
@@ -154,6 +158,72 @@ public struct InProcessSSHClient: Sendable {
         } catch {
             throw InProcessSSHError.decodingFailed(error.localizedDescription)
         }
+    }
+
+    private static let outOfBandCWDProbeScript = """
+    uid=$(id -u 2>/dev/null)
+    if [ -d /proc ]; then
+      for p in $(ps -u "${uid:-$(whoami)}" -o pid=,tty=,comm= 2>/dev/null | awk '$2 != "?" && $2 != "??" && ($3 ~ /^(bash|zsh|fish|sh|dash|ash|ksh|nu|-bash|-zsh|-fish|-sh)$/) { a[NR]=$1 } END { for (i=NR; i>=1; i--) print a[i] }'); do
+        if [ -r "/proc/$p/cwd" ]; then
+          d=$(readlink "/proc/$p/cwd" 2>/dev/null)
+          if [ -n "$d" ] && [ -d "$d" ]; then printf '%s\\n' "$d"; exit 0; fi
+        fi
+      done
+    fi
+    if command -v lsof >/dev/null 2>&1; then
+      p=$(ps -u "${uid:-$(whoami)}" -o pid=,tty=,comm= 2>/dev/null | awk '$2 != "??" && $2 != "?" && ($3 ~ /^-?(zsh|bash|fish|sh)$/) { last=$1 } END { print last }')
+      if [ -n "$p" ]; then
+        d=$(lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+        if [ -n "$d" ] && [ -d "$d" ]; then printf '%s\\n' "$d"; exit 0; fi
+      fi
+    fi
+    pwd
+    """
+
+    /// Probes the remote shell's active working directory out-of-band over the pooled SSH connection
+    /// without injecting any escape sequences into interactive PTY streams.
+    public func probeWorkingDirectory(
+        configuration: SSHConnectionConfiguration,
+        credentialStore: (any CredentialsStoring)? = nil,
+        timeout: TimeInterval = 5
+    ) async -> String? {
+        var silentConfig = configuration
+        silentConfig.allowsAuthenticationInteraction = false
+        guard let res = try? await execScript(
+            configuration: silentConfig,
+            script: Self.outOfBandCWDProbeScript,
+            timeout: max(3, timeout),
+            credentialStore: credentialStore,
+            interaction: nil
+        ), res.exitCode == 0 else {
+            return nil
+        }
+        let firstLine = res.standardOutput
+            .split(whereSeparator: \.isNewline)
+            .first
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        return (firstLine?.isEmpty == false) ? firstLine : nil
+    }
+
+    public static func discoverLocalAgentSockets() -> [DiscoveredSSHAgentSocket] {
+        var results: [DiscoveredSSHAgentSocket] = []
+        var seen: Set<String> = []
+        let fm = FileManager.default
+        func appendIfSocket(kind: String, rawPath: String) {
+            let expanded = NSString(string: rawPath).expandingTildeInPath
+            guard !expanded.isEmpty, seen.insert(expanded).inserted else { return }
+            var st = stat()
+            guard lstat(expanded, &st) == 0, (st.st_mode & S_IFMT) == S_IFSOCK else { return }
+            if fm.fileExists(atPath: expanded) {
+                results.append(DiscoveredSSHAgentSocket(kind: kind, path: expanded))
+            }
+        }
+        if let envSock = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"], !envSock.isEmpty {
+            appendIfSocket(kind: "system", rawPath: envSock)
+        }
+        appendIfSocket(kind: "1password", rawPath: SSHConfigImporter.onePasswordAgentSocketPath)
+        appendIfSocket(kind: "secretive", rawPath: SSHConfigImporter.secretiveAgentSocketPath)
+        return results
     }
 
     public func syncPortForwards(

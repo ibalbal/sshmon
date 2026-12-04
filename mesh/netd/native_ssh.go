@@ -228,6 +228,8 @@ func (d *Daemon) registerNativeSSHRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/ssh/keygen", d.handleSSHKeygen)
 	mux.HandleFunc("/v1/ssh/deploy-key", d.handleSSHDeployKey)
 	mux.HandleFunc("/v1/ssh/rtt", d.handleSSHRTT)
+	mux.HandleFunc("/v1/ssh/cwd", d.handleSSHCWD)
+	mux.HandleFunc("/v1/ssh/agents", d.handleSSHAgents)
 	mux.HandleFunc("/v1/ssh/forwards/sync", d.handleSSHForwardsSync)
 	mux.HandleFunc("/v1/ssh/forwards/status", d.handleSSHForwardsStatus)
 	mux.HandleFunc("/v1/ssh/disconnect", d.handleSSHDisconnect)
@@ -386,6 +388,56 @@ func (d *Daemon) handleSSHRTT(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (d *Daemon) handleSSHCWD(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	var req struct {
+		ServerID string `json:"serverId"`
+	}
+	if err := decodeControlBody(r, &req); err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	sid := strings.TrimSpace(req.ServerID)
+	if sid == "" {
+		writeControlError(w, http.StatusBadRequest, errors.New("serverId is required"))
+		return
+	}
+	cwd, err := sshcore.ProbeInteractiveCWD(r.Context(), d.NativeSSH().pool, sid)
+	if err != nil {
+		writeControlJSON(w, http.StatusOK, map[string]any{
+			"ok":       false,
+			"serverId": sid,
+			"cwd":      "",
+			"error":    err.Error(),
+		})
+		return
+	}
+	writeControlJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"serverId": sid,
+		"cwd":      cwd,
+		"error":    "",
+	})
+}
+
+func (d *Daemon) handleSSHAgents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
+	agents := sshcore.DiscoverAgentSockets()
+	if agents == nil {
+		agents = []sshcore.AgentSocketCandidate{}
+	}
+	writeControlJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"agents": agents,
+	})
+}
+
 func (d *Daemon) handleSSHForwardsSync(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
@@ -515,6 +567,13 @@ func (d *Daemon) handleSSHTicket(w http.ResponseWriter, r *http.Request) {
 	} else if strings.TrimSpace(req.Connection.Host) == "" || strings.TrimSpace(req.Connection.Username) == "" {
 		writeControlError(w, http.StatusBadRequest, errors.New("connection host and username are required"))
 		return
+	}
+	if _, err := sshcore.EffectiveJumpChain(req.Connection); err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	if kind == "sftp" && strings.TrimSpace(req.Connection.PoolLane) == "" {
+		req.Connection.PoolLane = sshcore.PoolLaneBulk
 	}
 	promptSID := strings.TrimSpace(req.PromptSessionID)
 	if promptSID == "" {

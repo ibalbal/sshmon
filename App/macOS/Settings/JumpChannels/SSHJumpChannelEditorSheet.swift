@@ -115,6 +115,41 @@ struct SSHJumpChannelEditorSheet: View {
                     SettingsPortInput(value: $draft.port).frame(width: 54)
                 }
             }
+            let parentCandidates = SSHJumpChannel.validParentCandidates(for: draft.id, among: model.jumpChannels)
+            if !parentCandidates.isEmpty || draft.parentJumpChannelID != nil {
+                SettingsCardDivider()
+                SettingsInspectorRow("上级跳板通道", subtitle: "可选，支持构建多级级联堡垒链路") {
+                    Menu {
+                        Button {
+                            draft.parentJumpChannelID = nil; clearStaleDiagnosis()
+                        } label: {
+                            HStack {
+                                Text("无（作为首跳直连）")
+                                if draft.parentJumpChannelID == nil { Image(systemName: "checkmark") }
+                            }
+                        }
+                        Divider()
+                        ForEach(parentCandidates) { candidate in
+                            Button {
+                                draft.parentJumpChannelID = candidate.id; clearStaleDiagnosis()
+                            } label: {
+                                HStack {
+                                    Text(cleanLabel(candidate.displayName))
+                                    if draft.parentJumpChannelID == candidate.id { Image(systemName: "checkmark") }
+                                }
+                            }
+                        }
+                    } label: {
+                        let parentName = draft.parentJumpChannelID.flatMap { pid in model.jumpChannels.first(where: { $0.id == pid })?.displayName }
+                        Text(parentName.map { "上级 · \(cleanLabel($0))" } ?? "无（作为首跳直连）")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                            .frame(width: 196, alignment: .leading)
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                }
+            }
         }
         .disabled(busy)
         .onChange(of: draft.host) { _, next in handleHostSmartParse(next); clearStaleDiagnosis() }

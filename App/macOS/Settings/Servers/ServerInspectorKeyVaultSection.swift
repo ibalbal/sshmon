@@ -14,7 +14,7 @@ struct ServerInspectorKeyVaultSection: View {
     @State private var feedback: (ok: Bool, text: String)?
 
     private var cachedKeychainEntry: (publicKey: String, fingerprint: String)? {
-        guard draft.usesKeychainPrivateKey else { return nil }
+        guard draft.usesKeychainPrivateKey || draft.usesSecureEnclavePrivateKey else { return nil }
         return model.cachedKeychainPublicKey(for: draft.id)
     }
 
@@ -35,6 +35,7 @@ struct ServerInspectorKeyVaultSection: View {
     }
 
     private var badgeText: String {
+        if draft.usesSecureEnclavePrivateKey { return "安全隔区硬件密钥" }
         if draft.usesKeychainPrivateKey { return "已安全存入钥匙串" }
         return resolvedPublicKey != nil ? "公钥就绪" : "免密登录"
     }
@@ -68,6 +69,20 @@ struct ServerInspectorKeyVaultSection: View {
                 .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                 .fixedSize()
                 .disabled(isGenerating || isDeploying || model.isShuttingDown)
+
+                Button {
+                    generateSecureEnclaveKey()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "touchid")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("安全隔区密钥")
+                    }
+                }
+                .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                .fixedSize()
+                .disabled(isGenerating || isDeploying || model.isShuttingDown)
+                .help("在 Apple 安全隔区生成不可导出的 P-256 硬件私钥（Touch ID 授权签名）")
 
                 Button {
                     deployKey()
@@ -209,6 +224,22 @@ struct ServerInspectorKeyVaultSection: View {
             } catch {
                 feedback = (false, SSHOutputSanitizer.clean(error.localizedDescription))
             }
+        }
+    }
+
+    private func generateSecureEnclaveKey() {
+        isGenerating = true
+        feedback = nil
+        defer { isGenerating = false }
+        do {
+            let info = try model.generateSecureEnclaveSSHKey(for: draft.id, displayName: draft.displayName)
+            generatedKey = info
+            draft.privateKeyPath = info.privateKeyPath
+            draft.privateKeyBookmarkBase64 = nil
+            draft.authentication = .privateKey
+            feedback = (true, "已在安全隔区生成硬件绑定密钥（签名需 Touch ID），现可一键部署公钥。")
+        } catch {
+            feedback = (false, SSHOutputSanitizer.clean(error.localizedDescription))
         }
     }
 

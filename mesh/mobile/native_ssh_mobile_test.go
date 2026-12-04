@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -568,7 +569,8 @@ func TestInProcessExecScriptAndOpenSFTPFDOverSocketpair(t *testing.T) {
 		t.Fatalf("expected failed ExecScript for unreachable host, got %+v", badResp)
 	}
 
-	// 4. OpenSFTPFD over real POSIX socketpair + real github.com/pkg/sftp server on the SAME pooled *ssh.Client!
+	// 4. OpenSFTPFD over real POSIX socketpair + real github.com/pkg/sftp server on dedicated "bulk" PoolLane
+	// (isolated from interactive PTY/ExecScript lane, and pooled across concurrent/subsequent SFTP handles!)
 	sftpReq, _ := json.Marshal(map[string]any{
 		"connection": connReq,
 	})
@@ -576,8 +578,16 @@ func TestInProcessExecScriptAndOpenSFTPFDOverSocketpair(t *testing.T) {
 	if err != nil || peerFD < 0 {
 		t.Fatalf("OpenSFTPFD failed: fd=%d err=%v", peerFD, err)
 	}
-	if srv.connCount.Load() != 1 {
-		t.Fatalf("expected OpenSFTPFD to reuse existing pooled SSH connection, got %d", srv.connCount.Load())
+	if srv.connCount.Load() != 2 {
+		t.Fatalf("expected OpenSFTPFD to open dedicated bulk PoolLane connection (total 2), got %d", srv.connCount.Load())
+	}
+	peerFD2, err2 := mgr.OpenSFTPFD(string(sftpReq))
+	if err2 != nil || peerFD2 < 0 {
+		t.Fatalf("second OpenSFTPFD failed: fd=%d err=%v", peerFD2, err2)
+	}
+	_ = syscall.Close(int(peerFD2))
+	if srv.connCount.Load() != 2 {
+		t.Fatalf("expected second OpenSFTPFD to reuse pooled bulk SSH connection, got %d", srv.connCount.Load())
 	}
 
 	peerFile := os.NewFile(uintptr(peerFD), "swift-sftp-peer")
