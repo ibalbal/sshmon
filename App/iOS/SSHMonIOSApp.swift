@@ -61,17 +61,15 @@ private struct DebugLaunchOptions {
     }
 
     static let sampleTerminalANSI =
-        "\u{001B}[32mdeploy@prod-01\u{001B}[0m:\u{001B}[34m~\u{001B}[0m$ top -bn1 | head -12\r\n" +
-        "top - 12:03:18 up 12 days,  load: 7.62 6.90 5.41\r\n" +
-        "Tasks: 214 total,   3 running\r\n" +
-        "%Cpu(s): \u{001B}[33m93.8 us\u{001B}[0m,  3.1 sy,  2.6 id\r\n" +
-        "MiB Mem :  16012 total,   6744 used\r\n\r\n" +
-        "  PID USER      %CPU %MEM COMMAND\r\n" +
-        " 2817 app       \u{001B}[33m71.2\u{001B}[0m  18.4 java\r\n" +
-        " 4410 app        9.8   3.1 node\r\n" +
-        "  921 root       4.4   1.2 dockerd\r\n" +
-        " 3302 postgres   2.1   6.7 postgres\r\n" +
-        "\u{001B}[32mdeploy@prod-01\u{001B}[0m:\u{001B}[34m~\u{001B}[0m$ "
+        "\u{001B}[48;5;24m\u{001B}[38;5;255m \u{E0A0} main \u{001B}[48;5;236m\u{001B}[38;5;24m\u{E0B0}\u{001B}[38;5;156m prod-01 \u{001B}[0m\u{001B}[38;5;236m\u{E0B0}\u{001B}[0m$ btop --utf-force\r\n" +
+        "\u{001B}[36m╭─ 系统实时负载 (CoreText CTLine 缓存 + 120Hz) ─╮\u{001B}[0m\r\n" +
+        "\u{001B}[36m│\u{001B}[0m CPU  \u{001B}[32m▁▂▃▄▅▆▇█\u{001B}[0m  71.2% · MEM  \u{001B}[33m▁▂▃▃▄▅\u{001B}[0m  42.1%   \u{001B}[36m│\u{001B}[0m\r\n" +
+        "\u{001B}[36m╰───────────────────────────────────────────────╯\u{001B}[0m\r\n" +
+        "  VITE v6.1.0  ready in 148 ms  ➜  Local: \u{001B}[36mhttp://localhost:5173/\u{001B}[0m\r\n" +
+        "\u{001B}[33m⠋\u{001B}[0m Claude Code · 正在分析日志 (/var/log/nginx/access.log)\r\n" +
+        "Do you want to proceed?\r\n" +
+        "\u{001B}[32m❯ 1. Yes, allow tool execution\u{001B}[0m\r\n" +
+        "  2. No\r\n"
 }
 #endif
 
@@ -137,20 +135,27 @@ struct SSHMonIOSApp: App {
             case "detail":
                 demoModel.selectedTab = .dashboard
                 demoModel.dashboardPath = [FleetStore.demoIDs[0]]
-            case "terminal":
+            case "terminal", "terminal-split":
                 demoModel.selectedTab = .terminal
                 let s1 = MobileTerminalSessionController.makePreviewSession(
-                    title: "prod-01", phase: .connected, cols: 80, rows: 24,
+                    title: "prod-01", transport: .meshPeer, phase: .connected, cols: 80, rows: 24,
                     sampleOutput: DebugLaunchOptions.sampleTerminalANSI
                 )
+                s1.injectTestMeta(state: "connected", linkType: "direct", ptySessionID: s1.ptySessionID, resumed: true, receivedBytes: 16384)
                 let s2 = MobileTerminalSessionController.makePreviewSession(
-                    title: "mysql-01", phase: .connecting, cols: 80, rows: 24
+                    title: "mysql-01", phase: .connected, cols: 80, rows: 24,
+                    sampleOutput: "\u{001B}[32mdba@mysql-01\u{001B}[0m:~$ SHOW PROCESSLIST;\r\n+----+------+-----------+------+---------+------+\r\n| Id | User | Host      | db   | Command | Time |\r\n+----+------+-----------+------+---------+------+\r\n| 42 | app  | 10.0.0.10 | prod | Query   |    0 |\r\n+----+------+-----------+------+---------+------+\r\n"
                 )
                 let s3 = MobileTerminalSessionController.makePreviewSession(
                     title: "staging", phase: .failed("connection reset"), cols: 80, rows: 24
                 )
                 demoModel.terminalStore.sessions = [s1, s2, s3]
                 demoModel.terminalStore.selectedSessionID = s1.id
+                if opts.screen == "terminal-split" {
+                    demoModel.terminalStore.secondarySessionID = s2.id
+                    demoModel.terminalStore.splitMode = .sideBySideTerminals
+                    demoModel.terminalStore.isBroadcastInputEnabled = true
+                }
                 demoModel.terminalStore.isPresentingWorkspace = true
             case "alerts":
                 demoModel.selectedTab = .alerts
@@ -185,10 +190,23 @@ struct SSHMonIOSApp: App {
             }
 
             #if DEBUG
-            if let dtSize = debugOptions.dynamicTypeSize {
-                root.environment(\.dynamicTypeSize, dtSize)
-            } else {
-                root
+            let configuredRoot: AnyView = {
+                if let dtSize = debugOptions.dynamicTypeSize {
+                    return AnyView(root.environment(\.dynamicTypeSize, dtSize))
+                }
+                return AnyView(root)
+            }()
+            configuredRoot.task {
+                if ProcessInfo.processInfo.arguments.contains("--run-ios-unit-tests") {
+                    let report = await MobileIOSFeatureVerificationSuite.runAll()
+                    let summary = "PASSED=\(report.passed) FAILED=\(report.failed.count)\n" + report.failed.joined(separator: "\n")
+                    if let outIdx = ProcessInfo.processInfo.arguments.firstIndex(where: { $0.hasPrefix("--test-report=") }) {
+                        let path = String(ProcessInfo.processInfo.arguments[outIdx].dropFirst("--test-report=".count))
+                        try? summary.write(toFile: path, atomically: true, encoding: .utf8)
+                    }
+                    print("[IOS-TEST SUMMARY] \(summary)")
+                    exit(report.allPassed ? 0 : 1)
+                }
             }
             #else
             root

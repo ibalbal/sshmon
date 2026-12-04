@@ -7,11 +7,20 @@ struct TerminalSessionPage: View {
     var session: MobileTerminalSessionController
     let isActive: Bool
     var previewShowFontHUD: Bool = false
+    var onFocusRequested: (() -> Void)?
 
     @State private var showingFontSizeHUD = false
     @State private var fontHUDDismissTask: Task<Void, Never>?
     @State private var disconnectWarningTrigger = 0
     @State private var fontBoundaryTrigger = 0
+
+    // Local search state synced to `session.terminalView`
+    @State private var searchQuery: String = ""
+    @State private var searchCaseSensitive: Bool = false
+    @State private var searchRegex: Bool = false
+    @State private var searchCurrentMatch: Int = 0
+    @State private var searchTotalMatches: Int = 0
+    @State private var dismissedPortBannerPort: Int?
 
     private var isDisconnected: Bool {
         switch session.phase {
@@ -56,22 +65,98 @@ struct TerminalSessionPage: View {
         )
     }
 
-    private var multilineAlertPresented: Binding<Bool> {
-        Binding(
-            get: { isActive && session.pendingMultilinePaste != nil },
-            set: { if !$0 { session.pendingMultilinePaste = nil } }
-        )
-    }
-
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
+                if session.isSearchBarVisible {
+                    TerminalSearchBar(
+                        query: $searchQuery,
+                        caseSensitive: $searchCaseSensitive,
+                        useRegex: $searchRegex,
+                        currentMatch: searchCurrentMatch,
+                        totalMatches: searchTotalMatches,
+                        onPrevious: {
+                            let res = session.terminalView.findPreviousSearchMatch()
+                            searchCurrentMatch = res.current
+                            searchTotalMatches = res.total
+                        },
+                        onNext: {
+                            let res = session.terminalView.findNextSearchMatch()
+                            searchCurrentMatch = res.current
+                            searchTotalMatches = res.total
+                        },
+                        onClose: {
+                            session.isSearchBarVisible = false
+                            searchQuery = ""
+                            searchCurrentMatch = 0
+                            searchTotalMatches = 0
+                            session.terminalView.clearSearch()
+                            _ = session.terminalView.becomeFirstResponder()
+                        }
+                    )
+                }
+
+                if let pending = session.pendingMultilinePaste {
+                    TerminalMultilinePasteBar(
+                        item: pending,
+                        onConfirm: {
+                            session.terminalView.confirmPaste(pending.text)
+                            session.pendingMultilinePaste = nil
+                        },
+                        onCancel: {
+                            session.pendingMultilinePaste = nil
+                        }
+                    )
+                }
+
+                if let port = session.detectedLocalhostPort,
+                   port != dismissedPortBannerPort,
+                   !isDisconnected {
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(MobilePalette.accentText)
+                        Text("检测到远端服务 :\(port)")
+                            .font(MobileType.captionStrong)
+                            .foregroundStyle(MobilePalette.text)
+                        Spacer()
+                        Button {
+                            session.requestedPortForwardPort = port
+                            session.isShowingPortForwardSheet = true
+                        } label: {
+                            Text("一键转发预览")
+                                .font(MobileType.captionStrong)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(MobilePalette.ctaFill, in: Capsule())
+                                .foregroundStyle(MobilePalette.ctaForeground)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            dismissedPortBannerPort = port
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(MobilePalette.muted)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(MobilePalette.surface)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(MobilePalette.line).frame(height: 0.5)
+                    }
+                }
+
                 if session.isAutoReconnectingAfterBackground && !isDisconnected {
                     HStack(spacing: 8) {
                         ProgressView()
                             .scaleEffect(0.8)
                             .tint(MobilePalette.amber)
-                        Text("重新连接中…")
+                        Text(session.transport == .meshPeer ? "正在重连 12h 持久会话…" : "重新连接中…")
                             .font(MobileType.footnoteStrong)
                             .foregroundStyle(MobilePalette.text)
                         Spacer()
@@ -115,6 +200,11 @@ struct TerminalSessionPage: View {
                 ZStack(alignment: .bottomTrailing) {
                     MobileTerminalRepresentable(session: session, isFocusedSession: isActive)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .simultaneousGesture(
+                            TapGesture().onEnded {
+                                onFocusRequested?()
+                            }
+                        )
 
                     if session.scrolledLinesFromBottom > 0 || session.isScrollLocked {
                         Button {
@@ -156,7 +246,10 @@ struct TerminalSessionPage: View {
                     .allowsHitTesting(false)
             }
         }
-        .onChange(of: session.phase) { oldPhase, newPhase in
+        .onChange(of: searchQuery) { _, _ in recomputeSearch() }
+        .onChange(of: searchCaseSensitive) { _, _ in recomputeSearch() }
+        .onChange(of: searchRegex) { _, _ in recomputeSearch() }
+        .onChange(of: session.phase) { oldPhase, _ in
             let wasDisconnected: Bool
             switch oldPhase {
             case .failed, .exited: wasDisconnected = true
@@ -210,19 +303,57 @@ struct TerminalSessionPage: View {
                 }
             }
         }
-        .alert(
-            "确认粘贴多行命令？",
-            isPresented: multilineAlertPresented,
-            presenting: session.pendingMultilinePaste
-        ) { pending in
-            Button("取消", role: .cancel) { session.pendingMultilinePaste = nil }
-            Button("确认发送 (\(pending.lineCount) 行)", role: .destructive) {
-                session.terminalView.confirmPaste(pending.text)
-                session.pendingMultilinePaste = nil
-            }
-        } message: { pending in
-            let preview = String(pending.text.prefix(180))
-            Text("多行文本包含换行符，粘贴至 Shell 可能立即执行：\n\n\(preview)")
+        .sheet(isPresented: Bindable(session).isShowingSnapshotSheet) {
+            TerminalTextSnapshotSheet(
+                title: session.title,
+                visibleText: session.terminalView.visibleScreenText(),
+                scrollbackText: session.terminalView.scrollbackSnapshotText(maxLines: 400),
+                onOpenPathInSFTP: { remotePath in
+                    session.requestedSFTPInitialPath = remotePath
+                    session.isShowingSFTPSheet = true
+                },
+                onOpenLocalhostPort: { port in
+                    session.requestedPortForwardPort = port
+                    session.isShowingPortForwardSheet = true
+                }
+            )
         }
+        .sheet(isPresented: Bindable(session).isShowingSnippetsSheet, onDismiss: {
+            session.syncToolbarSnippets()
+        }) {
+            TerminalSnippetsSheet(
+                initialParameterEntry: session.pendingParameterSnippet
+            ) { command, autoExec in
+                session.sendCommandText(command, executeImmediately: autoExec)
+            }
+        }
+        .sheet(isPresented: Bindable(session).isShowingSFTPSheet) {
+            MobileSFTPBrowserSheet(
+                title: session.title,
+                transport: session.transport,
+                sshConfig: session.sshConfig,
+                peerNodeID: session.peerNodeID,
+                initialPath: session.requestedSFTPInitialPath
+            )
+        }
+        .sheet(isPresented: Bindable(session).isShowingPortForwardSheet) {
+            MobilePortForwardSheet(
+                title: session.title,
+                transport: session.transport,
+                sshConfig: session.sshConfig,
+                peerNodeID: session.peerNodeID,
+                suggestedRemotePort: session.requestedPortForwardPort ?? session.detectedLocalhostPort
+            )
+        }
+    }
+
+    private func recomputeSearch() {
+        let res = session.terminalView.updateSearch(
+            query: searchQuery,
+            caseSensitive: searchCaseSensitive,
+            regex: searchRegex
+        )
+        searchCurrentMatch = res.current
+        searchTotalMatches = res.total
     }
 }

@@ -15,6 +15,7 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
     public private(set) var lastPushError: String = ""
 
     @ObservationIgnored public var onDeepLinkReceived: (@MainActor (DeepLinkAlertPayload) -> Void)?
+    @ObservationIgnored public var onTerminalSessionDeepLink: (@MainActor (UUID) -> Void)?
     @ObservationIgnored public var onDeviceTokenReady: (@MainActor (String) async -> Void)?
 
     public func configure() {
@@ -105,6 +106,14 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let userInfo = response.notification.request.content.userInfo
+        if let termIDStr = userInfo["terminalSessionID"] as? String,
+           let termUUID = UUID(uuidString: termIDStr) {
+            Task { @MainActor in
+                PushNotificationCoordinator.shared.onTerminalSessionDeepLink?(termUUID)
+            }
+            completionHandler()
+            return
+        }
         let hostIDStr = (userInfo["hostID"] as? String) ?? (userInfo["hostId"] as? String) ?? ""
         let hostName = (userInfo["hostName"] as? String) ?? "告警主机"
         let metric = (userInfo["metric"] as? String) ?? "cpu"

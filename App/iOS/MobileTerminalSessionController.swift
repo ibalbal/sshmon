@@ -1,26 +1,9 @@
-import CryptoKit
 import Foundation
 import Observation
 import SSHMonCore
 import SSHMonMobileCore
 import SwiftTerm
 import UIKit
-
-public enum MobileTerminalFontStore {
-    public static let defaultsKey = "ios.terminal.fontSize.v1"
-    public static let defaultSize: CGFloat = 13.0
-
-    public static var currentSize: CGFloat {
-        let saved = UserDefaults.standard.double(forKey: defaultsKey)
-        guard saved >= 9.0, saved <= 24.0 else { return defaultSize }
-        return CGFloat(saved)
-    }
-
-    public static func save(_ size: CGFloat) {
-        let clamped = min(24.0, max(9.0, size))
-        UserDefaults.standard.set(Double(clamped), forKey: defaultsKey)
-    }
-}
 
 @Observable
 @MainActor
@@ -48,7 +31,7 @@ public final class MobileTerminalSessionController: Identifiable {
     public let peerNodeID: String?
     public let sshConfig: MobileBridgeSSHConfig
 
-    /// Persistent `MobileTerminalView` owned by the session so switching tabs never recreates the emulator view (U3).
+    /// Persistent `MobileTerminalView` owned by the session so switching tabs/splits never recreates the emulator view.
     @ObservationIgnored public let terminalView: MobileTerminalView
     public var attachedTerminalView: MobileTerminalView? { terminalView }
 
@@ -60,92 +43,70 @@ public final class MobileTerminalSessionController: Identifiable {
     public var currentCols: Int = 80
     public var currentRows: Int = 24
     public var fontSize: CGFloat = MobileTerminalFontStore.currentSize
-    public var pendingMultilinePaste: (text: String, lineCount: Int)?
+    public var pendingMultilinePaste: PendingMultilinePasteItem?
     public var isAutoReconnectingAfterBackground: Bool = false
+
+    // MARK: - 12h Persistent PTY Reattach & Live Link State
+    public private(set) var ptySessionID: String = ""
+    public private(set) var receivedBytes: UInt64 = 0
+    public private(set) var isResumedPersistentPTY: Bool = false
+    public private(set) var activeLinkType: String? // "direct" | "relay"
+    public private(set) var isSuspendedDetachedPTY: Bool = false
+
+    // MARK: - AI CLI Activity, Search, Snapshot & Drawer Triggers
+    public internal(set) var aiActivityState: MobileTerminalActivityState = .idle
+    public internal(set) var detectedLocalhostPort: Int?
+    public var isSearchBarVisible: Bool = false
+    public var isShowingSnapshotSheet: Bool = false
+    public var isShowingSnippetsSheet: Bool = false
+    public var pendingParameterSnippet: MobileSnippetEntry?
+    public var isShowingSFTPSheet: Bool = false
+    public var requestedSFTPInitialPath: String?
+    public var isShowingPortForwardSheet: Bool = false
+    public var requestedPortForwardPort: Int?
+
     @ObservationIgnored private var hostTrustRejected = false
     @ObservationIgnored private var interactivePromptRejected = false
     @ObservationIgnored private var lastModalDismissedAt: Date?
+    @ObservationIgnored var lastViewportProbeUptime: TimeInterval = 0
 
-    /// True only for transport-level drops that are safe to auto-recover after the app returns
-    /// to the foreground. Live sessions, still-connecting sessions, explicit shell exits and
-    /// user-rejected host keys are never touched.
+    @ObservationIgnored public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
+    @ObservationIgnored public var onShortcutAction: (@MainActor (MobileTerminalShortcutAction) -> Void)?
+    @ObservationIgnored public var onBroadcastInputData: (@MainActor (MobileTerminalSessionController, Data) -> Void)?
+    @ObservationIgnored public var onPhaseOrActivityChanged: (@MainActor () -> Void)?
+
+    public var linkDisplayBadge: String? {
+        switch activeLinkType?.lowercased() {
+        case "direct": return "P2P 直连"
+        case "relay": return "中继"
+        default: return nil
+        }
+    }
+
+    public var hasLiveOrConnectingTransport: Bool {
+        switch phase {
+        case .connecting, .connected, .awaitingHostTrust, .awaitingInteractivePrompt:
+            return !isSuspendedDetachedPTY
+        case .exited, .failed:
+            return false
+        }
+    }
+
+    public var isExplicitlyExited: Bool {
+        if case .exited = phase { return true }
+        return false
+    }
+
     public var isDroppedConnection: Bool {
         if case .failed = phase { return !hostTrustRejected && !interactivePromptRejected }
         return false
     }
-    @ObservationIgnored public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
 
-    private final class ViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @unchecked Sendable {
-        weak var owner: MobileTerminalSessionController?
-
-        private func onMain(_ body: @escaping @MainActor (MobileTerminalSessionController) -> Void) {
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    guard let owner else { return }
-                    body(owner)
-                }
-            } else {
-                DispatchQueue.main.async { [weak owner] in
-                    MainActor.assumeIsolated {
-                        guard let owner else { return }
-                        body(owner)
-                    }
-                }
-            }
-        }
-
-        func mobileTerminalSend(source: MobileTerminalView, data: Data) {
-            onMain { $0.sendData(data) }
-        }
-
-        func mobileTerminalSizeChanged(source: MobileTerminalView, cols: Int, rows: Int) {
-            onMain { $0.resize(cols: cols, rows: rows) }
-        }
-
-        func mobileTerminalSetTitle(source: MobileTerminalView, title: String) {
-            onMain { owner in
-                if owner.dynamicTitle != title {
-                    owner.dynamicTitle = title
-                }
-            }
-        }
-
-        func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int) {
-            onMain { $0.pendingMultilinePaste = (text, lineCount) }
-        }
-
-        func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int) {
-            onMain { owner in
-                if owner.isScrollLocked != isScrollLocked {
-                    owner.isScrollLocked = isScrollLocked
-                }
-                if owner.scrolledLinesFromBottom != scrolledLinesFromBottom {
-                    owner.scrolledLinesFromBottom = scrolledLinesFromBottom
-                }
-            }
-        }
-
-        func mobileTerminalCtrlStateChanged(source: MobileTerminalView, isActive: Bool) {
-            onMain { owner in
-                if owner.isCtrlActive != isActive {
-                    owner.isCtrlActive = isActive
-                }
-            }
-        }
-
-        func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {
-            onMain { owner in
-                owner.fontSize = fontSize
-                MobileTerminalFontStore.save(fontSize)
-                owner.onFontSizePersisted?(fontSize)
-            }
-        }
-    }
-
-    @ObservationIgnored private let delegateBridge = ViewDelegateBridge()
+    @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
     @ObservationIgnored private var handle: Int64 = 0
     @ObservationIgnored private var readerTask: Task<Void, Never>?
     @ObservationIgnored private var promptPollTask: Task<Void, Never>?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var inputDispatcher: TerminalInputDispatcher?
     @ObservationIgnored private var outputCoalescer: TerminalOutputCoalescer?
 
@@ -163,6 +124,9 @@ public final class MobileTerminalSessionController: Identifiable {
         self.serverID = serverID
         self.peerNodeID = peerNodeID
         self.sshConfig = sshConfig
+        if transport == .meshPeer {
+            self.ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+        }
 
         let initialSize = MobileTerminalFontStore.currentSize
         self.fontSize = initialSize
@@ -171,6 +135,28 @@ public final class MobileTerminalSessionController: Identifiable {
         self.terminalView = view
         self.delegateBridge.owner = self
         view.mobileDelegate = self.delegateBridge
+        syncToolbarSnippets()
+    }
+
+    public func syncToolbarSnippets() {
+        guard let bar = terminalView.accessoryToolbar else { return }
+        bar.customSnippets = MobileSnippetVault.shared.toolbarItems
+        bar.onSelectCustomSnippet = { [weak self] item in
+            guard let self else { return }
+            let entry = MobileSnippetVault.shared.snippets.first(where: { $0.id.uuidString == item.id })
+            if let entry, entry.requiresVariableInput {
+                self.pendingParameterSnippet = entry
+                self.isShowingSnippetsSheet = true
+            } else {
+                self.sendCommandText(item.command, executeImmediately: entry?.autoExecute ?? true)
+            }
+        }
+    }
+
+    public func sendCommandText(_ text: String, executeImmediately: Bool) {
+        let payload = executeImmediately ? (text + "\r") : text
+        let bytes = Array(payload.utf8)
+        terminalView.sendBytes(bytes)
     }
 
     public func applySharedFontSize(_ size: CGFloat) {
@@ -180,16 +166,30 @@ public final class MobileTerminalSessionController: Identifiable {
         }
     }
 
+    // MARK: - Start, 12h Persistent PTY Reattach & Detach
+
     public func start() {
-        stop()
+        stop(terminateRemotePTY: false)
+        if case .exited = phase {
+            // Fresh launch after explicit remote shell exit: mint a fresh session ID & reset byte counter
+            if transport == .meshPeer {
+                ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+            }
+            receivedBytes = 0
+            isResumedPersistentPTY = false
+        }
+
         hostTrustRejected = false
         interactivePromptRejected = false
+        isSuspendedDetachedPTY = false
         phase = .connecting
+        onPhaseOrActivityChanged?()
 
         do {
             try MobileBridgeClient.shared.initializeIfNeeded()
         } catch {
             phase = .failed(error.localizedDescription)
+            onPhaseOrActivityChanged?()
             return
         }
 
@@ -199,17 +199,22 @@ public final class MobileTerminalSessionController: Identifiable {
         var resolvedSSH = sshConfig
         resolvedSSH.promptSessionId = promptSID
 
+        let persistentSID = (transport == .meshPeer && !ptySessionID.isEmpty) ? ptySessionID : nil
         let payload = MobileTerminalOpenPayload(
             transport: transport,
             ssh: resolvedSSH,
             peerNodeId: peerNodeID,
             isPeerSelfHost: transport == .meshPeer ? true : nil,
+            ptySessionId: persistentSID,
+            sessionId: persistentSID,
+            receivedBytes: transport == .meshPeer ? receivedBytes : nil,
             cols: currentCols,
             rows: currentRows,
             term: "xterm-256color"
         )
         guard let reqData = try? JSONEncoder().encode(payload) else {
             phase = .failed("无法编码终端会话参数")
+            onPhaseOrActivityChanged?()
             return
         }
         let reqStr = String(decoding: reqData, as: UTF8.self)
@@ -242,6 +247,9 @@ public final class MobileTerminalSessionController: Identifiable {
         coalescer.setBatchHandler { [weak self] batch in
             MainActor.assumeIsolated {
                 guard let self, self.handle == newHandle, !batch.isEmpty else { return }
+                if self.transport == .meshPeer {
+                    self.receivedBytes &+= UInt64(batch.count)
+                }
                 self.terminalView.feed(Data(batch))
             }
         }
@@ -282,16 +290,43 @@ public final class MobileTerminalSessionController: Identifiable {
         }
     }
 
-    private func handleMeta(_ meta: MobileTerminalMetaPayload) -> Bool {
+    @discardableResult
+    func handleMeta(_ meta: MobileTerminalMetaPayload) -> Bool {
+        let sessionChanged: Bool
+        if let sid = meta.ptySessionId, !sid.isEmpty {
+            sessionChanged = !ptySessionID.isEmpty && sid != ptySessionID
+            ptySessionID = sid
+        } else {
+            sessionChanged = false
+        }
+        if meta.resumed == false || sessionChanged {
+            receivedBytes = meta.receivedBytes ?? 0
+        } else if let bytes = meta.receivedBytes, bytes >= receivedBytes {
+            receivedBytes = bytes
+        }
+        if let lt = meta.linkType, !lt.isEmpty {
+            activeLinkType = lt
+        }
+        if let resumed = meta.resumed {
+            isResumedPersistentPTY = resumed
+        }
+
         switch meta.state {
         case "connected":
             stopPromptPolling()
             phase = .connected
             isAutoReconnectingAfterBackground = false
+            isSuspendedDetachedPTY = false
+            onPhaseOrActivityChanged?()
+            return false
+        case "link_changed":
+            // Live Direct <-> Relay upgrade notification from `TerminalSession.SetOnLinkChange`!
+            onPhaseOrActivityChanged?()
             return false
         case "prompt":
             if let prompt = meta.prompt {
                 phase = .awaitingHostTrust(prompt)
+                onPhaseOrActivityChanged?()
             }
             return false
         case "exited":
@@ -305,6 +340,7 @@ public final class MobileTerminalSessionController: Identifiable {
                 phase = .exited(code)
             }
             terminalView.feed(Data("\r\n\u{001B}[90m[会话已结束，退出码 \(code)]\u{001B}[0m\r\n".utf8))
+            onPhaseOrActivityChanged?()
             return true
         case "error":
             stopPromptPolling()
@@ -313,6 +349,7 @@ public final class MobileTerminalSessionController: Identifiable {
             let msg = meta.error ?? "终端连接失败"
             phase = .failed(msg)
             terminalView.feed(Data("\r\n\u{001B}[31m[连接错误] \(msg)\u{001B}[0m\r\n".utf8))
+            onPhaseOrActivityChanged?()
             return true
         default:
             return false
@@ -364,12 +401,59 @@ public final class MobileTerminalSessionController: Identifiable {
         }
     }
 
+    /// Detaches the local `PEER_PTY` stream without killing the remote 12-hour `managedPTYSession`.
+    public func detachPreservingRemotePTY() async {
+        guard transport == .meshPeer, handle > 0 else { return }
+        let currentHandle = handle
+        let detached = await MobileBridgeClient.shared.detachTerminal(handle: currentHandle)
+        if let sid = detached.ptySessionID, !sid.isEmpty {
+            ptySessionID = sid
+        }
+        if let bytes = detached.receivedBytes, bytes >= receivedBytes {
+            receivedBytes = bytes
+        }
+        isSuspendedDetachedPTY = true
+        stop(terminateRemotePTY: false)
+    }
+
     public func reconnect() {
-        terminalView.feedText("\r\n\u{001B}[36m[正在重新建立连接...]\u{001B}[0m\r\n")
+        guard reconnectTask == nil else { return }
+        if transport == .meshPeer && handle > 0 {
+            let oldHandle = handle
+            handle = 0
+            stopPromptPolling()
+            inputDispatcher?.invalidate()
+            inputDispatcher = nil
+            readerTask?.cancel()
+            readerTask = nil
+            outputCoalescer?.invalidate()
+            outputCoalescer = nil
+            phase = .connecting
+            onPhaseOrActivityChanged?()
+
+            reconnectTask = Task { @MainActor [weak self] in
+                defer { self?.reconnectTask = nil }
+                let detached = await MobileBridgeClient.shared.detachTerminal(handle: oldHandle)
+                Self.closeQueue.async { SMMobile_CloseTerminal(oldHandle) }
+                guard !Task.isCancelled, let self else { return }
+                if let sid = detached.ptySessionID, !sid.isEmpty { self.ptySessionID = sid }
+                if let bytes = detached.receivedBytes, bytes >= self.receivedBytes { self.receivedBytes = bytes }
+                self.terminalView.resetModesPreservingHistory()
+                self.terminalView.feedText("\r\n\u{001B}[36m[正在恢复 12h 持久会话连接…]\u{001B}[0m\r\n")
+                self.start()
+            }
+            return
+        }
+        terminalView.resetModesPreservingHistory()
+        terminalView.feedText("\r\n\u{001B}[36m[正在重新建立连接…]\u{001B}[0m\r\n")
         start()
     }
 
-    public func stop() {
+    public func stop(terminateRemotePTY: Bool = true) {
+        if terminateRemotePTY {
+            reconnectTask?.cancel()
+            reconnectTask = nil
+        }
         if case .awaitingInteractivePrompt(let pending) = phase {
             let pid = pending.promptId
             Task {
@@ -386,72 +470,24 @@ public final class MobileTerminalSessionController: Identifiable {
         if handle > 0 {
             let h = handle
             handle = 0
+            let isPeer = (transport == .meshPeer)
             Self.closeQueue.async {
+                if isPeer && !terminateRemotePTY {
+                    let req = #"{"action":"detachTerminal","handle":\#(h)}"#
+                    if let ptr = req.withCString({ SMMobile_MeshCall($0) }) {
+                        SMMobile_FreeString(ptr)
+                    }
+                }
                 SMMobile_CloseTerminal(h)
             }
         }
     }
 
     #if DEBUG
-    public static func makePreviewSession(
-        title: String,
-        subtitle: String = "deploy@prod-01:22",
-        phase: ConnectionPhase = .connected,
-        cols: Int = 120,
-        rows: Int = 40,
-        sampleOutput: String? = nil
-    ) -> MobileTerminalSessionController {
-        let cfg = MobileBridgeSSHConfig(
-            identifier: UUID().uuidString,
-            host: title,
-            port: 22,
-            timeoutSeconds: 20,
-            transport: .direct,
-            auth: MobileBridgeSSHAuth(method: "password", username: "deploy"),
-            jump: nil,
-            peerNodeId: nil
-        )
-        let ctrl = MobileTerminalSessionController(
-            title: title,
-            subtitle: subtitle,
-            transport: .direct,
-            serverID: nil,
-            peerNodeID: nil,
-            sshConfig: cfg
-        )
-        ctrl.phase = phase
-        ctrl.currentCols = cols
-        ctrl.currentRows = rows
-        if let sampleOutput, !sampleOutput.isEmpty {
-            ctrl.terminalView.feedText(sampleOutput)
-        }
-        return ctrl
+    func setPreviewDimensionsAndPhase(phase: ConnectionPhase, cols: Int, rows: Int) {
+        self.phase = phase
+        self.currentCols = cols
+        self.currentRows = rows
     }
     #endif
-}
-
-/// Deterministic UUIDv5 (SHA-1 OID namespace) matching server-alerts for non-UUID node IDs.
-enum DeterministicNodeUUID {
-    private static let oidNamespaceBytes: [UInt8] = [
-        0x6b, 0xa7, 0xb8, 0x12, 0x9d, 0xad, 0x11, 0xd1,
-        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
-    ]
-
-    static func uuid(forNodeID nodeID: String) -> UUID {
-        if let direct = UUID(uuidString: nodeID) {
-            return direct
-        }
-        var input = oidNamespaceBytes
-        input.append(contentsOf: ("sshmon-node:" + nodeID).utf8)
-        let digest = Array(Insecure.SHA1.hash(data: Data(input)))
-        var bytes = Array(digest.prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50
-        bytes[8] = (bytes[8] & 0x3F) | 0x80
-        return UUID(uuid: (
-            bytes[0], bytes[1], bytes[2], bytes[3],
-            bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11],
-            bytes[12], bytes[13], bytes[14], bytes[15]
-        ))
-    }
 }

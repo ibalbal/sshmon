@@ -94,6 +94,12 @@ struct MeshDevicesSubpage: View {
             authStore.nodeManagementFeedback = ""
             await refreshNow()
         }
+        .onAppear {
+            MobileLifecycleCoordinator.shared.setMeshSettingsVisible(true)
+        }
+        .onDisappear {
+            MobileLifecycleCoordinator.shared.setMeshSettingsVisible(false)
+        }
         .confirmationDialog(
             "确认移除此节点？",
             isPresented: Binding(

@@ -5,22 +5,39 @@ import UIKit
 /// so 3s/15s fleet snapshot polls trigger 0 body re-evaluations here.
 struct MobileFullScreenTerminalView: View {
     @Environment(TerminalStore.self) private var terminalStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
     @State private var showingNewConnectionSheet = false
     var previewShowFontHUD: Bool = false
 
     private var activeSession: MobileTerminalSessionController? {
-        if let id = terminalStore.selectedSessionID,
-           let found = terminalStore.sessions.first(where: { $0.id == id }) {
-            return found
+        terminalStore.primarySession
+    }
+
+    private var stripFocusedSession: MobileTerminalSessionController? {
+        if horizontalSizeClass == .regular,
+           terminalStore.splitMode == .sideBySideTerminals,
+           terminalStore.focusedSplitPane == .secondary,
+           let sec = terminalStore.secondarySession {
+            return sec
         }
-        return terminalStore.sessions.last
+        return activeSession
     }
 
     private var selectionBinding: Binding<UUID> {
         Binding(
             get: { activeSession?.id ?? UUID() },
             set: { newID in
+                if horizontalSizeClass == .regular,
+                   terminalStore.splitMode == .sideBySideTerminals,
+                   terminalStore.focusedSplitPane == .secondary,
+                   newID != terminalStore.selectedSessionID {
+                    terminalStore.secondarySessionID = newID
+                    if let next = terminalStore.sessions.first(where: { $0.id == newID }) {
+                        DispatchQueue.main.async { _ = next.terminalView.becomeFirstResponder() }
+                    }
+                    return
+                }
                 guard terminalStore.selectedSessionID != newID else { return }
                 let hadKeyboard = activeSession?.terminalView.isFirstResponder == true
                 terminalStore.selectedSessionID = newID
@@ -38,13 +55,13 @@ struct MobileFullScreenTerminalView: View {
         let _ = { TerminalRenderDiagnostics.fullScreenBodyEvaluations += 1 }()
         #endif
         Group {
-            if let session = activeSession {
+            if let session = activeSession, let topSession = stripFocusedSession {
                 VStack(spacing: 0) {
                     TerminalTopStrip(
                         sessions: terminalStore.sessions,
-                        activeSession: session,
+                        activeSession: topSession,
                         onDismissCover: {
-                            session.terminalView.resignFirstResponder()
+                            _ = topSession.terminalView.resignFirstResponder()
                             terminalStore.isPresentingWorkspace = false
                             dismiss()
                         },
@@ -53,20 +70,27 @@ struct MobileFullScreenTerminalView: View {
                         onCloseSession: { terminalStore.closeSession(id: $0) }
                     )
 
-                    TabView(selection: selectionBinding) {
-                        ForEach(terminalStore.sessions) { item in
-                            TerminalSessionPage(
-                                session: item,
-                                isActive: item.id == session.id,
-                                previewShowFontHUD: previewShowFontHUD && item.id == session.id
-                            )
-                            .tag(item.id)
+                    if horizontalSizeClass == .regular && terminalStore.splitMode != .single {
+                        TerminalSplitWorkspaceView(
+                            primarySession: session,
+                            previewShowFontHUD: previewShowFontHUD
+                        )
+                    } else {
+                        TabView(selection: selectionBinding) {
+                            ForEach(terminalStore.sessions) { item in
+                                TerminalSessionPage(
+                                    session: item,
+                                    isActive: item.id == session.id,
+                                    previewShowFontHUD: previewShowFontHUD && item.id == session.id
+                                )
+                                .tag(item.id)
+                            }
                         }
-                    }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                        .tabViewStyle(.page(indexDisplayMode: .never))
 
-                    if terminalStore.sessions.count > 1 {
-                        sessionPageIndicators(activeID: session.id)
+                        if terminalStore.sessions.count > 1 {
+                            sessionPageIndicators(activeID: session.id)
+                        }
                     }
                 }
                 .background(MobilePalette.terminalBackground.ignoresSafeArea())
@@ -76,6 +100,14 @@ struct MobileFullScreenTerminalView: View {
                     dismiss()
                 }
             }
+        }
+        .onAppear {
+            terminalStore.onRequestNewSessionSheet = {
+                showingNewConnectionSheet = true
+            }
+        }
+        .onDisappear {
+            terminalStore.onRequestNewSessionSheet = nil
         }
         .sheet(isPresented: $showingNewConnectionSheet) {
             NewTerminalSessionSheet(hostedInsideCover: true, onConnected: nil)
@@ -93,7 +125,7 @@ struct MobileFullScreenTerminalView: View {
                         .motionAware(MobileMotion.select, value: isCurrent)
                 }
             }
-            Text("左右滑动切换会话 · 双指捏合调整字号")
+            Text("顶部标签切换会话 · 终端内横滑选词 · 双指捏合调字号")
                 .font(MobileType.caption)
                 .foregroundStyle(MobilePalette.muted)
         }
