@@ -30,6 +30,7 @@ struct TerminalFloatingOverlayPills: View {
         overlayState.isScrolledBack
             || isDisconnectedAfterStart
             || overlayState.copiedBannerVisible
+            || overlayState.statusToastMessage != nil
             || overlayState.isAutoReconnecting
             || directFallbackNotice != nil
     }
@@ -38,11 +39,28 @@ struct TerminalFloatingOverlayPills: View {
         Group {
             if hasAnyVisiblePill {
                 HStack(spacing: 8) {
+                    if let toast = overlayState.statusToastMessage {
+                        HStack(spacing: 5.5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(mint)
+                            Text(toast)
+                                .lineLimit(1)
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .foregroundStyle(primaryText.opacity(0.95))
+                        .background(pillBackground, in: Capsule())
+                        .overlay { Capsule().strokeBorder(mint.opacity(0.45), lineWidth: 0.75) }
+                        .transition(.opacity)
+                    }
+
                     if let fallbackNotice = directFallbackNotice {
                         HStack(spacing: 5.5) {
                             Image(systemName: "checkmark.shield")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color(red: 0.98, green: 0.62, blue: 0.22))
+                                .foregroundStyle(TerminalActivityPalette.warmAmber)
                             Text(fallbackNotice)
                                 .lineLimit(1)
                         }
@@ -151,9 +169,6 @@ struct TerminalFloatingOverlayPills: View {
                 .padding(.bottom, 8)
             }
         }
-        .animation(
-            reduceMotion ? nil : .easeOut(duration: 0.16),
-            value: hasAnyVisiblePill
-        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hasAnyVisiblePill)
     }
 }

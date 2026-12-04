@@ -3,11 +3,28 @@ import Observation
 import ServiceManagement
 import UserNotifications
 
+struct TerminalNotificationPayload: Equatable, Sendable {
+    enum Kind: String, Codable, Equatable, Sendable {
+        case waitingApproval
+        case taskCompleted
+        case osc777
+    }
+
+    let kind: Kind
+    let hostID: UUID
+    let tabID: UUID?
+    let paneID: UUID?
+    let hostName: String
+    let title: String
+    let body: String
+}
+
 /// System permissions are requested only by an explicit settings action.
 @MainActor
 @Observable
 final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
     private(set) var notificationsEnabled = false
+    private(set) var terminalNotificationsEnabled = true
     private(set) var notificationMessage = "通知默认关闭。仅在 Mac 收到新鲜样本时判断阈值。"
     private(set) var notificationBusy = false
     private(set) var launchAtLogin = false
@@ -21,9 +38,12 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
     private(set) var sshBypassTUNEnabled: Bool = true
     @ObservationIgnored var policyDidChange: (() -> Void)?
     @ObservationIgnored var onSelectHostNotification: ((UUID) -> Void)?
+    @ObservationIgnored var onSelectTerminalNotification: ((UUID, UUID?, UUID?) -> Void)?
+    @ObservationIgnored var terminalNotificationSinkForTesting: ((TerminalNotificationPayload) -> Void)?
     let isDemo: Bool
     @ObservationIgnored private let defaults = UserDefaults.standard
     nonisolated static let sshBypassTUNKey = "network.sshBypassTun.v1"
+    nonisolated static let terminalNotificationsKey = "terminal.notifications.enabled.v1"
     nonisolated private static var canUseUserNotificationCenter: Bool {
         Bundle.main.bundlePath.hasSuffix(".app")
     }
@@ -32,11 +52,16 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
         defaults.object(forKey: sshBypassTUNKey) as? Bool ?? true
     }
 
+    nonisolated static func preferredTerminalNotificationsEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: terminalNotificationsKey) as? Bool ?? true
+    }
+
     init(isDemo: Bool) {
         self.isDemo = isDemo
         super.init()
         guard !isDemo else { notificationMessage = "DEMO 不发送通知，也不更改系统设置。"; loginMessage = "DEMO 不更改登录启动。"; return }
         notificationsEnabled = defaults.bool(forKey: "alerts.enabled.v1")
+        terminalNotificationsEnabled = Self.preferredTerminalNotificationsEnabled(defaults: defaults)
         cpuThreshold = min(100, max(1, defaults.object(forKey: "alerts.cpu.v1") as? Double ?? 85))
         memoryThreshold = min(100, max(1, defaults.object(forKey: "alerts.memory.v1") as? Double ?? 90))
         diskThreshold = min(100, max(50, defaults.object(forKey: "alerts.disk.v1") as? Double ?? 90))
@@ -61,6 +86,13 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
         guard !isDemo else { return }
         sshBypassTUNEnabled = enabled
         defaults.set(enabled, forKey: Self.sshBypassTUNKey)
+    }
+
+    func setTerminalNotificationsEnabled(_ enabled: Bool) {
+        terminalNotificationsEnabled = enabled
+        if !isDemo {
+            defaults.set(enabled, forKey: Self.terminalNotificationsKey)
+        }
     }
 
     func setNotificationsEnabled(_ enabled: Bool) {
@@ -117,13 +149,63 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
         } catch { notificationMessage = "通知未能发送：\(cleanLabel(error.localizedDescription))" }
     }
 
-    func handleNotificationUserInfo(_ userInfo: [AnyHashable: Any]) {
-        if let hostID = userInfo["hostID"] as? UUID {
-            onSelectHostNotification?(hostID)
+    func deliverTerminalNotification(_ payload: TerminalNotificationPayload) async {
+        guard terminalNotificationsEnabled else { return }
+        terminalNotificationSinkForTesting?(payload)
+        guard !isDemo, Self.canUseUserNotificationCenter else { return }
+
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined && notificationsEnabled {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        } else if settings.authorizationStatus != .authorized && settings.authorizationStatus != .provisional {
             return
         }
-        guard let rawHostID = userInfo["hostID"] as? String,
-              let hostID = UUID(uuidString: rawHostID) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "\(cleanLabel(payload.hostName)) · \(cleanLabel(payload.title))"
+        content.body = cleanLabel(payload.body)
+        content.sound = .default
+        var info: [String: String] = [
+            "hostID": payload.hostID.uuidString,
+            "kind": payload.kind.rawValue
+        ]
+        if let tabID = payload.tabID {
+            info["tabID"] = tabID.uuidString
+        }
+        if let paneID = payload.paneID {
+            info["paneID"] = paneID.uuidString
+        }
+        content.userInfo = info
+        let reqID = "sshmon.term.\(payload.kind.rawValue).\(payload.paneID ?? payload.hostID).\(UUID().uuidString.prefix(8))"
+        try? await center.add(UNNotificationRequest(identifier: reqID, content: content, trigger: nil))
+    }
+
+    func handleNotificationUserInfo(_ userInfo: [AnyHashable: Any]) {
+        let resolvedHostID: UUID? = {
+            if let uuid = userInfo["hostID"] as? UUID { return uuid }
+            if let raw = userInfo["hostID"] as? String { return UUID(uuidString: raw) }
+            return nil
+        }()
+        guard let hostID = resolvedHostID else { return }
+
+        let tabID: UUID? = {
+            if let uuid = userInfo["tabID"] as? UUID { return uuid }
+            if let raw = userInfo["tabID"] as? String { return UUID(uuidString: raw) }
+            return nil
+        }()
+        let paneID: UUID? = {
+            if let uuid = userInfo["paneID"] as? UUID { return uuid }
+            if let raw = userInfo["paneID"] as? String { return UUID(uuidString: raw) }
+            return nil
+        }()
+
+        if tabID != nil || paneID != nil || userInfo["kind"] != nil {
+            if let onSelectTerminalNotification {
+                onSelectTerminalNotification(hostID, tabID, paneID)
+                return
+            }
+        }
         onSelectHostNotification?(hostID)
     }
 
@@ -157,11 +239,14 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
-        let rawHostID = response.notification.request.content.userInfo["hostID"] as? String
-        await MainActor.run {
-            if let rawHostID {
-                self.handleNotificationUserInfo(["hostID": rawHostID])
+        var stringInfo: [String: String] = [:]
+        for (k, v) in response.notification.request.content.userInfo {
+            if let ks = k as? String, let vs = v as? String {
+                stringInfo[ks] = vs
             }
+        }
+        await MainActor.run {
+            self.handleNotificationUserInfo(stringInfo)
         }
     }
 }

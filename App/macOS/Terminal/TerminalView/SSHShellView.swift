@@ -49,8 +49,27 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         sendSessionBytes(bytes[...])
     }
 
+    /// Sends mirrored broadcast input bytes directly to this pane's transport without re-triggering
+    /// `broadcastInputHandler` recursion.
+    func sendBroadcastBytes(_ data: ArraySlice<UInt8>) {
+        guard acceptsShellInput, !data.isEmpty else { return }
+        if scrollbackDistance > 0 || getTerminal().isUserScrolling || subRowPixelOffset > 0.01 {
+            returnToLatest()
+        }
+        outgoingDataObserver?(data)
+        if let cb = inProcessCallbacks, cb.isRunning() {
+            getTerminal().recordUserInput()
+            cb.sendData(Array(data))
+            return
+        }
+        if process.running {
+            getTerminal().recordUserInput()
+            process.send(data: data)
+        }
+    }
+
     /// Sends low-level keepalive bytes (e.g., shell anti-idle) without perturbing
-    /// user typing timestamps or snapping a manually scrolled viewport.
+    /// user typing timestamps, broadcast fan-out, or snapping a manually scrolled viewport.
     func sendKeepaliveBytes(_ bytes: [UInt8]) {
         guard acceptsShellInput, !bytes.isEmpty else { return }
         outgoingDataObserver?(bytes[...])
@@ -67,6 +86,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         guard !bytes.isEmpty else { return }
         dataReceived(slice: bytes[...])
     }
+
     var acceptsShellInput = true
     var viewportChanged: ((Int, Bool) -> Void)?
     var selectionDidChange: ((Bool) -> Void)?
@@ -83,17 +103,44 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var multilinePasteRequested: ((String) -> Void)?
     var confirmMultilinePasteEnabled = true
     var copyOnSelectEnabled = true
-    var allowOSC52ClipboardEnabled = true
+    var osc52Policy: SSHTerminalSession.TerminalOSC52Policy = .allow
+    var allowOSC52ClipboardEnabled: Bool {
+        get { osc52Policy != .block }
+        set { osc52Policy = newValue ? .allow : .block }
+    }
+    var osc52ConfirmRequested: ((String, Int) -> Void)?
+    var visualBellEnabled = true
+    var visualBellOverlayLayer: CALayer?
+    var visualBellTask: Task<Void, Never>?
+    var visualBellToken = UUID()
+    var isVisualBellFlashing = false
+    var visualBellFlashCountForTesting = 0
+
     var toggleCopyOnSelectRequested: (() -> Void)?
     var toggleAllowOSC52Requested: (() -> Void)?
+    var selectOSC52PolicyRequested: ((SSHTerminalSession.TerminalOSC52Policy) -> Void)?
     var toggleAllowMouseReportingRequested: (() -> Void)?
     var toggleRightClickMouseReportingRequested: (() -> Void)?
+    var toggleFontLigaturesRequested: (() -> Void)?
+    var toggleVisualBellRequested: (() -> Void)?
+    var injectShellIntegrationRequested: (() -> Void)?
     var resetTerminalStateRequested: (() -> Void)?
     var openSFTPRequested: (() -> Void)?
+    var openCommandPaletteRequested: (() -> Void)?
+    var toggleBroadcastInputRequested: (() -> Void)?
+    var isBroadcastInputActiveProvider: (() -> Bool)?
     var upgradePeerDirectRequested: (() -> Void)?
     var linkStatusSummaryProvider: (() -> (summary: String, isRelay: Bool)?)?
     var clipboardCopiedFeedback: (() -> Void)?
     var bellTriggered: (() -> Void)?
+    var osc777NotificationReceived: ((String, String) -> Void)?
+    var semanticCommandStateChangedHandler: (() -> Void)?
+    var currentDirectoryProvider: (() -> String?)?
+    var semanticLinkOpened: ((SemanticLinkHit, String, [String: String]) -> Bool)?
+    var openRemoteFileInQuickLookRequested: ((String) -> Void)?
+    var openLocalhostDirectRequested: ((URL) -> Void)?
+    var browserOpener: (URL) -> Void = { NSWorkspace.shared.open($0) }
+
     var outputActivityReceived: ((Int, Bool) -> Void)?
     var commandLineSubmitted: ((String) -> Void)?
     var isInteractiveCLISessionProvider: (() -> Bool)?
@@ -114,33 +161,21 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var canSplitProvider: (() -> Bool)?
     var hasSplitsProvider: (() -> Bool)?
     var canReconnectProvider: (() -> Bool)?
-    var metalRendererEnabled = false
+    var metalRendererEnabled = SSHTerminalSession.isMetalHardwareSupported
     var toggleMetalRendererRequested: (() -> Void)?
     var outgoingDataObserver: ((ArraySlice<UInt8>) -> Void)?
-    /// Text clipboard for copy / copy-on-select / paste / OSC 52. Drag and drop
-    /// keeps using the dragging pasteboard carried by the drag event.
+    var broadcastInputHandler: ((ArraySlice<UInt8>) -> Void)?
     var clipboard: any TerminalClipboard = SystemTerminalClipboard.shared
 
     private(set) var lastUserTypingAt: ContinuousClock.Instant?
     private(set) var lastLiveOutputAt: ContinuousClock.Instant?
     private(set) var typedPromptBuffer = ""
 
-    /// Authoritative cursor-hidden state sourced directly from SwiftTerm (never drifts on resets/sync frames).
-    var isCursorHidden: Bool {
-        getTerminal().isCursorHidden
-    }
+    var isCursorHidden: Bool { getTerminal().isCursorHidden }
 
-    func markUserTyping(_ instant: ContinuousClock.Instant?) {
-        lastUserTypingAt = instant
-    }
-
-    func markLiveOutputReceived(_ instant: ContinuousClock.Instant = .now) {
-        lastLiveOutputAt = instant
-    }
-
-    func mutateTypedPromptBuffer(_ mutate: (inout String) -> Void) {
-        mutate(&typedPromptBuffer)
-    }
+    func markUserTyping(_ instant: ContinuousClock.Instant?) { lastUserTypingAt = instant }
+    func markLiveOutputReceived(_ instant: ContinuousClock.Instant = .now) { lastLiveOutputAt = instant }
+    func mutateTypedPromptBuffer(_ mutate: (inout String) -> Void) { mutate(&typedPromptBuffer) }
 
     var ownsInputResponder: Bool {
         guard let responder = window?.firstResponder else { return false }
@@ -222,6 +257,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     }
 
     deinit {
+        visualBellTask?.cancel()
         resizeWorkItems.cancelAll()
     }
 
@@ -255,6 +291,8 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func layout() {
         super.layout()
         layoutLiveResizeHUDIfNeeded()
+        layoutVisualBellLayerIfNeeded()
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -277,17 +315,9 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         handleViewDidMoveToWindow()
     }
 
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        handleDraggingEntered(sender)
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        handleDraggingUpdated(sender)
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        handlePerformDragOperation(sender)
-    }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { handleDraggingEntered(sender) }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { handleDraggingUpdated(sender) }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { handlePerformDragOperation(sender) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -310,6 +340,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             let hadPendingNewOutput = pendingSyncNewOutput
             pendingSyncNewOutput = false
             notifyViewport(newOutput: hadPendingNewOutput || (scrollbackDistance > 0 && pendingNewOutput))
+            (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
         }
     }
 
@@ -321,39 +352,41 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func bufferActivated(source: Terminal) {
         super.bufferActivated(source: source)
         alternateScreenChanged?(isAlternateScreen)
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
         notifyViewport()
     }
 
-    override func showCursor(source: Terminal) {
-        super.showCursor(source: source)
+    override func semanticCommandStateChanged(source: TerminalView) {
+        super.semanticCommandStateChanged(source: source)
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+        semanticCommandStateChangedHandler?()
     }
 
-    override func hideCursor(source: Terminal) {
-        super.hideCursor(source: source)
+    override func terminalNotification(source: TerminalView, title: String, body: String) {
+        super.terminalNotification(source: source, title: title, body: body)
+        osc777NotificationReceived?(title, body)
     }
 
     override func scrolled(source: TerminalView, position: Double) {
         super.scrolled(source: source, position: position)
         if !getTerminal().isSynchronizedOutputActive {
+            (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
             notifyViewport()
         }
     }
 
     override func dataReceived(slice: ArraySlice<UInt8>) {
         let readingHistory = scrollbackDistance > 0 || getTerminal().isUserScrolling
-        if !slice.isEmpty {
-            markLiveOutputReceived()
-        }
+        if !slice.isEmpty { markLiveOutputReceived() }
         super.dataReceived(slice: slice)
-        if !slice.isEmpty {
-            outputActivityReceived?(slice.count, isAlternateScreen)
-        }
+        if !slice.isEmpty { outputActivityReceived?(slice.count, isAlternateScreen) }
         if getTerminal().isSynchronizedOutputActive {
             if !slice.isEmpty && (readingHistory || scrollbackDistance > 0) {
                 pendingSyncNewOutput = true
             }
             return
         }
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
         let afterScrollback = scrollbackDistance
         if readingHistory || afterScrollback > 0 || afterScrollback != lastNotifiedScrollback {
             let hasFreshOutputWhileScrolled = !slice.isEmpty && (readingHistory || afterScrollback > 0)
@@ -395,17 +428,23 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         handleRightMouseDown(with: event) { super.rightMouseDown(with: $0) }
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        buildContextMenu(for: event)
-    }
+    override func menu(for event: NSEvent) -> NSMenu? { buildContextMenu(for: event) }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         validateTerminalUserInterfaceItem(item) { super.validateUserInterfaceItem($0) }
     }
 
+    override func requestOpenSemanticLink(source: TerminalView, hit: SemanticLinkHit, rawLink: String, params: [String: String]) {
+        handleSemanticLinkActivation(hit: hit, rawLink: rawLink, params: params)
+    }
+
     override func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        if let hit = SemanticLinkHit.classify(link, currentDirectory: currentDirectoryProvider?()) {
+            handleSemanticLinkActivation(hit: hit, rawLink: link, params: params)
+            return
+        }
         guard let url = Self.validatedWebURL(link) else { return }
-        NSWorkspace.shared.open(url)
+        browserOpener(url)
     }
 
     override func bell(source: TerminalView) {
@@ -415,6 +454,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
         guard acceptsShellInput else { return }
         outgoingDataObserver?(data)
+        broadcastInputHandler?(data)
         if let cb = inProcessCallbacks, cb.isRunning() {
             source.terminal?.recordUserInput()
             cb.sendData(Array(data))

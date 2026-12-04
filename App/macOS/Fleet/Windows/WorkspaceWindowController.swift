@@ -38,7 +38,9 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     var onWindowStateChanged: ((_ activate: Bool) -> Void)?
 
     var isOpenInDock: Bool { window.isVisible || window.isMiniaturized }
-    var openTerminalHostIDs: Set<UUID> { Set(openTabs.map(\.server.id)) }
+    var openTerminalHostIDs: Set<UUID> {
+        Set(openTabs.flatMap { $0.splitContainer.allServerIDs })
+    }
     var openSFTPHostIDs: Set<UUID> {
         if let id = sftpSession?.server.id { return [id] }
         return []
@@ -112,7 +114,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
 
     func containsHost(_ hostID: UUID) -> Bool {
         currentHostID == hostID
-            || openTabs.contains(where: { $0.server.id == hostID })
+            || openTabs.contains(where: { $0.server.id == hostID || $0.splitContainer.allServerIDs.contains(hostID) })
             || sftpSession?.server.id == hostID
     }
 

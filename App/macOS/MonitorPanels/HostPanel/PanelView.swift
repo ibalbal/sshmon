@@ -188,6 +188,7 @@ struct PanelView: View {
             HStack(spacing: 5) {
                 Text(hostSummary).lineLimit(1).help(hostSummary)
                 Spacer(minLength: 2)
+                AIApprovalActionBadge(serverID: model.server.id, compact: true)
                 if demo {
                     Text(model.demoMaximum ? "DEMO 100%" : "DEMO").font(.system(size: 8, weight: .medium))
                         .foregroundStyle(MonitorColor.copper).fixedSize()

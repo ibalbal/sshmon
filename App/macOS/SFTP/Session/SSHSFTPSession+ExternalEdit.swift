@@ -11,6 +11,7 @@ extension SSHSFTPSession {
     func openInExternalEditor(
         _ entry: SFTPDirectoryEntry,
         applicationURL: URL? = nil,
+        jumpLocation: SFTPEditorJumpLocation? = nil,
         launchApplication: Bool = true
     ) async -> ExternalEditItem? {
         guard !entry.navigatesAsDirectory else { return nil }
@@ -30,6 +31,7 @@ extension SSHSFTPSession {
             let item = try await externalEditManager.startStreamingExternalEdit(
                 for: entry,
                 applicationURL: applicationURL,
+                jumpLocation: jumpLocation,
                 launchApplication: launchApplication,
                 downloader: { [weak self] target, localURL in
                     guard let self else { throw SFTPError.cancelled }
@@ -45,7 +47,8 @@ extension SSHSFTPSession {
                     try await self.uploadExternallyEditedFile(target, localURL: localURL, byteCount: byteCount)
                 }
             )
-            statusMessage = "已用本机应用打开（保存自动回传）：\(entry.name)"
+            let lineSuffix = jumpLocation?.line.map { ":\($0)" } ?? ""
+            statusMessage = "已用本机应用打开（保存自动回传）：\(entry.name)\(lineSuffix)"
             return item
         } catch {
             statusMessage = ""

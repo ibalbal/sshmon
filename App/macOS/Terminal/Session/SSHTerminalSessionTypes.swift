@@ -1,31 +1,76 @@
 import Foundation
+import Metal
 import Observation
 import SSHMonCore
 
 extension SSHTerminalSession {
     enum Status { case idle, preview, connecting, connected, ended, failed }
 
-    enum TabActivityState: Equatable {
+    enum TabActivityState: Equatable, Sendable {
         case unstarted
         case connecting
         case idlePrompt
         case runningCommand
+        case waitingApproval
         case interactiveIdle
         case interactiveTUI
         case abnormal
     }
 
-    enum ForegroundContextMode: Equatable {
+    enum ForegroundContextMode: Equatable, Sendable {
         case shellPrompt
         case batchCommand
         case interactiveCLI
         case alternateScreen
     }
 
-    enum OSCTitleActivityHint: Equatable {
+    enum OSCTitleActivityHint: Equatable, Sendable {
         case none
         case idle
         case busy
+    }
+
+    enum TerminalOSC52Policy: String, Codable, CaseIterable, Equatable, Sendable {
+        case allow
+        case confirmToast
+        case block
+
+        var title: String {
+            switch self {
+            case .allow: return "允许直接写入 (Allow)"
+            case .confirmToast: return "横幅确认后写入 (Toast Confirm)"
+            case .block: return "禁止写入剪贴板 (Block)"
+            }
+        }
+    }
+
+    struct PendingOSC52ClipboardRequest: Equatable, Sendable {
+        let text: String
+        let byteCount: Int
+        let preview: String
+    }
+
+    struct PendingLocalhostForwardRequest: Equatable, Sendable {
+        let originalURL: URL
+        let remotePort: Int
+        let displayURLText: String
+    }
+
+    struct EphemeralPortForward: Identifiable, Equatable, Sendable {
+        var id: Int { remotePort }
+        let ruleID: UUID
+        let localPort: Int
+        let remotePort: Int
+        let localURL: URL
+    }
+
+    struct StickyCommandBanner: Equatable, Sendable {
+        let blockID: UInt64
+        let commandText: String
+        let isRunning: Bool
+        let exitCode: Int?
+        let durationText: String?
+        let promptBufferRow: Int
     }
 
     @MainActor
@@ -35,7 +80,11 @@ extension SSHTerminalSession {
         var colorTheme: TerminalColorTheme
         var metalRendererEnabled: Bool
 
-        init(hasStarted: Bool = false, colorTheme: TerminalColorTheme, metalRendererEnabled: Bool = false) {
+        init(
+            hasStarted: Bool = false,
+            colorTheme: TerminalColorTheme,
+            metalRendererEnabled: Bool = SSHTerminalSession.isMetalHardwareSupported
+        ) {
             self.hasStarted = hasStarted
             self.colorTheme = colorTheme
             self.metalRendererEnabled = metalRendererEnabled
@@ -49,7 +98,7 @@ extension SSHTerminalSession {
         var rows = 24
     }
 
-    /// Isolates transient scroll/overlay/reconnect/paste UI state from tab strip & canvas structure.
+    /// Isolates transient scroll/overlay/reconnect/paste/toast UI state from tab strip & canvas structure.
     /// Exposes coarse `isScrolledBack` separately from `historyOffset` so overlay pills do not
     /// re-evaluate on every scrolled line while scrolling deep history.
     @MainActor
@@ -67,10 +116,15 @@ extension SSHTerminalSession {
         var hasNewOutput = false
         var canCopy = false
         var copiedBannerVisible = false
+        var statusToastMessage: String?
         var isAutoReconnecting = false
         var autoReconnectAttempt = 0
         var directUpgradePhase: DirectUpgradePhase = .idle
         var pendingMultilinePaste: PendingMultilinePaste?
+        var pendingOSC52Clipboard: PendingOSC52ClipboardRequest?
+        var pendingLocalhostForward: PendingLocalhostForwardRequest?
+        var activeEphemeralForwards: [EphemeralPortForward] = []
+        var stickyCommandBanner: StickyCommandBanner?
     }
 
     static let busyTitleLeaseDurationMilliseconds = 15_000
@@ -78,8 +132,16 @@ extension SSHTerminalSession {
     static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")
     nonisolated static let metalRendererDefaultsKey = "terminal.metalRenderer.v1"
 
-    nonisolated static func preferredMetalRendererEnabled(defaults: UserDefaults? = .standard) -> Bool {
-        defaults?.object(forKey: metalRendererDefaultsKey) as? Bool ?? false
+    nonisolated static var isMetalHardwareSupported: Bool {
+        MTLCreateSystemDefaultDevice() != nil
+    }
+
+    nonisolated static func preferredMetalRendererEnabled(
+        defaults: UserDefaults? = .standard,
+        hardwareSupported: Bool = isMetalHardwareSupported
+    ) -> Bool {
+        guard hardwareSupported else { return false }
+        return defaults?.object(forKey: metalRendererDefaultsKey) as? Bool ?? true
     }
 
     nonisolated static func savePreferredMetalRendererEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {

@@ -4,6 +4,12 @@ import Foundation
 /// multi-signal fusion (OSC 133, OSC 9;4, OSC 0/1/2 titles, live viewport probe, output bursts)
 /// and asymmetric hysteresis so AI CLI thinking/tool pauses never flap between running and idle.
 struct TerminalActivityStateMachine: Equatable, Sendable {
+    enum BackgroundNotificationTrigger: Equatable, Sendable {
+        case none
+        case enteredWaitingApproval
+        case completedBackgroundTurn
+    }
+
     // MARK: - Asymmetric Hysteresis & Echo Tuning
 
     static let postExplicitIdleGraceDuration: Duration = .milliseconds(650)
@@ -43,6 +49,7 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
     var lastObservedActivityState: SSHTerminalSession.TabActivityState = .unstarted
     var runningCommandStartedAt: ContinuousClock.Instant?
     var sawExplicitBusySignalDuringRun = false
+    var lastNotificationTrigger: BackgroundNotificationTrigger = .none
 
     // MARK: - Single-Source-of-Truth State Resolution
 
@@ -78,7 +85,7 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
 
     private func resolveInteractiveActivityState() -> SSHTerminalSession.TabActivityState {
         if screenSignal == .aiWaitingApproval {
-            return .interactiveIdle
+            return .waitingApproval
         }
         if oscProgressBusy
             || screenSignal == .aiBusy
@@ -127,25 +134,41 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
     }
 
     /// Reconciles transition between previous and current `TabActivityState`.
-    /// Returns `true` when a background command/turn completed and `hasCompletedUnreadTask` should be flagged.
+    /// Returns `true` when a background command/turn completed or entered `.waitingApproval`
+    /// so `hasCompletedUnreadTask` should be flagged, and updates `lastNotificationTrigger`.
     mutating func reconcileTransition(
         status: SSHTerminalSession.Status,
         hasStarted: Bool,
         isPresented: Bool,
+        isAppFocused: Bool = false,
         now: ContinuousClock.Instant = .now,
         explicitIdleAfterBusy: Bool = false
     ) -> Bool {
         let current = resolveActivityState(status: status, hasStarted: hasStarted)
+        let previous = lastObservedActivityState
         var shouldMarkUnreadCompletion = false
+        lastNotificationTrigger = .none
+
         if current == .runningCommand {
-            if lastObservedActivityState != .runningCommand {
+            if previous != .runningCommand {
                 runningCommandStartedAt = now
             }
             if oscTitleHint == .busy || oscProgressBusy || screenSignal == .aiBusy {
                 sawExplicitBusySignalDuringRun = true
             }
+        } else if current == .waitingApproval {
+            if previous != .waitingApproval {
+                if !isPresented {
+                    shouldMarkUnreadCompletion = true
+                }
+                if !isPresented || !isAppFocused {
+                    lastNotificationTrigger = .enteredWaitingApproval
+                }
+            }
+            runningCommandStartedAt = nil
+            sawExplicitBusySignalDuringRun = false
         } else {
-            if lastObservedActivityState == .runningCommand,
+            if previous == .runningCommand,
                (current == .interactiveIdle || current == .idlePrompt) {
                 let ranLongEnough: Bool = {
                     guard let startedAt = runningCommandStartedAt else { return false }
@@ -156,8 +179,13 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
                         && (oscTitleHint == .idle
                             || screenSignal == .aiWaitingApproval
                             || screenSignal == .aiIdlePrompt))
-                if !isPresented && (ranLongEnough || completedAfterExplicitBusy) {
-                    shouldMarkUnreadCompletion = true
+                if ranLongEnough || completedAfterExplicitBusy {
+                    if !isPresented {
+                        shouldMarkUnreadCompletion = true
+                    }
+                    if !isPresented || !isAppFocused {
+                        lastNotificationTrigger = .completedBackgroundTurn
+                    }
                 }
             }
             runningCommandStartedAt = nil
@@ -187,6 +215,7 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
         lastAlternateScreenExitAt = nil
         runningCommandStartedAt = nil
         sawExplicitBusySignalDuringRun = false
+        lastNotificationTrigger = .none
     }
 
     mutating func resetToShellPrompt() {
@@ -203,6 +232,7 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
         foregroundMode = .shellPrompt
         isStreamingOutput = false
         hasPendingInteractiveSubmit = false
+        lastNotificationTrigger = .none
     }
 
     mutating func handleSynchronizedOutputChanged(active: Bool, isAlternateScreen: Bool) -> Bool {

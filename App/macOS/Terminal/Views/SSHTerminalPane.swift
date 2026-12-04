@@ -93,9 +93,7 @@ struct SSHTerminalPane: View {
     private var secondary: Color {
         isDark ? Color(red: 0.68, green: 0.71, blue: 0.74) : Color(red: 0.35, green: 0.39, blue: 0.42)
     }
-    private var mint: Color {
-        MonitorColor.mint
-    }
+    private var mint: Color { MonitorColor.mint }
     private var lineSeparator: Color {
         isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.10)
     }
@@ -113,8 +111,6 @@ struct SSHTerminalPane: View {
             target.showPreview()
             target.terminal.requestFocusWhenAttached()
         } else if splitContainer.paneCount > 1 {
-            // `activate` re-lays out and restarts every pane in the split tree; only
-            // reconnect the pane the user clicked so manually stopped siblings stay stopped.
             target.start(focusOnConnect: true)
         } else if target.isPresented, let window = target.terminal.window ?? session.terminal.window, window.isVisible {
             target.activate(in: window, focus: true)
@@ -159,6 +155,13 @@ struct SSHTerminalPane: View {
                 )
                 .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
 
+                TerminalBroadcastSafetySlot(
+                    splitContainer: splitContainer,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    lineSeparator: lineSeparator
+                )
+
                 TerminalMultilinePasteSlot(
                     session: focusedPane,
                     isDark: isDark,
@@ -166,6 +169,26 @@ struct SSHTerminalPane: View {
                     mint: mint,
                     lineSeparator: lineSeparator
                 )
+
+                if !splitContainer.hasSplits {
+                    TerminalInlineActionPromptsSlot(
+                        session: focusedPane,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+
+                    TerminalStickyCommandBannerSlot(
+                        session: focusedPane,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+                }
 
                 ZStack(alignment: .bottomTrailing) {
                     if splitContainer.hasSplits, let rootNode = splitContainer.rootNode {
@@ -217,6 +240,7 @@ struct SSHTerminalPane: View {
                 TerminalBottomStatusBar(
                     session: focusedPane,
                     splitPaneCount: splitContainer.paneCount,
+                    isBroadcastInputEnabled: splitContainer.isBroadcastInputEnabled,
                     hostState: hostState,
                     monitorCollapsed: monitorCollapsed,
                     isDark: isDark,
@@ -237,9 +261,7 @@ struct SSHTerminalPane: View {
             splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
             bindTabShortcuts()
         }
-        .onChange(of: tabs.map(\.id)) { _, _ in
-            bindTabShortcuts()
-        }
+        .onChange(of: tabs.map(\.id)) { _, _ in bindTabShortcuts() }
         .onAppear {
             splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
             bindTabShortcuts()
@@ -249,11 +271,21 @@ struct SSHTerminalPane: View {
     private func bindTabShortcuts() {
         let sessionID = session.id
         if let openTabInCurrentDirectory {
-            session.onOpenTabInCurrentDirectory = {
-                openTabInCurrentDirectory(sessionID)
-            }
+            session.onOpenTabInCurrentDirectory = { openTabInCurrentDirectory(sessionID) }
         }
         session.onOpenSFTP = toggleSFTP
+        if session.onOpenCommandPalette == nil {
+            session.onOpenCommandPalette = {
+                TerminalCommandPaletteController.shared.present(
+                    activeSession: self.activePaneSession,
+                    tabs: self.effectiveTabs,
+                    availableServers: self.availableServers,
+                    selectTab: self.selectTab,
+                    openServerTab: self.openServerTab,
+                    toggleSFTP: self.toggleSFTP
+                )
+            }
+        }
         session.onTabShortcut = { action in
             switch action {
             case .newSameServerTab:

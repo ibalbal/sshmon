@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import Observation
+import SSHMonCore
 
-/// Manages a recursive binary tree of split terminal panes inside a single workspace tab.
-/// When unsplit (`hasSplits == false`), holds only the primary session ID with zero extra allocations.
+/// Manages a recursive binary tree of split terminal panes inside a single workspace tab,
+/// supporting both same-server and cross-server split panes plus `⌥⌘I` Broadcast Input.
 @MainActor
 @Observable
 final class TerminalSplitContainer {
@@ -13,10 +14,12 @@ final class TerminalSplitContainer {
     static let maxPanesPerTab: Int = 6
 
     @ObservationIgnored private weak var primarySession: SSHTerminalSession?
-    @ObservationIgnored private let primarySessionID: UUID
+    @ObservationIgnored let primarySessionID: UUID
     private var ownedCompanions: [UUID: SSHTerminalSession] = [:]
     private var layoutRoot: LayoutNode
     private(set) var focusedSessionID: UUID
+    private(set) var isBroadcastInputEnabled = false
+    @ObservationIgnored private var isDispatchingBroadcast = false
 
     init(primarySession: SSHTerminalSession) {
         self.primarySession = primarySession
@@ -40,6 +43,23 @@ final class TerminalSplitContainer {
 
     var companions: [SSHTerminalSession] {
         Array(ownedCompanions.values)
+    }
+
+    var hasCrossServerPanes: Bool {
+        let serverIDs = Set(panes.map(\.server.id))
+        return serverIDs.count > 1
+    }
+
+    var allServerIDs: Set<UUID> {
+        Set(panes.map(\.server.id))
+    }
+
+    var firstWaitingApprovalPane: SSHTerminalSession? {
+        panes.first { $0.tabActivityState == .waitingApproval }
+    }
+
+    var anyWaitingApproval: Bool {
+        firstWaitingApprovalPane != nil
     }
 
     func contains(_ sessionID: UUID) -> Bool {
@@ -75,30 +95,54 @@ final class TerminalSplitContainer {
         panes.filter { !$0.isDemo && ($0.status == .connected || $0.status == .connecting) }.count
     }
 
-    var hasActiveConnections: Bool {
-        activeConnectionCount > 0
+    var hasActiveConnections: Bool { activeConnectionCount > 0 }
+    var ownsInputResponder: Bool { panes.contains { $0.terminal.ownsInputResponder } }
+    var anyBellActive: Bool { panes.contains { $0.bellActive } }
+    var anyUnreadOutput: Bool { panes.contains { $0.hasUnreadOutput } }
+    var anyCompletedUnreadTask: Bool { panes.contains { $0.hasCompletedUnreadTask } }
+
+    func setBroadcastInputEnabled(_ enabled: Bool) {
+        let effective = enabled && hasSplits
+        if isBroadcastInputEnabled != effective {
+            isBroadcastInputEnabled = effective
+        }
     }
 
-    var ownsInputResponder: Bool {
-        panes.contains { $0.terminal.ownsInputResponder }
+    func toggleBroadcastInput() {
+        guard hasSplits else {
+            if isBroadcastInputEnabled { isBroadcastInputEnabled = false }
+            return
+        }
+        isBroadcastInputEnabled.toggle()
     }
 
-    var anyBellActive: Bool {
-        panes.contains { $0.bellActive }
+    func forwardBroadcastInput(from sourceSessionID: UUID, data: ArraySlice<UInt8>) {
+        guard isBroadcastInputEnabled, hasSplits, !data.isEmpty, !isDispatchingBroadcast else { return }
+        isDispatchingBroadcast = true
+        defer { isDispatchingBroadcast = false }
+        for pane in panes where pane.id != sourceSessionID {
+            if pane.isDemo {
+                if let text = String(bytes: data, encoding: .utf8) {
+                    pane.terminal.feed(text: text)
+                }
+            } else if pane.status == .connected, pane.terminal.acceptsShellInput {
+                pane.terminal.sendBroadcastBytes(data)
+            }
+        }
     }
 
-    var anyUnreadOutput: Bool {
-        panes.contains { $0.hasUnreadOutput }
-    }
-
-    var anyCompletedUnreadTask: Bool {
-        panes.contains { $0.hasCompletedUnreadTask }
+    func broadcastShellCommand(_ rawCommand: String, execute: Bool = true) {
+        let sanitized = String(rawCommand.unicodeScalars.filter { $0 != "\r" && $0 != "\n" && $0 != "\0" })
+        guard !sanitized.isEmpty else { return }
+        isDispatchingBroadcast = true
+        defer { isDispatchingBroadcast = false }
+        for pane in panes {
+            pane.sendSinglePaneShellCommand(sanitized, execute: execute)
+        }
     }
 
     func markAllRead() {
-        for pane in panes {
-            pane.markRead()
-        }
+        for pane in panes { pane.markRead() }
         primarySession?.markRead()
     }
 
@@ -130,9 +174,7 @@ final class TerminalSplitContainer {
     }
 
     func refreshAllPaneDimensions() {
-        for pane in panes {
-            pane.refreshDimensions()
-        }
+        for pane in panes { pane.refreshDimensions() }
     }
 
     func refreshAllPaneAppearances(isDark: Bool? = nil) {
@@ -171,7 +213,11 @@ final class TerminalSplitContainer {
     }
 
     @discardableResult
-    func split(axis: SplitAxis, from sourceSessionID: UUID? = nil) -> SSHTerminalSession? {
+    func split(
+        axis: SplitAxis,
+        from sourceSessionID: UUID? = nil,
+        server targetServer: ServerDefinition? = nil
+    ) -> SSHTerminalSession? {
         guard canSplit, let primary = primarySession else { return nil }
         let targetID: UUID
         if let sourceSessionID, contains(sourceSessionID) {
@@ -185,8 +231,14 @@ final class TerminalSplitContainer {
         }
         guard let focused = session(for: targetID) else { return nil }
 
-        let companion = primary.makeCompanionSplitSession()
-        if let cwd = focused.currentWorkingDirectoryForNewTab, !cwd.isEmpty {
+        let resolvedServer = targetServer ?? focused.server
+        let isSameServer = (resolvedServer.id == focused.server.id)
+        let nextPaneOrdinal = companions.count + 1
+        let companion = primary.makeCompanionSplitSession(
+            for: resolvedServer,
+            paneSlot: nextPaneOrdinal
+        )
+        if isSameServer, let cwd = focused.currentWorkingDirectoryForNewTab, !cwd.isEmpty {
             companion.queueInitialDirectory(cwd)
         }
         ownedCompanions[companion.id] = companion
@@ -208,7 +260,7 @@ final class TerminalSplitContainer {
         focusedSessionID = companion.id
         syncFocusFlags()
 
-        let shouldAutoStart = focused.hasStarted || primary.hasStarted
+        let shouldAutoStart = focused.hasStarted || primary.hasStarted || !isSameServer
         if shouldAutoStart {
             if companion.isDemo {
                 companion.showPreview()
@@ -265,17 +317,13 @@ final class TerminalSplitContainer {
         let result = layoutRoot.updatingRatio(splitID: splitID, ratio: clamped)
         guard result.updated else { return }
         layoutRoot = result.node
-        for pane in panes {
-            pane.refreshDimensions()
-        }
+        for pane in panes { pane.refreshDimensions() }
     }
 
     func resetRatio(splitID: UUID) {
         updateRatio(splitID: splitID, ratio: Self.defaultRatio)
     }
 
-    /// Closes the specified split pane if more than one pane exists in this tab.
-    /// Returns `true` if a split pane was closed, or `false` if only a single pane remains (caller should close the tab).
     @discardableResult
     func closePane(_ sessionID: UUID? = nil) -> Bool {
         let targetID = sessionID ?? focusedSessionID
@@ -285,6 +333,9 @@ final class TerminalSplitContainer {
 
         let hostWindow = session(for: targetID)?.terminal.window ?? primarySession?.terminal.window
         layoutRoot = remaining
+        if !hasSplits && isBroadcastInputEnabled {
+            isBroadcastInputEnabled = false
+        }
 
         if let removedCompanion = ownedCompanions.removeValue(forKey: targetID) {
             removedCompanion.isPresented = false
@@ -312,18 +363,16 @@ final class TerminalSplitContainer {
                 }
             }
         }
-        for pane in panes {
-            pane.refreshDimensions()
-        }
+        for pane in panes { pane.refreshDimensions() }
         return true
     }
 
-    /// Stops all companion split sessions and resets the split container back to the primary session.
     func stopAllCompanionsAndReset() {
         let currentCompanions = Array(ownedCompanions.values)
         ownedCompanions.removeAll()
         layoutRoot = .leaf(primarySessionID)
         focusedSessionID = primarySessionID
+        isBroadcastInputEnabled = false
         for companion in currentCompanions {
             companion.isPresented = false
             companion.inputFocused = false

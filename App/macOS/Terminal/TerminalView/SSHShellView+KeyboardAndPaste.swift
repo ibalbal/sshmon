@@ -20,15 +20,37 @@ extension SSHShellView {
             }
         }
 
-        // Cmd+Shift+[ / Cmd+Shift+] / Cmd+Shift+Left / Cmd+Shift+Right switches terminal tabs;
-        // Cmd+Shift+D splits the focused terminal pane vertically (top/bottom).
+        // Option+Shift+Cmd+C copies last OSC 133 command output
+        if mods == [.command, .option, .shift] {
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if chars == "c" {
+                _ = copyLastCommandOutput(includeCommand: false)
+                return true
+            }
+        }
+
+        // Cmd+Shift shortcuts: Command Palette (`⇧⌘P`), Prompt Jump (`⇧⌘↑`/`⇧⌘↓`), Split Down (`⇧⌘D`), Tab Step
         if mods == [.command, .shift] {
             let chars = event.charactersIgnoringModifiers ?? ""
-            if chars.lowercased() == "d" {
-                if let splitDownRequested {
-                    splitDownRequested()
+            let lower = chars.lowercased()
+            if lower == "p", let openCommandPaletteRequested {
+                openCommandPaletteRequested()
+                return true
+            }
+            if !isAlternateScreen {
+                let scalarVal = chars.unicodeScalars.first.map { Int($0.value) }
+                if event.keyCode == 126 || scalarVal == NSUpArrowFunctionKey {
+                    _ = jumpToPreviousCommandPrompt()
                     return true
                 }
+                if event.keyCode == 125 || scalarVal == NSDownArrowFunctionKey {
+                    _ = jumpToNextCommandPrompt()
+                    return true
+                }
+            }
+            if lower == "d", let splitDownRequested {
+                splitDownRequested()
+                return true
             }
             if chars == "[" || chars == "{" || event.keyCode == 123 {
                 if let switchTabByDeltaRequested {
@@ -50,14 +72,19 @@ extension SSHShellView {
                 fontAdjustment?(-1)
                 return true
             }
-            if chars.lowercased() == "g" {
+            if lower == "g" {
                 findMatch(next: false)
                 return true
             }
         }
 
-        // Option+Cmd+Arrow cycles focus across split panes
+        // Option+Cmd+I toggles Broadcast Input across split panes; Option+Cmd+Arrow cycles focus across split panes
         if mods == [.command, .option] {
+            let lower = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if lower == "i", let toggleBroadcastInputRequested {
+                toggleBroadcastInputRequested()
+                return true
+            }
             let scalarVal = event.charactersIgnoringModifiers?.unicodeScalars.first.map { Int($0.value) }
             if event.keyCode == 123 || event.keyCode == 126
                 || scalarVal == NSLeftArrowFunctionKey || scalarVal == NSUpArrowFunctionKey {
@@ -89,6 +116,7 @@ extension SSHShellView {
                 subRowPixelOffset = 0
                 showScrollIndicator()
                 fadeScrollIndicator()
+                (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
                 notifyViewport()
                 return true
             case 125: // Cmd+Down Arrow: jump to latest bottom
@@ -100,6 +128,7 @@ extension SSHShellView {
                 subRowPixelOffset = 0
                 showScrollIndicator()
                 fadeScrollIndicator()
+                (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
                 notifyViewport()
                 return true
             case 121: // Cmd+PageDown
@@ -108,6 +137,7 @@ extension SSHShellView {
                 subRowPixelOffset = 0
                 showScrollIndicator()
                 fadeScrollIndicator()
+                (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
                 notifyViewport()
                 return true
             default:
@@ -138,6 +168,12 @@ extension SSHShellView {
             return true
         }
         switch key {
+        case "o":
+            if let openCommandPaletteRequested {
+                openCommandPaletteRequested()
+                return true
+            }
+            return superPerform(event)
         case "d":
             if let splitRightRequested {
                 splitRightRequested()
@@ -253,26 +289,31 @@ extension SSHShellView {
         superInsertText(string, replacementRange)
     }
 
-    // MARK: - Paste Interception & OSC 52 Clipboard
+    // MARK: - Paste Interception & OSC 52 Clipboard Policy (`Allow` / `Toast Confirm` / `Block`)
 
     static let maxOSC52ClipboardBytes = 1_048_576
 
     // Safe write-only OSC 52 support (never allows clipboard reads; bounded to 1 MB UTF-8).
     func handleOSC52ClipboardCopy(content: Data) {
-        guard allowOSC52ClipboardEnabled,
+        guard osc52Policy != .block,
               !content.isEmpty,
               content.count <= Self.maxOSC52ClipboardBytes,
               let text = String(data: content, encoding: .utf8),
               !text.isEmpty else {
             return
         }
-        clipboard.clearContents()
-        clipboard.setString(text, forType: .string)
-        clipboardCopiedFeedback?()
+        switch osc52Policy {
+        case .allow:
+            clipboard.clearContents()
+            clipboard.setString(text, forType: .string)
+            clipboardCopiedFeedback?()
+        case .confirmToast:
+            osc52ConfirmRequested?(text, content.count)
+        case .block:
+            return
+        }
     }
 
-    /// Strips bracketed-paste framing sequences (`\u{1b}[200~`, `\u{1b}[201~`, C1 CSI variants)
-    /// and any remaining raw `ESC` (`0x1B`), C1 `CSI` (`0x9B`), or `NUL` (`0x00`) scalars.
     nonisolated static func sanitizePastedText(_ raw: String, bracketedMode: Bool = true) -> String {
         _ = bracketedMode
         return TerminalView.sanitizePastedText(raw)

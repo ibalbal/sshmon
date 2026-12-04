@@ -57,6 +57,10 @@ extension SSHTerminalSession {
         let resolved = activityMachine.resolveActivityState(status: status, hasStarted: hasStarted)
         if tabState.activityState != resolved {
             tabState.activityState = resolved
+            TerminalApprovalRegistry.shared.sync(session: self)
+            onActivityStateChanged?()
+        } else if resolved == .waitingApproval {
+            TerminalApprovalRegistry.shared.sync(session: self)
         }
     }
 
@@ -89,8 +93,56 @@ extension SSHTerminalSession {
         lastScreenProbeAt = nil
     }
 
+    var isCurrentlyFocusedByUser: Bool {
+        let appActive = isAppActiveOverrideForTesting ?? NSApp.isActive
+        let keyWin = terminal.window?.isKeyWindow ?? false
+        return appActive && isPresented && keyWin
+    }
+
+    func requestUserAttentionIfUnfocused() {
+        guard !isCurrentlyFocusedByUser else { return }
+        if let onRequestUserAttentionForTesting {
+            onRequestUserAttentionForTesting(.informationalRequest)
+        } else {
+            _ = NSApp.requestUserAttention(.informationalRequest)
+        }
+    }
+
+    func emitTerminalNotification(kind: TerminalNotificationPayload.Kind, title: String, body: String) {
+        let rootTabID = owningSplitContainer?.primarySessionID ?? id
+        let payload = TerminalNotificationPayload(
+            kind: kind,
+            hostID: server.id,
+            tabID: rootTabID,
+            paneID: id,
+            hostName: server.displayName,
+            title: title,
+            body: body
+        )
+        onTerminalNotification?(payload)
+    }
+
+    func handleOSC777Notification(title: String, body: String) {
+        let cleanTitle = cleanLabel(title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBody = cleanLabel(body).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty || !cleanBody.isEmpty else { return }
+        if !isPresented && !hasUnreadOutput {
+            hasUnreadOutput = true
+        }
+        requestUserAttentionIfUnfocused()
+        emitTerminalNotification(
+            kind: .osc777,
+            title: cleanTitle.isEmpty ? "终端通知" : cleanTitle,
+            body: cleanBody.isEmpty ? cleanLabel(server.displayName) : cleanBody
+        )
+    }
+
     func triggerBell() {
         if !isPresented && !hasUnreadOutput { hasUnreadOutput = true }
+        if visualBellEnabled {
+            terminal.triggerVisualBellFlash(duration: SSHShellView.visualBellDurationSeconds)
+        }
+        requestUserAttentionIfUnfocused()
         bellTask?.cancel()
         if !bellActive { bellActive = true }
         let token = UUID()
@@ -116,10 +168,26 @@ extension SSHTerminalSession {
             status: status,
             hasStarted: hasStarted,
             isPresented: isPresented,
+            isAppFocused: isCurrentlyFocusedByUser,
             explicitIdleAfterBusy: explicitIdleAfterBusy
         )
         if completedUnread && !hasCompletedUnreadTask {
             hasCompletedUnreadTask = true
+        }
+        switch activityMachine.lastNotificationTrigger {
+        case .none:
+            break
+        case .enteredWaitingApproval:
+            requestUserAttentionIfUnfocused()
+            let detail = activeCommand.isEmpty
+                ? "AI 终端正在等待执行授权确认，点击前往处理。"
+                : "「\(activeCommand)」正在等待拍板确认，点击前往处理。"
+            emitTerminalNotification(kind: .waitingApproval, title: "AI 待拍板确认", body: detail)
+        case .completedBackgroundTurn:
+            let detail = activeCommand.isEmpty
+                ? "后台命令已执行完成。"
+                : "「\(activeCommand)」已执行完毕。"
+            emitTerminalNotification(kind: .taskCompleted, title: "后台任务已完成", body: detail)
         }
     }
 
@@ -199,6 +267,7 @@ extension SSHTerminalSession {
             isMultiplexerCommand: isMultiplexer
         ) else { return }
         lastScreenProbeAt = nil
+        refreshStickyCommandBanner()
         if !alternateScreen {
             busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
             progressTimeoutToken = UUID(); progressTimeoutTask?.cancel(); progressTimeoutTask = nil
@@ -209,10 +278,12 @@ extension SSHTerminalSession {
     }
 
     func handleSemanticPromptOSC133(_ payload: String) {
+        hasReceivedNativeOSC133 = true
         let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let kind = trimmed.first else { return }
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt { inAlternateScreen = nowAlt }
+        refreshStickyCommandBanner()
         guard !nowAlt else { return }
         switch kind {
         case "A", "a", "B", "b", "D", "d":
@@ -327,9 +398,7 @@ extension SSHTerminalSession {
                 }
             }
             reconcileActivityTransition()
-            if startsTurn {
-                ensureStreamQuietMonitorRunning()
-            }
+            if startsTurn { ensureStreamQuietMonitorRunning() }
             return
         }
 
@@ -380,6 +449,7 @@ extension SSHTerminalSession {
         if historyOffset != offset { historyOffset = offset }
         let pending = offset > 0 && (hasNewOutput || newOutput)
         if hasNewOutput != pending { hasNewOutput = pending }
+        refreshStickyCommandBanner()
     }
 
     func clearScreen() {
@@ -396,6 +466,7 @@ extension SSHTerminalSession {
         } else {
             terminal.feed(text: "\u{1b}[3J\u{1b}[2J\u{1b}[H")
         }
+        refreshStickyCommandBanner()
     }
 
     func refreshDimensions() {

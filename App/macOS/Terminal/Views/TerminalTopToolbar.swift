@@ -46,21 +46,15 @@ struct TerminalTopToolbar: View {
 
     private func shortcutLabel(forIndex index: Int, total: Int) -> String? {
         guard total > 1 else { return nil }
-        if index < 8 {
-            return "⌘\(index + 1)"
-        }
-        if index == total - 1 {
-            return "⌘9"
-        }
+        if index < 8 { return "⌘\(index + 1)" }
+        if index == total - 1 { return "⌘9" }
         return nil
     }
 
     var body: some View {
         let serverTabCounts: [UUID: Int] = {
             var counts: [UUID: Int] = [:]
-            for t in effectiveTabs {
-                counts[t.server.id, default: 0] += 1
-            }
+            for t in effectiveTabs { counts[t.server.id, default: 0] += 1 }
             return counts
         }()
         let sameServerOrdinals: [UUID: Int] = {
@@ -140,9 +134,7 @@ struct TerminalTopToolbar: View {
                                             tab.splitContainer.markAllRead()
                                             selectTab(tab.id)
                                         }
-                                        for otherID in otherIDs {
-                                            closeTab(otherID)
-                                        }
+                                        for otherID in otherIDs { closeTab(otherID) }
                                     },
                                     close: { closeTab(tab.id) }
                                 )
@@ -218,6 +210,11 @@ struct TerminalTopToolbar: View {
                     connect: connect
                 )
 
+                TerminalCommandPaletteButton(
+                    session: activeSession,
+                    secondary: secondary
+                )
+
                 TerminalFindActionButton(
                     session: activeSession,
                     secondary: secondary
@@ -226,6 +223,7 @@ struct TerminalTopToolbar: View {
                 TerminalSplitMenuButton(
                     activeSession: activeSession,
                     splitContainer: splitContainer,
+                    availableServers: availableServers.isEmpty ? [session.server] : availableServers,
                     mint: mint,
                     secondary: secondary
                 )

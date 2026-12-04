@@ -1,9 +1,11 @@
 import Foundation
 import SwiftUI
+import SSHMonCore
 
 struct TerminalBottomStatusBar: View {
     let session: SSHTerminalSession
     var splitPaneCount: Int = 1
+    var isBroadcastInputEnabled: Bool = false
     let hostState: HostState
     let monitorCollapsed: Bool
     let isDark: Bool
@@ -22,6 +24,16 @@ struct TerminalBottomStatusBar: View {
                 secondary: secondary,
                 reduceMotion: reduceMotion
             )
+
+            if let muxBadge = session.persistentSessionMode.shortBadge, !session.isPeerDirect {
+                Text(muxBadge)
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(mint)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(mint.opacity(0.14), in: RoundedRectangle(cornerRadius: 3.5))
+                    .help("持久化远程会话模式已启用（重连自动附着，免受 SIGHUP 中断）")
+            }
 
             if monitorCollapsed {
                 Spacer(minLength: 6)
@@ -47,6 +59,16 @@ struct TerminalBottomStatusBar: View {
                     mint: mint,
                     secondary: secondary
                 )
+
+                if isBroadcastInputEnabled && splitPaneCount > 1 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("广播输入")
+                    }
+                    .foregroundStyle(TerminalActivityPalette.broadcastAmber)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
 
                 if splitPaneCount > 1 {
                     HStack(spacing: 3) {
@@ -101,6 +123,19 @@ private struct TerminalActivityStatusPill: View {
                     .truncationMode(.tail)
             }
             .frame(maxWidth: 190, alignment: .trailing)
+
+        case .waitingApproval:
+            HStack(spacing: 3.5) {
+                Image(systemName: "hand.raised.fill")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(tint)
+                Text("AI 待拍板\(suffix)")
+                    .fontWeight(.medium)
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: 205, alignment: .trailing)
 
         case .interactiveIdle:
             HStack(spacing: 3.5) {
