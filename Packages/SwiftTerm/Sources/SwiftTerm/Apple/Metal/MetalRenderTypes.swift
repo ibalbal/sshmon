@@ -32,6 +32,7 @@ struct GlyphVertex {
     var position: SIMD2<Float>
     var texCoord: SIMD2<Float>
     var color: SIMD4<Float>
+    var styleParams: SIMD4<Float> = .zero
 }
 
 struct ColorVertex {
@@ -45,6 +46,7 @@ struct TextCell {
     var texOrigin: SIMD2<Float>
     var texSize: SIMD2<Float>
     var color: SIMD4<Float>
+    var styleParams: SIMD4<Float> = .zero
 }
 
 struct ColorCell {
@@ -107,6 +109,8 @@ struct RowVisualState: Equatable {
     let renderVersion: UInt64
     let renderMode: BufferLine.RenderLineMode
     let selectionColumns: Range<Int>?
+    let searchSpans: [RowSearchHighlightSpan]
+    let ligatureSuppressedColumns: Range<Int>?
     let hoveredLinkColumns: Range<Int>?
     let commandRelevant: Bool
 }
@@ -213,6 +217,7 @@ struct RendererCacheSignature: Hashable {
     let paletteVersion: UInt64
     let customBlockGlyphs: Bool
     let antiAliasCustomBlockGlyphs: Bool
+    let fontLigaturesEnabled: Bool
     let linkHighlightMode: LinkHighlightMode
     let kittyStamp: KittyCacheStamp
 }

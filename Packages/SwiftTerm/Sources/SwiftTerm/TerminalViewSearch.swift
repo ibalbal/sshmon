@@ -2,92 +2,59 @@
 //  TerminalViewSearch.swift
 //  SwiftTerm
 //
-//  Search integration for TerminalView.
+//  Multi-match viewport search integration for TerminalView (decoupled from SelectionService).
 //
 
 #if os(macOS)
 import Foundation
 
 extension TerminalView {
-    /// Finds the next match for `term`, selects it, and optionally scrolls it into view.
-    /// - Parameters:
-    ///   - term: The search term.
-    ///   - options: Search options (case sensitivity, regex, whole word).
-    ///   - scrollToResult: Whether to scroll the result into view.
-    /// - Returns: `true` if a match was found.
-    @discardableResult
-    public func findNext (_ term: String, options: SearchOptions = SearchOptions(), scrollToResult: Bool = true) -> Bool {
-        guard let search = search, let selection = selection else {
-            return false
-        }
-
-        search.updateLastSelection(currentSearchSelection(selection))
-        if let result = search.findNext(term: term, options: options) {
-            return applySearchResult(result, selection: selection, scrollToResult: scrollToResult)
-        }
-
-        selection.selectNone()
-        return false
+    /// Current multi-match search snapshot (`term`, all `matches`, and `activeMatchIndex`).
+    public var searchSnapshot: SearchMatchSnapshot {
+        search?.currentSnapshot ?? .empty
     }
 
-    /// Finds the previous match for `term`, selects it, and optionally scrolls it into view.
-    /// - Parameters:
-    ///   - term: The search term.
-    ///   - options: Search options (case sensitivity, regex, whole word).
-    ///   - scrollToResult: Whether to scroll the result into view.
-    /// - Returns: `true` if a match was found.
+    /// Finds the next match for `term`, highlights all matches on canvas, focuses the active match,
+    /// updates find-bar match count & scrollbar tick marks, and optionally scrolls it into view.
+    /// Does NOT overwrite the user's `SelectionService` selection.
     @discardableResult
-    public func findPrevious (_ term: String, options: SearchOptions = SearchOptions(), scrollToResult: Bool = true) -> Bool {
-        guard let search = search, let selection = selection else {
-            return false
-        }
-
-        search.updateLastSelection(currentSearchSelection(selection))
-        if let result = search.findPrevious(term: term, options: options) {
-            return applySearchResult(result, selection: selection, scrollToResult: scrollToResult)
-        }
-
-        selection.selectNone()
-        return false
+    public func findNext(_ term: String, options: SearchOptions = SearchOptions(), scrollToResult: Bool = true) -> Bool {
+        performCanvasSearch(term: term, options: options, direction: .next, scrollToResult: scrollToResult)
     }
 
-    /// Clears the current search state and selection.
-    public func clearSearch () {
+    /// Finds the previous match for `term`, highlights all matches on canvas, focuses the active match,
+    /// updates find-bar match count & scrollbar tick marks, and optionally scrolls it into view.
+    /// Does NOT overwrite the user's `SelectionService` selection.
+    @discardableResult
+    public func findPrevious(_ term: String, options: SearchOptions = SearchOptions(), scrollToResult: Bool = true) -> Bool {
+        performCanvasSearch(term: term, options: options, direction: .previous, scrollToResult: scrollToResult)
+    }
+
+    /// Clears all search match highlights, scrollbar tick marks, and find-bar counter without clearing user selection.
+    public func clearSearch() {
         search?.reset()
-        selection?.selectNone()
+        refreshSearchPresentation()
     }
 
-    private func applySearchResult (_ result: SearchResult, selection: SelectionService, scrollToResult: Bool) -> Bool {
-        let range = search?.selectionRange(for: result) ?? (start: Position(col: result.col, row: result.row),
-                                                           end: Position(col: result.col, row: result.row))
-        selection.setSelection(start: range.start, end: range.end)
-        if scrollToResult {
-            scrollToReveal(row: result.row)
+    private func performCanvasSearch(
+        term: String,
+        options: SearchOptions,
+        direction: SearchService.SearchDirection,
+        scrollToResult: Bool
+    ) -> Bool {
+        guard let search else { return false }
+        let activeMatch = search.performSearch(term: term, options: options, direction: direction, anchorPosition: nil)
+        if let activeMatch, scrollToResult {
+            scrollToReveal(row: activeMatch.row)
         }
-        return true
+        refreshSearchPresentation()
+        return activeMatch != nil
     }
 
-    private func currentSearchSelection (_ selection: SelectionService) -> SearchSelection? {
-        guard selection.active else {
-            return nil
-        }
-        let start = selection.start
-        let end = selection.end
-        switch Position.compare(start, end) {
-        case .before, .equal:
-            return SearchSelection(start: start, end: end)
-        case .after:
-            return SearchSelection(start: end, end: start)
-        }
-    }
-
-    private func scrollToReveal (row: Int) {
+    private func scrollToReveal(row: Int) {
         let displayBuffer = terminal.displayBuffer
         let rows = displayBuffer.rows
-        guard rows > 0 else {
-            return
-        }
-        if terminal.isDisplayBufferAlternate {
+        guard rows > 0, !terminal.isDisplayBufferAlternate else {
             return
         }
 
@@ -98,15 +65,8 @@ extension TerminalView {
         }
 
         let maxScrollback = max(0, displayBuffer.lines.count - rows)
-        var target = row - rows / 2
-        if target < 0 {
-            target = 0
-        }
-        if target > maxScrollback {
-            target = maxScrollback
-        }
+        let target = min(maxScrollback, max(0, row - rows / 2))
         scrollTo(row: target)
     }
 }
 #endif
-

@@ -21,6 +21,7 @@ public final class Buffer {
     var xDisp, _yDisp, xBase: Int
     private var _x, _y, _yBase: Int
     private var _linesWithImagesCount: Int = 0
+    var semanticTracker = BufferSemanticTracker()
     
     // this keeps incrementing even as we run out of space in _lines and trim out
     // old lines.
@@ -320,6 +321,7 @@ public final class Buffer {
         self._rows = source._rows
         self.scrollback = source.scrollback
         self._linesWithImagesCount = source._linesWithImagesCount
+        self.semanticTracker = source.semanticTracker
         self.curAttr = source.curAttr
         self.insertMode = source.insertMode
         self.marginMode = source.marginMode
@@ -403,6 +405,7 @@ public final class Buffer {
         _lines.makeEmpty = { [unowned self] line in getBlankLine(attribute: CharData.defaultAttr, isWrapped: false) }
         setupLinesCallbacks()
         _linesWithImagesCount = 0
+        semanticTracker.reset()
         lastBufferStorage = (0, 0, 0, 0)
         scrollTop = 0
         scrollBottom = rows - 1
@@ -608,6 +611,7 @@ public final class Buffer {
                     yBase = max(yBase - amountToTrim, 0)
                     yDisp = max(yDisp - amountToTrim, 0)
                     lastBufferStorage = (0, 0, 0, 0)
+                    semanticTracker.invalidateCache()
                 }
                 lines.maxLength = newMaxLength
             }
@@ -790,6 +794,10 @@ public final class Buffer {
                 logicalCursorOffset += min(max(0, rawCursorX), oldCols)
             }
 
+            let sourceMarkers = wrappedLines.map(\.semanticMarkers)
+            let hasSemanticMarkers = sourceMarkers.contains { $0?.isEmpty == false }
+            let sourceLengths = hasSemanticMarkers ? (0..<wrappedLines.count).map { sourceRowLength($0) } : []
+
             // Copy buffer data to new locations
             var destLineIndex = 0
             var destCol = sourceRowLength(destLineIndex)
@@ -873,6 +881,31 @@ public final class Buffer {
                 for r in 1..<keptCount {
                     wrappedLines [r].isWrapped = true
                 }
+            }
+            if hasSemanticMarkers {
+                let effectiveKept = max(1, keptCount)
+                var destLengths: [Int] = []
+                destLengths.reserveCapacity(effectiveKept)
+                var totalCells = sourceLengths.reduce(0, +)
+                for r in 0..<effectiveKept {
+                    if r < effectiveKept - 1 {
+                        let len = getWrappedLineTrimmedLength(wrappedLines, r, newCols)
+                        destLengths.append(len)
+                        totalCells = max(0, totalCells - len)
+                    } else {
+                        destLengths.append(totalCells)
+                    }
+                }
+                for r in effectiveKept..<wrappedLines.count {
+                    wrappedLines[r].semanticMarkers = nil
+                }
+                BufferSemanticTracker.remapParagraphMarkers(
+                    sourceMarkersByRow: sourceMarkers,
+                    sourceRowLengths: sourceLengths,
+                    destLines: Array(wrappedLines[0..<effectiveKept]),
+                    destRowLengths: destLengths,
+                    newCols: newCols
+                )
             }
 
             if countToRemove > 0 {
@@ -1104,6 +1137,12 @@ public final class Buffer {
                 logicalCursorOffset += min(max(0, rawCursorX), oldCols)
             }
 
+            let sourceMarkers = wrappedLines.map(\.semanticMarkers)
+            let hasSemanticMarkers = sourceMarkers.contains { $0?.isEmpty == false }
+            let sourceLengths: [Int] = hasSemanticMarkers
+                ? (0..<oldWrappedCount).map { r in (r == oldWrappedCount - 1) ? lastLineLength : getWrappedLineTrimmedLength(wrappedLines, r, oldCols) }
+                : []
+
             var destLineLengths = getNewLineLengths (
                 wrappedLines: wrappedLines,
                 oldCols: oldCols,
@@ -1197,6 +1236,15 @@ public final class Buffer {
                     wrappedLines [i].replaceCells (start: targetLen, end: clearEnd, fillData: CharData.Null)
                 }
             }
+            if hasSemanticMarkers {
+                BufferSemanticTracker.remapParagraphMarkers(
+                    sourceMarkersByRow: sourceMarkers,
+                    sourceRowLengths: sourceLengths,
+                    destLines: wrappedLines,
+                    destRowLengths: destLineLengths,
+                    newCols: newCols
+                )
+            }
 
             func addedRowsBeforeBoundary(_ boundaryRow: Int) -> Int {
                 guard linesToAdd > 0 else { return 0 }
@@ -1256,7 +1304,7 @@ public final class Buffer {
             while removablePadding > 0 && lines.count > newRows {
                 let lastIdx = lines.count - 1
                 let lastLine = lines [lastIdx]
-                if lastIdx > finalCursorAbsY && !lastLine.hasAnyContent() && (lastLine.images?.isEmpty ?? true) {
+                if lastIdx > finalCursorAbsY && !lastLine.hasAnyContent() && (lastLine.images?.isEmpty ?? true) && (lastLine.semanticMarkers?.isEmpty ?? true) {
                     lines.pop ()
                     removablePadding -= 1
                 } else {
@@ -1348,6 +1396,7 @@ public final class Buffer {
             reflowNarrower (cols, rows, newCols, newRows, rawCursorX: rawCursorX, wasAtBottom: wasAtBottom)
         }
         recalculateLinesWithImagesCount()
+        semanticTracker.invalidateCache()
     }
     
     static var n = 0

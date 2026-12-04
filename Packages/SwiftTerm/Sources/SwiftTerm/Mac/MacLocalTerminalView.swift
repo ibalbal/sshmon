@@ -157,8 +157,18 @@ open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate, LocalPr
         }
     }
 
+    open func requestOpenSemanticLink(source: TerminalView, hit: SemanticLinkHit, rawLink: String, params: [String: String]) {
+        requestOpenLink(source: source, link: rawLink, params: params)
+    }
+
     open func bell(source: TerminalView) {
         NSSound.beep()
+    }
+
+    open func terminalNotification(source: TerminalView, title: String, body: String) {
+    }
+
+    open func semanticCommandStateChanged(source: TerminalView) {
     }
     
     /**

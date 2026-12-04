@@ -109,7 +109,9 @@ final class MetalCursorAndOverlayBuilder {
             baseX: baseX,
             baselineY: lineOriginY + yOffset,
             scale: scale,
+            allowSubpixelY: subRowOffset > 0.01,
             textColorSIMD: MetalGeometry.colorToSIMD(caretTextColor),
+            bgLuminance: MetalColorSpace.relativeLuminance(cursorColor),
             clip: clip,
             grayOutput: &glyphVerticesGray,
             colorOutput: &glyphVerticesColor
@@ -179,7 +181,9 @@ final class MetalCursorAndOverlayBuilder {
             baseX: originX + padX,
             baselineY: originY + yOffset,
             scale: scale,
+            allowSubpixelY: subRowOffset > 0.01,
             textColorSIMD: MetalGeometry.colorToSIMD(terminalView.nativeForegroundColor),
+            bgLuminance: MetalColorSpace.relativeLuminance(bgColor),
             clip: clip,
             grayOutput: &glyphVerticesGray,
             colorOutput: &glyphVerticesColor
@@ -207,12 +211,16 @@ final class MetalCursorAndOverlayBuilder {
         baseX: CGFloat,
         baselineY: CGFloat,
         scale: CGFloat,
+        allowSubpixelY: Bool,
         textColorSIMD: SIMD4<Float>,
+        bgLuminance: Float,
         clip: ClipRect,
         grayOutput: inout [GlyphVertex],
         colorOutput: inout [GlyphVertex]
     ) {
         guard let runs = CTLineGetGlyphRuns(ctLine) as? [CTRun] else { return }
+        let grayStyle = SIMD4<Float>(bgLuminance, 0, 0, 0)
+        let colorStyle = SIMD4<Float>(bgLuminance, 1, 0, 0)
         for run in runs {
             let count = CTRunGetGlyphCount(run)
             guard count > 0 else { continue }
@@ -233,8 +241,10 @@ final class MetalCursorAndOverlayBuilder {
                     continue
                 }
                 let ctPos = ctPositions[i]
-                let pxX = Float((baseX + ctPos.x) * scale + entry.bearing.x)
-                let pxY = Float((baselineY + ctPos.y) * scale + entry.bearing.y)
+                let snappedOriginX = MetalColorSpace.quantizePixelOrigin((baseX + ctPos.x) * scale, allowSubpixel: false)
+                let snappedOriginY = MetalColorSpace.quantizePixelOrigin((baselineY + ctPos.y) * scale, allowSubpixel: allowSubpixelY)
+                let pxX = Float(snappedOriginX + entry.bearing.x)
+                let pxY = Float(snappedOriginY + entry.bearing.y)
                 let x1 = pxX + Float(entry.size.width)
                 let y1 = pxY + Float(entry.size.height)
 
@@ -244,12 +254,14 @@ final class MetalCursorAndOverlayBuilder {
                 let u1 = Float(entry.region.x + entry.region.width) / atlasSize
                 let v1 = Float(entry.region.y + entry.region.height) / atlasSize
                 let color = entry.isColor ? SIMD4<Float>(1, 1, 1, 1) : textColorSIMD
+                let style = entry.isColor ? colorStyle : grayStyle
 
                 if let clipped = MetalGeometry.clipRect(pxX, pxY, x1, y1, u0, v0, u1, v1, clip) {
                     let verts = MetalGeometry.glyphQuadVertices(
                         x0: clipped.x0, y0: clipped.y0, x1: clipped.x1, y1: clipped.y1,
                         u0: clipped.u0, v0: clipped.v0, u1: clipped.u1, v1: clipped.v1,
-                        color: color
+                        color: color,
+                        styleParams: style
                     )
                     switch entry.atlasKind {
                     case .grayscale:

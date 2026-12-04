@@ -59,6 +59,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         }
     }
 
+    var semanticMarkers: [BufferLineSemanticMarker]? = nil
+
     public init (cols: Int, fillData: CharData? = nil, isWrapped: Bool = false)
     {
         self.fillCharacter = (fillData == nil) ? CharData.Null : fillData!
@@ -76,6 +78,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         isWrapped = other.isWrapped
         renderMode = other.renderMode
         images = other.images
+        semanticMarkers = other.semanticMarkers
         let otherSize = other.dataSize
         let buf = UnsafeMutableBufferPointer<CharData>.allocate(capacity: otherSize)
         #if os(Linux) || os(Windows)
@@ -98,6 +101,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         isWrapped = other.isWrapped
         renderMode = other.renderMode
         images = other.images
+        semanticMarkers = other.semanticMarkers
         let otherSize = other.dataSize
         let buf = UnsafeMutableBufferPointer<CharData>.allocate(capacity: otherSize)
         #if os(Linux) || os(Windows)
@@ -180,6 +184,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         isWrapped = false
         renderMode = .single
         images = nil
+        semanticMarkers = nil
         cacheIdentity = Self.allocateCacheIdentity()
         renderVersion = 0
     }
@@ -389,6 +394,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         isWrapped = line.isWrapped
         renderMode = line.renderMode
         images = line.images
+        semanticMarkers = line.semanticMarkers
         renderVersion &+= 1
     }
 

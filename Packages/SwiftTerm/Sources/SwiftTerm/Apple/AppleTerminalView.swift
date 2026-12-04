@@ -91,6 +91,8 @@ struct ViewLineInfo {
     var kittyPlaceholders: [KittyPlaceholderCell]
     var blockElements: [BlockElementRenderItem]
     var boxDrawings: [BoxDrawingRenderItem]
+    var proceduralGlyphs: [ProceduralRenderItem] = []
+    var searchSpans: [RowSearchHighlightSpan] = []
 }
 
 struct CachedPreparedRun {
@@ -119,6 +121,9 @@ struct RowRenderCacheKey: Equatable {
     let renderMode: BufferLine.RenderLineMode
     let cols: Int
     let selectionColumns: Range<Int>?
+    let searchSpans: [RowSearchHighlightSpan]
+    let ligatureSuppressedColumns: Range<Int>?
+    let fontLigaturesEnabled: Bool
     let linkHighlightMode: LinkHighlightMode
     let commandModifierRelevant: Bool
     let hoveredLinkColumns: Range<Int>?
@@ -612,11 +617,16 @@ extension TerminalView {
             fgColor = fgColor.dimmedColor (towards: bgColor)
             #endif
         }
+        #if os(macOS)
+        let ligatureSetting = fontLigaturesEnabled ? 1 : 0
+        #else
+        let ligatureSetting = 0
+        #endif
         var nsattr: [NSAttributedString.Key:Any] = [
             .font: tf,
             .foregroundColor: fgColor,
             .backgroundColor: bgColor,
-            .ligature: 0
+            .ligature: ligatureSetting
         ]
         if flags.contains (.underline) {
             let underlineColor = attribute.underlineColor.map {
@@ -740,6 +750,7 @@ extension TerminalView {
     {
         var segments: [ViewLineSegment] = []
         let selectionColumns = selectedColumnsRange(row: row, cols: cols)
+        let ligatureSuppressedCols = ligatureSuppressedColumnsForCursor(row: row, line: line, cols: cols)
         var col = 0
         var builder: ViewLineSegmentBuilder?
         var kittyPlaceholders: [KittyPlaceholderCell] = []
@@ -747,6 +758,7 @@ extension TerminalView {
         var previousPlaceholderAttribute: Attribute?
         var blockElements: [BlockElementRenderItem] = []
         var boxDrawings: [BoxDrawingRenderItem] = []
+        var proceduralGlyphs: [ProceduralRenderItem] = []
         
         // Batching state: accumulate consecutive characters with the same attributes
         var pendingText = ""
@@ -754,6 +766,7 @@ extension TerminalView {
         var lastAttr: Attribute? = nil
         var lastHasUrl = false
         var lastIsSelected = false
+        var lastSuppressLigature = false
 
         func flushPending() {
             if !pendingText.isEmpty, let attrs = pendingAttrs {
@@ -788,19 +801,26 @@ extension TerminalView {
             }
 
             let isSelected = isColumnSelected(selectionColumns, column: col, width: width)
+            let suppressLigature = ligatureSuppressedCols?.contains(col) == true
 
             // Flush batch when attributes change
-            if attr != lastAttr || hasUrl != lastHasUrl || isSelected != lastIsSelected {
+            if attr != lastAttr || hasUrl != lastHasUrl || isSelected != lastIsSelected || suppressLigature != lastSuppressLigature {
                 flushPending()
                 lastAttr = attr
                 lastHasUrl = hasUrl
                 lastIsSelected = isSelected
+                lastSuppressLigature = suppressLigature
             }
 
             let currentAttributes: [NSAttributedString.Key: Any]
-            if isSelected {
+            if isSelected || suppressLigature {
                 var mutable = attributes
-                mutable[.selectionBackgroundColor] = selectedTextBackgroundColor
+                if isSelected {
+                    mutable[.selectionBackgroundColor] = selectedTextBackgroundColor
+                }
+                if suppressLigature {
+                    mutable[.ligature] = 0
+                }
                 currentAttributes = mutable
             } else {
                 currentAttributes = attributes
@@ -808,17 +828,21 @@ extension TerminalView {
             pendingAttrs = currentAttributes
 
             let character = ch.code == 0 ? " " : terminal.getCharacter(for: ch)
+            let singleScalarValue: UInt32? = (ch.code != 0 && character.unicodeScalars.count == 1)
+                ? character.unicodeScalars.first?.value
+                : nil
 
             // Renders box drawing characters independently of the font
             // U+2500...U+257F
             if customBlockGlyphs,
-               ch.code >= BoxDrawingRenderer.lowerBoundary,
-               ch.code <= BoxDrawingRenderer.upperBoundary {
+               let cp = singleScalarValue,
+               cp >= UInt32(BoxDrawingRenderer.lowerBoundary),
+               cp <= UInt32(BoxDrawingRenderer.upperBoundary) {
                 flushPending()
                 let fgColor = (currentAttributes[.foregroundColor] as? TTColor) ?? nativeForegroundColor
                 boxDrawings.append(BoxDrawingRenderItem(column: col,
                                                         columnWidth: width,
-                                                        codePoint: UInt32(ch.code),
+                                                        codePoint: cp,
                                                         foregroundColor: fgColor))
                 builder?.append(text: " ", attributes: currentAttributes)
                 previousPlaceholder = nil
@@ -826,15 +850,30 @@ extension TerminalView {
             // Renders block elements independently of the font
             // U+2580...U+259F
             } else if customBlockGlyphs,
-                      (ch.code >= BlockElementMapping.lowerBoundary && ch.code <= BlockElementMapping.upperBoundary),
-                      let rects = BlockElementMapping.rects(for: UInt32(ch.code)) {
+                      let cp = singleScalarValue,
+                      (cp >= UInt32(BlockElementMapping.lowerBoundary) && cp <= UInt32(BlockElementMapping.upperBoundary)),
+                      let rects = BlockElementMapping.rects(for: cp) {
                 flushPending()
                 let fgColor = (currentAttributes[.foregroundColor] as? TTColor) ?? nativeForegroundColor
                 blockElements.append(BlockElementRenderItem(column: col,
                                                             columnWidth: width,
-                                                            codePoint: UInt32(ch.code),
+                                                            codePoint: cp,
                                                             rects: rects,
                                                             foregroundColor: fgColor))
+                builder?.append(text: " ", attributes: currentAttributes)
+                previousPlaceholder = nil
+                previousPlaceholderAttribute = nil
+            // Procedurally renders Powerline (U+E0A0...U+E0D7), Braille (U+2800...U+28FF),
+            // Geometric Shapes (U+25A0...U+25FF), and Legacy Computing Sextants (U+1FB00...U+1FBFF)
+            } else if customBlockGlyphs,
+                      let cp = singleScalarValue,
+                      ProceduralGlyphRenderer.supports(codePoint: cp) {
+                flushPending()
+                let fgColor = (currentAttributes[.foregroundColor] as? TTColor) ?? nativeForegroundColor
+                proceduralGlyphs.append(ProceduralRenderItem(column: col,
+                                                             columnWidth: width,
+                                                             codePoint: cp,
+                                                             foregroundColor: fgColor))
                 builder?.append(text: " ", attributes: currentAttributes)
                 previousPlaceholder = nil
                 previousPlaceholderAttribute = nil
@@ -876,11 +915,14 @@ extension TerminalView {
             segments.append(finished)
         }
         
+        let rowSearchSpans = search?.rowSpans(forRow: row) ?? []
         return ViewLineInfo(segments: segments,
                             images: line.images,
                             kittyPlaceholders: kittyPlaceholders,
                             blockElements: blockElements,
-                            boxDrawings: boxDrawings)
+                            boxDrawings: boxDrawings,
+                            proceduralGlyphs: proceduralGlyphs,
+                            searchSpans: rowSearchSpans)
     }
 
     func shouldUnderlineLink(row: Int, column: Int, width: Int, cell: CharData) -> Bool
@@ -914,12 +956,12 @@ extension TerminalView {
     // "k=v:k2=v2;URL"
     func urlAndParamsFrom(payload: String) -> (String, [String:String])?
     {
-        let split = payload.split(separator: ";", maxSplits: Int.max, omittingEmptySubsequences: false)
+        let split = payload.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
         if split.count > 1 {
             let pairs = split[0].split(separator: ":")
             var params: [String:String] = [:]
             for p in pairs {
-                let kv = p.split(separator: "=")
+                let kv = p.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                 if kv.count == 2 {
                     params[String(kv[0])] = String(kv[1])
                 }
@@ -1000,6 +1042,43 @@ extension TerminalView {
         return (match.text, [:])
     }
     
+    static func isLigatureOperatorScalar(_ code: Int32) -> Bool {
+        switch code {
+        case 0x21, 0x23, 0x24, 0x25, 0x26, 0x2A, 0x2B, 0x2D, 0x2E, 0x2F,
+             0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x5C, 0x5E, 0x7C, 0x7E:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func ligatureSuppressedColumnsForCursor(row: Int, line: BufferLine, cols: Int) -> Range<Int>? {
+        #if os(macOS)
+        guard fontLigaturesEnabled, !terminal.displayCursorHidden else { return nil }
+        let buffer = terminal.displayBuffer
+        let cursorRow = buffer.yBase + buffer.y
+        guard row == cursorRow, cols > 0 else { return nil }
+        let cursorCol = max(0, min(buffer.x, cols - 1))
+        guard cursorCol < line.count else { return nil }
+        let ch = line[cursorCol]
+        guard ch.isSimpleRune && Self.isLigatureOperatorScalar(ch.code) else {
+            return cursorCol..<(cursorCol + 1)
+        }
+        var start = cursorCol
+        while start > 0 && line[start - 1].isSimpleRune && Self.isLigatureOperatorScalar(line[start - 1].code) {
+            start -= 1
+        }
+        var end = cursorCol + 1
+        let limit = min(cols, line.count)
+        while end < limit && line[end].isSimpleRune && Self.isLigatureOperatorScalar(line[end].code) {
+            end += 1
+        }
+        return start..<end
+        #else
+        return nil
+        #endif
+    }
+
     /// Returns the selection range for the specified row, if any.
     func selectedColumnsRange(row: Int, cols: Int) -> Range<Int>? {
         guard let selection = self.selection, selection.active else {
@@ -1226,34 +1305,122 @@ extension TerminalView {
                       height: max(0, maxY - minY))
     }
 
+    func searchHighlightColors() -> (inactiveFill: TTColor, activeFill: TTColor, activeBorder: TTColor) {
+        #if os(macOS)
+        let srgb = nativeBackgroundColor.usingColorSpace(.sRGB) ?? nativeBackgroundColor
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        srgb.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let isDarkSurface = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.5
+        if isDarkSurface {
+            return (
+                inactiveFill: NSColor(srgbRed: 0.96, green: 0.76, blue: 0.18, alpha: 0.25),
+                activeFill: NSColor(srgbRed: 1.00, green: 0.65, blue: 0.10, alpha: 0.52),
+                activeBorder: NSColor(srgbRed: 1.00, green: 0.84, blue: 0.30, alpha: 0.96)
+            )
+        } else {
+            return (
+                inactiveFill: NSColor(srgbRed: 0.95, green: 0.72, blue: 0.10, alpha: 0.30),
+                activeFill: NSColor(srgbRed: 0.98, green: 0.60, blue: 0.06, alpha: 0.46),
+                activeBorder: NSColor(srgbRed: 0.82, green: 0.42, blue: 0.02, alpha: 0.92)
+            )
+        }
+        #else
+        return (
+            inactiveFill: TTColor(red: 0.96, green: 0.76, blue: 0.18, alpha: 0.26),
+            activeFill: TTColor(red: 1.00, green: 0.65, blue: 0.10, alpha: 0.50),
+            activeBorder: TTColor(red: 1.00, green: 0.84, blue: 0.30, alpha: 0.95)
+        )
+        #endif
+    }
+
+    private func drawSearchHighlights(
+        _ spans: [RowSearchHighlightSpan],
+        lineOrigin: CGPoint,
+        cellWidth: CGFloat,
+        cellHeight: CGFloat,
+        in context: CGContext
+    ) {
+        guard !spans.isEmpty else { return }
+        let palette = searchHighlightColors()
+        let cornerRadius = min(3.0, cellHeight * 0.2)
+        context.saveGState()
+        context.setAllowsAntialiasing(true)
+        context.setShouldAntialias(true)
+        for span in spans {
+            let x = lineOrigin.x + CGFloat(span.columnRange.lowerBound) * cellWidth
+            let w = CGFloat(span.columnRange.count) * cellWidth
+            guard w > 0 else { continue }
+            let rect = CGRect(x: x, y: lineOrigin.y + 0.5, width: w, height: max(1, cellHeight - 1.0))
+            let path = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+            if span.isActive {
+                context.setFillColor(palette.activeFill.cgColor)
+                context.addPath(path)
+                context.fillPath()
+                context.setStrokeColor(palette.activeBorder.cgColor)
+                context.setLineWidth(1.5)
+                context.addPath(path)
+                context.strokePath()
+            } else {
+                context.setFillColor(palette.inactiveFill.cgColor)
+                context.addPath(path)
+                context.fillPath()
+            }
+        }
+        context.restoreGState()
+    }
+
+    private func snappedCellGeometry(
+        column: Int,
+        columnWidth: Int,
+        lineOrigin: CGPoint,
+        scale: CGFloat
+    ) -> (origin: CGPoint, size: CGSize, widthPx: Int, heightPx: Int) {
+        let safeScale = max(1, scale)
+        let pxX0 = Int(round((lineOrigin.x + CGFloat(column) * cellDimension.width) * safeScale))
+        let pxX1 = Int(round((lineOrigin.x + CGFloat(column + columnWidth) * cellDimension.width) * safeScale))
+        let pxY0 = Int(round(lineOrigin.y * safeScale))
+        let pxY1 = Int(round((lineOrigin.y + cellDimension.height) * safeScale))
+        let widthPx = max(1, pxX1 - pxX0)
+        let heightPx = max(1, pxY1 - pxY0)
+        return (
+            origin: CGPoint(x: CGFloat(pxX0) / safeScale, y: CGFloat(pxY0) / safeScale),
+            size: CGSize(width: CGFloat(widthPx) / safeScale, height: CGFloat(heightPx) / safeScale),
+            widthPx: widthPx,
+            heightPx: heightPx
+        )
+    }
+
     private func drawBlockElements(_ elements: [BlockElementRenderItem], lineOrigin: CGPoint, in context: CGContext) {
         guard !elements.isEmpty else {
             return
         }
         context.saveGState()
-        let useAntialias = antiAliasCustomBlockGlyphs
-        context.setShouldAntialias(useAntialias)
-        context.setAllowsAntialiasing(useAntialias)
+        context.setShouldAntialias(false)
+        context.setAllowsAntialiasing(false)
 
-        let scale = backingScaleFactor()
-        let cellHeight = cellDimension.height
+        let scale = max(1, backingScaleFactor())
 
         for element in elements {
-            let cellWidth = cellDimension.width * CGFloat(element.columnWidth)
-            let cellOrigin = CGPoint(x: lineOrigin.x + CGFloat(element.column) * cellDimension.width,
-                                     y: lineOrigin.y)
-            let xEighth = cellWidth / 8.0
-            let yEighth = cellHeight / 8.0
+            let geom = snappedCellGeometry(
+                column: element.column,
+                columnWidth: element.columnWidth,
+                lineOrigin: lineOrigin,
+                scale: scale
+            )
             let baseAlpha = element.foregroundColor.cgColor.alpha
 
             for rect in element.rects {
-                var drawRect = rect.rect(in: cellOrigin, xEighth: xEighth, yEighth: yEighth, cellHeight: cellHeight)
-                if !useAntialias {
-                    drawRect = pixelAlignedRect(drawRect, scale: scale)
-                }
-                if drawRect.width <= 0 || drawRect.height <= 0 {
-                    continue
-                }
+                let rx0 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.x0), divisions: 8, totalPx: geom.widthPx)
+                let rx1 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.x1), divisions: 8, totalPx: geom.widthPx)
+                let ry0 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.y0), divisions: 8, totalPx: geom.heightPx)
+                let ry1 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.y1), divisions: 8, totalPx: geom.heightPx)
+                guard rx1 > rx0, ry1 > ry0 else { continue }
+                let drawRect = CGRect(
+                    x: geom.origin.x + CGFloat(rx0) / scale,
+                    y: geom.origin.y + geom.size.height - CGFloat(ry1) / scale,
+                    width: CGFloat(rx1 - rx0) / scale,
+                    height: CGFloat(ry1 - ry0) / scale
+                )
                 let resolvedAlpha = max(0, min(1, baseAlpha * rect.alpha.rawValue))
                 let fillColor = element.foregroundColor.withAlphaComponent(resolvedAlpha)
                 context.setFillColor(fillColor.cgColor)
@@ -1271,34 +1438,61 @@ extension TerminalView {
         context.setShouldAntialias(false)
         context.setAllowsAntialiasing(false)
 
-        let scale = backingScaleFactor()
+        let scale = max(1, backingScaleFactor())
         let boxThicknessScale: CGFloat = 1.35
         let minThicknessPx = max(1, Int(round(scale)))
         let baseThicknessPx = max(minThicknessPx,
                                   Int(round(scale * fontSet.underlineThickness() * boxThicknessScale)))
-        let baseCellWidthPx = max(1, Int(round(cellDimension.width * scale)))
-        let baseCellHeightPx = max(1, Int(round(cellDimension.height * scale)))
-        let cellHeight = CGFloat(baseCellHeightPx) / scale
-        let lineOriginPxX = round(lineOrigin.x * scale)
-        let lineOriginPxY = round(lineOrigin.y * scale)
 
         for item in items {
-            let cellWidthPx = baseCellWidthPx * item.columnWidth
-            let cellWidth = CGFloat(cellWidthPx) / scale
-            let cellOrigin = CGPoint(x: (lineOriginPxX + CGFloat(item.column * baseCellWidthPx)) / scale,
-                                     y: lineOriginPxY / scale)
-            let baseAlpha = item.foregroundColor.cgColor.alpha
-            let resolvedAlpha = max(0, min(1, baseAlpha))
+            let geom = snappedCellGeometry(
+                column: item.column,
+                columnWidth: item.columnWidth,
+                lineOrigin: lineOrigin,
+                scale: scale
+            )
+            let resolvedAlpha = max(0, min(1, item.foregroundColor.cgColor.alpha))
             let color = item.foregroundColor.withAlphaComponent(resolvedAlpha)
             BoxDrawingRenderer.draw(codePoint: item.codePoint,
                                     in: context,
-                                    cellOrigin: cellOrigin,
-                                    cellSize: CGSize(width: cellWidth, height: cellHeight),
+                                    cellOrigin: geom.origin,
+                                    cellSize: geom.size,
                                     scale: scale,
                                     color: color,
                                     baseThicknessPx: baseThicknessPx)
         }
 
+        context.restoreGState()
+    }
+
+    private func drawProceduralGlyphs(_ items: [ProceduralRenderItem], lineOrigin: CGPoint, in context: CGContext) {
+        guard !items.isEmpty else {
+            return
+        }
+        context.saveGState()
+        let scale = max(1, backingScaleFactor())
+        let minThicknessPx = max(1, Int(round(scale)))
+        let baseThicknessPx = max(minThicknessPx, Int(round(scale * fontSet.underlineThickness() * 1.35)))
+
+        for item in items {
+            let geom = snappedCellGeometry(
+                column: item.column,
+                columnWidth: item.columnWidth,
+                lineOrigin: lineOrigin,
+                scale: scale
+            )
+            let resolvedAlpha = max(0, min(1, item.foregroundColor.cgColor.alpha))
+            let color = item.foregroundColor.withAlphaComponent(resolvedAlpha)
+            ProceduralGlyphRenderer.draw(
+                codePoint: item.codePoint,
+                in: context,
+                cellOrigin: geom.origin,
+                cellSize: geom.size,
+                scale: scale,
+                color: color,
+                baseThicknessPx: baseThicknessPx
+            )
+        }
         context.restoreGState()
     }
 
@@ -1463,6 +1657,9 @@ extension TerminalView {
             renderMode: line.renderMode,
             cols: cols,
             selectionColumns: selectionCols,
+            searchSpans: search?.rowSpans(forRow: row) ?? [],
+            ligatureSuppressedColumns: ligatureSuppressedColumnsForCursor(row: row, line: line, cols: cols),
+            fontLigaturesEnabled: fontLigaturesEnabled,
             linkHighlightMode: linkHighlightMode,
             commandModifierRelevant: cmdRelevant,
             hoveredLinkColumns: hoveredLinkCols,
@@ -1819,6 +2016,16 @@ extension TerminalView {
                 context.restoreGState()
             }
 
+            if !lineInfo.searchSpans.isEmpty {
+                drawSearchHighlights(
+                    lineInfo.searchSpans,
+                    lineOrigin: lineOrigin,
+                    cellWidth: cellWidth,
+                    cellHeight: cellHeight,
+                    in: context
+                )
+            }
+
             if !underTextImages.isEmpty {
                 let offsetScale = getImageScale()
                 for image in underTextImages {
@@ -1839,6 +2046,10 @@ extension TerminalView {
 
             if !lineInfo.blockElements.isEmpty {
                 drawBlockElements(lineInfo.blockElements, lineOrigin: lineOrigin, in: context)
+            }
+
+            if !lineInfo.proceduralGlyphs.isEmpty {
+                drawProceduralGlyphs(lineInfo.proceduralGlyphs, lineOrigin: lineOrigin, in: context)
             }
 
             context.setShouldAntialias(true)
@@ -2070,19 +2281,28 @@ extension TerminalView {
         if !terminal.userScrolling && terminal.displayBuffer.yDisp == terminal.displayBuffer.yBase {
             subRowPixelOffset = 0
         }
+        let previousCursorSnapshot = displayScheduler.lastCursorSnapshot
         let cursorSnapshot = displayScheduler.makeCursorSnapshot(for: self)
-        let cursorChanged = cursorSnapshot != displayScheduler.lastCursorSnapshot
+        let cursorChanged = cursorSnapshot != previousCursorSnapshot
         displayScheduler.lastCursorSnapshot = cursorSnapshot
         #endif
         updateCursorPosition()
         guard let (rowStart, rowEnd) = terminal.getUpdateRange () else {
-            #if os(macOS) && canImport(MetalKit)
+            #if os(macOS)
+            #if canImport(MetalKit)
             if metalView != nil && cursorChanged {
                 if !cursorSnapshot.hidden {
                     metalRenderer?.handleCursorStateChanged(resetBlink: true)
                 }
                 requestMetalDisplay()
+            } else if metalView == nil && cursorChanged && fontLigaturesEnabled {
+                invalidateCursorLigatureRows(previous: previousCursorSnapshot, current: cursorSnapshot)
             }
+            #else
+            if cursorChanged && fontLigaturesEnabled {
+                invalidateCursorLigatureRows(previous: previousCursorSnapshot, current: cursorSnapshot)
+            }
+            #endif
             #endif
             if notifyUpdateChanges {
                 let buffer = terminal.displayBuffer
@@ -2103,6 +2323,13 @@ extension TerminalView {
         }
 
         terminal.clearUpdateRange ()
+        #if os(macOS)
+        if let search, !search.activeTerm.isEmpty {
+            let snap = search.currentSnapshot
+            findBarViewForTesting?.updateMatchStatus(snapshot: snap)
+            updateSearchTickBar(snapshot: snap)
+        }
+        #endif
                 
         #if os(macOS)
         let displayBuffer = terminal.displayBuffer
@@ -2205,6 +2432,28 @@ extension TerminalView {
         }
     }
     
+    #if os(macOS)
+    private func invalidateCursorLigatureRows(previous: CursorRenderSnapshot?, current: CursorRenderSnapshot) {
+        guard cellDimension != nil, cellDimension.height > 0 else {
+            setNeedsDisplay(bounds)
+            return
+        }
+        let buffer = terminal.displayBuffer
+        let cellH = cellDimension.height
+        let subRow = terminal.isDisplayBufferAlternate ? 0 : subRowPixelOffset
+        var dirty: CGRect = .null
+        for candidateRow in [previous?.bufferRow, Optional(current.bufferRow)].compactMap({ $0 }) {
+            let screenRow = candidateRow - buffer.yDisp
+            guard screenRow >= -1 && screenRow <= buffer.rows else { continue }
+            let offset = cellH * CGFloat(screenRow + 1) - subRow
+            let band = CGRect(x: 0, y: bounds.height - offset, width: bounds.width, height: cellH).insetBy(dx: 0, dy: -cellH * 0.5)
+            dirty = dirty.isNull ? band : dirty.union(band)
+        }
+        let clipped = dirty.isNull ? bounds : pixelAlignedRect(dirty, scale: backingScaleFactor()).intersection(bounds)
+        setNeedsDisplay((clipped.isNull || clipped.isEmpty) ? bounds : clipped)
+    }
+    #endif
+
     func updateCursorPosition()
     {
         guard let caretView else { return }
@@ -2320,16 +2569,27 @@ extension TerminalView {
             return
         }
         lastMetalDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
-        metalView.setNeedsDisplay(metalView.bounds)
+        if isInteractiveLiveResizeActive {
+            metalView.setNeedsDisplay(metalView.bounds)
+        } else if let metalRenderer {
+            metalRenderer.requestVSyncFrame()
+        } else {
+            metalView.setNeedsDisplay(metalView.bounds)
+        }
     }
 
     func queueMetalDisplay() {
-        guard metalView != nil else {
+        guard let metalView else {
+            return
+        }
+        if let metalRenderer, !isInteractiveLiveResizeActive, metalView.window != nil {
+            lastMetalDisplayNanoseconds = DispatchTime.now().uptimeNanoseconds
+            metalRenderer.requestVSyncFrame()
             return
         }
         if !pendingMetalDisplay {
             pendingMetalDisplay = true
-            let minIntervalNs: UInt64 = 8_000_000
+            let minIntervalNs: UInt64 = 7_500_000
             let now = DispatchTime.now().uptimeNanoseconds
             let elapsed = now >= lastMetalDisplayNanoseconds ? (now - lastMetalDisplayNanoseconds) : minIntervalNs
             let flush: () -> Void = { [weak self] in
@@ -2592,6 +2852,13 @@ extension TerminalView {
                 terminal.setViewYDisp (clampedRow)
             }
             terminal.clearUpdateRange ()
+        #if os(macOS)
+        if let search, !search.activeTerm.isEmpty {
+            let snap = search.currentSnapshot
+            findBarViewForTesting?.updateMatchStatus(snapshot: snap)
+            updateSearchTickBar(snapshot: snap)
+        }
+        #endif
             #if os(macOS)
             displayScheduler.cancelPendingWork(clearEraseGuard: true)
             if clampedRow + displayBuffer.rows > displayBuffer.yBase {

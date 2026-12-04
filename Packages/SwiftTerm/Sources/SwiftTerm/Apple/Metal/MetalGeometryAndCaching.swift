@@ -146,6 +146,7 @@ final class MetalShaperCache {
     private struct ShaperKey: Hashable {
         let fontName: String
         let fontSize: CGFloat
+        let ligaturesEnabled: Bool
         let text: String
     }
 
@@ -159,17 +160,28 @@ final class MetalShaperCache {
         self.ring = Array(repeating: nil, count: max(64, maxEntries))
     }
 
-    func shape(text: String, font: CTFont, fontCache: MetalFontMetricsCache) -> MetalShaperRun? {
+    func shape(
+        text: String,
+        font: CTFont,
+        ligaturesEnabled: Bool = false,
+        fontCache: MetalFontMetricsCache
+    ) -> MetalShaperRun? {
         guard !text.isEmpty else {
             return nil
         }
         let info = fontCache.identity(for: font)
-        let key = ShaperKey(fontName: info.name, fontSize: info.size, text: text)
+        let key = ShaperKey(fontName: info.name, fontSize: info.size, ligaturesEnabled: ligaturesEnabled, text: text)
         if let cached = cache[key] {
             return cached
         }
 
-        let attributedString = NSAttributedString(string: text, attributes: [.font: font])
+        let attributedString = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: font,
+                .ligature: ligaturesEnabled ? 1 : 0
+            ]
+        )
         let line = CTLineCreateWithAttributedString(attributedString)
         guard let runs = CTLineGetGlyphRuns(line) as? [CTRun], !runs.isEmpty else {
             return nil
@@ -229,13 +241,7 @@ final class MetalShaperCache {
 
 enum MetalGeometry {
     static func colorToSIMD(_ color: TTColor) -> SIMD4<Float> {
-        let rgb = color.usingColorSpace(.deviceRGB) ?? color
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 1
-        rgb.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return SIMD4<Float>(Float(r), Float(g), Float(b), Float(a))
+        MetalColorSpace.linearSIMD(from: color)
     }
 
     static func quadVertices(x0: CGFloat, y0: CGFloat, x1: CGFloat, y1: CGFloat, color: SIMD4<Float>) -> [ColorVertex] {
@@ -256,7 +262,8 @@ enum MetalGeometry {
     static func glyphQuadVertices(
         x0: Float, y0: Float, x1: Float, y1: Float,
         u0: Float, v0: Float, u1: Float, v1: Float,
-        color: SIMD4<Float>
+        color: SIMD4<Float>,
+        styleParams: SIMD4<Float> = .zero
     ) -> [GlyphVertex] {
         let p0 = SIMD2<Float>(x0, y0)
         let p1 = SIMD2<Float>(x1, y0)
@@ -267,12 +274,12 @@ enum MetalGeometry {
         let t2 = SIMD2<Float>(u0, v1)
         let t3 = SIMD2<Float>(u1, v1)
         return [
-            GlyphVertex(position: p0, texCoord: t0, color: color),
-            GlyphVertex(position: p1, texCoord: t1, color: color),
-            GlyphVertex(position: p2, texCoord: t2, color: color),
-            GlyphVertex(position: p1, texCoord: t1, color: color),
-            GlyphVertex(position: p3, texCoord: t3, color: color),
-            GlyphVertex(position: p2, texCoord: t2, color: color),
+            GlyphVertex(position: p0, texCoord: t0, color: color, styleParams: styleParams),
+            GlyphVertex(position: p1, texCoord: t1, color: color, styleParams: styleParams),
+            GlyphVertex(position: p2, texCoord: t2, color: color, styleParams: styleParams),
+            GlyphVertex(position: p1, texCoord: t1, color: color, styleParams: styleParams),
+            GlyphVertex(position: p3, texCoord: t3, color: color, styleParams: styleParams),
+            GlyphVertex(position: p2, texCoord: t2, color: color, styleParams: styleParams),
         ]
     }
 
@@ -283,15 +290,44 @@ enum MetalGeometry {
     static func makeTextCell(
         x0: Float, y0: Float, x1: Float, y1: Float,
         u0: Float, v0: Float, u1: Float, v1: Float,
-        color: SIMD4<Float>
+        color: SIMD4<Float>,
+        styleParams: SIMD4<Float> = .zero
     ) -> TextCell {
         TextCell(
             position: SIMD2<Float>(x0, y0),
             size: SIMD2<Float>(x1 - x0, y1 - y0),
             texOrigin: SIMD2<Float>(u0, v0),
             texSize: SIMD2<Float>(u1 - u0, v1 - v0),
-            color: color
+            color: color,
+            styleParams: styleParams
         )
+    }
+
+    /// Aspect-fits oversized isolated PUA/NerdFont/emoji glyphs into `columnWidth * cellWidth * scale`
+    /// while quantizing normal 1:1 glyphs to exact integer device pixels so stems never blur.
+    static func placementRectForGlyph(
+        baseOriginPx: CGPoint,
+        bearingPx: CGPoint,
+        glyphSizePx: CGSize,
+        cellOriginPxX: CGFloat,
+        maxBoxSizePx: CGSize?,
+        allowSubpixel: Bool = false
+    ) -> CGRect {
+        if let maxBoxSizePx,
+           maxBoxSizePx.width > 0, maxBoxSizePx.height > 0,
+           glyphSizePx.width > 0, glyphSizePx.height > 0,
+           (glyphSizePx.width > maxBoxSizePx.width * 1.02 || glyphSizePx.height > maxBoxSizePx.height * 1.02) {
+            let fit = min(maxBoxSizePx.width / glyphSizePx.width, maxBoxSizePx.height / glyphSizePx.height)
+            let fittedW = glyphSizePx.width * fit
+            let fittedH = glyphSizePx.height * fit
+            let centeredX = cellOriginPxX + (maxBoxSizePx.width - fittedW) * 0.5
+            let rawY = baseOriginPx.y + bearingPx.y * fit
+            let clampedY = min(max(0, rawY), max(0, maxBoxSizePx.height - fittedH))
+            return CGRect(x: centeredX, y: clampedY, width: fittedW, height: fittedH)
+        }
+        let snappedX = MetalColorSpace.quantizePixelOrigin(baseOriginPx.x, allowSubpixel: allowSubpixel) + bearingPx.x
+        let snappedY = MetalColorSpace.quantizePixelOrigin(baseOriginPx.y, allowSubpixel: allowSubpixel) + bearingPx.y
+        return CGRect(x: snappedX, y: snappedY, width: glyphSizePx.width, height: glyphSizePx.height)
     }
 
     static func transformRect(

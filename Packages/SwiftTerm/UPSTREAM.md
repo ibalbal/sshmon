@@ -116,3 +116,82 @@ SSHMon terminal paste security hardening & split focus (0.6.5):
   (`0x9B`) and `NUL` (`0x00`) scalars before framing or sending pasted bytes, preventing
   clipboard payloads from breaking out of bracketed paste mode or injecting CSI/OSC
   control sequences.
+
+SSHMon terminal engine upgrades (0.7.0):
+- Physically accurate linear-space Metal gamma blending, luminance stem correction &
+  120Hz ProMotion VSync pacing (`Apple/Metal/MetalColorSpace.swift`,
+  `Apple/Metal/Shaders.metal`, `Resources/Shaders.metal.txt`,
+  `Apple/Metal/MetalPipelineLibrary.swift`, `Apple/Metal/CoreTextGlyphRasterizer.swift`,
+  `Apple/Metal/MetalGeometryAndCaching.swift`, `Apple/Metal/MetalTerminalRenderer.swift`,
+  `Apple/TerminalDisplayScheduler.swift`, `Mac/MacTerminalView.swift`):
+  - Switch `MetalPipelineSet.preferredColorPixelFormat` and `MTKView`/`CAMetalLayer`
+    targets to `.bgra8Unorm_srgb`, convert all CPU-built cell/overlay colors from IEC
+    61966-2-1 sRGB to linear light (`MetalColorSpace.linearSIMD`), and decode color/RGBA
+    atlas samples in MSL (`srgb_to_linear`) so GPU alpha blending operates in physically
+    linear light.
+  - Apply Ghostty/Kitty-style Rec.709 luminance-aware stem weight correction
+    (`stem_corrected_linear_alpha`, polarity-interpolated gamma `1.75` light-on-dark to
+    `1.45` dark-on-light) in `glyph_fragment` and `text_fragment` using the effective
+    linear background luminance stored per cell/vertex (`styleParams.z`), preserving
+    crisp stems on dark themes without haloing and preventing muddy/heavy ink on light
+    themes (e.g. Catppuccin Latte).
+  - Disable legacy synthetic font dilation in `CoreTextGlyphRasterizer`, add a 1px AA
+    raster margin, and snap glyph placement origins to integer device pixels
+    (`MetalGeometry.placementRectForGlyph`) while aspect-fitting oversized isolated
+    PUA/Nerd Font/emoji glyphs cleanly inside `columnWidth * cellWidth`.
+  - Drive Metal frames via `CAMetalDisplayLink` (`CAFrameRateRange(minimum: 60,
+    maximum: 120, preferred: 120)`, auto-paused at 0% idle CPU) on macOS 14+ and align
+    `TerminalDisplayScheduler` streaming coalescing to `NSView.displayLink` VSync ticks
+    (`minIntervalNs = 7.5 ms`).
+- Complete procedural pixel-perfect geometric glyph suite (`Apple/ProceduralGlyphCanvas.swift`,
+  `Apple/ProceduralGlyphRenderer.swift`,
+  `Apple/ProceduralGeometricAndSextantRenderer.swift`, `Apple/AppleTerminalView.swift`,
+  `Apple/Metal/MetalAtlasAndTextureStore.swift`, `Apple/Metal/MetalRowBuilder+Graphics.swift`):
+  - Procedurally render Powerline (`U+E0A0...U+E0D7`: hard/soft arrows, rounded caps,
+    diagonal slants, flames, pixelated squares, waveforms, LEGO/ice/honeycomb dividers,
+    branch/lock/line-number symbols), Braille (`U+2800...U+28FF`), Geometric Shapes
+    (`U+25A0...U+25FF`), and Legacy Computing Sextants & Smooth Mosaics
+    (`U+1FB00...U+1FBFF`) in both CoreGraphics and Metal.
+  - Snap adjacent horizontal (`round(col * cellWidth * scale)`) and vertical
+    (`gridEdgePx`) cell boundaries monotonically to exact integer device pixels so
+    adjacent cells and fractional `lineHeightMultiplier` values (e.g. `1.12`) never
+    produce 1px hairline seams.
+- Opt-in programming font ligatures & `DECSET 2027` grapheme cluster mode
+  (`Mac/MacTerminalView.swift`, `Apple/AppleTerminalView.swift`,
+  `Apple/Metal/MetalGeometryAndCaching.swift`, `Apple/Metal/MetalRowBuilder.swift`,
+  `Terminal.swift`, `Utilities.swift`):
+  - Expose `TerminalView.fontLigaturesEnabled` (`false` by default), propagating
+    `.ligature = 1` across CoreGraphics `CTLine` shaping and `MetalShaperCache` while
+    un-ligating any contiguous ASCII operator cluster (`->`, `=>`, `!==`, `===`, `::`,
+    `>=`, etc.) under the active cursor (`ligatureSuppressedColumnsForCursor`) and
+    invalidating affected row caches as the cursor traverses ligatures.
+  - Implement `DECSET 2027` (`CSI ? 2027 h/l` and `DECRQM 2027` -> `CSI ? 2027 ; 1/2 $ y`)
+    via `Terminal.isGraphemeClusterModeEnabled` and `UnicodeUtil.graphemeClusterColumnWidth`
+    for accurate ZWJ emoji, `VS16` (`U+FE0F`), keycap, and regional-indicator flag widths.
+- First-class `OSC 133` semantic shell integration, `OSC 777` notifications, UTF-8
+  `OSC 8` & `SemanticLinkHit` (`SemanticCommandBlock.swift`,
+  `SemanticShellIntegration.swift`, `SemanticLinkHit.swift`, `BufferLine.swift`,
+  `Buffer.swift`, `EscapeSequenceParser.swift`, `Terminal.swift`,
+  `Apple/TerminalViewDelegate.swift`, `Mac/MacTerminalView.swift`,
+  `Mac/MacLocalTerminalView.swift`):
+  - Track `OSC 133 ; A/B/C/D` prompt, command, output, exit code, and timestamps via
+    `SemanticCommandTracker` and `BufferLine.semanticMarkers`, remapping markers across
+    circular scrollback eviction, `changeHistorySize`, and `reflowWider`/`reflowNarrower`.
+  - Expose `SemanticCommandBlock`, `semanticCommandBlocks`,
+    `previousCommandPromptRow(from:)`, `nextCommandPromptRow(from:)`,
+    `scrollToPreviousCommandPrompt()`, `scrollToNextCommandPrompt()`,
+    `extractCommandOutput(for:)`, and defaulted `semanticCommandStateChanged`.
+  - Parse `OSC 777 ; notify ; <title> ; <body>` and forward via defaulted
+    `TerminalDelegate.notify` / `TerminalViewDelegate.terminalNotification`.
+  - Decode `OSC 8` hyperlink payloads as UTF-8 instead of ASCII (`maxSplits: 1` preserving
+    `=` query parameters) and classify explicit/implicit links (including bare
+    `localhost:<port>`) into `SemanticLinkHit` (`.web`, `.localhost`, `.file`).
+- Multi-match viewport search highlighting & scrollbar tick marks (`SearchState.swift`,
+  `SearchService.swift`, `TerminalViewSearch.swift`, `Mac/MacFindBarView.swift`,
+  `Apple/AppleTerminalView.swift`, `Apple/Metal/MetalRowBuilder.swift`,
+  `Mac/MacTerminalView.swift`):
+  - Decouple canvas search highlighting from `SelectionService`, rendering all viewport
+    matches simultaneously with an inactive amber tint and an active-match accent pill in
+    both CoreGraphics and Metal while preserving independent user text selections.
+  - Add a live `"3 / 42"` / `"0 / 0"` match readout in `TerminalFindBarView` and
+    proportional right-edge match position tick marks via `TerminalSearchTickBarView`.

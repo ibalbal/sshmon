@@ -113,8 +113,13 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     var accessibility: AccessibilityService = AccessibilityService()
     var search: SearchService!
     private var findBar: TerminalFindBarView?
+    private var searchTickBar: TerminalSearchTickBarView?
     private var findBarTerm: String = ""
     private var findBarOptions: SearchOptions = SearchOptions()
+    private var activePromptNavigationRow: Int?
+
+    var findBarViewForTesting: TerminalFindBarView? { findBar }
+    var searchTickBarForTesting: TerminalSearchTickBarView? { searchTickBar }
     struct CommittedViewportSnapshot {
         let lines: [BufferLine]
         let yDisp: Int
@@ -267,6 +272,26 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         didSet {
             if !lineHeightMultiplier.isFinite || !(1...1.5).contains(lineHeightMultiplier) { lineHeightMultiplier = oldValue; return }
             if lineHeightMultiplier != oldValue { resetFont() }
+        }
+    }
+
+    /// Enables contextual programming font ligatures (`calt` / `liga`, e.g. `->`, `=>`, `!==`, `===`, `::`, `>=`)
+    /// across both CoreGraphics and Metal while preserving per-cell selection and cursor un-ligation.
+    public var fontLigaturesEnabled: Bool = false {
+        didSet {
+            guard fontLigaturesEnabled != oldValue else { return }
+            attributes.removeAll(keepingCapacity: true)
+            urlAttributes.removeAll(keepingCapacity: true)
+            rowRenderCache.removeAll(keepingCapacity: true)
+            #if canImport(MetalKit)
+            if metalView != nil {
+                metalRenderer?.invalidateRowCaches()
+                markMetalDirtyRange(nil)
+                requestMetalDisplay()
+                return
+            }
+            #endif
+            setNeedsDisplay(bounds)
         }
     }
     public var rowHeight: CGFloat { cellDimension.height }
@@ -467,19 +492,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
 
     private func resolvedMetalClearColor() -> MTLClearColor {
-        if clearsDefaultBackground {
-            return MTLClearColorMake(0, 0, 0, 0)
-        }
-        guard let bg = _nativeBg else {
-            return MTLClearColorMake(0, 0, 0, 1)
-        }
-        let rgb = bg.usingColorSpace(.deviceRGB) ?? bg
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 1
-        rgb.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return MTLClearColorMake(Double(r), Double(g), Double(b), Double(a))
+        MetalColorSpace.linearClearColor(from: _nativeBg, clearsDefaultBackground: clearsDefaultBackground)
     }
 
     func syncMetalViewAppearance() {
@@ -490,6 +503,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         mtkView.layer?.isOpaque = isOpaqueSurface
         mtkView.layer?.backgroundColor = isOpaqueSurface ? (_nativeBg?.cgColor ?? NSColor.black.cgColor) : NSColor.clear.cgColor
         mtkView.layer?.contentsScale = backingScaleFactor()
+        if let metalLayer = mtkView.layer as? CAMetalLayer {
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        }
     }
 
     private func updateMetalRenderer(enabled: Bool) throws {
@@ -519,7 +535,10 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             mtkView.isPaused = true
             mtkView.enableSetNeedsDisplay = true
             mtkView.framebufferOnly = true
-            mtkView.colorPixelFormat = .bgra8Unorm
+            mtkView.colorPixelFormat = MetalPipelineSet.preferredColorPixelFormat
+            if let metalLayer = mtkView.layer as? CAMetalLayer {
+                metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            }
             let renderer = try MetalTerminalRenderer(view: mtkView, terminalView: self)
             mtkView.delegate = renderer
             if let caretView = caretView {
@@ -536,6 +555,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             needsDisplay = false
             mtkView.setNeedsDisplay(mtkView.bounds)
         } else {
+            metalRenderer?.tearDownDisplayLink()
             metalRenderer?.stopCursorBlinkTimer()
             metalView?.delegate = nil
             metalView?.removeFromSuperview()
@@ -560,6 +580,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     deinit {
         removeWindowObservers()
+        displayScheduler.tearDownDisplayLink()
         displayScheduler.cancelPendingWork(clearEraseGuard: true)
         progressReportTimer?.invalidate()
     }
@@ -1098,6 +1119,9 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         let newThumb = scrollThumbsize
         if abs(scroller.knobProportion - newThumb) > 0.0005 {
             scroller.knobProportion = newThumb
+        }
+        if let search, !search.activeTerm.isEmpty {
+            updateSearchTickBar(snapshot: search.currentSnapshot)
         }
     }
     
@@ -2865,20 +2889,67 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         return bar
     }
 
+    private func ensureSearchTickBar() -> TerminalSearchTickBarView {
+        if let searchTickBar {
+            return searchTickBar
+        }
+        let bar = TerminalSearchTickBarView(frame: .zero)
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        if let findBar {
+            addSubview(bar, positioned: .below, relativeTo: findBar)
+        } else {
+            addSubview(bar)
+        }
+        NSLayoutConstraint.activate([
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            bar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            bar.widthAnchor.constraint(equalToConstant: 7)
+        ])
+        searchTickBar = bar
+        return bar
+    }
+
+    func updateSearchTickBar(snapshot: SearchMatchSnapshot) {
+        if snapshot.matches.isEmpty {
+            searchTickBar?.update(snapshot: snapshot, totalLines: 0)
+            return
+        }
+        let bar = ensureSearchTickBar()
+        bar.update(snapshot: snapshot, totalLines: terminal.displayBuffer.lines.count)
+    }
+
+    func refreshSearchPresentation() {
+        let snap = searchSnapshot
+        findBar?.updateMatchStatus(snapshot: snap)
+        updateSearchTickBar(snapshot: snap)
+        #if canImport(MetalKit)
+        if metalView != nil {
+            markMetalDirtyRange(nil)
+            requestMetalDisplay()
+            return
+        }
+        #endif
+        setNeedsDisplay(bounds)
+    }
+
     private func showFindBar(prefillSelection: Bool) {
         let bar = ensureFindBar()
         bar.isHidden = false
         let selectedText = prefillSelection ? selection.getSelectedText() : nil
         let initial = (selectedText?.isEmpty == false) ? selectedText : findPasteboardString()
-        if let initial {
+        if let initial, !initial.isEmpty {
             bar.searchText = initial
             handleFindBarSearchChanged(initial)
+        } else {
+            bar.updateMatchStatus(snapshot: searchSnapshot)
         }
         bar.focus()
     }
 
     private func hideFindBar() {
         findBar?.isHidden = true
+        clearSearch()
         window?.makeFirstResponder(self)
     }
 
@@ -3041,6 +3112,105 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         return terminal.link(at: .buffer(hit), mode: .explicitAndImplicit)
     }
 
+    /// Classifies an explicit (OSC 8) or implicit link under `event` into a structured `SemanticLinkHit`.
+    public func semanticLinkHit(
+        at event: NSEvent,
+        mode: Terminal.LinkLookupMode = .explicitAndImplicit,
+        currentDirectory: String? = nil
+    ) -> SemanticLinkHit? {
+        let point = convert(event.locationInWindow, from: nil)
+        return semanticLinkHit(atPoint: point, mode: mode, currentDirectory: currentDirectory)
+    }
+
+    /// Classifies an explicit (OSC 8) or implicit link at view-space `point` into a structured `SemanticLinkHit`.
+    public func semanticLinkHit(
+        atPoint point: CGPoint,
+        mode: Terminal.LinkLookupMode = .explicitAndImplicit,
+        currentDirectory: String? = nil
+    ) -> SemanticLinkHit? {
+        guard cellDimension != nil, terminal != nil, terminal.cols > 0, terminal.rows > 0,
+              bounds.contains(point) else {
+            return nil
+        }
+        let hit = calculateMouseHit(at: point).grid
+        return terminal.semanticLinkHit(at: .buffer(hit), mode: mode, currentDirectory: currentDirectory)
+    }
+
+    // MARK: - OSC 133 Semantic Shell Integration Helpers
+
+    public var semanticCommandBlocks: [SemanticCommandBlock] {
+        terminal.semanticCommandBlocks
+    }
+
+    public func semanticCommandBlock(atBufferRow row: Int) -> SemanticCommandBlock? {
+        terminal.semanticCommandBlock(atBufferRow: row)
+    }
+
+    public func previousCommandPromptRow(from bufferRow: Int? = nil) -> Int? {
+        terminal.previousCommandPromptRow(from: bufferRow)
+    }
+
+    public func nextCommandPromptRow(from bufferRow: Int? = nil) -> Int? {
+        terminal.nextCommandPromptRow(from: bufferRow)
+    }
+
+    @discardableResult
+    public func scrollToPreviousCommandPrompt() -> Bool {
+        guard terminal != nil, !terminal.isDisplayBufferAlternate else { return false }
+        let displayBuffer = terminal.displayBuffer
+        let anchor: Int
+        if let navRow = activePromptNavigationRow {
+            anchor = navRow
+        } else if displayBuffer.yDisp > 0, terminal.previousCommandPromptRow(from: displayBuffer.yDisp) != nil {
+            anchor = displayBuffer.yDisp
+        } else {
+            anchor = displayBuffer.yBase + displayBuffer.y
+        }
+        guard let targetRow = terminal.previousCommandPromptRow(from: anchor) else {
+            return false
+        }
+        activePromptNavigationRow = targetRow
+        scrollTo(row: targetRow)
+        return true
+    }
+
+    @discardableResult
+    public func scrollToNextCommandPrompt() -> Bool {
+        guard terminal != nil, !terminal.isDisplayBufferAlternate else { return false }
+        let displayBuffer = terminal.displayBuffer
+        let anchor = activePromptNavigationRow ?? displayBuffer.yDisp
+        guard let targetRow = terminal.nextCommandPromptRow(from: anchor) else {
+            if displayBuffer.yDisp < displayBuffer.yBase {
+                activePromptNavigationRow = nil
+                scrollToBottom()
+                return true
+            }
+            return false
+        }
+        if targetRow >= displayBuffer.yBase {
+            activePromptNavigationRow = targetRow
+            scrollTo(row: targetRow)
+            if targetRow >= (terminal.semanticCommandBlocks.last?.promptStartRow ?? targetRow) {
+                activePromptNavigationRow = nil
+            }
+        } else {
+            activePromptNavigationRow = targetRow
+            scrollTo(row: targetRow)
+        }
+        return true
+    }
+
+    public func extractCommandOutput(for block: SemanticCommandBlock, includeCommand: Bool = false) -> String {
+        terminal.extractCommandOutput(for: block, includeCommand: includeCommand)
+    }
+
+    public func extractLastCommandOutput(includeCommand: Bool = false) -> String? {
+        guard let block = terminal.lastCompletedCommandBlock ?? terminal.activeRunningCommandBlock else {
+            return nil
+        }
+        return terminal.extractCommandOutput(for: block, includeCommand: includeCommand)
+    }
+
     open override func rightMouseDown(with event: NSEvent) {
         forwardedRightMouseDown = false
         if allowRightClickMouseReporting && shouldForwardMouseToTerminal(with: event) && !event.modifierFlags.contains(.shift) {
@@ -3125,7 +3295,11 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
         updateHoverLink(at: hit, commandOverride: commandActive || event.modifierFlags.contains(.command))
         if !wasSelecting, let result = linkForClick(at: hit, hasCommandModifier: event.modifierFlags.contains(.command)) {
-            terminalDelegate?.requestOpenLink(source: self, link: result.link, params: result.params)
+            if let semanticHit = SemanticLinkHit.classify(result.link, currentDirectory: terminal.hostCurrentDirectory) {
+                terminalDelegate?.requestOpenSemanticLink(source: self, hit: semanticHit, rawLink: result.link, params: result.params)
+            } else {
+                terminalDelegate?.requestOpenLink(source: self, link: result.link, params: result.params)
+            }
             return
         }
         if !bypassed && shouldForwardMouseToTerminal(with: event) && terminal.mouseMode.sendButtonRelease() {
@@ -3597,6 +3771,15 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     public func clipboardCopy(source: Terminal, content: Data) {
         terminalDelegate?.clipboardCopy(source: self, content: content)
     }
+
+    open func notify(source: Terminal, title: String, body: String) {
+        terminalDelegate?.terminalNotification(source: self, title: title, body: body)
+    }
+
+    open func semanticCommandStateChanged(source: Terminal) {
+        activePromptNavigationRow = nil
+        terminalDelegate?.semanticCommandStateChanged(source: self)
+    }
 }
 
 
@@ -3609,6 +3792,10 @@ extension TerminalViewDelegate {
             NSWorkspace.shared.open(url)
         }
     }
+
+    public func requestOpenSemanticLink (source: TerminalView, hit: SemanticLinkHit, rawLink: String, params: [String: String]) {
+        requestOpenLink(source: source, link: rawLink, params: params)
+    }
     
     public func bell (source: TerminalView)
     {
@@ -3616,6 +3803,12 @@ extension TerminalViewDelegate {
     }
     
     public func iTermContent (source: TerminalView, content: ArraySlice<UInt8>) {
+    }
+
+    public func terminalNotification (source: TerminalView, title: String, body: String) {
+    }
+
+    public func semanticCommandStateChanged (source: TerminalView) {
     }
 }
 #endif

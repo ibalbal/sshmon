@@ -50,7 +50,7 @@ extension MetalTerminalRenderer {
 
     private func offsetImageDraw(_ draw: ImageDraw, delta: SIMD2<Float>) -> ImageDraw {
         let shifted = draw.vertices.map { v in
-            GlyphVertex(position: v.position + delta, texCoord: v.texCoord, color: v.color)
+            GlyphVertex(position: v.position + delta, texCoord: v.texCoord, color: v.color, styleParams: v.styleParams)
         }
         return ImageDraw(texture: draw.texture, vertices: shifted)
     }
@@ -244,13 +244,13 @@ extension MetalTerminalRenderer {
     private func startCursorBlinkTimer() {
         cursorBlinkOn = true
         let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
-            guard let self, let view = self.view else { return }
+            guard let self, self.view != nil else { return }
             guard self.shouldBlinkNow() else {
                 self.stopCursorBlinkTimer()
                 return
             }
             self.cursorBlinkOn.toggle()
-            view.setNeedsDisplay(view.bounds)
+            self.requestVSyncFrame()
         }
         RunLoop.main.add(timer, forMode: .common)
         cursorBlinkTimer = timer

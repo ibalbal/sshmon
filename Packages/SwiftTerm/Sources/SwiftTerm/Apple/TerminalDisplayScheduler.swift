@@ -9,6 +9,66 @@
 #if os(macOS)
 import Foundation
 import CoreGraphics
+import QuartzCore
+import AppKit
+
+@available(macOS 14.0, *)
+private final class TerminalVSyncDisplayLinkProxy: NSObject {
+    private weak var scheduler: TerminalDisplayScheduler?
+    private weak var boundView: NSView?
+    private var displayLink: CADisplayLink?
+    private(set) var targetDeadlineUptimeNs: UInt64 = 0
+
+    init(scheduler: TerminalDisplayScheduler) {
+        self.scheduler = scheduler
+        super.init()
+    }
+
+    func arm(in view: TerminalView, deadlineUptimeNs: UInt64) {
+        if boundView !== view || displayLink == nil {
+            invalidate()
+            let link = view.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.isPaused = true
+            link.add(to: .main, forMode: .common)
+            boundView = view
+            displayLink = link
+        }
+        targetDeadlineUptimeNs = deadlineUptimeNs
+        if displayLink?.isPaused == true {
+            displayLink?.isPaused = false
+        }
+    }
+
+    func pause() {
+        targetDeadlineUptimeNs = 0
+        if displayLink?.isPaused == false {
+            displayLink?.isPaused = true
+        }
+    }
+
+    func invalidate() {
+        targetDeadlineUptimeNs = 0
+        displayLink?.isPaused = true
+        displayLink?.remove(from: .main, forMode: .common)
+        displayLink = nil
+        boundView = nil
+    }
+
+    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+        guard let scheduler, let view = boundView as? TerminalView, scheduler.pendingDisplay else {
+            pause()
+            return
+        }
+        let now = DispatchTime.now().uptimeNanoseconds
+        // 1.5ms phase tolerance ensures a coalesced settle window aligns to the current 8.33ms 120Hz VSync tick.
+        if targetDeadlineUptimeNs > 0 && now + 1_500_000 < targetDeadlineUptimeNs {
+            return
+        }
+        pause()
+        view.updateDisplay()
+    }
+}
 
 struct CursorRenderSnapshot: Equatable {
     let bufferRow: Int
@@ -28,19 +88,44 @@ final class TerminalDisplayScheduler {
     var completedSyncFrameInFeed: Bool = false
     var lastDisplayNanoseconds: UInt64 = 0
     var lastCursorSnapshot: CursorRenderSnapshot?
+    private var vsyncProxyStorage: AnyObject?
 
-    private let minIntervalNs: UInt64 = 8_000_000
-    private let quietSettleNs: UInt64 = 8_000_000
-    private let maxCoalesceNs: UInt64 = 20_000_000
+    /// Slightly below 1/120Hz (`8.333ms`) so 120Hz ProMotion VSync ticks never skip alternating frames on micro-jitter.
+    private let minIntervalNs: UInt64 = 7_500_000
+    private let quietSettleNs: UInt64 = 7_500_000
+    private let maxCoalesceNs: UInt64 = 16_666_667
     private let interactiveEchoWindowNs: UInt64 = 750_000_000
     private let interactiveSettleNs: UInt64 = 2_000_000
     private let interactiveMaxCoalesceNs: UInt64 = 5_000_000
 
     deinit {
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            proxy.invalidate()
+        }
         displayWorkItem?.cancel()
     }
 
+    func tearDownDisplayLink() {
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            proxy.invalidate()
+        }
+        vsyncProxyStorage = nil
+    }
+
+    private var hasScheduledDeferredTrigger: Bool {
+        if displayWorkItem != nil {
+            return true
+        }
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            return proxy.targetDeadlineUptimeNs > 0 || pendingDisplay
+        }
+        return false
+    }
+
     func cancelPendingWork(clearEraseGuard: Bool = true) {
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            proxy.pause()
+        }
         displayWorkItem?.cancel()
         displayWorkItem = nil
         pendingDisplay = false
@@ -63,11 +148,14 @@ final class TerminalDisplayScheduler {
     func shouldHoldCommittedViewport(terminal: Terminal, subRowPixelOffset: CGFloat) -> Bool {
         !terminal.isSynchronizedOutputActive
             && pendingFrameHasErase
-            && displayWorkItem != nil
+            && hasScheduledDeferredTrigger
             && subRowPixelOffset <= 0.01
     }
 
     func didBeginFlush() {
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            proxy.pause()
+        }
         displayWorkItem?.cancel()
         displayWorkItem = nil
         coalesceWindowStartNs = 0
@@ -178,8 +266,24 @@ final class TerminalDisplayScheduler {
 
     private func scheduleDeferredFlush(at deadline: DispatchTime?, in view: TerminalView) {
         displayWorkItem?.cancel()
+        displayWorkItem = nil
         pendingDisplay = true
         coalesceWindowStartNs = 0
+        if Thread.isMainThread,
+           #available(macOS 14.0, *),
+           let window = view.window,
+           window.occlusionState.contains(.visible) {
+            let proxy: TerminalVSyncDisplayLinkProxy
+            if let existing = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+                proxy = existing
+            } else {
+                let created = TerminalVSyncDisplayLinkProxy(scheduler: self)
+                vsyncProxyStorage = created
+                proxy = created
+            }
+            proxy.arm(in: view, deadlineUptimeNs: deadline?.uptimeNanoseconds ?? 0)
+            return
+        }
         let item = DispatchWorkItem { [weak view] in
             view?.updateDisplay()
         }
@@ -218,6 +322,22 @@ final class TerminalDisplayScheduler {
         } else {
             pendingDisplay = true
             displayWorkItem?.cancel()
+            displayWorkItem = nil
+            if Thread.isMainThread,
+               #available(macOS 14.0, *),
+               let window = view.window,
+               window.occlusionState.contains(.visible) {
+                let proxy: TerminalVSyncDisplayLinkProxy
+                if let existing = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+                    proxy = existing
+                } else {
+                    let created = TerminalVSyncDisplayLinkProxy(scheduler: self)
+                    vsyncProxyStorage = created
+                    proxy = created
+                }
+                proxy.arm(in: view, deadlineUptimeNs: targetNs)
+                return
+            }
             let item = DispatchWorkItem { [weak view] in
                 view?.updateDisplay()
             }

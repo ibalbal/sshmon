@@ -14,10 +14,10 @@ final class CoreTextGlyphRasterizer {
             return nil
         }
 
-        let minX = floor(rect.origin.x)
-        let minY = floor(rect.origin.y)
-        let maxX = ceil(rect.origin.x + rect.size.width)
-        let maxY = ceil(rect.origin.y + rect.size.height)
+        let minX = floor(rect.origin.x) - 1
+        let minY = floor(rect.origin.y) - 1
+        let maxX = ceil(rect.origin.x + rect.size.width) + 1
+        let maxY = ceil(rect.origin.y + rect.size.height) + 1
         let width = Int(maxX - minX)
         let height = Int(maxY - minY)
         if width <= 0 || height <= 0 {
@@ -44,10 +44,12 @@ final class CoreTextGlyphRasterizer {
             context.setShouldAntialias(true)
             context.setAllowsFontSubpixelPositioning(true)
             context.setShouldSubpixelPositionFonts(true)
-            context.setAllowsFontSubpixelQuantization(false)
-            context.setShouldSubpixelQuantizeFonts(false)
-            context.setAllowsFontSmoothing(true)
-            context.setShouldSmoothFonts(true)
+            context.setAllowsFontSubpixelQuantization(true)
+            context.setShouldSubpixelQuantizeFonts(true)
+            // Disable legacy stem dilation; optical stem weight is controlled analytically
+            // in linear space by `stem_corrected_linear_alpha` based on fg/bg luminance polarity.
+            context.setAllowsFontSmoothing(false)
+            context.setShouldSmoothFonts(false)
 
             context.setFillColor(Self.whiteColor)
             context.setStrokeColor(Self.whiteColor)

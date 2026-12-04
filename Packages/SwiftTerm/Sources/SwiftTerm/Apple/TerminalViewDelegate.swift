@@ -88,6 +88,26 @@ public protocol TerminalViewDelegate: AnyObject {
      */
     func rangeChanged (source: TerminalView, startY: Int, endY: Int)
 
+    /**
+     * Invoked when the client application issues an `OSC 777 ; notify ; <title> ; <body>` notification.
+     * The default implementation does nothing.
+     */
+    func terminalNotification (source: TerminalView, title: String, body: String)
+
+    /**
+     * Invoked when `OSC 133` semantic shell integration command block state updates.
+     * The default implementation does nothing.
+     */
+    func semanticCommandStateChanged (source: TerminalView)
+
+    /**
+     * Invoked when the user activates an explicit (OSC 8) or implicit link that classifies into
+     * a structured `SemanticLinkHit` (`.web`, `.localhost`, or `.file`).
+     *
+     * By default, forwards to `requestOpenLink(source:link:params:)` for backward compatibility.
+     */
+    func requestOpenSemanticLink (source: TerminalView, hit: SemanticLinkHit, rawLink: String, params: [String: String])
+
 }
 #endif
 

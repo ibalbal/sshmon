@@ -127,7 +127,7 @@ final class MetalGlyphAtlasStore {
         return entry
     }
 
-    private func renderCustomGlyphBitmap(
+    static func renderProceduralOrCustomBitmap(
         codePoint: UInt32,
         cellWidthPx: Int,
         cellHeightPx: Int,
@@ -136,6 +136,7 @@ final class MetalGlyphAtlasStore {
         antiAlias: Bool
     ) -> CustomGlyphBitmap? {
         guard cellWidthPx > 0, cellHeightPx > 0 else { return nil }
+        let safeScale = max(1, scale)
         let bytesPerPixel = 4
         var pixels = Array(repeating: UInt8(0), count: cellWidthPx * cellHeightPx * bytesPerPixel)
         let drew = pixels.withUnsafeMutableBytes { raw -> Bool in
@@ -153,45 +154,76 @@ final class MetalGlyphAtlasStore {
                 return false
             }
 
-            let cellSize = CGSize(width: CGFloat(cellWidthPx) / scale, height: CGFloat(cellHeightPx) / scale)
+            let cellSize = CGSize(width: CGFloat(cellWidthPx) / safeScale, height: CGFloat(cellHeightPx) / safeScale)
             switch codePoint {
             case UInt32(BoxDrawingRenderer.lowerBoundary)...UInt32(BoxDrawingRenderer.upperBoundary):
                 context.setShouldAntialias(false)
                 context.setAllowsAntialiasing(false)
-                context.scaleBy(x: scale, y: scale)
+                context.scaleBy(x: safeScale, y: safeScale)
                 BoxDrawingRenderer.draw(
                     codePoint: codePoint,
                     in: context,
                     cellOrigin: .zero,
                     cellSize: cellSize,
-                    scale: scale,
+                    scale: safeScale,
                     color: TTColor.white,
                     baseThicknessPx: baseThicknessPx
                 )
                 return true
             case UInt32(BlockElementMapping.lowerBoundary)...UInt32(BlockElementMapping.upperBoundary):
                 guard let rects = BlockElementMapping.rects(for: codePoint) else { return false }
-                context.setShouldAntialias(antiAlias)
-                context.setAllowsAntialiasing(antiAlias)
-                context.scaleBy(x: scale, y: scale)
-                let xEighth = cellSize.width / 8.0
-                let yEighth = cellSize.height / 8.0
+                context.setShouldAntialias(false)
+                context.setAllowsAntialiasing(false)
                 for rect in rects {
-                    var drawRect = rect.rect(in: .zero, xEighth: xEighth, yEighth: yEighth, cellHeight: cellSize.height)
-                    if !antiAlias {
-                        drawRect = MetalGeometry.pixelAlignedRect(drawRect, scale: scale)
-                    }
-                    guard drawRect.width > 0, drawRect.height > 0 else { continue }
+                    let rx0 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.x0), divisions: 8, totalPx: cellWidthPx)
+                    let rx1 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.x1), divisions: 8, totalPx: cellWidthPx)
+                    let ry0 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.y0), divisions: 8, totalPx: cellHeightPx)
+                    let ry1 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.y1), divisions: 8, totalPx: cellHeightPx)
+                    guard rx1 > rx0, ry1 > ry0 else { continue }
+                    let drawRect = CGRect(
+                        x: CGFloat(rx0),
+                        y: CGFloat(cellHeightPx - ry1),
+                        width: CGFloat(rx1 - rx0),
+                        height: CGFloat(ry1 - ry0)
+                    )
                     let alpha = max(0, min(1, rect.alpha.rawValue))
                     context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: alpha))
                     context.fill(drawRect)
                 }
                 return true
             default:
-                return false
+                guard ProceduralGlyphRenderer.supports(codePoint: codePoint) else { return false }
+                context.scaleBy(x: safeScale, y: safeScale)
+                return ProceduralGlyphRenderer.draw(
+                    codePoint: codePoint,
+                    in: context,
+                    cellOrigin: .zero,
+                    cellSize: cellSize,
+                    scale: safeScale,
+                    color: TTColor.white,
+                    baseThicknessPx: baseThicknessPx
+                )
             }
         }
         return drew ? CustomGlyphBitmap(width: cellWidthPx, height: cellHeightPx, pixels: pixels) : nil
+    }
+
+    private func renderCustomGlyphBitmap(
+        codePoint: UInt32,
+        cellWidthPx: Int,
+        cellHeightPx: Int,
+        scale: CGFloat,
+        baseThicknessPx: Int,
+        antiAlias: Bool
+    ) -> CustomGlyphBitmap? {
+        Self.renderProceduralOrCustomBitmap(
+            codePoint: codePoint,
+            cellWidthPx: cellWidthPx,
+            cellHeightPx: cellHeightPx,
+            scale: scale,
+            baseThicknessPx: baseThicknessPx,
+            antiAlias: antiAlias
+        )
     }
 }
 
