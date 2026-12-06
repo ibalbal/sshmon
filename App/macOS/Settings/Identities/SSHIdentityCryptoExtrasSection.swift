@@ -9,6 +9,7 @@ struct SSHIdentityCertificateRow: View {
     var model: AppModel
     @Binding var certificatePath: String?
     @Binding var certificateBookmarkBase64: String?
+    @Environment(\.settingsCreationLayout) private var layout
 
     private var bindingText: Binding<String> {
         Binding(
@@ -24,8 +25,8 @@ struct SSHIdentityCertificateRow: View {
     var body: some View {
         SettingsInspectorRow("SSH 用户证书（选填）", subtitle: "留空时自动探测同名 -cert.pub 证书") {
             HStack(spacing: 6) {
-                SettingsTextInput(title: "~/.ssh/id_ed25519-cert.pub", text: bindingText, monospaced: true)
-                    .frame(width: 150)
+                SettingsTextInput(title: layout.isForm ? "id_ed25519-cert.pub" : "~/.ssh/id_ed25519-cert.pub", text: bindingText, monospaced: true)
+                    .frame(width: layout.isForm ? nil : 150)
                 Button("选择…", action: chooseCertificateFile)
                     .controlSize(.small)
                     .fixedSize()
@@ -106,6 +107,7 @@ struct SSHIdentityPublicKeyBox: View {
 
 struct SSHIdentityAgentRow: View {
     @Binding var identityAgent: String?
+    @Environment(\.settingsCreationLayout) private var layout
 
     private enum AgentPreset: String {
         case automatic
@@ -169,7 +171,7 @@ struct SSHIdentityAgentRow: View {
                         ),
                         monospaced: true
                     )
-                    .frame(width: 218)
+                    .frame(width: layout.isForm ? nil : 218)
                 }
             }
         }

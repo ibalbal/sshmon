@@ -6,13 +6,6 @@ import SSHMonCore
 extension MultiHostStripController {
     // MARK: - NSWindowDelegate & Outside Click Handling
 
-    func windowDidMove(_ notification: Notification) {
-        guard !sizing, (notification.object as? NSWindow) === panel else { return }
-        positionPreview()
-        updateDemoPositionTitle()
-        if !session.interaction.dragging { persist() }
-    }
-
     func windowDidBecomeKey(_ notification: Notification) {
         if (notification.object as? NSWindow) === preview { session.keepOpen() }
     }
@@ -80,23 +73,20 @@ extension MultiHostStripController {
     }
 
     func closeIfOutside(event: NSEvent? = nil) {
+        let point = NSEvent.mouseLocation
+        edge.outsideClick(point, window: event?.window)
         guard session.previewID != nil, !keepsPreviewPersistent, !session.interaction.menuOpen, !draggingPreview else { return }
         if let window = event?.window, window === panel || window === preview || window.level == .modalPanel { return }
-        let point = NSEvent.mouseLocation
-        if !panel.frame.contains(point) && !(preview.isVisible && preview.frame.contains(point)) { session.dismiss() }
+        let onDrawer = edge.drawerOpen && panel.frame.contains(point)
+        if !onDrawer && !edge.handleFrame.contains(point) && !(preview.isVisible && preview.frame.contains(point)) { session.dismiss() }
     }
 
     // MARK: - Preview Rendering & Geometry
 
     func resize() {
         guard !stopped else { return }
-        let screen = MonitorScreenGeometry.visibleFrame(for: panel)
-        var size = MonitorDockLayout.size(expanded: session.preferences.expanded, hostCount: session.preferences.expanded ? session.visibleServers.count : hostIDs.count, screen: screen.size)
-        if session.preferences.expanded && session.alertsOnly { size.height = min(600, screen.height - 32, size.height + 24) }
-        let frame = CGRect(x: panel.frame.maxX - size.width, y: panel.frame.minY, width: size.width, height: size.height)
-        sizing = true
-        panel.setFrame(PanelLayout.clampedFrame(frame, visibleFrames: MonitorScreenGeometry.visibleFrames, minimumSize: CGSize(width: 1, height: 1)), display: true)
-        sizing = false; positionPreview()
+        edge.updateFrames()
+        positionPreview()
     }
 
     func renderPreview() {
@@ -112,7 +102,7 @@ extension MultiHostStripController {
         presentedTerminal = nil
         presentedSFTP = nil
 
-        guard !stopped, panel.isVisible, let id = session.previewID, let state = model.states[id] else {
+        guard !stopped, edge.isVisible, let id = session.previewID, let state = model.states[id] else {
             presentation.prepare(terminal: nil, monitorWidth: 320, sftp: nil, sftpWidth: 0)
             preview.orderOut(nil); preview.contentView = nil; renderedHostID = nil
             layoutWasExpanded = false; previousExpansionState = (false, false); narrowFrameBeforeExpansion = nil
@@ -226,7 +216,6 @@ extension MultiHostStripController {
                 }
             )
             let hosting = floatingHostingView(rootView: content
-                .onHover { [weak self] entered in self?.session.pointer(preview: entered) }
                 .simultaneousGesture(TapGesture().onEnded { [weak self] in self?.session.keepOpen() }),
                 drag: { [weak self] moving in
                     guard let self else { return }
@@ -241,14 +230,15 @@ extension MultiHostStripController {
                 })
             hosting.sizingOptions = []
             let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            let duration = reduced ? 0.12 : 0.34
+            let duration = reduced ? 0 : (session.held ? 0.22 : 0.1)
             let container: DockTrackingHostView = {
                 if let existing = preview.contentView as? DockTrackingHostView {
                     return existing
                 }
                 let created = DockTrackingHostView(frame: NSRect(x: 0, y: 0, width: state.preferences.width, height: 680))
-                created.onMousePresenceChanged = { [weak self] entered in
-                    self?.handleSurfaceTrackingChanged(isDock: false, entered: entered)
+                created.onMousePresenceChanged = { [weak self] _ in
+                    self?.syncPointerFromCurrentMouseLocation()
+                    self?.reconcileTimerSchedule()
                 }
                 return created
             }()
@@ -329,19 +319,22 @@ extension MultiHostStripController {
         if expanded && !layoutWasExpanded && preview.isVisible && narrowFrameBeforeExpansion == nil {
             narrowFrameBeforeExpansion = preview.frame
         }
-        let manual = detailPlacement.topLeft != nil
+        let hoverPreview = edge.drawerOpen && !session.held && !expanded
+        let manual = !hoverPreview && detailPlacement.topLeft != nil
         let keepPosition = !resetAnchor && preview.isVisible && (expanded || layoutWasExpanded)
         var frame = keepPosition
             ? ServerDetailLayout.resizedFrame(preview.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
-            : MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
+            : MonitorDockLayout.previewFrame(anchor: edge.drawerFrame, size: size, screens: MonitorScreenGeometry.visibleFrames)
         if !manual && !resetAnchor, !expanded, layoutWasExpanded, let narrow = narrowFrameBeforeExpansion {
             frame = ServerDetailLayout.resizedFrame(narrow, size: size, screens: MonitorScreenGeometry.visibleFrames)
         }
-        if manual {
-            frame = detailPlacement.frame(size: size, dock: panel.frame, screens: MonitorScreenGeometry.visibleFrames)
+        if hoverPreview, let adjacent = edge.geometry.adjacentPreviewFrame(size: size, screen: screen) {
+            frame = adjacent
+        } else if manual {
+            frame = detailPlacement.frame(size: size, dock: edge.drawerFrame, screens: MonitorScreenGeometry.visibleFrames)
         }
-        if !manual && expanded && frame.intersects(panel.frame) {
-            frame = MonitorDockLayout.previewFrame(anchor: panel.frame, size: size, screens: MonitorScreenGeometry.visibleFrames)
+        if !manual && expanded && edge.drawerOpen && frame.intersects(edge.drawerFrame) {
+            frame = MonitorDockLayout.previewFrame(anchor: edge.drawerFrame, size: size, screens: MonitorScreenGeometry.visibleFrames)
         }
         if session.terminalExpanded, let presentedTerminal, !presentedTerminal.hasStarted || !animated {
             presentedTerminal.prepareViewport(windowSize: frame.size, monitorWidth: columnWidth, sftpWidth: targetSFTPWidth)
@@ -368,16 +361,5 @@ extension MultiHostStripController {
         }
         layoutWasExpanded = expanded
         previousExpansionState = (session.terminalExpanded, session.sftpExpanded)
-    }
-
-    func updateDemoPositionTitle() {
-        if model.isDemo {
-            let top = (NSScreen.screens.first?.frame.maxY ?? 900) - panel.frame.maxY
-            panel.title = "多服务器监控坞 · 演示位置 x\(Int(panel.frame.minX)) top\(Int(top))"
-        }
-    }
-
-    func persist() {
-        if !model.isDemo { UserDefaults.standard.set(NSStringFromRect(panel.frame), forKey: "dock.frame.v2") }
     }
 }

@@ -245,56 +245,144 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     }
 
     @MainActor
-    func testMultiHostStripControllerHasZeroIdleTimerAndActivatesOnlyForTransitionsOrCarousel() throws {
+    func testServerSidebarUsesOneWindowAndStartsCollapsedWithoutPolling() {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let firstID = try XCTUnwrap(model.servers.first?.id)
         let strip = MultiHostStripController(model: model)
+        strip.edge.pointerLocation = { CGPoint(x: -9_000, y: -9_000) }
         defer { strip.shutdown() }
 
-        // Place dock far off any typical cursor location so initial presence is deterministically outside.
-        strip.panel.setFrameOrigin(CGPoint(x: -9_000, y: -9_000))
         strip.show()
-        strip.session.dismiss()
-        strip.session.pointer(dock: false, preview: false)
-        strip.reconcileTimerSchedule()
-
-        XCTAssertTrue(strip.session.preferences.expanded)
-        XCTAssertFalse(
-            strip.hasActiveTimerForTesting,
-            "Expanded idle monitor dock must have zero active polling timers"
-        )
-
-        // Hovering a row schedules a pending 0.25s transition -> short transition timer activates.
-        strip.session.hover(firstID, entered: true)
-        XCTAssertTrue(strip.session.interaction.hasPendingTransition)
-        XCTAssertTrue(strip.hasActiveTimerForTesting)
-        XCTAssertEqual(strip.activeTimerIntervalForTesting ?? 0, 0.05, accuracy: 0.01)
-
-        // Leaving before hover delay cancels pending transition -> timer immediately stops.
-        strip.session.hover(firstID, entered: false)
-        XCTAssertFalse(strip.session.interaction.hasPendingTransition)
+        let originalWindow = strip.panel.windowNumber
+        XCTAssertTrue(strip.panel.isVisible)
+        XCTAssertFalse(strip.edge.drawerOpen)
+        XCTAssertFalse(strip.edge.presentation.mountsDrawer)
+        XCTAssertEqual(strip.panel.frame.width, strip.edge.handleFrame.width, accuracy: 0.5)
         XCTAssertFalse(strip.hasActiveTimerForTesting)
 
-        // Collapsed dock with carousel enabled and >= 2 servers schedules a carousel timer (~5s, NOT 0.45s polling).
-        var collapsedPrefs = model.dockPreferences
-        collapsedPrefs.expanded = false
-        collapsedPrefs.carouselEnabled = true
-        collapsedPrefs.carouselInterval = 5.0
-        strip.session.configure(ids: model.servers.map(\.id), preferences: collapsedPrefs)
-        strip.session.pointer(dock: false, preview: false)
-        strip.reconcileTimerSchedule()
-        XCTAssertTrue(strip.hasActiveTimerForTesting)
-        XCTAssertGreaterThan(
-            strip.activeTimerIntervalForTesting ?? 0,
-            1.0,
-            "Carousel timer must wake at carouselInterval (~5s), not 0.45s polling"
-        )
-
-        // Disabling carousel stops the timer completely.
-        collapsedPrefs.carouselEnabled = false
-        strip.session.configure(ids: model.servers.map(\.id), preferences: collapsedPrefs)
-        strip.reconcileTimerSchedule()
+        strip.revealDrawer(focus: false, animated: false)
+        XCTAssertTrue(strip.edge.drawerOpen)
+        XCTAssertEqual(strip.panel.windowNumber, originalWindow)
+        XCTAssertEqual(strip.panel.frame.width, strip.edge.drawerFrame.width + strip.edge.handleFrame.width, accuracy: 0.5)
+        XCTAssertFalse(strip.preview.isVisible)
         XCTAssertFalse(strip.hasActiveTimerForTesting)
     }
+
+    @MainActor
+    func testSidebarShortcutKeepsTheHandleVisibleAndDoesNotRestoreDetachedWindows() throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let id = try XCTUnwrap(model.servers.first?.id)
+        model.detachedHostIDs.insert(id)
+        model.showInitialPanels()
+        defer { model.strip?.shutdown() }
+
+        let strip = try XCTUnwrap(model.strip)
+        XCTAssertFalse(model.panels[id]?.panel.isVisible == true)
+        XCTAssertFalse(strip.edge.drawerOpen)
+        model.toggleServerSidebar()
+        XCTAssertTrue(strip.edge.drawerOpen)
+        XCTAssertFalse(model.panels[id]?.panel.isVisible == true)
+        model.toggleServerSidebar()
+        XCTAssertFalse(strip.edge.drawerOpen)
+        XCTAssertTrue(model.stripVisible)
+        XCTAssertTrue(strip.panel.isVisible)
+    }
+
+    @MainActor
+    func testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let strip = MultiHostStripController(model: model)
+        let outside = CGPoint(x: -9_000, y: -9_000)
+        var pointer = outside
+        strip.edge.pointerLocation = { pointer }
+        defer { strip.shutdown() }
+        strip.show()
+        let originalWindow = strip.panel.windowNumber
+
+        pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
+        strip.edge.pointerChanged()
+        XCTAssertFalse(strip.edge.drawerOpen, "A pointer passing the edge must not reveal immediately.")
+        try await waitForSidebarCondition {
+            strip.edge.drawerOpen && abs(strip.panel.frame.width - strip.edge.geometry.expandedFrame.width) < 0.5
+        }
+        XCTAssertTrue(strip.panel.isVisible)
+
+        pointer = CGPoint(x: strip.panel.frame.midX, y: strip.panel.frame.midY)
+        strip.edge.pointerChanged()
+        try await Task.sleep(for: .milliseconds(440))
+        XCTAssertTrue(strip.edge.drawerOpen)
+
+        let id = try XCTUnwrap(model.servers.first?.id)
+        strip.session.open(id)
+        pointer = outside
+        strip.syncPointerFromCurrentMouseLocation()
+        try await waitForSidebarCondition { !strip.edge.presentation.mountsDrawer }
+        XCTAssertFalse(strip.edge.drawerOpen)
+        XCTAssertTrue(strip.panel.isVisible)
+        XCTAssertFalse(strip.edge.presentation.mountsDrawer)
+        XCTAssertEqual(strip.panel.windowNumber, originalWindow)
+        XCTAssertEqual(strip.panel.frame.width, strip.edge.handleFrame.width, accuracy: 0.5)
+        XCTAssertEqual(strip.session.previewID, id)
+    }
+
+    @MainActor
+    func testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let strip = MultiHostStripController(model: model)
+        let outside = CGPoint(x: -9_000, y: -9_000)
+        var pointer = outside
+        strip.edge.pointerLocation = { pointer }
+        defer { strip.shutdown() }
+
+        strip.show()
+        pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
+        strip.edge.pointerChanged()
+        try await waitForSidebarCondition {
+            strip.edge.drawerOpen && abs(strip.panel.frame.width - strip.edge.geometry.expandedFrame.width) < 0.5
+        }
+
+        let host = try XCTUnwrap(model.servers.first?.id)
+        pointer = CGPoint(x: strip.edge.drawerFrame.midX, y: strip.edge.drawerFrame.midY)
+        strip.syncPointerFromCurrentMouseLocation()
+        strip.session.hoverServer(host, entered: true)
+        try await waitForSidebarCondition { strip.session.previewID == host && strip.preview.isVisible }
+        XCTAssertFalse(strip.session.held)
+        XCTAssertFalse(strip.session.workspaceExpanded)
+
+        let bridge = try XCTUnwrap(MultiHostStripController.bridgeCorridor(between: strip.edge.drawerFrame, and: strip.preview.frame))
+        let sharedY = strip.edge.drawerFrame.intersection(
+            CGRect(x: strip.edge.drawerFrame.minX, y: strip.preview.frame.minY,
+                   width: strip.edge.drawerFrame.width, height: strip.preview.frame.height)
+        ).midY
+        strip.session.hoverServer(host, entered: false)
+        pointer = CGPoint(x: bridge.midX, y: sharedY)
+        strip.syncPointerFromCurrentMouseLocation()
+        XCTAssertTrue(strip.isTrackingBridgeCorridor)
+
+        pointer = CGPoint(x: strip.preview.frame.midX, y: strip.preview.frame.midY)
+        strip.syncPointerFromCurrentMouseLocation()
+        XCTAssertTrue(strip.session.interaction.overPreview)
+        try await Task.sleep(for: .milliseconds(420))
+        XCTAssertTrue(strip.preview.isVisible)
+        XCTAssertTrue(strip.edge.drawerOpen)
+
+        pointer = outside
+        strip.syncPointerFromCurrentMouseLocation()
+        try await waitForSidebarCondition { strip.session.previewID == nil && !strip.edge.presentation.mountsDrawer }
+        XCTAssertTrue(strip.panel.isVisible)
+        XCTAssertFalse(strip.preview.isVisible)
+    }
+
+    @MainActor
+    private func waitForSidebarCondition(_ condition: () -> Bool, line: UInt = #line) async throws {
+        for _ in 0..<100 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(condition(), "The sidebar did not reach its expected state.", line: line)
+    }
+
 }

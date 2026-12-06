@@ -198,7 +198,7 @@ struct ServerInspectorAdvancedSection: View {
         SettingsInspectorGroup("会话恢复与超时策略") {
             SettingsInspectorRow(
                 "启动 App 时自动静默恢复",
-                subtitle: "需人工交互认证时自动暂停"
+                subtitle: "需人工交互认证时自动暂停", inlineInCreation: true
             ) {
                 Toggle("启动时恢复监控", isOn: $restoreAtLaunch)
                     .labelsHidden()

@@ -1,47 +1,11 @@
 import SwiftUI
 import SSHMonCore
 
-struct SSHIdentityStatusNoticeBar: View {
-    let message: String
-    let onDismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.shield")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(MonitorColor.mint)
-            Text(verbatim: message)
-                .font(.system(size: 11.5))
-                .foregroundStyle(MonitorColor.text)
-                .lineLimit(2)
-            Spacer(minLength: 8)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(SettingsPalette.tertiaryText)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("关闭提示"))
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .background(MonitorColor.mint.opacity(0.08))
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(SettingsPalette.divider).frame(height: 1)
-        }
-    }
-}
-
 struct SSHIdentityPublicKeySection: View {
     let publicKey: String
-    let isCopied: Bool
     let onExport: () -> Void
-    let onCopy: () -> Void
 
     @State private var exportHovered = false
-    @State private var copyHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -57,14 +21,6 @@ struct SSHIdentityPublicKeySection: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { exportHovered = $0 }
-
-                Button(action: onCopy) {
-                    Text(isCopied ? "✓ 已复制" : "复制公钥")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isCopied ? MonitorColor.mint : (copyHovered ? MonitorColor.text : MonitorColor.blue))
-                }
-                .buttonStyle(.plain)
-                .onHover { copyHovered = $0 }
             }
 
             Text(verbatim: publicKey)
@@ -90,7 +46,7 @@ struct SSHIdentityBoundAssetsSection: View {
     let boundJumps: [SSHJumpChannel]
     let isServerMonitoring: (UUID) -> Bool
     let onSelectServer: (UUID) -> Void
-    let onSelectJumpChannels: () -> Void
+    let onSelectJumpChannel: (UUID) -> Void
 
     @State private var hoveredAssetKey: String?
 
@@ -130,7 +86,7 @@ struct SSHIdentityBoundAssetsSection: View {
                             symbol: "point.3.connected.trianglepath.dotted",
                             name: cleanLabel(jump.displayName),
                             endpoint: "\(jump.host):\(jump.port)"
-                        ) { onSelectJumpChannels() }
+                        ) { onSelectJumpChannel(jump.id) }
                     }
                 }
                 .padding(.horizontal, -8)

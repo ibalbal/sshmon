@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var editorPresented: Bool
     @State private var sshConfigImportPresented = false
     @State private var accountSheetPresented = false
+    @State private var creationPresented = false
     @State private var connectionSubTab: ConnectionSubTab = .auth
     @State private var addServerResetRevision = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -61,6 +62,8 @@ struct SettingsView: View {
                         model.meshController.presentAccountSheet()
                     }
                 )
+                .disabled(creationPresented)
+                .accessibilityHidden(creationPresented)
                 Rectangle().fill(SettingsPalette.divider).frame(width: 1)
                 Group {
                     if model.settingsRoute == .identities {
@@ -91,6 +94,7 @@ struct SettingsView: View {
                 .transition(.opacity)
             }
         }
+        .onPreferenceChange(SettingsCreationPresentedKey.self) { creationPresented = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isAccountModalVisible)
         .frame(minWidth: 780, minHeight: 560)
         .foregroundStyle(MonitorColor.text)
@@ -108,6 +112,13 @@ struct SettingsView: View {
                 // never after deleting the last server when `model.servers` becomes empty.
                 editorPresented = !model.servers.isEmpty || model.pendingPeerNodeIDForNewServer != nil
             }
+        }
+        .onChange(of: model.settingsResourceTarget, initial: true) { _, target in
+            guard case .server(let id) = target else { return }
+            model.settingsResourceTarget = nil
+            guard model.servers.contains(where: { $0.id == id }) else { return }
+            connectionSubTab = .auth
+            openServerEditor(id)
         }
         .onChange(of: model.pendingPeerNodeIDForNewServer) { _, peerID in
             if peerID != nil {
@@ -185,6 +196,8 @@ struct SettingsView: View {
                     pendingDeleteServer = server
                 }
             )
+            .disabled(editorPresented || sshConfigImportPresented)
+            .accessibilityHidden(editorPresented || sshConfigImportPresented)
 
             if editorPresented {
                 ServerEditorSheet(

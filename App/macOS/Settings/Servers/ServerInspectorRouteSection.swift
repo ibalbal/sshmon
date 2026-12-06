@@ -11,6 +11,7 @@ struct ServerInspectorRouteSection: View {
     let onEditJumpChannel: (SSHJumpChannel) -> Void
 
     @State private var parsedEndpointNotice: String?
+    @Environment(\.settingsCreationLayout) private var layout
 
     private var eligibleMeshPeers: [MeshPeerRuntimeStatus] {
         model.meshController.remotePeers.filter {
@@ -97,8 +98,11 @@ struct ServerInspectorRouteSection: View {
         let isHostSSHRoute = draft.usesPeerHostSSH && draft.jumpChannelID == nil
         let hostTrimmed = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let namePlaceholder: LocalizedStringKey = hostTrimmed.isEmpty ? "选填，默认显示主机地址" : "选填，默认 \(hostTrimmed)"
+        let addressPlaceholder: LocalizedStringKey = isAliasMode
+            ? "SSH Host 别名"
+            : (layout.isForm ? "server.example.com" : "IP、域名或 user@host:port")
 
-        return SettingsInspectorGroup("目标与访问通道", badge: parsedEndpointNotice ?? routeBadgeText) {
+        return SettingsInspectorGroup("目标与访问通道", badge: parsedEndpointNotice ?? (layout.isForm ? nil : routeBadgeText)) {
             SettingsInspectorRow(
                 isHostSSHRoute ? "对端 SSH 端口" : (isAliasMode ? "Host / 端口" : "连接地址 / 端口"),
                 subtitle: isHostSSHRoute
@@ -107,16 +111,17 @@ struct ServerInspectorRouteSection: View {
             ) {
                 HStack(spacing: 6) {
                     SettingsTextInput(
-                        title: isAliasMode ? "SSH Host 别名" : "IP、域名或 user@host:port",
+                        title: addressPlaceholder,
                         text: $draft.host,
                         monospaced: true,
-                        invalid: invalidInput == .host
+                        invalid: invalidInput == .host, label: "服务器地址",
+                        focusesOnAppear: layout.isForm && !isHostSSHRoute
                     )
-                    .frame(width: 154)
+                    .frame(width: layout.isForm ? nil : 154)
                     .disabled(isHostSSHRoute)
 
                     SettingsPortInput(value: $draft.port, invalid: invalidInput == .port)
-                        .frame(width: 54)
+                        .frame(width: layout.isForm ? 62 : 54)
                 }
             }
 
@@ -124,7 +129,7 @@ struct ServerInspectorRouteSection: View {
 
             SettingsInspectorRow("显示名称") {
                 SettingsTextInput(title: namePlaceholder, text: $draft.name)
-                    .frame(width: 214)
+                    .frame(width: layout.isForm ? nil : 214)
             }
 
             SettingsCardDivider()
@@ -204,7 +209,8 @@ struct ServerInspectorRouteSection: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .lineLimit(1)
                         }
-                        .frame(width: resolvedJumpChannel != nil ? 156 : 204, alignment: .leading)
+                        .frame(width: layout.isForm ? nil : (resolvedJumpChannel != nil ? 156 : 204), alignment: .leading)
+                        .frame(maxWidth: layout.isForm ? .infinity : nil, alignment: .leading)
                     }
                     .menuStyle(.borderedButton)
                     .controlSize(.small)
@@ -252,15 +258,14 @@ struct ServerInspectorRouteSection: View {
                 )
             }
 
-            SettingsCardDivider()
-
-            ServerLinkTopologySection(
-                model: model,
-                draft: effectiveTopologyDraft,
-                password: password,
-                onEditMiddleHop: resolvedJumpChannel.map { jump in { onEditJumpChannel(jump) } }
-            )
-            .padding(.top, 2)
+            if !layout.isForm {
+                SettingsCardDivider()
+                ServerLinkTopologySection(
+                    model: model, draft: effectiveTopologyDraft, password: password,
+                    onEditMiddleHop: resolvedJumpChannel.map { jump in { onEditJumpChannel(jump) } }
+                )
+                .padding(.top, 2)
+            }
         }
         .onChange(of: draft.host) { _, next in
             handleHostSmartParse(next)

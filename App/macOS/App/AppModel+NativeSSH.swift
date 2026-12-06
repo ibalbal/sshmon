@@ -17,7 +17,8 @@ extension AppModel {
 
     func testServerConnection(
         draft: ServerDefinition,
-        password: String? = nil
+        password: String? = nil,
+        passphrase: String? = nil
     ) async throws -> SSHConnectionProbeReport {
         let prepared = sanitizedDraft(draft)
         if prepared.isPeerSelfHost && prepared.peerNodeID != nil {
@@ -40,6 +41,7 @@ extension AppModel {
         var configuration = await makeNativeSSHConfiguration(
             for: prepared, password: password, useSavedCredentials: allowSaved, allowsInteraction: true
         )
+        configuration.passphraseOverride = passphrase
         configuration.engineMode = .native
         let credentialStore = CredentialsStore(allowInteraction: true)
         let presenter = self.presenter; let hostID = prepared.id

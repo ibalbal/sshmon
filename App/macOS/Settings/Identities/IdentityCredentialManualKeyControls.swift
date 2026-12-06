@@ -24,6 +24,7 @@ struct IdentityCredentialManualKeyControls: View {
     @State private var isGeneratingKey = false
     @State private var isDeployingKey = false
     @State private var copiedPublicKey = false
+    @Environment(\.settingsCreationLayout) private var layout
 
     private var isKeychainKey: Bool { privateKeyPath.lowercased().hasPrefix("keychain://") }
     private var isSecureEnclaveKey: Bool { privateKeyPath.lowercased().hasPrefix("se://") }
@@ -48,13 +49,29 @@ struct IdentityCredentialManualKeyControls: View {
             SettingsInspectorRow("私钥路径") {
                 HStack(spacing: 6) {
                     SettingsTextInput(title: "~/.ssh/id_ed25519", text: $privateKeyPath, monospaced: true, invalid: invalidPrivateKey)
-                        .frame(width: 134)
+                        .frame(width: layout.isForm ? nil : 134)
                     Button("选择…", action: chooseManualPrivateKey).controlSize(.small).fixedSize()
                 }
             }
         }
 
-        HStack(spacing: 8) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { keyActions }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 6) { keyActions }
+        }
+        .padding(.vertical, 2)
+
+        if !isSecureEnclaveKey {
+            SettingsInspectorRow("私钥口令（选填）", subtitle: "加密私钥可预填口令存入钥匙串") {
+                SettingsPasswordInput(text: $passphrase, placeholder: "无加密口令请留空")
+                    .frame(width: layout.isForm ? nil : 196)
+                    .disabled(model.isDemo)
+            }
+        }
+    }
+
+    private var keyActions: some View {
+        Group {
             if ownerServerIDForKeygen != nil || ownerJumpIDForKeygen != nil {
                 Button(action: generateEd25519Key) {
                     HStack(spacing: 4) {
@@ -113,16 +130,6 @@ struct IdentityCredentialManualKeyControls: View {
                     .buttonStyle(.plain)
                     .disabled(isDeployingKey)
                 }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 2)
-
-        if !isSecureEnclaveKey {
-            SettingsInspectorRow("私钥口令（选填）", subtitle: "加密私钥可预填口令存入钥匙串") {
-                SettingsPasswordInput(text: $passphrase, placeholder: "无加密口令请留空")
-                    .frame(width: 196)
-                    .disabled(model.isDemo)
             }
         }
     }

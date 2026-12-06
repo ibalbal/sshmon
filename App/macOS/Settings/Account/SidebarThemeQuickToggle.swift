@@ -33,7 +33,7 @@ struct SidebarThemeQuickToggle: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help("外观主题：\(model.appAppearance.title)（点击切换为\(nextAppearance.title)，全局同步至面板、监控坞与终端）")
+        .help("外观主题：\(model.appAppearance.title)（点击切换为\(nextAppearance.title)，全局同步至面板、侧边栏与终端）")
         .accessibilityLabel("切换全局外观主题，当前为\(model.appAppearance.title)")
     }
 }

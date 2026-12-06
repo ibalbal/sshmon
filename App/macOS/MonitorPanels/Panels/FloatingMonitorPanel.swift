@@ -6,6 +6,7 @@ import SSHMonCore
 /// Editing controls, menus, right-clicks, scrolling and resize edges pass through.
 @MainActor
 class FloatingMonitorPanel: NSPanel {
+    var allowsFloatingDrag = true
     var onFloatingDrag: ((Bool) -> Void)?
     var onInputFocusChanged: ((Bool) -> Void)?
     private var pendingDown: NSEvent?
@@ -60,7 +61,7 @@ class FloatingMonitorPanel: NSPanel {
     }
 
     private func canDrag(from event: NSEvent) -> Bool {
-        guard event.clickCount == 1, !ignoresMouseEvents,
+        guard allowsFloatingDrag, event.clickCount == 1, !ignoresMouseEvents,
               event.modifierFlags.intersection([.control, .command, .option]).isEmpty,
               let contentView else { return false }
         let p = event.locationInWindow

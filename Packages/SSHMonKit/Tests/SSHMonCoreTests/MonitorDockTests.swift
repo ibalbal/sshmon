@@ -4,12 +4,38 @@ import XCTest
 
 final class MonitorDockTests: XCTestCase {
     private let a = UUID(), b = UUID(), c = UUID()
-    private var rotating: MonitorDockPreferences { var p = MonitorDockPreferences(); p.expanded = false; return p }
+    func testEdgeDockKeepsHandleAndDrawerOnTheVisibleDisplay() throws {
+        let screen = CGRect(x: -1300, y: 120, width: 1300, height: 740)
+        let right = MonitorDockEdgeLayout(edge: .right, screen: screen)
+        XCTAssertEqual(right.handle.maxX, screen.maxX)
+        XCTAssertEqual(right.drawer.maxX, right.handle.minX)
+        XCTAssertEqual(right.expandedFrame.maxX, right.handle.maxX)
+        XCTAssertEqual(right.drawer.midY, right.handle.midY)
+        XCTAssertEqual(right.drawer.width, 280)
+        let rightPreview = try XCTUnwrap(right.adjacentPreviewFrame(size: CGSize(width: 340, height: 620), screen: screen))
+        XCTAssertEqual(rightPreview.maxX, right.drawer.minX - 8)
+        XCTAssertEqual(rightPreview.midY, right.drawer.midY)
+        XCTAssertTrue(screen.contains(right.drawer))
+
+        let left = MonitorDockEdgeLayout(edge: .left, screen: screen)
+        XCTAssertEqual(left.handle.minX, screen.minX)
+        XCTAssertEqual(left.drawer.minX, left.handle.maxX)
+        XCTAssertEqual(left.expandedFrame.minX, left.handle.minX)
+        XCTAssertTrue(screen.contains(left.drawer))
+        let leftPreview = try XCTUnwrap(left.adjacentPreviewFrame(size: CGSize(width: 340, height: 620), screen: screen))
+        XCTAssertEqual(leftPreview.minX, left.drawer.maxX + 8)
+        XCTAssertEqual(leftPreview.midY, left.drawer.midY)
+    }
+
+    private var rotating: MonitorDockPreferences { var p = MonitorDockPreferences(); p.expanded = false; p.hoverPreview = true; return p }
 
     func testDefaultsAndOldEmptyPreferenceDataAreSafe() throws {
         let p = try JSONDecoder().decode(MonitorDockPreferences.self, from: Data("{}".utf8))
-        XCTAssertTrue(p.expanded); XCTAssertTrue(p.carouselEnabled); XCTAssertTrue(p.hoverPreview)
+        XCTAssertTrue(p.expanded); XCTAssertTrue(p.carouselEnabled); XCTAssertFalse(p.hoverPreview)
         XCTAssertEqual(p.carouselInterval, 5)
+        XCTAssertEqual(p.edge, .right)
+        let legacy = Data(#"{"hoverPreview":true}"#.utf8)
+        XCTAssertFalse(try JSONDecoder().decode(MonitorDockPreferences.self, from: legacy).hoverPreview)
         var changed = p; changed.carouselInterval = .infinity; changed.sanitize()
         XCTAssertEqual(changed.carouselInterval, 5)
         changed.carouselInterval = 500; changed.sanitize(); XCTAssertEqual(changed.carouselInterval, 60)
@@ -17,6 +43,7 @@ final class MonitorDockTests: XCTestCase {
     }
     func testPreferencesPersistFavoritesExclusionsAndManualOrder() throws {
         var p = rotating; p.carouselInterval = 12; p.favorites = [b]; p.rotationExcluded = [c]; p.order = [c,b,a]; p.selectedHostID = a
+        p.edge = .left
         XCTAssertEqual(try JSONDecoder().decode(MonitorDockPreferences.self, from: JSONEncoder().encode(p)), p)
         XCTAssertEqual(p.orderedIDs([a,b,c]), [b,c,a])
     }

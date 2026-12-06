@@ -83,7 +83,7 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
         defer { dock.shutdown() }
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let hostA = model.servers[0].id
         let hostB = model.servers[1].id
 
@@ -303,7 +303,7 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
         defer {
             if dockNeedsShutdown { dock.shutdown() }
         }
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let hostA = model.servers[0].id
 
         dock.openTerminal(for: hostA)

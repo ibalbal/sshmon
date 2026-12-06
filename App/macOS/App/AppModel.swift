@@ -17,6 +17,7 @@ final class AppModel {
     var channelMessage = ""
     var selectedID: UUID?
     var settingsRoute: SettingsRoute = .connection
+    var settingsResourceTarget: SettingsResourceTarget?
     var globalSettingsPage: GlobalSettingsPage = .panels
     var defaultPanelPreferences = PanelPreferences()
     @ObservationIgnored let panelPreferences: PanelPreferencesStore

@@ -34,7 +34,7 @@ struct SystemAndCrossDevicePageView: View {
                     ) {
                         SettingsRow(
                             title: "应用显示语言",
-                            subtitle: "切换后立即应用于管理控制台、菜单栏、监控坞与终端状态栏，无需重启应用。",
+                            subtitle: "切换后立即应用于管理控制台、菜单栏、侧边栏与终端状态栏，无需重启应用。",
                             icon: "globe"
                         ) {
                             SettingsSegmentedBar(

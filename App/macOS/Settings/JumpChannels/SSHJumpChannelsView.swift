@@ -20,6 +20,7 @@ struct SSHJumpChannelsView: View {
     @State private var filter: ChannelFilter = .all
     @State private var searchQuery = ""
     @State private var selectedChannelID: UUID?
+    @State private var showingDetail = false
     @State private var editingChannel = SSHJumpChannel()
     @State private var editorPresented = false
     @State private var deleting: SSHJumpChannel?
@@ -49,7 +50,7 @@ struct SSHJumpChannelsView: View {
     }
 
     private var selectedChannel: SSHJumpChannel? {
-        if let id = selectedChannelID, let match = filteredChannels.first(where: { $0.id == id }) {
+        if let id = selectedChannelID, let match = model.jumpChannels.first(where: { $0.id == id }) {
             return match
         }
         return filteredChannels.first
@@ -57,11 +58,15 @@ struct SSHJumpChannelsView: View {
 
     var body: some View {
         ZStack {
-            if model.jumpChannels.isEmpty {
-                SSHJumpChannelsEmptyView(busy: busy, onCreateChannel: openCreateSheet)
-            } else {
-                masterDetailCanvas
+            Group {
+                if model.jumpChannels.isEmpty {
+                    SSHJumpChannelsEmptyView(busy: busy, onCreateChannel: openCreateSheet)
+                } else {
+                    masterDetailCanvas
+                }
             }
+            .disabled(editorPresented)
+            .accessibilityHidden(editorPresented)
 
             if editorPresented {
                 SSHJumpChannelEditorSheet(
@@ -69,7 +74,11 @@ struct SSHJumpChannelsView: View {
                     initialChannel: editingChannel,
                     onClose: { editorPresented = false },
                     onSaved: { editorPresented = false },
-                    onSavedChannel: { saved in selectedChannelID = saved.id },
+                    onSavedChannel: { saved in
+                        if !filteredChannelIDs.contains(saved.id) { resetFilters() }
+                        selectedChannelID = saved.id
+                        showingDetail = true
+                    },
                     onRequestDelete: { deleting = $0 },
                     onRequestForgetCredentials: { forgettingCredentials = $0 },
                     onRequestResetTrust: { resettingHostTrust = $0 }
@@ -79,7 +88,21 @@ struct SSHJumpChannelsView: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: editorPresented)
         .onAppear(perform: syncSelection)
-        .onChange(of: filteredChannelIDs) { _, _ in syncSelection() }
+        .onChange(of: model.settingsResourceTarget, initial: true) { _, target in
+            guard case .channel(let id) = target else { return }
+            model.settingsResourceTarget = nil
+            guard model.jumpChannels.contains(where: { $0.id == id }) else { return }
+            if !filteredChannelIDs.contains(id) { resetFilters() }
+            selectedChannelID = id
+            showingDetail = true
+        }
+        .onChange(of: searchQuery) { _, _ in syncSelection() }
+        .onChange(of: filter) { _, _ in syncSelection() }
+        .onChange(of: filteredChannelIDs) { _, _ in
+            if selectedChannelID == nil || !model.jumpChannels.contains(where: { $0.id == selectedChannelID }) {
+                syncSelection()
+            }
+        }
         .alert("删除此跳板通道？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("取消", role: .cancel) { deleting = nil }
             Button("删除", role: .destructive) {
@@ -113,41 +136,37 @@ struct SSHJumpChannelsView: View {
     }
 
     private var masterDetailCanvas: some View {
-        HStack(spacing: 0) {
-            SSHJumpChannelIndexRail(
-                channels: filteredChannels,
-                selectedChannelID: $selectedChannelID,
-                searchQuery: $searchQuery,
-                filter: $filter,
-                anyProbing: anyProbing,
-                busy: busy,
-                isDemo: model.isDemo,
-                probeState: { model.probeState(forJumpChannel: $0) },
-                boundCount: { model.channelUseCount($0) },
-                onProbeAll: { model.probeAllJumpChannels() },
-                onCreateChannel: openCreateSheet,
-                onEdit: openEditSheet,
-                onProbe: { model.triggerBackgroundJumpProbe($0) },
-                onResetHostTrust: { resettingHostTrust = $0 },
-                onForgetCredentials: { forgettingCredentials = $0 },
-                onDelete: { deleting = $0 },
-                onResetFilter: resetFilters
-            )
-
-            Rectangle()
-                .fill(SettingsPalette.divider)
-                .frame(width: 1)
-
-            rightDetailStage
+        VStack(spacing: 0) {
+            SettingsResourceHeader(title: "跳板通道", count: model.jumpChannels.count) {
+                Button { model.probeAllJumpChannels() } label: {
+                    if anyProbing { ProgressView().controlSize(.small) }
+                    else { Label("全部探测", systemImage: "bolt.horizontal") }
+                }
+                .buttonStyle(SettingsNeutralButtonStyle())
+                .disabled(busy || anyProbing)
+                .fixedSize()
+                SettingsResourceAddButton(title: "新建跳板通道", busy: busy, action: openCreateSheet)
+            }
+            Divider()
+            SettingsResourceBrowser(showingDetail: $showingDetail, hasSelection: selectedChannel != nil) {
+                SSHJumpChannelIndexRail(
+                    channels: filteredChannels, selectedChannelID: selectedChannelID, searchQuery: $searchQuery, filter: $filter,
+                    busy: busy, isDemo: model.isDemo, probeState: { model.probeState(forJumpChannel: $0) },
+                    boundCount: { model.channelUseCount($0) }, onSelect: { selectedChannelID = $0; showingDetail = true },
+                    onEdit: openEditSheet, onProbe: { model.triggerBackgroundJumpProbe($0) },
+                    onResetHostTrust: { resettingHostTrust = $0 }, onForgetCredentials: { forgettingCredentials = $0 },
+                    onDelete: { deleting = $0 }, onResetFilter: resetFilters
+                )
+            } detail: {
+                rightDetailStage
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(SettingsPalette.canvas)
     }
 
     private var rightDetailStage: some View {
         VStack(spacing: 0) {
             if !model.channelMessage.isEmpty {
-                noticeStrip
+                SettingsResourceNoticeBar(message: model.channelMessage) { model.channelMessage = "" }
             }
 
             if let channel = selectedChannel {
@@ -164,11 +183,10 @@ struct SSHJumpChannelsView: View {
                     onResetHostTrust: { resettingHostTrust = channel },
                     onForgetCredentials: { forgettingCredentials = channel },
                     onDelete: { deleting = channel },
-                    onOpenIdentities: { model.settingsRoute = .identities },
-                    onSelectServer: { server in
-                        model.selectServer(server.id)
-                        model.settingsRoute = .connection
+                    onOpenIdentities: {
+                        if let id = channel.identityID { model.showSettingsResource(.identity(id)) }
                     },
+                    onSelectServer: { model.showSettingsResource(.server($0.id)) },
                     onOpenTerminal: { server in
                         model.openTerminal(for: server.id)
                     },
@@ -176,42 +194,13 @@ struct SSHJumpChannelsView: View {
                         model.openSFTP(for: server.id)
                     }
                 )
+                .id(channel.id)
             } else {
                 emptyFilterStage
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SettingsPalette.canvas)
-    }
-
-    private var noticeStrip: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "info.circle")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(MonitorColor.secondary)
-            Text(verbatim: model.channelMessage)
-                .font(.system(size: 11.5))
-                .foregroundStyle(MonitorColor.secondary)
-                .lineLimit(2)
-            Spacer(minLength: 8)
-            Button {
-                model.channelMessage = ""
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(SettingsPalette.tertiaryText)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(Text("关闭提示"))
-        }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 8)
-        .background(SettingsPalette.subtleFill)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(SettingsPalette.divider).frame(height: 0.5)
-        }
     }
 
     private var emptyFilterStage: some View {

@@ -10,12 +10,12 @@ struct MonitorDockSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsInspectorGroup(
-                "常驻监控坞形态与视觉主题",
-                badge: model.stripVisible ? (model.dockPreferences.expanded ? "展开列表" : "单行胶囊") : "已隐藏"
+                "侧边服务器列表",
+                badge: model.stripVisible ? nil : "已隐藏"
             ) {
-                SettingsInspectorRow("桌面显示统一监控坞", subtitle: "关闭后仍可通过顶部菜单栏管理主机与浮窗") {
+                SettingsInspectorRow("显示屏幕边缘把手", subtitle: "鼠标停留后展开服务器列表，移开后自动收起。") {
                     Toggle(
-                        "显示监控坞",
+                        "显示屏幕边缘把手",
                         isOn: Binding(
                             get: { model.stripVisible },
                             set: { if $0 != model.stripVisible { model.toggleStrip() } }
@@ -26,14 +26,17 @@ struct MonitorDockSettingsView: View {
                     .controlSize(.small)
                 }
                 SettingsCardDivider()
-                SettingsInspectorRow("默认展开多服务器列表", subtitle: "关闭时收起为 252 × 40 pt 单行胶囊") {
-                    Toggle("展开服务器列表", isOn: valueBinding(\.expanded))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                SettingsInspectorRow("停靠位置") {
+                    Picker("停靠位置", selection: valueBinding(\.edge)) {
+                        Text("屏幕左侧").tag(MonitorDockEdge.left)
+                        Text("屏幕右侧").tag(MonitorDockEdge.right)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 170)
                 }
                 SettingsCardDivider()
-                SettingsInspectorRow("全局呼出快捷键 (⌥⌘M)", subtitle: "任意应用内一键显示或隐藏桌面监控工作台") {
+                SettingsInspectorRow("全局呼出快捷键 (⌥⌘M)", subtitle: "展开或收起同一个侧边服务器列表。") {
                     Toggle(
                         "启用全局快捷键 ⌥⌘M",
                         isOn: Binding(
@@ -47,7 +50,7 @@ struct MonitorDockSettingsView: View {
                     .disabled(model.isDemo)
                 }
                 SettingsCardDivider()
-                SettingsInspectorRow("全局外观主题", subtitle: "同时应用于管理面板、监控坞、悬浮面板与终端") {
+                SettingsInspectorRow("全局外观主题", subtitle: "同时应用于管理面板、侧边栏、悬浮面板与终端") {
                     SettingsSegmentedBar(
                         options: PanelAppearance.allCases.map { (label: $0.title, value: $0) },
                         selection: Binding(
@@ -70,58 +73,13 @@ struct MonitorDockSettingsView: View {
                 )
             }
 
-            SettingsInspectorGroup("胶囊轮播与悬停交互") {
-                SettingsInspectorRow("收起为胶囊时自动轮播", subtitle: "悬停、拖动或锁定详情期间自动暂停计时") {
-                    Toggle("自动轮播", isOn: valueBinding(\.carouselEnabled))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-                SettingsCardDivider()
-                SettingsSliderRow(
-                    title: "单机停留时长",
-                    value: valueBinding(\.carouselInterval),
-                    range: 2...60,
-                    step: 1,
-                    displayValue: "\(Int(model.dockPreferences.carouselInterval)) 秒"
-                )
-                .disabled(!model.dockPreferences.carouselEnabled)
-
-                if !model.dockPreferences.carouselEnabled && !model.servers.isEmpty {
-                    SettingsCardDivider()
-                    SettingsInspectorRow("胶囊固定显示主机") {
-                        Picker(
-                            "固定显示的服务器",
-                            selection: Binding<UUID?>(
-                                get: { model.dockPreferences.selectedHostID ?? model.orderedDockServers.first?.id },
-                                set: { id in model.updateDockPreferences { $0.selectedHostID = id } }
-                            )
-                        ) {
-                            ForEach(model.orderedDockServers) {
-                                Text($0.displayName).tag(Optional($0.id))
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 186)
-                    }
-                }
-
-                SettingsCardDivider()
-                SettingsInspectorRow("鼠标悬停自动预览详情", subtitle: "悬停 250 ms 弹出详情，点击锁定，Esc 收起") {
-                    Toggle("悬停预览详情", isOn: valueBinding(\.hoverPreview))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-            }
-
             SettingsInspectorGroup(
-                "服务器编排与轮播 (按住 ≡ 拖拽排序)",
+                "服务器排序与星标",
                 badge: "\(model.orderedDockServers.count) 台主机"
             ) {
                 let servers = model.orderedDockServers
                 if servers.isEmpty {
-                    SettingsNote(text: "添加服务器后，可在此拖拽编排显示顺序与胶囊轮播范围。", icon: "server.rack")
+                    SettingsNote(text: "添加服务器后，可在此拖拽调整侧边列表顺序。", icon: "server.rack")
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
@@ -131,13 +89,7 @@ struct MonitorDockSettingsView: View {
                             }
                         }
                     }
-                    if servers.allSatisfy({ model.dockPreferences.rotationExcluded.contains($0.id) }) {
-                        SettingsCallout(
-                            text: "所有主机均已移出自动轮播，胶囊态将保持静止，仍可手动切换主机。",
-                            icon: "pause.circle.fill",
-                            tint: MonitorColor.copper
-                        )
-                    }
+
                 }
             }
         }
@@ -148,7 +100,6 @@ struct MonitorDockSettingsView: View {
         index: Int,
         servers: [ServerDefinition]
     ) -> some View {
-        let included = !model.dockPreferences.rotationExcluded.contains(server.id)
         let favorite = model.dockPreferences.favorites.contains(server.id)
         let isDragging = draggingServerID == server.id
         let isHovered = hoveredServerID == server.id
@@ -187,7 +138,7 @@ struct MonitorDockSettingsView: View {
                         SettingsTagPill(text: "星标置顶", tint: MonitorColor.copper)
                     }
                 }
-                Text("\(server.host) · \(included ? "参与胶囊轮播" : "仅列表显示")")
+                Text(verbatim: server.host)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(MonitorColor.secondary)
                     .lineLimit(1)
@@ -227,23 +178,6 @@ struct MonitorDockSettingsView: View {
                 .accessibilityLabel("下移\(server.displayName)")
             }
             .fixedSize()
-
-            Toggle(
-                "参与轮播：\(server.displayName)",
-                isOn: Binding(
-                    get: { included },
-                    set: { value in
-                        model.updateDockPreferences {
-                            if value { $0.rotationExcluded.remove(server.id) }
-                            else { $0.rotationExcluded.insert(server.id) }
-                        }
-                    }
-                )
-            )
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .help("参与胶囊自动轮播")
         }
         .padding(.vertical, 5.5)
         .padding(.horizontal, 2)

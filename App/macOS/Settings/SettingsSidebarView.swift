@@ -37,6 +37,17 @@ struct SettingsSidebarView: View {
                     onSelectRoute(.identities)
                 }
 
+                let channelsActive = model.settingsRoute == .channels
+                sidebarRow(
+                    symbol: "point.3.connected.trianglepath.dotted",
+                    title: "跳板通道",
+                    count: model.jumpChannels.isEmpty ? nil : "\(model.jumpChannels.count)",
+                    selected: channelsActive,
+                    hasAlert: false
+                ) {
+                    onSelectRoute(.channels)
+                }
+
                 let meshActive = model.settingsRoute == .mesh
                 let peerCount = model.meshController.remotePeers.count
                 sidebarRow(
@@ -47,17 +58,6 @@ struct SettingsSidebarView: View {
                     hasAlert: false
                 ) {
                     onSelectRoute(.mesh)
-                }
-
-                let channelsActive = model.settingsRoute == .channels
-                sidebarRow(
-                    symbol: "point.3.connected.trianglepath.dotted",
-                    title: "跳板通道",
-                    count: model.jumpChannels.isEmpty ? nil : "\(model.jumpChannels.count)",
-                    selected: channelsActive,
-                    hasAlert: false
-                ) {
-                    onSelectRoute(.channels)
                 }
             }
             .padding(.horizontal, 10)
@@ -167,6 +167,7 @@ struct SettingsSidebarView: View {
                     Circle()
                         .fill(MonitorColor.copper)
                         .frame(width: 5.5, height: 5.5)
+                        .accessibilityLabel(Text("异常"))
                 }
 
                 if let count {

@@ -14,7 +14,7 @@ struct SSHIdentitiesEmptyView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !bannerMessage.isEmpty {
-                SSHIdentityStatusNoticeBar(message: bannerMessage, onDismiss: onDismissBanner)
+                SettingsResourceNoticeBar(message: bannerMessage, onDismiss: onDismissBanner)
             }
 
             Spacer(minLength: 24)

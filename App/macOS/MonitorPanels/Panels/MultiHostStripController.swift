@@ -9,11 +9,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     let preview = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
     unowned let model: AppModel
     let session: MonitorDockSession
-    enum ScheduledTimerMode: Equatable {
-        case none
-        case transition
-        case carousel(TimeInterval)
-    }
+    lazy var edge = MonitorDockEdgeController(dock: self)
 
     private final class CleanupBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -53,24 +49,13 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
 
     private let cleanup = CleanupBox()
-    var timerMode: ScheduledTimerMode = .none
     var isTrackingBridgeCorridor = false
     var suspended = false
 
     var hasActiveTimerForTesting: Bool { cleanup.hasTimer }
-    var activeTimerIntervalForTesting: TimeInterval? {
-        guard cleanup.hasTimer else { return nil }
-        switch timerMode {
-        case .none: return nil
-        case .transition: return 0.05
-        case .carousel(let dueIn): return dueIn
-        }
-    }
     var stopped = false
-    var sizing = false
     var detailPlacement = FloatingDetailPlacement()
     var draggingPreview = false
-    var hostIDs: [UUID] = []
     var presentedTerminal: SSHTerminalSession?
     var presentedSFTP: SSHSFTPSession?
     var keepsPreviewPersistent: Bool { session.workspaceExpanded }
@@ -86,8 +71,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     init(model: AppModel) {
         self.model = model; session = MonitorDockSession(model: model)
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
-        let size = MonitorDockLayout.size(expanded: model.dockPreferences.expanded, hostCount: model.servers.count, screen: screen.size)
-        let initial = CGRect(x: screen.maxX - size.width - 24, y: screen.minY + 24, width: size.width, height: size.height)
+        let initial = MonitorDockEdgeLayout(edge: model.dockPreferences.edge, screen: screen).handle
         panel = DockPanel(contentRect: initial, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         for window in [panel, preview] {
@@ -95,37 +79,34 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             window.isFloatingPanel = true; window.becomesKeyOnlyIfNeeded = true
             window.level = .floating; window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
             window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true; window.delegate = self
-            window.onEscape = { [weak self] in
-                guard let self, !self.session.workspaceExpanded else { return }
-                self.session.dismiss()
-                self.panel.makeKeyAndOrderFront(nil)
-                self.panel.makeFirstResponder(nil)
-            }
         }
         preview.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
-        panel.title = "多服务器监控坞"; preview.title = "服务器详情"
+        panel.title = AppLanguageStore.shared.tr("侧边服务器列表"); preview.title = "服务器详情"
+        panel.allowsFloatingDrag = false
         panel.onStep = { [weak self] delta in self?.session.step(delta) }
-        panel.allowsScrollSwitching = { [weak self] in !(self?.session.preferences.expanded ?? true) }
-        panel.onOpen = { [weak self] in if let id = self?.session.currentID { self?.session.open(id) } }
-        let hosting = floatingHostingView(rootView: MonitorDockView(model: model, session: session),
-            drag: { [weak self] moving in
-                guard let self else { return }
-                self.session.drag(moving, dismissPreview: !self.session.workspaceExpanded)
-                if !moving { self.persist(); self.updateDemoPositionTitle() }
-            })
+        panel.onOpen = { [weak self] in
+            guard let self else { return }
+            if !self.edge.drawerOpen { self.edge.reveal(focus: true) }
+            else if let id = self.session.currentID { self.session.open(id) }
+        }
+        panel.onEscape = { [weak self] in self?.edge.retract(suppressHover: true) }
+        preview.onEscape = { [weak self] in
+            guard let self, !self.session.workspaceExpanded else { return }
+            self.session.dismiss()
+            if self.edge.drawerOpen { self.panel.makeKeyAndOrderFront(nil) }
+        }
+        let hosting = floatingHostingView(rootView: MonitorEdgeDockSurface(
+            model: model, session: session, presentation: edge.presentation,
+            onReveal: { [weak self] in self?.edge.reveal(focus: true) },
+            onCollapse: { [weak self] in self?.edge.retract(suppressHover: true) }
+        ))
         hosting.sizingOptions = []
-        let dockTrackingContainer = DockTrackingHostView(frame: NSRect(origin: .zero, size: initial.size))
-        hosting.frame = dockTrackingContainer.bounds
+        let tracking = DockTrackingHostView(frame: NSRect(origin: .zero, size: initial.size))
+        hosting.frame = tracking.bounds
         hosting.autoresizingMask = [.width, .height]
-        dockTrackingContainer.addSubview(hosting)
-        dockTrackingContainer.onMousePresenceChanged = { [weak self] entered in
-            self?.handleSurfaceTrackingChanged(isDock: true, entered: entered)
-        }
-        panel.contentView = dockTrackingContainer
-        if !model.isDemo, let saved = UserDefaults.standard.string(forKey: "dock.frame.v2") {
-            let old = NSRectFromString(saved)
-            panel.setFrameOrigin(CGPoint(x: old.maxX - size.width, y: old.minY))
-        }
+        tracking.addSubview(hosting)
+        tracking.onMousePresenceChanged = { [weak self] _ in self?.syncPointerFromCurrentMouseLocation() }
+        panel.contentView = tracking
         if !model.isDemo, let data = UserDefaults.standard.data(forKey: "dock.detail-placement.v1"),
            let saved = try? JSONDecoder().decode(FloatingDetailPlacement.self, from: data) { detailPlacement = saved }
         let wsObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -136,7 +117,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             }
         session.changedPreview = { [weak self] in self?.renderPreview(); self?.reconcileTimerSchedule() }
         session.changedWorkspace = { [weak self] in self?.renderPreview(); self?.reconcileTimerSchedule() }
-        session.didPublishInteraction = { [weak self] in self?.reconcileTimerSchedule() }
+        session.didPublishInteraction = { [weak self] in self?.reconcileTimerSchedule(); self?.edge.pointerChanged() }
         session.changedMonitorLayout = { [weak self] in
             guard let self else { return }
             if let id = self.session.previewID, let state = self.model.states[id] {
@@ -162,7 +143,6 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
             self.session.refreshTerminalFocus()
         }
         session.resetDockPosition = { [weak self] in self?.resetPosition() }
-        session.changedFilter = { [weak self] in self?.resize() }
         session.focusPreview = { [weak self] in
             guard let self, self.preview.isVisible, !self.preview.isKeyWindow else { return }
             self.preview.makeKeyAndOrderFront(nil)
@@ -180,7 +160,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         let center = NotificationCenter.default
         let notes: [NSObjectProtocol] = [
             center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.resize(); self?.persist() }
+                Task { @MainActor in self?.resize() }
             },
             center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.session.setMenuOpen(true) }
@@ -220,105 +200,66 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
 
     func show() {
         guard !stopped else { return }
-        panel.orderFrontRegardless()
-        updateDemoPositionTitle()
+        edge.show()
         guard !suspended else { return }
         syncPointerFromCurrentMouseLocation()
         session.interactionClockReset()
         reconcileTimerSchedule()
     }
+
+    func revealDrawer(focus: Bool, animated: Bool = true) {
+        show()
+        edge.reveal(focus: focus, keepOpen: true, animated: animated)
+    }
+
     func hide() {
         stopTimer()
         isTrackingBridgeCorridor = false
-        session.dismiss(); preview.orderOut(nil); panel.orderOut(nil)
+        edge.hide()
+        session.dismiss()
+        session.pointer(dock: false, preview: false)
+        preview.orderOut(nil)
     }
+
     func setSuspended(_ value: Bool) {
         guard suspended != value else { return }
         suspended = value
         if value {
             stopTimer()
+            edge.cancelPending()
+            edge.retract()
             isTrackingBridgeCorridor = false
-        } else if !stopped, panel.isVisible {
+        } else if !stopped, edge.isVisible {
             syncPointerFromCurrentMouseLocation()
             session.interactionClockReset()
             reconcileTimerSchedule()
         }
     }
-    func stopTimer() {
-        cleanup.setTimer(nil)
-        timerMode = .none
-    }
-    var needsCarouselTimer: Bool {
-        guard !session.preferences.expanded,
-              session.preferences.carouselEnabled,
-              !session.interaction.paused else { return false }
-        let rotationCount = session.ids.filter { !session.preferences.rotationExcluded.contains($0) }.count
-        return rotationCount > 1
-    }
+
+    func stopTimer() { cleanup.setTimer(nil) }
+
     func reconcileTimerSchedule() {
-        guard !stopped, !suspended, panel.isVisible else {
+        guard !stopped, !suspended, edge.isVisible,
+              session.interaction.hasPendingTransition || isTrackingBridgeCorridor else {
             stopTimer()
             return
         }
-        if session.interaction.hasPendingTransition || isTrackingBridgeCorridor {
-            guard !cleanup.hasTimer || timerMode != .transition else { return }
-            stopTimer()
-            timerMode = .transition
-            let next = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
-            }
-            next.tolerance = 0.015
-            RunLoop.main.add(next, forMode: .common)
-            cleanup.setTimer(next)
-            return
+        guard !cleanup.hasTimer else { return }
+        let next = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
-        if needsCarouselTimer {
-            let now = ProcessInfo.processInfo.systemUptime
-            let elapsed = max(0, now - session.interaction.lastAdvance)
-            let dueIn = max(0.05, session.preferences.carouselInterval - elapsed)
-            if case .carousel(let existingInterval) = timerMode,
-               cleanup.hasTimer,
-               abs(existingInterval - dueIn) < 0.05 {
-                return
-            }
-            stopTimer()
-            timerMode = .carousel(dueIn)
-            let next = Timer(timeInterval: dueIn, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.cleanup.setTimer(nil)
-                    self.timerMode = .none
-                    self.tick()
-                }
-            }
-            next.tolerance = min(0.4, dueIn * 0.1)
-            RunLoop.main.add(next, forMode: .common)
-            cleanup.setTimer(next)
-            return
-        }
-        stopTimer()
+        next.tolerance = 0.015
+        RunLoop.main.add(next, forMode: .common)
+        cleanup.setTimer(next)
     }
-    func handleSurfaceTrackingChanged(isDock: Bool, entered: Bool) {
-        guard !stopped, panel.isVisible else { return }
-        if entered {
-            isTrackingBridgeCorridor = false
-            if isDock {
-                session.pointer(dock: true)
-            } else {
-                session.pointer(preview: true)
-            }
-        } else {
-            syncPointerFromCurrentMouseLocation()
-        }
-        reconcileTimerSchedule()
-    }
+
     func syncPointerFromCurrentMouseLocation() {
-        guard !stopped, panel.isVisible else { return }
-        let point = NSEvent.mouseLocation
-        let dockInside = panel.frame.contains(point)
+        guard !stopped, edge.isVisible else { return }
+        let point = edge.pointerLocation()
+        let dockInside = edge.drawerOpen && panel.frame.contains(point) && !edge.handleFrame.contains(point)
         var previewInside = preview.isVisible && preview.frame.contains(point)
-        if !dockInside && !previewInside && preview.isVisible && (session.interaction.overDock || session.interaction.overPreview) {
-            let inBridge = Self.bridgeCorridor(between: panel.frame, and: preview.frame)?.contains(point) == true
+        if edge.drawerOpen && !dockInside && !previewInside && preview.isVisible && (session.interaction.overDock || session.interaction.overPreview) {
+            let inBridge = Self.bridgeCorridor(between: edge.drawerFrame, and: preview.frame)?.contains(point) == true
             isTrackingBridgeCorridor = inBridge
             previewInside = inBridge
         } else {
@@ -327,6 +268,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         if dockInside != session.interaction.overDock || previewInside != session.interaction.overPreview {
             session.pointer(dock: dockInside, preview: previewInside)
         }
+        edge.pointerChanged()
     }
     func closePreview() { session.dismiss() }
     func openTerminal(for id: UUID) { session.openTerminal(id) }
@@ -353,18 +295,22 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         cleanup.tearDownAll()
         preview.contentView = nil; panel.contentView = nil
     }
-    func setOpacity(_ value: Double) { panel.alphaValue = value; preview.alphaValue = value }
+    func setOpacity(_ value: Double) {
+        panel.alphaValue = value; preview.alphaValue = value
+    }
     func setAppearance(_ value: PanelAppearance) {
         panel.appearance = value.nativeAppearance
         preview.appearance = value.nativeAppearance
         presentedTerminal?.refreshAppearance()
     }
-    func restoreInteraction() { panel.ignoresMouseEvents = false; preview.ignoresMouseEvents = false }
+    func restoreInteraction() {
+        panel.ignoresMouseEvents = false
+        preview.ignoresMouseEvents = false
+    }
     func resetPosition() {
         session.dismiss()
-        let screen = MonitorScreenGeometry.visibleFrame(for: panel)
-        panel.setFrameOrigin(CGPoint(x: screen.maxX - panel.frame.width - 24, y: screen.minY + 24))
-        resize(); persist(); show()
+        resize()
+        show()
     }
     func resetPreviewPosition() {
         detailPlacement.reset(); persistDetailPlacement()
@@ -378,12 +324,14 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
     }
     func synchronizeModel() {
         guard !stopped else { return }
-        hostIDs = model.servers.map(\.id)
-        session.configure(ids: hostIDs, preferences: model.dockPreferences)
+        var preferences = model.dockPreferences
+        preferences.expanded = true
+        preferences.hoverPreview = true
+        session.configure(ids: model.servers.map(\.id), preferences: preferences)
         resize()
     }
     func tick() {
-        guard !stopped, panel.isVisible else {
+        guard !stopped, edge.isVisible else {
             stopTimer()
             return
         }

@@ -7,7 +7,7 @@ struct WorkspaceStudioView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsCalmHeader(title: "悬浮外观") {
-                Text("调整桌面监控坞与单机浮窗的默认视觉材质、层级及模块编排")
+                Text("设置侧边服务器列表和单机详情的外观")
                     .font(.system(size: 12.5))
                     .foregroundStyle(MonitorColor.secondary)
             } actions: {
@@ -25,7 +25,7 @@ struct WorkspaceStudioView: View {
                 SettingsUnderlineTab(title: "默认悬浮面板", active: model.globalSettingsPage != .strip) {
                     model.globalSettingsPage = .panels
                 }
-                SettingsUnderlineTab(title: "统一监控坞", active: model.globalSettingsPage == .strip) {
+                SettingsUnderlineTab(title: "侧边服务器列表", active: model.globalSettingsPage == .strip) {
                     model.globalSettingsPage = .strip
                 }
                 Spacer()

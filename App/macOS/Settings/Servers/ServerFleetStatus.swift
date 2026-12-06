@@ -22,12 +22,17 @@ enum ServerFleetStatus {
         if state?.hostKeyChanged == true || !(state?.alertMessage.isEmpty ?? true) {
             return true
         }
-        let cpu = state?.snapshot?.cpu?.overallPercent
-            ?? (model.isDemo ? DemoServerProfile.resolve(for: server, demoMaximum: model.demoMaximum)?.cpu : nil)
-        if let cpu, cpu >= model.services.options.cpuThreshold {
-            return true
-        }
-        return false
+        let cpu = utilization(server, memory: false, in: model) ?? 0
+        let memory = utilization(server, memory: true, in: model) ?? 0
+        return cpu >= model.services.options.cpuThreshold || memory >= model.services.options.memoryThreshold
+    }
+
+    static func utilization(_ server: ServerDefinition, memory: Bool, in model: AppModel) -> Double? {
+        guard isOnline(server, in: model) else { return nil }
+        let snapshot = model.states[server.id]?.snapshot
+        let demo = model.isDemo && snapshot == nil ? DemoServerProfile.resolve(for: server, demoMaximum: model.demoMaximum) : nil
+        let value = memory ? (snapshot?.memory?.usedPercent ?? demo?.memory) : (snapshot?.cpu?.overallPercent ?? demo?.cpu)
+        return value.flatMap { $0.isFinite ? $0 : nil }
     }
 
     static func isOffline(_ server: ServerDefinition, in model: AppModel) -> Bool {

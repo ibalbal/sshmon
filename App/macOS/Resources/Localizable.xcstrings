@@ -337,6 +337,22 @@
         }
       }
     },
+    "%@ · %@；悬停预览监控，单击固定详情，双击打开终端" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$@. Hover to preview monitoring, click to pin, or double-click to open the terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · %@；悬停预览监控，单击固定详情，双击打开终端"
+          }
+        }
+      }
+    },
     "%@ · CPU %@ · 内存 %@；悬停查看完整监控，点击固定" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -975,6 +991,9 @@
           }
         }
       }
+    },
+    "server.example.com" : {
+
     },
     "~/.ssh/id_ed25519" : {
 
@@ -2039,6 +2058,9 @@
         }
       }
     },
+    "bastion.example.com" : {
+
+    },
     "https://api.sshmon.com" : {
 
     },
@@ -2075,6 +2097,9 @@
           }
         }
       }
+    },
+    "id_ed25519-cert.pub" : {
+
     },
     "lastWCError: 无" : {
       "extractionState" : "manual",
@@ -3561,6 +3586,22 @@
         }
       }
     },
+    "上一步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一步"
+          }
+        }
+      }
+    },
     "上下拖动调整分屏高度（双击恢复均分）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4581,6 +4622,22 @@
         }
       }
     },
+    "仅保存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save Only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅保存"
+          }
+        }
+      }
+    },
     "仅保留 CPU、内存与网速读数，最小化屏幕占用" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5244,6 +5301,104 @@
         }
       }
     },
+    "侧边服务器列表" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server Sidebar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧边服务器列表"
+          }
+        }
+      }
+    },
+    "侧边栏把手已隐藏" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sidebar Handle Hidden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧边栏把手已隐藏"
+          }
+        }
+      }
+    },
+    "侧边栏更多操作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More Sidebar Actions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧边栏更多操作"
+          }
+        }
+      }
+    },
+    "侧边栏设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sidebar Settings"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧边栏设置"
+          }
+        }
+      }
+    },
+    "侧边栏设置…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sidebar Settings…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧边栏设置…"
+          }
+        }
+      }
+    },
+    "侧边监控坞" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edge Monitor Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧边监控坞"
+          }
+        }
+      }
+    },
     "保存" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5652,6 +5807,22 @@
         }
       }
     },
+    "停止测试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Test"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止测试"
+          }
+        }
+      }
+    },
     "停止监听「%@」· 回传失败：%@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5716,6 +5887,56 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止自动回传监听"
+          }
+        }
+      }
+    },
+    "停靠位置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen Edge"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停靠位置"
+          }
+        }
+      }
+    },
+    "停靠在屏幕右侧" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docked on the Right"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停靠在屏幕右侧"
+          }
+        }
+      }
+    },
+    "停靠在屏幕左侧" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Docked on the Left"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停靠在屏幕左侧"
           }
         }
       }
@@ -7947,6 +8168,22 @@
         }
       }
     },
+    "切换后立即应用于管理控制台、菜单栏、侧边栏与终端状态栏，无需重启应用。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies immediately to the management window, menu bar, sidebar, and terminal status bar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换后立即应用于管理控制台、菜单栏、侧边栏与终端状态栏，无需重启应用。"
+          }
+        }
+      }
+    },
     "切换后立即应用于管理控制台、菜单栏、监控坞与终端状态栏，无需重启应用。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9392,6 +9629,22 @@
         }
       }
     },
+    "取消侧边栏置顶" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unpin from Sidebar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消侧边栏置顶"
+          }
+        }
+      }
+    },
     "取消全选" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9898,6 +10151,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "同屏显示三至五台服务器的最近快照。点击主机打开对应悬浮面板。"
+          }
+        }
+      }
+    },
+    "同时应用于管理面板、侧边栏、悬浮面板与终端" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies to the management window, sidebar, floating details, and terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时应用于管理面板、侧边栏、悬浮面板与终端"
           }
         }
       }
@@ -11398,6 +11667,16 @@
         }
       }
     },
+    "外观主题：%@（点击切换为%@，全局同步至面板、侧边栏与终端）" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "外观主题：%1$@（点击切换为%2$@，全局同步至面板、侧边栏与终端）"
+          }
+        }
+      }
+    },
     "外观主题：%@（点击切换为%@，全局同步至面板、监控坞与终端）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12193,6 +12472,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "密钥"
+          }
+        }
+      }
+    },
+    "密钥与导入选项" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key & Import Options"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密钥与导入选项"
           }
         }
       }
@@ -13115,6 +13410,38 @@
         }
       }
     },
+    "屏幕右侧" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕右侧"
+          }
+        }
+      }
+    },
+    "屏幕左侧" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕左侧"
+          }
+        }
+      }
+    },
     "展开" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13162,6 +13489,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "展开列表"
+          }
+        }
+      }
+    },
+    "展开或收起同一个侧边服务器列表。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand or collapse the server sidebar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开或收起同一个侧边服务器列表。"
           }
         }
       }
@@ -16005,6 +16348,23 @@
         }
       }
     },
+    "悬停在屏幕边缘展开列表，鼠标移开后收起。星标和排序会同步到侧边列表。" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hover at the screen edge to reveal the list. Favorites and ordering carry over to the edge dock."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "悬停在屏幕边缘展开列表，鼠标移开后收起。星标和排序会同步到侧边列表。"
+          }
+        }
+      }
+    },
     "悬停预览已开启（点击关闭）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16443,6 +16803,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开交互式终端与监控"
+          }
+        }
+      }
+    },
+    "打开侧边服务器列表" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Server Sidebar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开侧边服务器列表"
+          }
+        }
+      }
+    },
+    "打开侧边栏设置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Sidebar Settings"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开侧边栏设置"
           }
         }
       }
@@ -17076,6 +17468,22 @@
         }
       }
     },
+    "按 CPU 从高到低" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU, Highest First"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 CPU 从高到低"
+          }
+        }
+      }
+    },
     "按住左右拖动调整分栏宽度（双击恢复默认比例）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17161,6 +17569,54 @@
         }
       }
     },
+    "按内存从高到低" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory, Highest First"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按内存从高到低"
+          }
+        }
+      }
+    },
+    "按名称排序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sort by Name"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按名称排序"
+          }
+        }
+      }
+    },
+    "按状态排序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sort by Status"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按状态排序"
+          }
+        }
+      }
+    },
     "按需授权" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17242,6 +17698,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "授权访问 ~/.ssh 目录"
+          }
+        }
+      }
+    },
+    "排序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sort"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排序"
           }
         }
       }
@@ -17586,6 +18058,22 @@
         }
       }
     },
+    "搜索服务器、地址或访问通道" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search servers, addresses, or routes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索服务器、地址或访问通道"
+          }
+        }
+      }
+    },
     "搜索过滤当前目录" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17650,6 +18138,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "撤销"
+          }
+        }
+      }
+    },
+    "操作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作"
           }
         }
       }
@@ -17909,6 +18413,23 @@
         }
       }
     },
+    "收起侧边服务器列表" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse Server Sidebar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起侧边服务器列表"
+          }
+        }
+      }
+    },
     "收起历史曲线" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17939,6 +18460,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "收起并轮播"
+          }
+        }
+      }
+    },
+    "收起服务器列表" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retract Server List"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起服务器列表"
           }
         }
       }
@@ -19082,6 +19619,23 @@
         }
       }
     },
+    "显示侧边监控坞" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Edge Monitor Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示侧边监控坞"
+          }
+        }
+      }
+    },
     "显示全部" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19180,6 +19734,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示密码以便核对"
+          }
+        }
+      }
+    },
+    "显示屏幕边缘把手" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Screen Edge Handle"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示屏幕边缘把手"
           }
         }
       }
@@ -19711,6 +20281,22 @@
         }
       }
     },
+    "服务器地址" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server Address"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器地址"
+          }
+        }
+      }
+    },
     "服务器地址不能包含空格。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19792,6 +20378,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器快照"
+          }
+        }
+      }
+    },
+    "服务器排序与星标" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server Order and Favorites"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器排序与星标"
           }
         }
       }
@@ -20115,6 +20717,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未测"
+          }
+        }
+      }
+    },
+    "未测试连接" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection Not Tested"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未测试连接"
           }
         }
       }
@@ -21411,6 +22029,22 @@
         }
       }
     },
+    "查找（⌘F）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find (⌘F)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找（⌘F）"
+          }
+        }
+      }
+    },
     "查看 CPU / 内存历史曲线" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21951,6 +22585,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在检测本机 SSH 服务…"
+          }
+        }
+      }
+    },
+    "正在测试连接…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testing Connection…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在测试连接…"
           }
         }
       }
@@ -22618,6 +23268,22 @@
         }
       }
     },
+    "测试与诊断" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection Test & Diagnostics"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试与诊断"
+          }
+        }
+      }
+    },
     "测试节点连通性与延迟" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22801,6 +23467,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加服务器"
+          }
+        }
+      }
+    },
+    "添加服务器后，可在此拖拽调整侧边列表顺序。" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add servers to arrange the edge list by dragging."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加服务器后，可在此拖拽调整侧边列表顺序。"
           }
         }
       }
@@ -23859,6 +24542,9 @@
         }
       }
     },
+    "生成 Ed25519" : {
+
+    },
     "生成 Ed25519 密钥" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23923,6 +24609,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "生成对外共享码"
+          }
+        }
+      }
+    },
+    "生成新密钥，或导入已有的私钥文件。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate a key or import a private key file."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成新密钥，或导入已有的私钥文件。"
           }
         }
       }
@@ -24025,6 +24727,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用本机默认应用编辑（保存自动回传）"
+          }
+        }
+      }
+    },
+    "由 ssh-agent、1Password 或其他代理提供密钥。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use a key from ssh-agent, 1Password, or another agent."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 ssh-agent、1Password 或其他代理提供密钥。"
           }
         }
       }
@@ -25559,6 +26277,38 @@
         }
       }
     },
+    "移到屏幕右侧" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to Right Edge"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到屏幕右侧"
+          }
+        }
+      }
+    },
+    "移到屏幕左侧" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to Left Edge"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到屏幕左侧"
+          }
+        }
+      }
+    },
     "移除" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -25980,6 +26730,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等待首次同步"
+          }
+        }
+      }
+    },
+    "筛选" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筛选"
           }
         }
       }
@@ -27871,6 +28637,22 @@
         }
       }
     },
+    "置顶到侧边栏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pin to Sidebar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "置顶到侧边栏"
+          }
+        }
+      }
+    },
     "聚焦上一分屏  ⌥⌘←" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28313,6 +29095,38 @@
         }
       }
     },
+    "认证与保存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate & Save"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "认证与保存"
+          }
+        }
+      }
+    },
+    "认证与测试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate & Test"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "认证与测试"
+          }
+        }
+      }
+    },
     "认证失败。已停止尝试，避免反复使用错误凭据。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28466,6 +29280,56 @@
         }
       }
     },
+    "设置侧边服务器列表和单机详情的外观" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set the appearance of the server sidebar and individual server details"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置侧边服务器列表和单机详情的外观"
+          }
+        }
+      }
+    },
+    "设置侧边服务器列表的位置、外观与顺序。" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set the sidebar position, appearance, and server order."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置侧边服务器列表的位置、外观与顺序。"
+          }
+        }
+      }
+    },
+    "设置侧边监控坞的位置、外观与服务器顺序。" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the edge dock position, appearance, and server order."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置侧边监控坞的位置、外观与服务器顺序。"
+          }
+        }
+      }
+    },
     "设置登录密码" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28598,6 +29462,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "详情"
+          }
+        }
+      }
+    },
+    "详情预览" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detail Preview"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "详情预览"
           }
         }
       }
@@ -28955,6 +29836,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请输入文件或文件夹名称。"
+          }
+        }
+      }
+    },
+    "请输入有效的主机地址。" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a valid host address."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入有效的主机地址。"
           }
         }
       }
@@ -29907,6 +30805,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳板不可用（请重选）"
+          }
+        }
+      }
+    },
+    "跳板地址" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump Host"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板地址"
           }
         }
       }
@@ -30931,6 +31845,22 @@
         }
       }
     },
+    "返回列表" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to List"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回列表"
+          }
+        }
+      }
+    },
     "返回最新" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -31577,6 +32507,38 @@
         }
       }
     },
+    "连接状态" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Status"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接状态"
+          }
+        }
+      }
+    },
+    "连接目标" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Destination"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接目标"
+          }
+        }
+      }
+    },
     "连接直连 SFTP" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -32070,6 +33032,22 @@
         }
       }
     },
+    "选择认证方式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Authentication"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择认证方式"
+          }
+        }
+      }
+    },
     "选择身份凭证" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -32491,6 +33469,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "配置企业堡垒机或公网跳板，统一复用「身份凭证」并实时探测分阶段延迟，安全转发多台内网主机。"
+          }
+        }
+      }
+    },
+    "配置凭证" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set Up Identity"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置凭证"
           }
         }
       }
@@ -32950,6 +33944,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重置主机指纹失败"
+          }
+        }
+      }
+    },
+    "重置侧边栏位置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Sidebar Position"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置侧边栏位置"
           }
         }
       }
@@ -33566,6 +34576,22 @@
         }
       }
     },
+    "隐藏侧边栏把手" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Sidebar Handle"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏侧边栏把手"
+          }
+        }
+      }
+    },
     "隐藏内容" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34008,6 +35034,23 @@
         }
       }
     },
+    "预览侧边服务器列表" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview Edge Server List"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览侧边服务器列表"
+          }
+        }
+      }
+    },
     "预览分屏" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34416,6 +35459,22 @@
         }
       }
     },
+    "鼠标停留后展开服务器列表，移开后自动收起。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hover to reveal the server list. Move away to retract it."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鼠标停留后展开服务器列表，移开后自动收起。"
+          }
+        }
+      }
+    },
     "鼠标悬停自动预览详情" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34480,6 +35539,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "确认移除此节点？"
+          }
+        }
+      }
+    },
+    "将 SSH 登录密码保存在此 Mac 的钥匙串。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Store an SSH password in this Mac’s Keychain."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 SSH 登录密码保存在此 Mac 的钥匙串。"
           }
         }
       }

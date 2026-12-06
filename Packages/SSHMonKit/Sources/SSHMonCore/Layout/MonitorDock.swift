@@ -1,24 +1,32 @@
 import CoreGraphics
 import Foundation
 
+public enum MonitorDockEdge: String, CaseIterable, Codable, Sendable {
+    case left
+    case right
+}
+
 public struct MonitorDockPreferences: Codable, Equatable, Sendable {
+    public var edge: MonitorDockEdge = .right
     public var expanded = true
     public var carouselEnabled = true
     public var carouselInterval: Double = 5
-    public var hoverPreview = true
+    public var hoverPreview = false
     public var selectedHostID: UUID?
     public var favorites: Set<UUID> = []
     public var rotationExcluded: Set<UUID> = []
     public var order: [UUID] = []
     public init() {}
-    enum CodingKeys: CodingKey { case expanded, carouselEnabled, carouselInterval, hoverPreview, selectedHostID, favorites, rotationExcluded, order }
+    enum CodingKeys: CodingKey { case edge, expanded, carouselEnabled, carouselInterval, hoverPreview, selectedHostID, favorites, rotationExcluded, order }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        edge = (try? c.decode(MonitorDockEdge.self, forKey: .edge)) ?? .right
         expanded = try c.decodeIfPresent(Bool.self, forKey: .expanded) ?? true
         carouselEnabled = try c.decodeIfPresent(Bool.self, forKey: .carouselEnabled) ?? true
         let interval = try c.decodeIfPresent(Double.self, forKey: .carouselInterval) ?? 5
         carouselInterval = interval.isFinite ? min(60, max(2, interval)) : 5
-        hoverPreview = try c.decodeIfPresent(Bool.self, forKey: .hoverPreview) ?? true
+        // A saved floating dock did not distinguish opening the drawer from previewing a row.
+        hoverPreview = c.contains(.edge) ? (try c.decodeIfPresent(Bool.self, forKey: .hoverPreview) ?? false) : false
         selectedHostID = try c.decodeIfPresent(UUID.self, forKey: .selectedHostID)
         favorites = try c.decodeIfPresent(Set<UUID>.self, forKey: .favorites) ?? []
         rotationExcluded = try c.decodeIfPresent(Set<UUID>.self, forKey: .rotationExcluded) ?? []
@@ -75,11 +83,11 @@ public struct MonitorDockInteraction: Equatable, Sendable {
         terminalInputFocused = false
         pendingHover = nil; hoverDue = nil; closeDue = nil; lastAdvance = now
     }
-    public mutating func hover(_ id: UUID, entered: Bool, now: TimeInterval) {
+    public mutating func hover(_ id: UUID, entered: Bool, now: TimeInterval, delay: TimeInterval = 0.25) {
         guard (!held || workspaceExpanded), !terminalInputFocused, !dragging else { return }
         if entered {
             if previewID == id { closeDue = nil; return }
-            pendingHover = id; hoverDue = now + 0.25; closeDue = nil
+            pendingHover = id; hoverDue = now + delay; closeDue = nil
         } else if pendingHover == id { pendingHover = nil; hoverDue = nil }
     }
     public mutating func pointer(dock: Bool? = nil, preview: Bool? = nil, now: TimeInterval) {

@@ -20,7 +20,7 @@ struct SSHIdentityDetailStage: View {
     let onRequestClearSecrets: () -> Void
     let onRequestDelete: () -> Void
     let onSelectServer: (UUID) -> Void
-    let onSelectJumpChannels: () -> Void
+    let onSelectJumpChannel: (UUID) -> Void
 
     @State private var usernameHovered = false
     @State private var menuHovered = false
@@ -30,7 +30,7 @@ struct SSHIdentityDetailStage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !bannerMessage.isEmpty {
-                SSHIdentityStatusNoticeBar(message: bannerMessage, onDismiss: onDismissBanner)
+                SettingsResourceNoticeBar(message: bannerMessage, onDismiss: onDismissBanner)
             }
 
             heroHeader
@@ -48,10 +48,7 @@ struct SSHIdentityDetailStage: View {
                     propertiesSection
                     if let pub = item.publicKey, !pub.isEmpty {
                         SSHIdentityPublicKeySection(
-                            publicKey: pub,
-                            isCopied: isPublicKeyCopied,
-                            onExport: { onExportPublicKey(pub) },
-                            onCopy: { onCopyPublicKey(pub) }
+                            publicKey: pub, onExport: { onExportPublicKey(pub) }
                         )
                         .padding(.top, 20)
                     }
@@ -61,7 +58,7 @@ struct SSHIdentityDetailStage: View {
                         boundJumps: boundJumps,
                         isServerMonitoring: isServerMonitoring,
                         onSelectServer: onSelectServer,
-                        onSelectJumpChannels: onSelectJumpChannels
+                        onSelectJumpChannel: onSelectJumpChannel
                     )
                 }
                 .padding(.horizontal, 28)
@@ -99,6 +96,11 @@ struct SSHIdentityDetailStage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 6) {
+                if let key = item.publicKey, !key.isEmpty {
+                    Button(isPublicKeyCopied ? "✓ 已复制" : "复制公钥") { onCopyPublicKey(key) }
+                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+                        .fixedSize()
+                }
                 Button("编辑", action: onEdit)
                     .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                     .fixedSize()

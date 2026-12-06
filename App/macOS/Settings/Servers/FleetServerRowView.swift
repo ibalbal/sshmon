@@ -34,14 +34,13 @@ struct FleetServerRowView: View {
     private var memPercent: Double? { state.snapshot?.memory?.usedPercent ?? demoProfile?.memory }
     private var cpuWarn: Bool { (cpuPercent ?? 0) >= model.services.options.cpuThreshold || state.alertMessage.contains("CPU") }
     private var memWarn: Bool { (memPercent ?? 0) >= model.services.options.memoryThreshold || state.alertMessage.contains("内存") }
-    private var hasAttention: Bool { state.hostKeyChanged || !state.alertMessage.isEmpty || state.connecting || cpuWarn || memWarn }
     private var isFallbackSubtitleActive: Bool {
         if case .fallback = upgradePhase { return true }
         return false
     }
 
     private var statusDotColor: Color {
-        if hasAttention { return MonitorColor.copper }
+        if anomalyPillText != nil || state.connecting { return MonitorColor.copper }
         return online ? MonitorColor.mint.opacity(0.88) : SettingsPalette.tertiaryText.opacity(0.45)
     }
 
@@ -111,42 +110,40 @@ struct FleetServerRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: FleetServerTable.spacing) {
             Button(action: onEdit) {
-                HStack(spacing: 12) {
-                    Circle().fill(statusDotColor).frame(width: 7, height: 7)
-                        .accessibilityLabel(state.hostKeyChanged ? "指纹变更" : (state.connecting ? "连接中" : (online ? "监控中" : "未连接")))
-
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        HStack(spacing: 7) {
-                            Text(cleanLabel(server.displayName))
-                                .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(MonitorColor.text).lineLimit(1)
-                            if let pill = anomalyPillText {
-                                Text(pill).font(.system(size: 10, weight: .medium)).foregroundStyle(MonitorColor.copper)
-                                    .lineLimit(1).padding(.horizontal, 6).padding(.vertical, 1.5)
-                                    .background(MonitorColor.copper.opacity(0.13), in: Capsule())
-                            }
-                        }
-                        Text(secondaryMetaLine).font(.system(size: 11.5))
-                            .foregroundStyle(isFallbackSubtitleActive ? MonitorColor.secondary : SettingsPalette.tertiaryText)
-                            .lineLimit(1).truncationMode(isFallbackSubtitleActive ? .tail : .middle)
+                HStack(spacing: FleetServerTable.spacing) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: cleanLabel(server.displayName))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(MonitorColor.text)
+                            .lineLimit(1)
+                            .help(Text(verbatim: cleanLabel(server.displayName)))
+                        Text(verbatim: secondaryMetaLine)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(MonitorColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(isFallbackSubtitleActive ? .tail : .middle)
+                            .help(Text(verbatim: secondaryMetaLine))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    restingTelemetryText
+                    connectionStatus
+                    metric("CPU", value: cpuPercent, warning: cpuWarn, width: FleetServerTable.cpuWidth)
+                    metric("内存", value: memPercent, warning: memWarn, width: FleetServerTable.memoryWidth)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityHint(Text("编辑服务器配置…"))
 
-            rowDirectUpgradePill
             inlineActionCluster
         }
-        .padding(.horizontal, 14).frame(height: 58)
+        .padding(.horizontal, FleetServerTable.sidePadding)
+        .frame(minHeight: 54)
         .background(hovered ? SettingsPalette.hover : .clear)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: upgradePhase)
         .onChange(of: boundMeshPeer?.linkType) { _, nextLink in
             if nextLink == .direct, case .fallback = upgradePhase { resetRowUpgradeState() }
         }
@@ -154,57 +151,34 @@ struct FleetServerRowView: View {
         .contextMenu { rowContextMenu }
     }
 
-    @ViewBuilder
-    private var rowDirectUpgradePill: some View {
+    private var connectionStatus: some View {
+        let lang = AppLanguageStore.shared
+        let label: String
         switch upgradePhase {
-        case .upgrading:
-            HStack(spacing: 4.5) {
-                ProgressView().controlSize(.mini).scaleEffect(0.65).frame(width: 10, height: 10)
-                Text("正在升级协议…").font(.system(size: 11, weight: .medium))
-            }
-            .foregroundStyle(MonitorColor.copper)
-            .padding(.horizontal, 8.5).frame(height: 24)
-            .background(MonitorColor.copper.opacity(0.12), in: Capsule())
-            .overlay { Capsule().strokeBorder(MonitorColor.copper.opacity(0.28), lineWidth: 0.75) }
-            .fixedSize().transition(.opacity)
-            .help(Text("正在协商点对点加密直连路径，当前连接保持不断流"))
-
-        case .succeeded(let rttMillis):
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
-                if let rttMillis, rttMillis > 0 { Text("已切换直连 · \(rttMillis) ms").monospacedDigit() }
-                else { Text("已切换直连") }
-            }
-            .font(.system(size: 11, weight: .medium)).foregroundStyle(MonitorColor.mint)
-            .padding(.horizontal, 8.5).frame(height: 24)
-            .background(MonitorColor.mint.opacity(0.14), in: Capsule())
-            .overlay { Capsule().strokeBorder(MonitorColor.mint.opacity(0.42), lineWidth: 0.75) }
-            .fixedSize().transition(.opacity)
-
-        case .fallback(let reason):
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark.shield").font(.system(size: 9.5, weight: .medium))
-                Text("已保持中继")
-            }
-            .font(.system(size: 11, weight: .medium)).foregroundStyle(MonitorColor.secondary)
-            .padding(.horizontal, 8.5).frame(height: 24)
-            .background(SettingsPalette.elevatedControl.opacity(0.75), in: Capsule())
-            .overlay { Capsule().strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75) }
-            .fixedSize().transition(.opacity).help(reason)
-
-        case .idle:
-            if canOfferDirectUpgrade {
-                Button(action: triggerRowDirectUpgrade) {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "arrow.up.right.circle.fill").font(.system(size: 10, weight: .semibold))
-                        Text("升级直连").font(.system(size: 11, weight: .medium))
-                    }
-                }
-                .buttonStyle(FleetDirectUpgradePillButtonStyle(reduceMotion: reduceMotion))
-                .fixedSize().transition(.opacity)
-                .help(Text("尝试建立点对点加密直连以降低延迟，不断开当前会话"))
-            }
+        case .upgrading: label = lang.tr("正在升级协议…")
+        case .succeeded(let ms): label = ms.map { "\(lang.tr("已直连")) · \($0) ms" } ?? lang.tr("已直连")
+        default: label = anomalyPillText ?? lang.tr(state.connecting ? "连接中…" : (online ? "监控中" : "未连接"))
         }
+        return HStack(spacing: 5) {
+            Circle().fill(statusDotColor).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(verbatim: label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(anomalyPillText == nil ? MonitorColor.secondary : MonitorColor.copper)
+                .lineLimit(1)
+                .help(Text(verbatim: label))
+        }
+        .frame(width: FleetServerTable.statusWidth, alignment: .leading)
+    }
+
+    private func metric(_ label: LocalizedStringKey, value: Double?, warning: Bool, width: CGFloat) -> some View {
+        let percent = online ? value.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil } : nil
+        let display = percent.map { "\(Int($0.rounded()))%" } ?? "—"
+        return Text(verbatim: display)
+            .font(.system(size: 12, weight: warning ? .semibold : .regular, design: .monospaced))
+            .foregroundStyle(percent != nil && warning ? MonitorColor.copper : MonitorColor.secondary)
+            .frame(width: width, alignment: .trailing)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(verbatim: display))
     }
 
     private func resetRowUpgradeState() {
@@ -241,58 +215,32 @@ struct FleetServerRowView: View {
         }
     }
 
-    @ViewBuilder
-    private var restingTelemetryText: some View {
-        if state.hostKeyChanged {
-            Text("待核对指纹").font(.system(size: 11.5, weight: .medium)).foregroundStyle(MonitorColor.copper).fixedSize()
-        } else if state.connecting {
-            Text("连接中…").font(.system(size: 11.5)).foregroundStyle(MonitorColor.copper).fixedSize()
-        } else if online {
-            HStack(spacing: 12) {
-                HStack(spacing: 4) {
-                    Text("CPU").font(.system(size: 10.5)).foregroundStyle(SettingsPalette.tertiaryText)
-                    Text(cpuPercent.map { String(format: "%2d%%", Int($0.rounded())) } ?? "—")
-                        .font(.system(size: 12, weight: cpuWarn ? .semibold : .medium, design: .monospaced))
-                        .monospacedDigit().foregroundStyle(cpuWarn ? MonitorColor.copper : MonitorColor.secondary)
-                }.frame(width: 60, alignment: .trailing)
-
-                HStack(spacing: 4) {
-                    Text("内存").font(.system(size: 10.5)).foregroundStyle(SettingsPalette.tertiaryText)
-                    Text(memPercent.map { String(format: "%2d%%", Int($0.rounded())) } ?? "—")
-                        .font(.system(size: 12, weight: memWarn ? .semibold : .medium, design: .monospaced))
-                        .monospacedDigit().foregroundStyle(memWarn ? MonitorColor.copper : MonitorColor.secondary)
-                }.frame(width: 62, alignment: .trailing)
-            }.fixedSize()
-        } else {
-            Text("未连接").font(.system(size: 11.5)).foregroundStyle(SettingsPalette.tertiaryText).fixedSize()
-        }
-    }
-
     private var inlineActionCluster: some View {
-        let running = state.isMonitoring || state.connecting
-        return HStack(spacing: 5) {
-            if !model.isDemo {
-                SettingsInlineIconButton(
-                    symbol: running ? "stop.fill" : "play.fill",
-                    tint: running ? MonitorColor.copper : MonitorColor.mint,
-                    active: running,
-                    help: running ? "断开监控连接" : "开始实时监控"
-                ) { if running { model.stop(server.id) } else { model.start(server.id) } }
-                .disabled(model.isUpdatingServers || model.isShuttingDown)
+        HStack(spacing: 3) {
+            Button { model.openTerminal(for: server.id) } label: {
+                Text("终端").lineLimit(1)
             }
-            SettingsInlineIconButton(symbol: "terminal", tint: MonitorColor.mint, help: "打开交互式终端与监控") {
-                model.openTerminal(for: server.id)
-            }.disabled(model.isUpdatingServers || model.isShuttingDown)
+            .buttonStyle(SettingsNeutralButtonStyle(compact: true))
+            .help(Text("打开交互式终端与监控"))
+            .disabled(model.isUpdatingServers || model.isShuttingDown)
 
-            SettingsInlineIconButton(symbol: "folder", tint: MonitorColor.mint, help: "打开 SFTP 文件管理") {
+            SettingsInlineIconButton(symbol: "folder", tint: MonitorColor.secondary, help: "打开 SFTP 文件管理") {
                 model.openSFTP(for: server.id)
-            }.disabled(model.isUpdatingServers || model.isShuttingDown)
+            }
+            .disabled(model.isUpdatingServers || model.isShuttingDown)
 
-            SettingsInlineIconButton(
-                symbol: "macwindow.on.rectangle", tint: MonitorColor.mint, active: detached,
-                help: detached ? "收纳独立浮窗" : "独立显示悬浮面板"
-            ) { if detached { model.hidePanel(for: server.id) } else { model.showPanel(for: server.id) } }
-        }.fixedSize()
+            Menu {
+                rowContextMenu
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.system(size: 14))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(Text("更多操作"))
+            .accessibilityLabel(Text("更多操作"))
+        }
+        .frame(width: FleetServerTable.actionsWidth, alignment: .trailing)
     }
 
     @ViewBuilder
@@ -312,7 +260,7 @@ struct FleetServerRowView: View {
         Button(detached ? "收纳独立浮窗" : "独立显示悬浮面板") {
             if detached { model.hidePanel(for: server.id) } else { model.showPanel(for: server.id) }
         }
-        Button(starred ? "取消监控坞星标" : "设为监控坞星标置顶") {
+        Button(starred ? "取消侧边栏置顶" : "置顶到侧边栏") {
             model.updateDockPreferences { if starred { $0.favorites.remove(server.id) } else { $0.favorites.insert(server.id) } }
         }
         Divider()
@@ -322,29 +270,5 @@ struct FleetServerRowView: View {
             Divider()
         }
         Button("删除此服务器…", role: .destructive) { onRequestDelete() }.disabled(model.isUpdatingServers || model.isShuttingDown)
-    }
-}
-
-private struct FleetDirectUpgradePillButtonStyle: ButtonStyle {
-    let reduceMotion: Bool
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovered = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(MonitorColor.copper)
-            .padding(.horizontal, 8.5).frame(height: 24)
-            .background(MonitorColor.copper.opacity(configuration.isPressed ? 0.22 : (hovered ? 0.16 : 0.10)), in: Capsule())
-            .overlay { Capsule().strokeBorder(MonitorColor.copper.opacity(configuration.isPressed ? 0.48 : (hovered ? 0.38 : 0.24)), lineWidth: 0.75) }
-            .scaleEffect(!reduceMotion && configuration.isPressed && isEnabled ? 0.96 : 1.0)
-            .opacity(isEnabled ? 1.0 : 0.45)
-            .contentShape(Capsule())
-            .onHover { hovering in
-                hovered = isEnabled && hovering
-                if isEnabled && hovering { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
-            }
-            .onDisappear { if hovered { hovered = false; NSCursor.arrow.set() } }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }

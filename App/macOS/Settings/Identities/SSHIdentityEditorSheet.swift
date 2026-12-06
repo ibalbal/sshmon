@@ -20,7 +20,8 @@ struct SSHIdentityEditorSheet: View {
     @State private var stagedPrivateKeyPEM: String?
     @State private var copyImportedKeyToKeychain = true
     @State private var isGeneratingKey = false
-    @State private var copiedPublicKey = false
+    @State private var creationStep = SettingsCreationStep.setup
+    @State private var credentialOptionsExpanded = false
     @State private var validation: String?
     @State private var invalidField: InvalidField?
     @State private var keyFeedback: (ok: Bool, text: String)?
@@ -37,6 +38,7 @@ struct SSHIdentityEditorSheet: View {
         self.onSaved = onSaved; self.onRequestDelete = onRequestDelete
         self.onRequestClearSecrets = onRequestClearSecrets
         self._draft = State(initialValue: initialIdentity)
+        self._creationStep = State(initialValue: initialIdentity.privateKeyPath.isEmpty ? .setup : .finish)
     }
 
     private var existing: Bool { model.identities.contains { $0.id == draft.id } }
@@ -45,42 +47,22 @@ struct SSHIdentityEditorSheet: View {
     private var sheetTitle: String { existing ? cleanLabel(draft.displayName.isEmpty ? AppLanguageStore.shared.tr("编辑身份凭证") : draft.displayName) : AppLanguageStore.shared.tr("新建身份凭证") }
 
     var body: some View {
-        Group {
-            if embeddedInSystemSheet {
-                VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Text(sheetTitle).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                        headerBadge
-                        Spacer(minLength: 8)
-                        Button(action: handleClose) {
-                            Image(systemName: "xmark").font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(MonitorColor.secondary).frame(width: 24, height: 24)
-                                .background(SettingsPalette.subtleFill, in: Circle())
-                        }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                    }
-                    .padding(.horizontal, 20).frame(height: 50).background(SettingsPalette.toolbar)
-                    .overlay(alignment: .bottom) { Rectangle().fill(SettingsPalette.divider).frame(height: 1) }
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) { formContent }
-                            .padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
-                    }.frame(maxHeight: 470).background(SettingsPalette.canvas)
-
-                    footerBar
-                }.frame(width: 530).foregroundStyle(MonitorColor.text)
-            } else {
-                SettingsModalSheet(title: sheetTitle, width: 530, onClose: handleClose) {
-                    headerBadge
-                } content: {
-                    formContent
-                } footer: {
-                    footerBar
-                }
-            }
+        SettingsModalSheet(
+            verbatim: sheetTitle, width: 530,
+            creationIcon: existing ? nil : "key.horizontal",
+            creationStep: existing ? nil : creationStep,
+            embeddedInSystemSheet: embeddedInSystemSheet, onClose: handleClose
+        ) {
+            headerBadge
+        } content: {
+            formContent
+        } footer: {
+            if existing { footerBar } else { creationActions }
         }
+        .onChange(of: draft.name) { _, _ in if invalidField == .name { validation = nil; invalidField = nil } }
         .onChange(of: initialIdentity) { _, next in
             password = ""; passphrase = ""; stagedPrivateKeyPEM = nil
-            draft = next; validation = nil; invalidField = nil; keyFeedback = nil
+            draft = next; validation = nil; invalidField = nil; keyFeedback = nil; creationStep = next.privateKeyPath.isEmpty ? .setup : .finish
         }
     }
 
@@ -93,82 +75,100 @@ struct SSHIdentityEditorSheet: View {
 
     @ViewBuilder
     private var formContent: some View {
+        if existing {
+            identityFields
+            authenticationFields
+            if usage.servers > 0 || usage.jumpChannels > 0 {
+                SettingsCallout(
+                    text: "当前已关联 \(usage.servers) 台服务器与 \(usage.jumpChannels) 条跳板通道。保存后绑定对象下次连接自动生效。",
+                    icon: "link", tint: MonitorColor.blue
+                )
+            }
+        } else {
+            SettingsCreationProgress(first: "选择认证方式", second: "配置凭证", step: creationStep)
+            if creationStep == .setup {
+                SSHIdentityMethodPicker(selection: $draft.authentication)
+            } else {
+                authenticationFields
+                identityFields
+            }
+        }
+    }
+
+    private var identityFields: some View {
         SettingsInspectorGroup("凭证标识与默认账号") {
             SettingsInspectorRow("凭证名称（必填）", subtitle: "用于在服务器与跳板通道中快速识别选用") {
                 SettingsTextInput(title: "必填，如 生产通用密钥 / 北京堡垒账号", text: $draft.name, invalid: invalidField == .name)
-                    .frame(width: 218)
+                    .frame(width: existing ? 218 : nil)
             }
             SettingsCardDivider()
             SettingsInspectorRow("默认用户名", subtitle: "选用此凭证时自动带出，单机可按需覆盖") {
                 SettingsTextInput(title: "例如 ubuntu / root / ops", text: $draft.username, monospaced: true, invalid: invalidField == .username)
-                    .frame(width: 218)
+                    .frame(width: existing ? 218 : nil)
             }
         }.disabled(busy)
+    }
 
-        SettingsInspectorGroup("认证方式与安全秘密") {
-            SettingsSegmentedBar(
-                options: [
-                    (label: "SSH 密钥", value: AuthenticationMethod.privateKey),
-                    (label: "账号密码", value: AuthenticationMethod.password),
-                    (label: "SSH 代理", value: AuthenticationMethod.agent)
-                ],
-                selection: $draft.authentication
-            )
+    private var authenticationFields: some View {
+        SettingsInspectorGroup(existing ? "认证方式" : draft.authentication.title) {
+            if existing {
+                SettingsSegmentedBar(
+                    options: [
+                        (label: "SSH 密钥", value: AuthenticationMethod.privateKey),
+                        (label: "账号密码", value: AuthenticationMethod.password),
+                        (label: "SSH 代理", value: AuthenticationMethod.agent)
+                    ],
+                    selection: $draft.authentication
+                )
+                SettingsCardDivider()
+            }
             switch draft.authentication {
             case .privateKey: privateKeySection
             case .password: passwordSection
             case .agent:
-                SettingsCardDivider()
                 SSHIdentityAgentRow(identityAgent: $draft.identityAgent)
                 SettingsCardDivider()
-                SSHIdentityCertificateRow(model: model, certificatePath: $draft.certificatePath, certificateBookmarkBase64: $draft.certificateBookmarkBase64)
-                SettingsNote(text: "支持系统 ssh-agent、1Password、Secretive 与 FIDO2 sk-* 硬件代理认证。", icon: "terminal")
+                if existing {
+                    certificateRow
+                    SettingsNote(text: "支持系统 ssh-agent、1Password、Secretive 与 FIDO2 sk-* 硬件代理认证。", icon: "terminal")
+                } else {
+                    DisclosureGroup("SSH 证书（选填）", isExpanded: $credentialOptionsExpanded) { certificateRow.padding(.top, 8) }
+                }
             }
         }.disabled(busy)
-
-        if existing && (usage.servers > 0 || usage.jumpChannels > 0) {
-            SettingsCallout(
-                text: "当前已关联 \(usage.servers) 台服务器与 \(usage.jumpChannels) 条跳板通道。保存后绑定对象下次连接自动生效。",
-                icon: "link", tint: MonitorColor.blue
-            )
-        }
     }
 
     @ViewBuilder
     private var privateKeySection: some View {
-        SettingsCardDivider()
-        HStack(spacing: 6) {
-            Button(action: generateEd25519Key) {
-                HStack(spacing: 4) {
-                    if isGeneratingKey { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: "key.fill").font(.system(size: 10.5, weight: .semibold)) }
-                    Text("生成 Ed25519")
+        SSHIdentityKeyActions(isGenerating: isGeneratingKey, supportsSecureEnclave: model.isDemo || SecureEnclaveKeyManager.shared.isHardwareAvailable,
+                              isCreating: !existing, onGenerate: generateEd25519Key, onGenerateSecureEnclave: generateSecureEnclaveKey,
+                              onImport: chooseLocalPrivateKey)
+        if existing {
+            importOptions
+        } else {
+            DisclosureGroup("密钥与导入选项", isExpanded: $credentialOptionsExpanded) {
+                VStack(alignment: .leading, spacing: 10) {
+                    importOptions
+                    certificateRow
                 }
-            }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize()
-
-            if model.isDemo || SecureEnclaveKeyManager.shared.isHardwareAvailable {
-                Button(action: generateSecureEnclaveKey) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "touchid").font(.system(size: 10.5, weight: .semibold))
-                        Text("安全隔区密钥")
-                    }
-                }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize()
-                .help("在 Apple 安全隔区生成不可导出的 P-256 硬件私钥（Touch ID 签名）")
+                .padding(.top, 8)
             }
+        }
+        privateKeyDetails
+    }
 
-            Button(action: chooseLocalPrivateKey) {
-                HStack(spacing: 4) {
-                    Image(systemName: "folder").font(.system(size: 10.5, weight: .medium))
-                    Text("导入本地私钥…")
-                }
-            }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize()
-            Spacer(minLength: 0)
-        }.padding(.vertical, 3)
-
-        SettingsInspectorRow("导入文件存入钥匙串", subtitle: "开启后沙盒内免磁盘授权即可持久复用") {
+    private var importOptions: some View {
+        SettingsInspectorRow("导入文件存入钥匙串", subtitle: "开启后沙盒内免磁盘授权即可持久复用", inlineInCreation: true) {
             Toggle("导入时拷入钥匙串", isOn: $copyImportedKeyToKeychain).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
+    }
 
+    private var certificateRow: some View {
+        SSHIdentityCertificateRow(model: model, certificatePath: $draft.certificatePath, certificateBookmarkBase64: $draft.certificateBookmarkBase64)
+    }
+
+    @ViewBuilder
+    private var privateKeyDetails: some View {
         if !draft.privateKeyPath.isEmpty || !copyImportedKeyToKeychain {
             SettingsCardDivider()
             SettingsInspectorRow("私钥来源") {
@@ -178,7 +178,7 @@ struct SSHIdentityEditorSheet: View {
                     SettingsTagPill(text: "钥匙串安全托管", tint: MonitorColor.mint)
                 } else {
                     SettingsTextInput(title: "~/.ssh/id_ed25519", text: $draft.privateKeyPath, monospaced: true, invalid: invalidField == .privateKey)
-                        .frame(width: 218)
+                        .frame(width: existing ? 218 : nil)
                 }
             }
         }
@@ -194,17 +194,19 @@ struct SSHIdentityEditorSheet: View {
             )
         }
 
-        SettingsCardDivider()
-        SSHIdentityCertificateRow(model: model, certificatePath: $draft.certificatePath, certificateBookmarkBase64: $draft.certificateBookmarkBase64)
+        if existing {
+            SettingsCardDivider()
+            certificateRow
+        }
 
-        if !draft.usesSecureEnclavePrivateKey {
+        if !draft.usesSecureEnclavePrivateKey && (existing || !draft.privateKeyPath.isEmpty) {
             SettingsCardDivider()
             SettingsInspectorRow(
                 "私钥口令（选填）",
                 subtitle: draft.hasSavedPassphrase && passphrase.isEmpty ? "钥匙串已存口令，留空保持不变" : "仅加密私钥需填写，直接写入钥匙串"
             ) {
                 SettingsPasswordInput(text: $passphrase, placeholder: draft.hasSavedPassphrase ? "已保存口令（留空不修改）" : "无口令请留空")
-                    .frame(width: 218)
+                    .frame(width: existing ? 218 : nil)
             }
         }
 
@@ -216,7 +218,6 @@ struct SSHIdentityEditorSheet: View {
 
     @ViewBuilder
     private var passwordSection: some View {
-        SettingsCardDivider()
         SettingsInspectorRow(
             "登录密码",
             subtitle: draft.hasSavedPassword && password.isEmpty ? "钥匙串已存密码，留空保持不变" : "保存时直接加密写入 macOS 钥匙串"
@@ -225,23 +226,31 @@ struct SSHIdentityEditorSheet: View {
                 text: $password,
                 placeholder: draft.hasSavedPassword ? "已保存密码（输入新密码可覆盖）" : "输入 SSH 登录密码",
                 invalid: invalidField == .password
-            ).frame(width: 218)
+            ).frame(width: existing ? 218 : nil)
         }
-        SettingsNote(text: "密码仅存储在 macOS 钥匙串（ThisDeviceOnly），绝不写入明文配置或导出备份。", icon: "lock.shield")
+        if existing {
+            SettingsNote(text: "密码仅存储在 macOS 钥匙串（ThisDeviceOnly），绝不写入明文配置或导出备份。", icon: "lock.shield")
+        }
+    }
+
+    private var creationActions: some View {
+        SettingsCreationActions(
+            step: creationStep, canContinue: true, busy: busy, validation: validation,
+            onCancel: handleClose,
+            onBack: { validation = nil; invalidField = nil; creationStep = .setup },
+            onContinue: { creationStep = .finish }
+        ) {
+            Button("创建凭证", action: save)
+                .buttonStyle(SettingsPrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(busy)
+        }
     }
 
     private var footerBar: some View {
         VStack(spacing: 0) {
             if let validation {
-                HStack(spacing: 7) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(MonitorColor.copper)
-                    Text(validation).font(.system(size: 11.5, weight: .medium)).foregroundStyle(MonitorColor.copper)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 18).padding(.vertical, 8).background(MonitorColor.copper.opacity(0.09))
-                .overlay(alignment: .top) { Rectangle().fill(MonitorColor.copper.opacity(0.25)).frame(height: 1) }
+                SettingsFormValidation(message: validation)
             }
-            HStack(spacing: 8) {
+            SettingsFooterBar {
                 if existing, (onRequestDelete != nil || onRequestClearSecrets != nil) {
                     Menu {
                         if let onRequestClearSecrets, (draft.hasSavedPassword || draft.hasSavedPassphrase) {
@@ -254,14 +263,11 @@ struct SSHIdentityEditorSheet: View {
                     .menuStyle(.borderedButton).controlSize(.regular).fixedSize().disabled(busy)
                 }
                 Spacer(minLength: 8)
-                Button("取消", action: handleClose).controlSize(.regular).fixedSize().disabled(busy)
-                Button(existing ? "保存修改" : "创建凭证", action: save)
+                Button("取消", action: handleClose).buttonStyle(SettingsNeutralButtonStyle()).fixedSize().disabled(busy)
+                Button("保存修改", action: save)
                     .buttonStyle(SettingsPrimaryButtonStyle()).keyboardShortcut(.defaultAction).fixedSize().disabled(busy)
             }
-            .padding(.horizontal, 18).frame(height: 48).background(SettingsPalette.toolbar)
-            .overlay(alignment: .top) { Rectangle().fill(SettingsPalette.divider).frame(height: 1) }
         }
-        .onChange(of: draft.name) { _, _ in if invalidField == .name { validation = nil; invalidField = nil } }
     }
 
     private func generateEd25519Key() {

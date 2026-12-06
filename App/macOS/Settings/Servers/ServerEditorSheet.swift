@@ -25,6 +25,7 @@ struct ServerEditorSheet: View {
     @State private var newIdentityName = ""
     @State private var restoreAtLaunch: Bool
     @State private var advancedExpanded = false
+    @State private var creationStep = SettingsCreationStep.setup
     @State private var nestedJumpSheet: NestedJumpSheetItem?
     @State private var pendingSavedJumpChannel: SSHJumpChannel?
     @State private var validation: String?
@@ -46,22 +47,6 @@ struct ServerEditorSheet: View {
         self.onRequestDeleteServer = onRequestDeleteServer
         self._draft = State(initialValue: Self.makeInitialDraft(for: model))
         self._restoreAtLaunch = State(initialValue: model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false)
-    }
-
-    static func makeInitialDraft(for model: AppModel) -> ServerDefinition {
-        if let existing = model.selectedServer { return existing }
-        var fresh = ServerDefinition(authentication: .password, usesSSHConfig: false)
-        if let peerID = model.pendingPeerNodeIDForNewServer {
-            fresh.peerNodeID = peerID; fresh.isPeerSelfHost = false; fresh.usesSSHConfig = false
-        }
-        if let firstIdentity = model.identities.first {
-            fresh.identityID = firstIdentity.id; fresh.authentication = firstIdentity.authentication
-            fresh.privateKeyPath = firstIdentity.privateKeyPath
-            fresh.privateKeyBookmarkBase64 = firstIdentity.privateKeyBookmarkBase64
-            let defaultUser = firstIdentity.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !defaultUser.isEmpty { fresh.username = defaultUser }
-        }
-        return fresh
     }
 
     private var editingExisting: Bool { model.selectedServer != nil }
@@ -121,7 +106,8 @@ struct ServerEditorSheet: View {
     var body: some View {
         SettingsModalSheet(
             title: editingExisting ? cleanLabel(model.selectedServer?.displayName ?? draft.displayName) : "添加服务器",
-            width: 560,
+            creationIcon: editingExisting ? nil : "server.rack",
+            creationStep: editingExisting ? nil : creationStep,
             onClose: { clearSecrets(); onClose() }
         ) {
             if editingExisting {
@@ -131,41 +117,17 @@ struct ServerEditorSheet: View {
             }
         } content: {
             if editingExisting {
-                SettingsSegmentedBar(
-                    options: [
-                        (label: "连接与认证", value: InspectorTab.connection),
-                        (label: "单机面板", value: InspectorTab.panel),
-                        (label: "安全与诊断", value: InspectorTab.security)
-                    ],
-                    selection: inspectorTabBinding
-                )
-            }
-
-            switch activeInspectorTab {
-            case .connection:
+                ServerEditorInspectorPage(
+                    model: model, tab: inspectorTabBinding, draft: preparedDraft,
+                    busy: busy, hasTypedPassword: !password.isEmpty, onRequestResetTrust: onRequestResetTrust,
+                    onRequestForgetCredentials: onRequestForgetCredentials, onRequestDeleteServer: onRequestDeleteServer
+                ) { connectionTabContent }
+            } else {
+                SettingsCreationProgress(first: "连接目标", second: "认证与保存", step: creationStep)
                 connectionTabContent
-            case .panel:
-                if editingExisting { ServerInspectorPanelSection(model: model) }
-            case .security:
-                VStack(alignment: .leading, spacing: 12) {
-                    if editingExisting && model.hostKeyChanged && !isPeerSelf {
-                        ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
-                    }
-                    ServerInspectorSecuritySection(
-                        model: model, draft: preparedDraft, editingExisting: editingExisting,
-                        busy: busy, hasTypedPassword: !password.isEmpty,
-                        onRequestResetTrust: onRequestResetTrust,
-                        onRequestForgetCredentials: onRequestForgetCredentials,
-                        onRequestDeleteServer: onRequestDeleteServer
-                    )
-                }
             }
         } footer: {
-            ServerEditorFooterBar(
-                model: model, editingExisting: editingExisting, isSelectedServerOnline: isSelectedServerOnline,
-                isDraftDirty: isDraftDirty, busy: busy, validation: validation, saveFeedback: saveFeedback,
-                onSaveOnly: { save(connect: false) }, onSaveAndConnect: { save(connect: true) }
-            )
+            footerBar
         }
         .sheet(item: $nestedJumpSheet) { item in
             SSHJumpChannelEditorSheet(
@@ -221,49 +183,84 @@ struct ServerEditorSheet: View {
         }
     }
 
-    private var connectionTabContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if editingExisting && model.hostKeyChanged && !isPeerSelf {
-                ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
+    @ViewBuilder private var connectionTabContent: some View {
+        if editingExisting && model.hostKeyChanged && !isPeerSelf {
+            ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
+        }
+        if isPeerSelf, let peerID = draft.peerNodeID {
+            ServerPeerSelfInspectorCard(model: model, peerID: peerID, name: $draft.name)
+        } else if editingExisting || creationStep == .setup {
+            ServerInspectorRouteSection(
+                model: model, draft: $draft, password: password, invalidInput: invalidInput, pendingJumpChannel: pendingSavedJumpChannel,
+                onCreateJumpChannel: { openJumpEditor(SSHJumpChannel()) }, onEditJumpChannel: openJumpEditor
+            )
+        }
+        if !editingExisting && creationStep == .finish {
+            let server = preparedDraft
+            let jump = model.jumpChannel(for: draft) ?? pendingSavedJumpChannel.flatMap { $0.id == draft.jumpChannelID ? $0 : nil }
+            let peer = server.peerNodeID.flatMap { model.meshController.peer(for: $0)?.node.displayName }
+            let hop = [peer, jump?.displayName].compactMap { $0 }.joined(separator: " → ")
+            SettingsConnectionReceipt(host: server.usesPeerHostSSH || isPeerSelf ? (peer ?? server.host) : server.host,
+                                      port: server.port, hop: hop.isEmpty || server.usesPeerHostSSH || isPeerSelf ? nil : hop, symbol: "server.rack")
+            if !isPeerSelf {
+                authentication
+                ServerCreationDiagnostics(model: model, draft: server, password: password, passphrase: passphrase,
+                                          onEditMiddleHop: jump.map { channel in { openJumpEditor(channel) } })
             }
-            if isPeerSelf, let peerID = draft.peerNodeID {
-                ServerPeerSelfInspectorCard(model: model, peerID: peerID, name: $draft.name)
-            } else {
-                ServerInspectorRouteSection(
-                    model: model, draft: $draft, password: password, invalidInput: invalidInput,
-                    pendingJumpChannel: pendingSavedJumpChannel,
-                    onCreateJumpChannel: { nestedJumpSheet = NestedJumpSheetItem(channel: SSHJumpChannel()) },
-                    onEditJumpChannel: { channel in nestedJumpSheet = NestedJumpSheetItem(channel: channel) }
-                )
-                ServerInspectorAuthSection(
-                    model: model, draft: $draft, password: $password, passphrase: $passphrase,
-                    rememberPassword: $rememberPassword, saveAsIdentity: $saveAsIdentity,
-                    newIdentityName: $newIdentityName, editingExisting: editingExisting,
-                    invalidField: invalidSelectorField,
-                    onDeployPublicKey: { pubKey in
-                        try await model.deploySSHPublicKey(
-                            draft: preparedDraft, publicKey: pubKey, password: password.isEmpty ? nil : password
-                        )
-                    }
-                )
+            if !model.diagnostic.isEmpty {
+                SettingsDiagnosticView(title: model.connectionMessage, detail: model.diagnostic)
             }
+        }
+        if editingExisting && !isPeerSelf { authentication }
+        if editingExisting || creationStep == .setup {
             ServerInspectorAdvancedSection(
                 model: model, draft: $draft, restoreAtLaunch: $restoreAtLaunch,
                 isExpanded: $advancedExpanded, editingExisting: editingExisting, invalidInput: invalidInput
             )
-            if !model.credentialMessage.isEmpty {
-                SettingsCallout(text: model.credentialMessage, icon: "key.fill", tint: MonitorColor.mint)
-            }
-            if !model.diagnostic.isEmpty && !editingExisting {
-                SettingsDiagnosticView(title: model.connectionMessage, detail: model.diagnostic)
-            }
         }
+        if !model.credentialMessage.isEmpty {
+            SettingsCallout(text: model.credentialMessage, icon: "key.fill", tint: MonitorColor.mint)
+        }
+    }
+
+    private var authentication: some View {
+        ServerInspectorAuthSection(
+            model: model, draft: $draft, password: $password, passphrase: $passphrase,
+            rememberPassword: $rememberPassword, saveAsIdentity: $saveAsIdentity,
+            newIdentityName: $newIdentityName, editingExisting: editingExisting, invalidField: invalidSelectorField,
+            onDeployPublicKey: { publicKey in
+                try await model.deploySSHPublicKey(draft: preparedDraft, publicKey: publicKey, password: password.isEmpty ? nil : password)
+            }
+        )
+    }
+
+    private var footerBar: some View {
+        ServerEditorFooterBar(
+            model: model, editingExisting: editingExisting, isSelectedServerOnline: isSelectedServerOnline,
+            isDraftDirty: isDraftDirty, busy: busy, validation: validation, saveFeedback: saveFeedback,
+            creationStep: creationStep, canContinue: isPeerSelf || !preparedDraft.host.isEmpty,
+            onCancel: { clearSecrets(); onClose() },
+            onStepChange: { step in if step == .setup { validation = nil; creationStep = .setup } else { advanceCreation() } },
+            onSaveOnly: { save(connect: false) }, onSaveAndConnect: { save(connect: true) }
+        )
+    }
+
+    private func advanceCreation() {
+        let server = preparedDraft
+        if let issue = SettingsConnectionEndpointIssue(host: server.host, port: server.port, requiresHost: !isPeerSelf && !server.usesPeerHostSSH) {
+            validation = issue.message; invalidInput = issue == .host ? .host : .port; return
+        }
+        validation = nil; invalidInput = nil; creationStep = .finish
+    }
+
+    private func openJumpEditor(_ channel: SSHJumpChannel) {
+        nestedJumpSheet = NestedJumpSheetItem(channel: channel)
     }
 
     private func loadDraft() {
         clearSecrets()
         saveAsIdentity = false; newIdentityName = ""; pendingSavedJumpChannel = nil
-        validation = nil; invalidInput = nil; invalidSelectorField = nil; advancedExpanded = false
+        validation = nil; invalidInput = nil; invalidSelectorField = nil; advancedExpanded = false; creationStep = .setup
         switch saveFeedback { case .saving: break; default: saveFeedback = .idle }
         draft = Self.makeInitialDraft(for: model)
         restoreAtLaunch = model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false
@@ -290,11 +287,11 @@ struct ServerEditorSheet: View {
             ensureConnectionTab(); validation = err
             if (!server.isPeerSelfHost && !server.usesPeerHostSSH && server.host.isEmpty) || server.host.hasPrefix("-")
                 || server.host.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "\0" }) {
-                invalidInput = .host
+                invalidInput = .host; creationStep = .setup
             } else if !(1...65535).contains(server.port) {
-                invalidInput = .port
+                invalidInput = .port; creationStep = .setup
             } else if !(5...300).contains(server.connectionTimeoutSeconds) {
-                invalidInput = .timeout; advancedExpanded = true
+                invalidInput = .timeout; advancedExpanded = true; creationStep = .setup
             } else if err.contains("用户名") {
                 invalidInput = .username; invalidSelectorField = .username
             } else {
@@ -304,7 +301,7 @@ struct ServerEditorSheet: View {
         }
 
         if let forwardError = server.portForwards.first(where: { $0.enabled && $0.validationMessage != nil })?.validationMessage {
-            ensureConnectionTab(); advancedExpanded = true
+            ensureConnectionTab(); advancedExpanded = true; creationStep = .setup
             validation = "端口转发规则无效：\(forwardError)"; return
         }
 

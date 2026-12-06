@@ -27,18 +27,11 @@ final class MonitorDockSession {
         }
     }
     var lastAdvance: TimeInterval = 0
-    var query = "" { didSet { changedFilter?() } }
-    var alertsOnly = false { didSet { changedFilter?() } }
-    var staleRefreshToken: Int = 0 {
-        didSet {
-            if oldValue != staleRefreshToken, alertsOnly {
-                changedFilter?()
-            }
-        }
-    }
+    var query = ""
+    var alertsOnly = false
+    var staleRefreshToken = 0
     var workspaceExpanded: Bool { terminalExpanded || sftpExpanded }
     @ObservationIgnored var resetDockPosition: (() -> Void)?
-    @ObservationIgnored var changedFilter: (() -> Void)?
     var visibleServers: [ServerDefinition] {
         if alertsOnly { _ = staleRefreshToken }
         return model.orderedDockServers.filter { server in
@@ -93,11 +86,10 @@ final class MonitorDockSession {
 
     func interactionClockReset() { interaction.resetClock(now: now); publish() }
 
-    func hover(_ id: UUID, entered: Bool) {
-        guard preferences.hoverPreview else { return }
-        if workspaceExpanded { return }
-        refreshTerminalFocus()
-        interaction.hover(id, entered: entered, now: now); publish()
+    func hoverServer(_ id: UUID, entered: Bool) {
+        guard preferences.hoverPreview, !workspaceExpanded else { return }
+        interaction.hover(id, entered: entered, now: now, delay: 0.12)
+        publish()
     }
 
     func refreshTerminalFocus() { interaction.setTerminalInputFocused(terminalInputIsFocused?() ?? false, now: now) }
@@ -152,12 +144,6 @@ final class MonitorDockSession {
     func setMenuOpen(_ value: Bool) { interaction.setMenuOpen(value, now: now); publish() }
     func drag(_ value: Bool, dismissPreview: Bool = true) { interaction.setDragging(value, now: now, dismissPreview: dismissPreview); publish() }
 
-    func toggleExpanded() {
-        if let id = previewID { interaction.choose(id, hold: false, now: now) }
-        dismiss(); query = ""; alertsOnly = false
-        model.updateDockPreferences { $0.expanded.toggle(); $0.selectedHostID = interaction.currentID }
-    }
-
     func detach(_ id: UUID) {
         let expandTerminal = (terminalExpanded && previewID == id) || terminalOpenHostIDs.contains(id)
         let expandSFTP = (sftpExpanded && previewID == id) || sftpOpenHostIDs.contains(id)
@@ -170,10 +156,6 @@ final class MonitorDockSession {
     }
     func addServer() { model.selectServer(nil); model.openSettings?() }
     func showSettings() { model.showGlobalSettings(page: .strip); model.openSettings?() }
-    func showAlerts() {
-        dismiss(); query = ""; alertsOnly = true
-        model.updateDockPreferences { $0.expanded = true }
-    }
     func isAlert(_ id: UUID, at date: Date = .now) -> Bool {
         guard let state = model.states[id] else { return false }
         return !state.alertMessage.isEmpty || (state.isMonitoring && state.isStale(at: date))

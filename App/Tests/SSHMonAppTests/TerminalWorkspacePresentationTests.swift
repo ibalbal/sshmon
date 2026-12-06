@@ -34,7 +34,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let a = model.servers[0].id, b = model.servers[1].id
         let monitorGeneration = model.states[a]!.connectionGeneration
 
@@ -105,7 +105,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
         defer { dock.shutdown() }
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let a = model.servers[0].id, b = model.servers[1].id
         dock.session.open(a)
         try await settle(dock.presentation)
@@ -121,7 +121,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertEqual(dock.preview.frame.minX, topLeft.x, accuracy: 1)
         dock.resetPreviewPosition()
         try await settle(dock.presentation)
-        let expected = MonitorDockLayout.previewFrame(anchor: dock.panel.frame, size: dock.preview.frame.size,
+        let expected = MonitorDockLayout.previewFrame(anchor: dock.edge.drawerFrame, size: dock.preview.frame.size,
             screens: MonitorScreenGeometry.visibleFrames)
         XCTAssertEqual(dock.preview.frame, expected)
         await model.shutdown()
@@ -132,7 +132,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let id = model.servers[0].id
 
         // Monitor-only floating preview auto-dismisses when switching to another app.
@@ -168,7 +168,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let a = model.servers[0].id
         let b = model.servers[1].id
 
@@ -340,7 +340,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let id = model.servers[0].id
         dock.openTerminal(for: id)
         let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
@@ -386,7 +386,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
         defer { dock.shutdown() }
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let id = model.servers[0].id
         dock.session.open(id)
 

@@ -58,8 +58,8 @@ struct LinkTopologyView: View {
                         }.foregroundStyle(MonitorColor.secondary)
                     }.buttonStyle(.plain).fixedSize()
                 }
-                if isTesting {
-                    Button { onCancelProbe?() } label: {
+                if isTesting, let onCancelProbe {
+                    Button(action: onCancelProbe) {
                         HStack(spacing: 4) { ProgressView().controlSize(.mini); Text("取消") }
                     }.buttonStyle(SettingsNeutralButtonStyle(compact: true)).fixedSize()
                 } else if let onRunProbe {
@@ -302,46 +302,3 @@ struct LinkTopologyView: View {
 }
 
 /// Ready-to-mount stateful topology + probe card for `ServerEditorSheet` in Wave 2 integration.
-struct ServerLinkTopologySection: View {
-    var model: AppModel
-    let draft: ServerDefinition
-    var password: String = ""
-    var onEditMiddleHop: (() -> Void)? = nil
-
-    @State private var isTesting = false
-    @State private var report: SSHConnectionProbeReport?
-    @State private var errorMessage: String?
-    @State private var probeTask: Task<Void, Never>?
-
-    var body: some View {
-        let liveRTT = model.states[draft.id]?.liveRTTMillis
-        let graph = model.buildServerTopology(draft: draft, report: report, isTesting: isTesting, liveRTTMillis: liveRTT)
-        return LinkTopologyView(mode: .inlineRoute(
-            nodes: graph.nodes, edges: graph.edges, isTesting: isTesting, liveRTTMillis: liveRTT,
-            report: report, errorMessage: errorMessage, onRunProbe: runProbe, onCancelProbe: cancelProbe,
-            onEditMiddleHop: (draft.jumpChannelID != nil || draft.peerNodeID != nil) ? onEditMiddleHop : nil
-        ))
-        .onChange(of: draft.id) { _, _ in cancelProbe(); report = nil; errorMessage = nil }
-        .onChange(of: draft.host) { _, _ in if !isTesting { report = nil; errorMessage = nil } }
-        .onChange(of: draft.jumpChannelID) { _, _ in if !isTesting { report = nil; errorMessage = nil } }
-        .onDisappear { cancelProbe() }
-    }
-
-    private func runProbe() {
-        probeTask?.cancel(); isTesting = true; errorMessage = nil
-        let targetDraft = draft; let pw = password.isEmpty ? nil : password
-        probeTask = Task {
-            do {
-                let res = try await model.testServerConnection(draft: targetDraft, password: pw)
-                if !Task.isCancelled { report = res; isTesting = false }
-            } catch {
-                if !Task.isCancelled { errorMessage = SSHOutputSanitizer.clean(error.localizedDescription); isTesting = false }
-            }
-        }
-    }
-
-    private func cancelProbe() {
-        probeTask?.cancel(); probeTask = nil
-        model.presenter.cancel(hostID: draft.id); isTesting = false
-    }
-}

@@ -55,6 +55,11 @@ enum SSHMonCLIRenderer {
 
     static func renderSettingsGallery(to directory: URL) {
         _ = NSApplication.shared
+        if let index = CommandLine.arguments.firstIndex(of: "--language"),
+           index + 1 < CommandLine.arguments.count,
+           let language = AppLanguage(storageValue: CommandLine.arguments[index + 1]) {
+            AppLanguageStore.shared.set(language)
+        }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let model = AppModel(isDemo: true)
         let rect = NSRect(x: 0, y: 0, width: 860, height: 660)
@@ -73,6 +78,7 @@ enum SSHMonCLIRenderer {
             ("01-fleet-dark", .dark, { model.selectServer(model.servers.first?.id) }),
             ("02-fleet-light", .light, { model.selectServer(model.servers.first?.id) }),
             ("03-add-server-dark", .dark, { model.selectServer(nil) }),
+            ("03-add-server-light", .light, { model.selectServer(nil) }),
             ("04-host-panel-dark", .dark, { if let id = model.servers.first?.id { model.showPanelSettings(for: id) } }),
             ("05-mesh-dark", .dark, { model.settingsRoute = .mesh }),
             ("06-mesh-light", .light, { model.settingsRoute = .mesh }),
@@ -97,20 +103,24 @@ enum SSHMonCLIRenderer {
             ("10-alerts-history-dark", .dark, { model.showGlobalSettings(page: .monitoring) }),
             ("11-system-sync-dark", .dark, { model.showGlobalSettings(page: .system) })
         ]
-        for (name, scheme, configure) in pages {
+
+        func capture(_ view: some View, name: String, scheme: ColorScheme, width: CGFloat = 860) {
             model.updateAppAppearance(scheme == .dark ? .dark : .light)
-            configure()
             let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            let bounds = NSRect(origin: .zero, size: NSSize(width: width, height: rect.height))
+            window.setContentSize(bounds.size)
             window.appearance = appearance
             let hosting = NSHostingView(
-                rootView: SettingsView(model: model)
+                rootView: view
                     .ignoresSafeArea(.container, edges: .top)
                     .environment(\.colorScheme, scheme)
+                    .withAppLanguageEnvironment()
             )
             hosting.safeAreaRegions = []
             hosting.appearance = appearance
-            hosting.frame = rect
+            hosting.frame = bounds
             window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.08))
             hosting.layoutSubtreeIfNeeded()
             if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
@@ -120,9 +130,65 @@ enum SSHMonCLIRenderer {
                 }
             }
         }
+
+        for (name, scheme, configure) in pages {
+            configure()
+            capture(SettingsView(model: model), name: name, scheme: scheme)
+        }
+
+        func editorPreview(_ editor: some View) -> some View {
+            ZStack {
+                SettingsView(model: model)
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: SettingsMetrics.sidebarWidth)
+                    editor
+                }
+            }
+            .tint(MonitorColor.mint)
+        }
+
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            model.settingsRoute = .identities
+            capture(editorPreview(SSHIdentityEditorSheet(model: model, onClose: {})),
+                    name: "12-create-identity-\(suffix)", scheme: scheme)
+            model.settingsRoute = .channels
+            capture(editorPreview(SSHJumpChannelEditorSheet(model: model, onClose: {})),
+                    name: "13-create-jump-\(suffix)", scheme: scheme)
+        }
+
+        model.selectServer(nil)
+        capture(SettingsView(model: model), name: "03-add-server-narrow", scheme: .dark, width: 780)
+
+        model.selectServer(model.servers.first?.id)
+        capture(SettingsView(model: model), name: "14-fleet-narrow", scheme: .light, width: 780)
+        model.settingsRoute = .identities
+        capture(SettingsView(model: model), name: "15-identities-narrow-list", scheme: .dark, width: 780)
+        if let id = model.identities.first?.id {
+            model.showSettingsResource(.identity(id))
+            capture(SettingsView(model: model), name: "16-identities-narrow-detail", scheme: .dark, width: 780)
+        }
+        model.settingsRoute = .channels
+        capture(SettingsView(model: model), name: "17-channels-narrow-list", scheme: .light, width: 780)
+
+        let dockSession = MonitorDockSession(model: model)
+        dockSession.configure(ids: model.servers.map(\.id), preferences: model.dockPreferences)
+        let edge = MonitorEdgeDockPresentation()
+        for (name, expanded) in [("18-server-sidebar-handle", false), ("19-server-sidebar-expanded", true)] {
+            edge.expanded = expanded
+            edge.mountsDrawer = expanded
+            let size = expanded ? CGSize(width: edge.drawerSize.width + edge.handleSize.width, height: edge.drawerSize.height) : edge.handleSize
+            capture(
+                ZStack(alignment: .trailing) {
+                    SettingsPalette.sidebar
+                    MonitorEdgeDockSurface(model: model, session: dockSession, presentation: edge, onReveal: {}, onCollapse: {})
+                        .frame(width: size.width, height: size.height)
+                },
+                name: name, scheme: .dark, width: 540
+            )
+        }
     }
 
-    private static func populateDemoIdentitiesAndChannels(on model: AppModel) {
+    static func populateDemoIdentitiesAndChannels(on model: AppModel) {
         guard model.identities.isEmpty, model.jumpChannels.isEmpty else { return }
 
         let prodKeyID = UUID(uuidString: "10000000-0000-0000-0000-000000000001") ?? UUID()

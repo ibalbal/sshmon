@@ -38,12 +38,11 @@ extension AppModel {
     var forgetCredentials: ((ServerDefinition) -> Void)? { { [weak self] in self?.forget(for: $0) } }
 
     func showInitialPanels() {
-        for id in detachedHostIDs { panels[id]?.show() }
         if servers.isEmpty { openSettings?() }
         if stripVisible { showStrip() }
         refreshDetailVisibility()
         if !isDemo {
-            GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
+            GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleServerSidebar() }
             GlobalHotKeyCenter.shared.setEnabled(globalHotKeyEnabled)
             installMeshServerSyncHooksIfNeeded()
             meshController.bootstrapIfAvailable()
@@ -64,24 +63,16 @@ extension AppModel {
         guard !isDemo else { return }
         globalHotKeyEnabled = enabled
         defaults.set(enabled, forKey: "shortcut.toggle-workspace.enabled.v1")
-        GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleWorkspaceVisibility() }
+        GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleServerSidebar() }
         GlobalHotKeyCenter.shared.setEnabled(enabled)
     }
 
-    func toggleWorkspaceVisibility() {
-        let anyDetachedVisible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
-        if stripVisible || anyDetachedVisible {
-            if stripVisible {
-                stripVisible = false
-                if !isDemo { defaults.set(false, forKey: "strip.visible.v1") }
-                strip?.hide()
-            }
-            for id in detachedHostIDs { panels[id]?.hide() }
-            refreshDetailVisibility()
+    func toggleServerSidebar() {
+        if let strip, strip.edge.drawerOpen {
+            strip.edge.retract(suppressHover: true)
         } else {
-            showDock()
-            for id in detachedHostIDs { panels[id]?.show() }
-            refreshDetailVisibility()
+            showSidebarHandle()
+            strip?.revealDrawer(focus: true)
         }
     }
 
@@ -236,7 +227,7 @@ extension AppModel {
     }
 
     func toggleAllPanels() {
-        guard !detachedHostIDs.isEmpty else { showDock(); return }
+        guard !detachedHostIDs.isEmpty else { return }
         let visible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
         for id in detachedHostIDs {
             if visible { panels[id]?.hide() } else { panels[id]?.show() }
@@ -253,7 +244,7 @@ extension AppModel {
     func resetAllPositions() {
         restoreInteraction()
         for panel in panels.values { panel.resetPosition(show: false) }
-        showDock()
+        showSidebarHandle()
         strip?.resetPreviewPosition()
         strip?.resetPosition()
     }
@@ -344,7 +335,7 @@ extension AppModel {
         }
     }
 
-    func showDock(focus id: UUID? = nil) {
+    func showSidebarHandle(focus id: UUID? = nil) {
         if let id { updateDockPreferences { $0.selectedHostID = id } }
         stripVisible = true
         if !isDemo { defaults.set(true, forKey: "strip.visible.v1") }
@@ -356,7 +347,7 @@ extension AppModel {
         for panel in panels.values { panel.hide() }
         detachedHostIDs.removeAll()
         persistDetachedPanels()
-        showDock()
+        showSidebarHandle()
         refreshDetailVisibility()
     }
 

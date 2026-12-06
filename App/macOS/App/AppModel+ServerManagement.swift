@@ -21,7 +21,7 @@ extension AppModel {
             pendingPasswordsRevision &+= 1
         }
         connections[id]?.connect(automatic: automatic, password: submission)
-        if !automatic && reveal { showDock(focus: id) }
+        if !automatic && reveal { showSidebarHandle(focus: id) }
         notifyLowFrequencyStateChanged()
     }
 
@@ -70,7 +70,7 @@ extension AppModel {
             persist()
             isUpdatingServers = false
             meshController.notifyServerStateChanged()
-            if reveal { showDock(focus: server.id) }
+            if reveal { showSidebarHandle(focus: server.id) }
             if connect { start(server.id) }
         }
     }

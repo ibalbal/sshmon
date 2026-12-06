@@ -11,7 +11,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let hostID = model.servers[0].id
 
         // 1. Hover/open Server Info only (320 pt floating preview)
@@ -155,7 +155,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let hostID = model.servers[0].id
         let state = try XCTUnwrap(model.states[hostID])
 
@@ -188,7 +188,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)
@@ -282,7 +282,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)

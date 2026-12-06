@@ -54,6 +54,7 @@ struct SettingsSegmentedBar<Value: Hashable>: View {
     private let items: [(labelText: Text, value: Value)]
     @Binding var selection: Value
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.settingsCreationLayout) private var layout
 
     init(options: [(label: LocalizedStringKey, value: Value)], selection: Binding<Value>) {
         self.items = options.map { (labelText: Text($0.label), value: $0.value) }
@@ -90,7 +91,7 @@ struct SettingsSegmentedBar<Value: Hashable>: View {
             }
         }
         .padding(2.5)
-        .frame(height: SettingsMetrics.fieldHeight)
+        .frame(height: layout.isForm ? 31 : SettingsMetrics.fieldHeight)
         .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)

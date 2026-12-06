@@ -22,6 +22,7 @@ struct SSHIdentitiesView: View {
     @State private var filter: IdentityFilter = .all
     @State private var searchQuery = ""
     @State private var selectedIdentityID: UUID?
+    @State private var showingDetail = false
     @State private var editingIdentity = SSHIdentityProfile()
     @State private var editorPresented = false
     @State private var deletingIdentity: SSHIdentityProfile?
@@ -58,19 +59,23 @@ struct SSHIdentitiesView: View {
 
     var body: some View {
         ZStack {
-            if model.identities.isEmpty {
-                SSHIdentitiesEmptyView(
-                    bannerMessage: model.identityBannerMessage,
-                    extractableCount: extractableCandidates.count,
-                    busy: busy,
-                    onCreate: openCreateSheet,
-                    onImport: importLocalKeyDirectly,
-                    onExtract: extractFromExistingHosts,
-                    onDismissBanner: { model.identityBannerMessage = "" }
-                )
-            } else {
-                masterDetailCanvas
+            Group {
+                if model.identities.isEmpty {
+                    SSHIdentitiesEmptyView(
+                        bannerMessage: model.identityBannerMessage,
+                        extractableCount: extractableCandidates.count,
+                        busy: busy,
+                        onCreate: openCreateSheet,
+                        onImport: importLocalKeyDirectly,
+                        onExtract: extractFromExistingHosts,
+                        onDismissBanner: { model.identityBannerMessage = "" }
+                    )
+                } else {
+                    masterDetailCanvas
+                }
             }
+            .disabled(editorPresented)
+            .accessibilityHidden(editorPresented)
 
             if editorPresented {
                 SSHIdentityEditorSheet(
@@ -78,7 +83,9 @@ struct SSHIdentitiesView: View {
                     initialIdentity: editingIdentity,
                     onClose: { editorPresented = false },
                     onSaved: { saved in
+                        if !filteredIdentities.contains(where: { $0.id == saved.id }) { resetFilter() }
                         selectedIdentityID = saved.id
+                        showingDetail = true
                         editorPresented = false
                     },
                     onRequestDelete: { deletingIdentity = $0 },
@@ -89,6 +96,14 @@ struct SSHIdentitiesView: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: editorPresented)
         .onAppear { syncSelection() }
+        .onChange(of: model.settingsResourceTarget, initial: true) { _, target in
+            guard case .identity(let id) = target else { return }
+            model.settingsResourceTarget = nil
+            guard model.identities.contains(where: { $0.id == id }) else { return }
+            if !filteredIdentities.contains(where: { $0.id == id }) { resetFilter() }
+            selectedIdentityID = id
+            showingDetail = true
+        }
         .onChange(of: filteredIdentities.map(\.id)) { _, _ in syncSelection() }
         .alert(
             "删除身份凭证「\(cleanLabel(deletingIdentity?.displayName ?? ""))」？",
@@ -126,35 +141,32 @@ struct SSHIdentitiesView: View {
     }
 
     private var masterDetailCanvas: some View {
-        HStack(spacing: 0) {
-            SSHIdentitiesIndexRail(
-                identities: filteredIdentities,
-                selectedID: $selectedIdentityID,
-                filter: $filter,
-                searchQuery: $searchQuery,
-                extractableCount: extractableCandidates.count,
-                busy: busy,
-                usageCount: { id in
-                    let counts = model.identityUsageCounts(id)
-                    return counts.servers + counts.jumpChannels
-                },
-                onCreate: openCreateSheet,
-                onImport: importLocalKeyDirectly,
-                onExtract: extractFromExistingHosts,
-                onResetFilter: resetFilter,
-                onEdit: openEditSheet,
-                onCopyPublicKey: copyPublicKey,
-                onRequestClearSecrets: { clearingSecretsIdentity = $0 },
-                onRequestDelete: { deletingIdentity = $0 }
-            )
-
-            Rectangle()
-                .fill(SettingsPalette.divider)
-                .frame(width: 1)
-
-            detailPane
+        VStack(spacing: 0) {
+            SettingsResourceHeader(title: "身份凭证", count: model.identities.count) {
+                Button("导入本地密钥…", action: importLocalKeyDirectly)
+                    .buttonStyle(SettingsNeutralButtonStyle())
+                    .fixedSize()
+                    .disabled(busy)
+                SettingsResourceAddButton(title: "新建身份凭证", busy: busy, action: openCreateSheet)
+            }
+            Divider()
+            SettingsResourceBrowser(showingDetail: $showingDetail, hasSelection: selectedIdentity != nil) {
+                SSHIdentitiesIndexRail(
+                    identities: filteredIdentities, selectedID: selectedIdentityID, filter: $filter, searchQuery: $searchQuery,
+                    extractableCount: extractableCandidates.count, busy: busy,
+                    usageCount: { id in
+                        let counts = model.identityUsageCounts(id)
+                        return counts.servers + counts.jumpChannels
+                    },
+                    onExtract: extractFromExistingHosts, onResetFilter: resetFilter,
+                    onSelect: { selectedIdentityID = $0; showingDetail = true },
+                    onEdit: openEditSheet, onCopyPublicKey: copyPublicKey,
+                    onRequestClearSecrets: { clearingSecretsIdentity = $0 }, onRequestDelete: { deletingIdentity = $0 }
+                )
+            } detail: {
+                detailPane
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -178,12 +190,10 @@ struct SSHIdentitiesView: View {
                 onCopyFingerprint: { copyFingerprint($0, for: item.id) },
                 onRequestClearSecrets: { clearingSecretsIdentity = item },
                 onRequestDelete: { deletingIdentity = item },
-                onSelectServer: { serverID in
-                    model.selectServer(serverID)
-                    model.settingsRoute = .connection
-                },
-                onSelectJumpChannels: { model.settingsRoute = .channels }
+                onSelectServer: { model.showSettingsResource(.server($0)) },
+                onSelectJumpChannel: { model.showSettingsResource(.channel($0)) }
             )
+            .id(item.id)
         } else {
             VStack(spacing: 10) {
                 Text("没有匹配当前筛选条件的身份凭证")

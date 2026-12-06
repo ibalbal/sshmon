@@ -202,15 +202,17 @@ extension ApplicationDelegate {
             }
         }
         menu.addItem(.separator())
-        let toggleWorkspace = NSMenuItem(title: statusTr("显示 / 隐藏监控工作台"), action: #selector(toggleWorkspaceShortcut), keyEquivalent: "m")
-        toggleWorkspace.keyEquivalentModifierMask = [.command, .option]
-        toggleWorkspace.target = self
-        menu.addItem(toggleWorkspace)
-        addMenuItem(menu, statusTr("显示 / 隐藏独立浮窗"), #selector(togglePanels))
-        addMenuItem(menu, statusTr("收纳全部浮窗到监控坞"), #selector(collectPanels))
+        let sidebarTitle = model.strip?.edge.drawerOpen == true ? "收起侧边服务器列表" : "打开侧边服务器列表"
+        let sidebarShortcut = NSMenuItem(title: statusTr(sidebarTitle), action: #selector(toggleServerSidebar), keyEquivalent: "m")
+        sidebarShortcut.keyEquivalentModifierMask = [.command, .option]
+        sidebarShortcut.target = self
+        menu.addItem(sidebarShortcut)
+        if !model.detachedHostIDs.isEmpty {
+            addMenuItem(menu, statusTr("显示 / 隐藏独立浮窗"), #selector(togglePanels))
+            addMenuItem(menu, statusTr("收纳全部独立浮窗"), #selector(collectPanels))
+        }
         addMenuItem(menu, statusTr("恢复全部鼠标交互"), #selector(restoreInteraction))
         addMenuItem(menu, statusTr("重置全部位置"), #selector(resetPanels))
-        addMenuItem(menu, statusTr("多服务器监控坞"), #selector(toggleStrip), checked: model.stripVisible)
         menu.addItem(.separator())
         addMenuItem(menu, statusTr("添加服务器…"), #selector(addServer))
         if !model.isDemo {
@@ -274,13 +276,12 @@ extension ApplicationDelegate {
     }
 
     @objc func togglePanels() { model?.toggleAllPanels() }
-    @objc func toggleWorkspaceShortcut() { model?.toggleWorkspaceVisibility() }
+    @objc func toggleServerSidebar() { model?.toggleServerSidebar() }
     @objc func exportConfiguration() { model?.exportConfigurationInteractive() }
     @objc func importConfiguration() { model?.importConfigurationInteractive() }
     @objc func collectPanels() { model?.collectPanels() }
     @objc func restoreInteraction() { model?.restoreInteraction() }
     @objc func resetPanels() { model?.resetAllPositions() }
-    @objc func toggleStrip() { model?.toggleStrip() }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func addServer() { model?.selectServer(nil); openSettings() }
 

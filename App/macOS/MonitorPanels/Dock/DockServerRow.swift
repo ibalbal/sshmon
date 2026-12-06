@@ -13,7 +13,7 @@ struct DockServerRow: View {
     let open: () -> Void
     let openTerminal: () -> Void
     var openSFTP: () -> Void = {}
-    let hover: (Bool) -> Void
+    let onHoverChanged: (Bool) -> Void
     var columns: DockTableColumns = .expanded
     var showsSelection = true
     @State private var hovered = false
@@ -30,7 +30,7 @@ struct DockServerRow: View {
         open: @escaping () -> Void,
         openTerminal: @escaping () -> Void,
         openSFTP: @escaping () -> Void = {},
-        hover: @escaping (Bool) -> Void,
+        onHoverChanged: @escaping (Bool) -> Void,
         columns: DockTableColumns = .expanded,
         showsSelection: Bool = true
     ) {
@@ -44,7 +44,7 @@ struct DockServerRow: View {
         self.open = open
         self.openTerminal = openTerminal
         self.openSFTP = openSFTP
-        self.hover = hover
+        self.onHoverChanged = onHoverChanged
         self.columns = columns
         self.showsSelection = showsSelection
     }
@@ -63,7 +63,7 @@ struct DockServerRow: View {
                     }
                 }.frame(width: 7).accessibilityHidden(true)
             }
-            HStack(alignment: .top, spacing: columns.gap) {
+            HStack(spacing: columns.gap) {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 4) {
                         Circle().fill(DockReadings.statusColor(state, at: now)).frame(width: 4, height: 4)
@@ -108,11 +108,9 @@ struct DockServerRow: View {
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        networkRate(readings.upload, symbol: "arrow.up", color: MonitorColor.mint, fresh: readings.fresh)
-                        networkRate(readings.download, symbol: "arrow.down", color: MonitorColor.blue, fresh: readings.fresh)
-                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    networkRate(readings.upload, symbol: "arrow.up", color: MonitorColor.mint, fresh: readings.fresh)
+                    networkRate(readings.download, symbol: "arrow.down", color: MonitorColor.blue, fresh: readings.fresh)
                     DockDisk(readings: readings)
                 }.frame(width: columns.network, alignment: .leading)
                 VStack(spacing: 7) {
@@ -133,8 +131,12 @@ struct DockServerRow: View {
                 open()
             }
         }
-        .help("\(state.title) · \(statusText)；单击查看监控，双击直接打开监控与终端")
-        .onHover { hovered = $0; hover($0) }
+        .help("\(state.title) · \(statusText)；悬停预览监控，单击固定详情，双击打开终端")
+        .onHover { inside in
+            hovered = inside
+            onHoverChanged(inside)
+        }
+        .onDisappear { if hovered { onHoverChanged(false) } }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(state.title)，\(statusText)，CPU \(readings.cpu)，内存 \(readings.memory)，下载 \(readings.download)，上传 \(readings.upload)，磁盘 \(readings.disk)")
     }
@@ -150,7 +152,7 @@ struct DockServerRow: View {
         HStack(spacing: 1.5) {
             Image(systemName: symbol).font(.system(size: 7)).frame(width: 5)
             Text(value.replacingOccurrences(of: " ", with: "")).font(.system(size: 8.5)).lineLimit(1).minimumScaleFactor(0.9)
-        }.foregroundStyle(fresh ? color : MonitorColor.secondary).frame(width: 44, alignment: .leading)
+        }.foregroundStyle(fresh ? color : MonitorColor.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var selectionMarker: some View {

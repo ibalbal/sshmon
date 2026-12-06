@@ -283,7 +283,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         let model = AppModel(isDemo: true)
         let dock = MultiHostStripController(model: model)
         defer { dock.shutdown() }
-        dock.panel.orderFrontRegardless()
+        dock.revealDrawer(focus: false, animated: false)
 
         var policyEvents: [Bool] = []
         model.standardWindowsDidChange = { activate in

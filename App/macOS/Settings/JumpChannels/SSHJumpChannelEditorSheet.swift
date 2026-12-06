@@ -22,7 +22,8 @@ struct SSHJumpChannelEditorSheet: View {
     @State private var parsedEndpointNotice: String?
     @State private var validation: String?
     @State private var invalidSelectorField: IdentitySelectorInvalidField?
-    @State private var invalidHost = false
+    @State private var invalidEndpoint: SettingsConnectionEndpointIssue?
+    @State private var creationStep = SettingsCreationStep.setup
     @State private var testing = false
     @State private var probeReport: SSHConnectionProbeReport?
     @State private var probeError: String?
@@ -66,54 +67,108 @@ struct SSHJumpChannelEditorSheet: View {
     }
 
     var body: some View {
-        Group {
-            if embeddedInSystemSheet {
-                VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Text(modalTitle).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Button { stopTest(); clearSecrets(); onClose() } label: {
-                            Image(systemName: "xmark").font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(MonitorColor.secondary).frame(width: 24, height: 24)
-                                .background(SettingsPalette.subtleFill, in: Circle())
-                        }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                    }
-                    .padding(.horizontal, 20).frame(height: 50).background(SettingsPalette.toolbar)
-                    .overlay(alignment: .bottom) { Rectangle().fill(SettingsPalette.divider).frame(height: 1) }
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) { editorContent }
-                            .padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
-                    }.frame(maxHeight: 480).background(SettingsPalette.canvas)
-
-                    footerBar
-                }.frame(width: 548).foregroundStyle(MonitorColor.text)
-            } else {
-                SettingsModalSheet(title: modalTitle, width: 548, onClose: { stopTest(); clearSecrets(); onClose() }) {
-                    EmptyView()
-                } content: {
-                    editorContent
-                } footer: {
-                    footerBar
-                }
-            }
+        SettingsModalSheet(
+            verbatim: modalTitle, width: 548,
+            creationIcon: existing ? nil : "point.3.connected.trianglepath.dotted",
+            creationStep: existing ? nil : creationStep,
+            embeddedInSystemSheet: embeddedInSystemSheet, onClose: closeEditor
+        ) {
+            EmptyView()
+        } content: {
+            editorContent
+        } footer: {
+            if existing { footerBar } else { creationActions }
         }
         .onChange(of: initialChannel) { _, next in resetForChannel(next) }
+        .onChange(of: draft.host) { _, next in handleHostSmartParse(next); clearStaleDiagnosis() }
+        .onChange(of: draft.port) { _, _ in clearStaleDiagnosis() }
+        .onChange(of: draft.authentication) { _, _ in clearStaleDiagnosis() }
+        .onChange(of: draft.identityFile) { _, _ in clearStaleDiagnosis() }
+        .onChange(of: manualPassword) { _, _ in clearStaleDiagnosis() }
+        .onChange(of: manualPassphrase) { _, _ in clearStaleDiagnosis() }
         .onDisappear { stopTest() }
     }
 
     @ViewBuilder
     private var editorContent: some View {
-        SettingsInspectorGroup("跳板端点参数", badge: parsedEndpointNotice) {
-            SettingsInspectorRow("通道名称", subtitle: "选填，留空默认使用跳板地址") {
-                SettingsTextInput(title: "如 北京生产堡垒", text: $draft.name).frame(width: 210)
+        if existing {
+            endpointFields
+            authenticationFields
+            topology
+        } else {
+            SettingsCreationProgress(first: "跳板地址", second: "认证与测试", step: creationStep)
+            if creationStep == .setup {
+                endpointFields
+            } else {
+                let parent = model.jumpChannels.first { $0.id == draft.parentJumpChannelID }
+                SettingsConnectionReceipt(host: prepared.host, port: draft.port, hop: parent?.displayName,
+                                          symbol: "point.3.connected.trianglepath.dotted")
+                authenticationFields
+                connectionTest
+                if testing || probeReport != nil || probeError != nil { topology }
             }
-            SettingsCardDivider()
+        }
+        if boundCount > 0 {
+            SettingsCallout(text: "当前有 \(boundCount) 台服务器绑定此通道。保存修改会自动断开已关联会话，重连后生效。", icon: "arrow.triangle.2.circlepath", tint: MonitorColor.copper)
+        }
+    }
+    private var connectionTest: some View {
+        HStack(spacing: 10) {
+            if testing {
+                ProgressView().controlSize(.small)
+                Text("正在测试连接…")
+            } else {
+                let reachable = probeReport.map { $0.ok || $0.authenticated }
+                Label(
+                    reachable == true ? "可达" : (reachable == false || probeError != nil ? "不可达" : "未测试连接"),
+                    systemImage: reachable == true ? "checkmark.circle" : "bolt.horizontal.circle"
+                )
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(testing ? "停止测试" : "测试连接") { if testing { stopTest() } else { test() } }
+                .disabled(busy && !testing)
+        }
+        .font(.body)
+    }
+    private var creationActions: some View {
+        SettingsCreationActions(
+            step: creationStep, canContinue: !prepared.host.isEmpty, busy: busy, validation: validation,
+            onCancel: closeEditor, onBack: { validation = nil; creationStep = .setup },
+            onContinue: { if validateEndpoint(prepared) { creationStep = .finish } }
+        ) {
+            Button("创建通道", action: saveChannel)
+                .buttonStyle(SettingsPrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(busy)
+        }
+    }
+    private var topology: some View {
+        let graph = model.buildJumpEditorTopology(draft: prepared, boundCount: boundCount, report: probeReport, isTesting: testing)
+        let runProbe: (() -> Void)? = existing ? { test() } : nil
+        let cancelProbe: (() -> Void)? = existing ? { stopTest() } : nil
+        return LinkTopologyView(mode: .inlineRoute(
+            nodes: graph.nodes, edges: graph.edges, isTesting: testing,
+            liveRTTMillis: model.probeState(forJumpChannel: draft.id).rttMilliseconds,
+            report: probeReport, errorMessage: probeError,
+            onRunProbe: runProbe, onCancelProbe: cancelProbe, onEditMiddleHop: nil
+        ))
+    }
+
+    private var endpointFields: some View {
+        SettingsInspectorGroup("跳板端点参数", badge: parsedEndpointNotice) {
             SettingsInspectorRow("跳板地址 / 端口", subtitle: "支持粘贴 user@host:port 自动拆分") {
                 HStack(spacing: 6) {
-                    SettingsTextInput(title: "IP、域名或 user@host:port", text: $draft.host, monospaced: true, invalid: invalidHost).frame(width: 154)
-                    SettingsPortInput(value: $draft.port).frame(width: 54)
+                    SettingsTextInput(
+                        title: existing ? "IP、域名或 user@host:port" : "bastion.example.com",
+                        text: $draft.host, monospaced: true, invalid: invalidEndpoint == .host,
+                        label: "跳板地址", focusesOnAppear: !existing
+                    )
+                    .frame(width: existing ? 154 : nil)
+                    SettingsPortInput(value: $draft.port, invalid: invalidEndpoint == .port).frame(width: existing ? 54 : 62)
                 }
+            }
+            SettingsCardDivider()
+            SettingsInspectorRow("通道名称", subtitle: "选填，留空默认使用跳板地址") {
+                SettingsTextInput(title: "如 北京生产堡垒", text: $draft.name).frame(width: existing ? 210 : nil)
             }
             let parentCandidates = SSHJumpChannel.validParentCandidates(for: draft.id, among: model.jumpChannels)
             if !parentCandidates.isEmpty || draft.parentJumpChannelID != nil {
@@ -144,7 +199,7 @@ struct SSHJumpChannelEditorSheet: View {
                         Text(parentName.map { "上级 · \(cleanLabel($0))" } ?? "无（作为首跳直连）")
                             .font(.system(size: 11.5, weight: .medium))
                             .lineLimit(1)
-                            .frame(width: 196, alignment: .leading)
+                            .frame(width: existing ? 196 : nil, alignment: .leading)
                     }
                     .menuStyle(.borderedButton)
                     .controlSize(.small)
@@ -152,9 +207,9 @@ struct SSHJumpChannelEditorSheet: View {
             }
         }
         .disabled(busy)
-        .onChange(of: draft.host) { _, next in handleHostSmartParse(next); clearStaleDiagnosis() }
-        .onChange(of: draft.port) { _, _ in clearStaleDiagnosis() }
+    }
 
+    private var authenticationFields: some View {
         IdentityCredentialSelectorSection(
             model: model, title: "跳板身份凭证",
             identityID: $draft.identityID, username: $draft.username, sshAuthentication: $draft.authentication,
@@ -170,32 +225,14 @@ struct SSHJumpChannelEditorSheet: View {
         .onChange(of: newIdentityName) { _, _ in
             if invalidSelectorField == .newIdentityName { validation = nil; invalidSelectorField = nil }
         }
-
-        let graph = model.buildJumpEditorTopology(draft: prepared, boundCount: boundCount, report: probeReport, isTesting: testing)
-        LinkTopologyView(mode: .inlineRoute(
-            nodes: graph.nodes, edges: graph.edges, isTesting: testing,
-            liveRTTMillis: model.probeState(forJumpChannel: draft.id).rttMilliseconds,
-            report: probeReport, errorMessage: probeError,
-            onRunProbe: test, onCancelProbe: stopTest, onEditMiddleHop: nil
-        ))
-
-        if boundCount > 0 {
-            SettingsCallout(text: "当前有 \(boundCount) 台服务器绑定此通道。保存修改会自动断开已关联会话，重连后生效。", icon: "arrow.triangle.2.circlepath", tint: MonitorColor.copper)
-        }
     }
 
     private var footerBar: some View {
         VStack(spacing: 0) {
             if let validation {
-                HStack(spacing: 7) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(MonitorColor.copper)
-                    Text(validation).font(.system(size: 11.5, weight: .medium)).foregroundStyle(MonitorColor.copper)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 18).padding(.vertical, 8).background(MonitorColor.copper.opacity(0.09))
-                .overlay(alignment: .top) { Rectangle().fill(MonitorColor.copper.opacity(0.25)).frame(height: 1) }
+                SettingsFormValidation(message: validation)
             }
-            HStack(spacing: 8) {
+            SettingsFooterBar {
                 if existing {
                     Menu {
                         Button("重置跳板主机指纹…") { onRequestResetTrust(draft) }.disabled(model.isDemo)
@@ -208,16 +245,20 @@ struct SSHJumpChannelEditorSheet: View {
                 Spacer(minLength: 8)
                 if testing {
                     ProgressView().controlSize(.small)
-                    Button("取消", action: stopTest).controlSize(.regular).fixedSize()
+                    Button("取消", action: stopTest).buttonStyle(SettingsNeutralButtonStyle()).fixedSize()
                 } else {
-                    Button("测试连接", action: test).controlSize(.regular).fixedSize().disabled(busy)
+                    Button("测试连接", action: test).buttonStyle(SettingsNeutralButtonStyle()).fixedSize().disabled(busy)
                 }
-                Button(model.isUpdatingServers ? "保存中…" : (existing ? "保存修改" : "创建通道"), action: saveChannel)
+                Button(model.isUpdatingServers ? "保存中…" : "保存修改", action: saveChannel)
                     .buttonStyle(SettingsPrimaryButtonStyle()).keyboardShortcut(.defaultAction).fixedSize().disabled(busy)
             }
-            .padding(.horizontal, 18).frame(height: 48).background(SettingsPalette.toolbar)
-            .overlay(alignment: .top) { Rectangle().fill(SettingsPalette.divider).frame(height: 1) }
         }
+    }
+
+    private func closeEditor() {
+        stopTest()
+        clearSecrets()
+        onClose()
     }
 
     private func handleHostSmartParse(_ raw: String) {
@@ -236,18 +277,12 @@ struct SSHJumpChannelEditorSheet: View {
     }
 
     private func saveChannel() {
-        validation = nil; invalidHost = false; invalidSelectorField = nil
+        validation = nil; invalidEndpoint = nil; invalidSelectorField = nil
         if let syncErr = IdentityCredentialSelectorSection.validateManualSync(identityID: draft.identityID, saveAsIdentity: saveAsIdentity, newIdentityName: newIdentityName) {
             validation = syncErr.message; invalidSelectorField = syncErr.field; return
         }
         var candidate = prepared
-        if let err = candidate.validationMessage {
-            validation = err
-            if candidate.host.isEmpty || err.contains("地址") { invalidHost = true }
-            else if err.contains("用户名") { invalidSelectorField = .username }
-            else { invalidSelectorField = .privateKey }
-            return
-        }
+        guard validateConnection(candidate) else { return }
         if candidate.identityID == nil && saveAsIdentity {
             let method: AuthenticationMethod = candidate.authentication == .password ? .password : (candidate.authentication == .privateKey ? .privateKey : .agent)
             do {
@@ -271,20 +306,14 @@ struct SSHJumpChannelEditorSheet: View {
     }
 
     private func test() {
-        validation = nil; invalidHost = false; invalidSelectorField = nil
+        validation = nil; invalidEndpoint = nil; invalidSelectorField = nil
         let channel = prepared
-        if let msg = channel.validationMessage {
-            validation = msg
-            if channel.host.isEmpty || msg.contains("地址") { invalidHost = true }
-            else if msg.contains("用户名") { invalidSelectorField = .username }
-            else { invalidSelectorField = .privateKey }
-            return
-        }
+        guard validateConnection(channel) else { return }
         stopTest(); testing = true; probeReport = nil; probeError = nil
         let pw = manualPassword.isEmpty ? nil : manualPassword
         let pp = manualPassphrase.isEmpty ? nil : manualPassphrase
         testTask = Task {
-            defer { testing = false }
+            defer { if !Task.isCancelled { testing = false } }
             do {
                 let res = try await model.probeJumpChannel(channel, manualPassword: pw, manualPassphrase: pp, allowInteraction: true)
                 if !Task.isCancelled { probeReport = res }
@@ -294,15 +323,28 @@ struct SSHJumpChannelEditorSheet: View {
         }
     }
 
+    private func validateEndpoint(_ channel: SSHJumpChannel) -> Bool {
+        guard let issue = SettingsConnectionEndpointIssue(host: channel.host, port: channel.port) else { return true }
+        validation = issue.message; invalidEndpoint = issue; creationStep = .setup; return false
+    }
+
+    private func validateConnection(_ channel: SSHJumpChannel) -> Bool {
+        guard validateEndpoint(channel) else { return false }
+        guard let message = channel.validationMessage else { return true }
+        validation = message
+        invalidSelectorField = message.contains("用户名") ? .username : .privateKey
+        return false
+    }
+
     private func stopTest() { testTask?.cancel(); testTask = nil; model.cancelJumpChannelProbe(draft.id); testing = false }
     private func clearStaleDiagnosis() {
-        validation = nil; invalidHost = false
+        validation = nil; invalidEndpoint = nil
         if invalidSelectorField != .newIdentityName { invalidSelectorField = nil }
         if !testing { probeReport = nil; probeError = nil }
     }
     private func resetForChannel(_ next: SSHJumpChannel) {
-        stopTest(); clearSecrets(); draft = next; saveAsIdentity = false; newIdentityName = ""
-        validation = nil; invalidHost = false; invalidSelectorField = nil; probeReport = nil; probeError = nil
+        stopTest(); clearSecrets(); draft = next; saveAsIdentity = false; newIdentityName = ""; creationStep = .setup
+        validation = nil; invalidEndpoint = nil; invalidSelectorField = nil; probeReport = nil; probeError = nil
     }
     private func clearSecrets() { manualPassword = ""; manualPassphrase = "" }
 }

@@ -8,6 +8,10 @@ struct ServerEditorFooterBar: View {
     let busy: Bool
     let validation: String?
     let saveFeedback: ConnectionSaveFeedback
+    let creationStep: SettingsCreationStep
+    let canContinue: Bool
+    let onCancel: () -> Void
+    let onStepChange: (SettingsCreationStep) -> Void
     let onSaveOnly: () -> Void
     let onSaveAndConnect: () -> Void
 
@@ -19,27 +23,31 @@ struct ServerEditorFooterBar: View {
     }
 
     var body: some View {
+        if editingExisting {
+            inspectorFooter
+        } else {
+            SettingsCreationActions(
+                step: creationStep, canContinue: canContinue, busy: busy, validation: validation,
+                onCancel: onCancel, onBack: { onStepChange(.setup) }, onContinue: { onStepChange(.finish) }
+            ) {
+                Button("仅保存", action: onSaveOnly)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(busy)
+                Button("添加并监控", action: onSaveAndConnect)
+                    .buttonStyle(SettingsPrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy)
+            }
+        }
+    }
+
+    private var inspectorFooter: some View {
         VStack(spacing: 0) {
             if let validation {
-                HStack(spacing: 7) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(MonitorColor.copper)
-                    Text(validation)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(MonitorColor.copper)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(MonitorColor.copper.opacity(0.09))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(MonitorColor.copper.opacity(0.25)).frame(height: 1)
-                }
+                SettingsFormValidation(message: validation)
             }
 
-            HStack(spacing: 6) {
+            SettingsFooterBar {
                 statusIndicator
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -52,7 +60,7 @@ struct ServerEditorFooterBar: View {
                 }
 
                 Button("保存", action: onSaveOnly)
-                    .controlSize(.regular)
+                    .buttonStyle(SettingsNeutralButtonStyle())
                     .keyboardShortcut("s", modifiers: .command)
                     .fixedSize()
                     .disabled(busy)
@@ -62,12 +70,6 @@ struct ServerEditorFooterBar: View {
                     .keyboardShortcut(.defaultAction)
                     .fixedSize()
                     .disabled(busy)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            .background(SettingsPalette.toolbar)
-            .overlay(alignment: .top) {
-                Rectangle().fill(SettingsPalette.divider).frame(height: 1)
             }
         }
     }
@@ -93,10 +95,10 @@ struct ServerEditorFooterBar: View {
                     .foregroundStyle(MonitorColor.mint)
                 Text("配置已保存")
                     .foregroundStyle(MonitorColor.mint)
-            } else {
+            } else if editingExisting {
                 Image(systemName: "checkmark.shield.fill")
                     .foregroundStyle(MonitorColor.mint)
-                Text(editingExisting ? "钥匙串已保护" : "只读免代理")
+                Text("钥匙串已保护")
                     .foregroundStyle(MonitorColor.secondary)
             }
         }

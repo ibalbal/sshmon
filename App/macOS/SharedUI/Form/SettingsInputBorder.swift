@@ -6,6 +6,7 @@ struct SettingsInputBorder: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.settingsCreationLayout) private var layout
     @State private var hovered = false
 
     func body(content: Content) -> some View {
@@ -13,7 +14,7 @@ struct SettingsInputBorder: ViewModifier {
             .font(.system(size: 12.5))
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .frame(minHeight: SettingsMetrics.fieldHeight)
+            .frame(minHeight: layout.isForm ? 32 : SettingsMetrics.fieldHeight)
             .background(
                 SettingsPalette.field.opacity(enabled ? 1 : 0.55),
                 in: RoundedRectangle(cornerRadius: SettingsMetrics.fieldRadius, style: .continuous)

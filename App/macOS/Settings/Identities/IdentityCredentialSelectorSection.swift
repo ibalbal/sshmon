@@ -29,6 +29,7 @@ struct IdentityCredentialSelectorSection: View {
     @State private var isGeneratingKey = false; @State private var isDeployingKey = false
     @State private var copiedPublicKey = false; @State private var inlineFeedback: (ok: Bool, text: String)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.settingsCreationLayout) private var layout
 
     init(
         model: AppModel, title: String = "身份凭证与认证",
@@ -51,7 +52,7 @@ struct IdentityCredentialSelectorSection: View {
         self.usernamePlaceholder = usernamePlaceholder; self.invalidField = invalidField
         self.ownerServerIDForKeygen = ownerServerIDForKeygen; self.ownerJumpIDForKeygen = ownerJumpIDForKeygen
         self.ownerDisplayName = ownerDisplayName; self.onDeployPublicKey = onDeployPublicKey
-        let initMode: IdentitySelectorMode = identityID.wrappedValue != nil ? .savedIdentity : ((!editingExisting && !model.identities.isEmpty) ? .savedIdentity : .manual)
+        let initMode: IdentitySelectorMode = identityID.wrappedValue != nil ? .savedIdentity : .manual
         self._mode = State(initialValue: initMode)
         let linkedUser = model.identity(for: identityID.wrappedValue)?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let curUser = username.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,7 +99,7 @@ struct IdentityCredentialSelectorSection: View {
 
     var body: some View {
         let badge = (mode == .savedIdentity ? selectedIdentity.map { "复用凭证 · \(cleanLabel($0.displayName))" } : nil) ?? authentication.title
-        return SettingsInspectorGroup(title, badge: badge) {
+        return SettingsInspectorGroup(title, badge: layout.isForm ? nil : badge) {
             SettingsSegmentedBar(
                 options: [(label: "选用已有凭证", value: IdentitySelectorMode.savedIdentity), (label: "手动输入", value: IdentitySelectorMode.manual)],
                 selection: Binding(get: { mode }, set: { switchMode(to: $0) })
@@ -109,7 +110,6 @@ struct IdentityCredentialSelectorSection: View {
                                 tint: inlineFeedback.ok ? MonitorColor.mint : MonitorColor.coral).padding(.top, 2)
             }
         }
-        .onAppear { if mode == .savedIdentity, identityID == nil, let first = model.identities.first { applySelectedIdentity(first) } }
         .onChange(of: identityID) { _, next in if let next, let p = model.identity(for: next) { mode = .savedIdentity; syncMetadataFromIdentity(p) } }
         .sheet(item: $nestedEditorIdentity) { initial in
             SSHIdentityEditorSheet(model: model, initialIdentity: initial, embeddedInSystemSheet: true, onClose: { nestedEditorIdentity = nil },
@@ -148,7 +148,9 @@ struct IdentityCredentialSelectorSection: View {
                         HStack(spacing: 5) {
                             Image(systemName: selectedIdentity?.authentication == .password ? "person.badge.key.fill" : "key.fill").font(.system(size: 11, weight: .semibold))
                             Text(selectedIdentity.map { cleanLabel($0.displayName) } ?? "请选择凭证…").font(.system(size: 12, weight: .medium)).lineLimit(1)
-                        }.frame(width: 150, alignment: .leading)
+                        }
+                        .frame(width: layout.isForm ? nil : 150, alignment: .leading)
+                        .frame(maxWidth: layout.isForm ? .infinity : nil, alignment: .leading)
                     }.menuStyle(.borderedButton).controlSize(.small)
 
                     if let current = selectedIdentity {
@@ -171,7 +173,7 @@ struct IdentityCredentialSelectorSection: View {
                     SettingsInspectorRow(hasDefaultUser ? "单机覆盖账号" : "登录账号（必填）", subtitle: hasDefaultUser ? "仅覆盖当前连接用户名" : "此凭证未预设账号，请填写") {
                         HStack(spacing: 6) {
                             SettingsTextInput(title: hasDefaultUser ? profile.username : usernamePlaceholder, text: $username, monospaced: true, invalid: invalidField == .username)
-                                .frame(width: hasDefaultUser ? 140 : 196)
+                                .frame(width: layout.isForm ? nil : (hasDefaultUser ? 140 : 196))
                             if hasDefaultUser { Button("恢复默认") { username = profile.username; overrideUsernameInSavedMode = false }.controlSize(.mini).fixedSize() }
                         }
                     }
@@ -184,21 +186,15 @@ struct IdentityCredentialSelectorSection: View {
 
     private func selectedIdentitySummaryBox(_ profile: SSHIdentityProfile) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                SettingsTagPill(text: profile.authentication.title, tint: MonitorColor.mint)
-                if profile.authentication == .privateKey {
-                    let keyTag = profile.usesSecureEnclavePrivateKey ? "安全隔区密钥" : (profile.usesKeychainPrivateKey ? "钥匙串私钥" : "本地私钥")
-                    SettingsTagPill(text: keyTag, tint: MonitorColor.blue)
-                } else if profile.authentication == .password && profile.hasSavedPassword {
-                    SettingsTagPill(text: "密码已存钥匙串", tint: MonitorColor.blue)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    identityTags(profile)
+                    publicKeyActions(profile)
                 }
-                if !(profile.certificatePath?.isEmpty ?? true) {
-                    SettingsTagPill(text: "SSH 证书", tint: MonitorColor.copper)
-                }
-                Spacer(minLength: 4)
-                if let pub = profile.publicKey, !pub.isEmpty {
-                    copyPubButton(pub)
-                    if let onDeployPublicKey { deployPubButton(pub, via: onDeployPublicKey) }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) { identityTags(profile) }
+                    HStack(spacing: 6) { publicKeyActions(profile) }
                 }
             }
             if let fp = profile.fingerprint, !fp.isEmpty {
@@ -209,20 +205,44 @@ struct IdentityCredentialSelectorSection: View {
         .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(SettingsPalette.cardBorder, lineWidth: 1) }
     }
 
+    @ViewBuilder private func identityTags(_ profile: SSHIdentityProfile) -> some View {
+        SettingsTagPill(text: profile.authentication.title, tint: MonitorColor.mint)
+        if profile.authentication == .privateKey {
+            let keyTag = profile.usesSecureEnclavePrivateKey ? "安全隔区密钥" : (profile.usesKeychainPrivateKey ? "钥匙串私钥" : "本地私钥")
+            SettingsTagPill(text: keyTag, tint: MonitorColor.blue)
+        } else if profile.authentication == .password && profile.hasSavedPassword {
+            SettingsTagPill(text: "密码已存钥匙串", tint: MonitorColor.blue)
+        }
+        if !(profile.certificatePath?.isEmpty ?? true) {
+            SettingsTagPill(text: "SSH 证书", tint: MonitorColor.copper)
+        }
+    }
+
+    @ViewBuilder private func publicKeyActions(_ profile: SSHIdentityProfile) -> some View {
+        if let pub = profile.publicKey, !pub.isEmpty {
+            copyPubButton(pub)
+            if let onDeployPublicKey { deployPubButton(pub, via: onDeployPublicKey) }
+        }
+    }
+
     @ViewBuilder
     private var manualInputSection: some View {
         SettingsCardDivider()
         SettingsSegmentedBar(options: [(label: "账号密码", value: AuthenticationMethod.password), (label: "SSH 私钥", value: AuthenticationMethod.privateKey), (label: "SSH 代理", value: AuthenticationMethod.agent)], selection: $authentication)
         SettingsCardDivider()
-        SettingsInspectorRow("登录账号") { SettingsTextInput(title: usernamePlaceholder, text: $username, monospaced: true, invalid: invalidField == .username).frame(width: 196) }
+        SettingsInspectorRow("登录账号") {
+            SettingsTextInput(title: usernamePlaceholder, text: $username, monospaced: true, invalid: invalidField == .username)
+                .frame(width: layout.isForm ? nil : 196)
+        }
         if authentication == .password {
             SettingsCardDivider()
             SettingsInspectorRow("登录密码", subtitle: "留空时优先读取钥匙串或连接时弹窗") {
-                SettingsPasswordInput(text: $password, placeholder: "输入 SSH 登录密码", invalid: invalidField == .password).frame(width: 196).disabled(model.isDemo)
+                SettingsPasswordInput(text: $password, placeholder: "输入 SSH 登录密码", invalid: invalidField == .password)
+                    .frame(width: layout.isForm ? nil : 196).disabled(model.isDemo)
             }
             if showRememberPasswordToggle && !saveAsIdentity {
                 SettingsCardDivider()
-                SettingsInspectorRow("记住密码到钥匙串", subtitle: password.isEmpty ? "留空时优先读取已存凭据" : "认证通过后存入钥匙串") {
+                SettingsInspectorRow("记住密码到钥匙串", subtitle: password.isEmpty ? nil : "认证通过后存入钥匙串", inlineInCreation: true) {
                     Toggle("记住密码", isOn: $rememberPassword).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(password.isEmpty || model.isDemo)
                 }
             }
@@ -247,14 +267,15 @@ struct IdentityCredentialSelectorSection: View {
             SettingsNote(text: "自动使用当前系统会话的 ssh-agent 密钥代理认证。", icon: "lock.shield")
         }
         SettingsCardDivider()
-        SettingsInspectorRow("同步保存到「身份凭证」库", subtitle: "保存时一并沉淀为可复用的具名身份凭证") {
+        SettingsInspectorRow("同步保存到「身份凭证」库", inlineInCreation: true) {
             Toggle("同步保存", isOn: Binding(get: { saveAsIdentity }, set: { val in
                 if reduceMotion { saveAsIdentity = val } else { withAnimation(.easeOut(duration: 0.14)) { saveAsIdentity = val } }
             })).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
         if saveAsIdentity {
             SettingsInspectorRow("凭证名称（必填）", subtitle: "请为该可复用身份凭证起一个清晰的名称") {
-                SettingsTextInput(title: "必填，如 生产通用密钥 / 运维账号", text: $newIdentityName, invalid: invalidField == .newIdentityName).frame(width: 196)
+                SettingsTextInput(title: "必填，如 生产通用密钥 / 运维账号", text: $newIdentityName, invalid: invalidField == .newIdentityName)
+                    .frame(width: layout.isForm ? nil : 196)
             }
         }
     }
