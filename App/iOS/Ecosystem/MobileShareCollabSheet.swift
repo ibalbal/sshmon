@@ -72,10 +72,13 @@ struct MobileShareCollabSheet: View {
             .sensoryFeedback(.error, trigger: saveErrorHaptic)
             .onAppear { syncDraftFromStore() }
             .task(id: target.shareId) {
-                await ecosystemStore.refreshShareCollab(
+                ecosystemStore.lastError = ""
+                syncDraftFromStore()
+                let refreshed = await ecosystemStore.refreshShareCollab(
                     shareId: target.shareId, authBundle: authStore.authBundle, apiClient: model.apiClient
                 )
-                syncDraftFromStore()
+                model.syncSharePolicyToTerminalSessions(shareId: target.shareId)
+                if refreshed { syncDraftFromStore() }
             }
         }
         .presentationDetents([.medium, .large])
@@ -228,12 +231,9 @@ struct MobileShareCollabSheet: View {
                     allowTierA: allowTierA, allowTierB: allowTierB, allowTierC: false,
                     authBundle: authStore.authBundle, apiClient: model.apiClient
                 )
+                model.syncSharePolicyToTerminalSessions(shareId: target.shareId)
                 if ok {
                     saveSuccessHaptic += 1
-                    let updated = ecosystemStore.sharePoliciesByID[target.shareId]
-                    for s in model.terminalStore.sessions where s.shareCollabID == target.shareId {
-                        s.shareCollabPolicy = updated
-                    }
                     dismiss()
                 } else {
                     saveErrorHaptic += 1

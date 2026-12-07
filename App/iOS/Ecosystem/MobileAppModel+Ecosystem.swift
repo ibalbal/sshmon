@@ -15,12 +15,14 @@ public extension MobileAppModel {
         let resolvedSession = sessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? MobileEcosystemStore.demoTranscriptSessionID
             : sessionId
-        let effectiveShare = shareId ?? ecosystemStore.shareID(forSessionID: resolvedSession)
-        if authStore.authBundle == nil && ecosystemStore.transcriptsBySessionID[resolvedSession] == nil {
+        let effectiveShare = shareId ?? resolvedShareID(forSessionID: resolvedSession)
+        if fleetStore.isDemoMode && authStore.authBundle == nil
+            && ecosystemStore.transcriptsBySessionID[resolvedSession] == nil {
             ecosystemStore.applyTranscriptResponse(
                 MobileEcosystemStore.makeDemoTranscript(sessionId: resolvedSession)
             )
         }
+        ecosystemStore.lastError = ""
         ecosystemStore.transcriptFilter = .all
         ecosystemStore.activeTranscriptTarget = TranscriptSheetTarget(
             sessionId: resolvedSession,
@@ -31,6 +33,7 @@ public extension MobileAppModel {
     }
 
     func openShareCollabSheet(shareId: String, title: String, isOwner: Bool) {
+        ecosystemStore.lastError = ""
         ecosystemStore.activeCollabSheetTarget = ShareCollabSheetTarget(
             shareId: shareId,
             title: title,
@@ -44,18 +47,22 @@ public extension MobileAppModel {
         }
         await ecosystemStore.refreshGovernance(
             authBundle: authStore.authBundle,
-            isDemoMode: fleetStore.isDemoMode,
+            isDemoMode: fleetStore.isDemoMode && authStore.authBundle == nil,
             apiClient: apiClient
         )
     }
 
-    /// Synchronizes an active terminal session controller with its share policy (fail-closed N8).
+    /// Synchronizes an active terminal session controller with its share policy (fail-closed N8),
+    /// binding BOTH `session.id.uuidString` and non-empty `session.ptySessionID`.
     func applyShareCollabLock(to session: MobileTerminalSessionController, shareId: String?) {
         let trimmed = shareId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effective = (trimmed?.isEmpty == false) ? trimmed : nil
         session.shareCollabID = effective
-        let sessionKey = session.ptySessionID.isEmpty ? session.id.uuidString : session.ptySessionID
-        ecosystemStore.bindSession(sessionKey, toShareID: effective)
+        ecosystemStore.bindSession(session.id.uuidString, toShareID: effective)
+        let ptyID = session.ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ptyID.isEmpty {
+            ecosystemStore.bindSession(ptyID, toShareID: effective)
+        }
         if let effective, !ecosystemStore.revokedShareIDs.contains(effective) {
             session.shareCollabPolicy = ecosystemStore.sharePoliciesByID[effective]
         } else {
@@ -63,10 +70,69 @@ public extension MobileAppModel {
         }
     }
 
+    /// Propagates updated, evicted, or revoked share policy state to all matching live terminal sessions.
+    func syncSharePolicyToTerminalSessions(shareId: String) {
+        let updated: ShareCollabPolicy? = ecosystemStore.revokedShareIDs.contains(shareId)
+            ? nil
+            : ecosystemStore.sharePoliciesByID[shareId]
+        for session in terminalStore.sessions where session.shareCollabID == shareId {
+            session.shareCollabPolicy = updated
+        }
+    }
+
+    /// Resolves any bound share ID for `sessionId` across both persisted map keys and live controllers
+    /// (prevents fail-open drift when `ptySessionID` arrives after initial lock binding).
+    func resolvedShareID(forSessionID sessionId: String) -> String? {
+        ecosystemStore.resolvedShareID(forSessionID: sessionId, liveSessions: terminalStore.sessions)
+    }
+
     /// Returns whether sending an approval decision is allowed under any bound share collab policy.
     func isApprovalAllowedForSession(_ sessionId: String, tier: CanonicalPolicyTier) -> Bool {
-        let shareId = ecosystemStore.shareID(forSessionID: sessionId)
-        return ecosystemStore.canSubmitApproval(forShareID: shareId, tier: tier)
+        ecosystemStore.canSubmitApproval(forShareID: resolvedShareID(forSessionID: sessionId), tier: tier)
+    }
+
+    /// Fail-closed gate for APNs quick actions (`quickApproveOnce`, `quickDeny`, `quickReply`).
+    func isQuickNotificationApprovalAllowed(for route: CockpitNotificationRoute) -> (allowed: Bool, tier: CanonicalPolicyTier) {
+        ecosystemStore.evaluateQuickNotificationApproval(
+            route: route,
+            pendingApprovals: cockpitStore.pendingApprovals,
+            liveSessions: terminalStore.sessions
+        )
+    }
+}
+
+@MainActor
+public extension MobileEcosystemStore {
+    /// Resolves a share ID across persisted session bindings and live `MobileTerminalSessionController`s.
+    func resolvedShareID(
+        forSessionID sessionId: String,
+        liveSessions: [MobileTerminalSessionController]
+    ) -> String? {
+        let clean = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        if let mapped = shareID(forSessionID: clean) { return mapped }
+        if let live = liveSessions.first(where: {
+            $0.id.uuidString.caseInsensitiveCompare(clean) == .orderedSame
+                || (!$0.ptySessionID.isEmpty && $0.ptySessionID == clean)
+        }), let sid = live.shareCollabID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
+            return sid
+        }
+        return nil
+    }
+
+    /// Pure side-effect-free APNs quick-action fail-closed evaluator.
+    func evaluateQuickNotificationApproval(
+        route: CockpitNotificationRoute,
+        pendingApprovals: [CockpitApprovalItem],
+        liveSessions: [MobileTerminalSessionController]
+    ) -> (allowed: Bool, tier: CanonicalPolicyTier) {
+        let cached = route.approvalID.flatMap { aid in pendingApprovals.first(where: { $0.id == aid }) }
+        let sid = (cached?.sessionID ?? route.sessionID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTier: CanonicalPolicyTier = (cached?.isHighRisk == true || route.isHighRisk)
+            ? .tierCEscalate
+            : (cached?.policyTier ?? route.policyTier ?? .tierCEscalate)
+        let shareId = resolvedShareID(forSessionID: sid, liveSessions: liveSessions)
+        return (canSubmitApproval(forShareID: shareId, tier: effectiveTier), effectiveTier)
     }
 }
 
@@ -95,16 +161,13 @@ struct MobileEcosystemSheetsModifier: ViewModifier {
         content
             .sheet(item: transcriptBinding) { target in
                 MobileTranscriptSheetView(target: target)
-                    .environment(model)
-                    .environment(model.authStore)
-                    .environment(model.fleetStore)
-                    .environment(ecosystemStore)
+                    .environment(model).environment(model.authStore)
+                    .environment(model.fleetStore).environment(ecosystemStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
             }
             .sheet(item: collabBinding) { target in
                 MobileShareCollabSheet(target: target)
-                    .environment(model)
-                    .environment(model.authStore)
+                    .environment(model).environment(model.authStore)
                     .environment(ecosystemStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
             }

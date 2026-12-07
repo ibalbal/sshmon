@@ -14,11 +14,11 @@ enum MobileDiffTerminalBridge {
 
     @MainActor
     static func deliver(_ text: String, to session: MobileTerminalSessionController?) async -> Bool {
-        guard let session, session.phase == .connected,
+        guard let session, session.phase == .connected, !session.isPTYInputLocked,
               let bytes = reviewPayload(text, bracketedPasteMode: session.terminalView.terminal?.bracketedPasteMode == true),
               let dispatcher = session.inputDispatcher else { return false }
         let acknowledged = await dispatcher.writeAcknowledged(bytes)
-        return acknowledged && session.phase == .connected && session.inputDispatcher === dispatcher
+        return acknowledged && session.phase == .connected && !session.isPTYInputLocked && session.inputDispatcher === dispatcher
     }
 
     static func reviewPayload(_ text: String, bracketedPasteMode: Bool) -> [UInt8]? {
@@ -69,7 +69,7 @@ struct CockpitAutopilotDiffSheet: View {
             VStack(spacing: 0) {
                 overview
                 if let reviewStore {
-                    MobileDiffReviewView(store: reviewStore, showsSendButton: boundSession != nil)
+                    MobileDiffReviewView(store: reviewStore, showsSendButton: boundSession?.isPTYInputLocked == false)
                 } else {
                     redactedFallback
                 }

@@ -10,6 +10,7 @@ public enum TeamGovernanceAPIError: Error, LocalizedError, Equatable, Sendable {
     case tierCApprovalForbidden
     case teamLicenseRequired(String?)
     case endpointNotSupported
+    case resourceNotFound(String)
     case shareRevokedOrExpired(String?)
     case unauthorized
     case forbidden(String?)
@@ -28,6 +29,8 @@ public enum TeamGovernanceAPIError: Error, LocalizedError, Equatable, Sendable {
             return detail ?? String(localized: "该团队功能需要有效的 Team 或 Enterprise 许可证（HTTP 402）。")
         case .endpointNotSupported:
             return String(localized: "当前服务端尚未支持 M5 团队治理接口（HTTP 404），请升级服务端。")
+        case .resourceNotFound(let detail):
+            return detail.isEmpty ? String(localized: "请求的团队或共享资源不存在或已失效（HTTP 404）。") : detail
         case .shareRevokedOrExpired(let detail):
             return detail ?? String(localized: "该共享会话已撤销或过期（HTTP 410），已自动锁定为不可操作。")
         case .unauthorized:
@@ -54,7 +57,9 @@ public enum TeamGovernanceAPIError: Error, LocalizedError, Equatable, Sendable {
         case 401: return .unauthorized
         case 402: return .teamLicenseRequired(message)
         case 403: return .forbidden(message)
-        case 404: return .endpointNotSupported
+        case 404:
+            if let message { return .resourceNotFound(message) }
+            return .endpointNotSupported
         case 410: return .shareRevokedOrExpired(message)
         default: return .serverError(statusCode, message)
         }

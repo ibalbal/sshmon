@@ -12,13 +12,21 @@ public extension MobileEcosystemStore {
         apiClient: MobileServerAPIClient
     ) async {
         guard let bundle = authBundle else {
+            isLoadingGovernance = false
+            isLoadingAudit = false
+            isLoadingMoreAudit = false
             if isDemoMode && teams.isEmpty && relays.isEmpty { loadDemoData() }
             return
         }
         teamGeneration &+= 1
+        auditGeneration &+= 1
+        verifyGeneration &+= 1
         let sGen = sessionGeneration
         let tGen = teamGeneration
         isLoadingGovernance = true
+        isLoadingAudit = false
+        isLoadingMoreAudit = false
+        auditVerification = .idle
         isServerPreM5 = false
         requiresTeamLicense = false
         licenseHintMessage = ""
@@ -57,9 +65,14 @@ public extension MobileEcosystemStore {
         selectedTeamID = teamId
         teamGeneration &+= 1
         auditGeneration &+= 1
+        verifyGeneration &+= 1
+        isLoadingGovernance = false
+        isLoadingAudit = false
+        isLoadingMoreAudit = false
         auditEntries = []
         auditNextBeforeSeq = 0
         auditVerification = .idle
+        lastError = ""
         guard let bundle = authBundle else {
             loadDemoDetails(forTeamID: teamId)
             return
@@ -95,10 +108,12 @@ public extension MobileEcosystemStore {
     func refreshAudit(authBundle: MobileAuthBundle?, apiClient: MobileServerAPIClient) async {
         guard let teamId = selectedTeamID else { return }
         auditGeneration &+= 1
+        isLoadingMoreAudit = false
         let sGen = sessionGeneration
         let tGen = teamGeneration
         let aGen = auditGeneration
         guard let bundle = authBundle else {
+            isLoadingAudit = false
             let full = Self.buildValidDemoAuditChain(teamId: teamId).sorted { $0.seq > $1.seq }
             let act = auditActionFilter.trimmingCharacters(in: .whitespacesAndNewlines)
             auditEntries = act.isEmpty ? full : full.filter { $0.action == act }
@@ -106,7 +121,11 @@ public extension MobileEcosystemStore {
             return
         }
         isLoadingAudit = true
-        defer { if sessionGeneration == sGen && auditGeneration == aGen { isLoadingAudit = false } }
+        defer {
+            if sessionGeneration == sGen && teamGeneration == tGen && auditGeneration == aGen {
+                isLoadingAudit = false
+            }
+        }
         do {
             let resp = try await apiClient.fetchTeamAudit(
                 serverURL: bundle.serverUrl,
@@ -120,7 +139,7 @@ public extension MobileEcosystemStore {
             auditNextBeforeSeq = resp.nextBeforeSeq
             lastError = ""
         } catch {
-            guard !Task.isCancelled, sessionGeneration == sGen, auditGeneration == aGen else { return }
+            guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen, auditGeneration == aGen else { return }
             handleGovernanceError(error)
         }
     }
@@ -132,7 +151,11 @@ public extension MobileEcosystemStore {
         let aGen = auditGeneration
         let cursor = auditNextBeforeSeq
         isLoadingMoreAudit = true
-        defer { if sessionGeneration == sGen && auditGeneration == aGen { isLoadingMoreAudit = false } }
+        defer {
+            if sessionGeneration == sGen && teamGeneration == tGen && auditGeneration == aGen {
+                isLoadingMoreAudit = false
+            }
+        }
         do {
             let resp = try await apiClient.fetchTeamAudit(
                 serverURL: bundle.serverUrl,
@@ -145,23 +168,32 @@ public extension MobileEcosystemStore {
             guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen, auditGeneration == aGen else { return }
             let existing = Set(auditEntries.map(\.seq))
             auditEntries.append(contentsOf: resp.entries.filter { !existing.contains($0.seq) })
-            auditNextBeforeSeq = resp.nextBeforeSeq
+            auditNextBeforeSeq = resp.nextBeforeSeq < cursor ? resp.nextBeforeSeq : 0
         } catch {
-            guard !Task.isCancelled, sessionGeneration == sGen, auditGeneration == aGen else { return }
+            guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen, auditGeneration == aGen else { return }
             handleGovernanceError(error)
         }
     }
 
     /// Performs dual server + independent client SHA-256 verification via `AuditChainLocalVerifier`.
+    /// Returns `true` when verified, `false` when broken/unavailable, or `nil` when skipped/cancelled/superseded.
     @discardableResult
     func runDualAuditVerification(
         authBundle: MobileAuthBundle?,
         apiClient: MobileServerAPIClient
-    ) async -> Bool {
-        guard let teamId = selectedTeamID else { return false }
+    ) async -> Bool? {
+        guard let teamId = selectedTeamID, auditVerification != .verifying else { return nil }
+        verifyGeneration &+= 1
         let sGen = sessionGeneration
         let tGen = teamGeneration
+        let vGen = verifyGeneration
         auditVerification = .verifying
+        defer {
+            if sessionGeneration == sGen && teamGeneration == tGen && verifyGeneration == vGen,
+               auditVerification == .verifying {
+                auditVerification = .idle
+            }
+        }
 
         guard let bundle = authBundle else {
             let full = Self.buildValidDemoAuditChain(teamId: teamId)
@@ -172,8 +204,17 @@ public extension MobileEcosystemStore {
             let server = try await apiClient.verifyTeamAudit(
                 serverURL: bundle.serverUrl, accessToken: bundle.accessToken, teamId: teamId
             )
+            guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen, verifyGeneration == vGen else { return nil }
+            if !server.valid {
+                return applyVerificationOutcome(server: server, local: nil, localFullChain: false)
+            }
+            if server.headSeq == 0 && server.checkedCount == 0 {
+                let emptyLocal = AuditChainLocalVerifier.verify(teamId: teamId, entries: [])
+                return applyVerificationOutcome(server: server, local: emptyLocal, localFullChain: true)
+            }
             var collected: [TeamAuditEntry] = []
-            var beforeSeq: Int64?
+            // Pin initial snapshot cursor (`seq < headSeq + 1`) so concurrent appends do not trigger false mismatch.
+            var beforeSeq: Int64? = server.headSeq < Int64.max ? (server.headSeq + 1) : nil
             var reachedGenesis = false
             for _ in 0..<Self.maxLocalVerifyPages {
                 let page = try await apiClient.fetchTeamAudit(
@@ -183,18 +224,22 @@ public extension MobileEcosystemStore {
                     beforeSeq: beforeSeq,
                     limit: MobileServerAPIClient.maxTeamAuditLimit
                 )
+                guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen, verifyGeneration == vGen else { return nil }
                 collected.append(contentsOf: page.entries)
                 if page.nextBeforeSeq <= 0 {
                     reachedGenesis = true
                     break
                 }
+                if let prev = beforeSeq, page.nextBeforeSeq >= prev {
+                    reachedGenesis = false
+                    break
+                }
                 beforeSeq = page.nextBeforeSeq
             }
-            guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen else { return false }
             let local = reachedGenesis ? AuditChainLocalVerifier.verify(teamId: teamId, entries: collected) : nil
             return applyVerificationOutcome(server: server, local: local, localFullChain: reachedGenesis)
         } catch {
-            guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen else { return false }
+            guard !Task.isCancelled, sessionGeneration == sGen, teamGeneration == tGen, verifyGeneration == vGen else { return nil }
             handleGovernanceError(error)
             auditVerification = .unavailable(TeamGovernanceAPIError.friendlyMessage(for: error))
             return false
@@ -253,12 +298,14 @@ public extension MobileEcosystemStore {
         }
     }
 
+    /// Refreshes a share's collaboration policy fail-closed. Returns `true` when fresh server state was applied.
+    @discardableResult
     func refreshShareCollab(
         shareId: String,
         authBundle: MobileAuthBundle?,
         apiClient: MobileServerAPIClient
-    ) async {
-        guard let bundle = authBundle else { return }
+    ) async -> Bool {
+        guard let bundle = authBundle, !isUpdatingShareCollab else { return false }
         collabGeneration &+= 1
         let sGen = sessionGeneration
         let cGen = collabGeneration
@@ -266,15 +313,19 @@ public extension MobileEcosystemStore {
             let policy = try await apiClient.fetchShareCollab(
                 serverURL: bundle.serverUrl, accessToken: bundle.accessToken, shareId: shareId
             )
-            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return }
+            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return false }
             revokedShareIDs.remove(shareId)
             sharePoliciesByID[shareId] = policy
-        } catch TeamGovernanceAPIError.shareRevokedOrExpired {
-            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return }
-            markShareRevoked(shareId)
+            lastError = ""
+            return true
+        } catch let err as TeamGovernanceAPIError {
+            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return false }
+            applyShareCollabError(err, shareId: shareId)
+            return false
         } catch {
-            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return }
+            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return false }
             handleGovernanceError(error)
+            return false
         }
     }
 
@@ -288,6 +339,7 @@ public extension MobileEcosystemStore {
         authBundle: MobileAuthBundle?,
         apiClient: MobileServerAPIClient
     ) async -> Bool {
+        guard !isUpdatingShareCollab else { return false }
         guard !allowTierC else {
             lastError = TeamGovernanceAPIError.tierCApprovalForbidden.localizedDescription
             return false
@@ -314,9 +366,11 @@ public extension MobileEcosystemStore {
             showTransientFeedback(String(localized: "已更新共享协作策略（离线演示）。"))
             return true
         }
+        collabGeneration &+= 1
         let sGen = sessionGeneration
+        let cGen = collabGeneration
         isUpdatingShareCollab = true
-        defer { if sessionGeneration == sGen { isUpdatingShareCollab = false } }
+        defer { if sessionGeneration == sGen && collabGeneration == cGen { isUpdatingShareCollab = false } }
         do {
             let saved = try await apiClient.updateShareCollab(
                 serverURL: bundle.serverUrl,
@@ -325,21 +379,34 @@ public extension MobileEcosystemStore {
                 policy: next,
                 teamId: selectedTeamID
             )
-            guard sessionGeneration == sGen else { return false }
+            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return false }
             revokedShareIDs.remove(shareId)
             sharePoliciesByID[shareId] = saved
             lastError = ""
             showTransientFeedback(String(localized: "已保存共享协作策略。"))
             return true
-        } catch TeamGovernanceAPIError.shareRevokedOrExpired(let detail) {
-            guard sessionGeneration == sGen else { return false }
-            markShareRevoked(shareId)
-            lastError = TeamGovernanceAPIError.shareRevokedOrExpired(detail).localizedDescription
+        } catch let err as TeamGovernanceAPIError {
+            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return false }
+            applyShareCollabError(err, shareId: shareId)
             return false
         } catch {
-            guard sessionGeneration == sGen else { return false }
+            guard !Task.isCancelled, sessionGeneration == sGen, collabGeneration == cGen else { return false }
             handleGovernanceError(error)
             return false
+        }
+    }
+
+    /// Applies fail-closed eviction/revocation semantics matching Go `handlers_team.go` `404`/`410` responses.
+    func applyShareCollabError(_ error: TeamGovernanceAPIError, shareId: String) {
+        switch error {
+        case .shareRevokedOrExpired, .resourceNotFound:
+            markShareRevoked(shareId)
+            lastError = error.localizedDescription
+        case .endpointNotSupported:
+            sharePoliciesByID.removeValue(forKey: shareId)
+            handleGovernanceError(error)
+        default:
+            handleGovernanceError(error)
         }
     }
 
@@ -348,7 +415,7 @@ public extension MobileEcosystemStore {
         sharePoliciesByID.removeValue(forKey: shareId)
     }
 
-    /// Handles `402` Team License, `404` pre-M5 fallback, `410` revoked share, and generic errors cleanly.
+    /// Handles `402` Team License, route-missing `404` pre-M5 fallback, resource `404`, and generic errors cleanly.
     func handleGovernanceError(_ error: any Error) {
         if let gov = error as? TeamGovernanceAPIError {
             switch gov {

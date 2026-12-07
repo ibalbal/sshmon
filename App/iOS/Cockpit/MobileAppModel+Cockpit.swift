@@ -115,7 +115,11 @@ public extension MobileAppModel {
         selectedOption: String = "",
         reason: String? = nil
     ) async -> Bool {
-        guard isApprovalAllowedForSession(gate.runId, tier: .tierBAsk) else {
+        let nodeSessionAllowed: Bool = {
+            guard let nid = gate.nodeId?.trimmingCharacters(in: .whitespacesAndNewlines), !nid.isEmpty else { return true }
+            return isApprovalAllowedForSession("\(gate.runId)-\(nid)", tier: .tierBAsk)
+        }()
+        guard isApprovalAllowedForSession(gate.runId, tier: .tierBAsk), nodeSessionAllowed else {
             orchestrationStore.lastError = String(localized: "当前共享会话为只读围观或未授权该分级审批（N8）。")
             return false
         }
@@ -158,6 +162,13 @@ public extension MobileAppModel {
     func handleCockpitNotificationRoute(_ route: CockpitNotificationRoute) async {
         switch route.kind {
         case .quickApproveOnce:
+            let check = isQuickNotificationApprovalAllowed(for: route)
+            guard check.allowed else {
+                cockpitStore.lastError = check.tier == .tierCEscalate
+                    ? TeamGovernanceAPIError.tierCApprovalForbidden.localizedDescription
+                    : String(localized: "当前共享会话为只读围观或未授权该分级审批（N8）。")
+                return
+            }
             _ = await cockpitStore.handleQuickNotificationDecision(
                 route: route,
                 allow: true,
@@ -166,6 +177,11 @@ public extension MobileAppModel {
                 apiClient: apiClient
             )
         case .quickDeny:
+            let check = isQuickNotificationApprovalAllowed(for: route)
+            guard check.allowed else {
+                cockpitStore.lastError = String(localized: "当前共享会话为只读围观或未授权该分级审批（N8）。")
+                return
+            }
             _ = await cockpitStore.handleQuickNotificationDecision(
                 route: route,
                 allow: false,
@@ -174,6 +190,11 @@ public extension MobileAppModel {
                 apiClient: apiClient
             )
         case .quickReply(let text):
+            let check = isQuickNotificationApprovalAllowed(for: route)
+            guard check.allowed else {
+                cockpitStore.lastError = String(localized: "当前共享会话为只读围观或未授权该分级审批（N8）。")
+                return
+            }
             _ = await cockpitStore.handleQuickNotificationDecision(
                 route: route,
                 allow: false,

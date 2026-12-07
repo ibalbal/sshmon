@@ -14,7 +14,7 @@ struct MobileTeamAuditCard: View {
     let isLoading: Bool
     let isLoadingMore: Bool
     let onSelectAction: (String) -> Void
-    let onVerifyChain: () async -> Bool
+    let onVerifyChain: () async -> Bool?
     let onLoadMore: () -> Void
 
     @State private var verifySuccessTrigger = 0
@@ -42,7 +42,7 @@ struct MobileTeamAuditCard: View {
 
             Button {
                 Task {
-                    let ok = await onVerifyChain()
+                    guard let ok = await onVerifyChain() else { return }
                     if ok {
                         verifySuccessTrigger += 1
                     } else {
@@ -173,7 +173,7 @@ struct MobileTeamAuditCard: View {
                 .foregroundStyle(MobilePalette.pulse)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(MobilePalette.pulse.opacity(0.13), in: Capsule())
+                .background(MobilePalette.pulse.opacity(0.08), in: Capsule())
         case .broken(let seq, _):
             Label("链断裂 #\(seq)", systemImage: "xmark.octagon.fill")
                 .font(MobileType.monoMicro)
@@ -181,14 +181,14 @@ struct MobileTeamAuditCard: View {
                 .foregroundStyle(MobilePalette.coral)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(MobilePalette.coral.opacity(0.13), in: Capsule())
+                .background(MobilePalette.coral.opacity(0.08), in: Capsule())
         case .unavailable:
             Label("校验受限", systemImage: "exclamationmark.triangle.fill")
                 .font(MobileType.monoMicro)
                 .foregroundStyle(MobilePalette.amber)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(MobilePalette.amber.opacity(0.13), in: Capsule())
+                .background(MobilePalette.amber.opacity(0.08), in: Capsule())
         }
     }
 
@@ -220,7 +220,7 @@ struct MobileTeamAuditCard: View {
                                 }
                             }
                             .foregroundStyle(isSelected ? MobilePalette.ctaForeground : MobilePalette.text)
-                            .frame(minHeight: MobileMetrics.minTapSize)
+                            .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

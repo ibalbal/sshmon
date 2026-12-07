@@ -212,12 +212,17 @@ struct CockpitDAGProgressSheet: View {
                 Button {
                     let targetNode = node.assignedNode ?? node.targetNode
                     let sid = "\(run.id)-\(node.id)"
-                    if model.authStore.authBundle == nil && model.ecosystemStore.transcriptsBySessionID[sid] == nil {
+                    if model.fleetStore.isDemoMode && model.authStore.authBundle == nil
+                        && model.ecosystemStore.transcriptsBySessionID[sid] == nil {
                         model.ecosystemStore.applyTranscriptResponse(MobileEcosystemStore.makeDemoTranscript(sessionId: sid))
                     }
+                    model.ecosystemStore.lastError = ""
                     model.ecosystemStore.transcriptFilter = .all
                     transcriptTarget = TranscriptSheetTarget(
-                        sessionId: sid, title: node.title.isEmpty ? node.id : node.title, nodeName: targetNode
+                        sessionId: sid,
+                        title: node.title.isEmpty ? node.id : node.title,
+                        nodeName: targetNode,
+                        shareId: model.resolvedShareID(forSessionID: sid)
                     )
                 } label: {
                     Label("只读记录", systemImage: "list.bullet.rectangle.portrait")

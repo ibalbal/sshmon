@@ -194,6 +194,10 @@ public extension CockpitOrchestrationStore {
             return false
         }
 
+        if session?.isPTYInputLocked == true {
+            lastError = String(localized: "当前共享会话已锁定终端输入（N8），无法粘贴命令。")
+            return false
+        }
         let delivered = await MobileDiffTerminalBridge.deliver(command, to: session)
         if delivered {
             lastError = ""

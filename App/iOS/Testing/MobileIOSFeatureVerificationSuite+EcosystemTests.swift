@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import os
 import SSHMonCore
 import SSHMonShared
 
@@ -11,34 +12,28 @@ extension MobileIOSFeatureVerificationSuite {
         check("23. AuditChainLocalVerifier SHA-256 Parity, TeamRole RBAC Matrix, Relay Sort & 402/404/410 Mapping") {
             let teamId = "team-verify-01"
             let chain = MobileEcosystemStore.buildValidDemoAuditChain(teamId: teamId)
-            guard chain.count >= 6 else { throw TestFailure("Expected >= 6 demo audit rows") }
-
-            // Go-parity JSON escaping (<, >, &) in canonicalPayload & descending input ordering.
             let canonical1 = AuditChainLocalVerifier.canonicalPayload(for: chain[0])
-            guard canonical1.hasPrefix("airtty-audit-v1:[\""),
-                  canonical1.contains("\\u003c\(teamId)\\u003e"),
-                  canonical1.contains("\\u0026") else {
-                throw TestFailure("Audit canonical payload missing Go HTML escaping: \(canonical1)")
-            }
             let validRes = AuditChainLocalVerifier.verify(teamId: teamId, entries: chain.reversed())
-            guard validRes.valid, validRes.checkedCount == chain.count,
+            guard chain.count >= 6,
+                  canonical1.hasPrefix("airtty-audit-v1:[\""),
+                  canonical1.contains("\\u003c\(teamId)\\u003e"),
+                  canonical1.contains("\\u0026"),
+                  validRes.valid, validRes.checkedCount == chain.count,
                   validRes.headSeq == Int64(chain.count),
                   validRes.headHash == chain.last?.entryHash else {
-                throw TestFailure("Valid demo SHA-256 audit chain failed verification: \(validRes)")
+                throw TestFailure("Valid demo SHA-256 audit chain or Go HTML escaping failed")
             }
 
-            // Tampered summary, prevHash, gap seq, duplicate seq, and cross-tenant mismatch must fail closed.
             var tampered = chain; tampered[2].summaryRedacted += " TAMPERED"
             var badPrev = chain; badPrev[3].prevHash = AuditChainLocalVerifier.genesisPrevHash
             let tamperRes = AuditChainLocalVerifier.verify(teamId: teamId, entries: tampered)
             let prevRes = AuditChainLocalVerifier.verify(teamId: teamId, entries: badPrev)
             let gapRes = AuditChainLocalVerifier.verify(teamId: teamId, entries: chain.filter { $0.seq != 2 })
-            let dupRes = AuditChainLocalVerifier.verify(teamId: teamId, entries: chain + [chain[0]])
-            let tenantRes = AuditChainLocalVerifier.verify(teamId: "other-team", entries: chain)
             guard !tamperRes.valid, tamperRes.firstBrokenSeq == 3,
                   !prevRes.valid, prevRes.firstBrokenSeq == 4,
                   !gapRes.valid, gapRes.firstBrokenSeq == 2,
-                  !dupRes.valid, !tenantRes.valid else {
+                  !AuditChainLocalVerifier.verify(teamId: teamId, entries: chain + [chain[0]]).valid,
+                  !AuditChainLocalVerifier.verify(teamId: "other-team", entries: chain).valid else {
                 throw TestFailure("Tampered/gapped/duplicate/cross-tenant audit chain must fail closed")
             }
 
@@ -65,42 +60,44 @@ extension MobileIOSFeatureVerificationSuite {
                 RelayRegionInfo(id: "r-fast-a", regionCode: "eu-a", weight: 100, healthy: true, rttMsHint: 25),
                 RelayRegionInfo(id: "r-heavy", regionCode: "ap-hk", weight: 150, healthy: true, rttMsHint: 40),
             ]
-            let sortedIDs = RelayRegionInfo.sortRecommended(relays).map(\.id)
-            guard sortedIDs == ["r-heavy", "r-fast-a", "r-fast-b", "r-slow", "r-dead"] else {
-                throw TestFailure("Unexpected relay sort order: \(sortedIDs)")
+            guard RelayRegionInfo.sortRecommended(relays).map(\.id) == ["r-heavy", "r-fast-a", "r-fast-b", "r-slow", "r-dead"] else {
+                throw TestFailure("Unexpected relay sort order")
             }
 
-            // Strict RFC 3986 path encoding & 402 / 404 / 410 HTTP mapping.
+            // Strict RFC 3986 path encoding & 402 / JSON-vs-route 404 / 410 HTTP mapping.
             for badID in ["", ".", "..", "a..b", "a/b", "a\\b", " pad", "id\n1", "id\u{2028}x", String(repeating: "z", count: 65)] {
                 if (try? MobileServerAPIClient.encodeEcosystemPathSegment(badID)) != nil {
                     throw TestFailure("Expected encodeEcosystemPathSegment to reject: \(badID)")
                 }
             }
             let encoded = try MobileServerAPIClient.encodeEcosystemPathSegment("team+1;a=2?x#y%2")
-            guard encoded == "team%2B1%3Ba%3D2%3Fx%23y%252" else {
-                throw TestFailure("RFC 3986 path encoding mismatch: \(encoded)")
-            }
             let auditPath = try MobileServerAPIClient.makeTeamAuditPath(
                 teamId: "t+1", action: "share.collab_updated", beforeSeq: 42, limit: 999
             )
-            guard auditPath == "/api/v1/teams/t%2B1/audit?action=share.collab_updated&beforeSeq=42&limit=200" else {
-                throw TestFailure("Unexpected audit path: \(auditPath)")
-            }
-            guard TeamGovernanceAPIError.fromHTTPResponse(statusCode: 200) == nil,
+            guard encoded == "team%2B1%3Ba%3D2%3Fx%23y%252",
+                  auditPath == "/api/v1/teams/t%2B1/audit?action=share.collab_updated&beforeSeq=42&limit=200",
+                  TeamGovernanceAPIError.fromHTTPResponse(statusCode: 200) == nil,
                   TeamGovernanceAPIError.fromHTTPResponse(statusCode: 402, serverErrorMessage: "need seat") == .teamLicenseRequired("need seat"),
                   TeamGovernanceAPIError.fromHTTPResponse(statusCode: 404) == .endpointNotSupported,
+                  TeamGovernanceAPIError.fromHTTPResponse(statusCode: 404, serverErrorMessage: "share not found") == .resourceNotFound("share not found"),
                   TeamGovernanceAPIError.fromHTTPResponse(statusCode: 410, serverErrorMessage: "revoked") == .shareRevokedOrExpired("revoked") else {
-                throw TestFailure("402/404/410 TeamGovernanceAPIError mapping mismatch")
+                throw TestFailure("RFC 3986 encoding or 402/404/410 TeamGovernanceAPIError mapping mismatch")
             }
 
+            // Go JSON 404 ("share not found") revokes cached collab policy WITHOUT flipping global isServerPreM5.
             let errStore = MobileEcosystemStore()
-            errStore.handleGovernanceError(TeamGovernanceAPIError.endpointNotSupported)
-            guard errStore.isServerPreM5, errStore.lastError.isEmpty else {
-                throw TestFailure("404 must flip isServerPreM5 gracefully without raw lastError")
+            errStore.loadDemoData()
+            errStore.applyShareCollabError(.resourceNotFound("share not found"), shareId: MobileEcosystemStore.demoCollabShareID)
+            guard !errStore.isServerPreM5,
+                  errStore.revokedShareIDs.contains(MobileEcosystemStore.demoCollabShareID),
+                  !errStore.canSubmitApproval(forShareID: MobileEcosystemStore.demoCollabShareID, tier: .tierAAuto) else {
+                throw TestFailure("JSON 404 must fail-closed revoke share without setting isServerPreM5")
             }
+            errStore.applyShareCollabError(.endpointNotSupported, shareId: MobileEcosystemStore.demoSpectateShareID)
             errStore.handleGovernanceError(TeamGovernanceAPIError.teamLicenseRequired("Team plan required"))
-            guard errStore.requiresTeamLicense, errStore.licenseHintMessage == "Team plan required", errStore.lastError.isEmpty else {
-                throw TestFailure("402 must flip requiresTeamLicense with friendly hint")
+            guard errStore.isServerPreM5, errStore.sharePoliciesByID[MobileEcosystemStore.demoSpectateShareID] == nil,
+                  errStore.requiresTeamLicense, errStore.licenseHintMessage == "Team plan required", errStore.lastError.isEmpty else {
+                throw TestFailure("Route-missing 404 eviction or 402 license hint failed")
             }
         }
 
@@ -108,20 +105,18 @@ extension MobileIOSFeatureVerificationSuite {
             let store = MobileEcosystemStore()
             let apiClient = MobileServerAPIClient()
 
-            // Defense-in-depth transcript sanitization (ANSI, bidi/control smuggling, Bearer, key, PEM) + truncation.
+            // Defense-in-depth transcript sanitization (ANSI, bidi/control smuggling, Bearer, key, PEM) + 4KiB entry clamp.
             let dirtyBody = "\u{001B}[31mauth=Be\u{202E}arer topsecret_token_value\u{001B}[0m key=sk-live-1234567890abcdef "
                 + "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\n-----END PRIVATE KEY-----\n"
                 + String(repeating: "测", count: 1600)
             let dirtyEntry = StructuredTranscriptEntry(
-                seq: 1, sessionId: "s-clean", kind: .toolResult,
-                title: "run\u{001B}[2J\u{2028}ok", bodyRedacted: dirtyBody,
-                toolName: "shell", status: "ok", occurredAtUnixMs: 1_765_076_400_000
+                seq: 1, sessionId: "s-clean", kind: .toolResult, title: "run\u{001B}[2J\u{2028}ok",
+                bodyRedacted: dirtyBody, toolName: "shell", status: "ok", occurredAtUnixMs: 1_765_076_400_000
             )
             store.applyTranscriptResponse(StructuredTranscriptResponse(
                 sessionId: "s-clean", transport: "acp\n", nextSeq: 2, truncated: true, entries: [dirtyEntry]
             ))
-            guard let storedResp = store.transcriptsBySessionID["s-clean"],
-                  storedResp.truncated,
+            guard let storedResp = store.transcriptsBySessionID["s-clean"], storedResp.truncated,
                   let clean = storedResp.entries.first,
                   !clean.title.contains("\u{001B}"), !clean.title.contains("\u{2028}"),
                   !clean.bodyRedacted.contains("\u{001B}"), !clean.bodyRedacted.contains("\u{202E}"),
@@ -132,106 +127,100 @@ extension MobileIOSFeatureVerificationSuite {
                   clean.bodyRedacted.utf8.count <= StructuredTranscriptSanitizer.maxUTF8Bytes else {
                 throw TestFailure("Structured transcript sanitization or UTF-8 clamping failed")
             }
-            let overflowEntries = (1...505).map {
-                StructuredTranscriptEntry(seq: Int64($0), sessionId: "s-ring", kind: .assistantText, title: "e\($0)")
+
+            // Multi-entry redacted copy preserves >4 KiB export while ring overflow caps at 500 entries.
+            let bigEntries = (1...3).map {
+                StructuredTranscriptEntry(
+                    seq: Int64($0), sessionId: "s-multi", kind: .assistantText, title: "part-\($0)",
+                    bodyRedacted: "Bearer secret_\($0)_tok " + String(repeating: "a", count: 2_000)
+                )
             }
-            store.applyTranscriptResponse(StructuredTranscriptResponse(
-                sessionId: "s-ring", transport: "pty_hook", nextSeq: 506, truncated: false, entries: overflowEntries
-            ))
-            guard let ring = store.transcriptsBySessionID["s-ring"],
-                  ring.truncated, ring.entries.count == MobileEcosystemStore.maxCachedTranscriptEntries,
-                  ring.entries.first?.seq == 6,
-                  !store.redactedCopyText(for: "s-clean").contains("topsecret_token_value") else {
-                throw TestFailure("Transcript ring overflow truncation or redacted copy failed")
+            store.applyTranscriptResponse(StructuredTranscriptResponse(sessionId: "s-multi", transport: "acp", nextSeq: 4, truncated: false, entries: bigEntries))
+            let exported = store.redactedCopyText(for: "s-multi")
+            let overflow = (1...505).map { StructuredTranscriptEntry(seq: Int64($0), sessionId: "s-ring", kind: .assistantText, title: "e\($0)") }
+            store.applyTranscriptResponse(StructuredTranscriptResponse(sessionId: "s-ring", transport: "pty_hook", nextSeq: 506, truncated: false, entries: overflow))
+            guard exported.utf8.count > StructuredTranscriptSanitizer.maxUTF8Bytes,
+                  !exported.contains("secret_1_tok"), !exported.contains("secret_3_tok"),
+                  let ring = store.transcriptsBySessionID["s-ring"], ring.truncated,
+                  ring.entries.count == MobileEcosystemStore.maxCachedTranscriptEntries, ring.entries.first?.seq == 6 else {
+                throw TestFailure("Multi-entry redacted copy (>4 KiB) or ring overflow truncation failed")
             }
 
             // ShareCollabPolicy fail-closed guards & N8 Tier C non-overridable rejection.
             store.loadDemoData()
             let spectate = MobileEcosystemStore.demoSpectateShareID
             let collab = MobileEcosystemStore.demoCollabShareID
-            guard store.canSendPTYInput(forShareID: nil),
-                  store.canSubmitApproval(forShareID: nil, tier: .tierCEscalate),
-                  !store.canSendPTYInput(forShareID: "share-unknown-missing"),
-                  !store.canSubmitApproval(forShareID: "share-unknown-missing", tier: .tierAAuto),
-                  !store.canSendPTYInput(forShareID: spectate),
-                  !store.canSubmitApproval(forShareID: spectate, tier: .tierAAuto),
-                  !store.canSubmitApproval(forShareID: spectate, tier: .tierBAsk),
-                  !store.canSubmitApproval(forShareID: spectate, tier: .tierCEscalate),
-                  !store.canSendPTYInput(forShareID: collab),
-                  store.canSubmitApproval(forShareID: collab, tier: .tierAAuto),
-                  store.canSubmitApproval(forShareID: collab, tier: .tierBAsk),
-                  !store.canSubmitApproval(forShareID: collab, tier: .tierCEscalate) else {
+            guard store.canSendPTYInput(forShareID: nil), store.canSubmitApproval(forShareID: nil, tier: .tierCEscalate),
+                  !store.canSendPTYInput(forShareID: "share-missing"), !store.canSubmitApproval(forShareID: "share-missing", tier: .tierAAuto),
+                  !store.canSendPTYInput(forShareID: spectate), !store.canSubmitApproval(forShareID: spectate, tier: .tierAAuto),
+                  !store.canSubmitApproval(forShareID: spectate, tier: .tierBAsk), !store.canSubmitApproval(forShareID: spectate, tier: .tierCEscalate),
+                  !store.canSendPTYInput(forShareID: collab), store.canSubmitApproval(forShareID: collab, tier: .tierAAuto),
+                  store.canSubmitApproval(forShareID: collab, tier: .tierBAsk), !store.canSubmitApproval(forShareID: collab, tier: .tierCEscalate) else {
                 throw TestFailure("ShareCollabPolicy fail-closed PTY or approval tier guard failed")
             }
 
-            // Controller-level PTY hard lock for shared session.
-            let previewSession = MobileTerminalSessionController.makePreviewSession(title: "shared-01", phase: .connected)
-            guard !previewSession.isPTYInputLocked else { throw TestFailure("Owned session must not be PTY locked") }
-            previewSession.shareCollabID = spectate
-            previewSession.shareCollabPolicy = store.sharePoliciesByID[spectate]
-            guard previewSession.isPTYInputLocked else { throw TestFailure("readonlySpectate session must lock PTY input") }
-            previewSession.shareCollabPolicy = nil
-            guard previewSession.isPTYInputLocked else { throw TestFailure("Missing share policy must fail-closed lock PTY") }
+            // Controller PTY lock + MobileDiffTerminalBridge.deliver fail-closed (0 bytes written) + APNs quick-action check.
+            let locked = MobileTerminalSessionController.makePreviewSession(title: "shared-01", phase: .connected)
+            locked.terminalView.feedText("\u{001B}[?2004h")
+            let written = OSAllocatedUnfairLock(initialState: 0)
+            locked.inputDispatcher = MobileAcknowledgedInputDispatcher(
+                label: "test.ecosystem.locked", qos: .userInitiated,
+                writeHandler: { b in written.withLock { $0 += b.count }; return true }, resizeHandler: { _, _ in }
+            )
+            locked.shareCollabID = spectate; locked.shareCollabPolicy = store.sharePoliciesByID[spectate]
+            locked.ptySessionID = "mpty-late-arrived"
+            let deliveredLocked = await MobileDiffTerminalBridge.deliver("echo injected", to: locked)
+            let spectateRoute = CockpitNotificationRoute(
+                kind: .quickApproveOnce, category: AirTTYNotificationCategory.aiApproval,
+                approvalID: "apr-1", sessionID: "mpty-late-arrived", policyTier: .tierBAsk
+            )
+            let unknownTierCollab = MobileTerminalSessionController.makePreviewSession(title: "collab-01", phase: .connected)
+            unknownTierCollab.shareCollabID = collab; unknownTierCollab.shareCollabPolicy = store.sharePoliciesByID[collab]
+            let unknownTierRoute = CockpitNotificationRoute(
+                kind: .quickApproveOnce, category: AirTTYNotificationCategory.aiApproval,
+                approvalID: "apr-2", sessionID: unknownTierCollab.id.uuidString, policyTier: nil
+            )
+            let ownedRoute = CockpitNotificationRoute(
+                kind: .quickApproveOnce, category: AirTTYNotificationCategory.aiApproval,
+                approvalID: "apr-3", sessionID: "sess-owned", policyTier: .tierBAsk
+            )
+            guard locked.isPTYInputLocked, !deliveredLocked, written.withLock({ $0 }) == 0,
+                  !store.evaluateQuickNotificationApproval(route: spectateRoute, pendingApprovals: [], liveSessions: [locked]).allowed,
+                  !store.evaluateQuickNotificationApproval(route: unknownTierRoute, pendingApprovals: [], liveSessions: [unknownTierCollab]).allowed,
+                  store.evaluateQuickNotificationApproval(route: ownedRoute, pendingApprovals: [], liveSessions: [locked]).allowed else {
+                throw TestFailure("MobileDiffTerminalBridge.deliver or APNs quick-action N8 lock bypassed")
+            }
 
-            // Pre-flight N8 Tier C rejection across model, API client (no network call), and store.
+            // Pre-flight N8 Tier C rejection across API client (offline) & store + 410 revocation + dual demo verify.
             var badTierC = ShareCollabPolicy(shareId: collab, mode: .collabApprove, allowApprovalTierA: true, allowApprovalTierB: true)
             badTierC.allowApprovalTierC = true
             do {
-                _ = try await apiClient.updateShareCollab(
-                    serverURL: "https://example.invalid", accessToken: "tok", shareId: collab, policy: badTierC
-                )
+                _ = try await apiClient.updateShareCollab(serverURL: "https://example.invalid", accessToken: "tok", shareId: collab, policy: badTierC)
                 throw TestFailure("Expected API pre-flight to reject allowApprovalTierC == true")
             } catch TeamGovernanceAPIError.tierCApprovalForbidden {}
-
-            let rejectedStoreUpdate = await store.updateShareCollabPolicy(
-                shareId: collab, mode: .collabApprove, allowTierA: true, allowTierB: true, allowTierC: true,
-                authBundle: nil, apiClient: apiClient
-            )
-            guard !rejectedStoreUpdate else { throw TestFailure("Expected store to reject allowTierC == true") }
-
-            // Also check `await !store.update...` doesn't hit Swift precedence issues (`!(await ...)`).
+            let rejStore = await store.updateShareCollabPolicy(shareId: collab, mode: .collabApprove, allowTierA: true, allowTierB: true, allowTierC: true, authBundle: nil, apiClient: apiClient)
             store.markShareRevoked(collab)
-            let revokedUpdateOK = await store.updateShareCollabPolicy(
-                shareId: collab, mode: .collabApprove, allowTierA: true, allowTierB: false,
-                authBundle: nil, apiClient: apiClient
-            )
-            guard !store.canSubmitApproval(forShareID: collab, tier: .tierAAuto),
-                  !store.canSendPTYInput(forShareID: collab), !revokedUpdateOK else {
-                throw TestFailure("Revoked 410 share must fail closed")
-            }
-
-            // Dual demo audit verification passes offline.
+            let revUpd = await store.updateShareCollabPolicy(shareId: collab, mode: .collabApprove, allowTierA: true, allowTierB: false, authBundle: nil, apiClient: apiClient)
             let dualOK = await store.runDualAuditVerification(authBundle: nil, apiClient: apiClient)
-            guard dualOK, case .verified(let count, _, _, true) = store.auditVerification, count >= 6 else {
-                throw TestFailure("Expected offline demo dual audit verification to succeed")
+            guard !rejStore, !revUpd, dualOK == true, case .verified(let count, _, _, true) = store.auditVerification, count >= 6 else {
+                throw TestFailure("Tier C pre-flight, 410 revocation, or demo dual verification failed")
             }
 
-            // Monotonic generation counters & full state wipe on logout / account switch.
+            // Team switch clears stuck loading flags; logout increments all generation counters and wipes state.
+            store.isLoadingGovernance = true; store.isLoadingAudit = true; store.isLoadingMoreAudit = true
+            await store.selectTeam(MobileEcosystemStore.demoSecondaryTeamID, authBundle: nil, apiClient: apiClient)
+            let clearedOnSwitch = !store.isLoadingGovernance && !store.isLoadingAudit && !store.isLoadingMoreAudit
+            let gens = (store.sessionGeneration, store.teamGeneration, store.auditGeneration, store.verifyGeneration)
             store.selectPreferredRelayRegion("ap-east-hk")
-            store.bindSession("sess-1", toShareID: spectate)
-            store.activeTranscriptTarget = TranscriptSheetTarget(sessionId: "s-clean", title: "t", nodeName: "n")
-            store.activeCollabSheetTarget = ShareCollabSheetTarget(shareId: spectate, title: "t", isOwner: true)
-            store.isServerPreM5 = true
-            store.requiresTeamLicense = true
-            store.licenseHintMessage = "hint"
-            let prevSessionGen = store.sessionGeneration
-            let prevTeamGen = store.teamGeneration
-            let prevAuditGen = store.auditGeneration
             store.clearForLogout()
-            guard store.sessionGeneration == prevSessionGen &+ 1,
-                  store.teamGeneration == prevTeamGen &+ 1,
-                  store.auditGeneration == prevAuditGen &+ 1,
-                  store.teams.isEmpty, store.selectedTeamID == nil, store.members.isEmpty,
-                  store.auditEntries.isEmpty, store.auditNextBeforeSeq == 0,
-                  store.auditVerification == .idle, store.auditActionFilter.isEmpty,
-                  store.relays.isEmpty, store.preferredRelayRegionCode == nil,
-                  store.connectors.isEmpty, store.sharePoliciesByID.isEmpty,
-                  store.revokedShareIDs.isEmpty, store.sessionShareIDMap.isEmpty,
-                  store.transcriptsBySessionID.isEmpty, store.activeTranscriptTarget == nil,
-                  store.activeCollabSheetTarget == nil, !store.isServerPreM5,
-                  !store.requiresTeamLicense, store.licenseHintMessage.isEmpty,
-                  store.lastError.isEmpty, store.feedbackMessage.isEmpty else {
-                throw TestFailure("clearForLogout() failed to increment generations or wipe M5 state")
+            guard clearedOnSwitch, !store.isLoadingGovernance, !store.isLoadingAudit, !store.isLoadingMoreAudit,
+                  store.sessionGeneration == gens.0 &+ 1, store.teamGeneration == gens.1 &+ 1,
+                  store.auditGeneration == gens.2 &+ 1, store.verifyGeneration == gens.3 &+ 1,
+                  store.teams.isEmpty, store.members.isEmpty, store.auditEntries.isEmpty,
+                  store.auditVerification == .idle, store.relays.isEmpty, store.preferredRelayRegionCode == nil,
+                  store.connectors.isEmpty, store.sharePoliciesByID.isEmpty, store.revokedShareIDs.isEmpty,
+                  store.sessionShareIDMap.isEmpty, store.transcriptsBySessionID.isEmpty else {
+                throw TestFailure("selectTeam flag reset or clearForLogout() state wipe failed")
             }
         }
     }

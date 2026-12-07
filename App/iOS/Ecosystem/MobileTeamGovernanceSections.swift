@@ -134,8 +134,17 @@ struct MobileSharedPoliciesCard: View {
 struct MobileEcosystemNoticeBanner: View {
     let icon: String
     let tint: Color
-    let title: LocalizedStringKey
+    let localizedTitle: LocalizedStringKey?
+    let verbatimTitle: String?
     var detail: String?
+
+    init(icon: String, tint: Color, title: LocalizedStringKey, detail: String? = nil) {
+        self.icon = icon; self.tint = tint; self.localizedTitle = title; self.verbatimTitle = nil; self.detail = detail
+    }
+
+    init(icon: String, tint: Color, verbatimTitle: String, detail: String? = nil) {
+        self.icon = icon; self.tint = tint; self.localizedTitle = nil; self.verbatimTitle = verbatimTitle; self.detail = detail
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -144,9 +153,15 @@ struct MobileEcosystemNoticeBanner: View {
                 .foregroundStyle(tint)
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(MobileType.footnoteStrong)
-                    .foregroundStyle(MobilePalette.text)
+                if let verbatimTitle {
+                    Text(verbatim: verbatimTitle)
+                        .font(MobileType.footnoteStrong)
+                        .foregroundStyle(MobilePalette.text)
+                } else if let localizedTitle {
+                    Text(localizedTitle)
+                        .font(MobileType.footnoteStrong)
+                        .foregroundStyle(MobilePalette.text)
+                }
                 if let detail, !detail.isEmpty {
                     Text(verbatim: detail)
                         .font(MobileType.caption)
@@ -156,7 +171,7 @@ struct MobileEcosystemNoticeBanner: View {
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)

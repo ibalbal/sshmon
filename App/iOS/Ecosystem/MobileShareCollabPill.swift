@@ -42,7 +42,7 @@ struct MobileShareCollabPill: View {
             .foregroundStyle(m.tint)
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
-            .background(m.tint.opacity(0.13), in: Capsule())
+            .background(m.tint.opacity(0.08), in: Capsule())
             .overlay {
                 Capsule().strokeBorder(m.tint.opacity(0.28), lineWidth: 0.65)
             }

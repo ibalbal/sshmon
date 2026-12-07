@@ -65,6 +65,7 @@ public enum AuditDualVerificationState: Equatable, Sendable {
 @MainActor
 public final class MobileEcosystemStore {
     public static let maxCachedTranscriptEntries = 500
+    public static let maxExportTranscriptUTF8Bytes = 256 * 1_024
     public static let maxLocalVerifyPages = 5
     static let relayPrefKeyPrefix = "ios.ecosystem.preferredRelayRegion.v1."
 
@@ -107,6 +108,7 @@ public final class MobileEcosystemStore {
     public internal(set) var sessionGeneration: UInt64 = 0
     public internal(set) var teamGeneration: UInt64 = 0
     public internal(set) var auditGeneration: UInt64 = 0
+    public internal(set) var verifyGeneration: UInt64 = 0
     @ObservationIgnored var transcriptGeneration: UInt64 = 0
     @ObservationIgnored var collabGeneration: UInt64 = 0
     @ObservationIgnored var activeAccountScope: String = ""
@@ -137,6 +139,7 @@ public final class MobileEcosystemStore {
         sessionGeneration &+= 1
         teamGeneration &+= 1
         auditGeneration &+= 1
+        verifyGeneration &+= 1
         transcriptGeneration &+= 1
         collabGeneration &+= 1
         feedbackClearTask?.cancel()
@@ -253,13 +256,15 @@ public final class MobileEcosystemStore {
         return resp.entries.filter { mode.matches($0.kind) }
     }
 
-    /// Produces defense-in-depth redacted plain text suitable for clipboard export.
+    /// Produces defense-in-depth redacted plain text suitable for multi-entry clipboard export
+    /// without re-clamping the joined transcript down to a single-entry 4 KiB window.
     public func redactedCopyText(for sessionId: String, filter: TranscriptFilterMode? = nil) -> String {
-        filteredTranscriptEntries(for: sessionId, filter: filter).map { entry in
+        let joined = filteredTranscriptEntries(for: sessionId, filter: filter).map { entry in
             let safe = entry.sanitized()
             let header = "#\(safe.seq) [\(safe.kind.rawValue)] \(safe.title)"
             return safe.bodyRedacted.isEmpty ? header : "\(header)\n\(safe.bodyRedacted)"
         }.joined(separator: "\n\n")
+        return StructuredTranscriptSanitizer.clampUTF8(joined, maxBytes: Self.maxExportTranscriptUTF8Bytes)
     }
 
     public func refreshTranscript(

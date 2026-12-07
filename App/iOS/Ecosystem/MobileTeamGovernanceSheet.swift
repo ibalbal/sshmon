@@ -21,7 +21,7 @@ struct MobileTeamGovernanceSheet: View {
                         MobileEcosystemNoticeBanner(
                             icon: "checkmark.circle.fill",
                             tint: MobilePalette.pulse,
-                            title: LocalizedStringKey(ecosystemStore.feedbackMessage)
+                            verbatimTitle: ecosystemStore.feedbackMessage
                         )
                     }
                     if ecosystemStore.isServerPreM5 {
@@ -98,7 +98,7 @@ struct MobileTeamGovernanceSheet: View {
                             MobileSharedPoliciesCard(
                                 policies: ecosystemStore.sharePoliciesByID.values.sorted { $0.shareId < $1.shareId },
                                 revokedIDs: ecosystemStore.revokedShareIDs,
-                                isOwner: ecosystemStore.selectedTeam?.myRole == .owner || authStore.authBundle == nil
+                                isOwner: ecosystemStore.selectedTeam?.myRole == .owner || (fleetStore.isDemoMode && authStore.authBundle == nil)
                             ) { collabTarget = $0 }
                         }
                     }
@@ -118,12 +118,12 @@ struct MobileTeamGovernanceSheet: View {
             }
             .sensoryFeedback(.selection, trigger: teamSelectHaptic)
             .task {
+                ecosystemStore.lastError = ""
+                if let bundle = authStore.authBundle {
+                    ecosystemStore.activateAccountScope(MobileSnippetSyncService.accountKey(for: bundle))
+                }
                 if ecosystemStore.teams.isEmpty && ecosystemStore.relays.isEmpty {
-                    await ecosystemStore.refreshGovernance(
-                        authBundle: authStore.authBundle,
-                        isDemoMode: fleetStore.isDemoMode || authStore.authBundle == nil,
-                        apiClient: model.apiClient
-                    )
+                    await model.refreshEcosystemGovernance()
                 }
             }
             .sheet(item: $collabTarget) { target in

@@ -62,7 +62,7 @@ struct MobileTranscriptSheetView: View {
                     if !copiedBannerText.isEmpty {
                         MobileEcosystemNoticeBanner(
                             icon: "checkmark.circle.fill", tint: MobilePalette.pulse,
-                            title: LocalizedStringKey(copiedBannerText)
+                            verbatimTitle: copiedBannerText
                         )
                         .motionAwareTransition(.opacity)
                     }
@@ -76,7 +76,10 @@ struct MobileTranscriptSheetView: View {
                     } else {
                         ForEach(filteredEntries) { entry in
                             MobileTranscriptRowView(entry: entry) { safeText in
-                                copyRedacted(safeText, banner: String(localized: "已复制脱敏片段"))
+                                copyRedacted(
+                                    StructuredTranscriptSanitizer.sanitize(safeText, preserveNewlines: true),
+                                    banner: String(localized: "已复制脱敏片段")
+                                )
                             }
                         }
                     }
@@ -89,7 +92,7 @@ struct MobileTranscriptSheetView: View {
             .refreshable {
                 await ecosystemStore.refreshTranscript(
                     sessionId: target.sessionId, authBundle: authStore.authBundle,
-                    isDemoMode: fleetStore.isDemoMode || authStore.authBundle == nil, apiClient: model.apiClient
+                    isDemoMode: fleetStore.isDemoMode && authStore.authBundle == nil, apiClient: model.apiClient
                 )
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -105,9 +108,10 @@ struct MobileTranscriptSheetView: View {
             .sensoryFeedback(.selection, trigger: ecosystemStore.transcriptFilter)
             .sensoryFeedback(.selection, trigger: copyFeedbackTrigger)
             .task(id: target.sessionId) {
+                ecosystemStore.lastError = ""
                 await ecosystemStore.refreshTranscript(
                     sessionId: target.sessionId, authBundle: authStore.authBundle,
-                    isDemoMode: fleetStore.isDemoMode || authStore.authBundle == nil, apiClient: model.apiClient
+                    isDemoMode: fleetStore.isDemoMode && authStore.authBundle == nil, apiClient: model.apiClient
                 )
             }
             .onDisappear { copiedClearTask?.cancel(); copiedClearTask = nil }
@@ -138,7 +142,7 @@ struct MobileTranscriptSheetView: View {
                         .padding(.horizontal, 8).padding(.vertical, 4).background(MobilePalette.elevated, in: Capsule())
                     Label("本地脱敏", systemImage: "checkmark.shield.fill")
                         .font(MobileType.monoMicro).foregroundStyle(MobilePalette.pulse)
-                        .padding(.horizontal, 8).padding(.vertical, 4).background(MobilePalette.pulse.opacity(0.12), in: Capsule())
+                        .padding(.horizontal, 8).padding(.vertical, 4).background(MobilePalette.pulse.opacity(0.08), in: Capsule())
                     if let shareId = target.shareId {
                         let policy = ecosystemStore.sharePoliciesByID[shareId]
                         MobileShareCollabPill(
@@ -185,7 +189,7 @@ struct MobileTranscriptSheetView: View {
                             }
                         }
                         .foregroundStyle(isSelected ? MobilePalette.ctaForeground : MobilePalette.text)
-                        .frame(minHeight: MobileMetrics.minTapSize)
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -230,8 +234,8 @@ struct MobileTranscriptSheetView: View {
         }
     }
 
-    private func copyRedacted(_ raw: String, banner: String) {
-        UIPasteboard.general.string = StructuredTranscriptSanitizer.sanitize(raw, preserveNewlines: true)
+    private func copyRedacted(_ sanitizedText: String, banner: String) {
+        UIPasteboard.general.string = sanitizedText
         copyFeedbackTrigger += 1
         copiedBannerText = banner
         AccessibilityNotification.Announcement(banner).post()

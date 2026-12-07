@@ -40,7 +40,8 @@ struct TerminalSplitDiffCompanionPane: View {
 
     private var canSend: Bool {
         reviewStore?.workspaceID == bindingIdentity.workspaceID
-            && (reviewStore?.openCount ?? 0) > 0 && session.phase == .connected && reviewStore?.isDelivering == false
+            && (reviewStore?.openCount ?? 0) > 0 && session.phase == .connected
+            && !session.isPTYInputLocked && reviewStore?.isDelivering == false
     }
 
     var body: some View {

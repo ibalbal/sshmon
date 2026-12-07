@@ -5873,6 +5873,22 @@
         }
       }
     },
+    "当前共享会话已锁定终端输入（N8），无法粘贴命令。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This shared session locks terminal input (N8). Cannot paste command."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前共享会话已锁定终端输入（N8），无法粘贴命令。"
+          }
+        }
+      }
+    },
     "当前团队与角色" : {
       "localizations" : {
         "en" : {
@@ -11357,6 +11373,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请求参数无效，请检查后重试。"
+          }
+        }
+      }
+    },
+    "请求的团队或共享资源不存在或已失效（HTTP 404）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The requested team or shared resource was not found or is no longer active (HTTP 404)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求的团队或共享资源不存在或已失效（HTTP 404）。"
           }
         }
       }

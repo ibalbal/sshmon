@@ -86,6 +86,7 @@ struct MobileRelayRegionListView: View {
         let statusTint = relay.healthy ? MobilePalette.pulse : MobilePalette.coral
         let title = relay.displayName.isEmpty ? relay.regionCode : relay.displayName
         return Button {
+            guard !isSelected else { return }
             onSelectRegion(relay.regionCode)
             selectionHaptic += 1
         } label: {
@@ -107,7 +108,7 @@ struct MobileRelayRegionListView: View {
                             .foregroundStyle(statusTint)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(statusTint.opacity(0.13), in: Capsule())
+                            .background(statusTint.opacity(0.08), in: Capsule())
                     }
 
                     HStack(spacing: 8) {
@@ -194,7 +195,7 @@ struct MobileConnectorsStatusCard: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
                         .background(
-                            (item.configured ? MobilePalette.pulse : MobilePalette.muted).opacity(0.12),
+                            (item.configured ? MobilePalette.pulse : MobilePalette.muted).opacity(0.08),
                             in: Capsule()
                         )
                     }
