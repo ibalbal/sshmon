@@ -179,6 +179,7 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
     case sourceControl
     case checks
     case telemetry
+    case timeline
 
     var id: String { rawValue }
 
@@ -189,6 +190,7 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
         case .sourceControl: return "Git / PR"
         case .checks: return "CI 检查"
         case .telemetry: return "遥测"
+        case .timeline: return "时间线"
         }
     }
 
@@ -199,6 +201,7 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
         case .sourceControl: return "arrow.triangle.branch"
         case .checks: return "checklist"
         case .telemetry: return "waveform.path.ecg"
+        case .timeline: return "list.bullet.indent"
         }
     }
 
@@ -209,6 +212,7 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
         case .sourceControl: return 3
         case .checks: return 4
         case .telemetry: return 5
+        case .timeline: return 6
         }
     }
 }

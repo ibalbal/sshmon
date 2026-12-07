@@ -10,6 +10,7 @@ struct WorkbenchCompanionDrawerView: View {
     let activeNode: WorkbenchNodeItem
     let activeHostState: HostState?
     let activeRemoteTerminal: SSHTerminalSession?
+    var activeLocalSession: WorkbenchSessionItem? = nil
     let onCollapse: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,6 +34,17 @@ struct WorkbenchCompanionDrawerView: View {
         return "\(activeNode.id.uuidString):\(activeLocalRepoPath ?? "")"
     }
 
+    private var activeTimelineSessionID: String {
+        if let remote = activeRemoteTerminal { return remote.id.uuidString }
+        if let local = activeLocalSession { return local.id.uuidString }
+        return model.isDemo ? "session-demo-m5" : ""
+    }
+
+    private var activeTimelineTaskKey: String? {
+        guard selectedTab == .timeline else { return nil }
+        return "\(activeNode.id.uuidString):\(activeTimelineSessionID)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             tabStrip
@@ -49,6 +61,8 @@ struct WorkbenchCompanionDrawerView: View {
                 checksContent
             case .telemetry:
                 telemetryContent
+            case .timeline:
+                timelineContent
             }
         }
         .background(SettingsPalette.inspector)
@@ -72,6 +86,13 @@ struct WorkbenchCompanionDrawerView: View {
             guard activeSourceControlTaskKey != nil else { return }
             model.workbenchSourceControlStore.configure(repoPath: activeLocalRepoPath)
         }
+        .task(id: activeTimelineTaskKey) {
+            guard activeTimelineTaskKey != nil else { return }
+            let store = model.workbenchEcosystemStore
+            if !store.isDemo || store.transcriptEntries.isEmpty {
+                await store.refreshTranscript(sessionId: activeTimelineSessionID)
+            }
+        }
         .onChange(of: selectedTab) { _, next in
             if next != .checks {
                 model.workbenchState.sourceControlStore?.setChecksPanelVisible(false)
@@ -84,7 +105,8 @@ struct WorkbenchCompanionDrawerView: View {
     }
 
     private var tabStrip: some View {
-        HStack(spacing: 3) {
+        let totalTabs = WorkbenchCompanionTab.allCases.count
+        return HStack(spacing: 2) {
             ForEach(WorkbenchCompanionTab.allCases) { tab in
                 let active = selectedTab == tab
                 Button {
@@ -92,18 +114,28 @@ struct WorkbenchCompanionDrawerView: View {
                         selectedTab = tab
                     }
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: tab.symbolName)
-                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                        Text(verbatim: tab.title)
-                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 3) {
+                            Image(systemName: tab.symbolName)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            Text(verbatim: tab.title)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(spacing: 1.5) {
+                            Image(systemName: tab.symbolName)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            Text(verbatim: tab.title)
+                                .font(.system(size: 10, weight: active ? .semibold : .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
                     }
                     .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .padding(.horizontal, 3)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
                     .background {
                         if active {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -112,13 +144,13 @@ struct WorkbenchCompanionDrawerView: View {
                         }
                     }
                 }
-                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 6, minHeight: 24))
-                .help(Text(verbatim: "\(tab.title) (\(tab.shortcutDigit)/5)"))
-                .accessibilityLabel(Text(verbatim: "\(tab.title)，第 \(tab.shortcutDigit) 个标签，共 5 个"))
+                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 6, minHeight: 26))
+                .help(Text(verbatim: "\(tab.title) (\(tab.shortcutDigit)/\(totalTabs))"))
+                .accessibilityLabel(Text(verbatim: "\(tab.title)，第 \(tab.shortcutDigit) 个标签，共 \(totalTabs) 个"))
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-        .padding(6)
+        .padding(5)
         .background(SettingsPalette.toolbar)
     }
 
@@ -196,6 +228,17 @@ struct WorkbenchCompanionDrawerView: View {
                 subtitle: "本地 CPU / RAM / 磁盘与自动审批计数已在底部状态条常驻显示；远端主机可在此展开实时曲线。"
             )
         }
+    }
+
+    private var timelineContent: some View {
+        StructuredTranscriptDrawerView(
+            store: model.workbenchEcosystemStore,
+            sessionId: activeTimelineSessionID,
+            nodeName: activeNode.name,
+            onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner() },
+            onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members) }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func emptyCard(icon: String, title: String, subtitle: String) -> some View {

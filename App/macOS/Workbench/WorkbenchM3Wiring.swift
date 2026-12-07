@@ -217,6 +217,53 @@ extension AppModel {
         workbenchOrchestrationStore.openWorkspace(destination)
     }
 
+    /// Lazy M5 `EcosystemWorkbenchStore` wired to Direct `MeshIPCClient` + ephemeral governance HTTP client,
+    /// offline demo fixtures, or safe MAS App Sandbox mode (`#if SSHMON_MAS`, zero daemon IPC / subprocesses).
+    var workbenchEcosystemStore: EcosystemWorkbenchStore {
+        let wb = workbenchState
+        if let existing = wb.ecosystemStore { return existing }
+        let fallbackServer = meshController.serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedFallback = fallbackServer.isEmpty ? MeshDaemonController.defaultServerURL : fallbackServer
+        let govHTTP = EcosystemGovernanceHTTPClient.fromDaemonState(
+            stateDirectory: isDemo ? nil : meshController.stateDirectory,
+            fallbackServerURL: { resolvedFallback }
+        )
+        let backend: EcosystemBackend
+        #if SSHMON_MAS
+        backend = isDemo ? .demo() : .masSandbox(governanceClient: govHTTP)
+        #else
+        if isDemo {
+            backend = .demo()
+        } else if let ipc = meshController.client as? MeshIPCClient {
+            backend = .live(client: ipc, governanceClient: govHTTP)
+        } else {
+            backend = .unavailable(governanceClient: govHTTP)
+        }
+        #endif
+        let store = EcosystemWorkbenchStore(backend: backend)
+        wb.ecosystemStore = store
+        return store
+    }
+
+    func openWorkbenchTranscriptTimeline() {
+        _ = openPrimaryWorkbenchWindow(focus: true)
+        openWorkbenchCompanionTab(.timeline)
+    }
+
+    func openWorkbenchSandboxPlanner() {
+        _ = openPrimaryWorkbenchWindow(focus: true)
+        let activeNode = workbenchNodes.first { $0.id == workbenchState.selectedNodeID }
+        let isRemote = activeNode.map { !$0.isLocal } ?? false
+        let defaultPath = activeNode.flatMap { activeWorkbenchLocalRepoPath(for: $0) }
+            ?? (isDemo ? EcosystemDemoFixtures.defaultDemoWorkspacePath : FileManager.default.currentDirectoryPath)
+        workbenchEcosystemStore.openSandboxPlanner(defaultWorkspacePath: defaultPath, isRemoteNode: isRemote)
+    }
+
+    func openWorkbenchTeamGovernance(_ section: TeamGovernanceSection = .members) {
+        _ = openPrimaryWorkbenchWindow(focus: true)
+        workbenchEcosystemStore.openTeamGovernance(section)
+    }
+
     func openWorkbenchCompanionTab(_ tab: WorkbenchCompanionTab) {
         workbenchState.companionTab = tab
         workbenchState.companionVisible = true

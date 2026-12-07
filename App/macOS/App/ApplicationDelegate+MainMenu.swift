@@ -101,6 +101,18 @@ extension ApplicationDelegate {
         model?.openWorkbenchOrchestration(.dagCanvas)
     }
 
+    @objc func openWorkbenchTranscriptTimeline(_ sender: Any?) {
+        model?.openWorkbenchTranscriptTimeline()
+    }
+
+    @objc func openWorkbenchSandboxPlanner(_ sender: Any?) {
+        model?.openWorkbenchSandboxPlanner()
+    }
+
+    @objc func openWorkbenchTeamGovernance(_ sender: Any?) {
+        model?.openWorkbenchTeamGovernance(.members)
+    }
+
     @objc func selectPreviousWorkspaceTab(_ sender: Any?) {
         keyWorkspaceController()?.stepTab(by: -1)
     }
@@ -343,6 +355,15 @@ extension ApplicationDelegate {
         wbOrch.keyEquivalentModifierMask = [.command, .option]
         wbOrch.target = self
         viewMenu.addItem(wbOrch)
+        let wbTimeline = NSMenuItem(title: "打开只读结构化时间线", action: #selector(openWorkbenchTranscriptTimeline(_:)), keyEquivalent: "")
+        wbTimeline.target = self
+        viewMenu.addItem(wbTimeline)
+        let wbSandbox = NSMenuItem(title: "沙盒隔离计划与审计…", action: #selector(openWorkbenchSandboxPlanner(_:)), keyEquivalent: "")
+        wbSandbox.target = self
+        viewMenu.addItem(wbSandbox)
+        let wbTeam = NSMenuItem(title: "团队治理与审计哈希链…", action: #selector(openWorkbenchTeamGovernance(_:)), keyEquivalent: "")
+        wbTeam.target = self
+        viewMenu.addItem(wbTeam)
         viewMenu.addItem(.separator())
         let zoomIn = NSMenuItem(title: tr("放大终端字体"), action: #selector(SSHShellView.sshmonZoomIn(_:)), keyEquivalent: "=")
         zoomIn.target = nil

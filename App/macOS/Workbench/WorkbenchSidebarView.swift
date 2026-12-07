@@ -19,6 +19,8 @@ struct WorkbenchSidebarView: View {
     let onQuickLaunchForNode: (UUID) -> Void
     let onAddRemoteServer: () -> Void
     let onOpenSettings: () -> Void
+    var onOpenSandboxPlanner: (() -> Void)? = nil
+    var onOpenTeamGovernance: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -257,6 +259,28 @@ struct WorkbenchSidebarView: View {
             .help("添加远端 SSH / Mesh 节点")
 
             Spacer()
+
+            if let onOpenSandboxPlanner {
+                Button(action: onOpenSandboxPlanner) {
+                    Image(systemName: "shippingbox.and.arrow.backward")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("沙盒隔离计划与审计…")
+                .accessibilityLabel("沙盒隔离计划与审计")
+            }
+
+            if let onOpenTeamGovernance {
+                Button(action: onOpenTeamGovernance) {
+                    Image(systemName: "person.2.badge.key")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("团队治理与审计哈希链…")
+                .accessibilityLabel("团队治理与审计哈希链")
+            }
 
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")

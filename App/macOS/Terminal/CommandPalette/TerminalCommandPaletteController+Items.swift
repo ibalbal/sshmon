@@ -26,6 +26,7 @@ extension TerminalCommandPaletteController {
                     model?.openWorkbenchOrchestration(.dagCanvas)
                 }
             ))
+            appendEcosystemActionItems(for: model, into: &items)
         }
         return items
     }

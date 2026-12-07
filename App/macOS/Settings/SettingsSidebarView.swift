@@ -59,6 +59,23 @@ struct SettingsSidebarView: View {
                 ) {
                     onSelectRoute(.mesh)
                 }
+
+                SettingsSidebarButton(selected: false, action: {
+                    model.openWorkbenchTeamGovernance(.members)
+                }) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.2.badge.key")
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(MonitorColor.secondary)
+                            .frame(width: 18)
+                            .accessibilityHidden(true)
+                        Text(verbatim: "团队治理与审计…")
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(MonitorColor.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                }
             }
             .padding(.horizontal, 10)
             .padding(.top, 6)

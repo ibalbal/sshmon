@@ -91,9 +91,19 @@ struct WorkbenchRootView: View {
     private var companionDrawerWidth: CGFloat {
         switch state.companionTab {
         case .diff: return 520
+        case .timeline: return 368
         case .sourceControl, .checks: return 340
         case .files, .telemetry: return 288
         }
+    }
+
+    private var ecosystemAccountKey: String {
+        let s = model.meshController.status
+        return "\(s.loggedIn ? "1" : "0")|\(s.serverUrl)|\(s.user?.id ?? "")"
+    }
+
+    private var activeMeshShareIDs: [String] {
+        model.meshController.status.myShares.filter { $0.revokedAt == nil }.map(\.id)
     }
 
     private var activeWindowTitle: String {
@@ -118,6 +128,7 @@ struct WorkbenchRootView: View {
         let allApprovals = model.allWorkbenchPendingApprovals
         let hasTierC = allApprovals.contains { $0.riskTier == .tierC }
         let orchStore = model.workbenchOrchestrationStore
+        let ecoStore = model.workbenchEcosystemStore
         VStack(spacing: 0) {
             WorkbenchTopBar(
                 activeTitle: activeWindowTitle,
@@ -171,7 +182,9 @@ struct WorkbenchRootView: View {
                         onOpenSettings: {
                             model.showGlobalSettings()
                             model.openSettings?()
-                        }
+                        },
+                        onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner() },
+                        onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members) }
                     )
                     .frame(width: 240)
                     .transition(WorkbenchMotion.slideTransition(edge: .leading, reduceMotion: reduceMotion))
@@ -190,6 +203,7 @@ struct WorkbenchRootView: View {
                         activeNode: activeNode,
                         activeHostState: activeHostState,
                         activeRemoteTerminal: activeRemoteTerminal,
+                        activeLocalSession: activeLocalSession,
                         onCollapse: {
                             withAnimation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion)) {
                                 state.companionVisible = false
@@ -278,9 +292,40 @@ struct WorkbenchRootView: View {
             )
             .withAppLanguageEnvironment()
         }
+        .sheet(isPresented: Binding(
+            get: { ecoStore.sandboxSheetPresented },
+            set: { ecoStore.sandboxSheetPresented = $0 }
+        )) {
+            SandboxPlannerSheetView(
+                store: ecoStore,
+                onClose: { ecoStore.sandboxSheetPresented = false }
+            )
+            .withAppLanguageEnvironment()
+        }
+        .sheet(isPresented: Binding(
+            get: { ecoStore.governanceSheetPresented },
+            set: { ecoStore.governanceSheetPresented = $0 }
+        )) {
+            TeamGovernanceSheetView(
+                store: ecoStore,
+                onClose: { ecoStore.governanceSheetPresented = false }
+            )
+            .withAppLanguageEnvironment()
+        }
         .onAppear {
             if !model.isDemo {
                 orchStore.allowReadOnlyTriageAgent = model.meshController.status.selfPolicy.allowReadOnlyTriageAgent
+                ecoStore.syncAccountContext(accountKey: ecosystemAccountKey, shareIds: activeMeshShareIDs)
+            }
+        }
+        .onChange(of: ecosystemAccountKey) { _, key in
+            if !model.isDemo {
+                ecoStore.syncAccountContext(accountKey: key, shareIds: activeMeshShareIDs)
+            }
+        }
+        .onChange(of: activeMeshShareIDs) { _, ids in
+            if !model.isDemo {
+                ecoStore.syncAccountContext(accountKey: ecosystemAccountKey, shareIds: ids)
             }
         }
         .onChange(of: model.meshController.status.selfPolicy.allowReadOnlyTriageAgent) { _, allowed in

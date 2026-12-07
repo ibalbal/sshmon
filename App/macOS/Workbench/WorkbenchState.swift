@@ -132,6 +132,7 @@ final class WorkbenchState {
     @ObservationIgnored var autopilotStore: AutopilotWorkbenchStore?
     @ObservationIgnored var worktreeStore: WorktreeWorkbenchStore?
     @ObservationIgnored var orchestrationStore: OrchestrationWorkbenchStore?
+    @ObservationIgnored var ecosystemStore: EcosystemWorkbenchStore?
     @ObservationIgnored var defaultHooksInstalled = false
     /// Tracks the remote `SSHTerminalSession.id` currently presented inside `WorkbenchWindow`
     /// so `isPresented` transitions stay atomic on session switch, close, and reopen.
