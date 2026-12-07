@@ -13,38 +13,46 @@ struct TerminalSplitDiffCompanionPane: View {
     @State private var reviewStore: MobileDiffReviewStore?
     @State private var clipboardPatch: String?
     @State private var clipboardRejected = false
+    @State private var clipboardOwner: UUID?
+
+    private var bindingIdentity: MobileDiffTerminalBridge.BindingIdentity {
+        let fallback = "session:\(session.id.uuidString):\(session.ptySessionID)"
+        let workspace = clipboardOwner == session.id && clipboardPatch != nil ? fallback
+            : MobileDiffTerminalBridge.workspaceID(for: matchingSummary, fallback: fallback)
+        return MobileDiffTerminalBridge.BindingIdentity(sessionID: session.id, ptySessionID: session.ptySessionID,
+                               workspaceID: "\(fallback):\(workspace)", patch: currentPatch)
+    }
 
     private var matchingSummary: CockpitAutopilotSummary? {
         guard let summaries = cockpitStore?.autopilotSummaries else { return nil }
-        return summaries.first(where: {
-            $0.sessionID == session.id.uuidString
-                || (!session.ptySessionID.isEmpty && $0.sessionID == session.ptySessionID)
-                || $0.nodeName.caseInsensitiveCompare(session.title) == .orderedSame
-        }) ?? summaries.first
+        return summaries.first {
+            MobileDiffTerminalBridge.matches($0, sessionID: session.id, ptySessionID: session.ptySessionID)
+        }
     }
 
     private var isDemoMode: Bool { model?.fleetStore.isDemoMode ?? false }
 
     private var currentPatch: String? {
-        clipboardPatch ?? MobileDiffTerminalBridge.patch(for: matchingSummary, isDemoMode: isDemoMode)
+        (clipboardOwner == session.id ? clipboardPatch : nil) ?? MobileDiffTerminalBridge.patch(for: matchingSummary, isDemoMode: isDemoMode)
     }
 
     private var canSend: Bool {
-        (reviewStore?.openCount ?? 0) > 0 && session.phase == .connected
+        reviewStore?.workspaceID == bindingIdentity.workspaceID
+            && (reviewStore?.openCount ?? 0) > 0 && session.phase == .connected && reviewStore?.isDelivering == false
     }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().overlay(MobilePalette.line)
-            if let reviewStore {
+            if let reviewStore, reviewStore.workspaceID == bindingIdentity.workspaceID {
                 MobileDiffReviewView(store: reviewStore, showsSendButton: false)
             } else {
                 emptyState
             }
         }
         .background(MobilePalette.background)
-        .onChange(of: currentPatch, initial: true) { _, patch in rebind(patch: patch) }
+        .task(id: bindingIdentity) { await rebind(identity: bindingIdentity) }
     }
 
     private var header: some View {
@@ -65,9 +73,9 @@ struct TerminalSplitDiffCompanionPane: View {
             }
             Spacer(minLength: 4)
             AgentQuotaPill(snapshot: cockpitStore?.quotaSnapshot(for: session) ?? matchingSummary?.quota)
-            if let reviewStore {
+            if let reviewStore, reviewStore.workspaceID == bindingIdentity.workspaceID {
                 Button {
-                    reviewStore.sendOpenNotesToAgent()
+                    Task { await reviewStore.sendOpenNotesToAgent() }
                 } label: {
                     Label("发送给当前终端 (\(reviewStore.openCount))", systemImage: "paperplane.fill")
                         .font(MobileType.captionStrong)
@@ -108,23 +116,22 @@ struct TerminalSplitDiffCompanionPane: View {
 
     private func loadFromClipboard() {
         guard let text = UIPasteboard.general.string, !text.isEmpty,
-              !UnifiedDiffParser.parse(text).isEmpty else {
+              text.utf8.count <= MobileDiffReviewStore.maxPatchBytes else {
             clipboardRejected = true
             return
         }
         clipboardRejected = false
+        clipboardOwner = session.id
         clipboardPatch = text
     }
 
-    private func rebind(patch: String?) {
-        guard let patch, !patch.isEmpty else {
+    private func rebind(identity: MobileDiffTerminalBridge.BindingIdentity) async {
+        reviewStore?.deliverToAgent = nil
+        guard let patch = identity.patch, !patch.isEmpty else {
             reviewStore = nil
             return
         }
-        let fallbackID = "session:\(session.ptySessionID.isEmpty ? session.id.uuidString : session.ptySessionID)"
-        let workspaceID = clipboardPatch == nil
-            ? MobileDiffTerminalBridge.workspaceID(for: matchingSummary, fallback: fallbackID)
-            : fallbackID
+        let workspaceID = identity.workspaceID
         let store: MobileDiffReviewStore
         if let existing = reviewStore, existing.workspaceID == workspaceID {
             store = existing
@@ -134,12 +141,18 @@ struct TerminalSplitDiffCompanionPane: View {
                 backend: isDemoMode ? .memory : .defaultJSONFile(workspaceID: workspaceID),
                 renderMode: .unified
             )
-            Task { await store.loadPersistedComments() }
+            await store.loadPersistedComments()
+        }
+        guard await store.load(patch: patch), !Task.isCancelled, identity == bindingIdentity else {
+            if !Task.isCancelled, identity == bindingIdentity {
+                clipboardRejected = true
+                reviewStore = nil
+            }
+            return
         }
         store.deliverToAgent = { [weak session] text in
-            MobileDiffTerminalBridge.deliver(text, to: session)
+            await MobileDiffTerminalBridge.deliver(text, to: session)
         }
-        store.load(patch: patch)
         reviewStore = store
     }
 }

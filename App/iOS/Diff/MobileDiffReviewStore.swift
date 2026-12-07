@@ -27,7 +27,7 @@ enum MobileDiffCommentBackend: Sendable {
 @Observable
 final class MobileDiffReviewStore {
     /// Delivers already-sanitized notes to the active terminal; returns `true` only when bytes were written.
-    typealias AgentDelivery = @MainActor (String) -> Bool
+    typealias AgentDelivery = @MainActor (String) async -> Bool
 
     enum DeliveryOutcome: Equatable {
         case idle
@@ -50,6 +50,10 @@ final class MobileDiffReviewStore {
     private(set) var expandedFileIDs: Set<String> = []
     private(set) var lastDeliveryOutcome: DeliveryOutcome = .idle
     private(set) var persistenceError: String?
+    private(set) var isDelivering = false
+    @ObservationIgnored var mutatedCommentIDs: Set<String> = []
+    @ObservationIgnored var didLoadComments = false
+    @ObservationIgnored var commentLoadTask: Task<[DiffReviewComment], Never>?
     let workspaceID: String
 
     @ObservationIgnored let backend: MobileDiffCommentBackend
@@ -59,6 +63,8 @@ final class MobileDiffReviewStore {
     @ObservationIgnored private var lineIndex: [String: Int] = [:]
     @ObservationIgnored private var sideBySideCache: [String: [SideBySideDiffRow]] = [:]
     @ObservationIgnored private var loadedPatchFingerprint: Int?
+    @ObservationIgnored private var rawPatch = ""
+    @ObservationIgnored private var parseGeneration = 0
 
     init(
         workspaceID: String,
@@ -83,18 +89,31 @@ final class MobileDiffReviewStore {
     // MARK: - Diff Document
 
     /// Parses `patch`; repeated loads of identical text are ignored so view refreshes stay cheap.
-    func load(patch: String) {
+    nonisolated static let maxPatchBytes = 4 * 1024 * 1024
+
+    @discardableResult
+    func load(patch: String) async -> Bool {
+        guard patch.utf8.count <= Self.maxPatchBytes else { return false }
         var hasher = Hasher()
         hasher.combine(patch)
         let fingerprint = hasher.finalize()
-        guard fingerprint != loadedPatchFingerprint else { return }
+        if fingerprint == loadedPatchFingerprint { return !document.isEmpty }
+        parseGeneration += 1
+        let generation = parseGeneration
+        let policy = self.policy
+        let parsed = await Task.detached(priority: .userInitiated) {
+            UnifiedDiffParser.parse(patch, policy: policy, parseCollapsedLines: false)
+        }.value
+        guard !Task.isCancelled, generation == parseGeneration else { return false }
         loadedPatchFingerprint = fingerprint
-        document = UnifiedDiffParser.parse(patch, policy: policy)
+        rawPatch = patch
+        document = parsed
         sideBySideCache.removeAll()
         expandedFileIDs.removeAll()
         if let selected = selectedFileID, !document.files.contains(where: { $0.id == selected }) {
             selectedFileID = nil
         }
+        return !parsed.isEmpty
     }
 
     var visibleFiles: [DiffFileDocument] {
@@ -111,12 +130,24 @@ final class MobileDiffReviewStore {
         return large && !expandedFileIDs.contains(file.id)
     }
 
-    func toggleExpanded(_ fileID: String) {
+    func toggleExpanded(_ fileID: String) async {
         if expandedFileIDs.contains(fileID) {
             expandedFileIDs.remove(fileID)
-        } else {
-            expandedFileIDs.insert(fileID)
+            return
         }
+        guard let file = document.files.first(where: { $0.id == fileID }) else { return }
+        if file.linesOmittedDueToCollapse {
+            let patch = rawPatch
+            let generation = parseGeneration
+            // Retain only this file's lines; every other file still uses fast-skip parsing.
+            let expanded = await Task.detached(priority: .userInitiated) {
+                MobileDiffLazyParser.expand(fileID: fileID, in: patch)
+            }.value
+            guard !Task.isCancelled, generation == parseGeneration, let expanded else { return }
+            document = DiffDocument(files: document.files.map { $0.id == fileID ? expanded : $0 })
+            sideBySideCache[fileID] = nil
+        }
+        expandedFileIDs.insert(fileID)
     }
 
     func sideBySideRows(for file: DiffFileDocument) -> [SideBySideDiffRow] {
@@ -127,6 +158,11 @@ final class MobileDiffReviewStore {
     }
 
     // MARK: - Comments
+
+    var canEditComments: Bool {
+        if case .memory = backend { return true }
+        return didLoadComments
+    }
 
     var openComments: [DiffReviewComment] { comments.filter { $0.status == .open } }
     var openCount: Int { comments.reduce(0) { $0 + ($1.status == .open ? 1 : 0) } }
@@ -151,6 +187,7 @@ final class MobileDiffReviewStore {
         anchorText: String = "",
         body: String
     ) -> DiffReviewComment? {
+        guard canEditComments else { return nil }
         let cleanBody = Self.clamp(body.trimmingCharacters(in: .whitespacesAndNewlines), scalars: 8_000)
         guard !cleanBody.isEmpty, !filePath.isEmpty else { return nil }
         let comment = DiffReviewComment(
@@ -162,6 +199,8 @@ final class MobileDiffReviewStore {
             anchorText: Self.clamp(anchorText, scalars: 512),
             body: cleanBody
         )
+        guard acceptsSnapshot(comments + [comment]) else { return nil }
+        mutatedCommentIDs.insert(comment.id)
         comments.append(comment)
         persist(comment)
         return comment
@@ -169,6 +208,7 @@ final class MobileDiffReviewStore {
 
     @discardableResult
     func reply(to id: String, body: String, author: String = localAuthor, resolve: Bool = false) -> Bool {
+        guard canEditComments else { return false }
         let cleanBody = Self.clamp(body.trimmingCharacters(in: .whitespacesAndNewlines), scalars: 8_000)
         guard let idx = comments.firstIndex(where: { $0.id == id }), !cleanBody.isEmpty || resolve else { return false }
         var updated = comments[idx]
@@ -178,15 +218,24 @@ final class MobileDiffReviewStore {
         }
         if resolve { updated.status = .resolved }
         updated.updatedAtUnixMs = Self.nowUnixMs()
-        comments[idx] = updated
+        var candidate = comments
+        candidate[idx] = updated
+        guard acceptsSnapshot(candidate) else { return false }
+        mutatedCommentIDs.insert(id)
+        comments = candidate
         persist(updated)
         return true
     }
 
     func setStatus(_ status: DiffCommentStatus, for id: String) {
+        guard canEditComments else { return }
         guard let idx = comments.firstIndex(where: { $0.id == id }), comments[idx].status != status else { return }
-        comments[idx].status = status
-        comments[idx].updatedAtUnixMs = Self.nowUnixMs()
+        var candidate = comments
+        candidate[idx].status = status
+        candidate[idx].updatedAtUnixMs = Self.nowUnixMs()
+        guard acceptsSnapshot(candidate) else { return }
+        mutatedCommentIDs.insert(id)
+        comments = candidate
         persist(comments[idx])
     }
 
@@ -194,7 +243,9 @@ final class MobileDiffReviewStore {
     func reopen(id: String) { setStatus(.open, for: id) }
 
     func delete(id: String) {
+        guard canEditComments else { return }
         guard comments.contains(where: { $0.id == id }) else { return }
+        mutatedCommentIDs.insert(id)
         comments.removeAll { $0.id == id }
         persistDeletion(id: id)
     }
@@ -204,7 +255,10 @@ final class MobileDiffReviewStore {
     /// Packs up to `maxNotesPerBatch` open notes through `DiffAgentNoteFormatter` (ANSI / `ESC[201~` stripped)
     /// and writes them into the active terminal. Notes flip to `.sentToAgent` strictly when delivery returns `true`.
     @discardableResult
-    func sendOpenNotesToAgent() -> Int {
+    func sendOpenNotesToAgent() async -> Int {
+        guard !isDelivering, canEditComments else { return 0 }
+        isDelivering = true
+        defer { isDelivering = false }
         let batch = Array(openComments.sorted(by: Self.noteOrder).prefix(Self.maxNotesPerBatch))
         guard !batch.isEmpty else {
             lastDeliveryOutcome = .noOpenNotes
@@ -214,12 +268,21 @@ final class MobileDiffReviewStore {
             lastDeliveryOutcome = .noTerminal
             return 0
         }
+        let batchIDs = Set(batch.map(\.id))
+        let staged = comments.map { comment -> DiffReviewComment in
+            var next = comment
+            if batchIDs.contains(next.id) { next.status = .sentToAgent; next.updatedAtUnixMs = Self.nowUnixMs() }
+            return next
+        }
+        guard acceptsSnapshot(staged) else { lastDeliveryOutcome = .failed; return 0 }
         let text = DiffAgentNoteFormatter.formatNotes(batch, maxNotes: Self.maxNotesPerBatch)
-        guard !text.isEmpty, deliverToAgent(text) else {
+        guard !text.isEmpty, await deliverToAgent(text) else {
             lastDeliveryOutcome = .failed
             return 0
         }
-        let ids = Set(batch.map(\.id))
+        // Edits/deletions made during the write remain open and are never overwritten.
+        let unchanged = batch.filter { comment(id: $0.id) == $0 }
+        let ids = Set(unchanged.map(\.id))
         let now = Self.nowUnixMs()
         var changed: [DiffReviewComment] = []
         var next = comments
@@ -228,6 +291,8 @@ final class MobileDiffReviewStore {
             next[idx].updatedAtUnixMs = now
             changed.append(next[idx])
         }
+        guard acceptsSnapshot(next) else { return 0 }
+        mutatedCommentIDs.formUnion(ids)
         comments = next
         changed.forEach(persist)
         lastDeliveryOutcome = .sent(changed.count)
@@ -239,7 +304,8 @@ final class MobileDiffReviewStore {
     // MARK: - Internals
 
     func replaceAllComments(_ loaded: [DiffReviewComment]) {
-        comments = loaded.filter { $0.workspaceId == workspaceID }
+        let incoming = loaded.filter { $0.workspaceId == workspaceID && !mutatedCommentIDs.contains($0.id) }
+        comments = incoming + comments.filter { mutatedCommentIDs.contains($0.id) }
     }
 
     func recordPersistenceError(_ message: String?) { persistenceError = message }

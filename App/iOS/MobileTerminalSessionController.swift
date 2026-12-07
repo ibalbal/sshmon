@@ -108,7 +108,7 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored private var readerTask: Task<Void, Never>?
     @ObservationIgnored private var promptPollTask: Task<Void, Never>?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
-    @ObservationIgnored private var inputDispatcher: TerminalInputDispatcher?
+    @ObservationIgnored var inputDispatcher: MobileAcknowledgedInputDispatcher?
     @ObservationIgnored private var outputCoalescer: TerminalOutputCoalescer?
 
     public init(
@@ -204,13 +204,13 @@ public final class MobileTerminalSessionController: Identifiable {
         let reqStr = String(decoding: reqData, as: UTF8.self)
         let newHandle = reqStr.withCString { SMMobile_OpenTerminal($0) }
         self.handle = newHandle
-        self.inputDispatcher = TerminalInputDispatcher(
+        self.inputDispatcher = MobileAcknowledgedInputDispatcher(
             label: "com.sshmon.ios.terminal.io.\(newHandle)",
             qos: .userInteractive,
             writeHandler: { bytes in
                 bytes.withUnsafeBufferPointer { buf in
-                    guard let base = buf.baseAddress else { return }
-                    _ = SMMobile_WriteTerminal(newHandle, base, Int32(buf.count))
+                    guard let base = buf.baseAddress else { return false }
+                    return SMMobile_WriteTerminal(newHandle, base, Int32(buf.count)) == Int32(buf.count)
                 }
             },
             resizeHandler: { cols, rows in
@@ -239,7 +239,7 @@ public final class MobileTerminalSessionController: Identifiable {
         }
         self.outputCoalescer = coalescer
 
-        readerTask = Task.detached(priority: .userInteractive) { [weak self] in
+        readerTask = Task.detached(priority: .userInitiated) { [weak self] in
             while !Task.isCancelled {
                 var rawBytes: UnsafeMutablePointer<UInt8>?
                 var rawLen: Int32 = 0

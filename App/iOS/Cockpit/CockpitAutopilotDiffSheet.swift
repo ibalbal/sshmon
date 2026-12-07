@@ -1,19 +1,41 @@
 import SSHMonCore
 import SwiftUI
+import SwiftTerm
 
 /// Writes sanitized review notes into a live terminal as a single (bracketed) paste without pressing Enter,
 /// so the user can glance at the injected prompt before submitting it to the Agent.
 enum MobileDiffTerminalBridge {
+    struct BindingIdentity: Hashable {
+        let sessionID: UUID
+        let ptySessionID: String
+        let workspaceID: String
+        let patch: String?
+    }
+
     @MainActor
-    static func deliver(_ text: String, to session: MobileTerminalSessionController?) -> Bool {
-        guard let session, session.phase == .connected, !text.isEmpty else { return false }
-        session.terminalView.confirmPaste(text)
-        return true
+    static func deliver(_ text: String, to session: MobileTerminalSessionController?) async -> Bool {
+        guard let session, session.phase == .connected,
+              let bytes = reviewPayload(text, bracketedPasteMode: session.terminalView.terminal?.bracketedPasteMode == true),
+              let dispatcher = session.inputDispatcher else { return false }
+        let acknowledged = await dispatcher.writeAcknowledged(bytes)
+        return acknowledged && session.phase == .connected && session.inputDispatcher === dispatcher
+    }
+
+    static func reviewPayload(_ text: String, bracketedPasteMode: Bool) -> [UInt8]? {
+        guard bracketedPasteMode, !text.isEmpty else { return nil }
+        return MobileTerminalPasteSanitizer.makeWirePayload(for: text, bracketedPasteMode: true)
+    }
+
+    static func matches(_ summary: CockpitAutopilotSummary, sessionID: UUID, ptySessionID: String) -> Bool {
+        guard let sid = summary.sessionID, !sid.isEmpty else { return false }
+        return sid.caseInsensitiveCompare(sessionID.uuidString) == .orderedSame
+            || (!ptySessionID.isEmpty && sid == ptySessionID)
     }
 
     /// Resolves the patch to render: real server patch first, then the demo sample in demo mode.
     static func patch(for summary: CockpitAutopilotSummary?, isDemoMode: Bool) -> String? {
-        if let patch = summary?.diffPatch, !patch.isEmpty { return patch }
+        if let patch = summary?.diffPatch, !patch.isEmpty,
+           patch.utf8.count <= MobileDiffReviewStore.maxPatchBytes { return patch }
         return isDemoMode ? MobileDiffSampleData.sftpResumePatch : nil
     }
 
@@ -156,9 +178,9 @@ struct CockpitAutopilotDiffSheet: View {
             let session = model.terminalStore.sessions.first {
                 $0.id.uuidString == sid || (!$0.ptySessionID.isEmpty && $0.ptySessionID == sid)
             }
-            return MobileDiffTerminalBridge.deliver(text, to: session)
+            return await MobileDiffTerminalBridge.deliver(text, to: session)
         }
-        store.load(patch: patch)
+        await store.load(patch: patch)
         reviewStore = store
         await store.loadPersistedComments()
     }

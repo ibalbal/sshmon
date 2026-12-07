@@ -84,6 +84,9 @@ struct MobileDiffCommentSheet: View {
                     anchorCard
                     if let existing { thread(existing) }
                     editor
+                    if let error = store.persistenceError {
+                        Text(verbatim: error).font(MobileType.caption).foregroundStyle(MobilePalette.coral)
+                    }
                 }
                 .padding(14)
             }
@@ -101,6 +104,7 @@ struct MobileDiffCommentSheet: View {
                     .disabled(trimmedDraft.isEmpty)
                 }
             }
+            .disabled(!store.canEditComments)
             .onAppear { isEditorFocused = existing == nil }
         }
     }
@@ -190,8 +194,7 @@ struct MobileDiffCommentSheet: View {
         let body = trimmedDraft
         guard !body.isEmpty else { return }
         if let existing {
-            store.reply(to: existing.id, body: body, resolve: resolve)
-            draft = ""
+            if store.reply(to: existing.id, body: body, resolve: resolve) { draft = "" }
         } else if store.addComment(
             filePath: target.filePath,
             side: target.side,

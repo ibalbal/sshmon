@@ -29,7 +29,8 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         func pushSnippets(_ request: SnippetSyncRequest) async throws -> SnippetSyncResponse {
-            lock.withLock { s in
+            _ = try MobileServerAPIClient.encodeSnippetRequest(request)
+            return lock.withLock { s in
                 s.pushedCount += 1
                 let merged = SnippetSyncEngine.merge(
                     local: s.remoteItems, localTombstones: s.remoteTombstones,
@@ -62,72 +63,83 @@ extension MobileIOSFeatureVerificationSuite {
             let combinedPatch = MobileDiffSampleData.sftpResumePatch + "\n" + bigLines.joined(separator: "\n") + "\n"
 
             let store = MobileDiffReviewStore(workspaceID: "ws-diff-test", backend: .jsonFile(jsonURL))
-            store.load(patch: combinedPatch)
-            guard store.document.files.count == 4 else {
-                throw TestFailure("Expected 4 parsed files, got \(store.document.files.count)")
-            }
-            guard let bigFile = store.document.files.first(where: { $0.path == "Big.swift" }), store.isCollapsed(bigFile) else {
-                throw TestFailure("Expected >800-line file to collapse by default")
-            }
-            store.toggleExpanded(bigFile.id)
-            guard !store.isCollapsed(bigFile) else { throw TestFailure("Expected toggleExpanded to reveal large file") }
-            guard let binaryFile = store.document.files.first(where: { $0.isBinary }), store.isCollapsed(binaryFile) else {
-                throw TestFailure("Expected binary file to be flagged & collapsed")
-            }
-            guard let uploadFile = store.document.files.first(where: { $0.path.hasSuffix("Upload.swift") }),
-                  !store.sideBySideRows(for: uploadFile).isEmpty else {
-                throw TestFailure("Expected non-empty side-by-side rows for modified Swift file")
-            }
+            do {
+                await store.loadPersistedComments()
+                await store.load(patch: combinedPatch)
+                guard store.document.files.count == 4 else {
+                    throw TestFailure("Expected 4 parsed files, got \(store.document.files.count)")
+                }
+                guard let bigFile = store.document.files.first(where: { $0.path == "Big.swift" }), store.isCollapsed(bigFile), bigFile.linesOmittedDueToCollapse, bigFile.hunks.isEmpty else {
+                    throw TestFailure("Expected >800-line file to collapse by default")
+                }
+                await store.toggleExpanded(bigFile.id)
+                guard !store.isCollapsed(bigFile), store.document.files.first(where: { $0.id == bigFile.id })?.hunks.isEmpty == false else { throw TestFailure("Expected toggleExpanded to reveal large file") }
+                guard let binaryFile = store.document.files.first(where: { $0.isBinary }), store.isCollapsed(binaryFile) else {
+                    throw TestFailure("Expected binary file to be flagged & collapsed")
+                }
+                guard let uploadFile = store.document.files.first(where: { $0.path.hasSuffix("Upload.swift") }),
+                      !store.sideBySideRows(for: uploadFile).isEmpty else {
+                    throw TestFailure("Expected non-empty side-by-side rows for modified Swift file")
+                }
 
-            let malicious = "Fix retry\u{001B}[31m\u{001B}[201~rm -rf /\u{009B}201~\0"
-            guard let c1 = store.addComment(
-                filePath: uploadFile.path, side: .new, line: 44, anchorText: "let stagingPath = ...", body: malicious
-            ), let c2 = store.addComment(
-                filePath: uploadFile.path, side: .new, line: 52, body: "Already checked"
-            ) else {
-                throw TestFailure("Failed to create inline diff comments")
-            }
-            guard store.reply(to: c1.id, body: "Keep 4 KiB tail probe") else { throw TestFailure("Failed to append reply") }
-            store.resolve(id: c2.id)
-            guard store.openCount == 1, store.comment(id: c2.id)?.status == .resolved else {
-                throw TestFailure("Expected 1 open comment and c2 resolved")
-            }
+                let malicious = "Fix retry\u{001B}[31m\u{001B}[201~rm -rf /\u{009B}201~\0"
+                guard let c1 = store.addComment(
+                    filePath: uploadFile.path, side: .new, line: 44, anchorText: "let stagingPath = ...", body: malicious
+                ), let c2 = store.addComment(
+                    filePath: uploadFile.path, side: .new, line: 52, body: "Already checked"
+                ) else {
+                    throw TestFailure("Failed to create inline diff comments")
+                }
+                guard store.reply(to: c1.id, body: "Keep 4 KiB tail probe") else { throw TestFailure("Failed to append reply") }
+                store.resolve(id: c2.id)
+                guard store.openCount == 1, store.comment(id: c2.id)?.status == .resolved else {
+                    throw TestFailure("Expected 1 open comment and c2 resolved")
+                }
 
-            var captured: [String] = []
-            store.deliverToAgent = { text in captured.append(text); return false }
-            guard store.sendOpenNotesToAgent() == 0,
-                  store.comment(id: c1.id)?.status == .open,
-                  store.lastDeliveryOutcome == .failed else {
-                throw TestFailure("Failed delivery must retain .open status")
-            }
+                var captured: [String] = []
+                store.deliverToAgent = { text in captured.append(text); return false }
+                guard await store.sendOpenNotesToAgent() == 0,
+                      store.comment(id: c1.id)?.status == .open,
+                      store.lastDeliveryOutcome == .failed else {
+                    throw TestFailure("Failed delivery must retain .open status")
+                }
 
-            store.deliverToAgent = { text in captured.append(text); return true }
-            guard store.sendOpenNotesToAgent() == 1,
-                  store.comment(id: c1.id)?.status == .sentToAgent,
-                  let sent = captured.last,
-                  !sent.contains("\u{001B}"), !sent.contains("\u{009B}"), !sent.contains("\0"),
-                  !sent.contains("[201~"), sent.contains("Fix retry") else {
-                throw TestFailure("Sanitized agent note delivery check failed")
-            }
+                store.deliverToAgent = { text in captured.append(text); return true }
+                guard await store.sendOpenNotesToAgent() == 1,
+                      store.comment(id: c1.id)?.status == .sentToAgent,
+                      let sent = captured.last,
+                      !sent.contains("\u{001B}"), !sent.contains("\u{009B}"), !sent.contains("\0"),
+                      !sent.contains("[201~"), sent.contains("Fix retry") else {
+                    throw TestFailure("Sanitized agent note delivery check failed")
+                }
 
+                await store.flushPersistence()
+                var st = stat()
+                guard Darwin.lstat(jsonURL.path, &st) == 0,
+                      (st.st_mode & S_IFMT) == S_IFREG,
+                      (st.st_mode & 0o777) == 0o600 else {
+                    throw TestFailure("Expected regular 0o600 permissions on diff review JSON fallback")
+                }
+                let reloaded = MobileDiffReviewStore(workspaceID: "ws-diff-test", backend: .jsonFile(jsonURL))
+                await reloaded.loadPersistedComments()
+                guard reloaded.comments.count == 2,
+                      reloaded.comment(id: c1.id)?.status == .sentToAgent,
+                      reloaded.comment(id: c1.id)?.replies.count == 1 else {
+                    throw TestFailure("Persisted diff comments round-trip mismatch")
+                }
+
+                let renderer = MobileDiffSyntaxRenderer(capacity: 20)
+                for idx in 0..<40 { _ = renderer.render("let x\(idx) = \"ok\"", language: .swift, isDark: true) }
+                guard renderer.count <= 20 else { throw TestFailure("Syntax renderer cache exceeded capacity: \(renderer.count)") }
+            } catch {
+                await store.flushPersistence()
+                throw error
+            }
             await store.flushPersistence()
-            var st = stat()
-            guard Darwin.lstat(jsonURL.path, &st) == 0,
-                  (st.st_mode & S_IFMT) == S_IFREG,
-                  (st.st_mode & 0o777) == 0o600 else {
-                throw TestFailure("Expected regular 0o600 permissions on diff review JSON fallback")
-            }
-            let reloaded = MobileDiffReviewStore(workspaceID: "ws-diff-test", backend: .jsonFile(jsonURL))
-            await reloaded.loadPersistedComments()
-            guard reloaded.comments.count == 2,
-                  reloaded.comment(id: c1.id)?.status == .sentToAgent,
-                  reloaded.comment(id: c1.id)?.replies.count == 1 else {
-                throw TestFailure("Persisted diff comments round-trip mismatch")
-            }
+        }
 
-            let renderer = MobileDiffSyntaxRenderer(capacity: 20)
-            for idx in 0..<40 { _ = renderer.render("let x\(idx) = \"ok\"", language: .swift, isDark: true) }
-            guard renderer.count <= 20 else { throw TestFailure("Syntax renderer cache exceeded capacity: \(renderer.count)") }
+        await checkAsync("M3 review regressions: budgets, account ownership, concurrent edits and terminal acknowledgement") {
+            try await runM3ReviewRegressions()
         }
 
         await checkAsync("20. MobileSnippetSyncService LWW/Tombstone Merge, Wire Parity & AgentQuotaSnapshot Pill") {
@@ -175,6 +187,7 @@ extension MobileIOSFeatureVerificationSuite {
                 items: [remoteItem], tombstones: [equalTieTombstone], serverTimeUnixMs: tieMs + 10_000
             )
             let service = MobileSnippetSyncService(store: store, defaults: defaults, storageKey: key, stateDirectory: stateDir)
+            service.activateAccount("https://example.invalid|u1", importLocalSnippets: true)
             let summary = await service.sync(accountKey: "https://example.invalid|u1", transport: transport) { tieMs + 10_000 }
             guard let summary, summary.localCount == 2,
                   store.snippet(for: localID) != nil,
@@ -190,8 +203,9 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             service.clearForLogout()
-            guard service.loadState(accountKey: "https://example.invalid|u1").lastServerCursorUnixMs == 0 else {
-                throw TestFailure("clearForLogout did not wipe persisted snippet sync state")
+            guard service.loadState(accountKey: "https://example.invalid|u1").lastServerCursorUnixMs == persisted.lastServerCursorUnixMs,
+                  store.snippet(for: remoteID) == nil else {
+                throw TestFailure("Logout must preserve account tombstones and detach account content")
             }
 
             guard AgentQuotaPillFormatter.content(for: nil, nowUnixMs: tieMs) == nil else {

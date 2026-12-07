@@ -8,6 +8,11 @@ import UIKit
 @MainActor
 public extension MobileAppModel {
     func bindCockpitCallbacks() {
+        if let bundle = authStore.authBundle {
+            MobileSnippetSyncService.shared.activateAccount(MobileSnippetSyncService.accountKey(for: bundle))
+        } else {
+            MobileSnippetSyncService.shared.clearForLogout()
+        }
         pushCoordinator.onCockpitRouteReceived = { [weak self] route in
             guard let self else { return }
             await self.handleCockpitNotificationRoute(route)
@@ -45,6 +50,9 @@ public extension MobileAppModel {
     }
 
     func prepareCockpitAfterLogin() async {
+        if let bundle = authStore.authBundle {
+            MobileSnippetSyncService.shared.activateAccount(MobileSnippetSyncService.accountKey(for: bundle))
+        }
         cockpitStore.clearForLogout()
         await refreshCockpitInbox()
         MobileLifecycleCoordinator.shared.syncLiveActivity()

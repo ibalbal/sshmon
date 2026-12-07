@@ -3137,6 +3137,38 @@
         }
       }
     },
+    "导入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入"
+          }
+        }
+      }
+    },
+    "导入本机片段到当前账户" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import local snippets into this account"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入本机片段到当前账户"
+          }
+        }
+      }
+    },
     "导出" : {
       "localizations" : {
         "en" : {
@@ -4241,6 +4273,22 @@
         }
       }
     },
+    "批注保存失败，请重试或减少批注内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comments could not be saved. Try again or reduce their size."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批注保存失败，请重试或减少批注内容"
+          }
+        }
+      }
+    },
     "批注内容" : {
       "localizations" : {
         "en" : {
@@ -4253,6 +4301,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "批注内容"
+          }
+        }
+      }
+    },
+    "批注存储空间不足，请删除部分批注后重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment storage is full. Delete some comments and try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批注存储空间不足，请删除部分批注后重试"
           }
         }
       }
@@ -8061,6 +8125,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回 6 位动态验证码"
+          }
+        }
+      }
+    },
+    "这些片段会随同步上传到当前账户。请确认内容属于此账户。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These snippets will upload to the current account when synced. Confirm that they belong to this account."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些片段会随同步上传到当前账户。请确认内容属于此账户。"
           }
         }
       }

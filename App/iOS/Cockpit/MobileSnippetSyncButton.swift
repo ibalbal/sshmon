@@ -4,6 +4,7 @@ import SwiftUI
 struct MobileSnippetSyncButton: View {
     @Environment(MobileAppModel.self) private var model: MobileAppModel?
     var service: MobileSnippetSyncService = .shared
+    @State private var confirmsLocalImport = false
 
     private var isSignedIn: Bool { model?.authStore.authBundle != nil }
 
@@ -15,6 +16,8 @@ struct MobileSnippetSyncButton: View {
                 Label("立即同步指令片段", systemImage: "arrow.triangle.2.circlepath")
             }
             .disabled(!isSignedIn || service.isSyncing)
+            Button("导入本机片段到当前账户") { confirmsLocalImport = true }
+                .disabled(!isSignedIn || service.isSyncing)
             Section {
                 Text(statusText)
             }
@@ -26,6 +29,12 @@ struct MobileSnippetSyncButton: View {
             }
         }
         .accessibilityLabel(Text("跨设备同步指令片段"))
+        .confirmationDialog("导入本机片段到当前账户", isPresented: $confirmsLocalImport, titleVisibility: .visible) {
+            Button("导入") { service.importLocalSnippets(authBundle: model?.authStore.authBundle) }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("这些片段会随同步上传到当前账户。请确认内容属于此账户。")
+        }
     }
 
     private var statusText: String {

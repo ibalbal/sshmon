@@ -155,7 +155,7 @@ struct MobileDiffReviewView: View {
         } else if store.isCollapsed(file) {
             VStack(alignment: .leading, spacing: 8) {
                 noticeCard(icon: "rectangle.compress.vertical", title: "大文件已折叠", detail: "\(file.totalChangedLines) 行变更 · \(ByteCountFormatter.string(fromByteCount: Int64(file.rawByteCount), countStyle: .file))")
-                Button { store.toggleExpanded(file.id) } label: {
+                Button { Task { await store.toggleExpanded(file.id) } } label: {
                     Label("展开全部变更", systemImage: "chevron.down")
                         .font(MobileType.footnoteStrong)
                 }
@@ -174,10 +174,8 @@ struct MobileDiffReviewView: View {
                     },
                     onComment: { composerTarget = $0 }
                 )
-                if let left = row.left, left.kind == .deletion {
-                    inlineThreads(file: file, line: left)
-                }
-                inlineThreads(file: file, line: row.right)
+                inlineThreads(file: file, line: row.left, side: .old)
+                inlineThreads(file: file, line: row.right, side: .new)
             }
         } else {
             ForEach(file.hunks) { hunk in
@@ -190,7 +188,10 @@ struct MobileDiffReviewView: View {
                         commentCount: commentCount(file: file, line: line),
                         onComment: { composerTarget = $0 }
                     )
-                    inlineThreads(file: file, line: line)
+                    if line.kind == .context {
+                        inlineThreads(file: file, line: line, side: .old)
+                    }
+                    inlineThreads(file: file, line: line, side: MobileDiffLineStyle.commentSide(for: line))
                 }
             }
         }
@@ -203,10 +204,8 @@ struct MobileDiffReviewView: View {
     }
 
     @ViewBuilder
-    private func inlineThreads(file: DiffFileDocument, line: DiffLine?) -> some View {
-        if let line, commentCount(file: file, line: line) > 0 {
-            let side = MobileDiffLineStyle.commentSide(for: line)
-            let number = MobileDiffLineStyle.lineNumber(for: line, side: side) ?? 0
+    private func inlineThreads(file: DiffFileDocument, line: DiffLine?, side: DiffCommentSide) -> some View {
+        if let line, let number = MobileDiffLineStyle.lineNumber(for: line, side: side) {
             ForEach(store.comments(path: file.path, side: side, line: number)) { comment in
                 MobileDiffInlineThreadCard(comment: comment) {
                     composerTarget = MobileDiffCommentTarget(
@@ -242,6 +241,9 @@ struct MobileDiffReviewView: View {
 
     private var sendBar: some View {
         VStack(spacing: 0) {
+            if store.persistenceError != nil {
+                deliveryBanner(String(localized: "批注保存失败，请重试或减少批注内容"), tint: MobilePalette.coral)
+            }
             switch store.lastDeliveryOutcome {
             case .failed, .noTerminal:
                 deliveryBanner(String(localized: "终端未连接，批注保留为待发送"), tint: MobilePalette.coral)
@@ -258,7 +260,7 @@ struct MobileDiffReviewView: View {
 
     private var sendButton: some View {
         Button {
-                store.sendOpenNotesToAgent()
+                Task { await store.sendOpenNotesToAgent() }
             } label: {
                 Label("发送 \(store.openCount) 条批注给 Agent", systemImage: "paperplane.fill")
                     .font(MobileType.footnoteBold)
@@ -267,7 +269,7 @@ struct MobileDiffReviewView: View {
                     .foregroundStyle(MobilePalette.ctaForeground)
             }
             .buttonStyle(PressableButtonStyle())
-            .disabled(store.deliverToAgent == nil)
+            .disabled(store.deliverToAgent == nil || store.isDelivering || !store.canEditComments)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(.ultraThinMaterial)

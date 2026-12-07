@@ -6,7 +6,8 @@ import SSHMonShared
 /// - `GET /api/v1/snippets?sinceUnixMs=` → `{items, tombstones, serverTimeUnixMs}`
 /// - `PUT /api/v1/snippets/sync` `{items, tombstones, sinceUnixMs?}` → `{items, tombstones, serverTimeUnixMs, acceptedCount?, conflictCount?}`
 public extension MobileServerAPIClient {
-    static let maxSnippetResponseBytes = 8 * 1024 * 1024
+    // 2,000 x 32 KiB content, worst-case six-byte JSON escaping, plus metadata/tombstones.
+    static let maxSnippetResponseBytes = 512 * 1024 * 1024
 
     func fetchSnippets(
         serverURL: String,
@@ -39,9 +40,18 @@ public extension MobileServerAPIClient {
 
     /// Deterministic (sorted-key) request encoding; `sinceUnixMs` is omitted when `nil`.
     static func encodeSnippetRequest(_ request: SnippetSyncRequest) throws -> Data {
+        guard request.items.count + request.tombstones.count <= SnippetSyncEngine.maxBatchSize else {
+            throw MobileAPIError.invalidResponse
+        }
+        for item in request.items { try MobileSnippetSyncBatcher.validate(item) }
+        guard request.tombstones.allSatisfy({ SnippetSyncEngine.isValidID($0.id) && $0.version >= 0 }) else {
+            throw MobileAPIError.invalidResponse
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(request)
+        let data = try encoder.encode(request)
+        guard data.count <= MobileSnippetSyncBatcher.maxRequestBytes else { throw MobileAPIError.invalidResponse }
+        return data
     }
 
     static func decodeSnippetResponse(data: Data, http: HTTPURLResponse) throws -> SnippetSyncResponse {

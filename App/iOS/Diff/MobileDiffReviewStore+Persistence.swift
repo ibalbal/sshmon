@@ -15,28 +15,60 @@ extension MobileDiffReviewStore {
 
     /// Loads previously persisted comments for `workspaceID` (no-op for `.memory`).
     func loadPersistedComments() async {
-        let workspaceID = self.workspaceID
-        switch backend {
-        case .memory:
+        guard !didLoadComments else { return }
+        if let task = commentLoadTask {
+            let loaded = await task.value
+            if !didLoadComments {
+                replaceAllComments(loaded)
+                didLoadComments = true
+                commentLoadTask = nil
+            }
             return
-        case .jsonFile(let url):
-            let maxBytes = Self.maxJSONFileBytes
-            let loaded: [DiffReviewComment] = await Task.detached(priority: .utility) {
-                guard let data = MobileSecureJSONFile.read(url, maxBytes: maxBytes),
-                      let envelope = try? JSONDecoder().decode(JSONEnvelope.self, from: data),
-                      envelope.workspaceId == workspaceID else { return [] }
-                return envelope.comments
-            }.value
-            replaceAllComments(loaded)
-        case .workspace(let store):
-            do {
-                let records = try await store.listDiffComments(workspaceID: workspaceID)
-                replaceAllComments(records.map(Self.comment(from:)))
-                recordPersistenceError(nil)
-            } catch {
-                recordPersistenceError(String(describing: error))
+        }
+        let workspaceID = self.workspaceID
+        let backend = self.backend
+        let task = Task { [weak self] () -> [DiffReviewComment] in
+            switch backend {
+            case .memory: return []
+            case .jsonFile(let url):
+                return await Task.detached(priority: .utility) {
+                    guard let data = MobileSecureJSONFile.read(url, maxBytes: Self.maxJSONFileBytes),
+                          let envelope = try? JSONDecoder().decode(JSONEnvelope.self, from: data),
+                          envelope.workspaceId == workspaceID else { return [] }
+                    return envelope.comments
+                }.value
+            case .workspace(let store):
+                do { return try await store.listDiffComments(workspaceID: workspaceID).map(Self.comment(from:)) }
+                catch { self?.recordPersistenceError(String(describing: error)); return [] }
             }
         }
+        commentLoadTask = task
+        let loaded = await task.value
+        if !didLoadComments { replaceAllComments(loaded) }
+        didLoadComments = true
+        commentLoadTask = nil
+    }
+
+    /// Use the identical encoding and limit as the writer, before accepting any mutation.
+    func acceptsSnapshot(_ candidate: [DiffReviewComment]) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if case .workspace = backend {
+            for comment in candidate {
+                guard comment.filePath.utf8.count <= WorkspaceStore.maxDiffCommentFilePathBytes,
+                      let replies = try? encoder.encode(Self.record(from: comment).replies),
+                      replies.count <= WorkspaceStore.maxRepliesJSONBytes else {
+                    recordPersistenceError(String(localized: "批注存储空间不足，请删除部分批注后重试"))
+                    return false
+                }
+            }
+        }
+        let envelope = JSONEnvelope(version: 1, workspaceId: workspaceID, comments: candidate)
+        guard let data = try? encoder.encode(envelope), data.count <= Self.maxJSONFileBytes else {
+            recordPersistenceError(String(localized: "批注存储空间不足，请删除部分批注后重试"))
+            return false
+        }
+        return true
     }
 
     /// Awaits every queued write (used by verification checks and teardown).
@@ -81,9 +113,11 @@ extension MobileDiffReviewStore {
     }
 
     private func enqueueJSONSnapshot(url: URL) {
-        let envelope = JSONEnvelope(version: 1, workspaceId: workspaceID, comments: comments)
         let maxBytes = Self.maxJSONFileBytes
         enqueue { [weak self] in
+            guard let self else { return }
+            await self.loadPersistedComments()
+            let envelope = await self.snapshotEnvelope()
             let failure: String? = await Task.detached(priority: .utility) {
                 do {
                     let encoder = JSONEncoder()
@@ -95,8 +129,12 @@ extension MobileDiffReviewStore {
                     return String(describing: error)
                 }
             }.value
-            await self?.recordPersistenceError(failure)
+            await self.recordPersistenceError(failure)
         }
+    }
+
+    private func snapshotEnvelope() -> JSONEnvelope {
+        JSONEnvelope(version: 1, workspaceId: workspaceID, comments: comments)
     }
 
     private func enqueue(_ operation: @escaping @Sendable () async -> Void) {

@@ -45,7 +45,7 @@ enum MobileSecureJSONFile {
             if fdOpen { _ = Darwin.close(fd) }
             if !renamed { _ = Darwin.unlink(tmpPath) }
         }
-        _ = Darwin.fchmod(fd, 0o600)
+        guard Darwin.fchmod(fd, 0o600) == 0 else { throw IOError.writeFailed(errno) }
         try data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
             var written = 0
@@ -61,7 +61,7 @@ enum MobileSecureJSONFile {
         guard Darwin.fsync(fd) == 0 else { throw IOError.syncFailed(errno) }
         _ = Darwin.close(fd)
         fdOpen = false
-        try? FileManager.default.setAttributes(
+        try FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
             ofItemAtPath: tmpPath
         )
@@ -71,6 +71,9 @@ enum MobileSecureJSONFile {
 
     /// Reads a regular file without following symlinks; returns `nil` when missing, unsafe, or oversized.
     static func read(_ fileURL: URL, maxBytes: Int = defaultMaxBytes) -> Data? {
+        var parentStat = stat()
+        guard Darwin.lstat(fileURL.deletingLastPathComponent().path, &parentStat) == 0,
+              (parentStat.st_mode & S_IFMT) == S_IFDIR else { return nil }
         let fd = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { _ = Darwin.close(fd) }
