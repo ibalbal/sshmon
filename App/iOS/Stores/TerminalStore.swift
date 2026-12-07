@@ -154,6 +154,9 @@ public final class TerminalStore {
             peerNodeID: peerNodeID,
             sshConfig: sshConfig
         )
+        if !session.ptySessionID.isEmpty && sessions.contains(where: { $0.ptySessionID == session.ptySessionID }) {
+            session.mintFreshPersistentPTYSessionID()
+        }
         wireSession(session)
         sessions.append(session)
         if splitMode == .sideBySideTerminals && focusedSplitPane == .secondary && sessions.count >= 2 {

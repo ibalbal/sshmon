@@ -1,10 +1,91 @@
+import CryptoKit
 import Foundation
 import SSHMonCore
 import SSHMonShared
 
-/// Autopilot goal dispatch, session lookup badges, and demo fixtures for `CockpitInboxStore`.
+/// Notification route helpers, Autopilot goal dispatch, session badges, and demo fixtures for `CockpitInboxStore`.
 @MainActor
 public extension CockpitInboxStore {
+    /// Handles a lock-screen actionable notification reply/approve/deny even before inbox hydration.
+    /// Fail-closed: looks up cached approval FIRST and refuses non-foreground `allow: true` whenever
+    /// high-risk, missing `nonce`, or uncached without explicit `riskLevel`/`policyTier`.
+    @discardableResult
+    func handleQuickNotificationDecision(
+        route: CockpitNotificationRoute,
+        allow: Bool,
+        reason: String? = nil,
+        authBundle: MobileAuthBundle?,
+        deviceNodeID: String,
+        apiClient: MobileServerAPIClient,
+        privateKey: Curve25519.Signing.PrivateKey? = nil
+    ) async -> Bool {
+        guard let rawID = route.approvalID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawID.isEmpty else {
+            return false
+        }
+        let cachedItem = pendingApprovals.first(where: { $0.id == rawID })
+        let item = cachedItem ?? makeApprovalItem(from: route, approvalID: rawID)
+        if allow {
+            let missingUncachedTier = cachedItem == nil && route.riskLevel == nil && route.policyTier == nil
+            let missingNonce = item.nonce.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if route.isHighRisk || item.isHighRisk || missingNonce || missingUncachedTier {
+                presentApprovalFromRoute(route)
+                return false
+            }
+        }
+        return await submitDecision(
+            for: item,
+            allow: allow,
+            requestedScope: .once,
+            reason: reason,
+            authBundle: authBundle,
+            deviceNodeID: deviceNodeID,
+            apiClient: apiClient,
+            privateKey: privateKey
+        )
+    }
+
+    func presentApprovalFromRoute(_ route: CockpitNotificationRoute) {
+        guard let approvalID = route.approvalID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !approvalID.isEmpty else { return }
+        if let existing = pendingApprovals.first(where: { $0.id == approvalID }) {
+            selectedApprovalForDetail = existing
+            return
+        }
+        let placeholder = makeApprovalItem(from: route, approvalID: approvalID)
+        pendingApprovals.insert(placeholder, at: 0)
+        selectedApprovalForDetail = placeholder
+    }
+
+    func evictDismissedApproval(id: String) {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if pendingApprovals.contains(where: { $0.id == trimmed }) || selectedApprovalForDetail?.id == trimmed {
+            removeApproval(id: trimmed)
+            showTransientFeedback("该审批已在其他设备处理，已自动清除。")
+        }
+    }
+
+    /// Fail-closed default: unknown unhydrated placeholders default to `.high` / `.tierCEscalate`
+    /// until the server returns authoritative risk metadata and nonce.
+    func makeApprovalItem(from route: CockpitNotificationRoute, approvalID: String) -> CockpitApprovalItem {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        return CockpitApprovalItem(
+            id: approvalID,
+            sessionID: route.sessionID ?? "",
+            nodeID: route.nodeID ?? "",
+            nodeName: (route.nodeID?.isEmpty == false) ? (route.nodeID ?? "This Mac") : "This Mac",
+            toolName: route.toolName ?? "shell",
+            commandPreviewRedacted: route.commandPreviewRedacted ?? "正在同步脱敏命令全文，请下拉刷新或核对终端会话。",
+            riskLevel: route.riskLevel ?? .high,
+            policyTier: route.policyTier ?? .tierCEscalate,
+            nonce: route.nonce ?? "",
+            status: .pending,
+            createdAtUnixMs: nowMs,
+            expiresAtUnixMs: route.expiresAtUnixMs ?? (nowMs + 300_000)
+        )
+    }
+
     func dispatchAutopilotGoal(
         targetNodeID: String? = nil,
         targetNodeName: String = "This Mac",

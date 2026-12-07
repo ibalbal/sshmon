@@ -256,6 +256,7 @@ private struct RootTabShell: View {
             .sheet(item: $cockpitStore.selectedApprovalForDetail) { item in
                 CockpitApprovalDetailSheet(item: item)
                     .environment(model)
+                    .environment(authStore)
                     .environment(cockpitStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
             }

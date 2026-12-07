@@ -3,10 +3,13 @@ import SwiftUI
 /// Displays and configures the tiered auto-approval preset (`strict | balanced`, never `yolo`)
 /// plus the device's Ed25519 approval signing identity fingerprint (Master Plan N8).
 struct MobileSettingsAutoApprovalCard: View {
+    @Environment(AuthStore.self) private var authStore: AuthStore?
     @Environment(CockpitInboxStore.self) private var cockpitStore
 
     private var signingFingerprint: String {
-        ApprovalDecisionSigner.currentDeviceKeyFingerprint() ?? "未生成（首次审批自动创建）"
+        let isLoggedIn = authStore?.authBundle != nil
+        return ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isLoggedIn)
+            ?? (isLoggedIn ? "未检测到节点身份（请唤醒组网）" : "未生成（首次演示审批自动创建）")
     }
 
     var body: some View {

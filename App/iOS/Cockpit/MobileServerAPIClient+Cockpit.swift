@@ -45,6 +45,23 @@ public extension MobileServerAPIClient {
         return try JSONDecoder().decode(CockpitInboxPendingResponse.self, from: data)
     }
 
+    static func sanitizeApprovalPathID(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 64 else { return nil }
+        let hasControl = trimmed.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+        let forbidden: [Character] = ["/", "\\", "%", "?", "#", ";"]
+        guard !hasControl,
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains(".."),
+              !trimmed.contains(where: { forbidden.contains($0) }) else {
+            return nil
+        }
+        var pathSegAllowed = CharacterSet.urlPathAllowed
+        pathSegAllowed.remove(charactersIn: "/\\?#;%")
+        return trimmed.addingPercentEncoding(withAllowedCharacters: pathSegAllowed)
+    }
+
     /// Posts an Ed25519-signed approval decision to `POST /api/v1/approvals/{id}/decide`.
     func decideApproval(
         serverURL: String,
@@ -52,15 +69,9 @@ public extension MobileServerAPIClient {
         approvalID: String,
         payload: SignedApprovalDecisionPayload
     ) async throws -> CockpitDecisionHTTPResult {
-        let trimmedID = approvalID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasControl = trimmedID.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
-        guard !trimmedID.isEmpty, !hasControl, trimmedID != ".", !trimmedID.contains(".."),
-              !trimmedID.contains("/"), !trimmedID.contains("\\") else {
+        guard let encodedID = Self.sanitizeApprovalPathID(approvalID) else {
             return .rejected(statusCode: 400, message: "无效的审批 ID。")
         }
-        var pathSegAllowed = CharacterSet.urlPathAllowed
-        pathSegAllowed.remove(charactersIn: "/?#")
-        let encodedID = trimmedID.addingPercentEncoding(withAllowedCharacters: pathSegAllowed) ?? trimmedID
         let body = try JSONEncoder().encode(payload)
         let (data, http) = try await sendRaw(
             baseURL: serverURL,
@@ -69,6 +80,8 @@ public extension MobileServerAPIClient {
             path: "/api/v1/approvals/\(encodedID)/decide",
             body: body
         )
+        let serverErr = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         switch http.statusCode {
         case 200..<300:
             return .accepted
@@ -77,9 +90,12 @@ public extension MobileServerAPIClient {
         case 410:
             return .goneExpired
         case 401:
+            if let serverErr, !serverErr.isEmpty {
+                return .rejected(statusCode: 401, message: serverErr)
+            }
             throw MobileAPIError.unauthorized
         default:
-            let msg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+            let msg = (serverErr?.isEmpty == false ? serverErr : nil)
                 ?? "审批提交失败（HTTP \(http.statusCode)）。"
             return .rejected(statusCode: http.statusCode, message: msg)
         }

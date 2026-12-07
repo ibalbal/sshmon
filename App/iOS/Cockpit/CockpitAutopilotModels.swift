@@ -138,6 +138,7 @@ public struct CockpitNotificationRoute: Equatable, Sendable {
 }
 
 /// Wire response returned by `GET /api/v1/inbox/pending`.
+/// Accepts both `occurredAtUnixMs` (`proto.AgentEvent`) and legacy `occurredAtMs` on `events`.
 public struct CockpitInboxPendingResponse: Decodable, Sendable {
     public var approvals: [CockpitApprovalItem]
     public var events: [CanonicalAgentEvent]
@@ -150,10 +151,77 @@ public struct CockpitInboxPendingResponse: Decodable, Sendable {
         case autoApprovedCount
     }
 
+    private struct LossyEventElement: Decodable {
+        let value: CanonicalAgentEvent?
+
+        private enum Keys: String, CodingKey {
+            case eventId, event_id, id
+            case sessionId, sessionID, session_id
+            case workspaceId, workspaceID, workspace_id
+            case nodeId, nodeID, node_id
+            case seq, kind
+            case agentKind, agent_kind
+            case source
+            case turnState, turn_state
+            case summaryRedacted, summary_redacted
+            case occurredAtUnixMs, occurredAtMs, occurred_at_ms
+            case approval
+        }
+
+        init(from decoder: Decoder) throws {
+            if let canonical = try? CanonicalAgentEvent(from: decoder) {
+                self.value = canonical
+                return
+            }
+            guard let c = try? decoder.container(keyedBy: Keys.self) else {
+                self.value = nil
+                return
+            }
+            func str(_ keys: [Keys]) -> String? {
+                for k in keys {
+                    if let v = try? c.decodeIfPresent(String.self, forKey: k), !v.isEmpty { return v }
+                }
+                return nil
+            }
+            func i64(_ keys: [Keys]) -> Int64? {
+                for k in keys {
+                    if let v = try? c.decodeIfPresent(Int64.self, forKey: k) { return v }
+                }
+                return nil
+            }
+            guard let eventID = str([.eventId, .event_id, .id]),
+                  let sessionID = str([.sessionId, .sessionID, .session_id]),
+                  let rawKind = str([.kind]),
+                  let kind = CanonicalAgentEventKind(rawValue: rawKind),
+                  let occurredMs = i64([.occurredAtUnixMs, .occurredAtMs, .occurred_at_ms]) else {
+                self.value = nil
+                return
+            }
+            let agentKind = str([.agentKind, .agent_kind]).flatMap(CanonicalAgentKind.init(rawValue:)) ?? .other
+            let source = str([.source]).flatMap(CanonicalIntegrationTier.init(rawValue:)) ?? .adapterL1
+            let turnState = str([.turnState, .turn_state]).flatMap(CanonicalTurnState.init(rawValue:)) ?? .none
+            self.value = CanonicalAgentEvent(
+                eventId: eventID,
+                sessionId: sessionID,
+                workspaceId: str([.workspaceId, .workspaceID, .workspace_id]),
+                nodeId: str([.nodeId, .nodeID, .node_id]),
+                seq: i64([.seq]) ?? 0,
+                kind: kind,
+                agentKind: agentKind,
+                source: source,
+                turnState: turnState,
+                summaryRedacted: str([.summaryRedacted, .summary_redacted]),
+                occurredAtUnixMs: occurredMs,
+                approval: try? c.decodeIfPresent(CanonicalApprovalEnvelope.self, forKey: .approval)
+            )
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.approvals = (try? c.decodeIfPresent([CockpitApprovalItem].self, forKey: .approvals)) ?? []
-        self.events = (try? c.decodeIfPresent([CanonicalAgentEvent].self, forKey: .events)) ?? []
+        let lossy = (try? c.decodeIfPresent([LossyEventElement].self, forKey: .events)) ?? []
+        self.events = lossy.compactMap(\.value)
         self.autopilotSummaries =
             (try? c.decodeIfPresent([CockpitAutopilotSummary].self, forKey: .autopilotSummaries))
             ?? (try? c.decodeIfPresent([CockpitAutopilotSummary].self, forKey: .summaries))

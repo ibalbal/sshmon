@@ -33,6 +33,7 @@ public final class CockpitInboxStore {
     }
 
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var activeRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
 
     public init() {
@@ -57,6 +58,8 @@ public final class CockpitInboxStore {
     public func cancelTasks() {
         refreshTask?.cancel()
         refreshTask = nil
+        activeRefreshTask?.cancel()
+        activeRefreshTask = nil
         feedbackClearTask?.cancel()
         feedbackClearTask = nil
     }
@@ -98,39 +101,49 @@ public final class CockpitInboxStore {
             }
             return
         }
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        defer { isRefreshing = false }
-
-        do {
-            let response = try await apiClient.fetchCockpitInboxPending(
-                serverURL: bundle.serverUrl,
-                accessToken: bundle.accessToken
-            )
-            guard !Task.isCancelled else { return }
-            let now = Date()
-            pendingApprovals = response.approvals
-                .filter { $0.status == .pending && !$0.isExpired(at: now) }
-                .sorted { lhs, rhs in
-                    if lhs.isHighRisk != rhs.isHighRisk { return lhs.isHighRisk && !rhs.isHighRisk }
-                    return lhs.expiresAtUnixMs < rhs.expiresAtUnixMs
-                }
-            recentEvents = response.events
-            if !response.autopilotSummaries.isEmpty {
-                autopilotSummaries = response.autopilotSummaries.sorted { $0.updatedAt > $1.updatedAt }
-            }
-            autoApprovedAuditCount = max(0, response.autoApprovedCount)
-            if let activeDetail = selectedApprovalForDetail,
-               let updated = pendingApprovals.first(where: { $0.id == activeDetail.id }) {
-                selectedApprovalForDetail = updated
-            }
-            lastError = ""
-        } catch MobileAPIError.endpointMissing {
-            lastError = ""
-        } catch {
-            guard !Task.isCancelled else { return }
-            lastError = MobileAPIError.friendlyMessage(for: error, fallback: error.localizedDescription)
+        if let existing = activeRefreshTask {
+            await existing.value
+            return
         }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isRefreshing = true
+            defer {
+                self.isRefreshing = false
+                self.activeRefreshTask = nil
+            }
+            do {
+                let response = try await apiClient.fetchCockpitInboxPending(
+                    serverURL: bundle.serverUrl,
+                    accessToken: bundle.accessToken
+                )
+                guard !Task.isCancelled else { return }
+                let now = Date()
+                self.pendingApprovals = response.approvals
+                    .filter { $0.status == .pending && !$0.isExpired(at: now) }
+                    .sorted { lhs, rhs in
+                        if lhs.isHighRisk != rhs.isHighRisk { return lhs.isHighRisk && !rhs.isHighRisk }
+                        return lhs.expiresAtUnixMs < rhs.expiresAtUnixMs
+                    }
+                self.recentEvents = response.events
+                if !response.autopilotSummaries.isEmpty {
+                    self.autopilotSummaries = response.autopilotSummaries.sorted { $0.updatedAt > $1.updatedAt }
+                }
+                self.autoApprovedAuditCount = max(0, response.autoApprovedCount)
+                if let activeDetail = self.selectedApprovalForDetail,
+                   let updated = self.pendingApprovals.first(where: { $0.id == activeDetail.id }) {
+                    self.selectedApprovalForDetail = updated
+                }
+                self.lastError = ""
+            } catch MobileAPIError.endpointMissing {
+                self.lastError = ""
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.lastError = MobileAPIError.friendlyMessage(for: error, fallback: error.localizedDescription)
+            }
+        }
+        activeRefreshTask = task
+        await task.value
     }
 
     public func pruneExpiredApprovals(now: Date = Date()) {
@@ -181,88 +194,58 @@ public final class CockpitInboxStore {
         apiClient: MobileServerAPIClient,
         privateKey: Curve25519.Signing.PrivateKey? = nil
     ) async -> Bool {
-        guard !submittingApprovalIDs.contains(item.id) else { return false }
-        submittingApprovalIDs.insert(item.id)
-        defer { submittingApprovalIDs.remove(item.id) }
+        let cleanID = item.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty, !submittingApprovalIDs.contains(cleanID) else { return false }
+        submittingApprovalIDs.insert(cleanID)
+        defer { submittingApprovalIDs.remove(cleanID) }
 
-        let actorID = deviceNodeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? MobileKeychainStore.shared.readOrCreateDeviceMachineID()
-            : deviceNodeID
+        let isAuthenticated = authBundle != nil
+        let cleanNonce = item.nonce.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isAuthenticated && cleanNonce.isEmpty {
+            lastError = "审批凭证（nonce）尚未同步完成，请下拉刷新后重试。"
+            return false
+        }
+
+        let trimmedDevice = deviceNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let actorID = !trimmedDevice.isEmpty
+            ? trimmedDevice
+            : (isAuthenticated ? "" : MobileKeychainStore.shared.readOrCreateDeviceMachineID())
 
         let signedPayload: SignedApprovalDecisionPayload
         do {
             signedPayload = try ApprovalDecisionSigner.signDecision(
-                approvalID: item.id,
+                approvalID: cleanID,
                 allow: allow,
                 requestedScope: requestedScope,
                 policyTier: item.policyTier,
                 riskLevel: item.riskLevel,
-                nonce: item.nonce,
+                nonce: cleanNonce,
                 actorDeviceID: actorID,
                 reason: reason,
-                privateKey: privateKey
+                privateKey: privateKey,
+                requireRegisteredIdentity: isAuthenticated
             )
         } catch {
-            lastError = "Ed25519 审批签名失败：\(error.localizedDescription)"
+            lastError = error.localizedDescription
             return false
         }
 
         guard let bundle = authBundle else {
-            return applyDecisionResult(.accepted, approvalID: item.id, allow: allow)
+            return applyDecisionResult(.accepted, approvalID: cleanID, allow: allow)
         }
 
         do {
             let result = try await apiClient.decideApproval(
                 serverURL: bundle.serverUrl,
                 accessToken: bundle.accessToken,
-                approvalID: item.id,
+                approvalID: cleanID,
                 payload: signedPayload
             )
-            return applyDecisionResult(result, approvalID: item.id, allow: allow)
+            return applyDecisionResult(result, approvalID: cleanID, allow: allow)
         } catch {
             lastError = MobileAPIError.friendlyMessage(for: error, fallback: error.localizedDescription)
             return false
         }
-    }
-
-    /// Handles a lock-screen actionable notification reply/approve/deny even before inbox hydration.
-    /// Defense-in-depth: rejects non-foreground `allow: true` for `AI_APPROVAL_HIGH_RISK` routes!
-    @discardableResult
-    public func handleQuickNotificationDecision(
-        route: CockpitNotificationRoute,
-        allow: Bool,
-        reason: String? = nil,
-        authBundle: MobileAuthBundle?,
-        deviceNodeID: String,
-        apiClient: MobileServerAPIClient
-    ) async -> Bool {
-        guard let approvalID = route.approvalID, !approvalID.isEmpty else { return false }
-        if allow && route.isHighRisk {
-            presentApprovalFromRoute(route)
-            return false
-        }
-        let item = pendingApprovals.first(where: { $0.id == approvalID })
-            ?? makeApprovalItem(from: route, approvalID: approvalID)
-        return await submitDecision(
-            for: item,
-            allow: allow,
-            requestedScope: .once,
-            reason: reason,
-            authBundle: authBundle,
-            deviceNodeID: deviceNodeID,
-            apiClient: apiClient
-        )
-    }
-
-    public func presentApprovalFromRoute(_ route: CockpitNotificationRoute) {
-        guard let approvalID = route.approvalID, !approvalID.isEmpty else { return }
-        if let existing = pendingApprovals.first(where: { $0.id == approvalID }) {
-            selectedApprovalForDetail = existing
-            return
-        }
-        let placeholder = makeApprovalItem(from: route, approvalID: approvalID)
-        pendingApprovals.insert(placeholder, at: 0)
-        selectedApprovalForDetail = placeholder
     }
 
     #if DEBUG
@@ -277,28 +260,10 @@ public final class CockpitInboxStore {
     }
     #endif
 
-    private func removeApproval(id: String) {
+    func removeApproval(id: String) {
         pendingApprovals.removeAll { $0.id == id }
         if selectedApprovalForDetail?.id == id { selectedApprovalForDetail = nil }
         if quickReplyTarget?.id == id { quickReplyTarget = nil }
-    }
-
-    private func makeApprovalItem(from route: CockpitNotificationRoute, approvalID: String) -> CockpitApprovalItem {
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        return CockpitApprovalItem(
-            id: approvalID,
-            sessionID: route.sessionID ?? "",
-            nodeID: route.nodeID ?? "",
-            nodeName: (route.nodeID?.isEmpty == false) ? (route.nodeID ?? "This Mac") : "This Mac",
-            toolName: route.toolName ?? "shell",
-            commandPreviewRedacted: route.commandPreviewRedacted ?? "正在同步脱敏命令全文，请下拉刷新或核对终端会话。",
-            riskLevel: route.riskLevel ?? (route.isHighRisk ? .high : .medium),
-            policyTier: route.policyTier ?? (route.isHighRisk ? .tierCEscalate : .tierBAsk),
-            nonce: route.nonce ?? "",
-            status: .pending,
-            createdAtUnixMs: nowMs,
-            expiresAtUnixMs: route.expiresAtUnixMs ?? (nowMs + 300_000)
-        )
     }
 
     func showTransientFeedback(_ message: String) {

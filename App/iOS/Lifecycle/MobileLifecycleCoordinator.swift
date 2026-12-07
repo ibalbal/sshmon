@@ -62,11 +62,14 @@ public final class MobileLifecycleCoordinator {
     @ObservationIgnored weak var terminalStore: TerminalStore?
     @ObservationIgnored private weak var authStore: AuthStore?
     /// Invoked on `@MainActor` with `(activityID, tokenHex)` when an ActivityKit Live Activity emits
-    /// a new APNs update token. Callers MUST NOT log raw tokens.
-    @ObservationIgnored public var onLiveActivityPushTokenUpdated: (@MainActor (String, String) -> Void)?
+    /// a new APNs update token; returns `true` strictly after HTTP `2xx` so failures retry automatically.
+    /// Callers MUST NOT log raw tokens.
+    @ObservationIgnored public var onLiveActivityPushTokenUpdated: (@MainActor (String, String) async -> Bool)?
     @ObservationIgnored var liveActivitySyncTask: Task<Void, Never>?
     @ObservationIgnored var liveActivityTokenTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var liveActivityTokenTaskIDs: [String: UUID] = [:]
     @ObservationIgnored var lastReportedLiveActivityTokens: [String: String] = [:]
+    @ObservationIgnored var inFlightLiveActivityTokens: [String: String] = [:]
 
     public init() {}
 
@@ -351,7 +354,8 @@ public final class MobileLifecycleCoordinator {
             "kind": isApprovalRequired ? "ai_approval" : "terminal_event",
         ]
         if isApprovalRequired {
-            content.categoryIdentifier = AirTTYNotificationCategory.aiApproval
+            // L3 screen-probe detections lack an authoritative broker `approvalID`, `nonce`, and policy tier,
+            // so never expose actionable `AI_APPROVAL` lock-screen buttons here; tap opens the terminal directly.
             content.interruptionLevel = .timeSensitive
         }
         let req = UNNotificationRequest(

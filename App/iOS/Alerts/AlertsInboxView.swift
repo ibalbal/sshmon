@@ -9,6 +9,8 @@ struct AlertsInboxView: View {
         var id: String { rawValue }
     }
 
+    var embedsNavigationStack: Bool = true
+
     @Environment(MobileAppModel.self) private var model
     @Environment(AlertStore.self) private var alertStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,7 +53,16 @@ struct AlertsInboxView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        if embedsNavigationStack {
+            NavigationStack {
+                inboxBodyContent
+            }
+        } else {
+            inboxBodyContent
+        }
+    }
+
+    private var inboxBodyContent: some View {
             Group {
                 if filteredEvents.isEmpty {
                     emptyInboxState
@@ -148,7 +159,6 @@ struct AlertsInboxView: View {
             .sheet(isPresented: $showingPolicySheet) {
                 AlertPolicySheet()
             }
-        }
     }
 
     private var activeSummaryRow: some View {

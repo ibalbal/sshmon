@@ -12,17 +12,25 @@ public extension MobileAppModel {
             guard let self else { return }
             await self.handleCockpitNotificationRoute(route)
         }
+        pushCoordinator.onApprovalDismissed = { [weak self] approvalID in
+            self?.cockpitStore.evictDismissedApproval(id: approvalID)
+        }
         MobileLifecycleCoordinator.shared.onLiveActivityPushTokenUpdated = { [weak self] activityID, tokenHex in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                await self?.uploadLiveActivityPushTokenIfLoggedIn(activityID: activityID, tokenHex: tokenHex)
-            }
+            guard let self else { return false }
+            return await self.uploadLiveActivityPushTokenIfLoggedIn(activityID: activityID, tokenHex: tokenHex)
         }
     }
 
+    /// Resolves the registered node ID matching Go `netd`'s `<stateDir>/identity.json`.
+    /// Never falls back to raw `machineID` when authenticated (server rejects unregistered actors with 403).
     var currentActorDeviceID: String {
         let selfNode = authStore.daemonStatus.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
         if !selfNode.isEmpty { return selfNode }
+        if let identity = try? DeviceNodeIdentityLoader.loadRegisteredIdentity(),
+           !identity.nodeID.isEmpty {
+            return identity.nodeID
+        }
+        guard authStore.authBundle == nil else { return "" }
         return MobileKeychainStore.shared.readOrCreateDeviceMachineID(
             seedProvider: { UIDevice.current.identifierForVendor?.uuidString }
         )
@@ -34,6 +42,28 @@ public extension MobileAppModel {
             isDemoMode: fleetStore.isDemoMode,
             apiClient: apiClient
         )
+    }
+
+    func prepareCockpitAfterLogin() async {
+        cockpitStore.clearForLogout()
+        await refreshCockpitInbox()
+        MobileLifecycleCoordinator.shared.syncLiveActivity()
+    }
+
+    func cleanupCockpitBeforeLogout() async {
+        if let bundle = authStore.authBundle {
+            let tokens = MobileLifecycleCoordinator.shared.reportedLiveActivityTokensSnapshot()
+            for token in tokens where !token.isEmpty {
+                try? await apiClient.unregisterPushToken(
+                    serverURL: bundle.serverUrl,
+                    accessToken: bundle.accessToken,
+                    deviceToken: token
+                )
+            }
+        }
+        await MobileLifecycleCoordinator.shared.endAndClearLiveActivitiesForLogout()
+        PersistentPTYSessionStore.shared.clearAll()
+        cockpitStore.clearForLogout()
     }
 
     @discardableResult
@@ -86,7 +116,7 @@ public extension MobileAppModel {
             isPresentingTerminal = false
             cockpitStore.presentApprovalFromRoute(route)
             await refreshCockpitInbox()
-            if let id = route.approvalID {
+            if let id = route.approvalID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
                 if let refreshed = cockpitStore.pendingApprovals.first(where: { $0.id == id }) {
                     cockpitStore.selectedApprovalForDetail = refreshed
                 } else if authStore.authBundle != nil && cockpitStore.lastError.isEmpty {
@@ -106,13 +136,44 @@ public extension MobileAppModel {
         }
     }
 
+    /// Validates `airtty://` scheme and single safe path segment (no multi-segment traversal or control/reserved chars).
+    static func extractSafeDeepLinkSegment(from url: URL, maxBytes: Int) -> (valid: Bool, segment: String?) {
+        guard url.scheme?.lowercased() == BrandConstants.urlScheme else { return (false, nil) }
+        if let rawPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath {
+            let lower = rawPath.lowercased()
+            if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00")
+                || lower.contains("..") || lower.contains(";") || lower.contains("\\") {
+                return (false, nil)
+            }
+            let rawSegments = rawPath.split(separator: "/", omittingEmptySubsequences: true)
+            if rawSegments.count > 1 { return (false, nil) }
+        }
+        let segments = url.pathComponents.filter { $0 != "/" }
+        guard segments.count <= 1 else { return (false, nil) }
+        guard let first = segments.first else { return (true, nil) }
+        let trimmed = first.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= maxBytes else { return (false, nil) }
+        let hasControl = trimmed.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+        let forbidden: [Character] = ["/", "\\", "%", "?", "#", ";"]
+        guard !hasControl,
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains(".."),
+              !trimmed.contains(where: { forbidden.contains($0) }) else {
+            return (false, nil)
+        }
+        return (true, trimmed)
+    }
+
     func handleCockpitURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == BrandConstants.urlScheme else { return false }
         let host = (url.host ?? "").lowercased()
-        let pathComponent = url.pathComponents.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         switch host {
         case "terminal":
-            if let sid = pathComponent, !sid.isEmpty {
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 128)
+            guard parsed.valid else { return false }
+            if let sid = parsed.segment {
                 openTerminalFromIdentifier(sessionID: sid, nodeID: nil)
             } else if !terminalStore.sessions.isEmpty {
                 isPresentingTerminal = true
@@ -121,22 +182,28 @@ public extension MobileAppModel {
             }
             return true
         case "session":
-            openTerminalFromIdentifier(sessionID: pathComponent, nodeID: nil)
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 128)
+            guard parsed.valid else { return false }
+            openTerminalFromIdentifier(sessionID: parsed.segment, nodeID: nil)
             return true
         case "approval":
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 64)
+            guard parsed.valid else { return false }
             selectedTab = .inbox
             isPresentingTerminal = false
-            if let aid = pathComponent, !aid.isEmpty {
+            if let aid = parsed.segment {
                 let route = CockpitNotificationRoute(kind: .openApprovalDetail, approvalID: aid)
                 Task { @MainActor [weak self] in
                     await self?.handleCockpitNotificationRoute(route)
                 }
             }
             return true
-        case "autopilot", "summary":
+        case "autopilot", "summary", "run":
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 128)
+            guard parsed.valid else { return false }
             selectedTab = .inbox
             isPresentingTerminal = false
-            if let rid = pathComponent, !rid.isEmpty {
+            if let rid = parsed.segment {
                 let route = CockpitNotificationRoute(kind: .openAutopilotSummary, runID: rid)
                 Task { @MainActor [weak self] in
                     await self?.handleCockpitNotificationRoute(route)
@@ -144,15 +211,19 @@ public extension MobileAppModel {
             }
             return true
         case "workspace":
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 128)
+            guard parsed.valid else { return false }
             selectedTab = .terminal
-            if let wsID = pathComponent, !wsID.isEmpty,
+            if let wsID = parsed.segment,
                let persisted = PersistentPTYSessionStore.shared.restoreRecord(hostID: nil, nodeID: nil, workspaceID: wsID) {
                 _ = reattachPersistedPTYSession(persisted)
             }
             return true
         case "node":
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 128)
+            guard parsed.valid else { return false }
             selectedTab = .nodes
-            if let nid = pathComponent, !nid.isEmpty {
+            if let nid = parsed.segment {
                 let uuid = UUID(uuidString: nid) ?? DeterministicNodeUUID.uuid(forNodeID: nid)
                 dashboardPath = [uuid]
             }
@@ -179,9 +250,7 @@ public extension MobileAppModel {
         }
         if let nid = nodeID?.trimmingCharacters(in: .whitespacesAndNewlines), !nid.isEmpty {
             let uuid = UUID(uuidString: nid) ?? DeterministicNodeUUID.uuid(forNodeID: nid)
-            if openTerminalForHost(uuid, presentImmediately: true) {
-                return
-            }
+            if openTerminalForHost(uuid, presentImmediately: true) { return }
         }
         if !terminalStore.sessions.isEmpty {
             isPresentingTerminal = true
@@ -202,28 +271,31 @@ public extension MobileAppModel {
             resolvedTarget: resolved,
             presentImmediately: presentImmediately
         )
-        if opened {
-            updateFleetVisibility()
-        }
+        if opened { updateFleetVisibility() }
         return opened
     }
 
-    private func uploadLiveActivityPushTokenIfLoggedIn(activityID: String, tokenHex: String) async {
-        guard let bundle = authStore.authBundle, !activityID.isEmpty, !tokenHex.isEmpty else { return }
+    private func uploadLiveActivityPushTokenIfLoggedIn(activityID: String, tokenHex: String) async -> Bool {
+        guard let bundle = authStore.authBundle, !activityID.isEmpty, !tokenHex.isEmpty else { return false }
         #if DEBUG
         let env = "sandbox"
         #else
         let env = "production"
         #endif
         let bundleID = Bundle.main.bundleIdentifier ?? BrandConstants.iosBundleID
-        try? await apiClient.registerLiveActivityPushToken(
-            serverURL: bundle.serverUrl,
-            accessToken: bundle.accessToken,
-            activityID: activityID,
-            tokenHex: tokenHex,
-            bundleID: bundleID,
-            environment: env,
-            deviceName: UIDevice.current.name
-        )
+        do {
+            try await apiClient.registerLiveActivityPushToken(
+                serverURL: bundle.serverUrl,
+                accessToken: bundle.accessToken,
+                activityID: activityID,
+                tokenHex: tokenHex,
+                bundleID: bundleID,
+                environment: env,
+                deviceName: UIDevice.current.name
+            )
+            return true
+        } catch {
+            return false
+        }
     }
 }

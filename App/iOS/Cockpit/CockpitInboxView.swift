@@ -187,7 +187,7 @@ struct CockpitInboxView: View {
                 sectionHeader("未读系统告警 · \(unreadTriggeredAlerts.count)", tint: MobilePalette.amber)
             }
             NavigationLink {
-                AlertsInboxView()
+                AlertsInboxView(embedsNavigationStack: false)
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: unreadTriggeredAlerts.isEmpty ? "bell" : "bell.badge.fill")

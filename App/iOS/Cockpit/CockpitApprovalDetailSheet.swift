@@ -5,6 +5,7 @@ import SwiftUI
 /// and available when inspecting any Tier B approval.
 struct CockpitApprovalDetailSheet: View {
     @Environment(MobileAppModel.self) private var model
+    @Environment(AuthStore.self) private var authStore: AuthStore?
     @Environment(CockpitInboxStore.self) private var cockpitStore
     @Environment(\.dismiss) private var dismiss
 
@@ -22,12 +23,21 @@ struct CockpitApprovalDetailSheet: View {
         item.isExpired()
     }
 
+    private var isAuthenticated: Bool {
+        authStore?.authBundle != nil
+    }
+
+    private var isMissingRequiredNonce: Bool {
+        isAuthenticated && item.nonce.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var canApprove: Bool {
-        !isSubmitting && !isExpired && (!item.isHighRisk || confirmedHighRisk)
+        !isSubmitting && !isExpired && !isMissingRequiredNonce && (!item.isHighRisk || confirmedHighRisk)
     }
 
     private var keyFingerprint: String {
-        ApprovalDecisionSigner.currentDeviceKeyFingerprint() ?? "首次签名时自动生成"
+        ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isAuthenticated)
+            ?? (isAuthenticated ? "未检测到已注册节点密钥 (identity.json)" : "首次演示签名时自动生成")
     }
 
     var body: some View {
@@ -72,6 +82,13 @@ struct CockpitApprovalDetailSheet: View {
                     .padding(14)
                     .serverCard()
 
+                    if isMissingRequiredNonce {
+                        Text("正在等待服务端同步完整审批凭证（nonce），同步完成后才可签名允许。")
+                            .font(MobileType.footnote)
+                            .foregroundStyle(MobilePalette.amber)
+                            .padding(.horizontal, 4)
+                    }
+
                     if !cockpitStore.lastError.isEmpty {
                         Text(cockpitStore.lastError)
                             .font(MobileType.footnote)
@@ -87,6 +104,11 @@ struct CockpitApprovalDetailSheet: View {
             }
             .navigationTitle(item.isHighRisk ? "高危审批确认" : "审批详情")
             .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: item.id) { _, _ in
+                confirmedHighRisk = false
+                allowWorkspaceScope = false
+                noteText = ""
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }

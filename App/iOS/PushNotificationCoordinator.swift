@@ -10,6 +10,7 @@ public enum AirTTYNotificationCategory {
     public static let aiApproval = "AI_APPROVAL"
     public static let aiApprovalHighRisk = "AI_APPROVAL_HIGH_RISK"
     public static let autopilotSummary = "AUTOPILOT_SUMMARY"
+    public static let aiApprovalDismiss = "AI_APPROVAL_DISMISS"
 }
 
 /// Canonical actionable notification button identifiers for the 3 AirTTY APNs categories.
@@ -19,6 +20,7 @@ public enum AirTTYNotificationAction {
     public static let quickReply = "QUICK_REPLY"
     public static let openInApp = "OPEN_IN_APP"
     public static let viewSummary = "VIEW_SUMMARY"
+    public static let openSummaryAlias = "OPEN_SUMMARY"
     public static let openTerminal = "OPEN_TERMINAL"
 }
 
@@ -26,6 +28,7 @@ public enum AirTTYNotificationAction {
 @Observable
 public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     public static let shared = PushNotificationCoordinator()
+    private static let maxQueuedRoutes = 16
 
     public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
     public private(set) var timeSensitiveEnabled: Bool = false
@@ -36,16 +39,15 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
     @ObservationIgnored public var onDeepLinkReceived: (@MainActor (DeepLinkAlertPayload) -> Void)?
     @ObservationIgnored public var onTerminalSessionDeepLink: (@MainActor (UUID) -> Void)?
     @ObservationIgnored public var onDeviceTokenReady: (@MainActor (String) async -> Void)?
+    @ObservationIgnored public var onApprovalDismissed: (@MainActor (String) -> Void)?
     @ObservationIgnored public var onCockpitRouteReceived: (@MainActor (CockpitNotificationRoute) async -> Void)? {
         didSet {
-            guard onCockpitRouteReceived != nil, let queued = pendingCockpitRoute else { return }
-            pendingCockpitRoute = nil
-            Task { @MainActor [weak self] in
-                await self?.onCockpitRouteReceived?(queued)
-            }
+            guard onCockpitRouteReceived != nil, !pendingCockpitRoutes.isEmpty else { return }
+            startDrainPendingRoutesIfNeeded()
         }
     }
-    @ObservationIgnored private var pendingCockpitRoute: CockpitNotificationRoute?
+    @ObservationIgnored private var pendingCockpitRoutes: [CockpitNotificationRoute] = []
+    @ObservationIgnored private var drainRoutesTask: Task<Void, Never>?
 
     /// Builds the 3 AirTTY actionable notification categories:
     /// - `AI_APPROVAL`: `APPROVE_ONCE` (`.authenticationRequired`), `DENY` (`.destructive`), `QUICK_REPLY` (text input).
@@ -170,8 +172,8 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             for k in keys {
                 if let n = userInfo[k] as? Int64 { return n }
                 if let n = userInfo[k] as? Int { return Int64(n) }
-                if let n = userInfo[k] as? Double { return Int64(n) }
-                if let s = userInfo[k] as? String, let n = Int64(s) { return n }
+                if let n = userInfo[k] as? Double, n.isFinite { return Int64(n) }
+                if let s = userInfo[k] as? String, let n = Int64(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return n }
             }
             return nil
         }
@@ -181,15 +183,22 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
         let sessionID = stringVal(["sessionID", "sessionId", "session_id", "terminalSessionID"])
         let nodeID = stringVal(["nodeID", "nodeId", "node_id"])
         let nonce = stringVal(["nonce"])
-        let riskLevel = stringVal(["riskLevel", "risk_level"]).flatMap(CanonicalRiskLevel.init(rawValue:))
-        let policyTier = stringVal(["policyTier", "policy_tier"]).flatMap(CanonicalPolicyTier.init(rawValue:))
+        let riskLevel = stringVal(["riskLevel", "risk_level"])
+            .map { $0.lowercased() }
+            .flatMap(CanonicalRiskLevel.init(rawValue:))
+        let policyTier = stringVal(["policyTier", "policy_tier"])
+            .map { $0.lowercased() }
+            .flatMap(CanonicalPolicyTier.init(rawValue:))
         let toolName = stringVal(["toolName", "tool_name"])
         let preview = stringVal(["commandPreviewRedacted", "commandPreview", "command_preview_redacted"])
         let expiresAt = int64Val(["expiresAtUnixMs", "expiresAtMs", "expiresAt", "expires_at_ms"])
 
-        let effectiveCategory = categoryIdentifier.isEmpty
-            ? (stringVal(["category"]) ?? "")
-            : categoryIdentifier
+        let apsDict = userInfo["aps"] as? [AnyHashable: Any]
+        let apsCategory = (apsDict?["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCat = categoryIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveCategory = !trimmedCat.isEmpty
+            ? trimmedCat
+            : (stringVal(["category"]) ?? ((apsCategory?.isEmpty == false) ? apsCategory! : ""))
 
         let isHighRiskCategory = effectiveCategory == AirTTYNotificationCategory.aiApprovalHighRisk
             || policyTier == .tierCEscalate
@@ -201,15 +210,27 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
         case UNNotificationDismissActionIdentifier:
             return nil
         case AirTTYNotificationAction.approveOnce:
+            guard approvalID != nil else {
+                kind = sessionID != nil ? .openTerminal : nil
+                break
+            }
             kind = isHighRiskCategory ? .openApprovalDetail : .quickApproveOnce
         case AirTTYNotificationAction.deny:
+            guard approvalID != nil else {
+                kind = sessionID != nil ? .openTerminal : nil
+                break
+            }
             kind = .quickDeny
         case AirTTYNotificationAction.quickReply:
+            guard approvalID != nil else {
+                kind = sessionID != nil ? .openTerminal : nil
+                break
+            }
             let reply = (userText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             kind = reply.isEmpty ? .openApprovalDetail : .quickReply(reply)
         case AirTTYNotificationAction.openInApp:
-            kind = .openApprovalDetail
-        case AirTTYNotificationAction.viewSummary:
+            kind = approvalID != nil ? .openApprovalDetail : (sessionID != nil ? .openTerminal : nil)
+        case AirTTYNotificationAction.viewSummary, AirTTYNotificationAction.openSummaryAlias:
             kind = .openAutopilotSummary
         case AirTTYNotificationAction.openTerminal:
             kind = .openTerminal
@@ -244,6 +265,76 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
         )
     }
 
+    public nonisolated static func parseDismissedApprovalID(from userInfo: [AnyHashable: Any]) -> String? {
+        let apsCategory = ((userInfo["aps"] as? [AnyHashable: Any])?["category"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let topCategory = (userInfo["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isDismissFlag = (userInfo["dismiss"] as? Bool) == true
+        guard isDismissFlag
+            || topCategory == AirTTYNotificationCategory.aiApprovalDismiss
+            || apsCategory == AirTTYNotificationCategory.aiApprovalDismiss else {
+            return nil
+        }
+        for key in ["approvalID", "approvalId", "approval_id"] {
+            if let raw = userInfo[key] as? String {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
+    }
+
+    func enqueuePendingRoute(_ route: CockpitNotificationRoute) {
+        if pendingCockpitRoutes.count >= Self.maxQueuedRoutes {
+            pendingCockpitRoutes.removeFirst(pendingCockpitRoutes.count - Self.maxQueuedRoutes + 1)
+        }
+        pendingCockpitRoutes.append(route)
+    }
+
+    #if DEBUG
+    func queuedRouteCountForTesting() -> Int { pendingCockpitRoutes.count }
+    func clearQueuedRoutesForTesting() {
+        drainRoutesTask?.cancel()
+        drainRoutesTask = nil
+        pendingCockpitRoutes.removeAll()
+    }
+    #endif
+
+    private func startDrainPendingRoutesIfNeeded() {
+        guard drainRoutesTask == nil, onCockpitRouteReceived != nil else { return }
+        drainRoutesTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.drainRoutesTask = nil }
+            await self.withBackgroundTask(name: "com.airtty.ios.apns-drain") {
+                while !Task.isCancelled, !self.pendingCockpitRoutes.isEmpty {
+                    guard let handler = self.onCockpitRouteReceived else { break }
+                    let next = self.pendingCockpitRoutes.removeFirst()
+                    await handler(next)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private final class BGTaskBox {
+        var id: UIBackgroundTaskIdentifier = .invalid
+        func finish() {
+            guard id != .invalid else { return }
+            let token = id
+            id = .invalid
+            UIApplication.shared.endBackgroundTask(token)
+        }
+    }
+
+    private func withBackgroundTask(name: String, operation: @MainActor () async -> Void) async {
+        let box = BGTaskBox()
+        box.id = UIApplication.shared.beginBackgroundTask(withName: name) {
+            Task { @MainActor in box.finish() }
+        }
+        defer { box.finish() }
+        await operation()
+    }
+
     // MARK: - UIApplicationDelegate
 
     public func application(
@@ -276,6 +367,31 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
         }
     }
 
+    public func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        guard let approvalID = Self.parseDismissedApprovalID(from: userInfo) else {
+            return .noData
+        }
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        let matchingIDs = delivered.compactMap { notif -> String? in
+            let info = notif.request.content.userInfo
+            let candidate = (info["approvalID"] as? String)
+                ?? (info["approvalId"] as? String)
+                ?? (info["approval_id"] as? String)
+            return candidate?.trimmingCharacters(in: .whitespacesAndNewlines) == approvalID
+                ? notif.request.identifier
+                : nil
+        }
+        if !matchingIDs.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: matchingIDs)
+        }
+        PushNotificationCoordinator.shared.onApprovalDismissed?(approvalID)
+        return .newData
+    }
+
     // MARK: - UNUserNotificationCenterDelegate
 
     nonisolated public func userNotificationCenter(
@@ -299,17 +415,14 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             userInfo: userInfo,
             userText: userText
         ) {
-            let handler: (@MainActor (CockpitNotificationRoute) async -> Void)? = await MainActor.run {
+            let pendingDrain: Task<Void, Never>? = await MainActor.run {
                 let coordinator = PushNotificationCoordinator.shared
-                if let activeHandler = coordinator.onCockpitRouteReceived {
-                    return activeHandler
-                }
-                coordinator.pendingCockpitRoute = route
-                return nil
+                coordinator.enqueuePendingRoute(route)
+                guard coordinator.onCockpitRouteReceived != nil else { return nil }
+                coordinator.startDrainPendingRoutesIfNeeded()
+                return coordinator.drainRoutesTask
             }
-            if let handler {
-                await handler(route)
-            }
+            await pendingDrain?.value
             return
         }
 

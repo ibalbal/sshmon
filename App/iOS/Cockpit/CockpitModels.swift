@@ -143,7 +143,7 @@ public struct CockpitApprovalItem: Identifiable, Codable, Equatable, Hashable, S
         case riskLevel, risk_level
         case policyTier, policy_tier
         case nonce, status
-        case createdAtUnixMs, createdAtMs, created_at_ms
+        case createdAtUnixMs, createdAtMs, created_at_ms, createdAt, created_at
         case expiresAtUnixMs, expiresAtMs, expires_at_ms
     }
 
@@ -171,16 +171,27 @@ public struct CockpitApprovalItem: Identifiable, Codable, Equatable, Hashable, S
         self.nodeID = resolvedNodeID
         self.nodeName = firstString([.nodeName, .node_name]) ?? (resolvedNodeID.isEmpty ? "This Mac" : resolvedNodeID)
         self.branch = firstString([.branch])
-        self.agentKind = firstString([.agentKind, .agent_kind]).flatMap(CanonicalAgentKind.init(rawValue:)) ?? .other
+        self.agentKind = firstString([.agentKind, .agent_kind])
+            .map { $0.lowercased() }
+            .flatMap(CanonicalAgentKind.init(rawValue:)) ?? .other
         self.toolName = firstString([.toolName, .tool_name]) ?? "shell"
         self.commandPreviewRedacted = firstString([.commandPreviewRedacted, .command_preview_redacted]) ?? "[需在 App 内查看]"
         self.targetPath = firstString([.targetPath, .target_path])
-        self.riskLevel = firstString([.riskLevel, .risk_level]).flatMap(CanonicalRiskLevel.init(rawValue:)) ?? .medium
-        self.policyTier = firstString([.policyTier, .policy_tier]).flatMap(CanonicalPolicyTier.init(rawValue:)) ?? .tierBAsk
+        self.riskLevel = firstString([.riskLevel, .risk_level])
+            .map { $0.lowercased() }
+            .flatMap(CanonicalRiskLevel.init(rawValue:)) ?? .medium
+        self.policyTier = firstString([.policyTier, .policy_tier])
+            .map { $0.lowercased() }
+            .flatMap(CanonicalPolicyTier.init(rawValue:)) ?? .tierBAsk
         self.nonce = firstString([.nonce]) ?? ""
-        self.status = firstString([.status]).flatMap(CanonicalApprovalStatus.init(rawValue:)) ?? .pending
+        self.status = firstString([.status])
+            .map { $0.lowercased() }
+            .flatMap(CanonicalApprovalStatus.init(rawValue:)) ?? .pending
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        self.createdAtUnixMs = firstInt64([.createdAtUnixMs, .createdAtMs, .created_at_ms]) ?? nowMs
+        let parsedCreatedAtMs: Int64? = firstString([.createdAt, .created_at])
+            .flatMap(MeshJSON.parseRFC3339)
+            .map { Int64($0.timeIntervalSince1970 * 1000.0) }
+        self.createdAtUnixMs = firstInt64([.createdAtUnixMs, .createdAtMs, .created_at_ms]) ?? parsedCreatedAtMs ?? nowMs
         self.expiresAtUnixMs = firstInt64([.expiresAtUnixMs, .expiresAtMs, .expires_at_ms]) ?? (nowMs + 300_000)
     }
 

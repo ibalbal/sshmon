@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SSHMonShared
 
@@ -59,14 +60,16 @@ public struct PersistentPTYSessionRecord: Codable, Equatable, Identifiable, Send
 }
 
 /// Atomically persists active remote `PEER_PTY` session identifiers and byte offsets to an
-/// App Support / App Group JSON file (`0o600`, `.completeFileProtectionUntilFirstUserAuthentication`),
-/// automatically pruning entries older than `defaultPTYDetachedTTL` (12 hours).
+/// App Support / App Group JSON file (`O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0o600`, `fsync`, `rename`,
+/// `FileProtectionType.completeUntilFirstUserAuthentication`), pruning entries older than 12 hours.
 @MainActor
 public final class PersistentPTYSessionStore {
     public nonisolated static let defaultPTYDetachedTTL: TimeInterval = 12 * 60 * 60
     public nonisolated static let fileName = "airtty-persistent-pty-sessions-v1.json"
     private static let maxStoredRecords = 64
     private static let maxFileBytes = 1_048_576
+    private static let maxTitleScalars = 256
+    private static let maxIdentifierScalars = 128
 
     public static let shared = PersistentPTYSessionStore()
 
@@ -76,6 +79,15 @@ public final class PersistentPTYSessionStore {
     private struct Envelope: Codable {
         var version: Int = 1
         var records: [PersistentPTYSessionRecord]
+    }
+
+    private enum StoreIOError: Error {
+        case unsafeParentDirectory
+        case openFailed(Int32)
+        case writeFailed(Int32)
+        case syncFailed(Int32)
+        case renameFailed(Int32)
+        case payloadTooLarge
     }
 
     public init(
@@ -134,7 +146,7 @@ public final class PersistentPTYSessionStore {
 
     /// Inserts or replaces a session record and prunes expired records atomically.
     public func upsert(_ record: PersistentPTYSessionRecord, now: Date = Date()) {
-        let trimmedPTY = record.ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPTY = truncate(record.ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars)
         guard !trimmedPTY.isEmpty else { return }
 
         var next = readRawRecords().filter { existing in
@@ -143,7 +155,7 @@ public final class PersistentPTYSessionStore {
                 && existing.sessionID != record.sessionID
                 && existing.ptySessionID != trimmedPTY
         }
-        var sanitized = record
+        var sanitized = sanitizeRecord(record)
         sanitized.ptySessionID = trimmedPTY
         if !sanitized.isExpired(relativeTo: now, ttl: ttl) {
             next.append(sanitized)
@@ -187,19 +199,14 @@ public final class PersistentPTYSessionStore {
     }
 
     public func clearAll() {
-        try? FileManager.default.removeItem(at: fileURL)
+        _ = Darwin.unlink(fileURL.path)
     }
 
     private func readRawRecords() -> [PersistentPTYSessionRecord] {
-        if let values = try? fileURL.resourceValues(forKeys: [.isSymbolicLinkKey]),
-           values.isSymbolicLink == true {
-            return []
-        }
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return [] }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: Self.maxFileBytes + 1),
-              !data.isEmpty,
-              data.count <= Self.maxFileBytes else {
+        guard let data = try? DeviceNodeIdentityLoader.readRegularFileNoFollow(
+            path: fileURL.path,
+            maxBytes: Self.maxFileBytes
+        ), !data.isEmpty else {
             return []
         }
         let decoder = JSONDecoder()
@@ -217,15 +224,86 @@ public final class PersistentPTYSessionStore {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: NSNumber(value: 0o700)]
         )
+        var parentStat = stat()
+        guard Darwin.lstat(parent.path, &parentStat) == 0,
+              (parentStat.st_mode & S_IFMT) == S_IFDIR else {
+            throw StoreIOError.unsafeParentDirectory
+        }
+
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
         encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(Envelope(version: 1, records: records))
-        try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        try FileManager.default.setAttributes(
-            [.posixPermissions: NSNumber(value: 0o600)],
-            ofItemAtPath: fileURL.path
+
+        var bounded = records.map(sanitizeRecord)
+        var data = try encoder.encode(Envelope(version: 1, records: bounded))
+        while data.count > Self.maxFileBytes && !bounded.isEmpty {
+            bounded.removeLast()
+            data = try encoder.encode(Envelope(version: 1, records: bounded))
+        }
+        guard data.count <= Self.maxFileBytes else {
+            throw StoreIOError.payloadTooLarge
+        }
+
+        let tmpURL = parent.appendingPathComponent(".\(fileURL.lastPathComponent).tmp.\(UUID().uuidString)")
+        let tmpPath = tmpURL.path
+        let fd = Darwin.open(tmpPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw StoreIOError.openFailed(errno) }
+
+        var fdOpen = true
+        var renamed = false
+        defer {
+            if fdOpen { _ = Darwin.close(fd) }
+            if !renamed { _ = Darwin.unlink(tmpPath) }
+        }
+
+        _ = Darwin.fchmod(fd, 0o600)
+        try writeAllBytes(data, to: fd)
+        guard Darwin.fsync(fd) == 0 else {
+            throw StoreIOError.syncFailed(errno)
+        }
+        _ = Darwin.close(fd)
+        fdOpen = false
+
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: tmpPath
         )
+        guard Darwin.rename(tmpPath, fileURL.path) == 0 else {
+            throw StoreIOError.renameFailed(errno)
+        }
+        renamed = true
+    }
+
+    private func writeAllBytes(_ data: Data, to fd: Int32) throws {
+        try data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var written = 0
+            while written < rawBuf.count {
+                let n = Darwin.write(fd, base.advanced(by: written), rawBuf.count - written)
+                if n > 0 {
+                    written += n
+                } else if errno == EINTR {
+                    continue
+                } else {
+                    throw StoreIOError.writeFailed(errno)
+                }
+            }
+        }
+    }
+
+    private func sanitizeRecord(_ record: PersistentPTYSessionRecord) -> PersistentPTYSessionRecord {
+        var copy = record
+        copy.ptySessionID = truncate(record.ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars)
+        copy.nodeID = record.nodeID.map { truncate($0.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars) }
+        copy.workspaceID = record.workspaceID.map { truncate($0.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars) }
+        copy.title = truncate(record.title, maxScalars: Self.maxTitleScalars)
+        copy.subtitle = truncate(record.subtitle, maxScalars: Self.maxTitleScalars)
+        return copy
+    }
+
+    private func truncate(_ s: String, maxScalars: Int) -> String {
+        guard s.unicodeScalars.count > maxScalars else { return s }
+        return String(s.unicodeScalars.prefix(maxScalars))
     }
 
     private func normalizedNonEmpty(_ raw: String?) -> String? {

@@ -214,6 +214,8 @@ extension MobileIOSFeatureVerificationSuite {
             }
             store.cancelTasks()
         }
+
+        await runCockpitSecurityAndParityChecks(check: check, checkAsync: checkAsync)
     }
 }
 #endif

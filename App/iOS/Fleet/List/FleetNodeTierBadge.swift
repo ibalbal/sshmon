@@ -1,3 +1,4 @@
+import Darwin
 import SSHMonCore
 import SSHMonShared
 import SwiftUI
@@ -67,25 +68,41 @@ enum FleetNodeTierResolver {
             || lower.contains("imac")
     }
 
-    private static func isLANRemoteAddress(_ addr: String?) -> Bool {
+    static func isLANRemoteAddress(_ addr: String?) -> Bool {
         guard let addr = addr?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty else {
             return false
         }
         let hostPart: String
         if addr.hasPrefix("["), let end = addr.firstIndex(of: "]") {
             hostPart = String(addr[addr.index(after: addr.startIndex)..<end]).lowercased()
+        } else if addr.filter({ $0 == ":" }).count >= 2 {
+            // Unbracketed IPv6 literal (without trailing :port)
+            hostPart = addr.lowercased()
         } else {
             hostPart = (addr.split(separator: ":").first.map(String.init) ?? addr).lowercased()
         }
-        if hostPart.hasSuffix(".local")
-            || (hostPart.contains(":") && (hostPart.hasPrefix("fe80:") || hostPart.hasPrefix("fd") || hostPart.hasPrefix("fc"))) {
+        if hostPart.hasSuffix(".local") {
             return true
         }
-        let octets = hostPart.split(separator: ".").compactMap { Int($0) }
-        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return false }
-        if octets[0] == 10 { return true }
-        if octets[0] == 192 && octets[1] == 168 { return true }
-        if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
+        let strippedZone = hostPart.split(separator: "%", maxSplits: 1).first.map(String.init) ?? hostPart
+        var v6 = in6_addr()
+        if strippedZone.withCString({ Darwin.inet_pton(AF_INET6, $0, &v6) }) == 1 {
+            let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+            if bytes.count == 16 {
+                let isULA = (bytes[0] & 0xFE) == 0xFC          // fc00::/7
+                let isLinkLocal = bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 // fe80::/10
+                return isULA || isLinkLocal
+            }
+        }
+        var v4 = in_addr()
+        if strippedZone.withCString({ Darwin.inet_pton(AF_INET, $0, &v4) }) == 1 {
+            let bytes = withUnsafeBytes(of: &v4) { Array($0) }
+            if bytes.count == 4 {
+                if bytes[0] == 10 { return true }
+                if bytes[0] == 192 && bytes[1] == 168 { return true }
+                if bytes[0] == 172 && (16...31).contains(bytes[1]) { return true }
+            }
+        }
         return false
     }
 }

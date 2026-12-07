@@ -231,6 +231,7 @@ public final class MobileAppModel {
         if fleetStore.isDemoMode { fleetStore.isDemoMode = false }
         await refreshSnapshotsOnce()
         await refreshAlertsData()
+        await prepareCockpitAfterLogin()
         if !pushCoordinator.deviceTokenHex.isEmpty {
             await authStore.uploadPushTokenIfLoggedIn(
                 hex: pushCoordinator.deviceTokenHex, apiClient: apiClient, pushCoordinator: pushCoordinator
@@ -242,10 +243,10 @@ public final class MobileAppModel {
     }
 
     public func logout() async {
+        await cleanupCockpitBeforeLogout()
         await authStore.logout(apiClient: apiClient, pushCoordinator: pushCoordinator)
         fleetStore.clearCloudHosts()
         alertStore.clearEvents()
-        cockpitStore.clearForLogout()
         if fleetStore.localServers.isEmpty {
             MobileAppGroupCache.clear()
         } else {
