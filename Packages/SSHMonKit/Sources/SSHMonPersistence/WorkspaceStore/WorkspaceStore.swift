@@ -59,7 +59,7 @@ final class WorkspaceSQLiteBox: @unchecked Sendable {
 /// Separate from `HistoryStore` (does not share its 256 MiB time-series page budget).
 /// Clean-reboot v1 schema with zero legacy `servers.v1` migration code.
 public actor WorkspaceStore {
-    public static let currentSchemaVersion: Int32 = 2
+    public static let currentSchemaVersion: Int32 = 3
     public static let defaultLocalNodeID = "local-this-mac"
 
     let box: WorkspaceSQLiteBox
@@ -171,6 +171,9 @@ public actor WorkspaceStore {
             }
             if existingVersion < 2 {
                 try applyMigrationV2(on: db)
+            }
+            if existingVersion < 3 {
+                try applyMigrationV3(on: db)
             }
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             return WorkspaceSQLiteBox(label: label, handle: db)

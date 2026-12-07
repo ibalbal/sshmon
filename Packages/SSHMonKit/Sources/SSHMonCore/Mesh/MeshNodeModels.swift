@@ -87,6 +87,7 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
     public var allowLocalForwards: Bool
     /// Explicit loopback ports (`127.0.0.1:<port>`) permitted when `allowLocalForwards` is enabled.
     public var localForwardPorts: [Int]
+    public var allowReadOnlyTriageAgent: Bool
 
     public init(allowHostMetrics: Bool = true,
                 allowHostPTY: Bool = false,
@@ -96,7 +97,8 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
                 hostSSHPort: Int = 0,
                 hostSSHUser: String = "",
                 allowLocalForwards: Bool = false,
-                localForwardPorts: [Int] = []) {
+                localForwardPorts: [Int] = [],
+                allowReadOnlyTriageAgent: Bool = false) {
         self.allowHostMetrics = allowHostMetrics
         self.allowHostPTY = allowHostPTY
         self.actAsConnector = actAsConnector
@@ -106,6 +108,7 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         self.hostSSHUser = hostSSHUser
         self.allowLocalForwards = allowLocalForwards
         self.localForwardPorts = MeshLocalForwardPorts.sanitize(localForwardPorts)
+        self.allowReadOnlyTriageAgent = allowReadOnlyTriageAgent
     }
 
     public var effectiveHostSSHPort: Int { MeshHostSSHPort.effective(hostSSHPort) }
@@ -120,6 +123,7 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         case hostSSHUser
         case allowLocalForwards
         case localForwardPorts
+        case allowReadOnlyTriageAgent
     }
 
     public init(from decoder: Decoder) throws {
@@ -135,6 +139,7 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         localForwardPorts = MeshLocalForwardPorts.sanitize(
             try c.decodeIfPresent([Int].self, forKey: .localForwardPorts) ?? []
         )
+        allowReadOnlyTriageAgent = try c.decodeIfPresent(Bool.self, forKey: .allowReadOnlyTriageAgent) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -156,6 +161,7 @@ public struct MeshNodeSelfPolicy: Codable, Equatable, Sendable {
         if !cleanPorts.isEmpty {
             try c.encode(cleanPorts, forKey: .localForwardPorts)
         }
+        if allowReadOnlyTriageAgent { try c.encode(true, forKey: .allowReadOnlyTriageAgent) }
     }
 }
 

@@ -24,11 +24,10 @@ final class WorkspaceStoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(version, WorkspaceStore.currentSchemaVersion)
 
         let migrations = try await store.appliedMigrations()
-        XCTAssertEqual(migrations.count, 2)
-        XCTAssertEqual(migrations[0].version, 1)
+        XCTAssertEqual(migrations.map(\.version), [1, 2, 3])
         XCTAssertEqual(migrations[0].name, "v1_initial_unified_workspace_schema")
-        XCTAssertEqual(migrations[1].version, 2)
         XCTAssertEqual(migrations[1].name, "v2_diff_comments_and_trusted_configs")
+        XCTAssertEqual(migrations[2].name, "v3_orchestration_dag_gates_aiops")
 
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let perms = attrs[.posixPermissions] as? Int
