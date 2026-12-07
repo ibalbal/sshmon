@@ -43,6 +43,11 @@ const router = createRouter({
           component: () => import('@/views/SecurityView.vue'),
         },
         {
+          path: 'team',
+          name: 'team',
+          component: () => import('@/views/TeamGovernanceView.vue'),
+        },
+        {
           path: 'admin/overview',
           name: 'admin-overview',
           component: () => import('@/views/admin/AdminOverviewView.vue'),

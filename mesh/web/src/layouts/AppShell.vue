@@ -4,6 +4,7 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   BarChart3,
   Bell,
+  Building2,
   Check,
   ChevronsUpDown,
   Fingerprint,
@@ -133,6 +134,15 @@ const workspaceNavItems: NavItem[] = [
     icon: Fingerprint,
     group: 'workspace',
     keywords: 'security passkey webauthn 2fa totp FaceID TouchID 通行密钥 二维码',
+  },
+  {
+    label: '团队治理',
+    description: 'AirTTY 多租户 RBAC 成员、SHA-256 审计链、多区域中继与连接器',
+    to: '/team',
+    matchPaths: ['/team'],
+    icon: Building2,
+    group: 'workspace',
+    keywords: 'team rbac audit sha256 relay slack linear license 团队 审计 中继 授权',
   },
 ]
 
