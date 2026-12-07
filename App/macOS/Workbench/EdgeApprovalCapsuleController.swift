@@ -130,7 +130,7 @@ final class EdgeApprovalCapsuleController: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             model.workbenchState.inboxExpanded = true
             if let approvalID,
-               let match = model.workbenchState.pendingApprovals.first(where: { $0.id == approvalID }) {
+               let match = model.allWorkbenchPendingApprovals.first(where: { $0.id == approvalID }) {
                 model.focusWorkbenchApproval(match)
             } else {
                 _ = model.openPrimaryWorkbenchWindow(focus: true)

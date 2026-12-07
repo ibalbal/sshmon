@@ -42,14 +42,24 @@ struct WorktreeManagerSheet: View {
         WorktreeBranchValidator.validate(branchName)
     }
 
+    private var baseRefValidation: Result<String, WorktreeBranchValidationError> {
+        WorktreeBranchValidator.validateBaseRef(baseRef)
+    }
+
     private var branchErrorText: String? {
-        guard !branchName.isEmpty else { return nil }
-        if case let .failure(error) = branchValidation { return error.localizedDescription }
+        if !branchName.isEmpty, case let .failure(error) = branchValidation {
+            return error.localizedDescription
+        }
+        if case let .failure(error) = baseRefValidation {
+            return error.localizedDescription
+        }
         return nil
     }
 
     private var canCreate: Bool {
-        if case .success = branchValidation { return !store.isBusy }
+        if case .success = branchValidation, case .success = baseRefValidation {
+            return !store.isBusy
+        }
         return false
     }
 
@@ -110,11 +120,18 @@ struct WorktreeManagerSheet: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
-            Button("完成", action: onCloseSheet)
-                .buttonStyle(.borderedProminent)
-                .tint(MonitorColor.mint)
-                .controlSize(.small)
-                .keyboardShortcut(.cancelAction)
+            if store.pendingDeleteEntry == nil {
+                Button("完成", action: onCloseSheet)
+                    .buttonStyle(.borderedProminent)
+                    .tint(MonitorColor.mint)
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
+            } else {
+                Button("完成", action: onCloseSheet)
+                    .buttonStyle(.borderedProminent)
+                    .tint(MonitorColor.mint)
+                    .controlSize(.small)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)

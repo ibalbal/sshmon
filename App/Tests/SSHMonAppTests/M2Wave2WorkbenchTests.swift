@@ -39,8 +39,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         let store = AutopilotWorkbenchStore(defaultAgent: .codex, maxRetries: 2, initialNodes: nodes)
 
         // Simple one-sentence goal -> single-wave plan
-        let simpleDraft = await store.generatePlan(for: "修复登录超时 Bug", nodes: nodes)
-        let simplePlan = try XCTUnwrap(simpleDraft)
+        let simpleDraft = await store.generatePlan(for: "修复登录超时 Bug", nodes: nodes); let simplePlan = try XCTUnwrap(simpleDraft)
         XCTAssertTrue(simplePlan.isSimple)
         XCTAssertEqual(simplePlan.subtasks.count, 1)
         XCTAssertEqual(simplePlan.waves.count, 1)
@@ -62,27 +61,26 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         XCTAssertEqual(multiPlan.waves[1].items.first?.dependsOn, ["st-1", "st-2", "st-3"])
         XCTAssertFalse(store.looksSimpleGoal)
 
-        // approveAndStart seals SHA-256 digest and invokes backend handler
-        var startedPlans: [AutopilotPlanDraft] = []
-        store.startRunHandler = { plan in
-            startedPlans.append(plan)
-            return "run-42"
-        }
-        let started = await store.approveAndStart()
-        XCTAssertTrue(started)
-        XCTAssertEqual(store.phase, .running)
-        XCTAssertEqual(store.activeRunID, "run-42")
-        XCTAssertEqual(startedPlans.count, 1)
-        let approved = try XCTUnwrap(store.planDraft)
-        XCTAssertTrue(approved.isApprovalDigestCurrent)
-        XCTAssertEqual(approved.approvedDigest?.count, 64)
-        XCTAssertEqual(approved.subtasks.filter { $0.waveIndex == 1 }.allSatisfy { $0.status == .running }, true)
-        XCTAssertEqual(approved.subtasks.filter { $0.waveIndex == 2 }.allSatisfy { $0.status == .pending }, true)
-
-        // Editing invalidates approvedDigest
+        // Editing outside `.running` invalidates any pre-existing digest
+        store.planDraft?.approvedDigest = multiPlan.computeDigest()
+        XCTAssertEqual(store.planDraft?.isApprovalDigestCurrent, true)
         store.updateSubtaskTitle(id: "st-1", title: "调整 Go broker 协议字段")
         XCTAssertNil(store.planDraft?.approvedDigest)
         XCTAssertEqual(store.planDraft?.isApprovalDigestCurrent, false)
+
+        var startedPlans: [AutopilotPlanDraft] = []
+        store.startRunHandler = { plan in startedPlans.append(plan); return "run-42" }
+        let started = await store.approveAndStart()
+        XCTAssertTrue(started); XCTAssertEqual(store.phase, .running); XCTAssertEqual(store.activeRunID, "run-42")
+        XCTAssertEqual(startedPlans.count, 1)
+        let approved = try XCTUnwrap(store.planDraft)
+        XCTAssertTrue(approved.isApprovalDigestCurrent); XCTAssertEqual(approved.approvedDigest?.count, 64)
+        XCTAssertTrue(approved.subtasks.filter { $0.waveIndex == 1 }.allSatisfy { $0.status == .running })
+        XCTAssertTrue(approved.subtasks.filter { $0.waveIndex == 2 }.allSatisfy { $0.status == .pending })
+
+        store.updateSubtaskTitle(id: "st-1", title: "should-be-ignored")
+        XCTAssertEqual(store.planDraft?.subtasks.first?.title, "调整 Go broker 协议字段")
+        XCTAssertEqual(store.planDraft?.isApprovalDigestCurrent, true)
 
         // Bounded self-heal retries stop strictly at maxRetries (2)
         XCTAssertTrue(store.recordRetry(forSubtaskID: "st-1"))
@@ -136,16 +134,11 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         let badOk = await store.launchRace(config: badAgent); XCTAssertFalse(badOk)
         XCTAssertTrue(launchedConfigs.isEmpty)
 
-        let validFour = RaceFanoutConfig(
-            goal: "  优化 SFTP 滑动窗吞吐  ",
-            slots: RaceFanoutConfig.defaultPresets(count: 4, nodes: nodes),
-            broadcastInputEnabled: true
-        )
+        let validFour = RaceFanoutConfig(goal: "  优化 SFTP 滑动窗吞吐  ",
+                                         slots: RaceFanoutConfig.defaultPresets(count: 4, nodes: nodes), broadcastInputEnabled: true)
         let fourOk = await store.launchRace(config: validFour); XCTAssertTrue(fourOk)
-        XCTAssertNil(store.lastError)
-        XCTAssertEqual(launchedConfigs.count, 1)
-        XCTAssertEqual(launchedConfigs[0].goal, "优化 SFTP 滑动窗吞吐")
-        XCTAssertEqual(launchedConfigs[0].slots.count, 4)
+        XCTAssertNil(store.lastError); XCTAssertEqual(launchedConfigs.count, 1)
+        XCTAssertEqual(launchedConfigs[0].goal, "优化 SFTP 滑动窗吞吐"); XCTAssertEqual(launchedConfigs[0].slots.count, 4)
     }
 
     @MainActor
@@ -225,12 +218,9 @@ final class M2Wave2WorkbenchTests: XCTestCase {
             closedLog.append((entry.branch, force))
         }
 
-        // Clean worktree closes immediately without force confirmation
         let cleanResult = await store.requestClose(clean)
-        XCTAssertEqual(cleanResult, .allowed)
-        XCTAssertEqual(closedLog.count, 1)
-        XCTAssertEqual(closedLog.first?.0, "feat/clean")
-        XCTAssertEqual(closedLog.first?.1, false)
+        XCTAssertEqual(cleanResult, .allowed); XCTAssertEqual(closedLog.count, 1)
+        XCTAssertEqual(closedLog.first?.0, "feat/clean"); XCTAssertEqual(closedLog.first?.1, false)
 
         // Dirty worktree refuses silent delete & rejects confirm until forceConfirmDelete == true
         let dirtyResult = await store.requestClose(dirty)
@@ -328,7 +318,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         var activatedApprovalIDs: [String?] = []
 
         weak var weakController: EdgeApprovalCapsuleController?
-        do {
+        autoreleasepool {
             let controller = EdgeApprovalCapsuleController(
                 edge: .right,
                 screenFrameProvider: { screen },

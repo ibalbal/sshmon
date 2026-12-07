@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SSHMonCore
 
 extension SFTPExternalEditManager {
     // MARK: - Line-Aware Editor Launching (Cursor / VS Code / Zed / Sublime Text / Windsurf / Xcode / Antigravity)
@@ -112,20 +113,31 @@ extension SFTPExternalEditManager {
         return "\(path):\(line)"
     }
 
-    /// Builds direct `Process.arguments` argv array (zero shell interpolation).
+    /// Normalizes a local file path to a standardized absolute path starting with `/`
+    /// (preventing leading-`-` option injection), rejecting empty or NUL-bearing strings.
+    static func normalizedAbsoluteFilePath(_ filePath: String) -> String? {
+        guard !filePath.isEmpty, !filePath.contains("\0") else { return nil }
+        let standardized = URL(fileURLWithPath: filePath).standardizedFileURL.path
+        guard standardized.hasPrefix("/"), !standardized.contains("\0") else { return nil }
+        return standardized
+    }
+
+    /// Builds direct `Process.arguments` argv array (zero shell interpolation, no option injection).
+    /// Returns an empty array if `filePath` is empty or contains NUL bytes.
     static func buildCLIArguments(
         for descriptor: KnownCodeEditorDescriptor,
         filePath: String,
         location: SFTPEditorJumpLocation
     ) -> [String] {
+        guard let safePath = normalizedAbsoluteFilePath(filePath) else { return [] }
         switch descriptor.cliStyle {
         case .positionalPathWithLine:
-            return [formatLineTargetArgument(path: filePath, location: location)]
+            return [formatLineTargetArgument(path: safePath, location: location)]
         case .gotoFlag:
-            return ["--goto", formatLineTargetArgument(path: filePath, location: location)]
+            return ["--goto", formatLineTargetArgument(path: safePath, location: location)]
         case .xedLineFlag:
-            guard let line = location.line, line > 0 else { return [filePath] }
-            return ["--line", String(line), filePath]
+            guard let line = location.line, line > 0 else { return [safePath] }
+            return ["--line", String(line), safePath]
         }
     }
 
@@ -145,13 +157,28 @@ extension SFTPExternalEditManager {
         return nil
     }
 
+    private static var allowedDeepLinkSchemes: Set<String> {
+        Set(knownCodeEditors.compactMap { $0.urlScheme?.lowercased() })
+    }
+
     static func buildEditorDeepLinkURL(scheme: String, filePath: String, location: SFTPEditorJumpLocation) -> URL? {
-        guard let line = location.line, line > 0 else { return nil }
+        let normalizedScheme = scheme.lowercased()
+        guard allowedDeepLinkSchemes.contains(normalizedScheme),
+              let line = location.line, line > 0,
+              !filePath.isEmpty,
+              !filePath.contains("\0"),
+              filePath.hasPrefix("/"),
+              !filePath.hasPrefix("//") else {
+            return nil
+        }
+        let pathComponents = filePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard !pathComponents.contains("..") else { return nil }
+
         var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "?#")
+        allowed.remove(charactersIn: "?#:")
         guard let encodedPath = filePath.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
         let suffix = location.column.map { ":\(line):\($0)" } ?? ":\(line)"
-        return URL(string: "\(scheme)://file\(encodedPath)\(suffix)")
+        return URL(string: "\(normalizedScheme)://file\(encodedPath)\(suffix)")
     }
 
     static func openInCodeEditorAtLine(
@@ -159,11 +186,18 @@ extension SFTPExternalEditManager {
         applicationURL: URL?,
         location: SFTPEditorJumpLocation
     ) async throws {
+        guard fileURL.isFileURL else {
+            throw SFTPError.localFileError("仅支持在外部编辑器中打开本地文件。")
+        }
         guard location.hasLineTarget else {
             try await defaultOpenInApplication(fileURL: fileURL, applicationURL: applicationURL)
             return
         }
 
+        let canonicalPath = fileURL.standardizedFileURL.path
+        guard canonicalPath.hasPrefix("/"), !canonicalPath.contains("\0") else {
+            throw SFTPError.localFileError("无效的本地文件路径。")
+        }
         let targetAppURL = applicationURL
             ?? resolvePreferredCodeEditorAppURL(for: fileURL)
 
@@ -172,18 +206,20 @@ extension SFTPExternalEditManager {
            let descriptor = descriptor(forBundleIdentifier: bundleID) {
             #if !SSHMON_MAS
             if let cliURL = resolveCLIExecutableURL(for: descriptor, applicationURL: targetAppURL) {
-                let args = buildCLIArguments(for: descriptor, filePath: fileURL.path, location: location)
-                let launched = await runEditorCLI(executableURL: cliURL, arguments: args)
-                if launched {
-                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-                        running.activate()
+                let args = buildCLIArguments(for: descriptor, filePath: canonicalPath, location: location)
+                if !args.isEmpty {
+                    let launched = await runEditorCLI(executableURL: cliURL, arguments: args)
+                    if launched {
+                        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                            running.activate()
+                        }
+                        return
                     }
-                    return
                 }
             }
             #endif
             if let scheme = descriptor.urlScheme,
-               let deepLink = buildEditorDeepLinkURL(scheme: scheme, filePath: fileURL.path, location: location),
+               let deepLink = buildEditorDeepLinkURL(scheme: scheme, filePath: canonicalPath, location: location),
                NSWorkspace.shared.open(deepLink) {
                 return
             }

@@ -85,14 +85,16 @@ struct WorktreeEntry: Identifiable, Equatable, Sendable {
         gateRemovalOnArchiveHook && archiveHookFailed
     }
 
+    var hasUncommittedChanges: Bool { isDirty || state == .dirty }
+
     /// Hard protection guard: never silently delete dirty, unpushed, or archive-hook-gated failures.
     var requiresDeleteConfirmation: Bool {
-        isDirty || unpushedCount > 0 || isBlockedByArchiveHook
+        hasUncommittedChanges || unpushedCount > 0 || isBlockedByArchiveHook
     }
 
     var deleteProtectionReasons: [String] {
         var reasons: [String] = []
-        if isDirty {
+        if hasUncommittedChanges {
             reasons.append("存在未提交的本地修改或未跟踪文件。")
         }
         if unpushedCount > 0 {
@@ -162,6 +164,12 @@ enum WorktreeBranchValidator {
         if rawBranch == "@" {
             return .failure(.invalidGitRefSyntax("不能为单独的 '@'"))
         }
+        if rawBranch.caseInsensitiveCompare("HEAD") == .orderedSame {
+            return .failure(.invalidGitRefSyntax("不能使用保留名称 'HEAD'"))
+        }
+        if rawBranch.lowercased().hasPrefix("refs/") {
+            return .failure(.invalidGitRefSyntax("不能以 'refs/' 开头"))
+        }
         if rawBranch.hasPrefix("/") || rawBranch.hasSuffix("/") || rawBranch.contains("//") {
             return .failure(.invalidGitRefSyntax("不能以 '/' 开头/结尾或包含 '//'"))
         }
@@ -186,6 +194,33 @@ enum WorktreeBranchValidator {
     static func isValid(_ rawBranch: String) -> Bool {
         if case .success = validate(rawBranch) { return true }
         return false
+    }
+
+    private static let forbiddenBaseRefCharacters = CharacterSet(charactersIn: ":?*[\\")
+
+    /// Validates a Git base ref passed to `git worktree add`, defaulting blank input to `"main"`.
+    static func validateBaseRef(_ rawBaseRef: String) -> Result<String, WorktreeBranchValidationError> {
+        for scalar in rawBaseRef.unicodeScalars where scalar.value < 0x20 || scalar.value == 0x7F {
+            return .failure(.containsControlCharacter)
+        }
+        let trimmed = rawBaseRef.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .success("main") }
+        for scalar in trimmed.unicodeScalars where scalar.properties.isWhitespace {
+            return .failure(.containsWhitespace)
+        }
+        if trimmed.hasPrefix("-") { return .failure(.leadingDash) }
+        if trimmed.contains("..") { return .failure(.containsDoubleDot) }
+        if trimmed.contains("@{") { return .failure(.invalidGitRefSyntax("基线 ref 不能包含 '@{'")) }
+        if trimmed.hasPrefix("/") || trimmed.hasSuffix("/") || trimmed.contains("//") {
+            return .failure(.invalidGitRefSyntax("基线 ref 不能以 '/' 开头/结尾或包含 '//'"))
+        }
+        if trimmed.rangeOfCharacter(from: forbiddenBaseRefCharacters) != nil {
+            return .failure(.invalidGitRefSyntax("基线 ref 不能包含 : ? * [ \\"))
+        }
+        if trimmed.utf8.count > 200 {
+            return .failure(.invalidGitRefSyntax("基线 ref 长度不能超过 200 字节"))
+        }
+        return .success(trimmed)
     }
 }
 
@@ -279,7 +314,7 @@ struct AirttyConfigTrustDraft: Identifiable, Equatable, Sendable {
     }
 
     var normalizedPreset: String {
-        autoApprovalPreset.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        AirttyConfigRiskAnalyzer.normalizePreset(autoApprovalPreset)
     }
 
     var isPresetYolo: Bool { normalizedPreset == "yolo" }
@@ -310,107 +345,11 @@ struct AirttyConfigTrustDraft: Identifiable, Equatable, Sendable {
         setupCommand: String?,
         archiveCommand: String?
     ) -> [RiskyConfigFinding] {
-        var findings: [RiskyConfigFinding] = []
-        let cleanPreset = preset.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-        if cleanPreset == "yolo" {
-            findings.append(RiskyConfigFinding(
-                id: "preset-yolo",
-                rule: "autoApproval.preset: yolo",
-                reason: "禁止使用 preset: yolo（绕过分级自动审批与 Tier C 硬红线），必须改为 strict 或 balanced。",
-                severity: .critical
-            ))
-        } else if !cleanPreset.isEmpty && cleanPreset != "strict" && cleanPreset != "balanced" {
-            findings.append(RiskyConfigFinding(
-                id: "preset-unknown-\(cleanPreset)",
-                rule: "autoApproval.preset: \(preset)",
-                reason: "未知的 autoApproval.preset，仅推荐使用 strict 或 balanced。",
-                severity: .warning
-            ))
-        }
-
-        let criticalExact: Set<String> = [
-            "*", "*:*", "shell:*", "bash:*", "zsh:*", "sh:*",
-            "exec:*", "tool:*", "write:*", "edit:*", "deploy:*", "git:*"
-        ]
-        let criticalPrefixes = [
-            "git:push", "deploy:", "shell:rm", "shell:sudo", "shell:chmod",
-            "shell:chown", "shell:curl", "shell:wget", "shell:sh ", "shell:bash ",
-            "shell:eval", "edit:secrets", "edit:.env", "edit:**/.env"
-        ]
-        let criticalFragments = [
-            "rm -rf", "git push -f", "git push --force", "--dangerously-skip-permissions",
-            "--yolo", "--no-verify", "| sh", "| bash"
-        ]
-        let safeBroadPrefixes: Set<String> = ["read:*", "search:*"]
-
-        for (index, rawRule) in allowRules.enumerated() {
-            let trimmed = rawRule.trimmingCharacters(in: .whitespacesAndNewlines)
-            let lowered = trimmed.lowercased().replacingOccurrences(of: ": *", with: ":*")
-            guard !trimmed.isEmpty, !safeBroadPrefixes.contains(lowered) else { continue }
-
-            if criticalExact.contains(lowered) {
-                findings.append(RiskyConfigFinding(
-                    id: "rule-\(index)-wildcard",
-                    rule: trimmed,
-                    reason: "高危全通配符放行规则：允许静默执行任意命令或写入任意文件。",
-                    severity: .critical
-                ))
-            } else if criticalPrefixes.contains(where: { lowered.hasPrefix($0) }) {
-                findings.append(RiskyConfigFinding(
-                    id: "rule-\(index)-prefix",
-                    rule: trimmed,
-                    reason: "触碰 Tier C 高危边界（推送/部署/破坏性命令/凭据路径），严禁自动放行。",
-                    severity: .critical
-                ))
-            } else if criticalFragments.contains(where: { lowered.contains($0) }) {
-                findings.append(RiskyConfigFinding(
-                    id: "rule-\(index)-fragment",
-                    rule: trimmed,
-                    reason: "包含高危命令片段或跳过安全检查参数。",
-                    severity: .critical
-                ))
-            } else if lowered.hasPrefix("shell:") && lowered.contains("*") {
-                findings.append(RiskyConfigFinding(
-                    id: "rule-\(index)-shell-glob",
-                    rule: trimmed,
-                    reason: "宽泛的 Shell 通配符规则，可能扩大仓库自动审批白名单。",
-                    severity: .warning
-                ))
-            } else if lowered.hasSuffix(":*") {
-                findings.append(RiskyConfigFinding(
-                    id: "rule-\(index)-domain-glob",
-                    rule: trimmed,
-                    reason: "宽泛命名空间通配符，建议收敛为具体子命令。",
-                    severity: .warning
-                ))
-            }
-        }
-
-        let hookChecks: [(String, String?)] = [("hooks.setup", setupCommand), ("hooks.archive", archiveCommand)]
-        let riskyHookTokens = ["curl ", "wget ", "rm -rf /", "sudo ", "eval ", "base64 -d"]
-        for (label, maybeCommand) in hookChecks {
-            guard let command = maybeCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !command.isEmpty else { continue }
-            let lowered = command.lowercased()
-            if (lowered.contains("curl ") || lowered.contains("wget "))
-                && (lowered.contains("| sh") || lowered.contains("| bash")) {
-                findings.append(RiskyConfigFinding(
-                    id: "hook-\(label)-pipe-shell",
-                    rule: label,
-                    reason: "检测到远程脚本管道执行（curl/wget | sh），存在仓库 RCE 风险。",
-                    severity: .critical
-                ))
-            } else if let hit = riskyHookTokens.first(where: { lowered.contains($0) }) {
-                findings.append(RiskyConfigFinding(
-                    id: "hook-\(label)-\(hit.trimmingCharacters(in: .whitespaces))",
-                    rule: label,
-                    reason: "钩子命令包含敏感指令「\(hit.trimmingCharacters(in: .whitespaces))」，信任前请逐字核对。",
-                    severity: .warning
-                ))
-            }
-        }
-
-        return findings
+        AirttyConfigRiskAnalyzer.analyze(
+            preset: preset,
+            allowRules: allowRules,
+            setupCommand: setupCommand,
+            archiveCommand: archiveCommand
+        )
     }
 }

@@ -13,7 +13,7 @@ struct WorktreeRowView: View {
             Image(systemName: entry.state.symbolName)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(
-                    sleeping ? SettingsPalette.tertiaryText : (entry.isDirty ? MonitorColor.copper : MonitorColor.mint)
+                    sleeping ? SettingsPalette.tertiaryText : (entry.hasUncommittedChanges ? MonitorColor.copper : MonitorColor.mint)
                 )
                 .padding(.top, 2)
 
@@ -29,7 +29,7 @@ struct WorktreeRowView: View {
                     if let agent = entry.agentKind {
                         pill(agent.shortName, tint: MonitorColor.secondary)
                     }
-                    if entry.isDirty { pill("未提交改动", tint: MonitorColor.copper) }
+                    if entry.hasUncommittedChanges { pill("未提交改动", tint: MonitorColor.copper) }
                     if entry.unpushedCount > 0 { pill("↑\(entry.unpushedCount) 未推送", tint: MonitorColor.coral) }
                     if entry.isBlockedByArchiveHook { pill("archive 门控失败", tint: MonitorColor.coral) }
                     if !entry.apfsClonedDirs.isEmpty { pill("APFS 零拷贝", tint: MonitorColor.mint) }
@@ -134,6 +134,7 @@ struct WorktreeDeleteProtectionOverlay: View {
                     Button("取消", action: onCancel)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .keyboardShortcut(.cancelAction)
                     Button("强制删除", role: .destructive, action: onForceDelete)
                         .buttonStyle(.borderedProminent)
                         .tint(MonitorColor.coral)

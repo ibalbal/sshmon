@@ -7,7 +7,13 @@ import Observation
 @Observable
 final class WorktreeWorkbenchStore {
     var entries: [WorktreeEntry]
-    var pendingDeleteEntry: WorktreeEntry?
+    var pendingDeleteEntry: WorktreeEntry? {
+        didSet {
+            if pendingDeleteEntry?.id != oldValue?.id {
+                forceConfirmDelete = false
+            }
+        }
+    }
     var forceConfirmDelete = false
     var isBusy = false
     var lastError: String?
@@ -38,9 +44,18 @@ final class WorktreeWorkbenchStore {
 
     @discardableResult
     func createWorktree(_ request: WorktreeCreateRequest) async -> Bool {
+        guard !isBusy else { return false }
         switch WorktreeBranchValidator.validate(request.branch) {
         case .success:
             break
+        case let .failure(error):
+            lastError = error.localizedDescription
+            return false
+        }
+        let validatedBaseRef: String
+        switch WorktreeBranchValidator.validateBaseRef(request.baseRef) {
+        case let .success(ref):
+            validatedBaseRef = ref
         case let .failure(error):
             lastError = error.localizedDescription
             return false
@@ -51,8 +66,7 @@ final class WorktreeWorkbenchStore {
         defer { isBusy = false }
 
         var sanitized = request
-        sanitized.baseRef = request.baseRef.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sanitized.baseRef.isEmpty { sanitized.baseRef = "main" }
+        sanitized.baseRef = validatedBaseRef
         if !sanitized.isThisMac {
             sanitized.enableAPFSClone = false
             sanitized.apfsCloneDirs = []
@@ -111,32 +125,44 @@ final class WorktreeWorkbenchStore {
         }
     }
 
-    /// Requests deletion of `entry`. Refuses silent delete when `isDirty || unpushedCount > 0`
+    /// Requests deletion of `entry`. Refuses silent delete when `isDirty || state == .dirty || unpushedCount > 0`
     /// or when `gateRemovalOnArchiveHook` failed, staging `pendingDeleteEntry` for explicit confirmation.
     @discardableResult
     func requestClose(_ entry: WorktreeEntry) async -> WorktreeDeleteGuardResult {
+        guard !isBusy else {
+            return .requiresForceConfirmation(reasons: ["当前有正在执行的 Worktree 操作，请稍候。"])
+        }
         lastError = nil
-        let guardResult = WorktreeDeleteGuard.evaluate(entry: entry, forceConfirmed: false)
+        let latest = entries.first(where: { $0.id == entry.id }) ?? entry
+        let guardResult = WorktreeDeleteGuard.evaluate(entry: latest, forceConfirmed: false)
         switch guardResult {
         case .allowed:
-            _ = await performClose(entry, force: false)
+            pendingDeleteEntry = nil
+            forceConfirmDelete = false
+            _ = await performClose(latest, force: false)
             return .allowed
         case .requiresForceConfirmation:
-            pendingDeleteEntry = entry
+            pendingDeleteEntry = latest
             forceConfirmDelete = false
             return guardResult
         }
     }
 
-    /// Confirms deletion of `pendingDeleteEntry`. Rejects unless `forceConfirmDelete == true`
-    /// whenever the worktree triggers hard protection.
+    /// Confirms deletion of `pendingDeleteEntry` using its freshest entry state.
+    /// Rejects unless `forceConfirmDelete == true` whenever the worktree triggers hard protection.
     @discardableResult
     func confirmPendingClose() async -> Bool {
-        guard let entry = pendingDeleteEntry else { return false }
-        let guardResult = WorktreeDeleteGuard.evaluate(entry: entry, forceConfirmed: forceConfirmDelete)
+        guard !isBusy, let staged = pendingDeleteEntry else { return false }
+        guard let current = entries.first(where: { $0.id == staged.id }) else {
+            pendingDeleteEntry = nil
+            forceConfirmDelete = false
+            return false
+        }
+        pendingDeleteEntry = current
+        let guardResult = WorktreeDeleteGuard.evaluate(entry: current, forceConfirmed: forceConfirmDelete)
         switch guardResult {
         case .allowed:
-            let deleted = await performClose(entry, force: entry.requiresDeleteConfirmation)
+            let deleted = await performClose(current, force: current.requiresDeleteConfirmation)
             if deleted {
                 pendingDeleteEntry = nil
                 forceConfirmDelete = false
@@ -177,7 +203,14 @@ final class WorktreeWorkbenchStore {
     }
 
     func requiresTrustPrompt(for draft: AirttyConfigTrustDraft) -> Bool {
-        trustedConfigHashes[draft.repoPath]?.lowercased() != draft.configSHA256.lowercased()
+        if draft.isPresetYolo { return true }
+        let cleanSHA = draft.configSHA256.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSHA.isEmpty,
+              let stored = trustedConfigHashes[draft.repoPath]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !stored.isEmpty else {
+            return true
+        }
+        return stored.lowercased() != cleanSHA.lowercased()
     }
 
     private func performClose(_ entry: WorktreeEntry, force: Bool) async -> Bool {

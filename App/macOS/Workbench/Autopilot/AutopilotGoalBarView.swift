@@ -274,6 +274,7 @@ struct AutopilotGoalBarView: View {
     }
 
     private func triggerSubmit() {
+        guard store.canSubmit else { return }
         Task { await store.submitGoal(nodes: nodes) }
     }
 }

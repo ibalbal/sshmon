@@ -206,12 +206,33 @@ struct AutopilotPlanDraft: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Deterministic SHA-256 fingerprint over the approved plan structure so edits invalidate prior approval.
+    /// Deterministic, length-prefixed SHA-256 fingerprint over every execution-relevant field
+    /// so delimiter injection cannot collide and any plan/subtask edit invalidates prior approval.
     func computeDigest() -> String {
-        var canonical = "v1|goal=\(goal)|target=\(targetNodeLabel)|auto=\(isAutoNode)|autoMulti=\(autoStartMulti)|retries=\(maxRetries)"
+        var canonical = ""
+        func appendField(_ value: String) {
+            canonical += "\(value.utf8.count):\(value);"
+        }
+        appendField("v2")
+        appendField(goal)
+        appendField(targetNodeLabel)
+        appendField(targetNodeTier?.rawValue ?? "")
+        appendField(isAutoNode ? "1" : "0")
+        appendField(autoStartMulti ? "1" : "0")
+        appendField(String(maxRetries))
+        appendField(String(subtasks.count))
         for item in subtasks {
-            let deps = item.dependsOn.sorted().joined(separator: ",")
-            canonical += "|st:\(item.id):\(item.waveIndex):\(item.isParallel):\(item.targetNodeLabel):\(item.targetNodeTier.rawValue):\(item.agentKind.rawValue):\(deps):\(item.title)"
+            appendField(item.id)
+            appendField(String(item.waveIndex))
+            appendField(item.isParallel ? "1" : "0")
+            appendField(item.targetNodeLabel)
+            appendField(item.targetNodeTier.rawValue)
+            appendField(item.agentKind.rawValue)
+            appendField(String(item.maxRetries))
+            let sortedDeps = item.dependsOn.sorted()
+            appendField(String(sortedDeps.count))
+            for dep in sortedDeps { appendField(dep) }
+            appendField(item.title)
         }
         let digest = SHA256.hash(data: Data(canonical.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
@@ -346,23 +367,9 @@ struct AutopilotAcceptanceReport: Identifiable, Equatable, Sendable {
         )
     }
 
-    /// Defensive client-side scrubber guaranteeing common secret tokens never render verbatim.
+    /// Defensive client-side scrubber guaranteeing common secret tokens & PEM keys never render verbatim.
     static func redactSecrets(_ input: String) -> String {
-        guard !input.isEmpty else { return input }
-        let patterns: [(String, String)] = [
-            ("-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]+PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
-            ("(?i)(bearer\\s+)[A-Za-z0-9._\\-+/=]{12,}", "$1[REDACTED]"),
-            ("\\b(sk-[A-Za-z0-9_\\-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\\-]{20,})\\b", "[REDACTED_TOKEN]"),
-            ("(?i)((?:api[_-]?key|secret|token|password|passwd)\\s*[:=]\\s*['\"]?)([^\\s'\",;]{6,})", "$1[REDACTED]")
-        ]
-        var output = input
-        for (pattern, template) in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(output.startIndex..., in: output)
-                output = regex.stringByReplacingMatches(in: output, range: range, withTemplate: template)
-            }
-        }
-        return output
+        AutopilotSecretRedactor.redact(input)
     }
 }
 

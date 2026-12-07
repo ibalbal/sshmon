@@ -13,65 +13,62 @@ struct AutopilotAcceptanceCardView: View {
 
     @State private var showAllFiles = false
 
-    private var safeReport: AutopilotAcceptanceReport { report.redacted() }
-
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
 
-    private var accentColor: Color {
-        if safeReport.testStatus == .failed || safeReport.passedCount < safeReport.totalCount {
-            return MonitorColor.coral
-        }
-        return safeReport.selfHealRetries > 0 ? MonitorColor.copper : MonitorColor.mint
-    }
-
-    private var visibleFiles: [AutopilotChangedFile] {
-        showAllFiles ? safeReport.changedFiles : Array(safeReport.changedFiles.prefix(4))
-    }
-
     var body: some View {
+        // Compute defensive redaction exactly once per render pass.
+        let safe = report.redacted()
+        let accent = accentColor(for: safe)
         VStack(alignment: .leading, spacing: 10) {
-            header
-            metricsRow
-            conclusionBox
-            if !safeReport.changedFiles.isEmpty {
-                changedFilesSection
+            header(safe, accent: accent)
+            metricsRow(safe)
+            conclusionBox(safe)
+            if !safe.changedFiles.isEmpty {
+                changedFilesSection(safe)
             }
-            if !safeReport.keyDecisions.isEmpty {
-                decisionsSection
+            if !safe.keyDecisions.isEmpty {
+                decisionsSection(safe)
             }
             SettingsPalette.divider.frame(height: 0.75)
-            footer
+            footer(safe)
         }
         .padding(14)
-        .modifier(WorkbenchGlassSurface(cornerRadius: 12, tint: accentColor.opacity(0.10)))
+        .modifier(WorkbenchGlassSurface(cornerRadius: 12, tint: accent.opacity(0.10)))
     }
 
-    private var header: some View {
+    private func accentColor(for safe: AutopilotAcceptanceReport) -> Color {
+        if safe.testStatus == .failed || safe.passedCount < safe.totalCount {
+            return MonitorColor.coral
+        }
+        return safe.selfHealRetries > 0 ? MonitorColor.copper : MonitorColor.mint
+    }
+
+    private func header(_ safe: AutopilotAcceptanceReport, accent: Color) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: safeReport.allPassed ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: safe.allPassed ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(accentColor)
+                .foregroundStyle(accent)
                 .frame(width: 28, height: 28)
-                .background(accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text("Autopilot 验收摘要")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
-                    Text("\(safeReport.passedCount)/\(safeReport.totalCount) 通过")
+                    Text("\(safe.passedCount)/\(safe.totalCount) 通过")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(accentColor)
+                        .foregroundStyle(accent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(accentColor.opacity(0.14), in: Capsule())
+                        .background(accent.opacity(0.14), in: Capsule())
                 }
-                Text(safeReport.goal)
+                Text(safe.goal)
                     .font(.system(size: 11.5))
                     .foregroundStyle(MonitorColor.secondary)
                     .lineLimit(2)
@@ -80,7 +77,7 @@ struct AutopilotAcceptanceCardView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 6) {
-                Text(Self.timeFormatter.string(from: safeReport.completedAt))
+                Text(Self.timeFormatter.string(from: safe.completedAt))
                     .font(.system(size: 10, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(SettingsPalette.tertiaryText)
@@ -97,33 +94,33 @@ struct AutopilotAcceptanceCardView: View {
         }
     }
 
-    private var metricsRow: some View {
+    private func metricsRow(_ safe: AutopilotAcceptanceReport) -> some View {
         HStack(spacing: 6) {
             metricPill(
-                icon: safeReport.testStatus.symbolName,
-                text: safeReport.testStatus.label,
-                tint: testTint
+                icon: safe.testStatus.symbolName,
+                text: safe.testStatus.label,
+                tint: testTint(for: safe.testStatus)
             )
             metricPill(
                 icon: "arrow.trianglehead.2.clockwise.rotate.90",
-                text: "自愈 \(safeReport.selfHealRetries) 次",
-                tint: safeReport.selfHealRetries > 0 ? MonitorColor.copper : MonitorColor.secondary
+                text: "自愈 \(safe.selfHealRetries) 次",
+                tint: safe.selfHealRetries > 0 ? MonitorColor.copper : MonitorColor.secondary
             )
             metricPill(
                 icon: "doc.text.magnifyingglass",
-                text: "\(safeReport.diffSummary.formattedStat) · \(safeReport.diffSummary.filesChanged) 文件",
+                text: "\(safe.diffSummary.formattedStat) · \(safe.diffSummary.filesChanged) 文件",
                 tint: MonitorColor.blue,
                 monospaced: true
             )
             metricPill(
                 icon: "checkmark.shield",
-                text: "自动批 \(safeReport.autoApprovedCount)",
+                text: "自动批 \(safe.autoApprovedCount)",
                 tint: MonitorColor.mint
             )
-            if safeReport.escalatedCount > 0 {
+            if safe.escalatedCount > 0 {
                 metricPill(
                     icon: "hand.raised.fill",
-                    text: "人工批 \(safeReport.escalatedCount)",
+                    text: "人工批 \(safe.escalatedCount)",
                     tint: MonitorColor.copper
                 )
             }
@@ -131,8 +128,8 @@ struct AutopilotAcceptanceCardView: View {
         }
     }
 
-    private var conclusionBox: some View {
-        Text(safeReport.conclusion)
+    private func conclusionBox(_ safe: AutopilotAcceptanceReport) -> some View {
+        Text(safe.conclusion)
             .font(.system(size: 11.5))
             .foregroundStyle(MonitorColor.text)
             .fixedSize(horizontal: false, vertical: true)
@@ -146,15 +143,16 @@ struct AutopilotAcceptanceCardView: View {
             }
     }
 
-    private var changedFilesSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func changedFilesSection(_ safe: AutopilotAcceptanceReport) -> some View {
+        let visibleFiles = showAllFiles ? safe.changedFiles : Array(safe.changedFiles.prefix(4))
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("变更文件")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(MonitorColor.secondary)
                 Spacer()
-                if safeReport.changedFiles.count > 4 {
-                    Button(showAllFiles ? "收起" : "展开全部 \(safeReport.changedFiles.count) 个") {
+                if safe.changedFiles.count > 4 {
+                    Button(showAllFiles ? "收起" : "展开全部 \(safe.changedFiles.count) 个") {
                         showAllFiles.toggle()
                     }
                     .buttonStyle(.plain)
@@ -186,12 +184,12 @@ struct AutopilotAcceptanceCardView: View {
         }
     }
 
-    private var decisionsSection: some View {
+    private func decisionsSection(_ safe: AutopilotAcceptanceReport) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("关键决策（已脱敏）")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(MonitorColor.secondary)
-            ForEach(Array(safeReport.keyDecisions.prefix(3).enumerated()), id: \.offset) { _, line in
+            ForEach(Array(safe.keyDecisions.prefix(3).enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .top, spacing: 5) {
                     Text("•").foregroundStyle(MonitorColor.secondary)
                     Text(line)
@@ -203,7 +201,7 @@ struct AutopilotAcceptanceCardView: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(_ safe: AutopilotAcceptanceReport) -> some View {
         HStack(spacing: 8) {
             Button(action: onOpenDiff) {
                 Label("看 Diff", systemImage: "doc.text.magnifyingglass")
@@ -230,7 +228,7 @@ struct AutopilotAcceptanceCardView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .tint(safeReport.allPassed ? MonitorColor.mint : MonitorColor.copper)
+            .tint(safe.allPassed ? MonitorColor.mint : MonitorColor.copper)
             .controlSize(.small)
             .disabled(isMergingOrOpeningPR)
         }
@@ -251,8 +249,8 @@ struct AutopilotAcceptanceCardView: View {
         .background(tint.opacity(0.12), in: Capsule())
     }
 
-    private var testTint: Color {
-        switch safeReport.testStatus {
+    private func testTint(for status: AutopilotTestStatus) -> Color {
+        switch status {
         case .passed: return MonitorColor.mint
         case .failed: return MonitorColor.coral
         case .skipped: return MonitorColor.secondary
