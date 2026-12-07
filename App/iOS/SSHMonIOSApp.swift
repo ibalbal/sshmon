@@ -127,13 +127,16 @@ struct SSHMonIOSApp: App {
                     events: AlertStore.demoAlertEvents(),
                     readIDs: [AlertStore.demoHistoricalReadEventID]
                 )
+                demoModel.cockpitStore.loadDemoData()
             }
             switch opts.screen {
-            case "fleet":
-                demoModel.selectedTab = .dashboard
+            case "inbox", "alerts":
+                demoModel.selectedTab = .inbox
+            case "fleet", "nodes":
+                demoModel.selectedTab = .nodes
                 demoModel.dashboardPath = []
             case "detail":
-                demoModel.selectedTab = .dashboard
+                demoModel.selectedTab = .nodes
                 demoModel.dashboardPath = [FleetStore.demoIDs[0]]
             case "terminal", "terminal-split":
                 demoModel.selectedTab = .terminal
@@ -157,8 +160,6 @@ struct SSHMonIOSApp: App {
                     demoModel.terminalStore.isBroadcastInputEnabled = true
                 }
                 demoModel.terminalStore.isPresentingWorkspace = true
-            case "alerts":
-                demoModel.selectedTab = .alerts
             case "settings":
                 demoModel.selectedTab = .settings
             default:
@@ -180,7 +181,8 @@ struct SSHMonIOSApp: App {
                 authStore: model.authStore,
                 fleetStore: model.fleetStore,
                 terminalStore: model.terminalStore,
-                alertStore: model.alertStore
+                alertStore: model.alertStore,
+                cockpitStore: model.cockpitStore
             )
             .onChange(of: scenePhase) { _, newPhase in
                 model.setSceneActive(newPhase == .active)
@@ -221,7 +223,12 @@ private struct RootTabShell: View {
     let fleetStore: FleetStore
     @Bindable var terminalStore: TerminalStore
     let alertStore: AlertStore
+    @Bindable var cockpitStore: CockpitInboxStore
     @Namespace private var terminalZoomNS
+
+    private var inboxBadgeTotal: Int {
+        cockpitStore.inboxBadgeCount + alertStore.triggeredAlertCount
+    }
 
     var body: some View {
         tabShellContent
@@ -230,6 +237,7 @@ private struct RootTabShell: View {
             .environment(fleetStore)
             .environment(terminalStore)
             .environment(alertStore)
+            .environment(cockpitStore)
             .environment(\.terminalZoomNamespace, terminalZoomNS)
             .tint(MobilePalette.accentText)
             .preferredColorScheme(model.appearanceMode.colorScheme)
@@ -241,27 +249,42 @@ private struct RootTabShell: View {
                     .environment(model)
                     .environment(authStore)
                     .environment(fleetStore)
+                    .environment(cockpitStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
                     .zoomTransitionDestination(sourceID: "terminalCover", in: terminalZoomNS)
+            }
+            .sheet(item: $cockpitStore.selectedApprovalForDetail) { item in
+                CockpitApprovalDetailSheet(item: item)
+                    .environment(model)
+                    .environment(cockpitStore)
+                    .preferredColorScheme(model.appearanceMode.colorScheme)
+            }
+            .sheet(item: $cockpitStore.selectedAutopilotForDiff) { summary in
+                CockpitAutopilotDiffSheet(summary: summary)
+                    .environment(model)
+                    .environment(cockpitStore)
+                    .preferredColorScheme(model.appearanceMode.colorScheme)
             }
     }
 
     @ViewBuilder
     private var tabShellContent: some View {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             TabView(selection: $model.selectedTab) {
-                Tab("服务器", systemImage: "server.rack", value: MobileTab.dashboard) {
-                    FleetDashboardView()
+                Tab("待处理", systemImage: "tray.and.arrow.down", value: MobileTab.inbox) {
+                    CockpitInboxView()
                 }
+                .badge(inboxBadgeTotal)
 
                 Tab("终端", systemImage: "terminal", value: MobileTab.terminal) {
-                    MobileTerminalWorkspaceView()
+                    CockpitTerminalsView()
                 }
+                .badge(terminalStore.waitingApprovalCount)
 
-                Tab("告警", systemImage: "bell", value: MobileTab.alerts) {
-                    MobileAlertsView()
+                Tab("节点", systemImage: "server.rack", value: MobileTab.nodes) {
+                    FleetDashboardView()
                 }
-                .badge(alertStore.triggeredAlertCount)
 
                 Tab("设置", systemImage: "gearshape", value: MobileTab.settings) {
                     MobileSettingsView()
@@ -273,32 +296,32 @@ private struct RootTabShell: View {
             }
             .tabBarMinimizeBehavior(.onScrollDown)
         } else {
-            TabView(selection: $model.selectedTab) {
-                FleetDashboardView()
-                    .tabItem {
-                        Label("服务器", systemImage: "server.rack")
-                    }
-                    .tag(MobileTab.dashboard)
+            legacyTabView
+        }
+        #else
+        legacyTabView
+        #endif
+    }
 
-                MobileTerminalWorkspaceView()
-                    .tabItem {
-                        Label("终端", systemImage: "terminal")
-                    }
-                    .tag(MobileTab.terminal)
+    private var legacyTabView: some View {
+        TabView(selection: $model.selectedTab) {
+            CockpitInboxView()
+                .tabItem { Label("待处理", systemImage: "tray.and.arrow.down") }
+                .badge(inboxBadgeTotal)
+                .tag(MobileTab.inbox)
 
-                MobileAlertsView()
-                    .tabItem {
-                        Label("告警", systemImage: "bell")
-                    }
-                    .badge(alertStore.triggeredAlertCount)
-                    .tag(MobileTab.alerts)
+            CockpitTerminalsView()
+                .tabItem { Label("终端", systemImage: "terminal") }
+                .badge(terminalStore.waitingApprovalCount)
+                .tag(MobileTab.terminal)
 
-                MobileSettingsView()
-                    .tabItem {
-                        Label("设置", systemImage: "gearshape")
-                    }
-                    .tag(MobileTab.settings)
-            }
+            FleetDashboardView()
+                .tabItem { Label("节点", systemImage: "server.rack") }
+                .tag(MobileTab.nodes)
+
+            MobileSettingsView()
+                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(MobileTab.settings)
         }
     }
 }

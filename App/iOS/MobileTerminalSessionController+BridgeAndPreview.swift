@@ -158,6 +158,69 @@ extension TerminalSnippetStore {
 }
 
 extension MobileTerminalSessionController {
+    private var shouldPersistPTYSession: Bool {
+        guard transport == .meshPeer else { return false }
+        if peerNodeID == "node-preview" { return false }
+        return serverID != nil || !(peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    func restoreOrMintPersistentPTYSessionID(
+        workspaceID: String? = nil,
+        store: PersistentPTYSessionStore = .shared
+    ) {
+        if shouldPersistPTYSession,
+           let saved = store.restoreRecord(hostID: serverID, nodeID: peerNodeID, workspaceID: workspaceID) {
+            ptySessionID = saved.ptySessionID
+            receivedBytes = saved.receivedBytes
+            return
+        }
+        ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+    }
+
+    /// Forces a fresh `mpty-*` ID (used for explicit parallel / split sessions to avoid colliding with an active PTY).
+    public func mintFreshPersistentPTYSessionID() {
+        guard transport == .meshPeer else { return }
+        ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+        receivedBytes = 0
+    }
+
+    /// Explicitly binds this controller to a persisted cold-launch PTY record prior to `start()`.
+    public func applyPersistedPTYRecord(_ record: PersistentPTYSessionRecord) {
+        guard transport == .meshPeer, !record.ptySessionID.isEmpty else { return }
+        ptySessionID = record.ptySessionID
+        receivedBytes = record.receivedBytes
+    }
+
+    func persistPTYSessionState(
+        detached: Bool,
+        workspaceID: String? = nil,
+        store: PersistentPTYSessionStore = .shared
+    ) {
+        guard shouldPersistPTYSession, !ptySessionID.isEmpty else { return }
+        let now = Date()
+        let record = PersistentPTYSessionRecord(
+            sessionID: id,
+            ptySessionID: ptySessionID,
+            hostID: serverID,
+            nodeID: peerNodeID,
+            workspaceID: workspaceID,
+            title: dynamicTitle.isEmpty ? title : dynamicTitle,
+            subtitle: subtitle,
+            receivedBytes: receivedBytes,
+            detachedAt: detached ? now : nil,
+            updatedAt: now
+        )
+        store.upsert(record, now: now)
+    }
+
+    func clearPersistedPTYSessionState(store: PersistentPTYSessionStore = .shared) {
+        guard shouldPersistPTYSession else { return }
+        store.remove(sessionID: id)
+        if !ptySessionID.isEmpty {
+            store.remove(ptySessionID: ptySessionID)
+        }
+    }
+
     public func syncToolbarSnippets() {
         guard let bar = terminalView.accessoryToolbar else { return }
         bar.customSnippets = TerminalSnippetStore.shared.toolbarItems

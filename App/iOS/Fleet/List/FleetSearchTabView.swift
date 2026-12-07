@@ -5,11 +5,23 @@ import SSHMonShared
 /// Dedicated Search tab for iOS 26+ detached Liquid Glass Search Orb (`Tab(role: .search)`).
 struct FleetSearchTabView: View {
     @Environment(MobileAppModel.self) private var model
+    @Environment(AuthStore.self) private var authStore
     @Environment(FleetStore.self) private var fleetStore
+    @Environment(TerminalStore.self) private var terminalStore
 
     @State private var query: String = ""
     @State private var searchPath: [UUID] = []
     @State private var prefillConfigHost: HostSnapshot?
+
+    private var matchingSessions: [MobileTerminalSessionController] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return terminalStore.sessions }
+        return terminalStore.sessions.filter {
+            $0.title.lowercased().contains(trimmed)
+                || $0.dynamicTitle.lowercased().contains(trimmed)
+                || $0.subtitle.lowercased().contains(trimmed)
+        }
+    }
 
     private var matchingHosts: [HostSnapshot] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -28,20 +40,37 @@ struct FleetSearchTabView: View {
     var body: some View {
         NavigationStack(path: $searchPath) {
             Group {
-                if matchingHosts.isEmpty {
+                if matchingHosts.isEmpty && matchingSessions.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(MobilePalette.background.ignoresSafeArea())
                 } else {
                     List {
+                        if !matchingSessions.isEmpty {
+                            Section("活跃终端（\(matchingSessions.count)）") {
+                                ForEach(matchingSessions) { sess in
+                                    TerminalActiveSessionRow(session: sess) {
+                                        terminalStore.selectedSessionID = sess.id
+                                        model.isPresentingTerminal = true
+                                    }
+                                    .listRowBackground(MobilePalette.surface)
+                                }
+                            }
+                        }
+
+                        if !matchingHosts.isEmpty {
                         Section {
                             ForEach(matchingHosts) { host in
                                 let health = fleetStore.hostHealth(host)
-                                let ep = fleetStore.localServers.first(where: { $0.id == host.hostID })?.host ?? "云端节点"
+                                let srv = fleetStore.localServers.first(where: { $0.id == host.hostID })
+                                let tierMeta = FleetNodeTierResolver.resolve(host: host, server: srv, peers: authStore.daemonStatus.peers)
+                                let ep = srv?.host ?? "云端节点"
                                 FleetHostRow(
                                     host: host,
                                     health: health,
-                                    endpointLabel: ep,
+                                    endpointLabel: tierMeta.rttLabel.map { "\(ep) · \($0)" } ?? ep,
+                                    nodeTier: tierMeta.tier,
+                                    isThisMac: tierMeta.isThisMac,
                                     onOpenDetail: { searchPath.append(host.hostID) },
                                     onQuickTerminal: {
                                         if !model.openTerminalForHost(host.hostID) {
@@ -55,10 +84,11 @@ struct FleetSearchTabView: View {
                                 .alignmentGuide(.listRowSeparatorLeading) { _ in 60 }
                             }
                         } header: {
-                            Text(query.isEmpty ? "全部可搜索节点（\(matchingHosts.count)）" : "匹配结果（\(matchingHosts.count)）")
+                            Text(query.isEmpty ? "全部可搜索节点（\(matchingHosts.count)）" : "匹配节点（\(matchingHosts.count)）")
                                 .font(MobileType.footnoteStrong)
                                 .foregroundStyle(MobilePalette.secondary)
                                 .textCase(nil)
+                        }
                         }
                     }
                     .listStyle(.insetGrouped)
@@ -66,9 +96,9 @@ struct FleetSearchTabView: View {
                     .background(MobilePalette.background.ignoresSafeArea())
                 }
             }
-            .navigationTitle("搜索服务器")
+            .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, prompt: "搜索主机名、IP 或用户名")
+            .searchable(text: $query, prompt: "搜索终端会话、节点名、IP 或用户名")
             .navigationDestination(for: UUID.self) { hostID in
                 MobileHostDetailView(hostID: hostID)
             }

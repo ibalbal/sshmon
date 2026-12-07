@@ -59,8 +59,14 @@ public final class MobileLifecycleCoordinator {
     @ObservationIgnored private var keyedMeshDemands: Set<String> = []
     @ObservationIgnored private var isSceneActive: Bool = true
     @ObservationIgnored private var isMeshSettingsVisible: Bool = false
-    @ObservationIgnored private weak var terminalStore: TerminalStore?
+    @ObservationIgnored weak var terminalStore: TerminalStore?
     @ObservationIgnored private weak var authStore: AuthStore?
+    /// Invoked on `@MainActor` with `(activityID, tokenHex)` when an ActivityKit Live Activity emits
+    /// a new APNs update token. Callers MUST NOT log raw tokens.
+    @ObservationIgnored public var onLiveActivityPushTokenUpdated: (@MainActor (String, String) -> Void)?
+    @ObservationIgnored var liveActivitySyncTask: Task<Void, Never>?
+    @ObservationIgnored var liveActivityTokenTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var lastReportedLiveActivityTokens: [String: String] = [:]
 
     public init() {}
 
@@ -344,7 +350,8 @@ public final class MobileLifecycleCoordinator {
             "terminalSessionID": session.id.uuidString,
             "kind": isApprovalRequired ? "ai_approval" : "terminal_event",
         ]
-        if #available(iOS 15.0, *), isApprovalRequired {
+        if isApprovalRequired {
+            content.categoryIdentifier = AirTTYNotificationCategory.aiApproval
             content.interruptionLevel = .timeSensitive
         }
         let req = UNNotificationRequest(
@@ -354,54 +361,4 @@ public final class MobileLifecycleCoordinator {
         )
         UNUserNotificationCenter.current().add(req)
     }
-
-    public func syncLiveActivity() {
-        #if canImport(ActivityKit)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let liveSessions = (terminalStore?.sessions ?? []).filter { $0.hasLiveOrConnectingTransport }
-        guard let primary = liveSessions.first else {
-            Self.applyLiveActivityState(nil)
-            return
-        }
-
-        let approvalSess = liveSessions.first(where: { $0.aiActivityState.isWaitingApproval })
-        let featured = approvalSess ?? primary
-        let statusText: String
-        switch featured.aiActivityState {
-        case .aiWaitingApproval(let prompt): statusText = "待确认：\(prompt)"
-        case .aiWorking(let summary): statusText = summary
-        case .idle: statusText = "在线就绪 · \(featured.subtitle)"
-        }
-
-        let state = MobileTerminalLiveActivityAttributes.ContentState(
-            activeSessionCount: liveSessions.count,
-            primaryHostTitle: featured.title,
-            linkBadge: featured.linkDisplayBadge ?? featured.transport.shortBadge,
-            statusText: statusText,
-            isWaitingApproval: featured.aiActivityState.isWaitingApproval
-        )
-        Self.applyLiveActivityState(state)
-        #endif
-    }
-
-    #if canImport(ActivityKit)
-    nonisolated private static func applyLiveActivityState(_ state: MobileTerminalLiveActivityAttributes.ContentState?) {
-        Task.detached(priority: .utility) {
-            let existing = Activity<MobileTerminalLiveActivityAttributes>.activities
-            guard let state else {
-                for item in existing {
-                    await item.end(nil, dismissalPolicy: .immediate)
-                }
-                return
-            }
-            let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
-            if let first = existing.first {
-                await first.update(content)
-            } else {
-                let attrs = MobileTerminalLiveActivityAttributes()
-                _ = try? Activity.request(attributes: attrs, content: content, pushType: nil)
-            }
-        }
-    }
-    #endif
 }

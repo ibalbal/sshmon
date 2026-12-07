@@ -91,6 +91,32 @@ struct TerminalSplitWorkspaceView: View {
                             emptyRightSplitPrompt(width: rightWidth)
                         }
 
+                    case .diffAndTerminal:
+                        TerminalSplitDiffCompanionPane(session: primarySession)
+                            .frame(width: leftWidth)
+
+                        splitDividerHandle(totalWidth: totalWidth)
+
+                        TerminalSessionPage(
+                            session: primarySession,
+                            isActive: true,
+                            previewShowFontHUD: previewShowFontHUD
+                        )
+                        .frame(width: rightWidth)
+
+                    case .sftpAndTerminal:
+                        TerminalSplitSFTPCompanionPane(session: primarySession)
+                            .frame(width: leftWidth)
+
+                        splitDividerHandle(totalWidth: totalWidth)
+
+                        TerminalSessionPage(
+                            session: primarySession,
+                            isActive: true,
+                            previewShowFontHUD: previewShowFontHUD
+                        )
+                        .frame(width: rightWidth)
+
                     case .single:
                         TerminalSessionPage(
                             session: primarySession,

@@ -33,11 +33,14 @@ struct MobileSettingsView: View {
                     MobileSettingsPushAlertCard(onTap: { showingAlertPolicySheet = true })
                         .staggeredAppear(index: 1)
 
-                    MobileSettingsSSHSecuritySection()
+                    MobileSettingsAutoApprovalCard()
                         .staggeredAppear(index: 2)
 
-                    MobileSettingsDisplayTerminalCard(terminalFontSize: $terminalFontSize)
+                    MobileSettingsSSHSecuritySection()
                         .staggeredAppear(index: 3)
+
+                    MobileSettingsDisplayTerminalCard(terminalFontSize: $terminalFontSize)
+                        .staggeredAppear(index: 4)
 
                     MobileSettingsAboutFooterLink(versionText: appVersionText)
                         .padding(.top, 4)

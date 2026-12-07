@@ -217,7 +217,7 @@ public actor MobileServerAPIClient {
         return url
     }
 
-    private func send(baseURL: String, bearer: String, method: String, path: String, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+    func sendRaw(baseURL: String, bearer: String, method: String, path: String, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: try makeURL(baseURL, path: path))
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -241,6 +241,11 @@ public actor MobileServerAPIClient {
         guard let http = resp as? HTTPURLResponse else {
             throw MobileAPIError.invalidResponse
         }
+        return (data, http)
+    }
+
+    private func send(baseURL: String, bearer: String, method: String, path: String, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+        let (data, http) = try await sendRaw(baseURL: baseURL, bearer: bearer, method: method, path: path, body: body)
         let serverErrMsg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
         if let httpErr = MobileAPIError.fromHTTPResponse(statusCode: http.statusCode, serverErrorMessage: serverErrMsg) {
             throw httpErr

@@ -6,13 +6,15 @@ import SSHMonShared
 import SwiftUI
 import UIKit
 
-public enum MobileTab: String, CaseIterable, Identifiable {
-    case dashboard
+public enum MobileTab: String, CaseIterable, Identifiable, Sendable {
+    case inbox
     case terminal
-    case alerts
+    case nodes
     case settings
     case search
     public var id: String { rawValue }
+    public static let dashboard: MobileTab = .nodes
+    public static let alerts: MobileTab = .inbox
 }
 
 public enum FleetFilterMode: String, CaseIterable, Identifiable {
@@ -27,7 +29,7 @@ public enum FleetFilterMode: String, CaseIterable, Identifiable {
 @Observable
 @MainActor
 public final class MobileAppModel {
-    public var selectedTab: MobileTab = .dashboard {
+    public var selectedTab: MobileTab = .inbox {
         didSet { updateFleetVisibility() }
     }
     public var dashboardPath: [UUID] = [] {
@@ -53,6 +55,7 @@ public final class MobileAppModel {
     public let fleetStore: FleetStore
     public let terminalStore: TerminalStore
     public let alertStore: AlertStore
+    public let cockpitStore: CockpitInboxStore
     public let pushCoordinator = PushNotificationCoordinator.shared
 
     @ObservationIgnored private var isSceneActive: Bool = true
@@ -65,10 +68,12 @@ public final class MobileAppModel {
         let fleet = FleetStore()
         let terminal = TerminalStore()
         let alerts = AlertStore()
+        let cockpit = CockpitInboxStore()
         self.authStore = auth
         self.fleetStore = fleet
         self.terminalStore = terminal
         self.alertStore = alerts
+        self.cockpitStore = cockpit
 
         if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
            let mode = MobileAppearanceMode(rawValue: savedMode) {
@@ -86,6 +91,7 @@ public final class MobileAppModel {
         }
 
         bindCallbacks()
+        bindCockpitCallbacks()
         MobileLifecycleCoordinator.shared.attach(terminalStore: terminal, authStore: auth)
         _ = try? MobileBridgeClient.shared.prepareDeviceMachineID(
             vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString
@@ -150,6 +156,7 @@ public final class MobileAppModel {
                 _ = try await authStore.restoreSessionOnLaunch()
                 await refreshSnapshotsOnce()
                 await refreshAlertsData()
+                await refreshCockpitInbox()
                 if !pushCoordinator.deviceTokenHex.isEmpty {
                     await authStore.uploadPushTokenIfLoggedIn(
                         hex: pushCoordinator.deviceTokenHex, apiClient: apiClient, pushCoordinator: pushCoordinator
@@ -161,6 +168,7 @@ public final class MobileAppModel {
             }
         } else if fleetStore.cloudHosts.isEmpty && fleetStore.localServers.isEmpty {
             fleetStore.isDemoMode = true
+            cockpitStore.loadDemoData()
         }
     }
 
@@ -171,9 +179,11 @@ public final class MobileAppModel {
         if active {
             backgroundedAt = nil
             updateFleetVisibility()
+            cockpitStore.pruneExpiredApprovals()
             Task {
                 await pushCoordinator.refreshAuthorizationStatus()
                 await authStore.refreshTrustedHostKeys()
+                await refreshCockpitInbox()
             }
         } else {
             if wasActive {
@@ -235,6 +245,7 @@ public final class MobileAppModel {
         await authStore.logout(apiClient: apiClient, pushCoordinator: pushCoordinator)
         fleetStore.clearCloudHosts()
         alertStore.clearEvents()
+        cockpitStore.clearForLogout()
         if fleetStore.localServers.isEmpty {
             MobileAppGroupCache.clear()
         } else {
@@ -291,16 +302,9 @@ public final class MobileAppModel {
     }
 
     public func handleIncomingURL(_ url: URL) {
-        if url.host == "terminal" {
-            if !terminalStore.sessions.isEmpty {
-                isPresentingTerminal = true
-            } else {
-                selectedTab = .terminal
-            }
-            return
-        }
+        if handleCockpitURL(url) { return }
         if let hostID = WidgetSnapshotContract.hostID(from: url) {
-            selectedTab = .dashboard
+            selectedTab = .nodes
             dashboardPath = [hostID]
         }
     }

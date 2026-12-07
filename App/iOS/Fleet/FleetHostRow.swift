@@ -55,6 +55,8 @@ struct FleetHostRow: View {
     let health: HostHealth
     var endpointLabel: String? = nil
     var capabilityBadge: LocalizedStringKey? = nil
+    var nodeTier: FleetNodeConnectionTier? = nil
+    var isThisMac: Bool = false
     var now: Date = Date()
     var onOpenDetail: (() -> Void)? = nil
     var onQuickTerminal: (() -> Void)? = nil
@@ -146,6 +148,8 @@ struct FleetHostRow: View {
                                     .font(MobileType.headline)
                                     .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
                                     .lineLimit(2)
+                                if isThisMac { FleetThisMacPill() }
+                                if let nodeTier { FleetNodeTierPill(tier: nodeTier) }
                                 if let capabilityBadge {
                                     TerminalCapabilityChip(title: capabilityBadge)
                                 }
@@ -181,6 +185,8 @@ struct FleetHostRow: View {
                                 .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                            if isThisMac { FleetThisMacPill() }
+                            if let nodeTier { FleetNodeTierPill(tier: nodeTier) }
                             if let capabilityBadge {
                                 TerminalCapabilityChip(title: capabilityBadge)
                             }

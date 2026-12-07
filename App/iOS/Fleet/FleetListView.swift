@@ -80,7 +80,7 @@ struct FleetDashboardView: View {
         NavigationStack(path: $bindableModel.dashboardPath) {
             fleetListCore
                 .modifier(LegacyFleetSearchModifier())
-                .navigationTitle("服务器")
+                .navigationTitle("节点")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -307,14 +307,18 @@ struct FleetDashboardView: View {
 
     private func hostRowCell(_ host: HostSnapshot) -> some View {
         let health = fleetStore.hostHealth(host)
-        let endpoint = conciseEndpoint(for: host)
         let existingServer = fleetStore.localServers.first(where: { $0.id == host.hostID })
+        let tierMeta = FleetNodeTierResolver.resolve(host: host, server: existingServer, peers: authStore.daemonStatus.peers)
+        let baseEndpoint = conciseEndpoint(for: host)
+        let endpoint = tierMeta.rttLabel.map { "\(baseEndpoint) · \($0)" } ?? baseEndpoint
 
         return FleetHostRow(
             host: host,
             health: health,
             endpointLabel: endpoint,
             capabilityBadge: capabilityBadge(for: host, existingServer: existingServer),
+            nodeTier: tierMeta.tier,
+            isThisMac: tierMeta.isThisMac,
             onOpenDetail: {
                 model.dashboardPath.append(host.hostID)
             },

@@ -9,12 +9,16 @@ public final class TerminalStore {
         case single
         case sideBySideTerminals
         case telemetryAndTerminal
+        case diffAndTerminal
+        case sftpAndTerminal
 
         public var title: String {
             switch self {
             case .single: return "单屏终端"
             case .sideBySideTerminals: return "双终端分屏"
             case .telemetryAndTerminal: return "监控 + 终端"
+            case .diffAndTerminal: return "Diff + 终端"
+            case .sftpAndTerminal: return "文件 + 终端"
             }
         }
 
@@ -23,6 +27,8 @@ public final class TerminalStore {
             case .single: return "rectangle"
             case .sideBySideTerminals: return "rectangle.split.2x1"
             case .telemetryAndTerminal: return "sidebar.left"
+            case .diffAndTerminal: return "doc.text.magnifyingglass"
+            case .sftpAndTerminal: return "folder"
             }
         }
     }
@@ -113,6 +119,9 @@ public final class TerminalStore {
             peerNodeID: target.peerNodeID,
             sshConfig: target.sshConfig
         )
+        if forceNewSession || (!session.ptySessionID.isEmpty && sessions.contains(where: { $0.ptySessionID == session.ptySessionID })) {
+            session.mintFreshPersistentPTYSessionID()
+        }
         wireSession(session)
         sessions.append(session)
         if splitMode == .sideBySideTerminals && focusedSplitPane == .secondary && sessions.count >= 2 {
@@ -170,6 +179,7 @@ public final class TerminalStore {
             peerNodeID: source.peerNodeID,
             sshConfig: source.sshConfig
         )
+        dup.mintFreshPersistentPTYSessionID()
         wireSession(dup)
         sessions.append(dup)
         secondarySessionID = dup.id
@@ -202,8 +212,51 @@ public final class TerminalStore {
                 splitMode = .single
             }
         case .telemetryAndTerminal:
+            splitMode = .diffAndTerminal
+        case .diffAndTerminal:
+            splitMode = .sftpAndTerminal
+        case .sftpAndTerminal:
             splitMode = .single
         }
+    }
+
+    /// Reattaches a persisted 12h remote `PEER_PTY` record across cold relaunch.
+    @discardableResult
+    public func reattachPersistedPTY(
+        _ record: PersistentPTYSessionRecord,
+        resolvedTarget: (
+            title: String,
+            subtitle: String,
+            transport: MobileChannelTransport,
+            sshConfig: MobileBridgeSSHConfig,
+            peerNodeID: String?
+        )?,
+        presentImmediately: Bool = true
+    ) -> Bool {
+        if let existing = sessions.first(where: { $0.ptySessionID == record.ptySessionID }) {
+            selectedSessionID = existing.id
+            if presentImmediately { isPresentingWorkspace = true }
+            return true
+        }
+        guard let target = resolvedTarget else { return false }
+        if let hostID = record.hostID { recordRecentHost(hostID) }
+        let session = MobileTerminalSessionController(
+            title: record.title.isEmpty ? target.title : record.title,
+            subtitle: record.subtitle.isEmpty ? target.subtitle : record.subtitle,
+            transport: target.transport,
+            serverID: record.hostID,
+            peerNodeID: record.nodeID ?? target.peerNodeID,
+            sshConfig: target.sshConfig
+        )
+        session.applyPersistedPTYRecord(record)
+        wireSession(session)
+        sessions.append(session)
+        selectedSessionID = session.id
+        if presentImmediately { isPresentingWorkspace = true }
+        session.start()
+        MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
+        MobileLifecycleCoordinator.shared.syncLiveActivity()
+        return true
     }
 
     public func selectSessionByNumber(_ oneBasedIndex: Int) {
@@ -219,7 +272,9 @@ public final class TerminalStore {
 
     public func closeSession(id: UUID) {
         guard let idx = sessions.firstIndex(where: { $0.id == id }) else { return }
-        sessions[idx].stop(terminateRemotePTY: true)
+        let closed = sessions[idx]
+        closed.clearPersistedPTYSessionState()
+        closed.stop(terminateRemotePTY: true)
         sessions.remove(at: idx)
         if selectedSessionID == id {
             selectedSessionID = sessions.last?.id

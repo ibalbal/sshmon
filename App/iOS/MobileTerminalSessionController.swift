@@ -47,8 +47,8 @@ public final class MobileTerminalSessionController: Identifiable {
     public var isAutoReconnectingAfterBackground: Bool = false
 
     // MARK: - 12h Persistent PTY Reattach & Live Link State
-    public private(set) var ptySessionID: String = ""
-    public private(set) var receivedBytes: UInt64 = 0
+    public internal(set) var ptySessionID: String = ""
+    public internal(set) var receivedBytes: UInt64 = 0
     public private(set) var isResumedPersistentPTY: Bool = false
     public private(set) var activeLinkType: String? // "direct" | "relay"
     public private(set) var isSuspendedDetachedPTY: Bool = false
@@ -125,9 +125,6 @@ public final class MobileTerminalSessionController: Identifiable {
         self.serverID = serverID
         self.peerNodeID = peerNodeID
         self.sshConfig = sshConfig
-        if transport == .meshPeer {
-            self.ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
-        }
 
         let initialSize = MobileTerminalFontStore.currentSize
         self.fontSize = initialSize
@@ -136,6 +133,7 @@ public final class MobileTerminalSessionController: Identifiable {
         self.terminalView = view
         self.delegateBridge.owner = self
         view.mobileDelegate = self.delegateBridge
+        if transport == .meshPeer { restoreOrMintPersistentPTYSessionID() }
         syncToolbarSnippets()
     }
 
@@ -303,10 +301,12 @@ public final class MobileTerminalSessionController: Identifiable {
             phase = .connected
             isAutoReconnectingAfterBackground = false
             isSuspendedDetachedPTY = false
+            persistPTYSessionState(detached: false)
             onPhaseOrActivityChanged?()
             return false
         case "link_changed":
             // Live Direct <-> Relay upgrade notification from `TerminalSession.SetOnLinkChange`!
+            persistPTYSessionState(detached: false)
             onPhaseOrActivityChanged?()
             return false
         case "prompt":
@@ -326,6 +326,7 @@ public final class MobileTerminalSessionController: Identifiable {
                 phase = .exited(code)
             }
             terminalView.feed(Data("\r\n\u{001B}[90m[会话已结束，退出码 \(code)]\u{001B}[0m\r\n".utf8))
+            clearPersistedPTYSessionState()
             onPhaseOrActivityChanged?()
             return true
         case "error":
@@ -399,6 +400,7 @@ public final class MobileTerminalSessionController: Identifiable {
             receivedBytes = bytes
         }
         isSuspendedDetachedPTY = true
+        persistPTYSessionState(detached: true)
         stop(terminateRemotePTY: false)
     }
 
