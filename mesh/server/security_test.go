@@ -549,3 +549,182 @@ func TestIsAllowedBrowserOrigin_SplitDomainAllowedOrigins(t *testing.T) {
 		t.Fatalf("expected 403 preflight for evil origin, got %d", evilRec.Code)
 	}
 }
+
+func TestGrantTicketFiniteShortTTLAndSnapshotRevocations(t *testing.T) {
+	env := newTestEnv(t)
+
+	var ownerAuth, granteeAuth proto.AuthResponse
+	if st := env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ttl_owner", Password: "OwnerPass#123!"}, &ownerAuth); st != http.StatusOK {
+		t.Fatalf("register ttl_owner: %d", st)
+	}
+	if st := env.doJSON(http.MethodPost, "/api/v1/auth/register", "", proto.AuthRequest{Username: "ttl_grantee", Password: "GranteePass#123!"}, &granteeAuth); st != http.StatusOK {
+		t.Fatalf("register ttl_grantee: %d", st)
+	}
+
+	var ownerNode proto.NodeInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/nodes/register", ownerAuth.AccessToken, proto.RegisterNodeRequest{
+		Name:      "Owner-Mac",
+		OSType:    "darwin",
+		PublicKey: genNodePubKeyB64(t),
+	}, &ownerNode); st != http.StatusOK {
+		t.Fatalf("register owner node: %d", st)
+	}
+	var granteeNode proto.NodeInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/nodes/register", granteeAuth.AccessToken, proto.RegisterNodeRequest{
+		Name:      "Grantee-Mac",
+		OSType:    "darwin",
+		PublicKey: genNodePubKeyB64(t),
+	}, &granteeNode); st != http.StatusOK {
+		t.Fatalf("register grantee node: %d", st)
+	}
+
+	serverPubBytes, err := base64.StdEncoding.DecodeString(granteeAuth.ServerPublicKey)
+	if err != nil {
+		t.Fatalf("decode serverPublicKey: %v", err)
+	}
+	serverPub := ed25519.PublicKey(serverPubBytes)
+
+	// 1. Share with ExpiresInSeconds=0 (grant.ExpiresAt == nil) MUST still issue a finite 12h ticket (never 0, <= 24h).
+	var unlimitedShare proto.ShareCodeInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares", ownerAuth.AccessToken, proto.CreateShareRequest{
+		NodeID:           ownerNode.ID,
+		AllowHostMetrics: true,
+		ExpiresInSeconds: 0,
+	}, &unlimitedShare); st != http.StatusOK {
+		t.Fatalf("create unlimited share: %d", st)
+	}
+	if unlimitedShare.ExpiresAt != nil {
+		t.Fatalf("expected underlying share ExpiresAt=nil, got %v", unlimitedShare.ExpiresAt)
+	}
+	var grant proto.ShareGrantInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares/redeem", granteeAuth.AccessToken, proto.RedeemShareRequest{
+		Code: unlimitedShare.Code,
+	}, &grant); st != http.StatusOK {
+		t.Fatalf("redeem unlimited share: %d", st)
+	}
+	if grant.ExpiresAt != nil {
+		t.Fatalf("expected underlying grant ExpiresAt=nil, got %v", grant.ExpiresAt)
+	}
+	now := time.Now().UTC()
+	verified, err := proto.VerifyGrantTicket(grant.GrantTicket, serverPub, now)
+	if err != nil {
+		t.Fatalf("VerifyGrantTicket: %v", err)
+	}
+	if verified.ExpiresAt <= 0 {
+		t.Fatalf("SECURITY FAILURE: fresh GrantTicket issued with non-positive ExpiresAt=%d", verified.ExpiresAt)
+	}
+	ttl := time.Duration(verified.ExpiresAt-verified.IssuedAt) * time.Second
+	if ttl != proto.DefaultGrantTicketTTL || ttl > proto.MaxGrantTicketTTL {
+		t.Fatalf("expected default finite TTL %v (<= %v), got %v", proto.DefaultGrantTicketTTL, proto.MaxGrantTicketTTL, ttl)
+	}
+	// Expired check on offline verification after TTL elapses.
+	if _, err := proto.VerifyGrantTicket(grant.GrantTicket, serverPub, time.Unix(verified.ExpiresAt, 0)); err == nil {
+		t.Fatal("SECURITY FAILURE: expired GrantTicket passed offline VerifyGrantTicket")
+	}
+
+	// 2. Direct signing TTL policy: config > 24h is hard-capped at 24h; shorter grant.ExpiresAt wins; longer is capped; past fails.
+	baseNow := time.Unix(1750000000, 0).UTC()
+	sampleGrant := &ShareGrantModel{
+		ID:            "g-cap-test",
+		ShareCodeID:   "s-cap-test",
+		NodeID:        ownerNode.ID,
+		OwnerUserID:   ownerAuth.User.ID,
+		GranteeUserID: granteeAuth.User.ID,
+		ExpiresAt:     nil,
+	}
+	prevTTL := env.srv.cfg.GrantTicketTTL
+	t.Cleanup(func() { env.srv.cfg.GrantTicketTTL = prevTTL })
+	env.srv.cfg.GrantTicketTTL = 72 * time.Hour
+
+	cappedTok, err := env.srv.signGrantTicketForGrant(sampleGrant, []string{granteeNode.PublicKey}, baseNow)
+	if err != nil {
+		t.Fatalf("signGrantTicketForGrant capped: %v", err)
+	}
+	cappedPayload, err := proto.VerifyGrantTicket(cappedTok, serverPub, baseNow)
+	if err != nil {
+		t.Fatalf("verify capped ticket: %v", err)
+	}
+	if got := time.Duration(cappedPayload.ExpiresAt-cappedPayload.IssuedAt) * time.Second; got != proto.MaxGrantTicketTTL {
+		t.Fatalf("expected TTL hard-capped at %v, got %v", proto.MaxGrantTicketTTL, got)
+	}
+
+	env.srv.cfg.GrantTicketTTL = proto.DefaultGrantTicketTTL
+	shortExp := baseNow.Add(30 * time.Minute)
+	sampleGrant.ExpiresAt = &shortExp
+	shortTok, err := env.srv.signGrantTicketForGrant(sampleGrant, []string{granteeNode.PublicKey}, baseNow)
+	if err != nil {
+		t.Fatalf("signGrantTicketForGrant short: %v", err)
+	}
+	shortPayload, err := proto.VerifyGrantTicket(shortTok, serverPub, baseNow)
+	if err != nil {
+		t.Fatalf("verify short ticket: %v", err)
+	}
+	if shortPayload.ExpiresAt != shortExp.Unix() {
+		t.Fatalf("expected shorter grant.ExpiresAt %d, got %d", shortExp.Unix(), shortPayload.ExpiresAt)
+	}
+
+	longExp := baseNow.Add(7 * 24 * time.Hour)
+	sampleGrant.ExpiresAt = &longExp
+	longTok, err := env.srv.signGrantTicketForGrant(sampleGrant, []string{granteeNode.PublicKey}, baseNow)
+	if err != nil {
+		t.Fatalf("signGrantTicketForGrant long: %v", err)
+	}
+	longPayload, err := proto.VerifyGrantTicket(longTok, serverPub, baseNow)
+	if err != nil {
+		t.Fatalf("verify long ticket: %v", err)
+	}
+	if got := time.Duration(longPayload.ExpiresAt-longPayload.IssuedAt) * time.Second; got != proto.DefaultGrantTicketTTL {
+		t.Fatalf("expected 7d grant ticket capped at %v, got %v", proto.DefaultGrantTicketTTL, got)
+	}
+
+	pastExp := baseNow.Add(-time.Second)
+	sampleGrant.ExpiresAt = &pastExp
+	if _, err := env.srv.signGrantTicketForGrant(sampleGrant, []string{granteeNode.PublicKey}, baseNow); err == nil {
+		t.Fatal("expected error signing GrantTicket for already-expired grant")
+	}
+
+	// 3. Revoke grant + share while owner's node is OFFLINE; reconnecting /ws/signal peers_snapshot MUST carry them.
+	if st := env.doJSON(http.MethodPost, "/api/v1/grants/"+grant.ID+"/revoke", ownerAuth.AccessToken, nil, nil); st != http.StatusOK {
+		t.Fatalf("revoke grant: %d", st)
+	}
+	var shareOnly proto.ShareCodeInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares", ownerAuth.AccessToken, proto.CreateShareRequest{
+		NodeID:           ownerNode.ID,
+		AllowHostMetrics: true,
+	}, &shareOnly); st != http.StatusOK {
+		t.Fatalf("create second share: %d", st)
+	}
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares/"+shareOnly.ID+"/revoke", ownerAuth.AccessToken, nil, nil); st != http.StatusOK {
+		t.Fatalf("revoke second share: %d", st)
+	}
+
+	ownerWS, _, err := env.wsDialer.Dial(
+		fmt.Sprintf("%s/ws/signal?token=%s&nodeId=%s", env.wsBase, ownerAuth.AccessToken, ownerNode.ID), nil)
+	if err != nil {
+		t.Fatalf("dial owner signal ws: %v", err)
+	}
+	defer ownerWS.Close()
+	_ = ownerWS.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var snap proto.SignalEnvelope
+	if err := ownerWS.ReadJSON(&snap); err != nil || snap.Type != "peers_snapshot" {
+		t.Fatalf("expected initial peers_snapshot, got err=%v env=%+v", err, snap)
+	}
+	foundGrant := false
+	for _, rec := range snap.RevokedGrants {
+		if rec.ID == grant.ID && rec.ExpiresAt > time.Now().Unix() {
+			foundGrant = true
+		}
+	}
+	if !foundGrant {
+		t.Fatalf("expected revoked grant %s with future expiresAt in peers_snapshot, got %+v", grant.ID, snap.RevokedGrants)
+	}
+	foundShare := false
+	for _, rec := range snap.RevokedShares {
+		if rec.ID == shareOnly.ID && rec.ExpiresAt > time.Now().Unix() {
+			foundShare = true
+		}
+	}
+	if !foundShare {
+		t.Fatalf("expected revoked share %s with future expiresAt in peers_snapshot, got %+v", shareOnly.ID, snap.RevokedShares)
+	}
+}

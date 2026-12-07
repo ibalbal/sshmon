@@ -623,13 +623,38 @@ func (s *Server) getUserNodePubKeys(userID string) []string {
 	return pks
 }
 
+func (s *Server) effectiveGrantTicketTTL() time.Duration {
+	ttl := s.cfg.GrantTicketTTL
+	if ttl <= 0 {
+		return proto.DefaultGrantTicketTTL
+	}
+	if ttl > proto.MaxGrantTicketTTL {
+		return proto.MaxGrantTicketTTL
+	}
+	return ttl
+}
+
 func (s *Server) signGrantTicketForGrant(grant *ShareGrantModel, pubKeys []string, now time.Time) (string, error) {
+	if grant == nil {
+		return "", errors.New("grant is required")
+	}
 	if pubKeys == nil {
 		pubKeys = []string{}
 	}
-	var expUnix int64
+	nowUTC := now.UTC()
+	expTime := nowUTC.Add(s.effectiveGrantTicketTTL())
 	if grant.ExpiresAt != nil {
-		expUnix = grant.ExpiresAt.Unix()
+		grantExp := grant.ExpiresAt.UTC()
+		if !nowUTC.Before(grantExp) {
+			return "", errors.New("grant has expired")
+		}
+		if grantExp.Before(expTime) {
+			expTime = grantExp
+		}
+	}
+	expUnix := expTime.Unix()
+	if expUnix <= nowUTC.Unix() {
+		return "", errors.New("grant has expired")
 	}
 	payload := proto.GrantTicketPayload{
 		GrantID:            grant.ID,
@@ -646,7 +671,7 @@ func (s *Server) signGrantTicketForGrant(grant *ShareGrantModel, pubKeys []strin
 		LocalForwardPorts:  grant.LocalForwardPorts(),
 		SubnetPolicy:       grant.SubnetPolicy(),
 		MaxSessions:        grant.MaxSessions,
-		IssuedAt:           now.Unix(),
+		IssuedAt:           nowUTC.Unix(),
 		ExpiresAt:          expUnix,
 	}
 	return proto.SignGrantTicket(payload, s.serverPrivKey)
@@ -871,11 +896,66 @@ func (s *Server) effectiveRequireNodeApproval(user *UserModel) bool {
 	return user != nil && user.RequireNodeApproval
 }
 
+func (s *Server) buildRevocationsForNode(nodeID string, now time.Time) ([]proto.RevocationRecord, []proto.RevocationRecord) {
+	if strings.TrimSpace(nodeID) == "" {
+		return nil, nil
+	}
+	const maxSnapshotRevocations = 1024
+	nowUTC := now.UTC()
+	nowUnix := nowUTC.Unix()
+	cutoff := nowUTC.Add(-(proto.MaxGrantTicketTTL + proto.GrantTicketRevocationSkew))
+
+	var revokedGrantRows []ShareGrantModel
+	_ = s.db.Select("id, revoked_at, expires_at").
+		Where("node_id = ? AND revoked_at IS NOT NULL AND revoked_at >= ?", nodeID, cutoff).
+		Order("revoked_at DESC").
+		Limit(maxSnapshotRevocations).
+		Find(&revokedGrantRows).Error
+	var grants []proto.RevocationRecord
+	for _, g := range revokedGrantRows {
+		if g.RevokedAt == nil || strings.TrimSpace(g.ID) == "" {
+			continue
+		}
+		expUnix := proto.RevocationExpiryUnix(*g.RevokedAt, g.ExpiresAt)
+		if expUnix > 0 && nowUnix > expUnix {
+			continue
+		}
+		grants = append(grants, proto.RevocationRecord{
+			ID:        g.ID,
+			ExpiresAt: expUnix,
+		})
+	}
+
+	var revokedShareRows []ShareCodeModel
+	_ = s.db.Select("id, revoked_at, expires_at").
+		Where("node_id = ? AND revoked_at IS NOT NULL AND revoked_at >= ?", nodeID, cutoff).
+		Order("revoked_at DESC").
+		Limit(maxSnapshotRevocations).
+		Find(&revokedShareRows).Error
+	var shares []proto.RevocationRecord
+	for _, sc := range revokedShareRows {
+		if sc.RevokedAt == nil || strings.TrimSpace(sc.ID) == "" {
+			continue
+		}
+		expUnix := proto.RevocationExpiryUnix(*sc.RevokedAt, sc.ExpiresAt)
+		if expUnix > 0 && nowUnix > expUnix {
+			continue
+		}
+		shares = append(shares, proto.RevocationRecord{
+			ID:        sc.ID,
+			ExpiresAt: expUnix,
+		})
+	}
+
+	return grants, shares
+}
+
 func (s *Server) buildPeersSnapshotEnvelope(nodeID, ownerUserID string, pendingApproval bool, now time.Time) proto.SignalEnvelope {
 	peers := []proto.NodeInfo{}
 	var udpRelayPort int
 	var udpRelayToken string
 	var relayRegions []proto.RelayRegion
+	revokedGrants, revokedShares := s.buildRevocationsForNode(nodeID, now)
 	if !pendingApproval {
 		peers = s.buildAuthorizedNodesForUser(ownerUserID, nodeID, false)
 		relayRegions = s.EffectiveRelayRegions()
@@ -891,6 +971,8 @@ func (s *Server) buildPeersSnapshotEnvelope(nodeID, ownerUserID string, pendingA
 		Type:          "peers_snapshot",
 		ToNodeID:      nodeID,
 		Peers:         peers,
+		RevokedGrants: revokedGrants,
+		RevokedShares: revokedShares,
 		UDPRelayPort:  udpRelayPort,
 		UDPRelayToken: udpRelayToken,
 		RelayRegions:  relayRegions,

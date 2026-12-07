@@ -326,13 +326,13 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 
 	case proto.StreamPeerPTY:
 		if sanitizePTYSessionID(req.SessionID) != "" {
-			d.servePersistentInboundPTY(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+			d.servePersistentInboundPTY(streamCtx, bs, cancelStream, callerPub, req, ticketPayload, linkType)
 		} else {
-			d.serveInboundPTY(streamCtx, bs, req, linkType)
+			d.serveInboundPTY(streamCtx, bs, cancelStream, req, linkType)
 		}
 
 	case proto.StreamPeerSFTP:
-		d.serveInboundSFTP(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+		d.serveInboundSFTP(streamCtx, bs, cancelStream, callerPub, req, ticketPayload, linkType)
 
 	case proto.StreamHostSSH:
 		d.serveInboundHostSSH(streamCtx, bs, cancelStream, callerPub, req, ticketPayload, linkType)
@@ -495,7 +495,10 @@ func checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind
 	return nil
 }
 
-func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req proto.StreamOpenRequest, linkType proto.LinkType) {
+func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, cancelStream context.CancelFunc, req proto.StreamOpenRequest, linkType proto.LinkType) {
+	regID := d.registerHostPTYStream(cancelStream)
+	defer d.unregisterHostPTYStream(regID)
+
 	cols := req.Cols
 	rows := req.Rows
 	if cols == 0 {
@@ -509,6 +512,14 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, req pr
 	ptyH, err := startPTY(cols, rows, termEnv)
 	if err != nil {
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: fmt.Sprintf("start pty: %v", err), LinkType: linkType})
+		_ = bs.Close()
+		return
+	}
+	if ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
+		ptyH.Terminate()
+		_ = ptyH.Close()
+		_ = ptyH.Wait()
+		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: "host PTY shell disabled by target node self-policy", LinkType: linkType})
 		_ = bs.Close()
 		return
 	}

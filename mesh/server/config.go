@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"sshmon/mesh/proto"
 )
@@ -29,8 +30,9 @@ type Config struct {
 	PublicServerURL     string
 	TrustedProxies      []string // CIDR or IP list from SSHMON_TRUSTED_PROXIES; empty = trust none
 	AllowedOrigins      []string // Extra allowed browser origins (e.g. https://sshmon.com) from SSHMON_ALLOWED_ORIGINS
-	MinPasswordLength   int      // Default 8 characters
-	RequireNodeApproval bool     // Opt-in quarantine for subsequent new devices (SSHMON_REQUIRE_NODE_APPROVAL=1); default false
+	MinPasswordLength   int           // Default 8 characters
+	RequireNodeApproval bool          // Opt-in quarantine for subsequent new devices (SSHMON_REQUIRE_NODE_APPROVAL=1); default false
+	GrantTicketTTL      time.Duration // Finite short TTL for signed offline GrantTickets (default 12h, hard cap 24h)
 }
 
 // DefaultConfig returns production-ready defaults controllable by environment variables.
@@ -55,6 +57,7 @@ func DefaultConfig() Config {
 		AllowedOrigins:      envCSV("SSHMON_ALLOWED_ORIGINS"),
 		MinPasswordLength:   envIntOrDefault("SSHMON_MIN_PASSWORD_LEN", defaultMinPasswordLength),
 		RequireNodeApproval: envBoolOrDefault("SSHMON_REQUIRE_NODE_APPROVAL", false),
+		GrantTicketTTL:      proto.DefaultGrantTicketTTL,
 	}
 }
 

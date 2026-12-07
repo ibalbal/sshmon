@@ -485,6 +485,7 @@ func (s *managedPTYSession) terminate() {
 		s.exitedTimer = nil
 	}
 	active := s.active
+	exited := s.exited
 	s.active = nil
 	s.broadcastLocked()
 	s.notifyReaderSpaceLocked()
@@ -495,6 +496,14 @@ func (s *managedPTYSession) terminate() {
 			active.cancel()
 		}
 		if active.stream != nil {
+			if bs, ok := active.stream.(*BufferedStream); ok {
+				if exited {
+					bs.CancelRead(0)
+				} else {
+					bs.CancelRead(quicErrRevoked)
+					bs.CancelWrite(quicErrRevoked)
+				}
+			}
 			_ = active.stream.Close()
 		}
 	}
@@ -721,6 +730,7 @@ func (s *managedPTYSession) detach(att *ptyAttachment) {
 func (d *Daemon) servePersistentInboundPTY(
 	ctx context.Context,
 	bs *BufferedStream,
+	cancelStream context.CancelFunc,
 	callerPub ed25519.PublicKey,
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
@@ -728,7 +738,7 @@ func (d *Daemon) servePersistentInboundPTY(
 ) {
 	sessionID := sanitizePTYSessionID(req.SessionID)
 	if sessionID == "" {
-		d.serveInboundPTY(ctx, bs, req, linkType)
+		d.serveInboundPTY(ctx, bs, cancelStream, req, linkType)
 		return
 	}
 
@@ -753,6 +763,17 @@ func (d *Daemon) servePersistentInboundPTY(
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
 			OK:       false,
 			Error:    err.Error(),
+			LinkType: linkType,
+		})
+		_ = bs.Close()
+		return
+	}
+	// Close the TOCTOU window if AllowHostPTY was disabled while the PTY was being started.
+	if ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
+		d.ptyManager.TerminateSession(sessionID)
+		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
+			OK:       false,
+			Error:    "host PTY shell disabled by target node self-policy",
 			LinkType: linkType,
 		})
 		_ = bs.Close()

@@ -279,10 +279,12 @@ type Daemon struct {
 	directUpgradeSubs map[string][]chan struct{}
 
 	aclMu            sync.Mutex
+	revocationSaveMu sync.Mutex // lock order: revocationSaveMu -> aclMu (released before disk I/O)
 	nextStreamSeq    uint64
-	revokedGrants    map[string]bool
-	revokedShares    map[string]bool
+	revokedGrants    map[string]persistedRevocationEntry
+	revokedShares    map[string]persistedRevocationEntry
 	grantStreams     map[uint64]*activeGrantStream
+	hostPTYStreams   map[uint64]context.CancelFunc
 	hostSSHStreams   map[uint64]context.CancelFunc
 	localPortStreams map[uint64]activeLocalPortStream
 	ptyManager       *ptySessionManager
@@ -369,6 +371,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	netPrefs := loadNetPreferences(cfg.StateDir)
+	revokedGrants, revokedShares := loadRevocations(cfg.StateDir, time.Now())
 	d := &Daemon{
 		cfg:                 cfg,
 		metricsInterval:     cfg.MetricsInterval,
@@ -398,9 +401,10 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		dialLocks:           make(map[string]*sync.Mutex),
 		upgradingPeers:      make(map[string]*directUpgradeFlight),
 		directUpgradeSubs:   make(map[string][]chan struct{}),
-		revokedGrants:       make(map[string]bool),
-		revokedShares:       make(map[string]bool),
+		revokedGrants:       revokedGrants,
+		revokedShares:       revokedShares,
 		grantStreams:        make(map[uint64]*activeGrantStream),
+		hostPTYStreams:      make(map[uint64]context.CancelFunc),
 		hostSSHStreams:      make(map[uint64]context.CancelFunc),
 		localPortStreams:    make(map[uint64]activeLocalPortStream),
 		ptyManager:          newPTYSessionManager(),
@@ -604,6 +608,7 @@ func (d *Daemon) Close() error {
 		if d.resumableManager != nil {
 			d.resumableManager.CloseAll()
 		}
+		d.terminateAllHostPTYStreams()
 		d.terminateAllHostSSHStreams()
 		d.terminateLocalPortStreams(true, nil)
 		if d.sshManager != nil {
@@ -743,7 +748,6 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 	}
 	d.stateMu.Lock()
 	wasMetrics := d.identity.SelfPolicy.AllowHostMetrics
-	wasPTY := d.identity.SelfPolicy.AllowHostPTY
 	wasHostSSH := d.identity.SelfPolicy.AllowHostSSH
 	wasLocalFwd := d.identity.SelfPolicy.AllowLocalForwards
 	wasConnector := d.identity.SelfPolicy.ActAsConnector
@@ -768,13 +772,22 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 			d.resumableManager.TerminateDisallowedLocalPorts(policy.LocalForwardPorts)
 		}
 	}
-	if wasPTY && !policy.AllowHostPTY && d.resumableManager != nil {
-		d.resumableManager.TerminateByKind(proto.StreamPeerSFTP)
+	if !policy.AllowHostPTY {
+		d.terminateAllHostPTYStreams()
+		if d.ptyManager != nil {
+			d.ptyManager.CloseAll()
+		}
+		if d.resumableManager != nil {
+			d.resumableManager.TerminateByKind(proto.StreamPeerSFTP)
+		}
 	}
 	if wasConnector && (!policy.ActAsConnector || policy.SubnetPolicy.Mode == proto.SubnetNone) && d.resumableManager != nil {
 		d.resumableManager.TerminateByKind(proto.StreamSubnetTCP)
 	}
-	saveErr := saveIdentity(d.cfg.StateDir, &idCopy)
+	var saveErr error
+	if strings.TrimSpace(d.cfg.StateDir) != "" {
+		saveErr = saveIdentity(d.cfg.StateDir, &idCopy)
+	}
 	if !wasMetrics && policy.AllowHostMetrics {
 		d.wakeSignalMetricsLoop()
 	}
@@ -1243,15 +1256,67 @@ func (d *Daemon) verifyInboundHandshakeCaller(pub ed25519.PublicKey, _ *x509.Cer
 	return errors.New("unrecognized peer Ed25519 public key")
 }
 
+func (d *Daemon) registerHostPTYStream(cancel context.CancelFunc) uint64 {
+	d.aclMu.Lock()
+	defer d.aclMu.Unlock()
+	d.nextStreamSeq++
+	id := d.nextStreamSeq
+	if d.hostPTYStreams == nil {
+		d.hostPTYStreams = make(map[uint64]context.CancelFunc)
+	}
+	d.hostPTYStreams[id] = cancel
+	return id
+}
+
+func (d *Daemon) unregisterHostPTYStream(id uint64) {
+	d.aclMu.Lock()
+	delete(d.hostPTYStreams, id)
+	d.aclMu.Unlock()
+}
+
+func (d *Daemon) terminateAllHostPTYStreams() {
+	d.aclMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(d.hostPTYStreams))
+	for id, fn := range d.hostPTYStreams {
+		if fn != nil {
+			cancels = append(cancels, fn)
+		}
+		delete(d.hostPTYStreams, id)
+	}
+	d.aclMu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+}
+
+func (d *Daemon) persistRevocations() {
+	if strings.TrimSpace(d.cfg.StateDir) == "" {
+		return
+	}
+	d.revocationSaveMu.Lock()
+	defer d.revocationSaveMu.Unlock()
+
+	d.aclMu.Lock()
+	snap := snapshotRevocationsLocked(d.revokedGrants, d.revokedShares)
+	d.aclMu.Unlock()
+
+	_ = saveRevocations(d.cfg.StateDir, snap)
+}
+
 func (d *Daemon) registerGrantStream(payload *proto.GrantTicketPayload, stream quic.Stream, cancel context.CancelFunc) (*activeGrantStream, error) {
+	nowUnix := time.Now().Unix()
 	d.aclMu.Lock()
 	defer d.aclMu.Unlock()
 
-	if payload.GrantID != "" && d.revokedGrants[payload.GrantID] {
-		return nil, errors.New("grant has been revoked")
+	if payload.GrantID != "" {
+		if entry, ok := d.revokedGrants[payload.GrantID]; ok && (entry.ExpiresAt == 0 || nowUnix <= entry.ExpiresAt) {
+			return nil, errors.New("grant has been revoked")
+		}
 	}
-	if payload.ShareCodeID != "" && d.revokedShares[payload.ShareCodeID] {
-		return nil, errors.New("share code has been revoked")
+	if payload.ShareCodeID != "" {
+		if entry, ok := d.revokedShares[payload.ShareCodeID]; ok && (entry.ExpiresAt == 0 || nowUnix <= entry.ExpiresAt) {
+			return nil, errors.New("share code has been revoked")
+		}
 	}
 	if payload.MaxSessions > 0 && payload.GrantID != "" {
 		active := 0
@@ -1273,6 +1338,9 @@ func (d *Daemon) registerGrantStream(payload *proto.GrantTicketPayload, stream q
 		cancel:  cancel,
 		stream:  stream,
 	}
+	if d.grantStreams == nil {
+		d.grantStreams = make(map[uint64]*activeGrantStream)
+	}
 	d.grantStreams[reg.id] = reg
 	return reg, nil
 }
@@ -1283,16 +1351,43 @@ func (d *Daemon) unregisterGrantStream(id uint64) {
 	d.aclMu.Unlock()
 }
 
-// RevokeGrantOrShare records revocation locally and immediately force-closes any active QUIC streams using it.
+// RevokeGrantOrShare records revocation locally (persisted atomically to revocations.json when StateDir is set)
+// and immediately force-closes any active QUIC streams, PTY sessions, and resumable streams using it.
 func (d *Daemon) RevokeGrantOrShare(grantID, shareID string) int {
+	return d.revokeGrantOrShareWithExpiry(grantID, shareID, 0)
+}
+
+func (d *Daemon) revokeGrantOrShareWithExpiry(grantID, shareID string, expiresAt int64) int {
+	grantID = strings.TrimSpace(grantID)
+	shareID = strings.TrimSpace(shareID)
 	var toKill []*activeGrantStream
+	nowUnix := time.Now().Unix()
+	changed := false
 
 	d.aclMu.Lock()
-	if grantID != "" {
-		d.revokedGrants[grantID] = true
+	if d.revokedGrants == nil {
+		d.revokedGrants = make(map[string]persistedRevocationEntry)
 	}
-	if shareID != "" {
-		d.revokedShares[shareID] = true
+	if d.revokedShares == nil {
+		d.revokedShares = make(map[string]persistedRevocationEntry)
+	}
+	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
+	}
+	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
+	}
+	if grantID != "" && mergeRevocationEntryLocked(d.revokedGrants, grantID, nowUnix, expiresAt) {
+		changed = true
+	}
+	if shareID != "" && mergeRevocationEntryLocked(d.revokedShares, shareID, nowUnix, expiresAt) {
+		changed = true
+	}
+	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
+	}
+	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
 	}
 	for id, gs := range d.grantStreams {
 		if (grantID != "" && gs.grantID == grantID) || (shareID != "" && gs.shareID == shareID) {
@@ -1320,6 +1415,10 @@ func (d *Daemon) RevokeGrantOrShare(grantID, shareID string) int {
 		d.resumableManager.RevokeByGrantOrShare(grantID, shareID)
 	}
 
+	if changed {
+		d.persistRevocations()
+	}
+
 	// If we were the grantee of this revoked grant, prune it from local peer directory as well
 	if grantID != "" {
 		d.stateMu.Lock()
@@ -1333,6 +1432,113 @@ func (d *Daemon) RevokeGrantOrShare(grantID, shareID string) int {
 	}
 
 	return len(toKill)
+}
+
+// ReconcileRevocations merges revoked grant and share records delivered via /ws/signal
+// peers_snapshot or HTTP directory sync, terminates any matching active sessions, prunes
+// expired entries, and atomically persists revocations.json when the store changes.
+func (d *Daemon) ReconcileRevocations(grants, shares []proto.RevocationRecord) {
+	nowUnix := time.Now().Unix()
+	changed := false
+	var toKill []*activeGrantStream
+	activeGrantIDs := make([]string, 0, len(grants))
+	activeShareIDs := make([]string, 0, len(shares))
+
+	d.aclMu.Lock()
+	if d.revokedGrants == nil {
+		d.revokedGrants = make(map[string]persistedRevocationEntry)
+	}
+	if d.revokedShares == nil {
+		d.revokedShares = make(map[string]persistedRevocationEntry)
+	}
+	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
+	}
+	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
+	}
+	for _, rec := range grants {
+		id := strings.TrimSpace(rec.ID)
+		if id == "" || (rec.ExpiresAt > 0 && nowUnix > rec.ExpiresAt) {
+			continue
+		}
+		activeGrantIDs = append(activeGrantIDs, id)
+		if mergeRevocationEntryLocked(d.revokedGrants, id, nowUnix, rec.ExpiresAt) {
+			changed = true
+		}
+	}
+	for _, rec := range shares {
+		id := strings.TrimSpace(rec.ID)
+		if id == "" || (rec.ExpiresAt > 0 && nowUnix > rec.ExpiresAt) {
+			continue
+		}
+		activeShareIDs = append(activeShareIDs, id)
+		if mergeRevocationEntryLocked(d.revokedShares, id, nowUnix, rec.ExpiresAt) {
+			changed = true
+		}
+	}
+	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
+	}
+	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
+		changed = true
+	}
+	for id, gs := range d.grantStreams {
+		killGrant := gs.grantID != "" && func() bool {
+			e, ok := d.revokedGrants[gs.grantID]
+			return ok && (e.ExpiresAt == 0 || nowUnix <= e.ExpiresAt)
+		}()
+		killShare := gs.shareID != "" && func() bool {
+			e, ok := d.revokedShares[gs.shareID]
+			return ok && (e.ExpiresAt == 0 || nowUnix <= e.ExpiresAt)
+		}()
+		if killGrant || killShare {
+			toKill = append(toKill, gs)
+			delete(d.grantStreams, id)
+		}
+	}
+	d.aclMu.Unlock()
+
+	for _, gs := range toKill {
+		if gs.cancel != nil {
+			gs.cancel()
+		}
+		if gs.stream != nil {
+			gs.stream.CancelRead(quicErrRevoked)
+			gs.stream.CancelWrite(quicErrRevoked)
+			_ = gs.stream.Close()
+		}
+	}
+	for _, gid := range activeGrantIDs {
+		if d.ptyManager != nil {
+			d.ptyManager.RevokeByGrantOrShare(gid, "")
+		}
+		if d.resumableManager != nil {
+			d.resumableManager.RevokeByGrantOrShare(gid, "")
+		}
+	}
+	for _, sid := range activeShareIDs {
+		if d.ptyManager != nil {
+			d.ptyManager.RevokeByGrantOrShare("", sid)
+		}
+		if d.resumableManager != nil {
+			d.resumableManager.RevokeByGrantOrShare("", sid)
+		}
+	}
+	if changed {
+		d.persistRevocations()
+	}
+}
+
+func (d *Daemon) hasSharedPeerTicketNeedingRefresh(now time.Time, lead time.Duration) bool {
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	for _, p := range d.peers {
+		if p.IsSharedWithMe && p.GrantTicket != "" && proto.GrantTicketNeedsRefresh(p.GrantTicket, now, lead) {
+			return true
+		}
+	}
+	return false
 }
 
 // ============================================================================
@@ -1548,6 +1754,17 @@ func (d *Daemon) openRawPeerStream(ctx context.Context, peerID string, req proto
 		return nil, proto.StreamOpenResponse{}, errors.New("该设备正在等待机主审批放行，暂不可建立数据连接")
 	}
 	if peer.IsSharedWithMe && req.GrantTicket == "" && peer.GrantTicket != "" {
+		if d.signalConnected.Load() && proto.GrantTicketNeedsRefresh(peer.GrantTicket, time.Now(), proto.GrantTicketRefreshLeadTime) {
+			refreshCtx, cancelRefresh := context.WithTimeout(ctx, 5*time.Second)
+			if rerr := d.refreshDirectoryFromServer(refreshCtx); rerr == nil {
+				d.stateMu.RLock()
+				if updated, exists := d.peers[peerID]; exists {
+					peer = updated
+				}
+				d.stateMu.RUnlock()
+			}
+			cancelRefresh()
+		}
 		req.GrantTicket = peer.GrantTicket
 	}
 
@@ -3152,11 +3369,22 @@ func (d *Daemon) runNATKeepaliveLoop() {
 	defer stunTicker.Stop()
 	pmTicker := time.NewTicker(portMapRenewInterval)
 	defer pmTicker.Stop()
+	grantTicker := time.NewTicker(15 * time.Minute)
+	defer grantTicker.Stop()
 
 	for {
 		select {
 		case <-d.ctx.Done():
 			return
+		case <-grantTicker.C:
+			if !d.signalConnected.Load() {
+				continue
+			}
+			if d.hasSharedPeerTicketNeedingRefresh(time.Now(), proto.GrantTicketRefreshLeadTime) {
+				rCtx, cancel := context.WithTimeout(d.ctx, 10*time.Second)
+				_ = d.refreshDirectoryFromServer(rCtx)
+				cancel()
+			}
 		case <-pmTicker.C:
 			d.stateMu.RLock()
 			srvURL := d.session.ServerURL
@@ -3562,6 +3790,27 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 		}
 	}
 	d.stateMu.Unlock()
+	var snapshotRevokedGrants, snapshotRevokedShares []proto.RevocationRecord
+	nowUnix := time.Now().UTC().Unix()
+	for _, sc := range sharesResp.Created {
+		if sc.NodeID == selfID && sc.RevokedAt != nil && strings.TrimSpace(sc.ID) != "" {
+			expUnix := proto.RevocationExpiryUnix(*sc.RevokedAt, sc.ExpiresAt)
+			if expUnix == 0 || nowUnix <= expUnix {
+				snapshotRevokedShares = append(snapshotRevokedShares, proto.RevocationRecord{ID: sc.ID, ExpiresAt: expUnix})
+			}
+		}
+	}
+	for _, g := range sharesResp.GrantsGiven {
+		if g.NodeID == selfID && g.RevokedAt != nil && strings.TrimSpace(g.ID) != "" {
+			expUnix := proto.RevocationExpiryUnix(*g.RevokedAt, g.ExpiresAt)
+			if expUnix == 0 || nowUnix <= expUnix {
+				snapshotRevokedGrants = append(snapshotRevokedGrants, proto.RevocationRecord{ID: g.ID, ExpiresAt: expUnix})
+			}
+		}
+	}
+	if len(snapshotRevokedGrants) > 0 || len(snapshotRevokedShares) > 0 {
+		d.ReconcileRevocations(snapshotRevokedGrants, snapshotRevokedShares)
+	}
 	for _, rid := range removedIDs {
 		d.closePeerConnImmediate(rid)
 	}
@@ -4023,6 +4272,9 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 			}
 		}
 		d.stateMu.Unlock()
+		if len(env.RevokedGrants) > 0 || len(env.RevokedShares) > 0 {
+			d.ReconcileRevocations(env.RevokedGrants, env.RevokedShares)
+		}
 		for _, rid := range removedIDs {
 			d.closePeerConnImmediate(rid)
 		}

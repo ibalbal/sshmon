@@ -42,6 +42,58 @@ func TestGrantTicketSignAndVerify(t *testing.T) {
 	if _, err := VerifyGrantTicket(ticket, pub, now.Add(2*time.Hour)); err == nil {
 		t.Fatal("expected expired ticket error")
 	}
+	if _, err := VerifyGrantTicket(ticket, pub, now.Add(time.Hour)); err == nil {
+		t.Fatal("expected ticket at exact expiry timestamp to be rejected")
+	}
+
+	// Zero or negative ExpiresAt MUST be rejected (no eternal tickets allowed).
+	for _, badExp := range []int64{0, -1, -3600} {
+		badPayload := payload
+		badPayload.ExpiresAt = badExp
+		badTicket, serr := SignGrantTicket(badPayload, priv)
+		if serr != nil {
+			t.Fatalf("SignGrantTicket(exp=%d): %v", badExp, serr)
+		}
+		if _, verr := VerifyGrantTicket(badTicket, pub, now); verr == nil {
+			t.Fatalf("expected VerifyGrantTicket to reject ExpiresAt=%d", badExp)
+		}
+		if !GrantTicketNeedsRefresh(badTicket, now, GrantTicketRefreshLeadTime) {
+			t.Fatalf("expected GrantTicketNeedsRefresh=true for ExpiresAt=%d", badExp)
+		}
+	}
+
+	// Proactive refresh trigger: fresh 12h ticket does not need refresh, <2h remaining does.
+	freshPayload := payload
+	freshPayload.ExpiresAt = now.Add(DefaultGrantTicketTTL).Unix()
+	freshTicket, err := SignGrantTicket(freshPayload, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if GrantTicketNeedsRefresh(freshTicket, now, GrantTicketRefreshLeadTime) {
+		t.Fatal("expected fresh 12h ticket not to require immediate refresh")
+	}
+	if !GrantTicketNeedsRefresh(freshTicket, now.Add(DefaultGrantTicketTTL-GrantTicketRefreshLeadTime), GrantTicketRefreshLeadTime) {
+		t.Fatal("expected ticket inside refresh lead window to require refresh")
+	}
+	if GrantTicketNeedsRefresh("", now, GrantTicketRefreshLeadTime) {
+		t.Fatal("empty ticket should not report needs refresh")
+	}
+
+	// RevocationExpiryUnix bounds retention by MaxGrantTicketTTL+skew and earlier grant expiry.
+	revAt := time.Unix(1700000000, 0).UTC()
+	noGrantExp := RevocationExpiryUnix(revAt, nil)
+	wantDefault := revAt.Add(MaxGrantTicketTTL + GrantTicketRevocationSkew).Unix()
+	if noGrantExp != wantDefault {
+		t.Fatalf("expected RevocationExpiryUnix(nil)=%d, got %d", wantDefault, noGrantExp)
+	}
+	shortExp := revAt.Add(2 * time.Hour)
+	if got := RevocationExpiryUnix(revAt, &shortExp); got != shortExp.Add(GrantTicketRevocationSkew).Unix() {
+		t.Fatalf("expected shorter grant expiry to bound revocation horizon, got %d", got)
+	}
+	longExp := revAt.Add(30 * 24 * time.Hour)
+	if got := RevocationExpiryUnix(revAt, &longExp); got != wantDefault {
+		t.Fatalf("expected long grant expiry to be capped at MaxGrantTicketTTL+skew (%d), got %d", wantDefault, got)
+	}
 }
 
 func TestSubnetPolicy(t *testing.T) {

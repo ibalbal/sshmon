@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"sshmon/mesh/proto"
@@ -22,8 +24,23 @@ const (
 	sessionFile      = "session.json"
 	knownPeersFile   = "known_peers.json"
 	netPrefsFile     = "net_prefs.json"
+	revocationsFile  = "revocations.json"
 	controlTokenFile = "control.token"
+
+	revocationsSchemaVersion   = 1
+	maxPersistedRevokedEntries = 4096
 )
+
+type persistedRevocationEntry struct {
+	RevokedAt int64 `json:"revokedAt"`           // Unix seconds when recorded
+	ExpiresAt int64 `json:"expiresAt,omitempty"` // Unix seconds after which tickets cannot verify (0 = unknown)
+}
+
+type persistedRevocations struct {
+	Version int                                 `json:"version"`
+	Grants  map[string]persistedRevocationEntry `json:"grants"`
+	Shares  map[string]persistedRevocationEntry `json:"shares"`
+}
 
 type persistedIdentity struct {
 	NodeID     string               `json:"nodeId"`
@@ -325,4 +342,152 @@ func saveNetPreferences(stateDir string, prefs proto.NetPreferences) error {
 		return err
 	}
 	return WriteSecureFile(filepath.Join(stateDir, netPrefsFile), raw)
+}
+
+func mergeRevocationEntryLocked(m map[string]persistedRevocationEntry, id string, nowUnix, expiresAt int64) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	if expiresAt > 0 && nowUnix > expiresAt {
+		return false
+	}
+	existing, ok := m[id]
+	if !ok {
+		m[id] = persistedRevocationEntry{
+			RevokedAt: nowUnix,
+			ExpiresAt: expiresAt,
+		}
+		return true
+	}
+	if expiresAt > 0 && (existing.ExpiresAt == 0 || expiresAt > existing.ExpiresAt) {
+		existing.ExpiresAt = expiresAt
+		m[id] = existing
+		return true
+	}
+	return false
+}
+
+func pruneRevocationMapLocked(m map[string]persistedRevocationEntry, nowUnix int64, maxEntries int) bool {
+	if len(m) == 0 {
+		return false
+	}
+	changed := false
+	for id, entry := range m {
+		if strings.TrimSpace(id) == "" || (entry.ExpiresAt > 0 && nowUnix > entry.ExpiresAt) {
+			delete(m, id)
+			changed = true
+		}
+	}
+	if maxEntries > 0 && len(m) > maxEntries {
+		type item struct {
+			id        string
+			revokedAt int64
+		}
+		items := make([]item, 0, len(m))
+		for id, entry := range m {
+			items = append(items, item{id: id, revokedAt: entry.RevokedAt})
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].revokedAt != items[j].revokedAt {
+				return items[i].revokedAt < items[j].revokedAt
+			}
+			return items[i].id < items[j].id
+		})
+		drop := len(m) - maxEntries
+		for i := 0; i < drop; i++ {
+			delete(m, items[i].id)
+		}
+		changed = true
+	}
+	return changed
+}
+
+func snapshotRevocationsLocked(grants, shares map[string]persistedRevocationEntry) persistedRevocations {
+	snap := persistedRevocations{
+		Version: revocationsSchemaVersion,
+		Grants:  make(map[string]persistedRevocationEntry, len(grants)),
+		Shares:  make(map[string]persistedRevocationEntry, len(shares)),
+	}
+	for k, v := range grants {
+		snap.Grants[k] = v
+	}
+	for k, v := range shares {
+		snap.Shares[k] = v
+	}
+	return snap
+}
+
+func loadRevocations(stateDir string, now time.Time) (map[string]persistedRevocationEntry, map[string]persistedRevocationEntry) {
+	grants := make(map[string]persistedRevocationEntry)
+	shares := make(map[string]persistedRevocationEntry)
+	if strings.TrimSpace(stateDir) == "" {
+		return grants, shares
+	}
+	path := filepath.Join(stateDir, revocationsFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return grants, shares
+	}
+	_ = secureFilePermissions(path)
+	var stored persistedRevocations
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return grants, shares
+	}
+	nowUnix := now.Unix()
+	pruned := false
+	for id, entry := range stored.Grants {
+		clean := strings.TrimSpace(id)
+		if clean == "" {
+			pruned = true
+			continue
+		}
+		if clean != id {
+			pruned = true
+		}
+		grants[clean] = entry
+	}
+	for id, entry := range stored.Shares {
+		clean := strings.TrimSpace(id)
+		if clean == "" {
+			pruned = true
+			continue
+		}
+		if clean != id {
+			pruned = true
+		}
+		shares[clean] = entry
+	}
+	if pruneRevocationMapLocked(grants, nowUnix, maxPersistedRevokedEntries) {
+		pruned = true
+	}
+	if pruneRevocationMapLocked(shares, nowUnix, maxPersistedRevokedEntries) {
+		pruned = true
+	}
+	if pruned {
+		_ = saveRevocations(stateDir, persistedRevocations{
+			Version: revocationsSchemaVersion,
+			Grants:  grants,
+			Shares:  shares,
+		})
+	}
+	return grants, shares
+}
+
+func saveRevocations(stateDir string, snap persistedRevocations) error {
+	if strings.TrimSpace(stateDir) == "" {
+		return nil
+	}
+	snap.Version = revocationsSchemaVersion
+	if snap.Grants == nil {
+		snap.Grants = map[string]persistedRevocationEntry{}
+	}
+	if snap.Shares == nil {
+		snap.Shares = map[string]persistedRevocationEntry{}
+	}
+	raw, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteSecureFile(filepath.Join(stateDir, revocationsFile), raw)
 }

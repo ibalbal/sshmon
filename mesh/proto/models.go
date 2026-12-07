@@ -555,6 +555,44 @@ type ShareGrantInfo struct {
 	CreatedAt          time.Time    `json:"createdAt"`
 }
 
+// GrantTicket TTL and revocation retention bounds.
+const (
+	// DefaultGrantTicketTTL is the default finite lifetime for newly signed offline GrantTickets.
+	DefaultGrantTicketTTL = 12 * time.Hour
+	// MaxGrantTicketTTL is the hard upper bound for any newly issued GrantTicket lifetime.
+	MaxGrantTicketTTL = 24 * time.Hour
+	// GrantTicketRefreshLeadTime is how far ahead of expiry an online daemon proactively refreshes
+	// shared peer GrantTickets from the coordination server.
+	GrantTicketRefreshLeadTime = 2 * time.Hour
+	// GrantTicketRevocationSkew tolerates modest server/peer clock skew when pruning server-issued
+	// revocation records after MaxGrantTicketTTL has elapsed.
+	GrantTicketRevocationSkew = 1 * time.Hour
+)
+
+// RevocationRecord carries a revoked grant or share ID and an optional Unix-second expiry
+// after which no valid GrantTicket referencing it can verify.
+type RevocationRecord struct {
+	ID        string `json:"id"`
+	ExpiresAt int64  `json:"expiresAt,omitempty"`
+}
+
+// RevocationExpiryUnix returns the Unix-second timestamp after which no valid GrantTicket for a
+// grant/share revoked at revokedAt can still verify (incorporating MaxGrantTicketTTL and
+// GrantTicketRevocationSkew, bounded earlier by grantExpiresAt when non-nil).
+func RevocationExpiryUnix(revokedAt time.Time, grantExpiresAt *time.Time) int64 {
+	if revokedAt.IsZero() {
+		return 0
+	}
+	horizon := revokedAt.UTC().Add(MaxGrantTicketTTL + GrantTicketRevocationSkew)
+	if grantExpiresAt != nil {
+		ge := grantExpiresAt.UTC().Add(GrantTicketRevocationSkew)
+		if ge.Before(horizon) {
+			horizon = ge
+		}
+	}
+	return horizon.Unix()
+}
+
 // GrantTicketPayload is cryptographically signed by sshmon-server's Ed25519 private key
 // and verified locally by the target peer node on every cross-account stream open.
 type GrantTicketPayload struct {
@@ -573,7 +611,7 @@ type GrantTicketPayload struct {
 	SubnetPolicy       SubnetPolicy `json:"sp"`
 	MaxSessions        int          `json:"ms"`
 	IssuedAt           int64        `json:"iat"`
-	ExpiresAt          int64        `json:"exp"` // 0 = no expiry
+	ExpiresAt          int64        `json:"exp"` // Unix seconds; must be > 0 (finite short TTL)
 }
 
 func SignGrantTicket(payload GrantTicketPayload, priv ed25519.PrivateKey) (string, error) {
@@ -583,6 +621,43 @@ func SignGrantTicket(payload GrantTicketPayload, priv ed25519.PrivateKey) (strin
 	}
 	sig := ed25519.Sign(priv, raw)
 	return base64.RawURLEncoding.EncodeToString(raw) + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+// GrantTicketExpiry parses the Unix-second ExpiresAt claim from a GrantTicket without verifying
+// its signature. Intended solely for client-side proactive refresh scheduling; authorization must
+// always call VerifyGrantTicket.
+func GrantTicketExpiry(ticket string) (int64, error) {
+	splitAt := strings.IndexByte(ticket, '.')
+	if splitAt <= 0 || splitAt >= len(ticket)-1 {
+		return 0, errors.New("malformed grant ticket")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(ticket[:splitAt])
+	if err != nil {
+		return 0, fmt.Errorf("decode ticket payload: %w", err)
+	}
+	var payload struct {
+		ExpiresAt int64 `json:"exp"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return 0, fmt.Errorf("unmarshal ticket payload: %w", err)
+	}
+	return payload.ExpiresAt, nil
+}
+
+// GrantTicketNeedsRefresh reports whether ticket is missing a finite expiry, is already expired,
+// or will expire within lead from now.
+func GrantTicketNeedsRefresh(ticket string, now time.Time, lead time.Duration) bool {
+	if strings.TrimSpace(ticket) == "" {
+		return false
+	}
+	exp, err := GrantTicketExpiry(ticket)
+	if err != nil || exp <= 0 {
+		return true
+	}
+	if lead < 0 {
+		lead = 0
+	}
+	return now.Add(lead).Unix() >= exp
 }
 
 func VerifyGrantTicket(ticket string, pub ed25519.PublicKey, now time.Time) (*GrantTicketPayload, error) {
@@ -614,7 +689,10 @@ func VerifyGrantTicket(ticket string, pub ed25519.PublicKey, now time.Time) (*Gr
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, fmt.Errorf("unmarshal ticket payload: %w", err)
 	}
-	if payload.ExpiresAt > 0 && now.Unix() > payload.ExpiresAt {
+	if payload.ExpiresAt <= 0 {
+		return nil, errors.New("grant ticket missing finite expiry")
+	}
+	if now.Unix() >= payload.ExpiresAt {
 		return nil, errors.New("grant ticket expired")
 	}
 	return &payload, nil
@@ -644,6 +722,8 @@ type SignalEnvelope struct {
 	Node            *NodeInfo           `json:"node,omitempty"`
 	GrantID         string              `json:"grantId,omitempty"`
 	ShareID         string              `json:"shareId,omitempty"`
+	RevokedGrants   []RevocationRecord  `json:"revokedGrants,omitempty"`
+	RevokedShares   []RevocationRecord  `json:"revokedShares,omitempty"`
 	Metrics         *NodeMetricsPayload `json:"metrics,omitempty"`
 	IntervalSeconds int                 `json:"intervalSeconds,omitempty"`
 	UDPRelayPort    int                 `json:"udpRelayPort,omitempty"`

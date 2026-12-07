@@ -72,8 +72,8 @@ func newHandlerOnlyTestDaemon(t *testing.T, upstream http.Handler) *Daemon {
 		dialLocks:           make(map[string]*sync.Mutex),
 		upgradingPeers:      make(map[string]*directUpgradeFlight),
 		directUpgradeSubs:   make(map[string][]chan struct{}),
-		revokedGrants:       make(map[string]bool),
-		revokedShares:       make(map[string]bool),
+		revokedGrants:       make(map[string]persistedRevocationEntry),
+		revokedShares:       make(map[string]persistedRevocationEntry),
 		grantStreams:        make(map[uint64]*activeGrantStream),
 		signalMetricsWakeCh: make(chan struct{}, 1),
 		httpClient: &http.Client{

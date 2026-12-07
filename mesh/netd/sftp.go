@@ -60,11 +60,15 @@ func buildLocalSFTPServerOptions() []sftp.ServerOption {
 func (d *Daemon) serveInboundSFTP(
 	ctx context.Context,
 	bs *BufferedStream,
+	cancelStream context.CancelFunc,
 	callerPub ed25519.PublicKey,
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
 	linkType proto.LinkType,
 ) {
+	regID := d.registerHostPTYStream(cancelStream)
+	defer d.unregisterHostPTYStream(regID)
+
 	sid := sanitizePTYSessionID(req.SessionID)
 	if req.Resumable && sid != "" && d.resumableManager != nil {
 		existing, lerr := d.resumableManager.lookupExisting(sid, proto.StreamPeerSFTP, callerPub)
@@ -110,7 +114,19 @@ func (d *Daemon) serveInboundSFTP(
 			_ = bs.Close()
 			return
 		}
+		if ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
+			d.resumableManager.TerminateByKind(proto.StreamPeerSFTP)
+			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: "host PTY shell disabled by target node self-policy", LinkType: linkType})
+			_ = bs.Close()
+			return
+		}
 		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, linkType)
+		return
+	}
+
+	if ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
+		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: "host PTY shell disabled by target node self-policy", LinkType: linkType})
+		_ = bs.Close()
 		return
 	}
 
