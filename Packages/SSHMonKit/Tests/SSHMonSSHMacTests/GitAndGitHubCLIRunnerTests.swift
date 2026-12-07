@@ -101,15 +101,48 @@ final class GitAndGitHubCLIRunnerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: repo) }
         let runner = GitSourceControlRunner()
 
-        for badRef in ["-u", "--exec=id", "main..other", "a b", "bad\nref", "head@{0}", "foo.lock", ""] {
+        for badRef in ["-u", "--exec=id", "+main", ".hidden", "foo/.bar", "a]b", "main..other", "a b", "bad\nref", "head@{0}", "foo.lock", ""] {
             XCTAssertThrowsError(try GitSourceControlRunner.validateRef(badRef), "Expected reject for ref: \(badRef)")
         }
-        for badPath in ["-rf", "../secret", "a/../b", "/etc/passwd", "a\0b", "a\\b", "", "dir/./file"] {
+        for badPath in ["-rf", "../secret", "a/../b", "/etc/passwd", "a\0b", "a\\b", "", "dir/./file", ".git/config", ".GIT/hooks/pre-commit", "sub/.git/HEAD", ":/", ":(glob)*"] {
             XCTAssertThrowsError(try GitSourceControlRunner.validateRelativePath(badPath), "Expected reject for path: \(badPath)")
         }
         XCTAssertNoThrow(try GitSourceControlRunner.validateRef("origin/main"))
         XCTAssertNoThrow(try GitSourceControlRunner.validateRef("HEAD~1"))
         XCTAssertNoThrow(try GitSourceControlRunner.validateRelativePath("Sources/中文 file.swift"))
+
+        // Symlink confinement blocks escaping & dangling parent symlinks, allows deleted & leaf symlinks.
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-outside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createSymbolicLink(atPath: repo.appendingPathComponent("esc").path, withDestinationPath: outside.path)
+        try FileManager.default.createSymbolicLink(atPath: repo.appendingPathComponent("dangling").path, withDestinationPath: outside.appendingPathComponent("nope").path)
+        try FileManager.default.createSymbolicLink(atPath: repo.appendingPathComponent("gitlink").path, withDestinationPath: repo.appendingPathComponent(".git").path)
+        XCTAssertThrowsError(try GitSourceControlRunner.validateConfinedRelativePath("esc/secret.txt", in: repo.path))
+        XCTAssertThrowsError(try GitSourceControlRunner.validateConfinedRelativePath("dangling/secret.txt", in: repo.path))
+        XCTAssertThrowsError(try GitSourceControlRunner.validateConfinedRelativePath("gitlink/config", in: repo.path))
+        XCTAssertNoThrow(try GitSourceControlRunner.validateConfinedRelativePath("esc", in: repo.path))
+        XCTAssertNoThrow(try GitSourceControlRunner.validateConfinedRelativePath("deleted-dir/old.swift", in: repo.path))
+
+        // Dangerous GIT_* env vars stripped cleanly.
+        let cleaned = GitSourceControlRunner.sanitizedGitEnvironment(from: [
+            "PATH": "/usr/bin",
+            "GIT_DIR": "/evil/.git",
+            "GIT_WORK_TREE": "/evil",
+            "GIT_EXTERNAL_DIFF": "/evil/diff.sh",
+            "GIT_CONFIG_PARAMETERS": "'core.sshCommand=id'",
+            "git_config_global": "/evil/gitconfig",
+            "GIT_PAGER": "less"
+        ])
+        XCTAssertEqual(cleaned["PATH"], "/usr/bin")
+        XCTAssertEqual(cleaned["GIT_TERMINAL_PROMPT"], "0")
+        XCTAssertNil(cleaned["GIT_DIR"])
+        XCTAssertNil(cleaned["GIT_WORK_TREE"])
+        XCTAssertNil(cleaned["GIT_EXTERNAL_DIFF"])
+        XCTAssertNil(cleaned["GIT_CONFIG_PARAMETERS"])
+        XCTAssertNil(cleaned["git_config_global"])
+        XCTAssertNil(cleaned["GIT_PAGER"])
 
         do {
             _ = try await runner.push(in: repo, remote: "origin", branch: "main", confirmed: false)
@@ -196,7 +229,14 @@ final class GitAndGitHubCLIRunnerTests: XCTestCase {
         backoff.setVisible(true)
         XCTAssertEqual(backoff.currentInterval, 15)
 
-        // Executable lookup preference + missing CLI + unconfirmed PR guard
+        // Executable lookup ignores relative PATH entries, prefers /usr/local/bin/gh, handles missing CLI.
+        let ignoredRelative = GitHubCLIRunner.resolveExecutablePath(
+            preferredPaths: [],
+            environment: ["PATH": ".:relative/bin:/abs/bin"],
+            isExecutable: { $0 == "./gh" || $0 == "relative/bin/gh" || $0 == "/abs/bin/gh" }
+        )
+        XCTAssertEqual(ignoredRelative, "/abs/bin/gh")
+
         let found = GitHubCLIRunner.resolveExecutablePath(
             environment: ["PATH": "/custom/bin:/usr/bin"],
             isExecutable: { $0 == "/usr/local/bin/gh" || $0 == "/custom/bin/gh" }
@@ -252,7 +292,10 @@ final class GitAndGitHubCLIRunnerTests: XCTestCase {
     }
 
     func testWorkbenchM2M3IPCClientMatchesLockedWireContract() async throws {
-        XCTAssertTrue(WorkbenchControlPath.diffSummary(repo: "/tmp/a+b", baseRef: "HEAD~1", staged: true).contains("a%2Bb"))
+        XCTAssertTrue(WorkbenchControlPath.diffSummary(repo: "/tmp/a+b;c", baseRef: "HEAD~1", staged: true).contains("a%2Bb%3Bc"))
+        let patchPath = WorkbenchControlPath.diffPatch(repo: "/r", file: "a;b+c&d=e.swift")
+        XCTAssertFalse(patchPath.contains(";"))
+        XCTAssertTrue(patchPath.contains("a%3Bb%2Bc%26d%3De.swift"))
         XCTAssertEqual(
             WorkbenchControlPath.diffComments(workspaceID: "ws-1", file: "a.swift", status: .sentToAgent),
             "/v1/diff/comments?ws=ws-1&file=a.swift&status=sent_to_agent"
@@ -303,6 +346,45 @@ final class GitAndGitHubCLIRunnerTests: XCTestCase {
             timeout: 2
         )
         XCTAssertEqual(added.comment.id, "c1")
+    }
+
+    func testSubprocessCancellationAndStaleStatusGenerationInvalidation() async throws {
+        // Pre-cancel and mid-flight cancel terminate promptly without hanging until full timeout.
+        let slowScriptDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-cancel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: slowScriptDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: slowScriptDir) }
+
+        let sleeper = slowScriptDir.appendingPathComponent("sleep.sh")
+        try "#!/bin/sh\n/bin/sleep 30\n".write(to: sleeper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sleeper.path)
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let task = Task {
+            try await LocalSubprocessRunner.run(executablePath: sleeper.path, arguments: [], timeout: 20)
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            let elapsed = start.duration(to: clock.now)
+            XCTAssertLessThan(elapsed, .seconds(5))
+        }
+
+        // Stale status call racing a stage() mutation must NOT poison post-mutation cache.
+        let repo = try makeTempRepo()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try "v1\n".write(to: repo.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        let runner = GitSourceControlRunner(debounceInterval: .seconds(10))
+        async let slowStatus = runner.status(in: repo, forceRefresh: true)
+        try await runner.stage(paths: ["a.txt"], in: repo)
+        _ = try await slowStatus
+        let after = try await runner.status(in: repo)
+        XCTAssertEqual(after.staged.map(\.path), ["a.txt"])
+        XCTAssertTrue(after.untracked.isEmpty)
     }
 }
 #endif

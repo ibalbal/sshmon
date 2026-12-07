@@ -31,7 +31,8 @@ public struct DiffTokenSpan: Codable, Equatable, Hashable, Sendable {
 
     public func stringRange(in line: String) -> Range<String.Index>? {
         let view = line.utf16
-        guard utf16Location >= 0, utf16Length >= 0, utf16Location + utf16Length <= view.count else {
+        guard utf16Location >= 0, utf16Length >= 0,
+              utf16Location <= view.count, utf16Length <= view.count - utf16Location else {
             return nil
         }
         let start = view.index(view.startIndex, offsetBy: utf16Location)
@@ -220,6 +221,8 @@ public enum DiffSyntaxTokenizer {
         }
         var spans: [DiffTokenSpan] = []
         var i = 0
+        var nextCloseBracket: Int?
+        var noMoreCloseBrackets = false
         while i < n {
             if u[i] == 0x60 {
                 let s = i; i += 1
@@ -231,14 +234,28 @@ public enum DiffSyntaxTokenizer {
                 while i + 1 < n && !(u[i] == 0x2A && u[i + 1] == 0x2A) { i += 1 }
                 i = (i + 1 < n) ? i + 2 : n
                 append(&spans, .type, s, i - s)
-            } else if u[i] == 0x5B {
-                let s = i
-                var j = i + 1
-                while j < n && u[j] != 0x5D { j += 1 }
-                if j + 1 < n && u[j + 1] == 0x28 {
-                    j += 2; while j < n && u[j] != 0x29 { j += 1 }
-                    if j < n { j += 1 }
-                    append(&spans, .attribute, s, j - s); i = j
+            } else if u[i] == 0x5B && !noMoreCloseBrackets {
+                let closeIdx: Int?
+                if let cached = nextCloseBracket, cached > i {
+                    closeIdx = cached
+                } else {
+                    var scan = i + 1
+                    while scan < n && u[scan] != 0x5D { scan += 1 }
+                    if scan < n {
+                        nextCloseBracket = scan
+                        closeIdx = scan
+                    } else {
+                        noMoreCloseBrackets = true
+                        nextCloseBracket = nil
+                        closeIdx = nil
+                    }
+                }
+                if let closeIdx, closeIdx + 1 < n && u[closeIdx + 1] == 0x28 {
+                    var end = closeIdx + 2
+                    while end < n && u[end] != 0x29 { end += 1 }
+                    if end < n { end += 1 }
+                    append(&spans, .attribute, i, end - i)
+                    i = end
                 } else {
                     append(&spans, .plain, i, 1); i += 1
                 }

@@ -3,6 +3,12 @@ import SQLite3
 
 extension WorkspaceStore {
     static let migrationV2Name = "v2_diff_comments_and_trusted_configs"
+    public static let maxDiffCommentBodyScalars = 8_000
+    public static let maxDiffCommentAnchorScalars = 512
+    public static let maxDiffCommentAuthorScalars = 128
+    public static let maxDiffCommentFilePathBytes = 1_024
+    public static let maxRepliesPerDiffComment = 200
+    public static let maxRepliesJSONBytes = 512 * 1_024
 
     nonisolated static func applyMigrationV2(on db: OpaquePointer) throws {
         try WorkspaceSQLite.inTransaction(on: db) {
@@ -53,6 +59,19 @@ extension WorkspaceStore {
         try WorkspaceSQLite.requireNonEmpty(comment.workspaceID, field: "diffComment.workspaceID")
         try WorkspaceSQLite.requireNonEmpty(comment.filePath, field: "diffComment.filePath")
         try WorkspaceSQLite.requireNonEmpty(comment.body, field: "diffComment.body")
+        guard comment.filePath.utf8.count <= Self.maxDiffCommentFilePathBytes else {
+            throw WorkspaceStoreError.invalidInput("diffComment.filePath exceeds max length")
+        }
+        guard comment.body.unicodeScalars.count <= Self.maxDiffCommentBodyScalars else {
+            throw WorkspaceStoreError.invalidInput("diffComment.body exceeds max length")
+        }
+        guard comment.anchorText.unicodeScalars.count <= Self.maxDiffCommentAnchorScalars else {
+            throw WorkspaceStoreError.invalidInput("diffComment.anchorText exceeds max length")
+        }
+        guard comment.replies.count <= Self.maxRepliesPerDiffComment else {
+            throw WorkspaceStoreError.invalidInput("diffComment.replies exceeds max count")
+        }
+        for reply in comment.replies { try Self.validateReply(reply) }
         guard comment.startLine >= 0, comment.endLine >= comment.startLine else {
             throw WorkspaceStoreError.invalidInput("diffComment line range is invalid")
         }
@@ -139,8 +158,7 @@ extension WorkspaceStore {
         updatedAtMs: Int64? = nil
     ) async throws -> WorkspaceDiffCommentRecord? {
         try WorkspaceSQLite.requireNonEmpty(id, field: "diffComment.id")
-        try WorkspaceSQLite.requireNonEmpty(reply.id, field: "reply.id")
-        try WorkspaceSQLite.requireNonEmpty(reply.body, field: "reply.body")
+        try Self.validateReply(reply)
         let nextUpdated = updatedAtMs ?? reply.createdAtUnixMs
         return try await box.execute { db in
             try WorkspaceSQLite.inTransaction(on: db) {
@@ -161,6 +179,9 @@ extension WorkspaceStore {
                 }
                 var record = Self.readDiffComment(sel)
                 if !record.replies.contains(where: { $0.id == reply.id }) {
+                    guard record.replies.count < Self.maxRepliesPerDiffComment else {
+                        throw WorkspaceStoreError.invalidInput("diffComment.replies exceeds max count")
+                    }
                     record.replies.append(reply)
                 }
                 if markResolved {
@@ -225,14 +246,33 @@ extension WorkspaceStore {
         }
     }
 
+    private nonisolated static func validateReply(_ reply: WorkspaceDiffCommentReply) throws {
+        try WorkspaceSQLite.requireNonEmpty(reply.id, field: "reply.id")
+        try WorkspaceSQLite.requireNonEmpty(reply.body, field: "reply.body")
+        guard reply.author.unicodeScalars.count <= maxDiffCommentAuthorScalars else {
+            throw WorkspaceStoreError.invalidInput("reply.author exceeds max length")
+        }
+        guard reply.body.unicodeScalars.count <= maxDiffCommentBodyScalars else {
+            throw WorkspaceStoreError.invalidInput("reply.body exceeds max length")
+        }
+    }
+
     private nonisolated static func encodeReplies(_ replies: [WorkspaceDiffCommentReply]) throws -> String {
+        guard replies.count <= maxRepliesPerDiffComment else {
+            throw WorkspaceStoreError.invalidInput("diffComment.replies exceeds max count")
+        }
         let data = try JSONEncoder().encode(replies)
+        guard data.count <= maxRepliesJSONBytes else {
+            throw WorkspaceStoreError.invalidInput("diffComment.replies_json exceeds max bytes")
+        }
         return String(decoding: data, as: UTF8.self)
     }
 
     private nonisolated static func decodeReplies(_ raw: String) -> [WorkspaceDiffCommentReply] {
-        guard !raw.isEmpty, let data = raw.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([WorkspaceDiffCommentReply].self, from: data) else {
+        guard !raw.isEmpty, raw.utf8.count <= maxRepliesJSONBytes,
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([WorkspaceDiffCommentReply].self, from: data),
+              decoded.count <= maxRepliesPerDiffComment else {
             return []
         }
         return decoded

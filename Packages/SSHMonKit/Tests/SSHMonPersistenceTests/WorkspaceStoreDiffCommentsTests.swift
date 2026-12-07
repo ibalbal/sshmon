@@ -181,4 +181,64 @@ final class WorkspaceStoreDiffCommentsTests: XCTestCase, @unchecked Sendable {
 
         try await store.close()
     }
+
+    func testDiffCommentCapsAndOversizedRepliesJSONGuard() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("caps.sqlite")
+        let store = try await WorkspaceStore.open(url: url)
+
+        let hugeBody = String(repeating: "a", count: WorkspaceStore.maxDiffCommentBodyScalars + 1)
+        do {
+            try await store.upsertDiffComment(WorkspaceDiffCommentRecord(
+                id: "big-body", workspaceID: "ws-cap", filePath: "a.swift", startLine: 1, body: hugeBody
+            ))
+            XCTFail("Expected invalidInput for oversized body")
+        } catch let err as WorkspaceStoreError {
+            if case .invalidInput = err { /* expected */ } else { XCTFail("Unexpected \(err)") }
+        }
+
+        let hugeAnchor = String(repeating: "x", count: WorkspaceStore.maxDiffCommentAnchorScalars + 1)
+        do {
+            try await store.upsertDiffComment(WorkspaceDiffCommentRecord(
+                id: "big-anchor", workspaceID: "ws-cap", filePath: "a.swift", startLine: 1, anchorText: hugeAnchor, body: "ok"
+            ))
+            XCTFail("Expected invalidInput for oversized anchor")
+        } catch let err as WorkspaceStoreError {
+            if case .invalidInput = err { /* expected */ } else { XCTFail("Unexpected \(err)") }
+        }
+
+        let maxReplies = (0..<WorkspaceStore.maxRepliesPerDiffComment).map {
+            WorkspaceDiffCommentReply(id: "r-\($0)", author: "u", body: "b", createdAtUnixMs: Int64($0))
+        }
+        try await store.upsertDiffComment(WorkspaceDiffCommentRecord(
+            id: "full-replies", workspaceID: "ws-cap", filePath: "a.swift", startLine: 1, body: "ok", replies: maxReplies
+        ))
+        do {
+            _ = try await store.appendDiffCommentReply(
+                id: "full-replies",
+                reply: WorkspaceDiffCommentReply(id: "r-overflow", author: "u", body: "b", createdAtUnixMs: 999)
+            )
+            XCTFail("Expected invalidInput for reply count overflow")
+        } catch let err as WorkspaceStoreError {
+            if case .invalidInput = err { /* expected */ } else { XCTFail("Unexpected \(err)") }
+        }
+
+        // Inject oversized replies_json directly into SQLite -> decodeReplies must drop safely without decoding.
+        try await store.close()
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(url.path, &rawDB, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        let giantJSON = "[\"" + String(repeating: "z", count: WorkspaceStore.maxRepliesJSONBytes + 64) + "\"]"
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(rawDB, "UPDATE diff_comments SET replies_json = ? WHERE id = 'full-replies'", -1, &stmt, nil), SQLITE_OK)
+        _ = giantJSON.withCString { sqlite3_bind_text(stmt, 1, $0, Int32(giantJSON.utf8.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+        sqlite3_finalize(stmt)
+        sqlite3_close(rawDB)
+
+        let reopened = try await WorkspaceStore.open(url: url)
+        let loaded = try await reopened.listDiffComments(workspaceID: "ws-cap")
+        XCTAssertEqual(loaded.first?.replies, [])
+        try await reopened.close()
+    }
 }

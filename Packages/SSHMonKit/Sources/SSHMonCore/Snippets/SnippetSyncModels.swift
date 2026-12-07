@@ -37,7 +37,7 @@ public struct SnippetSyncItem: Identifiable, Codable, Equatable, Hashable, Senda
         self.autoExecute = autoExecute
         self.serverScopeIds = serverScopeIds
         self.isBuiltIn = isBuiltIn
-        self.version = max(1, version)
+        self.version = max(0, version)
         self.createdAtUnixMs = createdAtUnixMs
         self.updatedAtUnixMs = updatedAtUnixMs
     }
@@ -119,7 +119,7 @@ public struct SnippetSyncItem: Identifiable, Codable, Equatable, Hashable, Senda
         autoExecute = try c.decode(Bool.self, forKey: .autoExecute)
         serverScopeIds = try c.decodeIfPresent([String].self, forKey: .serverScopeIds) ?? []
         isBuiltIn = try c.decode(Bool.self, forKey: .isBuiltIn)
-        version = max(1, try c.decode(Int64.self, forKey: .version))
+        version = max(0, try c.decode(Int64.self, forKey: .version))
         createdAtUnixMs = try c.decode(Int64.self, forKey: .createdAtUnixMs)
         updatedAtUnixMs = try c.decode(Int64.self, forKey: .updatedAtUnixMs)
     }
@@ -138,8 +138,17 @@ public struct SnippetSyncTombstone: Identifiable, Codable, Equatable, Hashable, 
 
     public init(id: String, version: Int64 = 1, deletedAtUnixMs: Int64) {
         self.id = id
-        self.version = max(1, version)
+        self.version = max(0, version)
         self.deletedAtUnixMs = deletedAtUnixMs
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, version, deletedAtUnixMs }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        version = max(0, try c.decode(Int64.self, forKey: .version))
+        deletedAtUnixMs = try c.decode(Int64.self, forKey: .deletedAtUnixMs)
     }
 }
 

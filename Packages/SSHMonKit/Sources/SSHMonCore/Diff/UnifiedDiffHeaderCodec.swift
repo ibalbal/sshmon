@@ -116,7 +116,9 @@ enum UnifiedDiffHeaderCodec {
 
     static func parsePatchHeaderPath(_ slice: Slice<UnsafeBufferPointer<UInt8>>, prefix: String) -> String {
         let trimmed: Slice<UnsafeBufferPointer<UInt8>>
-        if slice.first != 0x22, let tabIdx = slice.firstIndex(of: 0x09) {
+        if slice.first == 0x22, let closeQuote = findClosingQuote(in: slice, from: slice.startIndex) {
+            trimmed = slice[slice.startIndex...closeQuote]
+        } else if slice.first != 0x22, let tabIdx = slice.firstIndex(of: 0x09) {
             trimmed = slice[slice.startIndex..<tabIdx]
         } else {
             trimmed = slice
@@ -198,10 +200,11 @@ enum UnifiedDiffHeaderCodec {
         if let comma = body.firstIndex(of: ",") {
             guard let start = Int(body[..<comma]),
                   let count = Int(body[body.index(after: comma)...]),
-                  start >= 0, count >= 0 else { return nil }
+                  start >= 0, count >= 0,
+                  !start.addingReportingOverflow(count).overflow else { return nil }
             return (start, count)
         }
-        guard let start = Int(body), start >= 0 else { return nil }
+        guard let start = Int(body), start >= 0, start < Int.max else { return nil }
         return (start, 1)
     }
 }

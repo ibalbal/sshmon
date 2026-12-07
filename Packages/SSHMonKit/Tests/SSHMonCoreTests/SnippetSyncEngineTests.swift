@@ -163,4 +163,22 @@ final class SnippetSyncEngineTests: XCTestCase {
         XCTAssertEqual(decodedResp.acceptedCount, 2)
         XCTAssertEqual(decodedResp.conflictCount, 1)
     }
+
+    func testVersionZeroPreservedAndWhitespaceIDsRejected() throws {
+        XCTAssertFalse(SnippetSyncEngine.isValidID("foo bar"))
+        XCTAssertFalse(SnippetSyncEngine.isValidID("foo\tbar"))
+        XCTAssertFalse(SnippetSyncEngine.isValidID("foo\u{0085}bar"))
+        XCTAssertTrue(SnippetSyncEngine.isValidID("snip-ok_1.2:3"))
+
+        let v0JSON = Data(#"{"id":"s0","title":"Zero","commandTemplate":"ls","category":"Ops","tags":[],"autoExecute":true,"serverScopeIds":[],"isBuiltIn":false,"version":0,"createdAtUnixMs":10,"updatedAtUnixMs":20}"#.utf8)
+        let v0 = try JSONDecoder().decode(SnippetSyncItem.self, from: v0JSON)
+        XCTAssertEqual(v0.version, 0)
+        let v1 = makeItem(id: "s0", title: "One", version: 1, created: 10, updated: 20)
+        let merged = SnippetSyncEngine.merge(local: [v0], localTombstones: [], remote: [v1], remoteTombstones: [])
+        XCTAssertEqual(merged.items.first?.version, 1)
+
+        let t0JSON = Data(#"{"id":"t0","version":0,"deletedAtUnixMs":50}"#.utf8)
+        let t0 = try JSONDecoder().decode(SnippetSyncTombstone.self, from: t0JSON)
+        XCTAssertEqual(t0.version, 0)
+    }
 }

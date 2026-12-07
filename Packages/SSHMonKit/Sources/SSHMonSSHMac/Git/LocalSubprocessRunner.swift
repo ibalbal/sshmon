@@ -78,7 +78,11 @@ enum LocalSubprocessRunner {
         let outRead = outPipe.fileHandleForReading
         let errRead = errPipe.fileHandleForReading
         let inWrite = inPipe.fileHandleForWriting
-        _ = fcntl(inWrite.fileDescriptor, F_SETNOSIGPIPE, 1)
+        if fcntl(inWrite.fileDescriptor, F_SETNOSIGPIPE, 1) != 0 {
+            let err = errno
+            closeAll([outPipe.fileHandleForWriting, errPipe.fileHandleForWriting, outRead, errRead, inPipe.fileHandleForReading, inWrite])
+            throw LocalSubprocessError.launchFailed("fcntl(F_SETNOSIGPIPE) failed (errno \(err))")
+        }
 
         process.standardOutput = outPipe
         process.standardError = errPipe
@@ -95,6 +99,7 @@ enum LocalSubprocessRunner {
             closeAll([outPipe.fileHandleForWriting, errPipe.fileHandleForWriting, outRead, errRead, inPipe.fileHandleForReading, inWrite])
             throw LocalSubprocessError.launchFailed(error.localizedDescription)
         }
+        state.markLaunched()
 
         closeAll([outPipe.fileHandleForWriting, errPipe.fileHandleForWriting, inPipe.fileHandleForReading])
 
@@ -139,6 +144,7 @@ enum LocalSubprocessRunner {
         timer.resume()
 
         process.waitUntilExit()
+        state.markExited()
         timer.cancel()
         _ = group.wait(timeout: .now() + 2)
 
@@ -227,10 +233,13 @@ private final class BoundedBuffer: @unchecked Sendable {
 private final class CancelState: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
+    private var launched = false
+    private var exited = false
     private var cancelled = false
     private var timedOut = false
     private var exceededLimit = false
     private var truncated = false
+    private var sigkillWorkItem: DispatchWorkItem?
 
     func register(_ proc: Process) -> Bool {
         lock.withLock {
@@ -240,6 +249,24 @@ private final class CancelState: @unchecked Sendable {
         }
     }
 
+    func markLaunched() {
+        let shouldKill: Process? = lock.withLock {
+            launched = true
+            return (cancelled || timedOut || exceededLimit) && !exited ? process : nil
+        }
+        terminate(shouldKill)
+    }
+
+    func markExited() {
+        let pending: DispatchWorkItem? = lock.withLock {
+            exited = true
+            let item = sigkillWorkItem
+            sigkillWorkItem = nil
+            return item
+        }
+        pending?.cancel()
+    }
+
     func cancel(asTimeout: Bool) {
         let proc: Process? = lock.withLock {
             if asTimeout {
@@ -247,7 +274,7 @@ private final class CancelState: @unchecked Sendable {
             } else {
                 cancelled = true
             }
-            return process
+            return launched && !exited ? process : nil
         }
         terminate(proc)
     }
@@ -256,7 +283,7 @@ private final class CancelState: @unchecked Sendable {
         let proc: Process? = lock.withLock {
             exceededLimit = true
             truncated = isTrunc
-            return process
+            return launched && !exited ? process : nil
         }
         terminate(proc)
     }
@@ -269,8 +296,23 @@ private final class CancelState: @unchecked Sendable {
         guard let proc, proc.isRunning else { return }
         proc.terminate()
         let pid = proc.processIdentifier
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.8) {
-            if proc.isRunning { _ = Darwin.kill(pid, SIGKILL) }
+        guard pid > 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let stillActive = self.lock.withLock { !self.exited }
+            if stillActive && proc.isRunning {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
+        }
+        let (scheduled, previous): (Bool, DispatchWorkItem?) = lock.withLock {
+            guard !exited else { return (false, nil) }
+            let old = sigkillWorkItem
+            sigkillWorkItem = work
+            return (true, old)
+        }
+        previous?.cancel()
+        if scheduled {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.8, execute: work)
         }
     }
 }

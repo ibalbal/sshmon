@@ -62,9 +62,14 @@ public enum WorkbenchControlPath {
         var components = URLComponents()
         components.path = base
         components.queryItems = queryItems
-        // URLComponents preserves literal '+' in query values; Go url.Values decodes '+' as space.
-        return components.percentEncodedQuery
-            .map { "\(base)?\($0.replacingOccurrences(of: "+", with: "%2B"))" } ?? base
+        // URLComponents leaves literal '+' and ';' unencoded; Go net/url decodes '+' as space
+        // and drops any query pair containing raw ';' (since Go 1.17).
+        return components.percentEncodedQuery.map {
+            let encoded = $0
+                .replacingOccurrences(of: "+", with: "%2B")
+                .replacingOccurrences(of: ";", with: "%3B")
+            return "\(base)?\(encoded)"
+        } ?? base
     }
 }
 

@@ -284,4 +284,42 @@ final class UnifiedDiffAndSyntaxTests: XCTestCase {
         XCTAssertEqual(decoded.remainingFraction, 0.0)
         XCTAssertEqual(decoded.sessionCostUSD, 0.0)
     }
+
+    func testHunkHeaderIntMaxOverflowAndQuotedTimestampSafety() {
+        let overflowPatch = [
+            "diff --git a/x.swift b/x.swift",
+            "--- \"a/x.swift\"\t2026-01-01 00:00:00",
+            "+++ \"b/x.swift\"\t2026-01-01 00:00:01",
+            "@@ -\(Int.max),1 +\(Int.max),1 @@",
+            "+boom",
+            "@@ -\(Int.max - 1),1 +\(Int.max - 1),1 @@",
+            " ctx1",
+            "+add1",
+            "+add2",
+            "-del1",
+            "-del2"
+        ].joined(separator: "\n") + "\n"
+
+        let doc = UnifiedDiffParser.parse(overflowPatch)
+        XCTAssertEqual(doc.files.count, 1)
+        XCTAssertEqual(doc.files[0].path, "x.swift")
+        // First malformed Int.max+1 hunk rejected; second hunk saturates without arithmetic trap.
+        XCTAssertEqual(doc.files[0].hunks.count, 1)
+        XCTAssertEqual(doc.files[0].hunks[0].lines.last?.oldLineNumber, Int.max)
+    }
+
+    func testMarkdownTokenizerIsLinearOnUnmatchedBracketsAndStringRangeSafe() {
+        let pathological = String(repeating: "[", count: 2048)
+        let clock = ContinuousClock()
+        let start = clock.now
+        let spans = DiffSyntaxTokenizer.tokenize(pathological, language: .markdown)
+        let elapsed = start.duration(to: clock.now)
+        let ms = Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15
+        XCTAssertEqual(spans, [DiffTokenSpan(kind: .plain, utf16Location: 0, utf16Length: 2048)])
+        XCTAssertLessThan(ms, 50.0, "Markdown tokenization took \(ms)ms on 2048 unmatched '['")
+
+        // Overflow-safe `stringRange(in:)` check.
+        let badSpan = DiffTokenSpan(kind: .plain, utf16Location: Int.max, utf16Length: 10)
+        XCTAssertNil(badSpan.stringRange(in: "abc"))
+    }
 }

@@ -53,11 +53,9 @@ public actor GitHubCLIRunner {
     ) -> String? {
         var candidates = preferredPaths
         if let rawPath = environment["PATH"] {
-            for dir in rawPath.split(separator: ":") where !dir.isEmpty {
-                let candidate = String(dir).hasSuffix("/") ? "\(dir)gh" : "\(dir)/gh"
-                if !candidates.contains(candidate) {
-                    candidates.append(candidate)
-                }
+            for dir in rawPath.split(separator: ":") where dir.hasPrefix("/") {
+                let candidate = dir.hasSuffix("/") ? "\(dir)gh" : "\(dir)/gh"
+                if !candidates.contains(candidate) { candidates.append(candidate) }
             }
         }
         return candidates.first(where: isExecutable)
@@ -273,7 +271,7 @@ public actor GitHubCLIRunner {
         stdinData: Data? = nil,
         acceptedExitCodes: Set<Int32> = [0]
     ) async throws -> LocalSubprocessResult {
-        var env = ProcessInfo.processInfo.environment
+        var env = GitSourceControlRunner.sanitizedGitEnvironment()
         env["GH_PROMPT_DISABLED"] = "1"
         env["NO_COLOR"] = "1"
         do {

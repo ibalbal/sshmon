@@ -25,6 +25,7 @@ public actor GitSourceControlRunner {
 
     private var inFlightStatus: [String: Task<GitRepositoryStatus, Error>] = [:]
     private var cachedStatus: [String: (timestamp: ContinuousClock.Instant, status: GitRepositoryStatus)] = [:]
+    private var statusGeneration: [String: UInt64] = [:]
     private var inFlightDiff: [DiffKey: Task<GitDiffOutput, Error>] = [:]
 
     public init(
@@ -47,6 +48,7 @@ public actor GitSourceControlRunner {
         if let existing = inFlightStatus[repoPath] {
             return try await existing.value
         }
+        let gen = statusGeneration[repoPath, default: 0]
         let git = gitPath
         let timeout = commandTimeout
         let task = Task<GitRepositoryStatus, Error> {
@@ -58,10 +60,22 @@ public actor GitSourceControlRunner {
             return Self.parsePorcelainV2Status(res.stdout)
         }
         inFlightStatus[repoPath] = task
-        defer { inFlightStatus[repoPath] = nil }
+        defer {
+            if statusGeneration[repoPath, default: 0] == gen {
+                inFlightStatus[repoPath] = nil
+            }
+        }
         let result = try await task.value
-        cachedStatus[repoPath] = (clock.now, result)
+        if statusGeneration[repoPath, default: 0] == gen {
+            cachedStatus[repoPath] = (clock.now, result)
+        }
         return result
+    }
+
+    private func invalidateStatus(for repoPath: String) {
+        statusGeneration[repoPath, default: 0] &+= 1
+        cachedStatus[repoPath] = nil
+        inFlightStatus[repoPath] = nil
     }
 
     public func diff(
@@ -75,7 +89,7 @@ public actor GitSourceControlRunner {
         let cleanBase = baseRef?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveBase = (cleanBase?.isEmpty == false) ? cleanBase : nil
         if let effectiveBase { try Self.validateRef(effectiveBase) }
-        if let path { try Self.validateRelativePath(path) }
+        if let path { try Self.validateConfinedRelativePath(path, in: repoPath) }
         let boundedMax = min(max(1, maxBytes), Self.maxAllowedDiffBytes)
 
         let key = DiffKey(repoPath: repoPath, baseRef: effectiveBase, path: path, staged: staged, maxBytes: boundedMax)
@@ -114,8 +128,9 @@ public actor GitSourceControlRunner {
         guard !paths.isEmpty else {
             throw GitSourceControlError.invalidArgument("at least one path is required to stage")
         }
-        for p in paths { try Self.validateRelativePath(p) }
-        cachedStatus[repoPath] = nil
+        for p in paths { try Self.validateConfinedRelativePath(p, in: repoPath) }
+        invalidateStatus(for: repoPath)
+        defer { invalidateStatus(for: repoPath) }
         _ = try await Self.execGit(
             gitPath: gitPath,
             args: ["-C", repoPath, "add", "--"] + paths,
@@ -128,8 +143,9 @@ public actor GitSourceControlRunner {
         guard !paths.isEmpty else {
             throw GitSourceControlError.invalidArgument("at least one path is required to unstage")
         }
-        for p in paths { try Self.validateRelativePath(p) }
-        cachedStatus[repoPath] = nil
+        for p in paths { try Self.validateConfinedRelativePath(p, in: repoPath) }
+        invalidateStatus(for: repoPath)
+        defer { invalidateStatus(for: repoPath) }
         do {
             _ = try await Self.execGit(
                 gitPath: gitPath,
@@ -157,7 +173,8 @@ public actor GitSourceControlRunner {
         guard !message.contains("\0") else {
             throw GitSourceControlError.invalidArgument("commit message must not contain NUL bytes")
         }
-        cachedStatus[repoPath] = nil
+        invalidateStatus(for: repoPath)
+        defer { invalidateStatus(for: repoPath) }
         _ = try await Self.execGit(
             gitPath: gitPath,
             args: ["-C", repoPath, "commit", "-F", "-"],
@@ -187,7 +204,8 @@ public actor GitSourceControlRunner {
         let repoPath = try Self.validateRepoURL(repo)
         try Self.validateRemote(remote)
         if let branch { try Self.validateRef(branch) }
-        cachedStatus[repoPath] = nil
+        invalidateStatus(for: repoPath)
+        defer { invalidateStatus(for: repoPath) }
         var args = ["-C", repoPath, "push"]
         if setUpstream { args.append("-u") }
         args.append("--")
@@ -206,9 +224,8 @@ public actor GitSourceControlRunner {
         maxStdoutBytes: Int = 2 * 1_024 * 1_024,
         truncateStdoutOnLimit: Bool = false
     ) async throws -> LocalSubprocessResult {
-        var env = ProcessInfo.processInfo.environment
+        var env = sanitizedGitEnvironment()
         env["LC_ALL"] = "C"
-        env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_OPTIONAL_LOCKS"] = "0"
         do {
             let res = try await LocalSubprocessRunner.run(

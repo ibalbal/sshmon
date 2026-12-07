@@ -1,4 +1,5 @@
 #if os(macOS)
+import Darwin
 import Foundation
 import SSHMonCore
 
@@ -41,6 +42,37 @@ public struct GitDiffOutput: Equatable, Sendable {
 }
 
 extension GitSourceControlRunner {
+    public static let dangerousGitEnvKeys: Set<String> = [
+        "GIT_EXTERNAL_DIFF",
+        "GIT_DIFF_OPTS",
+        "GIT_PAGER",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_EXEC_PATH",
+        "GIT_TEMPLATE_DIR"
+    ]
+
+    /// Strips `GIT_*` override/hook variables that bypass `-C repoPath` or inject external commands.
+    public static func sanitizedGitEnvironment(
+        from base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var env: [String: String] = [:]
+        env.reserveCapacity(base.count + 3)
+        for (key, value) in base {
+            let upper = key.uppercased()
+            if dangerousGitEnvKeys.contains(upper) || upper.hasPrefix("GIT_CONFIG") {
+                continue
+            }
+            env[key] = value
+        }
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        return env
+    }
+
     // MARK: - Strict Input Validation
 
     public static func validateRepoURL(_ repo: URL) throws -> String {
@@ -59,12 +91,13 @@ extension GitSourceControlRunner {
         guard !ref.isEmpty, ref.utf8.count <= 256 else {
             throw GitSourceControlError.invalidArgument("git ref is empty or too long")
         }
-        guard !ref.hasPrefix("-"), !ref.hasPrefix("/"), !ref.hasSuffix("/"), !ref.hasSuffix("."),
-              !ref.hasSuffix(".lock"), !ref.contains(".."), !ref.contains("//"), !ref.contains("@{"),
+        guard !ref.hasPrefix("-"), !ref.hasPrefix("+"), !ref.hasPrefix("."), !ref.hasPrefix("/"),
+              !ref.hasSuffix("/"), !ref.hasSuffix("."), !ref.hasSuffix(".lock"),
+              !ref.contains(".."), !ref.contains("//"), !ref.contains("/."), !ref.contains("@{"),
               !containsControlChars(ref) else {
             throw GitSourceControlError.invalidArgument("unsafe git ref")
         }
-        let forbidden: Set<Character> = [" ", "\t", "\\", ":", "*", "?", "["]
+        let forbidden: Set<Character> = [" ", "\t", "\\", ":", "*", "?", "[", "]"]
         if ref.contains(where: { forbidden.contains($0) }) {
             throw GitSourceControlError.invalidArgument("git ref contains disallowed punctuation or whitespace")
         }
@@ -74,14 +107,57 @@ extension GitSourceControlRunner {
         guard !path.isEmpty, path.utf8.count <= 1_024 else {
             throw GitSourceControlError.invalidArgument("path is empty or too long")
         }
-        guard !path.hasPrefix("-"), !path.hasPrefix("/"), !path.contains("\\"), !containsControlChars(path) else {
+        guard !path.hasPrefix("-"), !path.hasPrefix("/"), !path.contains("\\"),
+              !path.contains(":"), !containsControlChars(path) else {
             throw GitSourceControlError.invalidArgument("unsafe relative path")
         }
         for segment in path.split(separator: "/", omittingEmptySubsequences: false) {
-            if segment.isEmpty || segment == "." || segment == ".." {
-                throw GitSourceControlError.invalidArgument("path traversal or empty segment is forbidden")
+            if segment.isEmpty || segment == "." || segment == ".." || segment.lowercased() == ".git" {
+                throw GitSourceControlError.invalidArgument("forbidden path segment")
             }
         }
+    }
+
+    /// Validates `path` lexically and verifies that every existing ancestor directory under `repoPath`
+    /// resolves strictly within the canonical `repoPath` (blocking escaping & dangling parent symlinks
+    /// while permitting deleted tracked leaves and tracked symlink leaves).
+    public static func validateConfinedRelativePath(_ path: String, in repoPath: String) throws {
+        try validateRelativePath(path)
+        guard let canonicalRoot = canonicalPath(repoPath) else {
+            throw GitSourceControlError.repositoryNotFound(repoPath)
+        }
+        let rootPrefix = canonicalRoot == "/" ? "/" : canonicalRoot + "/"
+        let segments = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard segments.count > 1 else { return }
+
+        var current = canonicalRoot
+        for segment in segments.dropLast() {
+            current = current == "/" ? "/\(segment)" : "\(current)/\(segment)"
+            var st = stat()
+            if lstat(current, &st) != 0 {
+                if errno == ENOENT || errno == ENOTDIR { break }
+                throw GitSourceControlError.invalidArgument("cannot inspect ancestor directory")
+            }
+            guard let resolved = canonicalPath(current) else {
+                // Dangling symlink in parent chain fails closed.
+                throw GitSourceControlError.invalidArgument("dangling or unresolvable symlink in path")
+            }
+            guard resolved == canonicalRoot || resolved.hasPrefix(rootPrefix) else {
+                throw GitSourceControlError.invalidArgument("path escapes repository root via symlink")
+            }
+            if resolved != canonicalRoot {
+                let rel = resolved.dropFirst(rootPrefix.count)
+                if rel.split(separator: "/").contains(where: { $0.lowercased() == ".git" }) {
+                    throw GitSourceControlError.invalidArgument("path resolves inside .git directory via symlink")
+                }
+            }
+        }
+    }
+
+    private static func canonicalPath(_ path: String) -> String? {
+        guard let resolved = Darwin.realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     public static func validateRemote(_ remote: String) throws {
@@ -124,8 +200,10 @@ extension GitSourceControlRunner {
             } else if entry.hasPrefix("# branch.ab ") {
                 let parts = entry.dropFirst("# branch.ab ".count).split(separator: " ")
                 if parts.count >= 2 {
-                    ahead = abs(Int(parts[0]) ?? 0)
-                    behind = abs(Int(parts[1]) ?? 0)
+                    let rawAhead = Int(parts[0]) ?? 0
+                    let rawBehind = Int(parts[1]) ?? 0
+                    ahead = rawAhead == Int.min ? Int.max : abs(rawAhead)
+                    behind = rawBehind == Int.min ? Int.max : abs(rawBehind)
                 }
             } else if entry.hasPrefix("1 ") {
                 let parts = entry.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: false)

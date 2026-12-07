@@ -175,7 +175,7 @@ public enum UnifiedDiffParser {
                 checkFastSkip()
                 if !skippingLines, var hunk = activeHunk {
                     hunk.append(kind: .addition, old: nil, new: hunk.newCursor, text: String(decoding: line.dropFirst(), as: UTF8.self))
-                    hunk.newCursor += 1
+                    if hunk.newCursor < Int.max { hunk.newCursor += 1 }
                     hunk.newRemaining = max(0, hunk.newRemaining - 1)
                     activeHunk = hunk
                 }
@@ -185,7 +185,7 @@ public enum UnifiedDiffParser {
                 checkFastSkip()
                 if !skippingLines, var hunk = activeHunk {
                     hunk.append(kind: .deletion, old: hunk.oldCursor, new: nil, text: String(decoding: line.dropFirst(), as: UTF8.self))
-                    hunk.oldCursor += 1
+                    if hunk.oldCursor < Int.max { hunk.oldCursor += 1 }
                     hunk.oldRemaining = max(0, hunk.oldRemaining - 1)
                     activeHunk = hunk
                 }
@@ -211,8 +211,8 @@ public enum UnifiedDiffParser {
             checkFastSkip()
             guard !skippingLines, var hunk = activeHunk else { return }
             hunk.append(kind: .context, old: hunk.oldCursor, new: hunk.newCursor, text: text)
-            hunk.oldCursor += 1
-            hunk.newCursor += 1
+            if hunk.oldCursor < Int.max { hunk.oldCursor += 1 }
+            if hunk.newCursor < Int.max { hunk.newCursor += 1 }
             hunk.oldRemaining = max(0, hunk.oldRemaining - 1)
             hunk.newRemaining = max(0, hunk.newRemaining - 1)
             activeHunk = hunk

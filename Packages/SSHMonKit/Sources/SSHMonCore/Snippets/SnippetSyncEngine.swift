@@ -19,7 +19,8 @@ public enum SnippetSyncEngine {
         guard !id.isEmpty, id.utf8.count <= maxIDBytes else { return false }
         return id.unicodeScalars.allSatisfy { s in
             let v = s.value
-            return v >= 0x20 && v != 0x7F && !(0x80...0x9F).contains(v)
+            return v > 0x20 && v != 0x7F && !(0x80...0x9F).contains(v)
+                && !CharacterSet.whitespacesAndNewlines.contains(s)
         }
     }
 
