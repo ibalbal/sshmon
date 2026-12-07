@@ -151,6 +151,16 @@ func WithRandReader(r io.Reader) Option {
 	}
 }
 
+// WithPolicyEngine overrides the agent.PolicyEngine used to evaluate inbound
+// permission.asked events (defaults to agent.NewPolicyEngine()).
+func WithPolicyEngine(p *agent.PolicyEngine) Option {
+	return func(a *Adapter) {
+		if p != nil {
+			a.policy = p
+		}
+	}
+}
+
 type sessionRequestKey struct {
 	sessionID string
 	requestID string
@@ -176,6 +186,7 @@ type approvalRecord struct {
 type sessionMeta struct {
 	workspaceID string
 	nodeID      string
+	workDir     string
 	source      proto.IntegrationTier
 	approvalTTL time.Duration
 	elem        *list.Element
@@ -196,6 +207,7 @@ type seqEntry struct {
 // Adapter implements agent.AgentAdapter for OpenCode's embedded HTTP/SSE server.
 type Adapter struct {
 	manifest agent.AdapterManifest
+	policy   *agent.PolicyEngine
 
 	maxEntries         int
 	defaultSessionID   string
@@ -234,6 +246,7 @@ func New(opts ...Option) (*Adapter, error) {
 	}
 	a := &Adapter{
 		manifest:      m,
+		policy:        agent.NewPolicyEngine(),
 		maxEntries:    DefaultMaxTrackedEntries,
 		defaultSource: proto.IntegrationAdapterL1,
 		approvalTTL:   time.Duration(proto.DefaultApprovalTTLMs) * time.Millisecond,
@@ -352,6 +365,7 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 	a.recordSessionMeta(sessionID, sessionMeta{
 		workspaceID: strings.TrimSpace(spec.WorkspaceID),
 		nodeID:      strings.TrimSpace(spec.NodeID),
+		workDir:     strings.TrimSpace(spec.WorkDir),
 		source:      tier,
 		approvalTTL: ttl,
 	})
@@ -441,14 +455,25 @@ func (a *Adapter) TrackedApprovals() int {
 	return len(a.approvals)
 }
 
-// lookupPolicyTier returns the stored PolicyTier for approvalID if tracked.
-func (a *Adapter) lookupPolicyTier(approvalID string) proto.PolicyTier {
+type cachedApprovalMeta struct {
+	canonicalSessionID string
+	policyTier         proto.PolicyTier
+	expiresAtUnixMs    int64
+}
+
+// lookupApprovalDecisionMeta returns stored security metadata for approvalID if tracked.
+func (a *Adapter) lookupApprovalDecisionMeta(approvalID string) (cachedApprovalMeta, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if rec, ok := a.approvals[strings.TrimSpace(approvalID)]; ok {
-		return rec.policyTier
+	rec, ok := a.approvals[strings.TrimSpace(approvalID)]
+	if !ok {
+		return cachedApprovalMeta{}, false
 	}
-	return ""
+	return cachedApprovalMeta{
+		canonicalSessionID: rec.canonicalSessionID,
+		policyTier:         rec.policyTier,
+		expiresAtUnixMs:    rec.expiresAtUnixMs,
+	}, true
 }
 
 // TranslateInbound decodes a raw OpenCode Bus/SSE event payload (either flat
@@ -484,7 +509,7 @@ func (a *Adapter) TranslateInbound(raw []byte, kind agent.InboundKind) (*proto.A
 
 	switch busEv.Type {
 	case "permission.asked":
-		return a.translatePermissionAsked(busEv.Properties, busEv.TimestampMs, nowMs)
+		return a.translatePermissionAsked(busEv.Properties, busEv.Directory, busEv.TimestampMs, nowMs)
 	case "permission.replied":
 		return a.translatePermissionReplied(busEv.Properties, busEv.TimestampMs, nowMs)
 	case "session.created":
@@ -513,28 +538,65 @@ type permissionReplyBody struct {
 // permission reply JSON body ({"reply":"once"|"always"|"reject"} + optional
 // redacted "message" on deny) and exit code 0.
 //
-// Defense in depth: workspace-scoped approvals on PolicyTierCEscalate are
-// automatically downgraded to "once" so Tier C actions never install persistent
-// allow rules in OpenCode.
+// Fail-closed security invariants:
+//   - Rejects allow decisions on terminal non-approved envelopes (denied,
+//     expired, superseded), expired envelopes (decidedAt >= expiresAt, or
+//     pending with now >= expiresAt), mismatched session IDs, or auto_policy
+//     decisions targeting PolicyTierCEscalate.
+//   - Only emits "always" when the effective PolicyTier (merged strictly across
+//     envelope and any tracked adapter record) is explicitly known to be
+//     PolicyTierAAuto or PolicyTierBAsk. Unknown/evicted tiers and
+//     PolicyTierCEscalate always downgrade workspace scope to "once".
 func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision proto.ApprovalDecision) ([]byte, int, error) {
 	if err := decision.Validate(); err != nil {
 		return nil, 0, fmt.Errorf("invalid approval decision: %w", err)
 	}
-	if envID := strings.TrimSpace(envelope.ApprovalID); envID != "" && envID != strings.TrimSpace(decision.ApprovalID) {
+	decisionID := strings.TrimSpace(decision.ApprovalID)
+	if envID := strings.TrimSpace(envelope.ApprovalID); envID != "" && envID != decisionID {
 		return nil, 0, fmt.Errorf("approvalId mismatch: envelope %q vs decision %q", envelope.ApprovalID, decision.ApprovalID)
 	}
 	if envelope.AgentKind != "" && envelope.AgentKind != proto.AgentKindOpenCode {
 		return nil, 0, fmt.Errorf("unsupported agentKind %q for opencode adapter", envelope.AgentKind)
 	}
+	if envelope.PolicyTier != "" && !envelope.PolicyTier.Valid() {
+		return nil, 0, fmt.Errorf("invalid policyTier %q", envelope.PolicyTier)
+	}
+	if envelope.Status != "" && !envelope.Status.Valid() {
+		return nil, 0, fmt.Errorf("invalid approval status %q", envelope.Status)
+	}
+
+	cached, hasCached := a.lookupApprovalDecisionMeta(decisionID)
+	if hasCached {
+		if envSID := strings.TrimSpace(envelope.SessionID); envSID != "" && envSID != cached.canonicalSessionID {
+			return nil, 0, fmt.Errorf("sessionId mismatch: envelope %q vs tracked %q", envelope.SessionID, cached.canonicalSessionID)
+		}
+	}
+
+	effectiveTier := stricterPolicyTier(envelope.PolicyTier, cached.policyTier)
+	expiresAt := stricterExpiryMs(envelope.ExpiresAtUnixMs, cached.expiresAtUnixMs)
 
 	var payload permissionReplyBody
 	if decision.Allow {
-		scope := decision.EffectiveScope()
-		tier := envelope.PolicyTier
-		if tier == "" {
-			tier = a.lookupPolicyTier(decision.ApprovalID)
+		if envelope.Status.IsTerminal() &&
+			envelope.Status != proto.ApprovalApproved &&
+			envelope.Status != proto.ApprovalAutoApproved {
+			return nil, 0, fmt.Errorf("cannot allow approval in terminal status %q", envelope.Status)
 		}
-		if scope == proto.ApprovalScopeWorkspace && tier != proto.PolicyTierCEscalate {
+		if expiresAt > 0 {
+			if decision.DecidedAtUnixMs >= expiresAt {
+				return nil, 0, fmt.Errorf("%w: decidedAtUnixMs (%d) >= expiresAtUnixMs (%d)", agent.ErrApprovalExpired, decision.DecidedAtUnixMs, expiresAt)
+			}
+			if (envelope.Status == "" || envelope.Status == proto.ApprovalPending) && a.now().UnixMilli() >= expiresAt {
+				return nil, 0, fmt.Errorf("%w: pending approval expired at %d", agent.ErrApprovalExpired, expiresAt)
+			}
+		}
+		if decision.Source == proto.DecisionAutoPolicy && effectiveTier == proto.PolicyTierCEscalate {
+			return nil, 0, errors.New("auto_policy decision cannot allow a tier_c_escalate approval")
+		}
+
+		scope := decision.EffectiveScope()
+		if scope == proto.ApprovalScopeWorkspace &&
+			(effectiveTier == proto.PolicyTierAAuto || effectiveTier == proto.PolicyTierBAsk) {
 			payload.Reply = "always"
 		} else {
 			payload.Reply = "once"
@@ -564,6 +626,7 @@ type rawEnvelope struct {
 }
 
 type rawBusEvent struct {
+	Directory   string
 	Type        string
 	Properties  json.RawMessage
 	TimestampMs int64
@@ -600,6 +663,7 @@ func unwrapBusEvent(trimmed []byte) (rawBusEvent, error) {
 			ts = parseFlexibleTimestampMs(env.Timestamp)
 		}
 		return rawBusEvent{
+			Directory:   strings.TrimSpace(env.Directory),
 			Type:        evType,
 			Properties:  inner.Properties,
 			TimestampMs: ts,
@@ -611,6 +675,7 @@ func unwrapBusEvent(trimmed []byte) (rawBusEvent, error) {
 		return rawBusEvent{}, errors.New("missing event type")
 	}
 	return rawBusEvent{
+		Directory:   strings.TrimSpace(env.Directory),
 		Type:        evType,
 		Properties:  env.Properties,
 		TimestampMs: parseFlexibleTimestampMs(env.Timestamp),
@@ -643,7 +708,7 @@ func decodePropertiesObject(raw json.RawMessage, dst any) error {
 	return decodeSingleJSON(trimmed, dst)
 }
 
-func (a *Adapter) translatePermissionAsked(propsRaw json.RawMessage, envTsMs, nowMs int64) (*proto.AgentEvent, error) {
+func (a *Adapter) translatePermissionAsked(propsRaw json.RawMessage, wrappedDir string, envTsMs, nowMs int64) (*proto.AgentEvent, error) {
 	var props struct {
 		ID           string         `json:"id"`
 		RequestID    string         `json:"requestID"`
@@ -702,6 +767,22 @@ func (a *Adapter) translatePermissionAsked(propsRaw json.RawMessage, envTsMs, no
 	rule := a.matchRiskRule(toolName)
 	meta := a.lookupSessionMeta(canonicalSessionID)
 
+	// Authoritative PrepareSession WorkDir always takes precedence over the
+	// untrusted wrapped /global/event directory field.
+	workspaceRoot := meta.workDir
+	if workspaceRoot == "" {
+		workspaceRoot = strings.TrimSpace(wrappedDir)
+	}
+	riskLevel, policyTier, policyRuleID := a.evaluatePermissionRisk(
+		meta.workspaceID,
+		toolName,
+		props.Metadata,
+		props.Patterns,
+		rawTarget,
+		workspaceRoot,
+		rule,
+	)
+
 	ttl := meta.approvalTTL
 	if ttl <= 0 {
 		ttl = a.approvalTTL
@@ -712,25 +793,7 @@ func (a *Adapter) translatePermissionAsked(propsRaw json.RawMessage, envTsMs, no
 	}
 
 	approvalID := deriveApprovalID(ocSessionID, requestID)
-	env := proto.ApprovalEnvelope{
-		ApprovalID:             approvalID,
-		SessionID:              canonicalSessionID,
-		WorkspaceID:            meta.workspaceID,
-		NodeID:                 meta.nodeID,
-		AgentKind:              proto.AgentKindOpenCode,
-		ToolName:               toolName,
-		ActionKind:             rule.ActionKind,
-		CommandPreviewRedacted: previewRedacted,
-		TargetPath:             targetPath,
-		RiskLevel:              rule.RiskLevel,
-		PolicyTier:             rule.PolicyTier,
-		PolicyRuleID:           rule.RuleID,
-		Status:                 proto.ApprovalPending,
-		CreatedAtUnixMs:        occurredMs,
-		ExpiresAtUnixMs:        expiresMs,
-	}
-
-	a.storeApproval(&approvalRecord{
+	rec := &approvalRecord{
 		reply: ReplyInfo{
 			ApprovalID: approvalID,
 			RequestID:  requestID,
@@ -743,12 +806,31 @@ func (a *Adapter) translatePermissionAsked(propsRaw json.RawMessage, envTsMs, no
 		actionKind:             rule.ActionKind,
 		commandPreviewRedacted: previewRedacted,
 		targetPath:             targetPath,
-		riskLevel:              rule.RiskLevel,
-		policyTier:             rule.PolicyTier,
-		policyRuleID:           rule.RuleID,
+		riskLevel:              riskLevel,
+		policyTier:             policyTier,
+		policyRuleID:           policyRuleID,
 		createdAtUnixMs:        occurredMs,
 		expiresAtUnixMs:        expiresMs,
-	})
+	}
+	a.storeApproval(rec)
+
+	env := proto.ApprovalEnvelope{
+		ApprovalID:             approvalID,
+		SessionID:              canonicalSessionID,
+		WorkspaceID:            meta.workspaceID,
+		NodeID:                 meta.nodeID,
+		AgentKind:              proto.AgentKindOpenCode,
+		ToolName:               toolName,
+		ActionKind:             rule.ActionKind,
+		CommandPreviewRedacted: previewRedacted,
+		TargetPath:             targetPath,
+		RiskLevel:              rec.riskLevel,
+		PolicyTier:             rec.policyTier,
+		PolicyRuleID:           rec.policyRuleID,
+		Status:                 proto.ApprovalPending,
+		CreatedAtUnixMs:        rec.createdAtUnixMs,
+		ExpiresAtUnixMs:        rec.expiresAtUnixMs,
+	}
 
 	summary := fmt.Sprintf("Approval requested for %s", toolName)
 	if previewRedacted != "" {
@@ -1114,6 +1196,28 @@ func (a *Adapter) storeApproval(rec *approvalRecord) {
 	defer a.mu.Unlock()
 
 	if existing, ok := a.approvals[rec.reply.ApprovalID]; ok {
+		// Prevent duplicate permission.asked events with the same vendor ID
+		// from downgrading a stricter PolicyTier/RiskLevel (especially Tier C)
+		// or extending an earlier expiration deadline.
+		if policyTierRank(existing.policyTier) > policyTierRank(rec.policyTier) {
+			rec.policyTier = existing.policyTier
+			rec.policyRuleID = existing.policyRuleID
+			if existing.riskLevel.Rank() > rec.riskLevel.Rank() {
+				rec.riskLevel = existing.riskLevel
+			}
+		} else if existing.riskLevel.Rank() > rec.riskLevel.Rank() {
+			rec.riskLevel = existing.riskLevel
+			rec.policyRuleID = existing.policyRuleID
+		}
+		if existing.createdAtUnixMs > 0 && existing.createdAtUnixMs < rec.createdAtUnixMs {
+			rec.createdAtUnixMs = existing.createdAtUnixMs
+		}
+		if existing.expiresAtUnixMs > 0 && existing.expiresAtUnixMs < rec.expiresAtUnixMs {
+			rec.expiresAtUnixMs = existing.expiresAtUnixMs
+		}
+		if rec.expiresAtUnixMs < rec.createdAtUnixMs {
+			rec.expiresAtUnixMs = rec.createdAtUnixMs
+		}
 		a.unlinkApprovalLocked(existing)
 	}
 	for len(a.approvals) >= a.maxEntries && a.approvalOrder.Len() > 0 {
@@ -1563,6 +1667,154 @@ func validateBasicAuthPassword(p string) error {
 	return nil
 }
 
+func (a *Adapter) evaluatePermissionRisk(
+	workspaceID string,
+	toolName string,
+	meta map[string]any,
+	patterns []string,
+	rawTarget string,
+	workspaceRoot string,
+	rule agent.ManifestRiskRule,
+) (proto.RiskLevel, proto.PolicyTier, string) {
+	pe := a.policy
+	if pe == nil {
+		pe = agent.NewPolicyEngine()
+	}
+
+	rawCmd := firstNonEmpty(stringField(meta, "command"), stringField(meta, "cmd"))
+	isShell := isShellToolName(toolName)
+	if rawCmd == "" && isShell {
+		for _, p := range patterns {
+			if s := strings.TrimSpace(p); s != "" {
+				rawCmd = s
+				break
+			}
+		}
+	}
+
+	// Evaluate raw unredacted inputs so hardcoded PolicyEngine Tier C rules and
+	// secret-path read protections always take precedence over manifest defaults.
+	best := pe.EvaluateForWorkspace(workspaceID, toolName, rawCmd, rawTarget, workspaceRoot, nil)
+
+	// When multiple patterns are present, evaluate every pattern and keep the
+	// strictest verdict so a dangerous command/path cannot hide behind a safe first entry.
+	for _, p := range patterns {
+		s := strings.TrimSpace(p)
+		if s == "" {
+			continue
+		}
+		var cand agent.PolicyVerdict
+		if isShell {
+			if s == rawCmd {
+				continue
+			}
+			cand = pe.EvaluateForWorkspace(workspaceID, toolName, s, rawTarget, workspaceRoot, nil)
+		} else {
+			if s == rawTarget {
+				continue
+			}
+			cand = pe.EvaluateForWorkspace(workspaceID, toolName, rawCmd, s, workspaceRoot, nil)
+		}
+		if isStricterVerdict(cand, best) {
+			best = cand
+		}
+	}
+
+	risk := best.RiskLevel
+	tier := best.Tier
+	ruleID := best.RuleID
+
+	// Merge manifest default rule only to elevate risk/tier (preserving
+	// opencode.external_directory / opencode.doom_loop Tier C without ever
+	// downgrading PolicyEngine Tier C or secret-path read Tier B).
+	switch {
+	case policyTierRank(rule.PolicyTier) > policyTierRank(tier):
+		tier = rule.PolicyTier
+		ruleID = rule.RuleID
+		if rule.RiskLevel.Rank() > risk.Rank() {
+			risk = rule.RiskLevel
+		}
+	case policyTierRank(rule.PolicyTier) == policyTierRank(tier):
+		if rule.RiskLevel.Rank() > risk.Rank() {
+			risk = rule.RiskLevel
+			if tier != proto.PolicyTierCEscalate {
+				ruleID = rule.RuleID
+			}
+		}
+		if ruleID == "" {
+			ruleID = rule.RuleID
+		}
+	default:
+		if rule.RiskLevel.Rank() > risk.Rank() {
+			risk = rule.RiskLevel
+		}
+	}
+
+	if !risk.Valid() {
+		risk = proto.RiskMedium
+	}
+	if !tier.Valid() {
+		tier = proto.PolicyTierBAsk
+	}
+	if ruleID == "" {
+		ruleID = rule.RuleID
+	}
+	return risk, tier, ruleID
+}
+
+func isStricterVerdict(cand, cur agent.PolicyVerdict) bool {
+	cr, br := policyTierRank(cand.Tier), policyTierRank(cur.Tier)
+	if cr != br {
+		return cr > br
+	}
+	return cand.RiskLevel.Rank() > cur.RiskLevel.Rank()
+}
+
+func policyTierRank(t proto.PolicyTier) int {
+	switch t {
+	case proto.PolicyTierAAuto:
+		return 1
+	case proto.PolicyTierBAsk:
+		return 2
+	case proto.PolicyTierCEscalate:
+		return 3
+	default:
+		return 0
+	}
+}
+
+func stricterPolicyTier(a, b proto.PolicyTier) proto.PolicyTier {
+	if policyTierRank(b) > policyTierRank(a) {
+		return b
+	}
+	return a
+}
+
+func stricterExpiryMs(a, b int64) int64 {
+	switch {
+	case a > 0 && b > 0:
+		if b < a {
+			return b
+		}
+		return a
+	case a > 0:
+		return a
+	case b > 0:
+		return b
+	default:
+		return 0
+	}
+}
+
+func isShellToolName(toolName string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "bash", "sh", "zsh", "shell", "run_command", "execute_command", "exec", "terminal", "command", "run_shell_command":
+		return true
+	default:
+		return false
+	}
+}
+
 func validatePathSegmentID(id string) error {
 	trimmed := strings.TrimSpace(id)
 	if trimmed == "" || trimmed != id {
@@ -1573,6 +1825,11 @@ func validatePathSegmentID(id string) error {
 	}
 	if id == "." || id == ".." {
 		return fmt.Errorf("identifier %q is not permitted", id)
+	}
+	for _, seg := range strings.FieldsFunc(id, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == "." || seg == ".." {
+			return fmt.Errorf("identifier contains traversal segment %q", seg)
+		}
 	}
 	if containsControlChar(id) {
 		return errors.New("identifier must not contain control characters")

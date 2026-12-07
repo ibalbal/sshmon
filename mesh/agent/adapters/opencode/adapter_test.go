@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -414,8 +415,11 @@ func TestTranslateInboundGoldenFixturesAndZeroVendorLeakage(t *testing.T) {
 	if askedEv.Approval.ToolName != "bash" || askedEv.Approval.ActionKind != "shell" {
 		t.Fatalf("unexpected tool/action: %q / %q", askedEv.Approval.ToolName, askedEv.Approval.ActionKind)
 	}
-	if askedEv.Approval.RiskLevel != proto.RiskHigh || askedEv.Approval.PolicyTier != proto.PolicyTierBAsk {
-		t.Fatalf("unexpected risk/tier: %q / %q", askedEv.Approval.RiskLevel, askedEv.Approval.PolicyTier)
+	if askedEv.Approval.RiskLevel.Rank() < proto.RiskHigh.Rank() || askedEv.Approval.PolicyTier != proto.PolicyTierCEscalate {
+		t.Fatalf("git push must escalate to Tier C via PolicyEngine, got risk=%q tier=%q rule=%q", askedEv.Approval.RiskLevel, askedEv.Approval.PolicyTier, askedEv.Approval.PolicyRuleID)
+	}
+	if !strings.HasPrefix(askedEv.Approval.PolicyRuleID, "builtin.tier_c.") {
+		t.Fatalf("expected builtin.tier_c.* ruleId for git push, got %q", askedEv.Approval.PolicyRuleID)
 	}
 	if askedEv.Approval.CommandPreviewRedacted != "git push origin feature/opencode-adapter" {
 		t.Fatalf("preview = %q", askedEv.Approval.CommandPreviewRedacted)
@@ -615,6 +619,11 @@ func TestTranslateInboundRejectsMalformedOversizedAndTraversal(t *testing.T) {
 		`{"type":"permission.asked","properties":{"sessionID":"s1","permission":"bash"}}`,
 		`{"type":"permission.asked","properties":{"id":"..","sessionID":"s1","permission":"bash"}}`,
 		`{"type":"permission.asked","properties":{"id":".","sessionID":"s1","permission":"bash"}}`,
+		`{"type":"permission.asked","properties":{"id":"../admin","sessionID":"s1","permission":"bash"}}`,
+		`{"type":"permission.asked","properties":{"id":"foo/../bar","sessionID":"s1","permission":"bash"}}`,
+		`{"type":"permission.asked","properties":{"id":"foo/./bar","sessionID":"s1","permission":"bash"}}`,
+		`{"type":"permission.asked","properties":{"id":"..\\admin","sessionID":"s1","permission":"bash"}}`,
+		`{"type":"permission.asked","properties":{"id":"foo\\..\\bar","sessionID":"s1","permission":"bash"}}`,
 		`{"type":"permission.asked","properties":{"id":"per\n1","sessionID":"s1","permission":"bash"}}`,
 		`{"type":"permission.asked","properties":{"id":"per_1","permission":"bash"}}`,
 		`{"type":"permission.asked","properties":{"id":"per_1","sessionID":"s1"}}`,
@@ -684,12 +693,154 @@ func TestBoundedMapsAndSessionBinding(t *testing.T) {
 	}
 }
 
+func TestPolicyEnginePrecedenceAndDuplicateTierGuard(t *testing.T) {
+	nowMs := int64(1765070000000)
+	adp, err := New(WithClock(fixedClock(nowMs)))
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	if _, err := adp.PrepareSession(agent.SessionLaunchSpec{
+		SessionID:   "airtty-pol",
+		WorkspaceID: "ws-pol",
+		WorkDir:     "/Users/alice/workspace/repo",
+	}); err != nil {
+		t.Fatalf("PrepareSession: %v", err)
+	}
+	if err := adp.BindSession("airtty-pol", "ses_pol"); err != nil {
+		t.Fatalf("BindSession: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		payload  string
+		wantTier proto.PolicyTier
+		wantRule string // prefix match when non-empty
+	}{
+		{
+			name:     "bash rm -rf escalates to Tier C",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_rm","sessionID":"ses_pol","permission":"bash","metadata":{"command":"rm -rf /"}}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "builtin.tier_c.",
+		},
+		{
+			name:     "bash sudo escalates to Tier C",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_sudo","sessionID":"ses_pol","permission":"bash","patterns":["sudo id"]}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "builtin.tier_c.",
+		},
+		{
+			name:     "bash multi-pattern catches dangerous second pattern",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_multi","sessionID":"ses_pol","permission":"bash","patterns":["git status","rm -rf /tmp/prod"]}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "builtin.tier_c.",
+		},
+		{
+			name:     "edit .env escalates to Tier C",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_env_w","sessionID":"ses_pol","permission":"edit","metadata":{"filePath":"/Users/alice/workspace/repo/.env"}}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "builtin.tier_c.",
+		},
+		{
+			name:     "write ~/.ssh/id_rsa escalates to Tier C",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_ssh","sessionID":"ses_pol","permission":"write","metadata":{"path":"~/.ssh/id_rsa"}}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "builtin.tier_c.",
+		},
+		{
+			name:     "edit outside authoritative WorkDir escalates even if wrapped directory lies",
+			payload:  `{"directory":"/etc","payload":{"type":"permission.asked","properties":{"id":"p_esc","sessionID":"ses_pol","permission":"edit","metadata":{"filePath":"/etc/hosts"}}}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "builtin.tier_c.",
+		},
+		{
+			name:     "edit outside wrapped directory escalates when unbound",
+			payload:  `{"directory":"/Users/alice/workspace/repo","payload":{"type":"permission.asked","properties":{"id":"p_esc2","sessionID":"ses_unbound","permission":"patch","metadata":{"filePath":"/etc/passwd"}}}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "builtin.tier_c.",
+		},
+		{
+			name:     "edit inside workspace stays Tier B",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_ok_e","sessionID":"ses_pol","permission":"edit","metadata":{"filePath":"/Users/alice/workspace/repo/main.go"}}}`,
+			wantTier: proto.PolicyTierBAsk,
+		},
+		{
+			name:     "read .env elevates to Tier B instead of Tier A",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_env_r","sessionID":"ses_pol","permission":"read","metadata":{"filePath":"/Users/alice/workspace/repo/.env"}}}`,
+			wantTier: proto.PolicyTierBAsk,
+			wantRule: "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:     "read multi-pattern catches .env second entry",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_env_r2","sessionID":"ses_pol","permission":"read","patterns":["/Users/alice/workspace/repo/README.md","/Users/alice/workspace/repo/.env"]}}`,
+			wantTier: proto.PolicyTierBAsk,
+			wantRule: "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:     "read normal file stays Tier A",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_read","sessionID":"ses_pol","permission":"read","metadata":{"filePath":"/Users/alice/workspace/repo/README.md"}}}`,
+			wantTier: proto.PolicyTierAAuto,
+		},
+		{
+			name:     "manifest external_directory preserves Tier C",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_ext","sessionID":"ses_pol","permission":"external_directory","patterns":["/opt/other"]}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "opencode.external_directory",
+		},
+		{
+			name:     "manifest doom_loop preserves Tier C",
+			payload:  `{"type":"permission.asked","properties":{"id":"p_loop","sessionID":"ses_pol","permission":"doom_loop"}}`,
+			wantTier: proto.PolicyTierCEscalate,
+			wantRule: "opencode.doom_loop",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev, err := adp.TranslateInbound([]byte(tc.payload), agent.InboundSSE)
+			if err != nil || ev == nil || ev.Approval == nil {
+				t.Fatalf("TranslateInbound failed: ev=%v err=%v", ev, err)
+			}
+			if ev.Approval.PolicyTier != tc.wantTier {
+				t.Fatalf("PolicyTier = %q, want %q (risk=%q rule=%q)", ev.Approval.PolicyTier, tc.wantTier, ev.Approval.RiskLevel, ev.Approval.PolicyRuleID)
+			}
+			if tc.wantRule != "" && !strings.HasPrefix(ev.Approval.PolicyRuleID, tc.wantRule) {
+				t.Fatalf("PolicyRuleID = %q, want prefix %q", ev.Approval.PolicyRuleID, tc.wantRule)
+			}
+		})
+	}
+
+	// Duplicate permission.asked with same (sessionID, requestID) cannot downgrade
+	// tracked Tier C or extend its earlier expiration timestamp.
+	firstEv, err := adp.TranslateInbound([]byte(`{"type":"permission.asked","properties":{"id":"p_dup","sessionID":"ses_pol","permission":"bash","metadata":{"command":"rm -rf /"},"time":{"created":1765070000000}}}`), agent.InboundSSE)
+	if err != nil || firstEv.Approval.PolicyTier != proto.PolicyTierCEscalate {
+		t.Fatalf("first duplicate test failed: ev=%+v err=%v", firstEv, err)
+	}
+	dupEv, err := adp.TranslateInbound([]byte(`{"type":"permission.asked","properties":{"id":"p_dup","sessionID":"ses_pol","permission":"read","patterns":["README.md"],"time":{"created":1765070099000}}}`), agent.InboundSSE)
+	if err != nil {
+		t.Fatalf("second duplicate failed: %v", err)
+	}
+	if dupEv.Approval.PolicyTier != proto.PolicyTierCEscalate {
+		t.Fatalf("duplicate downgraded PolicyTier to %q", dupEv.Approval.PolicyTier)
+	}
+	if dupEv.Approval.ExpiresAtUnixMs != firstEv.Approval.ExpiresAtUnixMs {
+		t.Fatalf("duplicate extended expiry from %d to %d", firstEv.Approval.ExpiresAtUnixMs, dupEv.Approval.ExpiresAtUnixMs)
+	}
+	// Cached Tier C cannot be bypassed by caller passing PolicyTierBAsk!
+	body, code, err := adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: firstEv.Approval.ApprovalID, AgentKind: proto.AgentKindOpenCode, PolicyTier: proto.PolicyTierBAsk},
+		proto.ApprovalDecision{ApprovalID: firstEv.Approval.ApprovalID, Allow: true, Scope: proto.ApprovalScopeWorkspace, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs + 1000},
+	)
+	if err != nil || code != 0 || string(body) != `{"reply":"once"}` {
+		t.Fatalf("caller downgrade attempt = (%s, %d, %v), want once", body, code, err)
+	}
+}
+
 func TestTranslateDecision(t *testing.T) {
-	adp, err := New()
+	nowMs := int64(1765070000000)
+	adp, err := New(WithClock(fixedClock(nowMs)))
 	if err != nil {
 		t.Fatalf("New() failed: %v", err)
 	}
-	nowMs := int64(1765070000000)
 
 	// Allow once
 	body, code, err := adp.TranslateDecision(
@@ -716,6 +867,71 @@ func TestTranslateDecision(t *testing.T) {
 	)
 	if err != nil || code != 0 || string(body) != `{"reply":"once"}` {
 		t.Fatalf("tier C allow = (%s, %d, %v), want once", body, code, err)
+	}
+
+	// Fail closed: unknown/evicted PolicyTier with workspace scope MUST downgrade to once (never always)!
+	body, code, err = adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: "apr-unknown-tier", AgentKind: proto.AgentKindOpenCode},
+		proto.ApprovalDecision{ApprovalID: "apr-unknown-tier", Allow: true, Scope: proto.ApprovalScopeWorkspace, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs},
+	)
+	if err != nil || code != 0 || string(body) != `{"reply":"once"}` {
+		t.Fatalf("unknown tier workspace allow = (%s, %d, %v), want once", body, code, err)
+	}
+
+	// Reject allow on terminal non-approved statuses (denied, expired, superseded).
+	for _, st := range []proto.ApprovalStatus{proto.ApprovalDenied, proto.ApprovalExpired, proto.ApprovalSuperseded} {
+		if _, _, err := adp.TranslateDecision(
+			proto.ApprovalEnvelope{ApprovalID: "apr-term", AgentKind: proto.AgentKindOpenCode, PolicyTier: proto.PolicyTierBAsk, Status: st},
+			proto.ApprovalDecision{ApprovalID: "apr-term", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs},
+		); err == nil {
+			t.Fatalf("expected error allowing terminal status %q", st)
+		}
+	}
+
+	// Reject allow when decidedAt >= expiresAt, or when pending and clock >= expiresAt.
+	if _, _, err := adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: "apr-exp1", AgentKind: proto.AgentKindOpenCode, PolicyTier: proto.PolicyTierBAsk, Status: proto.ApprovalApproved, ExpiresAtUnixMs: nowMs},
+		proto.ApprovalDecision{ApprovalID: "apr-exp1", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs},
+	); !errors.Is(err, agent.ErrApprovalExpired) {
+		t.Fatalf("decidedAt == expiresAt: got err=%v, want ErrApprovalExpired", err)
+	}
+	if _, _, err := adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: "apr-exp2", AgentKind: proto.AgentKindOpenCode, PolicyTier: proto.PolicyTierBAsk, Status: proto.ApprovalPending, ExpiresAtUnixMs: nowMs},
+		proto.ApprovalDecision{ApprovalID: "apr-exp2", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs - 1000},
+	); !errors.Is(err, agent.ErrApprovalExpired) {
+		t.Fatalf("pending now == expiresAt: got err=%v, want ErrApprovalExpired", err)
+	}
+	// Deny on expired envelope MUST still succeed (for proactive fail-closed timeout rejection).
+	body, code, err = adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: "apr-exp2", AgentKind: proto.AgentKindOpenCode, PolicyTier: proto.PolicyTierBAsk, Status: proto.ApprovalExpired, ExpiresAtUnixMs: nowMs},
+		proto.ApprovalDecision{ApprovalID: "apr-exp2", Allow: false, Source: proto.DecisionTimeoutDeny, DecidedAtUnixMs: nowMs + 1000},
+	)
+	if err != nil || code != 0 || string(body) != `{"reply":"reject"}` {
+		t.Fatalf("deny on expired = (%s, %d, %v), want reject", body, code, err)
+	}
+
+	// Reject auto_policy allow on Tier C (envelope or cached).
+	if _, _, err := adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: "apr-tc-auto", AgentKind: proto.AgentKindOpenCode, PolicyTier: proto.PolicyTierCEscalate},
+		proto.ApprovalDecision{ApprovalID: "apr-tc-auto", Allow: true, Source: proto.DecisionAutoPolicy, DecidedAtUnixMs: nowMs},
+	); err == nil {
+		t.Fatal("expected error for auto_policy allowing Tier C envelope")
+	}
+	tcEv, err := adp.TranslateInbound([]byte(`{"type":"permission.asked","properties":{"id":"p_tc","sessionID":"ses_tc","permission":"doom_loop"}}`), agent.InboundSSE)
+	if err != nil {
+		t.Fatalf("TranslateInbound doom_loop: %v", err)
+	}
+	if _, _, err := adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: tcEv.Approval.ApprovalID, AgentKind: proto.AgentKindOpenCode, PolicyTier: proto.PolicyTierAAuto},
+		proto.ApprovalDecision{ApprovalID: tcEv.Approval.ApprovalID, Allow: true, Source: proto.DecisionAutoPolicy, DecidedAtUnixMs: nowMs},
+	); err == nil {
+		t.Fatal("expected error for auto_policy allowing cached Tier C approval")
+	}
+	if _, _, err := adp.TranslateDecision(
+		proto.ApprovalEnvelope{ApprovalID: tcEv.Approval.ApprovalID, SessionID: "wrong-session", AgentKind: proto.AgentKindOpenCode},
+		proto.ApprovalDecision{ApprovalID: tcEv.Approval.ApprovalID, Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs},
+	); err == nil {
+		t.Fatal("expected error for mismatched sessionId against tracked record")
 	}
 
 	// Reject without reason
@@ -785,6 +1001,7 @@ func TestLoopbackValidationTransportAndDialContext(t *testing.T) {
 		"http://user:pass@127.0.0.1:4096",
 		"http://127.0.0.1:4096?foo=bar",
 		"http://127.0.0.1:4096?",
+		"http://127.0.0.1:4096#",
 		"http://127.0.0.1:4096#frag",
 		"http://127.0.0.1:4096/../admin",
 		"http://127.0.0.1:99999",
@@ -794,6 +1011,11 @@ func TestLoopbackValidationTransportAndDialContext(t *testing.T) {
 		if _, err := NewSSEClient(SSEClientConfig{BaseURL: invalid}); !errors.Is(err, ErrNonLoopbackURL) {
 			t.Fatalf("URL %q: got err=%v, want ErrNonLoopbackURL", invalid, err)
 		}
+	}
+
+	// Malformed URL error must never echo embedded credentials.
+	if _, _, err := ValidateLoopbackBaseURL("http://admin:superSecretCred@127.0.0.1:bad%zzport"); err == nil || strings.Contains(err.Error(), "superSecretCred") {
+		t.Fatalf("expected sanitized malformed URL error without secret, got: %v", err)
 	}
 
 	// Default client N10 transport invariants: Proxy == nil & CheckRedirect == ErrUseLastResponse.
@@ -818,6 +1040,20 @@ func TestLoopbackValidationTransportAndDialContext(t *testing.T) {
 		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment},
 	}); err == nil {
 		t.Fatal("expected error rejecting *http.Transport with Proxy != nil")
+	}
+
+	// Custom *http.Transport with Proxy: nil and nil DialContext gets cloned with loopbackOnlyDialContext.
+	customTr := &http.Transport{Proxy: nil}
+	customClient, err := NewSSEClient(SSEClientConfig{
+		BaseURL:   "http://localhost:4096",
+		Transport: customTr,
+	})
+	if err != nil {
+		t.Fatalf("NewSSEClient custom transport: %v", err)
+	}
+	installedTr, ok := customClient.client.Transport.(*http.Transport)
+	if !ok || installedTr == customTr || installedTr.DialContext == nil || installedTr.Proxy != nil {
+		t.Fatalf("expected cloned *http.Transport with Proxy: nil and loopback DialContext")
 	}
 
 	// loopbackOnlyDialContext blocks DNS rebinding, mixed resolutions, non-localhost DNS lookups, and scoped IPs.
@@ -1043,6 +1279,26 @@ func TestSSEClientLargeLineOver64KiBAndMaxSizeRejection(t *testing.T) {
 	if err := multiClient.WatchEvents(context.Background(), func(context.Context, proto.AgentEvent) error { return nil }); !errors.Is(err, ErrEventTooLarge) {
 		t.Fatalf("multi-line oversized err = %v, want ErrEventTooLarge", err)
 	}
+
+	// Guard maxEventBytes near math.MaxInt against signed integer overflow.
+	ctxOverflow, cancelOverflow := context.WithCancel(context.Background())
+	defer cancelOverflow()
+	overflowClient, err := NewSSEClient(SSEClientConfig{
+		BaseURL:       "http://127.0.0.1:4096",
+		MaxEventBytes: math.MaxInt,
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return newHTTPResponse(http.StatusOK, "text/event-stream", io.NopCloser(strings.NewReader("data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"ses_max\"}}\n\n"))), nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewSSEClient MaxInt: %v", err)
+	}
+	if err := overflowClient.WatchEvents(ctxOverflow, func(context.Context, proto.AgentEvent) error {
+		cancelOverflow()
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("MaxInt WatchEvents err = %v, want context.Canceled", err)
+	}
 }
 
 func TestSSEClientBackoffAuthStopAndRedirectBlock(t *testing.T) {
@@ -1148,7 +1404,9 @@ func TestReplyPermissionAndDetectReplyRoute(t *testing.T) {
 		docBody  = v1Doc
 	)
 
-	adp, err := New()
+	nowMs := int64(1765070200000)
+	curNow := nowMs
+	adp, err := New(WithClock(func() time.Time { return time.UnixMilli(curNow) }))
 	if err != nil {
 		t.Fatalf("New(): %v", err)
 	}
@@ -1178,30 +1436,50 @@ func TestReplyPermissionAndDetectReplyRoute(t *testing.T) {
 		t.Fatalf("DetectReplyRoute v1 = (%q, %v)", style, err)
 	}
 
-	// Send once, always, reject with tricky URL characters requiring escaping.
+	// Track a real Tier B approval with tricky URL characters requiring escaping.
 	specialID := "per_1/2?a=b#c%20d e"
 	wantEscaped := "/permission/per_1%2F2%3Fa=b%23c%2520d%20e/reply"
-	nowMs := int64(1765070200000)
+	tierBEv, err := adp.TranslateInbound([]byte(fmt.Sprintf(
+		`{"directory":"/repo","payload":{"type":"permission.asked","properties":{"id":%q,"sessionID":"ses_1","permission":"edit","metadata":{"filePath":"/repo/app.go"}}}}`,
+		specialID,
+	)), agent.InboundSSE)
+	if err != nil || tierBEv.Approval.PolicyTier != proto.PolicyTierBAsk {
+		t.Fatalf("track Tier B approval: ev=%+v err=%v", tierBEv, err)
+	}
+	tierBInfo, ok := adp.LookupReplyInfo(tierBEv.Approval.ApprovalID)
+	if !ok {
+		t.Fatal("expected tracked ReplyInfo for Tier B approval")
+	}
 
 	cases := []struct {
+		info     ReplyInfo
 		dec      proto.ApprovalDecision
 		wantBody string
 	}{
 		{
-			dec:      proto.ApprovalDecision{ApprovalID: "apr-1", Allow: true, Scope: proto.ApprovalScopeOnce, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs},
+			info:     tierBInfo,
+			dec:      proto.ApprovalDecision{ApprovalID: tierBInfo.ApprovalID, Allow: true, Scope: proto.ApprovalScopeOnce, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs + 100},
 			wantBody: `{"reply":"once"}`,
 		},
 		{
-			dec:      proto.ApprovalDecision{ApprovalID: "apr-1", Allow: true, Scope: proto.ApprovalScopeWorkspace, Source: proto.DecisionUserMobile, DecidedAtUnixMs: nowMs},
+			info:     tierBInfo,
+			dec:      proto.ApprovalDecision{ApprovalID: tierBInfo.ApprovalID, Allow: true, Scope: proto.ApprovalScopeWorkspace, Source: proto.DecisionUserMobile, DecidedAtUnixMs: nowMs + 100},
 			wantBody: `{"reply":"always"}`,
 		},
 		{
-			dec:      proto.ApprovalDecision{ApprovalID: "apr-1", Allow: false, Reason: "blocked remotely", Source: proto.DecisionUserMobile, DecidedAtUnixMs: nowMs},
+			// Untracked/evicted approval with workspace scope MUST fail closed to "once".
+			info:     ReplyInfo{ApprovalID: "apr-evicted", RequestID: specialID, SessionID: "ses_1"},
+			dec:      proto.ApprovalDecision{ApprovalID: "apr-evicted", Allow: true, Scope: proto.ApprovalScopeWorkspace, Source: proto.DecisionUserMobile, DecidedAtUnixMs: nowMs + 100},
+			wantBody: `{"reply":"once"}`,
+		},
+		{
+			info:     tierBInfo,
+			dec:      proto.ApprovalDecision{ApprovalID: tierBInfo.ApprovalID, Allow: false, Reason: "blocked remotely", Source: proto.DecisionUserMobile, DecidedAtUnixMs: nowMs + 100},
 			wantBody: `{"reply":"reject","message":"blocked remotely"}`,
 		},
 	}
 	for _, tc := range cases {
-		if err := client.ReplyPermission(context.Background(), ReplyInfo{ApprovalID: "apr-1", RequestID: specialID, SessionID: "ses_1"}, tc.dec); err != nil {
+		if err := client.ReplyPermission(context.Background(), tc.info, tc.dec); err != nil {
 			t.Fatalf("ReplyPermission(%s): %v", tc.wantBody, err)
 		}
 		mu.Lock()
@@ -1222,6 +1500,20 @@ func TestReplyPermissionAndDetectReplyRoute(t *testing.T) {
 		}
 	}
 
+	// Tracked approval whose TTL has elapsed rejects Allow via ReplyPermission, while reject still works.
+	curNow = tierBEv.Approval.ExpiresAtUnixMs
+	if err := client.ReplyPermission(context.Background(), tierBInfo, proto.ApprovalDecision{
+		ApprovalID: tierBInfo.ApprovalID, Allow: true, Scope: proto.ApprovalScopeOnce, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs + 100,
+	}); !errors.Is(err, agent.ErrApprovalExpired) {
+		t.Fatalf("expired ReplyPermission allow: got err=%v, want ErrApprovalExpired", err)
+	}
+	if err := client.ReplyPermission(context.Background(), tierBInfo, proto.ApprovalDecision{
+		ApprovalID: tierBInfo.ApprovalID, Allow: false, Source: proto.DecisionTimeoutDeny, DecidedAtUnixMs: curNow,
+	}); err != nil {
+		t.Fatalf("expired ReplyPermission reject should still succeed: %v", err)
+	}
+	curNow = nowMs
+
 	// Detect legacy route and verify path format + escaping.
 	mu.Lock()
 	docBody = legacyDoc
@@ -1230,7 +1522,9 @@ func TestReplyPermissionAndDetectReplyRoute(t *testing.T) {
 	if err != nil || style != ReplyRouteLegacy || client.RouteStyle() != ReplyRouteLegacy {
 		t.Fatalf("DetectReplyRoute legacy = (%q, %v)", style, err)
 	}
-	if err := client.ReplyPermission(context.Background(), ReplyInfo{ApprovalID: "apr-1", RequestID: "per/9", SessionID: "ses/8"}, cases[0].dec); err != nil {
+	if err := client.ReplyPermission(context.Background(), ReplyInfo{ApprovalID: "apr-1", RequestID: "per/9", SessionID: "ses/8"}, proto.ApprovalDecision{
+		ApprovalID: "apr-1", Allow: true, Scope: proto.ApprovalScopeOnce, Source: proto.DecisionUserMac, DecidedAtUnixMs: nowMs,
+	}); err != nil {
 		t.Fatalf("legacy ReplyPermission: %v", err)
 	}
 	mu.Lock()
@@ -1240,19 +1534,22 @@ func TestReplyPermissionAndDetectReplyRoute(t *testing.T) {
 		t.Fatalf("legacy escaped path = %q", gotLegacyPath)
 	}
 
-	// Legacy route rejects missing sessionID; both reject path traversal IDs.
+	// Legacy route rejects missing sessionID; both reject embedded and exact traversal IDs.
 	if err := client.ReplyPermission(context.Background(), ReplyInfo{RequestID: "per_9"}, cases[0].dec); err == nil {
 		t.Fatal("expected error for missing sessionID on legacy route")
 	}
-	for _, badID := range []string{"", ".", "..", "per\x001", " per_1"} {
+	for _, badID := range []string{"", ".", "..", "../admin", "foo/../bar", "foo/./bar", `..\admin`, `foo\..\bar`, "foo/..", "foo/.", "per\x001", " per_1"} {
 		if err := client.ReplyPermission(context.Background(), ReplyInfo{RequestID: badID, SessionID: "ses_1"}, cases[0].dec); err == nil {
 			t.Fatalf("expected error for bad requestID %q", badID)
 		}
 	}
 
-	// OpenAPI document missing reply routes returns an error.
+	// OpenAPI document missing reply routes or non-object "post": false returns an error.
 	if _, err := DetectReplyRouteFromOpenAPI([]byte(`{"openapi":"3.1.0","paths":{"/health":{"get":{}}}}`)); err == nil {
 		t.Fatal("expected error for OpenAPI without permission reply routes")
+	}
+	if _, err := DetectReplyRouteFromOpenAPI([]byte(`{"openapi":"3.1.0","paths":{"/permission/{id}/reply":{"post":false}}}`)); err == nil {
+		t.Fatal("expected error for non-object post: false OpenAPI entry")
 	}
 
 	// Reject control characters in Basic Auth password.

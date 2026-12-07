@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -38,6 +39,7 @@ const (
 	DefaultReplyTimeout = 15 * time.Second
 
 	sseReadBufferSize    = 16 * 1024
+	maxRetainedSSEBufCap = 64 * 1024
 	maxSSEEventTypeBytes = 256
 	maxSSEEventIDBytes   = 1024
 	maxErrorBodyBytes    = 4096
@@ -79,9 +81,14 @@ type SSEClientConfig struct {
 	MaxBackoff       time.Duration
 	MaxReconnects    int
 	ReplyTimeout     time.Duration
-	Transport        http.RoundTripper
-	OnError          func(error)
-	Sleep            func(ctx context.Context, d time.Duration) error
+	// Transport optionally overrides the HTTP RoundTripper (primarily for
+	// offline tests). If a custom *http.Transport is supplied, its Proxy MUST
+	// be nil (N10 invariant); if it omits DialContext/Dial/DialTLSContext,
+	// NewSSEClient clones it and installs loopbackOnlyDialContext to preserve
+	// DNS-rebinding protection for localhost.
+	Transport http.RoundTripper
+	OnError   func(error)
+	Sleep     func(ctx context.Context, d time.Duration) error
 }
 
 // SSEClient communicates with OpenCode's embedded HTTP/SSE server over loopback
@@ -119,9 +126,12 @@ func ValidateLoopbackBaseURL(raw string) (*url.URL, string, error) {
 	if containsControlChar(s) {
 		return nil, "", fmt.Errorf("%w: base URL contains control characters", ErrNonLoopbackURL)
 	}
+	if strings.ContainsAny(s, "?#") {
+		return nil, "", fmt.Errorf("%w: query and fragment components are not permitted", ErrNonLoopbackURL)
+	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %v", ErrNonLoopbackURL, err)
+		return nil, "", fmt.Errorf("%w: malformed URL", ErrNonLoopbackURL)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
@@ -285,8 +295,19 @@ func NewSSEClient(cfg SSEClientConfig) (*SSEClient, error) {
 	transport := cfg.Transport
 	if transport == nil {
 		transport = newLoopbackTransport(net.DefaultResolver.LookupNetIP)
-	} else if ht, ok := transport.(*http.Transport); ok && ht.Proxy != nil {
-		return nil, errors.New("custom http.Transport must set Proxy: nil (N10 invariant)")
+	} else if ht, ok := transport.(*http.Transport); ok {
+		if ht.Proxy != nil {
+			return nil, errors.New("custom http.Transport must set Proxy: nil (N10 invariant)")
+		}
+		if ht.DialContext == nil && ht.Dial == nil && ht.DialTLSContext == nil {
+			cloned := ht.Clone()
+			cloned.Proxy = nil
+			cloned.DialContext = loopbackOnlyDialContext(&net.Dialer{
+				Timeout:   5 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}, net.DefaultResolver.LookupNetIP)
+			transport = cloned
+		}
 	}
 
 	sleepFn := cfg.Sleep
@@ -470,7 +491,11 @@ func (c *SSEClient) consumeSSEStream(ctx context.Context, body io.Reader, initia
 			return false, nil
 		}
 		payload := append([]byte(nil), dataBuf.Bytes()...)
-		dataBuf.Reset()
+		if dataBuf.Cap() > maxRetainedSSEBufCap {
+			dataBuf = bytes.Buffer{}
+		} else {
+			dataBuf.Reset()
+		}
 		hasData = false
 		_ = eventType
 		eventType = ""
@@ -493,11 +518,19 @@ func (c *SSEClient) consumeSSEStream(ctx context.Context, body io.Reader, initia
 		return false, nil
 	}
 
+	const dataPrefixLen = len("data: ")
+	maxLineBytes := c.maxEventBytes
+	if maxLineBytes <= math.MaxInt-dataPrefixLen {
+		maxLineBytes += dataPrefixLen
+	} else {
+		maxLineBytes = math.MaxInt
+	}
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		line, eof, err := readSSELine(br, c.maxEventBytes+len("data: "), firstLine, &prevCR)
+		line, eof, err := readSSELine(br, maxLineBytes, firstLine, &prevCR)
 		firstLine = false
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -591,7 +624,12 @@ func (c *SSEClient) ReplyPermission(ctx context.Context, replyInfo ReplyInfo, de
 	env := proto.ApprovalEnvelope{
 		ApprovalID: approvalID,
 		AgentKind:  proto.AgentKindOpenCode,
-		PolicyTier: c.adapter.lookupPolicyTier(approvalID),
+	}
+	if cached, ok := c.adapter.lookupApprovalDecisionMeta(approvalID); ok {
+		env.SessionID = cached.canonicalSessionID
+		env.PolicyTier = cached.policyTier
+		env.ExpiresAtUnixMs = cached.expiresAtUnixMs
+		env.Status = proto.ApprovalPending
 	}
 	body, _, err := c.adapter.TranslateDecision(env, decision)
 	if err != nil {
@@ -734,8 +772,11 @@ func DetectReplyRouteFromOpenAPI(raw []byte) (ReplyRouteStyle, error) {
 
 func hasPostOperation(ops map[string]json.RawMessage) bool {
 	for method, body := range ops {
-		if strings.EqualFold(strings.TrimSpace(method), http.MethodPost) && hasJSONValue(body) {
-			return true
+		if strings.EqualFold(strings.TrimSpace(method), http.MethodPost) {
+			trimmed := bytes.TrimSpace(body)
+			if len(trimmed) > 0 && trimmed[0] == '{' {
+				return true
+			}
 		}
 	}
 	return false
