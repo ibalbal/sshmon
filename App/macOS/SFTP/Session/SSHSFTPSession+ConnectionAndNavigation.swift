@@ -383,8 +383,7 @@ extension SSHSFTPSession {
     // MARK: - Directory Navigation
 
     func navigate(to rawPath: String, recordHistory: Bool = true) {
-        let normalized = SFTPPath.normalize(rawPath)
-        guard !normalized.isEmpty else { return }
+        guard let normalized = resolvedNavigationPath(for: rawPath) else { return }
         if isDemo {
             showPreview()
             let previous = currentPath

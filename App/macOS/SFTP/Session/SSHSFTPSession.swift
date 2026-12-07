@@ -13,6 +13,7 @@ final class SSHSFTPSession: Identifiable {
     static let autoFollowKey = "sftp.auto-follow-terminal.v1"
 
     let id: UUID
+    let sessionKey: SFTPSessionKey
     let server: ServerDefinition
     let isDemo: Bool
     @ObservationIgnored let presenter: AuthenticationPresenter
@@ -48,6 +49,8 @@ final class SSHSFTPSession: Identifiable {
         }
     }
     var homeDirectory: String = "/"
+    var rootAnchorPath: String?
+    var isLockedToRoot: Bool = false
     var transfers: [TransferItem] = []
     var pendingUploadConflict: PendingUploadConflict?
     var editingDocument: EditingDocument?
@@ -88,14 +91,38 @@ final class SSHSFTPSession: Identifiable {
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
     var canGoBack: Bool { !backHistory.isEmpty }
-    var canGoUp: Bool { SFTPPath.normalize(currentPath) != "/" }
+    var effectiveRootAnchorPath: String? {
+        guard isLockedToRoot else { return nil }
+        return SFTPPath.normalize(rootAnchorPath ?? homeDirectory)
+    }
+    var canGoUp: Bool {
+        let current = SFTPPath.normalize(currentPath)
+        if let anchor = effectiveRootAnchorPath {
+            return current != anchor && LocalWorkspaceFileProvider.isPath(SFTPPath.parent(of: current), insideCanonicalRoot: anchor)
+        }
+        return current != "/"
+    }
+
+    func resolvedNavigationPath(for rawPath: String) -> String? {
+        let normalized = SFTPPath.normalize(rawPath)
+        guard !normalized.isEmpty else { return nil }
+        if let anchor = effectiveRootAnchorPath,
+           !LocalWorkspaceFileProvider.isPath(normalized, insideCanonicalRoot: anchor) {
+            errorMessage = "当前文件抽屉已锁定在工作区根目录「\(anchor)」内。"
+            return nil
+        }
+        return normalized
+    }
 
     init(
         id: UUID = UUID(),
+        sessionKey: SFTPSessionKey? = nil,
         server: ServerDefinition,
         isDemo: Bool,
         presenter: AuthenticationPresenter,
         jumpHost: SSHJumpChannel? = nil,
+        rootAnchorPath: String? = nil,
+        isLockedToRoot: Bool = false,
         useSavedCredentials: @escaping () -> Bool = { true },
         netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
         meshControlSocketProvider: @escaping () -> String? = { nil },
@@ -103,10 +130,13 @@ final class SSHSFTPSession: Identifiable {
         restartMeshDaemon: @escaping () async -> Bool = { false }
     ) {
         self.id = id
+        self.sessionKey = sessionKey ?? .host(server.id)
         self.server = server
         self.isDemo = isDemo
         self.presenter = presenter
         self.jumpHost = jumpHost
+        self.rootAnchorPath = rootAnchorPath.map(SFTPPath.normalize)
+        self.isLockedToRoot = isLockedToRoot
         self.useSavedCredentials = useSavedCredentials
         self.netdURLProvider = netdURLProvider
         self.meshControlSocketProvider = meshControlSocketProvider

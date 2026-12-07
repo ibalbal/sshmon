@@ -81,9 +81,18 @@ final class SFTPExternalEditManager {
 
     var watches: [UUID: WatchContext] = [:]
 
+    /// Default user-private external-edit staging root inside `FileManager.default.temporaryDirectory`
+    /// (sandbox container `Data/tmp` on MAS; per-user `/var/folders/.../T` on Direct — never shared `/tmp`).
+    nonisolated static func defaultRootBaseDirectoryURL(
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        uid: uid_t = getuid()
+    ) -> URL {
+        temporaryDirectory.appendingPathComponent("airtty-edit-\(uid)", isDirectory: true)
+    }
+
     init(
         sessionID: UUID,
-        rootBaseDirectoryURL: URL = URL(fileURLWithPath: "/tmp/sm-edit-\(getuid())", isDirectory: true),
+        rootBaseDirectoryURL: URL = SFTPExternalEditManager.defaultRootBaseDirectoryURL(),
         debounceInterval: TimeInterval = 0.25,
         applicationOpener: (@MainActor (URL, URL?) async throws -> Void)? = nil
     ) {

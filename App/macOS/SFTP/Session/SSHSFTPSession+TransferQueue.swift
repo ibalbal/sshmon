@@ -143,7 +143,7 @@ extension SSHSFTPSession {
         }
     }
 
-    func cancelTransfer(_ id: UUID) {
+    func cancelTransfer(_ id: UUID, discardRemoteStaging: Bool = false) {
         if let qIdx = queuedTransferJobs.firstIndex(where: { $0.id == id }) {
             let removed = queuedTransferJobs.remove(at: qIdx)
             removed.onFinish?(.failure(SFTPError.cancelled))
@@ -153,12 +153,38 @@ extension SSHSFTPSession {
         if let cb = runningTransferCallbacks.removeValue(forKey: id) {
             cb(.failure(SFTPError.cancelled))
         }
+        var stagingTarget: (localURL: URL, remotePath: String)?
         if let idx = transfers.firstIndex(where: { $0.id == id }) {
             transfers[idx].speedBytesPerSecond = 0
             transfers[idx].state = .cancelled
+            if discardRemoteStaging, transfers[idx].direction == .upload, let localURL = transfers[idx].localURL {
+                stagingTarget = (localURL, transfers[idx].remotePath)
+            }
+        }
+        if let stagingTarget, let activeClient = client, activeClient.isConnected {
+            Task.detached(priority: .utility) {
+                try? await activeClient.discardUploadStaging(
+                    localURL: stagingTarget.localURL,
+                    remotePath: stagingTarget.remotePath
+                )
+            }
         }
         pumpTransferQueue()
         syncSystemSleepAssertion()
+    }
+
+    func discardUploadStaging(for transferID: UUID) {
+        guard let item = transfers.first(where: { $0.id == transferID }),
+              item.direction == .upload,
+              let localURL = item.localURL,
+              let activeClient = client,
+              activeClient.isConnected else {
+            return
+        }
+        let remotePath = item.remotePath
+        Task.detached(priority: .utility) {
+            try? await activeClient.discardUploadStaging(localURL: localURL, remotePath: remotePath)
+        }
     }
 
     func clearFinishedTransfers() {

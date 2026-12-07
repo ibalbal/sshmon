@@ -18,7 +18,7 @@ extension AppModel {
         let hostID = session.server.id
         let changed = (activeTerminalByHost[hostID] != tabID)
         activeTerminalByHost[hostID] = tabID
-        if changed, let sftp = sftpSessions[hostID], sftp.isLiveFollowingActive {
+        if changed, let sftp = existingSFTPSession(for: hostID), sftp.isLiveFollowingActive {
             sftp.followTerminalPath(silentIfUnavailable: true)
         }
     }
@@ -182,25 +182,41 @@ extension AppModel {
                 return await self.performPeerDirectUpgrade(nodeID: peerNodeID)
             }
         }
-        session.didConnect = { [weak self] in
+        session.didConnect = { [weak self, weak session] in
             guard let self else { return }
             self.start(id, automatic: true, reveal: false)
-            if let sftp = self.sftpSessions[id], sftp.isLiveFollowingActive {
+            if let tabID = session?.id,
+               let scoped = self.existingSFTPSession(for: .session(hostID: id, sessionID: tabID)),
+               scoped.isLiveFollowingActive {
+                scoped.followTerminalPath(silentIfUnavailable: true)
+            }
+            if let sftp = self.existingSFTPSession(for: id), sftp.isLiveFollowingActive {
                 sftp.followTerminalPath(silentIfUnavailable: true)
             }
         }
         session.shouldLiveSyncDirectory = { [weak self, weak session] in
             guard let self, let session else { return false }
+            if self.existingSFTPSession(for: .session(hostID: id, sessionID: session.id))?.isLiveFollowingActive == true {
+                return true
+            }
             return self.existingTerminalSession(for: id)?.id == session.id
-                && self.sftpSessions[id]?.isLiveFollowingActive == true
+                && self.existingSFTPSession(for: id)?.isLiveFollowingActive == true
         }
         session.onRemoteDirectoryChanged = { [weak self, weak session] dir in
-            guard let self, let session, self.existingTerminalSession(for: id)?.id == session.id else { return }
-            self.sftpSessions[id]?.handleTerminalDirectoryChanged(dir, verified: true)
+            guard let self, let session else { return }
+            self.existingSFTPSession(for: .session(hostID: id, sessionID: session.id))?
+                .handleTerminalDirectoryChanged(dir, verified: true)
+            if self.existingTerminalSession(for: id)?.id == session.id {
+                self.existingSFTPSession(for: id)?.handleTerminalDirectoryChanged(dir, verified: true)
+            }
         }
         session.onHeuristicDirectoryChanged = { [weak self, weak session] dir in
-            guard let self, let session, self.existingTerminalSession(for: id)?.id == session.id else { return }
-            self.sftpSessions[id]?.handleTerminalDirectoryChanged(dir, verified: false)
+            guard let self, let session else { return }
+            self.existingSFTPSession(for: .session(hostID: id, sessionID: session.id))?
+                .handleTerminalDirectoryChanged(dir, verified: false)
+            if self.existingTerminalSession(for: id)?.id == session.id {
+                self.existingSFTPSession(for: id)?.handleTerminalDirectoryChanged(dir, verified: false)
+            }
         }
         wireTerminalFeatureBridges(for: session, hostID: id)
         if let lastSameHostIndex = terminalSessions.lastIndex(where: { $0.server.id == id }) {
@@ -234,18 +250,64 @@ extension AppModel {
         terminalSession(for: id)
     }
 
+    func existingSFTPSession(for key: SFTPSessionKey) -> SSHSFTPSession? {
+        sftpSessions[key]
+    }
+
     func existingSFTPSession(for id: UUID) -> SSHSFTPSession? {
-        sftpSessions[id]
+        sftpSessions[.host(id)]
+    }
+
+    func existingSFTPSession(for id: UUID, workspaceID: UUID?, sessionID: UUID? = nil) -> SSHSFTPSession? {
+        sftpSessions[SFTPSessionKey(hostID: id, workspaceID: workspaceID, sessionID: sessionID)]
+    }
+
+    func existingSFTPSessions(forHost hostID: UUID) -> [SSHSFTPSession] {
+        sftpSessions.compactMap { $0.key.hostID == hostID ? $0.value : nil }
     }
 
     func sftpSession(for id: UUID) -> SSHSFTPSession? {
-        if let existing = sftpSessions[id] { return existing }
-        guard !isShuttingDown, let state = states[id] else { return nil }
+        sftpSession(for: .host(id))
+    }
+
+    func sftpSession(
+        for id: UUID,
+        workspaceID: UUID?,
+        sessionID: UUID? = nil,
+        rootAnchorPath: String? = nil,
+        isLockedToRoot: Bool = false
+    ) -> SSHSFTPSession? {
+        sftpSession(
+            for: SFTPSessionKey(hostID: id, workspaceID: workspaceID, sessionID: sessionID),
+            rootAnchorPath: rootAnchorPath,
+            isLockedToRoot: isLockedToRoot
+        )
+    }
+
+    func sftpSession(
+        for key: SFTPSessionKey,
+        rootAnchorPath: String? = nil,
+        isLockedToRoot: Bool = false
+    ) -> SSHSFTPSession? {
+        if let existing = sftpSessions[key] {
+            if let rootAnchorPath {
+                existing.rootAnchorPath = SFTPPath.normalize(rootAnchorPath)
+            }
+            if isLockedToRoot {
+                existing.isLockedToRoot = true
+            }
+            return existing
+        }
+        let hostID = key.hostID
+        guard !isShuttingDown, let state = states[hostID] else { return nil }
         let created = SSHSFTPSession(
+            sessionKey: key,
             server: state.server,
             isDemo: isDemo,
             presenter: presenter,
             jumpHost: jumpChannel(for: state.server),
+            rootAnchorPath: rootAnchorPath,
+            isLockedToRoot: isLockedToRoot,
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
             netdURLProvider: { SSHAppSupport.netdURL() },
             meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
@@ -256,15 +318,25 @@ extension AppModel {
                 await self?.meshController.restartDaemonForBridgeUpgrade() ?? false
             }
         )
-        created.didConnect = { [weak self] in self?.start(id, automatic: true, reveal: false) }
+        created.didConnect = { [weak self] in self?.start(hostID, automatic: true, reveal: false) }
         created.activeTerminalProvider = { [weak self] in
-            self?.existingTerminalSession(for: id)
+            if let tabID = key.sessionID, let matched = self?.session(byTabID: tabID) {
+                return matched
+            }
+            return self?.existingTerminalSession(for: hostID)
         }
         created.openTerminalAction = { [weak self] in
-            self?.openTerminal(for: id, toggle: false)
+            self?.openTerminal(for: hostID, toggle: false)
         }
-        sftpSessions[id] = created
+        sftpSessions[key] = created
         return created
+    }
+
+    func discardSFTPSession(for key: SFTPSessionKey) {
+        if let sftp = sftpSessions.removeValue(forKey: key) {
+            sftp.stop()
+            workspaceRevision &+= 1
+        }
     }
 
     func prepareSharedSFTP(for id: UUID) -> SSHSFTPSession? {
@@ -315,8 +387,9 @@ extension AppModel {
         nextTerminalInstanceByHost.removeValue(forKey: id)
         EphemeralPortForwardRegistry.shared.clearServer(id, model: self)
         for session in matching { session.stop() }
-        if let sftp = sftpSessions.removeValue(forKey: id) {
-            sftp.stop()
+        let keysToRemove = sftpSessions.keys.filter { $0.hostID == id }
+        for key in keysToRemove {
+            sftpSessions.removeValue(forKey: key)?.stop()
         }
         workspaceRevision &+= 1
     }

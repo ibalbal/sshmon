@@ -48,7 +48,7 @@ final class AppModel {
     @ObservationIgnored var connections: [UUID: ConnectionController] = [:]
     var workspaceWindows: [WorkspaceWindowController] = []
     var terminalSessions: [SSHTerminalSession] = []
-    var sftpSessions: [UUID: SSHSFTPSession] = [:]
+    var sftpSessions: [SFTPSessionKey: SSHSFTPSession] = [:]
     var activeTerminalByHost: [UUID: UUID] = [:]
     var portForwardStatusesByServer: [UUID: [SSHPortForwardStatus]] = [:]
     @ObservationIgnored var nextTerminalInstanceByHost: [UUID: Int] = [:]

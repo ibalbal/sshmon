@@ -302,9 +302,9 @@ extension AppModel {
                         let hasActiveTerminal = terminalSessions.contains {
                             $0.server.id == upgraded.id && ($0.status == .connected || $0.status == .connecting)
                         }
-                        let hasActiveSFTP = sftpSessions[upgraded.id].map {
+                        let hasActiveSFTP = existingSFTPSessions(forHost: upgraded.id).contains {
                             $0.status == .connected || $0.status == .connecting
-                        } ?? false
+                        }
                         if !hasActiveTerminal && !hasActiveSFTP {
                             discardTerminal(for: upgraded.id)
                         }

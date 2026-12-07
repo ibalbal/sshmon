@@ -92,12 +92,12 @@ extension AppModel {
         let wb = workbenchState
         let previousHostID = wb.presentedSFTPHostID
         if let previousHostID, previousHostID != nextHostID,
-           let previous = sftpSessions[previousHostID],
+           let previous = existingSFTPSession(for: previousHostID),
            !isSFTPPresentedOutsideWorkbench(hostID: previousHostID) {
             previous.isPresented = false
         }
         wb.presentedSFTPHostID = nextHostID
-        if let nextHostID, let next = sftpSessions[nextHostID] {
+        if let nextHostID, let next = existingSFTPSession(for: nextHostID) {
             next.isPresented = true
         }
     }

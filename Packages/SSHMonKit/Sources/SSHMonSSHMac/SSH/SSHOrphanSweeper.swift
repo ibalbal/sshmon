@@ -110,24 +110,31 @@ public enum SSHOrphanSweeper {
             }
         }
 
+        let defaultTempURL = FileManager.default.temporaryDirectory
         let defaultTempPath = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL.path
         if let stagingRootDirectory {
             sweepStagingDirectories(in: stagingRootDirectory, currentPID: currentPID)
         } else if tempDirectory.standardizedFileURL.path == defaultTempPath {
-            sweepStagingDirectories(in: URL(fileURLWithPath: "/tmp", isDirectory: true), currentPID: currentPID)
+            sweepStagingDirectories(in: defaultTempURL, currentPID: currentPID)
+            #if !SSHMON_MAS
+            let legacyTmp = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            if legacyTmp.standardizedFileURL.path != defaultTempURL.standardizedFileURL.path {
+                sweepStagingDirectories(in: legacyTmp, currentPID: currentPID)
+            }
+            #endif
         } else {
             sweepStagingDirectories(in: tempDirectory, currentPID: currentPID)
         }
     }
 
     public static func sweepStagingDirectories(
-        in stagingRoot: URL = URL(fileURLWithPath: "/tmp", isDirectory: true),
+        in stagingRoot: URL = FileManager.default.temporaryDirectory,
         currentPID: pid_t = getpid()
     ) {
         let fm = FileManager.default
         let myUID = getuid()
         let now = Date()
-        let parentNames = ["sm-ql-\(myUID)", "sm-edit-\(myUID)"]
+        let parentNames = ["airtty-edit-\(myUID)", "sm-ql-\(myUID)", "sm-edit-\(myUID)"]
 
         for parentName in parentNames {
             let parentURL = stagingRoot.appendingPathComponent(parentName, isDirectory: true)

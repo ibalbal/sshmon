@@ -71,10 +71,19 @@ extension SFTPQuickLookAndExternalEditTests {
         XCTAssertEqual(openedLaunches.first?.fileURL, editItem.localURL)
         XCTAssertEqual(openedLaunches.first?.appURL, chosenApp)
 
-        let expectedEditSessionDir = "/tmp/sm-edit-\(getuid())/\(session.id.uuidString)"
+        let expectedEditRootDir = SFTPExternalEditManager.defaultRootBaseDirectoryURL().path
+        let expectedEditSessionDir = SFTPExternalEditManager.defaultRootBaseDirectoryURL()
+            .appendingPathComponent(session.id.uuidString, isDirectory: true).path
         XCTAssertTrue(editItem.localURL.path.hasPrefix(expectedEditSessionDir + "/"))
+        XCTAssertTrue(
+            LocalWorkspaceFileProvider.isPath(
+                URL(fileURLWithPath: expectedEditRootDir).resolvingSymlinksInPath().path,
+                insideCanonicalRoot: FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+            ),
+            "External-edit staging root must live inside FileManager.default.temporaryDirectory"
+        )
         XCTAssertEqual(editItem.localURL.lastPathComponent, "deploy.sh")
-        assertSecureDirectory0700(atPath: "/tmp/sm-edit-\(getuid())")
+        assertSecureDirectory0700(atPath: expectedEditRootDir)
         assertSecureDirectory0700(atPath: expectedEditSessionDir)
         assertSecureDirectory0700(atPath: editItem.localURL.deletingLastPathComponent().path)
         assertSecureRegularFile0600(atPath: editItem.localURL.path)
@@ -179,7 +188,7 @@ extension SFTPQuickLookAndExternalEditTests {
         XCTAssertTrue(session.activeExternalEdits.isEmpty)
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: expectedEditSessionDir),
-            "session.stop() must completely remove /tmp/sm-edit-<uid>/<sessionID>/"
+            "session.stop() must completely remove airtty-edit-<uid>/<sessionID>/"
         )
     }
 
@@ -247,7 +256,8 @@ extension SFTPQuickLookAndExternalEditTests {
         let entry = try XCTUnwrap(session.filteredEntries.first(where: { $0.name == "deploy.sh" }))
         let maybeDemoEditItem = await session.openInExternalEditor(entry)
         let editItem = try XCTUnwrap(maybeDemoEditItem)
-        let expectedSessionDir = "/tmp/sm-edit-\(getuid())/\(session.id.uuidString)"
+        let expectedSessionDir = SFTPExternalEditManager.defaultRootBaseDirectoryURL()
+            .appendingPathComponent(session.id.uuidString, isDirectory: true).path
         assertSecureDirectory0700(atPath: expectedSessionDir)
         assertSecureRegularFile0600(atPath: editItem.localURL.path)
 

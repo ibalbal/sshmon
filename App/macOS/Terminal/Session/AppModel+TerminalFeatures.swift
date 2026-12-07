@@ -305,13 +305,60 @@ extension AppModel {
         }
     }
 
-    private func startMeshDirectPortForward(peerNodeID: String, remotePort: Int) async throws -> Int {
-        struct ForwardStartReq: Encodable {
-            let peerNodeId: String
-            let remotePort: Int
-            let localPort: Int
+    func startMeshDirectPortForward(peerNodeID: String, remotePort: Int) async throws -> Int {
+        let trimmedPeer = peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPeer.isEmpty, (1...65_535).contains(remotePort) else {
+            throw SSHError.invalidConfiguration("无效的组网节点或远端端口：\(remotePort)")
         }
-        struct ForwardStartResp: Decodable, Sendable {
+
+        let request = MeshStartLocalForwardRequest(
+            peerNodeId: trimmedPeer,
+            remotePort: remotePort,
+            localPort: 0
+        )
+
+        #if SSHMON_MAS
+        if meshController.usesInjectedIPCClient {
+            return try await startMeshDirectPortForwardViaIPC(request)
+        }
+        return try await startMeshDirectPortForwardInProcess(request)
+        #else
+        if !meshController.usesInProcessEngine {
+            if !meshController.usesInjectedIPCClient {
+                let ready = await meshController.ensureDaemonRunningIfNeeded(silent: true)
+                guard ready else {
+                    throw SSHError.invalidConfiguration("组网守护进程未就绪，无法建立直连端口转发")
+                }
+            }
+            return try await startMeshDirectPortForwardViaIPC(request)
+        }
+        return try await startMeshDirectPortForwardInProcess(request)
+        #endif
+    }
+
+    private func startMeshDirectPortForwardViaIPC(_ request: MeshStartLocalForwardRequest) async throws -> Int {
+        let response: MeshLocalForwardsResponse
+        do {
+            response = try await meshController.client.startLocalForward(request, timeout: 15)
+        } catch {
+            let reason = SSHOutputSanitizer.clean(error.localizedDescription)
+            throw SSHError.invalidConfiguration(reason.isEmpty ? "组网直连端口转发失败" : "组网直连端口转发失败：\(reason)")
+        }
+        if !response.forwards.isEmpty {
+            meshController.status.localForwards = response.forwards
+        }
+        let resolvedPort = response.forward?.localPort
+            ?? response.forwards.first(where: {
+                $0.peerNodeId == request.peerNodeId && $0.remotePort == request.remotePort
+            })?.localPort
+        guard response.ok, let port = resolvedPort, (1...65_535).contains(port) else {
+            throw SSHError.invalidConfiguration("组网直连端口转发未返回有效本地监听端口")
+        }
+        return port
+    }
+
+    private func startMeshDirectPortForwardInProcess(_ request: MeshStartLocalForwardRequest) async throws -> Int {
+        struct LegacyForwardStartResp: Decodable, Sendable {
             struct ForwardItem: Decodable, Sendable {
                 let localPort: Int?
             }
@@ -320,18 +367,27 @@ extension AppModel {
             let localPort: Int?
         }
 
-        let payloadData = try JSONEncoder().encode(
-            ForwardStartReq(peerNodeId: peerNodeID, remotePort: remotePort, localPort: 0)
-        )
+        let payloadData = try JSONEncoder().encode(request)
         let payloadJSON = String(decoding: payloadData, as: UTF8.self)
-        if let client = try? InProcessSSHClient.current() {
-            let resp = try await client.meshControl(method: "POST", path: "/v1/forwards/start", body: payloadJSON)
-            if resp.ok,
-               let decoded = try? JSONDecoder().decode(ForwardStartResp.self, from: Data(resp.body.utf8)),
-               let port = decoded.forward?.localPort ?? decoded.localPort,
-               (1...65_535).contains(port) {
+        guard let client = try? InProcessSSHClient.current() else {
+            throw SSHError.invalidConfiguration("组网内置引擎不可用，无法建立直连端口转发")
+        }
+        let resp = try await client.meshControl(method: "POST", path: "/v1/forwards/start", body: payloadJSON)
+        let bodyData = Data(resp.body.utf8)
+        if resp.ok,
+           let decoded = try? MeshJSON.makeDecoder().decode(MeshLocalForwardsResponse.self, from: bodyData) {
+            if !decoded.forwards.isEmpty {
+                meshController.status.localForwards = decoded.forwards
+            }
+            if decoded.ok, let port = decoded.forward?.localPort, (1...65_535).contains(port) {
                 return port
             }
+        }
+        if resp.ok,
+           let legacy = try? JSONDecoder().decode(LegacyForwardStartResp.self, from: bodyData),
+           let port = legacy.forward?.localPort ?? legacy.localPort,
+           (1...65_535).contains(port) {
+            return port
         }
         throw SSHError.invalidConfiguration("组网直连端口转发暂不可用")
     }

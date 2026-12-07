@@ -4,76 +4,25 @@ extension SFTPStreamClient {
     public func uploadFile(
         localURL: URL,
         remotePath: String,
+        allowResume: Bool = true,
+        discardStagingOnCancel: Bool = false,
         progress: (@Sendable (UInt64, UInt64) -> Void)? = nil
     ) async throws {
-        try Task.checkCancellation()
-        let localAttrs: [FileAttributeKey: Any]
-        let readFile: FileHandle
-        do {
-            localAttrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
-            readFile = try FileHandle(forReadingFrom: localURL)
-        } catch {
-            throw SFTPError.localFileError(error.localizedDescription)
-        }
-        defer { try? readFile.close() }
-
-        let totalBytes = (localAttrs[.size] as? NSNumber)?.uint64Value ?? 0
-        let posixPerms = ((localAttrs[.posixPermissions] as? NSNumber)?.uint32Value ?? 0o644) & 0o777
-        let handle = try await openFile(
-            remotePath,
-            pflags: Self.openWrite | Self.openCreate | Self.openTruncate,
-            attrs: SFTPFileAttributes(permissions: posixPerms)
+        try await executeResumableUpload(
+            localURL: localURL,
+            remotePath: remotePath,
+            allowResume: allowResume,
+            discardStagingOnCancel: discardStagingOnCancel,
+            progress: progress
         )
-
-        let writeChunkLen = effectiveWriteChunkSize
-        var offset: UInt64 = 0
-        var completedBytes: UInt64 = 0
-        var inFlight: [(len: UInt64, task: Task<Void, Error>)] = []
-        progress?(0, totalBytes)
-
-        do {
-            while true {
-                if Task.isCancelled { throw SFTPError.cancelled }
-                let chunkData = try readLocalChunk(from: readFile, length: writeChunkLen)
-                if chunkData.isEmpty { break }
-                let writeOffset = offset
-                let chunkLen = UInt64(chunkData.count)
-                offset += chunkLen
-
-                let writeTask = Task {
-                    try await self.writeChunk(handle: handle, offset: writeOffset, data: chunkData)
-                }
-                inFlight.append((chunkLen, writeTask))
-
-                let targetDepth = adaptivePipelineDepth(chunkSize: writeChunkLen)
-                while inFlight.count >= targetDepth {
-                    let oldest = inFlight.removeFirst()
-                    try await oldest.task.value
-                    completedBytes += oldest.len
-                    progress?(completedBytes, max(completedBytes, totalBytes))
-                }
-            }
-            for item in inFlight {
-                try await item.task.value
-                completedBytes += item.len
-                progress?(completedBytes, max(completedBytes, totalBytes))
-            }
-            progress?(offset, max(offset, totalBytes))
-            try await closeHandle(handle)
-        } catch {
-            for item in inFlight { item.task.cancel() }
-            try? await closeHandle(handle)
-            if error is CancellationError {
-                throw SFTPError.cancelled
-            }
-            throw error
-        }
     }
 
     public func uploadItem(
         localURL: URL,
         remoteParentDirectory: String,
         overrideName: String? = nil,
+        allowResume: Bool = true,
+        discardStagingOnCancel: Bool = false,
         progress: (@Sendable (UInt64, UInt64) -> Void)? = nil
     ) async throws {
         let totalBytes = Self.computeLocalTotalSize(at: localURL)
@@ -82,6 +31,8 @@ extension SFTPStreamClient {
             localURL: localURL,
             remoteParentDirectory: remoteParentDirectory,
             overrideName: overrideName,
+            allowResume: allowResume,
+            discardStagingOnCancel: discardStagingOnCancel,
             accumulator: counter,
             depth: 0
         )
@@ -91,6 +42,8 @@ extension SFTPStreamClient {
         localURL: URL,
         remoteParentDirectory: String,
         overrideName: String? = nil,
+        allowResume: Bool,
+        discardStagingOnCancel: Bool,
         accumulator: SFTPTransferByteAccumulator,
         depth: Int
     ) async throws {
@@ -118,13 +71,20 @@ extension SFTPStreamClient {
                 try await uploadItemRecursive(
                     localURL: child,
                     remoteParentDirectory: remoteTarget,
+                    allowResume: allowResume,
+                    discardStagingOnCancel: discardStagingOnCancel,
                     accumulator: accumulator,
                     depth: depth + 1
                 )
             }
         } else {
             let reporter = accumulator.makeFileProgressHandler()
-            try await uploadFile(localURL: localURL, remotePath: remoteTarget) { current, _ in
+            try await uploadFile(
+                localURL: localURL,
+                remotePath: remoteTarget,
+                allowResume: allowResume,
+                discardStagingOnCancel: discardStagingOnCancel
+            ) { current, _ in
                 reporter(current)
             }
         }
