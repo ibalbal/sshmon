@@ -60,7 +60,7 @@ public enum MeshPeerRouteMode: String, Codable, CaseIterable, Sendable {
 }
 
 /// Connection metadata only. Credentials are deliberately excluded from persistence.
-public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
+public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var id: UUID
     public var name: String
     public var host: String
@@ -86,6 +86,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
     public var peerRouteMode: MeshPeerRouteMode
     public var persistentSessionMode: SSHPersistentSessionMode
     public var persistentSessionName: String
+    /// Optional pixel worker sprite override (`nil` resolves automatically from node attributes).
+    public var spriteID: String? = nil
 
     public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
                 username: String = "", authentication: AuthenticationMethod = .agent,
@@ -103,7 +105,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
                 identityID: UUID? = nil,
                 peerRouteMode: MeshPeerRouteMode = .subnet,
                 persistentSessionMode: SSHPersistentSessionMode = .none,
-                persistentSessionName: String = "") {
+                persistentSessionName: String = "",
+                spriteID: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -128,6 +131,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         self.peerRouteMode = peerRouteMode
         self.persistentSessionMode = persistentSessionMode
         self.persistentSessionName = persistentSessionName
+        let trimmedSprite = spriteID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.spriteID = (trimmedSprite?.isEmpty == false) ? trimmedSprite : nil
     }
 
     /// Placeholder target host for `HOST_SSH` routes (the remote peer ignores it and dials its own loopback).
@@ -163,7 +168,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         case id, name, host, port, username, authentication, privateKeyPath, identityFiles, certificatePath, identityAgent
         case usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost
         case tunBypassPolicy, sshEngineMode, portForwards, privateKeyBookmarkBase64, certificateBookmarkBase64
-        case identityID, peerRouteMode, persistentSessionMode, persistentSessionName
+        case identityID, peerRouteMode, persistentSessionMode, persistentSessionName, spriteID
     }
 
     public init(from decoder: Decoder) throws {
@@ -204,6 +209,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Sendable {
         peerRouteMode = try c.decodeIfPresent(MeshPeerRouteMode.self, forKey: .peerRouteMode) ?? .subnet
         persistentSessionMode = try c.decodeIfPresent(SSHPersistentSessionMode.self, forKey: .persistentSessionMode) ?? .none
         persistentSessionName = try c.decodeIfPresent(String.self, forKey: .persistentSessionName) ?? ""
+        let decodedSprite = try c.decodeIfPresent(String.self, forKey: .spriteID)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        spriteID = (decodedSprite?.isEmpty == false) ? decodedSprite : nil
     }
 
     public var displayName: String {
