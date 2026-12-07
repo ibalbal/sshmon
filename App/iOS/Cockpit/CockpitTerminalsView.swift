@@ -254,12 +254,13 @@ struct CockpitTerminalsView: View {
     private func unifiedSessionRow(_ sess: MobileTerminalSessionController) -> some View {
         let isMac = isThisMacSession(sess)
         let diffStat = cockpitStore.diffStatBadge(for: sess)
+        let quota = cockpitStore.quotaSnapshot(for: sess)
         return VStack(alignment: .leading, spacing: 4) {
             TerminalActiveSessionRow(session: sess) {
                 terminalStore.selectedSessionID = sess.id
                 model.isPresentingTerminal = true
             }
-            if isMac || diffStat != nil || sess.isResumedPersistentPTY {
+            if isMac || diffStat != nil || quota != nil || sess.isResumedPersistentPTY {
                 HStack(spacing: 6) {
                     if isMac {
                         FleetThisMacPill()
@@ -272,6 +273,7 @@ struct CockpitTerminalsView: View {
                             .padding(.vertical, 1.5)
                             .background(MobilePalette.accentSoft, in: Capsule())
                     }
+                    AgentQuotaPill(snapshot: quota)
                     if sess.isResumedPersistentPTY {
                         Text("已续接 PTY")
                             .font(MobileType.monoMicro)

@@ -146,10 +146,20 @@ public extension CockpitInboxStore {
     }
 
     func diffStatBadge(for session: MobileTerminalSessionController) -> String? {
+        autopilotSummary(for: session)?.diffStatText
+    }
+
+    /// Autopilot run bound to `session` (by controller UUID or persistent PTY session id).
+    func autopilotSummary(for session: MobileTerminalSessionController) -> CockpitAutopilotSummary? {
         autopilotSummaries.first(where: {
             $0.sessionID == session.id.uuidString
                 || (!session.ptySessionID.isEmpty && $0.sessionID == session.ptySessionID)
-        })?.diffStatText
+        })
+    }
+
+    /// Official CLI / hook quota snapshot for `session`; `nil` hides the quota pill.
+    func quotaSnapshot(for session: MobileTerminalSessionController) -> AgentQuotaSnapshot? {
+        autopilotSummary(for: session)?.quota
     }
 
     func hasPendingApproval(for session: MobileTerminalSessionController) -> Bool {
@@ -227,7 +237,17 @@ public extension CockpitInboxStore {
                     "第 2 轮单测发现 mtime 变更未失效暂存文件，已自愈修复哈希输入。",
                     "所有只读/单测命令由 balanced 策略自动放行（14 项）。",
                 ],
-                updatedAt: now.addingTimeInterval(-180)
+                updatedAt: now.addingTimeInterval(-180),
+                diffPatch: MobileDiffSampleData.sftpResumePatch,
+                quota: AgentQuotaSnapshot(
+                    agentKind: .claude,
+                    modelName: "claude-sonnet",
+                    contextUsedTokens: 118_000,
+                    contextLimitTokens: 200_000,
+                    rateLimitResetAtUnixMs: nowMs + 2 * 3_600_000 + 15 * 60_000,
+                    sourceLabel: "statusline",
+                    updatedAtUnixMs: nowMs
+                )
             ),
         ]
     }

@@ -49,6 +49,22 @@
         }
       }
     },
+    "%@ 后重置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resets in %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 后重置"
+          }
+        }
+      }
+    },
     "%@/%@ · %lld%%" : {
       "localizations" : {
         "en" : {
@@ -93,6 +109,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 分钟"
+          }
+        }
+      }
+    },
+    "%lld 条回复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld replies"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 条回复"
           }
         }
       }
@@ -157,6 +189,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$lld 行 · %2$@"
+          }
+        }
+      }
+    },
+    "%lld 行变更 · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld changed lines · %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld 行变更 · %2$@"
           }
         }
       }
@@ -321,6 +369,22 @@
         }
       }
     },
+    "Agent 产生代码变更后，统一 Diff 将在此原生渲染。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unified diffs produced by the Agent will render natively here."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 产生代码变更后，统一 Diff 将在此原生渲染。"
+          }
+        }
+      }
+    },
     "App 内查看确认" : {
       "localizations" : {
         "en" : {
@@ -333,6 +397,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "App 内查看确认"
+          }
+        }
+      }
+    },
+    "Autopilot 回合附带补丁后将在此原生渲染；也可在终端执行 git diff 并复制输出后载入。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Patches attached to Autopilot runs render natively here. You can also run git diff in the terminal and load it from the clipboard."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autopilot 回合附带补丁后将在此原生渲染；也可在终端执行 git diff 并复制输出后载入。"
           }
         }
       }
@@ -413,6 +493,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CPU 告警水位"
+          }
+        }
+      }
+    },
+    "Diff 审查" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diff Review"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diff 审查"
           }
         }
       }
@@ -977,6 +1073,38 @@
         }
       }
     },
+    "上下文 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Context %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上下文 %@"
+          }
+        }
+      }
+    },
+    "上下文剩余 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld%% context left"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上下文剩余 %lld%%"
+          }
+        }
+      }
+    },
     "下载并分享 / 存入文件" : {
       "localizations" : {
         "en" : {
@@ -1041,6 +1169,22 @@
         }
       }
     },
+    "为此行添加批注" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add comment to this line"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为此行添加批注"
+          }
+        }
+      }
+    },
     "为避免乱码，已阻止以纯文本预览（%@）。可改用 QuickLook 或下载导出。" : {
       "localizations" : {
         "en" : {
@@ -1085,6 +1229,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主机连接通道当前不可用。"
+          }
+        }
+      }
+    },
+    "二进制变更不支持逐行预览与批注。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Binary changes cannot be previewed or commented line by line."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "二进制变更不支持逐行预览与批注。"
+          }
+        }
+      }
+    },
+    "二进制文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Binary File"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "二进制文件"
           }
         }
       }
@@ -1229,6 +1405,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "今天"
+          }
+        }
+      }
+    },
+    "从剪贴板载入 Diff" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load Diff from Clipboard"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从剪贴板载入 Diff"
           }
         }
       }
@@ -1569,6 +1761,22 @@
         }
       }
     },
+    "全部文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Files"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部文件"
+          }
+        }
+      }
+    },
     "全部终端" : {
       "localizations" : {
         "en" : {
@@ -1793,6 +2001,22 @@
         }
       }
     },
+    "写下需要 Agent 修改的地方…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Describe what the Agent should change…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写下需要 Agent 修改的地方…"
+          }
+        }
+      }
+    },
     "分享" : {
       "localizations" : {
         "en" : {
@@ -2001,6 +2225,22 @@
         }
       }
     },
+    "删除批注" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Comment"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除批注"
+          }
+        }
+      }
+    },
     "刷新指纹列表" : {
       "localizations" : {
         "en" : {
@@ -2065,6 +2305,22 @@
         }
       }
     },
+    "剪贴板内容不是有效的 git diff。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clipboard does not contain a valid git diff."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板内容不是有效的 git diff。"
+          }
+        }
+      }
+    },
     "匹配节点（%lld）" : {
       "localizations" : {
         "en" : {
@@ -2125,6 +2381,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "发送"
+          }
+        }
+      }
+    },
+    "发送 %lld 条批注给 Agent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send %lld Notes to Agent"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送 %lld 条批注给 Agent"
+          }
+        }
+      }
+    },
+    "发送给当前终端 (%lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send to Terminal (%lld)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送给当前终端 (%lld)"
           }
         }
       }
@@ -2257,6 +2545,22 @@
         }
       }
     },
+    "合并 Diff 审查" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merged Diff Review"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并 Diff 审查"
+          }
+        }
+      }
+    },
     "合并 Diff 摘要" : {
       "localizations" : {
         "en" : {
@@ -2269,6 +2573,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "合并 Diff 摘要"
+          }
+        }
+      }
+    },
+    "同步失败，请稍后重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync failed. Please try again later."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步失败，请稍后重试"
           }
         }
       }
@@ -2353,6 +2673,22 @@
         }
       }
     },
+    "回复…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reply…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回复…"
+          }
+        }
+      }
+    },
     "回复内容（支持键盘听写）" : {
       "localizations" : {
         "en" : {
@@ -2365,6 +2701,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回复内容（支持键盘听写）"
+          }
+        }
+      }
+    },
+    "回复并标记已解决" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reply & Resolve"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回复并标记已解决"
           }
         }
       }
@@ -2593,6 +2945,22 @@
         }
       }
     },
+    "大文件已折叠" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Large File Collapsed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大文件已折叠"
+          }
+        }
+      }
+    },
     "失败" : {
       "localizations" : {
         "en" : {
@@ -2801,6 +3169,22 @@
         }
       }
     },
+    "尚未同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not synced yet"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未同步"
+          }
+        }
+      }
+    },
     "尚未接入服务器" : {
       "localizations" : {
         "en" : {
@@ -2845,6 +3229,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "展开传输队列"
+          }
+        }
+      }
+    },
+    "展开全部变更" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand All Changes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开全部变更"
           }
         }
       }
@@ -2913,6 +3313,38 @@
         }
       }
     },
+    "已发给 Agent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent to Agent"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已发给 Agent"
+          }
+        }
+      }
+    },
+    "已发送 %lld 条批注到当前终端" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent %lld notes to active terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已发送 %lld 条批注到当前终端"
+          }
+        }
+      }
+    },
     "已取消" : {
       "localizations" : {
         "en" : {
@@ -2925,6 +3357,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已取消"
+          }
+        }
+      }
+    },
+    "已同步 %lld 条 · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld synced · %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已同步 %1$lld 条 · %2$@"
           }
         }
       }
@@ -3217,6 +3665,22 @@
         }
       }
     },
+    "已解决" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resolved"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已解决"
+          }
+        }
+      }
+    },
     "已跳过 %lld 超长行着色" : {
       "localizations" : {
         "en" : {
@@ -3249,6 +3713,22 @@
         }
       }
     },
+    "布局" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Layout"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "布局"
+          }
+        }
+      }
+    },
     "平衡 (balanced)" : {
       "localizations" : {
         "en" : {
@@ -3261,6 +3741,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "平衡 (balanced)"
+          }
+        }
+      }
+    },
+    "并排" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "并排"
           }
         }
       }
@@ -3437,6 +3933,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前设备"
+          }
+        }
+      }
+    },
+    "待发送" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待发送"
           }
         }
       }
@@ -3725,6 +4237,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "批准入网"
+          }
+        }
+      }
+    },
+    "批注内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批注内容"
+          }
+        }
+      }
+    },
+    "批注讨论" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment Thread"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批注讨论"
           }
         }
       }
@@ -4961,6 +5505,22 @@
         }
       }
     },
+    "标记已解决" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resolve"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标记已解决"
+          }
+        }
+      }
+    },
     "标记已读" : {
       "localizations" : {
         "en" : {
@@ -5345,6 +5905,22 @@
         }
       }
     },
+    "添加" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加"
+          }
+        }
+      }
+    },
     "添加 SSH 主机" : {
       "localizations" : {
         "en" : {
@@ -5373,6 +5949,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加主机"
+          }
+        }
+      }
+    },
+    "添加行批注" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Line Comment"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加行批注"
           }
         }
       }
@@ -5613,6 +6205,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "登录账号"
+          }
+        }
+      }
+    },
+    "登录账号后可跨设备同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to sync across devices"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录账号后可跨设备同步"
           }
         }
       }
@@ -6033,6 +6641,38 @@
         }
       }
     },
+    "立即同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync Now"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即同步"
+          }
+        }
+      }
+    },
+    "立即同步指令片段" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync Snippets Now"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即同步指令片段"
+          }
+        }
+      }
+    },
     "立即登录" : {
       "localizations" : {
         "en" : {
@@ -6125,6 +6765,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等待数据上报"
+          }
+        }
+      }
+    },
+    "等待终端连接后自动挂载 SFTP · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for terminal connection to mount SFTP · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待终端连接后自动挂载 SFTP · %@"
           }
         }
       }
@@ -6465,6 +7121,22 @@
         }
       }
     },
+    "终端未连接，批注保留为待发送" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal disconnected; notes kept open"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "终端未连接，批注保留为待发送"
+          }
+        }
+      }
+    },
     "经组网加密隧道连接对端 Mac 自身的「远程登录」sshd，需使用对端 Mac 的系统账户登录。" : {
       "localizations" : {
         "en" : {
@@ -6477,6 +7149,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "经组网加密隧道连接对端 Mac 自身的「远程登录」sshd，需使用对端 Mac 的系统账户登录。"
+          }
+        }
+      }
+    },
+    "统一" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unified"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "统一"
           }
         }
       }
@@ -7185,6 +7873,38 @@
         }
       }
     },
+    "跨设备同步指令片段" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync Snippets Across Devices"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨设备同步指令片段"
+          }
+        }
+      }
+    },
+    "跨设备指令同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cross-Device Snippet Sync"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨设备指令同步"
+          }
+        }
+      }
+    },
     "跳板机" : {
       "localizations" : {
         "en" : {
@@ -7537,6 +8257,22 @@
         }
       }
     },
+    "重新打开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reopen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新打开"
+          }
+        }
+      }
+    },
     "重新连接" : {
       "localizations" : {
         "en" : {
@@ -7821,6 +8557,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "预期 STATUS 响应"
+          }
+        }
+      }
+    },
+    "额度已重置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quota reset"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "额度已重置"
           }
         }
       }

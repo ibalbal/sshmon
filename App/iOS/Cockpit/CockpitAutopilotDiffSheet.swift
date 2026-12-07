@@ -1,0 +1,165 @@
+import SSHMonCore
+import SwiftUI
+
+/// Writes sanitized review notes into a live terminal as a single (bracketed) paste without pressing Enter,
+/// so the user can glance at the injected prompt before submitting it to the Agent.
+enum MobileDiffTerminalBridge {
+    @MainActor
+    static func deliver(_ text: String, to session: MobileTerminalSessionController?) -> Bool {
+        guard let session, session.phase == .connected, !text.isEmpty else { return false }
+        session.terminalView.confirmPaste(text)
+        return true
+    }
+
+    /// Resolves the patch to render: real server patch first, then the demo sample in demo mode.
+    static func patch(for summary: CockpitAutopilotSummary?, isDemoMode: Bool) -> String? {
+        if let patch = summary?.diffPatch, !patch.isEmpty { return patch }
+        return isDemoMode ? MobileDiffSampleData.sftpResumePatch : nil
+    }
+
+    static func workspaceID(for summary: CockpitAutopilotSummary?, fallback: String) -> String {
+        guard let summary else { return fallback }
+        return "autopilot:\(summary.id)"
+    }
+}
+
+/// Acceptance Diff modal launched from `[看Diff]` or an `AUTOPILOT_SUMMARY` push: renders the real parsed
+/// patch natively (sample patch in demo mode) with inline comments that can be sent to the run's terminal.
+struct CockpitAutopilotDiffSheet: View {
+    @Environment(MobileAppModel.self) private var model
+    @Environment(CockpitInboxStore.self) private var cockpitStore
+    @Environment(\.dismiss) private var dismiss
+
+    let summary: CockpitAutopilotSummary
+
+    @State private var reviewStore: MobileDiffReviewStore?
+
+    private var boundSession: MobileTerminalSessionController? {
+        guard let sid = summary.sessionID, !sid.isEmpty else { return nil }
+        return model.terminalStore.sessions.first {
+            $0.id.uuidString == sid || (!$0.ptySessionID.isEmpty && $0.ptySessionID == sid)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                overview
+                if let reviewStore {
+                    MobileDiffReviewView(store: reviewStore, showsSendButton: boundSession != nil)
+                } else {
+                    redactedFallback
+                }
+            }
+            .background(MobilePalette.background)
+            .navigationTitle("合并 Diff 审查")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("钻终端") {
+                        dismiss()
+                        model.openTerminalFromIdentifier(sessionID: summary.sessionID, nodeID: summary.nodeID)
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) { confirmBar }
+            .task(id: summary.id) { await prepareStore() }
+        }
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: summary.goal)
+                .font(MobileType.subheadlineStrong)
+                .foregroundStyle(MobilePalette.text)
+                .lineLimit(2)
+            HStack(spacing: 6) {
+                Text(verbatim: "\(summary.branch) · @\(summary.nodeName)")
+                    .lineLimit(1)
+                Text("\(summary.subtasksPassed)/\(summary.subtasksTotal) 子任务")
+                if summary.testsTotal > 0 {
+                    Text(verbatim: "\(summary.testsPassed)/\(summary.testsTotal) ✓")
+                }
+                Spacer(minLength: 0)
+                AgentQuotaPill(snapshot: summary.quota)
+            }
+            .font(MobileType.monoMicro)
+            .foregroundStyle(MobilePalette.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var redactedFallback: some View {
+        List {
+            if !summary.diffSummaryRedacted.isEmpty {
+                Section("脱敏变更摘要") {
+                    Text(verbatim: summary.diffSummaryRedacted)
+                        .font(MobileType.footnote)
+                }
+            }
+            if !summary.filesChanged.isEmpty {
+                Section("涉及文件 (\(summary.filesChanged.count))") {
+                    ForEach(summary.filesChanged, id: \.self) { file in
+                        Text(verbatim: file).font(MobileType.monoCaption)
+                    }
+                }
+            }
+            if !summary.keyDecisions.isEmpty {
+                Section("关键决策与审计") {
+                    ForEach(summary.keyDecisions, id: \.self) { note in
+                        Label { Text(verbatim: note) } icon: { Image(systemName: "checkmark.circle") }
+                            .font(MobileType.footnote)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    @ViewBuilder
+    private var confirmBar: some View {
+        if summary.status != .delivered && summary.status != .running {
+            Button {
+                cockpitStore.confirmAutopilotDelivery(runID: summary.id)
+                dismiss()
+            } label: {
+                Text("确认交付 \(summary.branch)")
+                    .font(MobileType.headline)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(MobilePalette.pulse, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(Color.white)
+            }
+            .padding(.horizontal, MobileMetrics.horizontalPadding)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    private func prepareStore() async {
+        let isDemo = model.fleetStore.isDemoMode
+        guard let patch = MobileDiffTerminalBridge.patch(for: summary, isDemoMode: isDemo) else {
+            reviewStore = nil
+            return
+        }
+        let workspaceID = MobileDiffTerminalBridge.workspaceID(for: summary, fallback: MobileDiffSampleData.workspaceID)
+        let store = reviewStore ?? MobileDiffReviewStore(
+            workspaceID: workspaceID,
+            backend: isDemo ? .memory : .defaultJSONFile(workspaceID: workspaceID)
+        )
+        store.deliverToAgent = { [weak model] text in
+            guard let model, let sid = summary.sessionID, !sid.isEmpty else { return false }
+            let session = model.terminalStore.sessions.first {
+                $0.id.uuidString == sid || (!$0.ptySessionID.isEmpty && $0.ptySessionID == sid)
+            }
+            return MobileDiffTerminalBridge.deliver(text, to: session)
+        }
+        store.load(patch: patch)
+        reviewStore = store
+        await store.loadPersistedComments()
+    }
+}

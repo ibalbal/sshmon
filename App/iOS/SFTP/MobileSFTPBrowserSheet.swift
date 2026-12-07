@@ -16,6 +16,7 @@ struct MobileSFTPBrowserSheet: View {
     let sshConfig: MobileBridgeSSHConfig
     let peerNodeID: String?
     var initialPath: String?
+    var isEmbedded: Bool = false
 
     @State var client: MobileSFTPFDClient?
     @State var currentPath: String = "/"
@@ -82,8 +83,10 @@ struct MobileSFTPBrowserSheet: View {
             .navigationTitle("SFTP · \(title)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { teardownSession(); dismiss() }
+                if !isEmbedded {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("关闭") { teardownSession(); dismiss() }
+                    }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {

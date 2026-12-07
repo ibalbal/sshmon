@@ -42,6 +42,9 @@ struct MobileSettingsView: View {
                     MobileSettingsDisplayTerminalCard(terminalFontSize: $terminalFontSize)
                         .staggeredAppear(index: 4)
 
+                    MobileSettingsSnippetSyncCard()
+                        .staggeredAppear(index: 5)
+
                     MobileSettingsAboutFooterLink(versionText: appVersionText)
                         .padding(.top, 4)
                         .padding(.bottom, 40)

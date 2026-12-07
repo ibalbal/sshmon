@@ -1,10 +1,18 @@
+import SSHMonCore
 import SwiftUI
+import UIKit
 
-/// Isolated `CockpitInboxStore` observer for iPad's `.diffAndTerminal` 2-up split workspace
-/// so inbox updates never re-evaluate `TerminalSessionPage`.
+/// iPad `.diffAndTerminal` companion: live native `MobileDiffReviewView` bound to the active session's
+/// Autopilot patch (sample patch in demo mode) with `[发送给当前终端]` injection into the sibling terminal pane.
+/// Isolated `CockpitInboxStore` observer so inbox updates never re-evaluate `TerminalSessionPage`.
 struct TerminalSplitDiffCompanionPane: View {
     @Environment(CockpitInboxStore.self) private var cockpitStore: CockpitInboxStore?
+    @Environment(MobileAppModel.self) private var model: MobileAppModel?
     let session: MobileTerminalSessionController
+
+    @State private var reviewStore: MobileDiffReviewStore?
+    @State private var clipboardPatch: String?
+    @State private var clipboardRejected = false
 
     private var matchingSummary: CockpitAutopilotSummary? {
         guard let summaries = cockpitStore?.autopilotSummaries else { return nil }
@@ -15,107 +23,156 @@ struct TerminalSplitDiffCompanionPane: View {
         }) ?? summaries.first
     }
 
+    private var isDemoMode: Bool { model?.fleetStore.isDemoMode ?? false }
+
+    private var currentPatch: String? {
+        clipboardPatch ?? MobileDiffTerminalBridge.patch(for: matchingSummary, isDemoMode: isDemoMode)
+    }
+
+    private var canSend: Bool {
+        (reviewStore?.openCount ?? 0) > 0 && session.phase == .connected
+    }
+
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(MobilePalette.accentText)
-                    Text("变更摘要 (Diff)")
-                        .font(MobileType.headline)
-                        .foregroundStyle(MobilePalette.text)
-                    Spacer()
-                    if let summary = matchingSummary {
-                        Text(summary.diffStatText)
-                            .font(MobileType.monoMicro)
-                            .foregroundStyle(MobilePalette.accentText)
-                    }
-                }
-
-                if let summary = matchingSummary {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(summary.goal)
-                            .font(MobileType.subheadlineStrong)
-                            .foregroundStyle(MobilePalette.text)
-                        Text("\(summary.branch) · \(summary.subtasksPassed)/\(summary.subtasksTotal) 子任务 · 自愈 \(summary.selfHealCount) 次")
-                            .font(MobileType.monoMicro)
-                            .foregroundStyle(MobilePalette.secondary)
-                        if !summary.diffSummaryRedacted.isEmpty {
-                            Text(summary.diffSummaryRedacted)
-                                .font(MobileType.footnote)
-                                .foregroundStyle(MobilePalette.text)
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                    }
-                    .padding(12)
-                    .serverCard()
-
-                    if !summary.filesChanged.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("涉及文件 (\(summary.filesChanged.count))")
-                                .font(MobileType.captionStrong)
-                                .foregroundStyle(MobilePalette.secondary)
-                            ForEach(summary.filesChanged, id: \.self) { file in
-                                Text(file)
-                                    .font(MobileType.monoCaption)
-                                    .foregroundStyle(MobilePalette.text)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 3)
-                            }
-                        }
-                        .padding(12)
-                        .serverCard()
-                    }
-                } else {
-                    ContentUnavailableView(
-                        "暂无可审查 Diff",
-                        systemImage: "doc.text",
-                        description: Text("运行 Autopilot 或完成 Agent 回合后，脱敏变更摘要将显示于此。")
-                    )
-                    .padding(.top, 28)
-                }
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(MobilePalette.line)
+            if let reviewStore {
+                MobileDiffReviewView(store: reviewStore, showsSendButton: false)
+            } else {
+                emptyState
             }
-            .padding(14)
         }
         .background(MobilePalette.background)
+        .onChange(of: currentPatch, initial: true) { _, patch in rebind(patch: patch) }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(MobilePalette.accentText)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Diff 审查")
+                    .font(MobileType.headline)
+                    .foregroundStyle(MobilePalette.text)
+                if let summary = matchingSummary {
+                    Text(verbatim: "\(summary.branch) · \(summary.diffStatText)")
+                        .font(MobileType.monoMicro)
+                        .foregroundStyle(MobilePalette.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            AgentQuotaPill(snapshot: cockpitStore?.quotaSnapshot(for: session) ?? matchingSummary?.quota)
+            if let reviewStore {
+                Button {
+                    reviewStore.sendOpenNotesToAgent()
+                } label: {
+                    Label("发送给当前终端 (\(reviewStore.openCount))", systemImage: "paperplane.fill")
+                        .font(MobileType.captionStrong)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 30)
+                        .background(MobilePalette.ctaFill, in: Capsule())
+                        .foregroundStyle(MobilePalette.ctaForeground)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.5)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label("暂无可审查 Diff", systemImage: "doc.text")
+        } description: {
+            if clipboardRejected {
+                Text("剪贴板内容不是有效的 git diff。")
+            } else {
+                Text("Autopilot 回合附带补丁后将在此原生渲染；也可在终端执行 git diff 并复制输出后载入。")
+            }
+        } actions: {
+            Button {
+                loadFromClipboard()
+            } label: {
+                Label("从剪贴板载入 Diff", systemImage: "doc.on.clipboard")
+                    .font(MobileType.footnoteBold)
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func loadFromClipboard() {
+        guard let text = UIPasteboard.general.string, !text.isEmpty,
+              !UnifiedDiffParser.parse(text).isEmpty else {
+            clipboardRejected = true
+            return
+        }
+        clipboardRejected = false
+        clipboardPatch = text
+    }
+
+    private func rebind(patch: String?) {
+        guard let patch, !patch.isEmpty else {
+            reviewStore = nil
+            return
+        }
+        let fallbackID = "session:\(session.ptySessionID.isEmpty ? session.id.uuidString : session.ptySessionID)"
+        let workspaceID = clipboardPatch == nil
+            ? MobileDiffTerminalBridge.workspaceID(for: matchingSummary, fallback: fallbackID)
+            : fallbackID
+        let store: MobileDiffReviewStore
+        if let existing = reviewStore, existing.workspaceID == workspaceID {
+            store = existing
+        } else {
+            store = MobileDiffReviewStore(
+                workspaceID: workspaceID,
+                backend: isDemoMode ? .memory : .defaultJSONFile(workspaceID: workspaceID),
+                renderMode: .unified
+            )
+            Task { await store.loadPersistedComments() }
+        }
+        store.deliverToAgent = { [weak session] text in
+            MobileDiffTerminalBridge.deliver(text, to: session)
+        }
+        store.load(patch: patch)
+        reviewStore = store
     }
 }
 
-/// Companion SFTP file browser trigger pane for iPad's `.sftpAndTerminal` 2-up split workspace.
+/// iPad `.sftpAndTerminal` companion: embeds the live SFTP browser (same `MobileSFTPFDClient` route,
+/// transfer queue, and preview stack as the sheet) beside the terminal once the session is connected.
 struct TerminalSplitSFTPCompanionPane: View {
     let session: MobileTerminalSessionController
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "folder.badge.gearshape")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(MobilePalette.accentText)
-            Text("SFTP 文件伴侣 · \(session.title)")
-                .font(MobileType.headline)
-                .foregroundStyle(MobilePalette.text)
-                .lineLimit(1)
-            Text("支持 256 KiB 分片并发传输与断点续传，与右侧 120Hz 终端共享当前节点。")
-                .font(MobileType.caption)
-                .foregroundStyle(MobilePalette.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-            Button {
-                session.requestedSFTPInitialPath = nil
-                session.isShowingSFTPSheet = true
-            } label: {
-                Label("打开 SFTP 文件浏览", systemImage: "folder")
-                    .font(MobileType.footnoteBold)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 40)
-                    .background(MobilePalette.ctaFill, in: Capsule())
-                    .foregroundStyle(MobilePalette.ctaForeground)
+        Group {
+            if session.phase == .connected {
+                MobileSFTPBrowserSheet(
+                    title: session.title,
+                    transport: session.transport,
+                    sshConfig: session.sshConfig,
+                    peerNodeID: session.peerNodeID,
+                    initialPath: session.requestedSFTPInitialPath,
+                    isEmbedded: true
+                )
+                .id(session.id)
+            } else {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("等待终端连接后自动挂载 SFTP · \(session.title)")
+                        .font(MobileType.footnoteMedium)
+                        .foregroundStyle(MobilePalette.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .buttonStyle(PressableButtonStyle())
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MobilePalette.background)
     }
 }

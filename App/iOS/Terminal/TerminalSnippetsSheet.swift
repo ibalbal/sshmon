@@ -83,7 +83,8 @@ struct TerminalSnippetsSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    MobileSnippetSyncButton()
                     Button {
                         showingCreator.toggle()
                     } label: {

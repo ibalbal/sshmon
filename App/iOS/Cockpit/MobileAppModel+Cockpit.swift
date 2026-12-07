@@ -63,6 +63,7 @@ public extension MobileAppModel {
         }
         await MobileLifecycleCoordinator.shared.endAndClearLiveActivitiesForLogout()
         PersistentPTYSessionStore.shared.clearAll()
+        MobileSnippetSyncService.shared.clearForLogout()
         cockpitStore.clearForLogout()
     }
 

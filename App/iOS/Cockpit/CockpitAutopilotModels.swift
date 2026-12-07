@@ -29,6 +29,10 @@ public struct CockpitAutopilotSummary: Identifiable, Codable, Equatable, Hashabl
     public var diffSummaryRedacted: String
     public var keyDecisions: [String]
     public var updatedAt: Date
+    /// Optional raw unified `git diff` text rendered natively by `MobileDiffReviewView` when present.
+    public var diffPatch: String?
+    /// Optional context-window / quota snapshot sourced strictly from official CLI / hook fields.
+    public var quota: AgentQuotaSnapshot?
 
     public var diffStatText: String { "+\(additions)/-\(deletions)" }
     public var allTestsPassed: Bool { testsTotal > 0 && testsPassed >= testsTotal }
@@ -53,7 +57,9 @@ public struct CockpitAutopilotSummary: Identifiable, Codable, Equatable, Hashabl
         filesChanged: [String] = [],
         diffSummaryRedacted: String = "",
         keyDecisions: [String] = [],
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        diffPatch: String? = nil,
+        quota: AgentQuotaSnapshot? = nil
     ) {
         self.id = id
         self.goal = goal
@@ -74,6 +80,8 @@ public struct CockpitAutopilotSummary: Identifiable, Codable, Equatable, Hashabl
         self.diffSummaryRedacted = diffSummaryRedacted
         self.keyDecisions = keyDecisions
         self.updatedAt = updatedAt
+        self.diffPatch = diffPatch
+        self.quota = quota
     }
 }
 
