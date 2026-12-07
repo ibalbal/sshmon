@@ -107,7 +107,7 @@ func (d *Daemon) handleControlHibernate(w http.ResponseWriter, r *http.Request) 
 	writeControlJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"hibernated": true,
-		"status":     st,
+		"status":     d.withActivePTYCount(st),
 	})
 }
 
@@ -120,6 +120,6 @@ func (d *Daemon) handleControlWake(w http.ResponseWriter, r *http.Request) {
 	writeControlJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"hibernated": false,
-		"status":     st,
+		"status":     d.withActivePTYCount(st),
 	})
 }

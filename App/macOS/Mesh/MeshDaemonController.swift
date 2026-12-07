@@ -152,6 +152,9 @@ final class MeshDaemonController {
     @ObservationIgnored var spawnedDaemon: SpawnedDaemonHandle?
     @ObservationIgnored var launchedBinarySHA256: String?
     @ObservationIgnored var isPerformingDeferredUpgrade = false
+    @ObservationIgnored var inFlightLifecycleTask: Task<Bool, Never>?
+    @ObservationIgnored var upgradeCompletionGeneration: Int = 0
+    @ObservationIgnored var lastUpgradeSucceeded: Bool = false
     @ObservationIgnored var pollTask: Task<Void, Never>?
     @ObservationIgnored var snapshotSyncTask: Task<Void, Never>?
     @ObservationIgnored var syncSleepTask: Task<Void, Never>?

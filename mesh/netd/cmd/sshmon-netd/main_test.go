@@ -45,4 +45,9 @@ func TestResolveDarwinControlSocketPathBoundaries(t *testing.T) {
 	if !strings.HasSuffix(gotCJK, "/Library/Caches/AirTTY/c.sock") {
 		t.Fatalf("16 CJK rune username (48 UTF-8B, 101B primary) should fall back to Caches, got %q (%dB)", gotCJK, len(gotCJK))
 	}
+
+	// Embedded NUL byte must be rejected and fall back to /tmp/at-<uid>/c.sock.
+	if gotNul := resolveDarwinControlSocketPath("/Users/bad\x00user", 501); gotNul != "/tmp/at-501/c.sock" {
+		t.Fatalf("NUL byte home dir must fall back to /tmp/at-501/c.sock, got %q", gotNul)
+	}
 }

@@ -254,12 +254,16 @@ enum DetachedDaemonSpawner {
         }
         defer { posix_spawn_file_actions_destroy(&fileActions) }
 
+        // Redirect stderr BEFORE reopening fd 0/1 to /dev/null so that if
+        // stderrFileDescriptor happens to be 0 or 1, it is duplicated to fd 2
+        // before being overwritten by /dev/null.
+        let stderrActionRC = stderrFileDescriptor == STDERR_FILENO
+            ? posix_spawn_file_actions_addinherit_np(&fileActions, STDERR_FILENO)
+            : posix_spawn_file_actions_adddup2(&fileActions, stderrFileDescriptor, STDERR_FILENO)
         for rc in [
+            stderrActionRC,
             posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, "/dev/null", O_RDONLY, 0),
-            posix_spawn_file_actions_addopen(&fileActions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0),
-            stderrFileDescriptor == STDERR_FILENO
-                ? posix_spawn_file_actions_addinherit_np(&fileActions, STDERR_FILENO)
-                : posix_spawn_file_actions_adddup2(&fileActions, stderrFileDescriptor, STDERR_FILENO)
+            posix_spawn_file_actions_addopen(&fileActions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0)
         ] where rc != 0 {
             throw POSIXError(POSIXErrorCode(rawValue: rc) ?? .EBADF)
         }

@@ -143,10 +143,10 @@ func joinPOSIXPrefix(homeDir string, suffix string) string {
 }
 
 func resolveDarwinControlSocketPath(homeDir string, uid int) string {
-	if primary := joinPOSIXPrefix(homeDir, "Library/Application Support/"+proto.BrandDisplayName+"/run/"+proto.ControlSocketName); primary != "" && len(primary) < darwinSocketFallbackThresholdBytes {
+	if primary := joinPOSIXPrefix(homeDir, "Library/Application Support/"+proto.BrandDisplayName+"/run/"+proto.ControlSocketName); primary != "" && !strings.ContainsRune(primary, 0) && len(primary) < darwinSocketFallbackThresholdBytes {
 		return primary
 	}
-	if caches := joinPOSIXPrefix(homeDir, "Library/Caches/"+proto.BrandDisplayName+"/"+proto.ControlSocketName); caches != "" && len(caches) < darwinSocketFallbackThresholdBytes {
+	if caches := joinPOSIXPrefix(homeDir, "Library/Caches/"+proto.BrandDisplayName+"/"+proto.ControlSocketName); caches != "" && !strings.ContainsRune(caches, 0) && len(caches) < darwinSocketFallbackThresholdBytes {
 		return caches
 	}
 	return fmt.Sprintf("/tmp/at-%d/%s", uid, proto.ControlSocketName)

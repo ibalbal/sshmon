@@ -6,10 +6,45 @@ import SSHMonShared
 import SSHMonSSHMac
 
 extension MeshDaemonController {
+    // MARK: - Serialized Lifecycle Coordination
+
+    /// Serializes all daemon start, stop, and hot-upgrade sequences across `await`
+    /// suspension points so concurrent callers cannot race `stopExistingDaemonForUpgrade`
+    /// against `DetachedDaemonSpawner.spawn` or unlink a freshly bound `c.sock`.
+    func runExclusiveLifecycleOperation(
+        coalesceWithExisting: Bool = false,
+        _ operation: @escaping @MainActor () async -> Bool
+    ) async -> Bool {
+        if coalesceWithExisting, let existing = inFlightLifecycleTask {
+            return await existing.value
+        }
+        while let existing = inFlightLifecycleTask {
+            _ = await existing.value
+        }
+        guard !isShuttingDown else { return false }
+        let task = Task<Bool, Never> { @MainActor in
+            await operation()
+        }
+        inFlightLifecycleTask = task
+        let result = await task.value
+        if inFlightLifecycleTask == task {
+            inFlightLifecycleTask = nil
+        }
+        return result
+    }
+
     // MARK: - Daemon Process & Log Management
 
     @discardableResult
     func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
+        guard !isDemo, !isShuttingDown else { return isDemo }
+        return await runExclusiveLifecycleOperation(coalesceWithExisting: true) { [self] in
+            await performEnsureDaemonRunningIfNeeded(silent: silent)
+        }
+    }
+
+    @discardableResult
+    func performEnsureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         if usesInProcessEngine {
             launchAgentController.recordLaunchMode(.inProcess)
@@ -28,8 +63,12 @@ extension MeshDaemonController {
             return true
         }
         if let reachable = try? await client.status(timeout: 1.2) {
+            guard !isShuttingDown else { return false }
             let expectedNetdURL = netdURLProvider?() ?? SSHAppSupport.netdURL()
-            if let upgradeReason = evaluateUpgradeReason(for: reachable, expectedNetdURL: expectedNetdURL) {
+            let detectedReason = await evaluateUpgradeReason(for: reachable, expectedNetdURL: expectedNetdURL)
+            guard !isShuttingDown else { return false }
+            let upgradeReason = detectedReason ?? preservedBridgeUpgradeReason(for: reachable)
+            if let upgradeReason {
                 if reachable.activePTYCount > 0 {
                     recordPendingDaemonUpgrade(
                         activePTYCount: reachable.activePTYCount,
@@ -44,6 +83,7 @@ extension MeshDaemonController {
                 }
                 pendingDaemonUpgrade = nil
                 await stopExistingDaemonForUpgrade(reportedPID: reachable.pid)
+                guard !isShuttingDown else { return false }
             } else {
                 pendingDaemonUpgrade = nil
                 launchAgentController.recordLaunchMode(.reattachedExisting)
@@ -51,6 +91,7 @@ extension MeshDaemonController {
                 return true
             }
         }
+        guard !isShuttingDown else { return false }
         guard autoLaunchDaemon else {
             if !silent {
                 setBanner(MeshIPCError.daemonUnavailable.localizedDescription, isError: true)
@@ -66,6 +107,7 @@ extension MeshDaemonController {
         if await tryStartViaLaunchAgentIfEligible() {
             return true
         }
+        guard !isShuttingDown else { return false }
         guard let netdURL = netdURLProvider?() ?? SSHAppSupport.netdURL() else {
             if !silent {
                 setBanner("未找到组网组件 sshmon-netd，请通过 scripts/build-app.sh 编译完整应用包。", isError: true)
@@ -74,6 +116,8 @@ extension MeshDaemonController {
         }
         var logStartOffset: UInt64?
         if spawnedDaemon?.isRunning != true {
+            let binaryHash = await Self.cachedBinarySHA256(at: netdURL)
+            guard !isShuttingDown else { return false }
             do {
                 try prepareDirectories()
                 let (logHandle, startOffset) = try openDaemonLogFileHandle()
@@ -98,7 +142,7 @@ extension MeshDaemonController {
                     stderrFileDescriptor: logHandle.fileDescriptor
                 )
                 spawnedDaemon = handle
-                launchedBinarySHA256 = Self.binarySHA256(at: netdURL)
+                launchedBinarySHA256 = binaryHash
                 launchAgentController.recordLaunchMode(.detachedSetsid)
             } catch {
                 if !silent {
@@ -111,6 +155,7 @@ extension MeshDaemonController {
         for _ in 0..<25 {
             if isShuttingDown { return false }
             if let readyStatus = try? await client.status(timeout: 1.0) {
+                guard !isShuttingDown else { return false }
                 pendingDaemonUpgrade = nil
                 applyStatus(readyStatus)
                 return true
@@ -149,6 +194,7 @@ extension MeshDaemonController {
         for _ in 0..<10 {
             if isShuttingDown { return false }
             if let readyStatus = try? await client.status(timeout: 0.5) {
+                guard !isShuttingDown else { return false }
                 pendingDaemonUpgrade = nil
                 launchAgentController.recordLaunchMode(.launchAgent)
                 applyStatus(readyStatus)
@@ -182,7 +228,7 @@ extension MeshDaemonController {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
 
-        let fd = Darwin.open(logPath, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW, mode_t(0o600))
+        let fd = Darwin.open(logPath, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
         guard fd >= 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EACCES)
         }
@@ -202,7 +248,7 @@ extension MeshDaemonController {
 
     func readDaemonLogSnippet(fromOffset offset: UInt64, maxBytes: Int = 512) -> String? {
         guard maxBytes > 0 else { return nil }
-        let fd = Darwin.open(daemonLogURL.path, O_RDONLY | O_NOFOLLOW)
+        let fd = Darwin.open(daemonLogURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { Darwin.close(fd) }
         var st = stat()
@@ -238,23 +284,29 @@ extension MeshDaemonController {
     @discardableResult
     func restartDaemonForBridgeUpgrade(force: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
-        if usesInProcessEngine {
-            return await ensureDaemonRunningIfNeeded(silent: true)
+        return await runExclusiveLifecycleOperation { [self] in
+            guard !isShuttingDown else { return false }
+            if usesInProcessEngine {
+                return await performEnsureDaemonRunningIfNeeded(silent: true)
+            }
+            if !force, let latest = try? await client.status(timeout: 1.2), latest.activePTYCount > 0 {
+                recordPendingDaemonUpgrade(
+                    activePTYCount: latest.activePTYCount,
+                    runningPID: latest.pid,
+                    runningVersion: latest.version,
+                    reason: .bridgeUpgradeRequested,
+                    silent: false
+                )
+                applyStatus(latest)
+                return false
+            }
+            pendingDaemonUpgrade = nil
+            await stopExistingDaemonForUpgrade(reportedPID: status.pid)
+            let succeeded = await performEnsureDaemonRunningIfNeeded(silent: true)
+            lastUpgradeSucceeded = succeeded
+            upgradeCompletionGeneration &+= 1
+            return succeeded
         }
-        if !force, let latest = try? await client.status(timeout: 1.2), latest.activePTYCount > 0 {
-            recordPendingDaemonUpgrade(
-                activePTYCount: latest.activePTYCount,
-                runningPID: latest.pid,
-                runningVersion: latest.version,
-                reason: .bridgeUpgradeRequested,
-                silent: false
-            )
-            applyStatus(latest)
-            return false
-        }
-        pendingDaemonUpgrade = nil
-        await stopExistingDaemonForUpgrade(reportedPID: status.pid)
-        return await ensureDaemonRunningIfNeeded(silent: true)
     }
 
     func stopExistingDaemonForUpgrade(reportedPID: Int) async {
@@ -278,16 +330,23 @@ extension MeshDaemonController {
         try? await client.shutdown(timeout: 0.6)
 
         if let pid = candidatePID {
+            let matchingHandle = (existingHandle?.pid == pid) ? existingHandle : nil
+            let launchAgentManaged = isDaemonManagedByLaunchAgent(matchingHandle: matchingHandle)
             _ = Darwin.kill(pid, SIGTERM)
-            for _ in 0..<20 {
-                _ = existingHandle?.pollExitCode()
+            let waitIterations = launchAgentManaged ? 40 : 20
+            for _ in 0..<waitIterations {
+                if let matchingHandle, matchingHandle.pollExitCode() != nil { break }
                 if Darwin.kill(pid, 0) != 0 { break }
                 try? await Task.sleep(for: .milliseconds(35))
             }
-            if Darwin.kill(pid, 0) == 0 {
+            let stillAlive = (matchingHandle.map { $0.pollExitCode() == nil } ?? true)
+                && Darwin.kill(pid, 0) == 0
+            // Never escalate to SIGKILL on SMAppService LaunchAgent daemons: a signal
+            // exit causes launchd (KeepAlive.SuccessfulExit = false) to respawn it as a crash.
+            if stillAlive && !launchAgentManaged {
                 _ = Darwin.kill(pid, SIGKILL)
                 for _ in 0..<10 {
-                    _ = existingHandle?.pollExitCode()
+                    if let matchingHandle, matchingHandle.pollExitCode() != nil { break }
                     if Darwin.kill(pid, 0) != 0 { break }
                     try? await Task.sleep(for: .milliseconds(25))
                 }
@@ -296,6 +355,11 @@ extension MeshDaemonController {
         existingHandle?.detach()
         launchedBinarySHA256 = nil
         try? FileManager.default.removeItem(atPath: socketPath)
+    }
+
+    func isDaemonManagedByLaunchAgent(matchingHandle: SpawnedDaemonHandle?) -> Bool {
+        launchAgentController.lastLaunchMode == .launchAgent
+            || (matchingHandle == nil && usesDefaultDaemonPaths && launchAgentController.status == .enabled)
     }
 
     func prepareDirectories() throws {
@@ -351,20 +415,33 @@ extension MeshDaemonController {
             handle?.detach()
             return
         }
+        let matchingHandle = (handle?.pid == pid) ? handle : nil
+        if matchingHandle == nil {
+            handle?.detach()
+        }
+        let launchAgentManaged = isDaemonManagedByLaunchAgent(matchingHandle: matchingHandle)
         _ = Darwin.kill(pid, SIGTERM)
+        if launchAgentManaged {
+            // Rely on graceful SIGTERM (exit 0) so launchd does not respawn the agent.
+            matchingHandle?.detach()
+            return
+        }
         DispatchQueue.global(qos: .utility).async {
             let deadline = Date().addingTimeInterval(0.8)
             while Date() < deadline {
-                if let handle, !handle.isRunning { break }
-                if handle == nil, Darwin.kill(pid, 0) != 0 { break }
+                if let matchingHandle {
+                    if !matchingHandle.isRunning { break }
+                } else if Darwin.kill(pid, 0) != 0 {
+                    break
+                }
                 Thread.sleep(forTimeInterval: 0.03)
             }
-            let stillAlive = handle?.isRunning ?? (Darwin.kill(pid, 0) == 0)
+            let stillAlive = matchingHandle?.isRunning ?? (Darwin.kill(pid, 0) == 0)
             if stillAlive {
                 _ = Darwin.kill(pid, SIGKILL)
-                _ = handle?.pollExitCode()
+                _ = matchingHandle?.pollExitCode()
             }
-            handle?.detach()
+            matchingHandle?.detach()
         }
     }
 
