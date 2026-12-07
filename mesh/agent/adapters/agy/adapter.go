@@ -32,11 +32,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"sshmon/mesh/agent"
@@ -66,9 +68,9 @@ const (
 	// observational notifications never stall the agent loop.
 	DefaultObserverHookTimeoutSec = 10
 
-	// DefaultPreToolUseMatcher selects mutating, shell, browser, and MCP tool
+	// DefaultPreToolUseMatcher selects mutating, shell, browser/network, and MCP tool
 	// steps in PreToolUse (lowercased step types without CORTEX_STEP_TYPE_ prefix).
-	DefaultPreToolUseMatcher = "run_command|send_command_input|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|apply_patch|browser_.*|mcp__.*"
+	DefaultPreToolUseMatcher = "run_command|send_command_input|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|apply_patch|browser_.*|read_url_content|search_web|mcp__.*"
 
 	// HookTokenEnvVar is the environment variable name carrying the bearer token.
 	// The token value is injected via SessionLaunchPatch.Env and NEVER written to disk.
@@ -97,11 +99,14 @@ const (
 	excludeMarkerBegin = "# BEGIN AirTTY agy plugin (managed; do not edit)"
 	excludeMarkerEnd   = "# END AirTTY agy plugin"
 
-	maxInboundBytes    = 256 * 1024
-	maxGitPointerBytes = 8 * 1024
-	maxExcludeBytes    = 1024 * 1024
-	maxTargetPathRunes = 512
-	maxExcludeMetaCap  = 4096
+	maxInboundBytes        = 256 * 1024
+	maxGitPointerBytes     = 8 * 1024
+	maxExcludeBytes        = 1024 * 1024
+	maxTargetPathRunes     = 512
+	maxActiveRefsCap       = 4096
+	maxConversationIDBytes = 256
+	maxToolCallIDBytes     = 256
+	maxToolNameBytes       = 128
 
 	cortexStepPrefix = "cortex_step_type_"
 	pluginDirPerm    = 0o700
@@ -139,6 +144,16 @@ type compiledRiskRule struct {
 	pattern *regexp.Regexp
 }
 
+type pluginRefRecord struct {
+	state pluginDirState
+	refs  int
+}
+
+type excludeRefRecord struct {
+	edit gitExcludeEdit
+	refs int
+}
+
 // Adapter is the official isolated thin AgentAdapter for Antigravity CLI (agy).
 type Adapter struct {
 	manifest          agent.AdapterManifest
@@ -147,7 +162,8 @@ type Adapter struct {
 	preToolUseMatcher string
 	now               func() time.Time
 	fsMu              sync.Mutex
-	excludeLeadingNL  map[string]bool
+	activePlugins     map[string]*pluginRefRecord
+	activeExcludes    map[string]*excludeRefRecord
 }
 
 // New constructs and validates an Antigravity CLI adapter from its embedded manifest.
@@ -170,7 +186,8 @@ func New(opts ...Option) (*Adapter, error) {
 		policy:            agent.NewPolicyEngine(),
 		preToolUseMatcher: DefaultPreToolUseMatcher,
 		now:               time.Now,
-		excludeLeadingNL:  make(map[string]bool),
+		activePlugins:     make(map[string]*pluginRefRecord),
+		activeExcludes:    make(map[string]*excludeRefRecord),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -273,20 +290,20 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 		return patch, nil
 	}
 
-	if hasControlChars(spec.SessionID) {
-		return agent.SessionLaunchPatch{}, errors.New("sessionId must not contain control characters")
+	if hasControlChars(spec.SessionID) || containsWhitespace(spec.SessionID) {
+		return agent.SessionLaunchPatch{}, errors.New("sessionId must not contain control characters or whitespace")
 	}
-	if strings.TrimSpace(spec.SessionID) == "" {
+	if spec.SessionID == "" {
 		return agent.SessionLaunchPatch{}, errors.New("sessionId is required")
 	}
 	endpoint, err := validateLoopbackEndpoint(spec.BrokerEndpoint)
 	if err != nil {
 		return agent.SessionLaunchPatch{}, err
 	}
-	if hasControlChars(spec.HookToken) {
-		return agent.SessionLaunchPatch{}, errors.New("hookToken must not contain control characters")
+	if hasControlChars(spec.HookToken) || containsWhitespace(spec.HookToken) {
+		return agent.SessionLaunchPatch{}, errors.New("hookToken must not contain control characters or whitespace")
 	}
-	if strings.TrimSpace(spec.HookToken) == "" {
+	if spec.HookToken == "" {
 		return agent.SessionLaunchPatch{}, errors.New("hookToken is required")
 	}
 	if hasControlChars(spec.HookBridgePath) {
@@ -311,12 +328,8 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 		return agent.SessionLaunchPatch{}, err
 	}
 
-	env, err = buildSessionEnv(spec)
-	if err != nil {
-		return agent.SessionLaunchPatch{}, err
-	}
-	env["AIRTTY_SESSION_ID"] = strings.TrimSpace(spec.SessionID)
-	env[HookTokenEnvVar] = strings.TrimSpace(spec.HookToken)
+	env["AIRTTY_SESSION_ID"] = spec.SessionID
+	env[HookTokenEnvVar] = spec.HookToken
 	env["AIRTTY_WORKSPACE_ROOT"] = canonicalRoot
 	env["AIRTTY_AGENT_KIND"] = string(proto.AgentKindAgy)
 	env["AIRTTY_BROKER_ENDPOINT"] = endpoint
@@ -356,12 +369,38 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 		return agent.SessionLaunchPatch{}, err
 	}
 
+	airttyKey := filepath.Join(canonicalRoot, agentsDirName, pluginsDirName, PluginDirName)
+	if _, tracked := a.activePlugins[airttyKey]; !tracked && len(a.activePlugins) >= maxActiveRefsCap {
+		return agent.SessionLaunchPatch{}, fmt.Errorf("active plugin registration limit (%d) exceeded", maxActiveRefsCap)
+	}
+	if excludeState != nil {
+		if _, tracked := a.activeExcludes[excludeState.excludePath]; !tracked && len(a.activeExcludes) >= maxActiveRefsCap {
+			return agent.SessionLaunchPatch{}, fmt.Errorf("active git exclude registration limit (%d) exceeded", maxActiveRefsCap)
+		}
+	}
+
 	dirState, err := ensurePluginDirs(canonicalRoot)
 	if err != nil {
 		return agent.SessionLaunchPatch{}, err
 	}
+	pluginRec, exists := a.activePlugins[airttyKey]
+	if exists {
+		pluginRec.refs++
+	} else {
+		pluginRec = &pluginRefRecord{state: dirState, refs: 1}
+		a.activePlugins[airttyKey] = pluginRec
+	}
 	cleanupsUnlocked = append(cleanupsUnlocked, func() error {
-		return cleanupPluginDirs(dirState)
+		cur, ok := a.activePlugins[airttyKey]
+		if !ok {
+			return nil
+		}
+		cur.refs--
+		if cur.refs > 0 {
+			return nil
+		}
+		delete(a.activePlugins, airttyKey)
+		return cleanupPluginDirs(cur.state)
 	})
 
 	pluginJSONPath := filepath.Join(dirState.airttyDir, pluginManifestFile)
@@ -382,24 +421,37 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 			rollbackUnlocked()
 			return agent.SessionLaunchPatch{}, fmt.Errorf("update git info/exclude: %w", err)
 		}
-		if editRec.addedLeadingNewline {
-			if len(a.excludeLeadingNL) >= maxExcludeMetaCap {
-				clear(a.excludeLeadingNL)
-			}
-			a.excludeLeadingNL[excludeState.excludePath] = true
-		} else if a.excludeLeadingNL[excludeState.excludePath] {
-			editRec.addedLeadingNewline = true
-		}
 		if editRec.shouldCleanup {
+			exKey := excludeState.excludePath
+			exRec, tracked := a.activeExcludes[exKey]
+			if tracked {
+				// Preserve the first creator's createdInfoDir / createdExcludeFile /
+				// addedLeadingNewline flags across concurrent sessions and shared
+				// linked worktrees so teardown stays exact even in reversed order.
+				if editRec.addedLeadingNewline {
+					exRec.edit.addedLeadingNewline = true
+				}
+				if editRec.createdExcludeFile {
+					exRec.edit.createdExcludeFile = true
+				}
+				if editRec.createdInfoDir {
+					exRec.edit.createdInfoDir = true
+				}
+				exRec.refs++
+			} else {
+				a.activeExcludes[exKey] = &excludeRefRecord{edit: editRec, refs: 1}
+			}
 			cleanupsUnlocked = append(cleanupsUnlocked, func() error {
-				if a.excludeLeadingNL[editRec.target.excludePath] {
-					editRec.addedLeadingNewline = true
+				cur, ok := a.activeExcludes[exKey]
+				if !ok {
+					return nil
 				}
-				err := removeGitExcludeBlock(editRec)
-				if err == nil {
-					delete(a.excludeLeadingNL, editRec.target.excludePath)
+				cur.refs--
+				if cur.refs > 0 {
+					return nil
 				}
-				return err
+				delete(a.activeExcludes, exKey)
+				return removeGitExcludeBlock(cur.edit)
 			})
 		}
 	}
@@ -597,6 +649,7 @@ func buildSessionEnv(spec agent.SessionLaunchSpec) (map[string]string, error) {
 			"AIRTTY_WORKSPACE_ID",
 			"AIRTTY_NODE_ID",
 			"AIRTTY_AGENT_KIND",
+			"AIRTTY_AGENT_ADAPTER",
 			"AIRTTY_BROKER_ENDPOINT":
 			// Strip reserved AirTTY control env vars (case-insensitively) so
 			// caller ExtraEnv can never spoof session/workspace/token identity,
@@ -618,6 +671,15 @@ func containsForbiddenFlag(s string) bool {
 func hasControlChars(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func containsWhitespace(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) {
 			return true
 		}
 	}
@@ -653,6 +715,9 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	if host == "" {
 		return "", errors.New("brokerEndpoint host is required")
 	}
+	if strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("brokerEndpoint must not have an empty trailing port")
+	}
 	if portStr := u.Port(); portStr != "" {
 		port, pErr := strconv.Atoi(portStr)
 		if pErr != nil || port < 1 || port > 65535 {
@@ -661,7 +726,7 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	}
 	if !strings.EqualFold(host, "localhost") {
 		addr, parseErr := netip.ParseAddr(host)
-		if parseErr != nil || !addr.Unmap().IsLoopback() {
+		if parseErr != nil || addr.Zone() != "" || !addr.Unmap().IsLoopback() {
 			return "", fmt.Errorf("brokerEndpoint must target loopback (127.0.0.1, ::1, or localhost), got %q", host)
 		}
 	}
@@ -832,6 +897,16 @@ func writeFileAtomicNoSymlink(dir, name string, data []byte, perm os.FileMode) e
 }
 
 func cleanupPluginDirs(st pluginDirState) error {
+	// Verify workspace root itself has not been swapped for a symlink mid-session.
+	rootClean := filepath.Clean(st.root)
+	if resolvedRoot, err := filepath.EvalSymlinks(rootClean); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("resolve workspace root %q during cleanup: %w", rootClean, err)
+	} else if filepath.Clean(resolvedRoot) != rootClean {
+		return fmt.Errorf("refusing cleanup across symlinked workspace root %q", rootClean)
+	}
 	// Re-verify no existing ancestor directory was swapped for a symlink during the session.
 	airttyExists := true
 	for _, d := range []string{st.agentsDir, st.pluginsDir, st.airttyDir} {
@@ -928,7 +1003,14 @@ func removeDirIfEmptyNoSymlink(dir string) error {
 }
 
 func isDirNotEmptyErr(err error) bool {
-	return errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST)
+	if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+		return true
+	}
+	// Windows RemoveDirectory returns ERROR_DIR_NOT_EMPTY (145).
+	if runtime.GOOS == "windows" {
+		return errors.Is(err, syscall.Errno(145))
+	}
+	return false
 }
 
 func isStrictSubpath(base, target string) bool {
@@ -1250,14 +1332,21 @@ func managedExcludeBlock() string {
 
 func findManagedExcludeBlock(data string) (start, end int, found bool) {
 	// Support both LF and CRLF variants of our managed marker block.
+	// Advance past inline mentions that do not start/end on line boundaries.
 	for _, block := range []string{
 		excludeMarkerBegin + "\n" + excludeEntry + "\n" + excludeMarkerEnd + "\n",
 		excludeMarkerBegin + "\n" + excludeEntry + "\n" + excludeMarkerEnd,
 		excludeMarkerBegin + "\r\n" + excludeEntry + "\r\n" + excludeMarkerEnd + "\r\n",
 		excludeMarkerBegin + "\r\n" + excludeEntry + "\r\n" + excludeMarkerEnd,
 	} {
-		if idx := strings.Index(data, block); idx >= 0 {
-			// Ensure block begins at line start.
+		offset := 0
+		for offset <= len(data)-len(block) {
+			rel := strings.Index(data[offset:], block)
+			if rel < 0 {
+				break
+			}
+			idx := offset + rel
+			offset = idx + 1
 			if idx > 0 && data[idx-1] != '\n' {
 				continue
 			}
@@ -1284,6 +1373,9 @@ func hasBareExcludeEntry(data string) bool {
 func ensureGitExcludeBlock(target *gitExcludeTarget) (gitExcludeEdit, error) {
 	rec := gitExcludeEdit{target: *target}
 
+	if _, err := verifyGitDirAncestorsNoSymlink(*target, true); err != nil {
+		return rec, err
+	}
 	if fi, err := os.Lstat(target.infoDir); errors.Is(err, os.ErrNotExist) {
 		if mkErr := os.Mkdir(target.infoDir, pluginDirPerm); mkErr != nil {
 			if !errors.Is(mkErr, os.ErrExist) {
@@ -1358,19 +1450,60 @@ func ensureGitExcludeBlock(target *gitExcludeTarget) (gitExcludeEdit, error) {
 	return rec, nil
 }
 
+func verifyGitDirAncestorsNoSymlink(target gitExcludeTarget, requireInfo bool) (infoExists bool, err error) {
+	commonClean := filepath.Clean(target.commonDir)
+	commonFI, err := os.Lstat(commonClean)
+	if errors.Is(err, os.ErrNotExist) {
+		if requireInfo {
+			return false, fmt.Errorf("common git dir %q no longer exists", commonClean)
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lstat common git dir %q: %w", commonClean, err)
+	}
+	if commonFI.Mode()&os.ModeSymlink != 0 || !commonFI.IsDir() {
+		return false, fmt.Errorf("refusing symlink or non-directory common git dir %q", commonClean)
+	}
+	resolvedCommon, err := filepath.EvalSymlinks(commonClean)
+	if err != nil {
+		return false, fmt.Errorf("resolve common git dir %q: %w", commonClean, err)
+	}
+	if filepath.Clean(resolvedCommon) != commonClean {
+		return false, fmt.Errorf("refusing symlink ancestor in common git dir %q (resolves to %q)", commonClean, resolvedCommon)
+	}
+
+	infoClean := filepath.Clean(target.infoDir)
+	infoFI, err := os.Lstat(infoClean)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lstat %q: %w", infoClean, err)
+	}
+	if infoFI.Mode()&os.ModeSymlink != 0 || !infoFI.IsDir() {
+		return false, fmt.Errorf("refusing symlink or non-directory %q", infoClean)
+	}
+	resolvedInfo, err := filepath.EvalSymlinks(infoClean)
+	if err != nil {
+		return false, fmt.Errorf("resolve %q: %w", infoClean, err)
+	}
+	if filepath.Clean(resolvedInfo) != infoClean {
+		return false, fmt.Errorf("refusing symlink escape in git info dir %q (resolves to %q)", infoClean, resolvedInfo)
+	}
+	return true, nil
+}
+
 func removeGitExcludeBlock(rec gitExcludeEdit) error {
 	if !rec.shouldCleanup {
 		return nil
 	}
-	infoFI, err := os.Lstat(rec.target.infoDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	infoExists, err := verifyGitDirAncestorsNoSymlink(rec.target, false)
 	if err != nil {
-		return fmt.Errorf("lstat %q: %w", rec.target.infoDir, err)
+		return fmt.Errorf("git exclude cleanup: %w", err)
 	}
-	if infoFI.Mode()&os.ModeSymlink != 0 || !infoFI.IsDir() {
-		return fmt.Errorf("refusing symlink or non-directory %q during exclude cleanup", rec.target.infoDir)
+	if !infoExists {
+		return nil
 	}
 
 	exFI, err := os.Lstat(rec.target.excludePath)
@@ -1496,6 +1629,9 @@ func (a *Adapter) TranslateInbound(raw []byte, kind agent.InboundKind) (*proto.A
 	sessionID := strings.TrimSpace(p.ConversationID)
 	if sessionID == "" {
 		return nil, errors.New("missing required camelCase field conversationId")
+	}
+	if len(sessionID) > maxConversationIDBytes {
+		return nil, fmt.Errorf("conversationId exceeds %d byte limit", maxConversationIDBytes)
 	}
 
 	hookName := strings.TrimSpace(p.HookEventName)
@@ -1623,6 +1759,9 @@ func (a *Adapter) translatePreToolUse(sessionID string, p inboundPayload, nowMs 
 	if callID == "" {
 		return proto.AgentEvent{}, errors.New("PreToolUse requires toolCall.id")
 	}
+	if len(callID) > maxToolCallIDBytes {
+		return proto.AgentEvent{}, fmt.Errorf("toolCall.id exceeds %d byte limit", maxToolCallIDBytes)
+	}
 	toolName, err := normalizeToolName(p.ToolCall.Name)
 	if err != nil {
 		return proto.AgentEvent{}, err
@@ -1635,14 +1774,26 @@ func (a *Adapter) translatePreToolUse(sessionID string, p inboundPayload, nowMs 
 	actionKind, riskLevel, policyTier, ruleID := a.classifyTool(toolName)
 	rawCmd := extractStringArg(p.ToolCall.Args, commandArgKeys)
 	rawTargetPath := extractStringArg(p.ToolCall.Args, targetPathArgKeys)
-	// Preserve hardcoded Tier C escalations from PolicyEngine (inspecting raw
-	// command/path before redaction; never weakening manifest Tier B rules).
+	wsRoot := firstNonEmpty(append([]string{p.Cwd}, p.WorkspacePaths...)...)
+	// Promote whenever PolicyEngine returns a stricter tier than the manifest
+	// (e.g. secret-path reads Tier A -> Tier B, destructive commands or outside-
+	// workspace writes -> Tier C), inspecting raw unredacted inputs and never
+	// weakening manifest Tier B/C risk rules.
 	if a.policy != nil {
-		verdict := a.policy.Evaluate(toolName, rawCmd, rawTargetPath, strings.TrimSpace(p.Cwd), nil)
-		if verdict.Tier == proto.PolicyTierCEscalate {
-			policyTier = proto.PolicyTierCEscalate
-			riskLevel = verdict.RiskLevel
+		verdict := a.policy.Evaluate(toolName, rawCmd, rawTargetPath, strings.TrimSpace(wsRoot), nil)
+		vRank := policyTierRank(verdict.Tier)
+		mRank := policyTierRank(policyTier)
+		if vRank > mRank {
+			policyTier = verdict.Tier
 			ruleID = verdict.RuleID
+			if verdict.RiskLevel.Rank() > riskLevel.Rank() {
+				riskLevel = verdict.RiskLevel
+			}
+		} else if vRank == mRank && verdict.RiskLevel.Rank() > riskLevel.Rank() {
+			riskLevel = verdict.RiskLevel
+			if verdict.RuleID != "" {
+				ruleID = verdict.RuleID
+			}
 		}
 	}
 	targetPath := extractTargetPath(p.ToolCall.Args)
@@ -1791,18 +1942,34 @@ func (a *Adapter) classifyTool(toolName string) (actionKind string, risk proto.R
 	return inferActionKind(toolName), proto.RiskMedium, proto.PolicyTierBAsk, defaultRuleID
 }
 
+func policyTierRank(t proto.PolicyTier) int {
+	switch t {
+	case proto.PolicyTierAAuto:
+		return 1
+	case proto.PolicyTierBAsk:
+		return 2
+	case proto.PolicyTierCEscalate:
+		return 3
+	default:
+		// Fail closed on unrecognized policy tiers.
+		return 4
+	}
+}
+
 func inferActionKind(toolName string) string {
 	switch toolName {
 	case "run_command", "send_command_input", "command_status", "bash", "sh", "zsh", "shell":
 		return "shell"
 	case "read_file", "view_file", "view_file_outline", "view_code_item", "read_resource", "list_resources":
 		return "read"
-	case "grep_search", "find_by_name", "list_dir", "search_web":
+	case "grep_search", "find_by_name", "list_dir":
 		return "search"
 	case "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "delete_file", "apply_patch":
 		return "edit"
+	case "search_web", "read_url_content":
+		return "network"
 	}
-	if strings.HasPrefix(toolName, "browser_") || toolName == "read_url_content" {
+	if strings.HasPrefix(toolName, "browser_") {
 		return "network"
 	}
 	return "other"
@@ -1816,11 +1983,17 @@ func normalizeToolName(raw string) (string, error) {
 	if trimmed == "" {
 		return "", errors.New("toolCall.name is required")
 	}
+	if len(trimmed) > maxToolNameBytes+len(cortexStepPrefix) {
+		return "", fmt.Errorf("toolCall.name exceeds %d byte limit", maxToolNameBytes)
+	}
 	low := strings.ToLower(trimmed)
 	low = strings.TrimPrefix(low, cortexStepPrefix)
 	low = strings.TrimSpace(low)
 	if low == "" {
 		return "", errors.New("toolCall.name is empty after removing CORTEX_STEP_TYPE_ prefix")
+	}
+	if len(low) > maxToolNameBytes {
+		return "", fmt.Errorf("toolCall.name exceeds %d byte limit", maxToolNameBytes)
 	}
 	return low, nil
 }
@@ -1955,8 +2128,8 @@ func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision pr
 		case proto.ApprovalDenied, proto.ApprovalExpired, proto.ApprovalSuperseded:
 			return failClosedDeny("cannot allow terminal non-approved envelope"), ExitCodeFailClosed, fmt.Errorf("cannot allow envelope with status %q", envelope.Status)
 		}
-		if decision.Source == proto.DecisionAutoPolicy && envelope.PolicyTier == proto.PolicyTierCEscalate {
-			return failClosedDeny("Tier C action cannot be auto-approved"), ExitCodeFailClosed, errors.New("auto_policy cannot allow tier_c_escalate envelope")
+		if (decision.Source == proto.DecisionAutoPolicy || envelope.Status == proto.ApprovalAutoApproved) && envelope.PolicyTier == proto.PolicyTierCEscalate {
+			return failClosedDeny("Tier C action cannot be auto-approved"), ExitCodeFailClosed, errors.New("auto_policy/auto_approved cannot allow tier_c_escalate envelope")
 		}
 		if decision.DecidedAtUnixMs >= envelope.ExpiresAtUnixMs {
 			return failClosedDeny("approval decision arrived after expiration"), ExitCodeFailClosed, errors.New("decision decidedAtUnixMs is at or past envelope expiresAtUnixMs")

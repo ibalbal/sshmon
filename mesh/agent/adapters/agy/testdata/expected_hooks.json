@@ -17,7 +17,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|send_command_input|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|apply_patch|browser_.*|mcp__.*",
+        "matcher": "run_command|send_command_input|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|apply_patch|browser_.*|read_url_content|search_web|mcp__.*",
         "hooks": [
           {
             "type": "command",

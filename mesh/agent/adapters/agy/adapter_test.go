@@ -385,14 +385,22 @@ func TestPrepareSessionGoldenNormalRepoAndCleanup(t *testing.T) {
 				t.Fatalf(".gitignore was modified: %q", gotGitignore)
 			}
 
-			// Cleanup restores exclude byte-for-byte, removes plugin dirs we created,
-			// and is strictly idempotent.
+			// Refcounted cleanup: exiting patch keeps plugin & exclude active while
+			// patch2 is still live; calling patch.SafeCleanup() twice must NOT
+			// double-decrement the refcount.
 			if err := patch.SafeCleanup(); err != nil {
 				t.Fatalf("Cleanup failed: %v", err)
 			}
 			if err := patch.SafeCleanup(); err != nil {
 				t.Fatalf("second Cleanup failed: %v", err)
 			}
+			if _, err := os.Stat(hooksJSONPath); err != nil {
+				t.Fatalf("hooks.json removed prematurely while patch2 is still active: %v", err)
+			}
+			if stillEx, err := os.ReadFile(excludePath); err != nil || !strings.Contains(string(stillEx), excludeEntry) {
+				t.Fatalf("exclude entry removed prematurely while patch2 is still active: err=%v data=%q", err, stillEx)
+			}
+			// Final active session exits -> removes plugin dirs & restores exclude byte-for-byte.
 			if err := patch2.SafeCleanup(); err != nil {
 				t.Fatalf("patch2 Cleanup failed: %v", err)
 			}
@@ -581,9 +589,18 @@ func TestPrepareSessionPreservesUserCustomizationsAndExcludeEntries(t *testing.T
 		if err != nil {
 			t.Fatalf("p2 PrepareSession: %v", err)
 		}
-		// Clean up p2 BEFORE p1 (reversed order).
+		// Clean up p2 BEFORE p1 (reversed order): p1's plugin & exclude MUST stay active.
 		if err := p2.SafeCleanup(); err != nil {
 			t.Fatalf("p2 Cleanup: %v", err)
+		}
+		if err := p2.SafeCleanup(); err != nil {
+			t.Fatalf("p2 repeat Cleanup: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(repo, ".agents", "plugins", "airtty", "hooks.json")); err != nil {
+			t.Fatalf("p2 cleanup disarmed active p1 hooks.json: %v", err)
+		}
+		if during, err := os.ReadFile(excludePath); err != nil || !strings.Contains(string(during), excludeEntry) {
+			t.Fatalf("p2 cleanup stripped active p1 exclude block: err=%v got=%q", err, during)
 		}
 		if err := p1.SafeCleanup(); err != nil {
 			t.Fatalf("p1 Cleanup: %v", err)
@@ -597,6 +614,66 @@ func TestPrepareSessionPreservesUserCustomizationsAndExcludeEntries(t *testing.T
 		}
 		if _, err := os.Lstat(filepath.Join(repo, ".agents")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expected .agents removed after reversed cleanup, err=%v", err)
+		}
+	})
+
+	t.Run("reversed_cleanup_newly_created_exclude_leaves_no_zero_byte_file", func(t *testing.T) {
+		repo := t.TempDir()
+		excludePath := initNormalGitDir(t, repo, nil, 0)
+
+		p1, err := a.PrepareSession(baseSpec(repo))
+		if err != nil {
+			t.Fatalf("p1 PrepareSession: %v", err)
+		}
+		p2, err := a.PrepareSession(baseSpec(repo))
+		if err != nil {
+			t.Fatalf("p2 PrepareSession: %v", err)
+		}
+		if err := p2.SafeCleanup(); err != nil {
+			t.Fatalf("p2 Cleanup: %v", err)
+		}
+		if _, err := os.Stat(excludePath); err != nil {
+			t.Fatalf("exclude removed prematurely while p1 active: %v", err)
+		}
+		if err := p1.SafeCleanup(); err != nil {
+			t.Fatalf("p1 Cleanup: %v", err)
+		}
+		if _, err := os.Lstat(excludePath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected newly created info/exclude removed (no 0-byte leftover), err=%v", err)
+		}
+		if _, err := os.Lstat(filepath.Dir(excludePath)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected newly created .git/info removed, err=%v", err)
+		}
+	})
+
+	t.Run("inline_marker_mention_does_not_hide_real_managed_block", func(t *testing.T) {
+		repo := t.TempDir()
+		orig := "# docs: " + excludeMarkerBegin + "\n# keep-me\n"
+		excludePath := initNormalGitDir(t, repo, &orig, 0o644)
+
+		p, err := a.PrepareSession(baseSpec(repo))
+		if err != nil {
+			t.Fatalf("PrepareSession: %v", err)
+		}
+		// Inject a fake inline sequence referencing the full block mid-line above ours.
+		cur, err := os.ReadFile(excludePath)
+		if err != nil {
+			t.Fatalf("read exclude: %v", err)
+		}
+		fakeInline := "# see: " + managedExcludeBlock()
+		if err := os.WriteFile(excludePath, append([]byte(fakeInline), cur...), 0o644); err != nil {
+			t.Fatalf("write exclude: %v", err)
+		}
+		if err := p.SafeCleanup(); err != nil {
+			t.Fatalf("Cleanup: %v", err)
+		}
+		after, err := os.ReadFile(excludePath)
+		if err != nil {
+			t.Fatalf("read exclude after cleanup: %v", err)
+		}
+		want := fakeInline + orig
+		if string(after) != want {
+			t.Fatalf("after cleanup = %q, want %q", after, want)
 		}
 	})
 }
@@ -707,6 +784,70 @@ func TestPrepareSessionLinkedGitWorktreeAndNonGit(t *testing.T) {
 		after, _ := os.ReadFile(modExclude)
 		if string(after) != orig {
 			t.Fatalf("module exclude not restored: got %q want %q", after, orig)
+		}
+	})
+
+	t.Run("two_concurrent_linked_worktrees_share_refcounted_exclude", func(t *testing.T) {
+		parent := t.TempDir()
+		mainRepo := filepath.Join(parent, "main")
+		wt1 := filepath.Join(parent, "wt-1")
+		wt2 := filepath.Join(parent, "wt-2")
+		for _, d := range []string{mainRepo, wt1, wt2} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", d, err)
+			}
+		}
+		commonExclude := initNormalGitDir(t, mainRepo, nil, 0)
+		for _, pair := range []struct {
+			name string
+			dir  string
+		}{{"wt-1", wt1}, {"wt-2", wt2}} {
+			wtGit := filepath.Join(mainRepo, ".git", "worktrees", pair.name)
+			_ = os.MkdirAll(wtGit, 0o755)
+			_ = os.WriteFile(filepath.Join(wtGit, "HEAD"), []byte("ref: refs/heads/"+pair.name+"\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(wtGit, "commondir"), []byte("../..\n"), 0o644)
+			_ = os.WriteFile(filepath.Join(pair.dir, ".git"), []byte("gitdir: "+wtGit+"\n"), 0o644)
+		}
+
+		p1, err := a.PrepareSession(baseSpec(wt1))
+		if err != nil {
+			t.Fatalf("wt1 PrepareSession: %v", err)
+		}
+		p2, err := a.PrepareSession(baseSpec(wt2))
+		if err != nil {
+			t.Fatalf("wt2 PrepareSession: %v", err)
+		}
+
+		// Close wt1 first: wt1's plugin goes away, wt2's plugin & shared common
+		// info/exclude stay intact!
+		if err := p1.SafeCleanup(); err != nil {
+			t.Fatalf("wt1 Cleanup: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(wt1, ".agents")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("wt1 .agents should be removed, err=%v", err)
+		}
+		if _, err := os.Stat(filepath.Join(wt2, ".agents", "plugins", "airtty", "hooks.json")); err != nil {
+			t.Fatalf("wt2 hooks.json must stay active: %v", err)
+		}
+		if ex, err := os.ReadFile(commonExclude); err != nil || !strings.Contains(string(ex), excludeEntry) {
+			t.Fatalf("shared common info/exclude stripped while wt2 still active: err=%v data=%q", err, ex)
+		}
+
+		// Close wt2 last: wt2's plugin AND newly created common info/exclude + info/ removed.
+		if err := p2.SafeCleanup(); err != nil {
+			t.Fatalf("wt2 Cleanup: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(wt2, ".agents")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("wt2 .agents should be removed, err=%v", err)
+		}
+		if _, err := os.Lstat(commonExclude); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("shared newly created commonExclude should be removed (no 0-byte leftover), err=%v", err)
+		}
+		if _, err := os.Lstat(filepath.Dir(commonExclude)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("shared newly created common info/ dir should be removed, err=%v", err)
+		}
+		if len(a.activePlugins) != 0 || len(a.activeExcludes) != 0 {
+			t.Fatalf("refcount maps leaked entries: plugins=%d excludes=%d", len(a.activePlugins), len(a.activeExcludes))
 		}
 	})
 
@@ -944,6 +1085,61 @@ func TestPrepareSessionRejectsSymlinkEscapes(t *testing.T) {
 			t.Fatalf("outside target damaged during cleanup: err=%v got=%q", err, got)
 		}
 	})
+
+	t.Run("cleanup_refuses_mid_session_dot_git_symlink_swap", func(t *testing.T) {
+		repo := t.TempDir()
+		outsideGit := filepath.Join(t.TempDir(), "victim-git")
+		_ = os.MkdirAll(filepath.Join(outsideGit, "info"), 0o755)
+		victimExclude := filepath.Join(outsideGit, "info", "exclude")
+		victimOrig := "# victim\n" + managedExcludeBlock()
+		_ = os.WriteFile(victimExclude, []byte(victimOrig), 0o600)
+
+		initNormalGitDir(t, repo, strPtr("*.log\n"), 0o644)
+		patch, err := a.PrepareSession(baseSpec(repo))
+		if err != nil {
+			t.Fatalf("PrepareSession: %v", err)
+		}
+
+		dotGit := filepath.Join(repo, ".git")
+		if err := os.RemoveAll(dotGit); err != nil {
+			t.Fatalf("remove .git: %v", err)
+		}
+		if err := os.Symlink(outsideGit, dotGit); err != nil {
+			t.Fatalf("symlink .git: %v", err)
+		}
+
+		if err := patch.SafeCleanup(); err == nil {
+			t.Fatal("expected Cleanup error when .git was swapped for symlink")
+		}
+		if got, err := os.ReadFile(victimExclude); err != nil || string(got) != victimOrig {
+			t.Fatalf("outside victim info/exclude was modified through symlinked .git: err=%v got=%q", err, got)
+		}
+	})
+
+	t.Run("cleanup_refuses_mid_session_git_info_symlink_swap", func(t *testing.T) {
+		repo := t.TempDir()
+		outsideInfo := filepath.Join(t.TempDir(), "victim-info")
+		_ = os.MkdirAll(outsideInfo, 0o755)
+		victimExclude := filepath.Join(outsideInfo, "exclude")
+		victimOrig := managedExcludeBlock()
+		_ = os.WriteFile(victimExclude, []byte(victimOrig), 0o600)
+
+		initNormalGitDir(t, repo, nil, 0)
+		patch, err := a.PrepareSession(baseSpec(repo))
+		if err != nil {
+			t.Fatalf("PrepareSession: %v", err)
+		}
+		infoDir := filepath.Join(repo, ".git", "info")
+		_ = os.RemoveAll(infoDir)
+		_ = os.Symlink(outsideInfo, infoDir)
+
+		if err := patch.SafeCleanup(); err == nil {
+			t.Fatal("expected Cleanup error when .git/info was swapped for symlink")
+		}
+		if got, err := os.ReadFile(victimExclude); err != nil || string(got) != victimOrig {
+			t.Fatalf("outside victim exclude damaged via symlinked .git/info: err=%v got=%q", err, got)
+		}
+	})
 }
 
 func TestPrepareSessionTimeoutClampingQuotingAndTiers(t *testing.T) {
@@ -1134,6 +1330,9 @@ func TestPrepareSessionInputValidationAndSecurityGuards(t *testing.T) {
 		"http://127.0.0.1:0",
 		"http://127.0.0.1:99999",
 		"http://127.0.0.1:abc",
+		"http://127.0.0.1:",
+		"http://[::1]:",
+		"http://[::1%25en0]:41900",
 		"http://127.0.0.1:41900\n",
 		"http://127.0.0.1:41900\r",
 	} {
@@ -1157,15 +1356,19 @@ func TestPrepareSessionInputValidationAndSecurityGuards(t *testing.T) {
 	if _, err := a.PrepareSession(dashSpec); err == nil {
 		t.Error("expected leading-dash hookBridgePath rejection")
 	}
-	nlSess := baseSpec(repo)
-	nlSess.SessionID = "sess-1\n"
-	if _, err := a.PrepareSession(nlSess); err == nil {
-		t.Error("expected trailing-newline sessionId rejection")
+	for _, badSess := range []string{"sess-1\n", "sess 1", " sess-1", "sess\u00a01"} {
+		nlSess := baseSpec(repo)
+		nlSess.SessionID = badSess
+		if _, err := a.PrepareSession(nlSess); err == nil {
+			t.Errorf("expected sessionId %q rejection", badSess)
+		}
 	}
-	nlTok := baseSpec(repo)
-	nlTok.HookToken = "tok-1\n"
-	if _, err := a.PrepareSession(nlTok); err == nil {
-		t.Error("expected trailing-newline hookToken rejection")
+	for _, badTok := range []string{"tok-1\n", "tok 1", " tok-1", "tok\u00a01"} {
+		nlTok := baseSpec(repo)
+		nlTok.HookToken = badTok
+		if _, err := a.PrepareSession(nlTok); err == nil {
+			t.Errorf("expected hookToken %q rejection", badTok)
+		}
 	}
 
 	// Missing required SessionID / HookToken / invalid tier / control chars.
@@ -1204,6 +1407,8 @@ func TestPrepareSessionInputValidationAndSecurityGuards(t *testing.T) {
 		"AIRTTY_WORKSPACE_ROOT":  "/etc",
 		"AIRTTY_NODE_ID":         "spoofed-node",
 		"AIRTTY_AGENT_KIND":      "claude",
+		"AIRTTY_AGENT_ADAPTER":   "claude",
+		"airtty_agent_adapter":   "opencode",
 		"AIRTTY_BROKER_ENDPOINT": "http://evil.example",
 		"CUSTOM_SAFE":            "ok",
 	}
@@ -1215,7 +1420,7 @@ func TestPrepareSessionInputValidationAndSecurityGuards(t *testing.T) {
 	if p.Env[HookTokenEnvVar] != s.HookToken || p.Env["AIRTTY_SESSION_ID"] != s.SessionID || p.Env["CUSTOM_SAFE"] != "ok" {
 		t.Fatalf("unexpected env map: %+v", p.Env)
 	}
-	for _, shouldBeAbsent := range []string{"AIRTTY_WORKSPACE_ID", "airtty_workspace_id", "AIRTTY_NODE_ID", "airtty_hook_token"} {
+	for _, shouldBeAbsent := range []string{"AIRTTY_WORKSPACE_ID", "airtty_workspace_id", "AIRTTY_NODE_ID", "airtty_hook_token", "AIRTTY_AGENT_ADAPTER", "airtty_agent_adapter"} {
 		if _, exists := p.Env[shouldBeAbsent]; exists {
 			t.Fatalf("reserved key %q leaked from ExtraEnv: %+v", shouldBeAbsent, p.Env)
 		}
@@ -1520,6 +1725,38 @@ func TestTranslateInboundGoldenFixtures(t *testing.T) {
 		if err != nil || rmEv.Approval.PolicyTier != proto.PolicyTierCEscalate || rmEv.Approval.RiskLevel != proto.RiskCritical {
 			t.Fatalf("rm -rf / should escalate to Tier C critical, got (%+v, %v)", rmEv, err)
 		}
+
+		// Secret-path reads MUST promote from manifest tier_a_auto to PolicyEngine tier_b_ask.
+		for _, tc := range []struct {
+			tool string
+			path string
+		}{
+			{"read_file", "/Users/dev/ws/.env"},
+			{"view_file", "/Users/dev/.ssh/id_rsa"},
+			{"grep_search", "/Users/dev/ws/certs/server.pem"},
+		} {
+			payload := `{"conversationId":"c1","cwd":"/Users/dev/ws","toolCall":{"id":"t-sec","name":"` + tc.tool + `","args":{"Path":"` + tc.path + `"}}}`
+			ev, err := a.TranslateInbound([]byte(payload), agent.InboundToolBefore)
+			if err != nil {
+				t.Fatalf("%s(%s) error: %v", tc.tool, tc.path, err)
+			}
+			if ev.Approval.PolicyTier == proto.PolicyTierAAuto {
+				t.Fatalf("%s(%s) must NOT stay tier_a_auto; got tier=%q risk=%q rule=%q",
+					tc.tool, tc.path, ev.Approval.PolicyTier, ev.Approval.RiskLevel, ev.Approval.PolicyRuleID)
+			}
+		}
+
+		// search_web is classified as network / tier_b_ask (never silent tier_a_auto).
+		swEv, err := a.TranslateInbound([]byte(`{"conversationId":"c1","toolCall":{"id":"t-sw","name":"search_web","args":{"query":"golang"}}}`), agent.InboundToolBefore)
+		if err != nil || swEv.Approval.ActionKind != "network" || swEv.Approval.PolicyTier != proto.PolicyTierBAsk {
+			t.Fatalf("search_web event = (%+v, %v), want network/tier_b_ask", swEv, err)
+		}
+
+		// When cwd is empty, workspacePaths[0] is used so writes outside workspace escalate to Tier C.
+		outEv, err := a.TranslateInbound([]byte(`{"conversationId":"c1","workspacePaths":["/Users/dev/ws"],"toolCall":{"id":"t-out","name":"write_file","args":{"Path":"/Users/dev/other/evil.txt","Content":"hi"}}}`), agent.InboundToolBefore)
+		if err != nil || outEv.Approval.PolicyTier != proto.PolicyTierCEscalate || outEv.Approval.PolicyRuleID != "builtin.tier_c.write_outside_workspace" {
+			t.Fatalf("outside-workspace write via workspacePaths fallback = (%+v, %v)", outEv, err)
+		}
 	})
 
 	t.Run("malformed_and_invalid_inputs_rejected", func(t *testing.T) {
@@ -1545,6 +1782,9 @@ func TestTranslateInboundGoldenFixtures(t *testing.T) {
 			{"unsupported_kind_notification", []byte(`{"conversationId":"c1"}`), agent.InboundNotification},
 			{"invalid_kind", []byte(`{"conversationId":"c1"}`), agent.InboundKind("bogus")},
 			{"prefix_only_tool_name", []byte(`{"conversationId":"c1","toolCall":{"id":"t1","name":"CORTEX_STEP_TYPE_"}}`), agent.InboundToolBefore},
+			{"oversized_conversation_id", []byte(`{"conversationId":"` + strings.Repeat("c", maxConversationIDBytes+1) + `"}`), agent.InboundSessionStart},
+			{"oversized_tool_call_id", []byte(`{"conversationId":"c1","toolCall":{"id":"` + strings.Repeat("i", maxToolCallIDBytes+1) + `","name":"run_command"}}`), agent.InboundToolBefore},
+			{"oversized_tool_name", []byte(`{"conversationId":"c1","toolCall":{"id":"t1","name":"` + strings.Repeat("n", maxToolNameBytes+1) + `"}}`), agent.InboundToolBefore},
 		}
 		for _, tc := range badCases {
 			if ev, err := a.TranslateInbound(tc.raw, tc.kind); err == nil {
@@ -1653,6 +1893,10 @@ func TestTranslateDecisionContract(t *testing.T) {
 	tierCEnv.PolicyTier = proto.PolicyTierCEscalate
 	tierCEnv.RiskLevel = proto.RiskCritical
 
+	tierCAutoApprovedEnv := tierCEnv
+	tierCAutoApprovedEnv.Status = proto.ApprovalAutoApproved
+	tierCAutoApprovedEnv.DecisionSource = proto.DecisionAutoPolicy
+
 	expiredPendingEnv := validEnv
 	expiredPendingEnv.CreatedAtUnixMs = now - 60000
 	expiredPendingEnv.ExpiresAtUnixMs = now // now >= ExpiresAtUnixMs
@@ -1668,6 +1912,7 @@ func TestTranslateDecisionContract(t *testing.T) {
 		{"id_mismatch", validEnv, proto.ApprovalDecision{ApprovalID: "other_id", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: now}},
 		{"allow_on_denied_envelope", deniedEnv, proto.ApprovalDecision{ApprovalID: "toolu_agy_01", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: now}},
 		{"auto_policy_allow_on_tier_c", tierCEnv, proto.ApprovalDecision{ApprovalID: "toolu_agy_01", Allow: true, Source: proto.DecisionAutoPolicy, DecidedAtUnixMs: now + 100}},
+		{"auto_approved_status_on_tier_c", tierCAutoApprovedEnv, proto.ApprovalDecision{ApprovalID: "toolu_agy_01", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: now + 100}},
 		{"allow_decided_at_expiry", validEnv, proto.ApprovalDecision{ApprovalID: "toolu_agy_01", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: validEnv.ExpiresAtUnixMs}},
 		{"allow_on_expired_pending_envelope", expiredPendingEnv, proto.ApprovalDecision{ApprovalID: "toolu_agy_01", Allow: true, Source: proto.DecisionUserMac, DecidedAtUnixMs: now - 100}},
 	}
