@@ -26,7 +26,7 @@ private struct SettingsPreviewHost: View {
 
 #Preview("设置 · 深色") { SettingsPreviewHost(serverURL: "https://api.sshmon.com").preferredColorScheme(.dark) }
 #Preview("设置 · 浅色") { SettingsPreviewHost(serverURL: "https://api.sshmon.com").preferredColorScheme(.light) }
-#Preview("设置 · HTTP 警告") { SettingsPreviewHost(serverURL: "http://139.224.194.32:8090").preferredColorScheme(.dark) }
+#Preview("设置 · HTTP 警告") { SettingsPreviewHost(serverURL: "http://203.0.113.10:8090").preferredColorScheme(.dark) }
 #Preview("登录卡片 · 深色") {
     let model = MobileAppModel(autoBootstrap: false)
     NavigationStack {

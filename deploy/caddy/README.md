@@ -1,6 +1,6 @@
 # SSH Mon Server · Caddy HTTPS 反向代理部署指南
 
-本文档用于为 `sshmon-server`（示例服务器 `139.224.194.32`）配置基于 `api.sshmon.com` + Caddy 的自动 HTTPS，修复 iOS ATS 拦截公网明文 HTTP 导致的手表只读令牌签发失败问题，并确保反向代理后的客户端真实 IP 限流与分享链接地址正确。
+本文档用于为 `sshmon-server`（示例服务器 `203.0.113.10`）配置基于 `api.sshmon.com` + Caddy 的自动 HTTPS，修复 iOS ATS 拦截公网明文 HTTP 导致的手表只读令牌签发失败问题，并确保反向代理后的客户端真实 IP 限流与分享链接地址正确。
 
 ## 1. 端口与流量清单（已核对 `mesh/server/config.go` 与 `mesh/server/server.go`）
 
@@ -21,7 +21,7 @@
 
 - **类型**：`A`
 - **名称**：`api`（完整域名 `api.sshmon.com`）
-- **IPv4 地址**：`139.224.194.32`
+- **IPv4 地址**：`203.0.113.10`
 - **代理状态**：**仅 DNS（灰色云朵 / DNS only）**
 
 > 为什么用灰色云朵：由源站 Caddy 直接申请并自动续期 Let's Encrypt 证书，且客户端 IP 转发链路最简单。
@@ -87,13 +87,13 @@ curl -I https://api.sshmon.com/healthz
 
 ### 验证客户端迁移
 
-1. 在 iPhone 和 Mac 端退出旧的 `http://139.224.194.32:8090` 会话，改用 `https://api.sshmon.com` 重新登录。
+1. 在 iPhone 和 Mac 端退出旧的 `http://203.0.113.10:8090` 会话，改用 `https://api.sshmon.com` 重新登录。
 2. 在 iPhone「设置 → Apple Watch」确认手表只读令牌显示「已签发」且无错误提示。
 
 ### 证书签发排错
 
 - **TCP 80 端口必须公网可达**：Let's Encrypt HTTP-01 验证依赖 80 端口，确认云安全组与本机防火墙（`ufw` / `iptables`）均已放行 TCP 80 和 443。
-- **确认 DNS 已生效且未开橙色云朵**：执行 `dig +short api.sshmon.com`，应直接返回 `139.224.194.32`。
+- **确认 DNS 已生效且未开橙色云朵**：执行 `dig +short api.sshmon.com`，应直接返回 `203.0.113.10`。
 - **查看 Caddy 日志**：
   ```bash
   sudo journalctl -u caddy -n 100 --no-pager

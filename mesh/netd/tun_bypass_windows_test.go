@@ -94,7 +94,7 @@ func TestWindowsEffectiveMetricSortingAndDefaultRanking(t *testing.T) {
 	if !hasProxyTUN(snap.v4) {
 		t.Fatal("expected Meta 0.0.0.0/0 to be detected as proxy TUN")
 	}
-	if !decideBypassForRoute(snap.v4, netip.MustParseAddr("139.224.194.32")) {
+	if !decideBypassForRoute(snap.v4, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("expected WAN IP to be bypassed when TUN has lower effective metric (5 < 15)")
 	}
 	if decideBypassForRoute(snap.v4, netip.MustParseAddr("192.168.1.25")) {
@@ -112,13 +112,13 @@ func TestWindowsEffectiveMetricSortingAndDefaultRanking(t *testing.T) {
 		{entry: routeEntry{prefix: netip.MustParsePrefix("0.0.0.0/0"), iface: "以太网", virtual: false}, effectiveMetric: 10},
 	}
 	snapPhys := buildRoutingSnapshotFromWinRoutes(v4PhysicalWins, nil)
-	if decideBypassForRoute(snapPhys.v4, netip.MustParseAddr("139.224.194.32")) {
+	if decideBypassForRoute(snapPhys.v4, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("must not bypass when physical interface has lower effective metric than TUN")
 	}
 }
 
 func TestWindowsSockaddrRoundTripAndReadRoutingSnapshot(t *testing.T) {
-	for _, s := range []string{"1.1.1.1", "139.224.194.32", "2001:4860:4860::8888"} {
+	for _, s := range []string{"1.1.1.1", "203.0.113.10", "2001:4860:4860::8888"} {
 		ip := netip.MustParseAddr(s)
 		raw, ok := encodeWinSockaddrInet(ip)
 		if !ok {
@@ -152,7 +152,7 @@ func TestWindowsStrictRouteBlockedErrorsTripBypassGuard(t *testing.T) {
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	g := udpBypassGuard{now: func() time.Time { return now }}
 	g.OnBindStateChanged(true)
-	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
+	wan := &net.UDPAddr{IP: net.IPv4(203, 0, 113, 10), Port: 3480}
 
 	// Unreachable errors (e.g. IPv6 candidates on IPv4-only host) must never trip.
 	for i := 0; i < 10; i++ {
@@ -188,7 +188,7 @@ func TestWindowsPPPoERoutingWithAndWithoutClashTUN(t *testing.T) {
 	if hasProxyTUN(snapOnly.v4) {
 		t.Fatal("PPPoE without proxy TUN must NOT trigger hasProxyTUN")
 	}
-	if shouldBypassForSnapshot(snapOnly, netip.MustParseAddr("139.224.194.32")) {
+	if shouldBypassForSnapshot(snapOnly, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("PPPoE without proxy TUN must NOT bypass WAN target")
 	}
 
@@ -202,7 +202,7 @@ func TestWindowsPPPoERoutingWithAndWithoutClashTUN(t *testing.T) {
 	if !reflect.DeepEqual(snapClash.defV4, []string{"宽带连接"}) {
 		t.Fatalf("defV4 = %v, want [宽带连接]", snapClash.defV4)
 	}
-	if !shouldBypassForSnapshot(snapClash, netip.MustParseAddr("139.224.194.32")) {
+	if !shouldBypassForSnapshot(snapClash, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("PPPoE + Clash TUN must bypass WAN target")
 	}
 	ifaces := []physicalIfaceInfo{

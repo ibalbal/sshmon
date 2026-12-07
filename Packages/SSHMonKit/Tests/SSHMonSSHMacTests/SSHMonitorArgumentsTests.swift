@@ -90,7 +90,7 @@ final class SSHMonitorArgumentsTests: XCTestCase {
 
         // Legacy ServerDefinition JSON without tunBypassPolicy decodes cleanly as .inherit
         let legacyServerJSON = """
-        {"id":"11111111-1111-1111-1111-111111111111","name":"prod","host":"139.224.194.32","port":22,"username":"root","authentication":"password"}
+        {"id":"11111111-1111-1111-1111-111111111111","name":"prod","host":"203.0.113.10","port":22,"username":"root","authentication":"password"}
         """
         let decodedServer = try JSONDecoder().decode(ServerDefinition.self, from: Data(legacyServerJSON.utf8))
         XCTAssertEqual(decodedServer.tunBypassPolicy, .inherit)

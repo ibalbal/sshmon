@@ -1,5 +1,8 @@
 # Windows 端 TUN 绕过实现审查（待修复问题清单）
 
+> **状态：已解决（历史审查记录）** — R1（6 项，提交 `660df7a`）与 R2（PPPoE/WWAN、按族 UDP 熔断、路由签名重置，提交 `5373f7a`）修复均已合入 `main`。
+> 本文档暂留原路径供设计约束与验收参考，后续将归档至 `docs/archive/`。
+
 > 基线提交：`b9ae44f`（main）。本文档只列问题与修复方向，**未改任何代码**。
 > 执行者请先读完「设计约束」，所有修改不得违反。
 
@@ -210,7 +213,7 @@ winIfTypeWWANPP2 = 244
 3. macOS 的 `"ppp"` 前缀保持不变。macOS 上 `ppp0` 既可能是 PPPoE，也可能是 L2TP VPN，靠第 1、2 条兜底即可：PPPoE 时 en0 没有默认路由，所以不会绕过。
 
 **测试**（`tun_bypass_test.go`，macOS 可跑）：
-- PPPoE 场景：`default → ppp0`，`192.168.1 → en0`（无 en0 默认路由），目标 `139.224.194.32` 时 `shouldBypass` 的纯函数版本为 false，`meshUDPBindInterface` 的纯函数版本为 0。可能需要把 `defV4` 判断抽成接收 `routingSnapshot` 的纯函数以便测试。
+- PPPoE 场景：`default → ppp0`，`192.168.1 → en0`（无 en0 默认路由），目标 `203.0.113.10` 时 `shouldBypass` 的纯函数版本为 false，`meshUDPBindInterface` 的纯函数版本为 0。可能需要把 `defV4` 判断抽成接收 `routingSnapshot` 的纯函数以便测试。
 - `selectPhysicalInterfaceFromList`：没有默认路由的物理网卡 + 公网目标，返回 `(0, "")`；同网段目标仍返回该网卡。
 - `tun_bypass_windows_test.go`：`classifyWindowsAdapterVirtual` 的用例：
   - `(23, 0, "宽带连接", "WAN Miniport (PPPOE)")` → false
@@ -287,4 +290,4 @@ winIfTypeWWANPP2 = 244
    - **PPPoE 拨号、不开代理**：`hasProxyTUN`（或等效日志）为 false，不绑定任何 socket，SSH / Mesh 连接无额外延迟。
    - **PPPoE 拨号 + Clash TUN**：绕过时绑到 PPPoE 网卡，而不是以太网。
    - **纯 IPv4 网络 + 对端有 IPv6 候选**：日志中不出现「TUN bypass auto-disabled」。
-3. macOS 回归：开启代理 TUN 时 `139.224.194.32` / `1.1.1.1` 仍判定为绕过，`192.168.x` / `100.64.x` 仍走系统路由（`660df7a` 上已验证为此结果）。
+3. macOS 回归：开启代理 TUN 时 `203.0.113.10` / `1.1.1.1` 仍判定为绕过，`192.168.x` / `100.64.x` 仍走系统路由（`660df7a` 上已验证为此结果）。

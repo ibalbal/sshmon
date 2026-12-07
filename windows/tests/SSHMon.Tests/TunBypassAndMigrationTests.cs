@@ -24,7 +24,7 @@ public sealed class TunBypassAndMigrationTests
         var server = new ServerDefinition
         {
             Name = "prod-01",
-            Host = "139.224.194.32",
+            Host = "203.0.113.10",
             Username = "root",
             TunBypassPolicy = SshTunBypassPolicy.FollowSystem
         };
@@ -56,7 +56,7 @@ public sealed class TunBypassAndMigrationTests
     public void SshUserConfigProxyProbe_DetectsActiveProxyCommandOrProxyJump()
     {
         string noProxy = """
-            hostname 139.224.194.32
+            hostname 203.0.113.10
             proxycommand none
             proxyjump none
             """;

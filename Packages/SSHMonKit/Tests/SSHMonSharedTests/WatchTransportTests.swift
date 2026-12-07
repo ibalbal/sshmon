@@ -210,7 +210,7 @@ final class WatchTransportTests: XCTestCase {
         )
 
         // Public HTTP rejected with Chinese reason
-        let publicIPResult = WatchEndpoint.validateServerAddress("http://139.224.194.32:8090")
+        let publicIPResult = WatchEndpoint.validateServerAddress("http://203.0.113.10:8090")
         XCTAssertFalse(publicIPResult.isValid)
         XCTAssertTrue(publicIPResult.errorReason?.contains("HTTPS") == true)
 
@@ -221,13 +221,13 @@ final class WatchTransportTests: XCTestCase {
         XCTAssertEqual(WatchEndpoint.validateServerAddress("   "), .empty)
 
         // Insecure saved address detector
-        XCTAssertTrue(WatchEndpoint.isInsecurePublicHTTP("http://139.224.194.32:8090"))
+        XCTAssertTrue(WatchEndpoint.isInsecurePublicHTTP("http://203.0.113.10:8090"))
         XCTAssertTrue(WatchEndpoint.isInsecurePublicHTTP("http://api.sshmon.com"))
         XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("https://api.sshmon.com"))
         XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("http://192.168.1.20:8090"))
         XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("http://mac.local:8090"))
         XCTAssertTrue(WatchEndpoint.isEncrypted("https://api.sshmon.com"))
-        XCTAssertFalse(WatchEndpoint.isEncrypted("http://139.224.194.32:8090"))
+        XCTAssertFalse(WatchEndpoint.isEncrypted("http://203.0.113.10:8090"))
     }
 
     func testFleetPollingPolicyVisibilityToIntervalMapping() {

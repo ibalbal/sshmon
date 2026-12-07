@@ -21,7 +21,7 @@ func TestIsFakeIP(t *testing.T) {
 			t.Fatalf("expected %s to be detected as Fake-IP", s)
 		}
 	}
-	no := []string{"139.224.194.32", "192.168.1.1", "10.0.0.1", "127.0.0.1", "198.17.255.255", "198.20.0.1", "2001:db8::1", "::1"}
+	no := []string{"203.0.113.10", "192.168.1.1", "10.0.0.1", "127.0.0.1", "198.17.255.255", "198.20.0.1", "2001:db8::1", "::1"}
 	for _, s := range no {
 		if isFakeIP(netip.MustParseAddr(s)) {
 			t.Fatalf("expected %s NOT to be detected as Fake-IP", s)
@@ -104,7 +104,7 @@ func TestSelectPhysicalInterfaceFromList(t *testing.T) {
 	}
 
 	// Public WAN IP selects primary default physical NIC.
-	if idx, name := selectPhysicalInterfaceFromList(ifaces, netip.MustParseAddr("139.224.194.32"), false); idx != 6 || name != "en0" {
+	if idx, name := selectPhysicalInterfaceFromList(ifaces, netip.MustParseAddr("203.0.113.10"), false); idx != 6 || name != "en0" {
 		t.Fatalf("expected primary default physical NIC en0(6), got (%d, %q)", idx, name)
 	}
 
@@ -119,7 +119,7 @@ func TestSelectPhysicalInterfaceFromList(t *testing.T) {
 			DefaultRank: 1000,
 		},
 	}
-	if idx, name := selectPhysicalInterfaceFromList(noDefaultIfaces, netip.MustParseAddr("139.224.194.32"), false); idx != 0 || name != "" {
+	if idx, name := selectPhysicalInterfaceFromList(noDefaultIfaces, netip.MustParseAddr("203.0.113.10"), false); idx != 0 || name != "" {
 		t.Fatalf("public WAN target with no physical default route must return (0, \"\"), got (%d, %q)", idx, name)
 	}
 	if idx, name := selectPhysicalInterfaceFromList(noDefaultIfaces, netip.Addr{}, false); idx != 0 || name != "" {
@@ -238,7 +238,7 @@ func TestParseNetstatDestination(t *testing.T) {
 
 func TestDecideBypassForProxyTUN(t *testing.T) {
 	entries := parseNetstatRoutes(sampleProxyTUNTable, false)
-	bypass := []string{"139.224.194.32", "1.1.1.1", "8.8.8.8", "223.5.5.5"}
+	bypass := []string{"203.0.113.10", "1.1.1.1", "8.8.8.8", "223.5.5.5"}
 	for _, s := range bypass {
 		if !decideBypassForRoute(entries, netip.MustParseAddr(s)) {
 			t.Fatalf("%s is routed into proxy TUN and must be bypassed", s)
@@ -260,7 +260,7 @@ default            192.168.1.1        UGScg                 en0
 10.20              link#20            UCS                 utun2
 172.16/12          link#20            UCS                 utun2
 `, false)
-	for _, s := range []string{"10.20.1.5", "172.16.3.4", "139.224.194.32"} {
+	for _, s := range []string{"10.20.1.5", "172.16.3.4", "203.0.113.10"} {
 		if decideBypassForRoute(splitVPN, netip.MustParseAddr(s)) {
 			t.Fatalf("split VPN target %s must not be bypassed", s)
 		}
@@ -275,7 +275,7 @@ default            192.168.1.1        UGScIg                en0
 	if decideBypassForRoute(exitNode, netip.MustParseAddr("100.101.5.6")) {
 		t.Fatal("tailscale peer must stay on the tunnel")
 	}
-	if !decideBypassForRoute(exitNode, netip.MustParseAddr("139.224.194.32")) {
+	if !decideBypassForRoute(exitNode, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("public server behind a default-route TUN should be bypassed")
 	}
 }
@@ -283,9 +283,9 @@ default            192.168.1.1        UGScIg                en0
 func TestHasProxyTUNIsGlobalNotPerProbe(t *testing.T) {
 	// Even when the server IP / a DNS IP is explicitly routed direct via en0, a proxy TUN is present,
 	// so MagicSock's shared UDP socket must still be pinned for other peers.
-	table := sampleProxyTUNTable + "139.224.194.32     192.168.10.1       UGHS                  en0\n223.5.5.5          192.168.10.1       UGHS                  en0\n"
+	table := sampleProxyTUNTable + "203.0.113.10       192.168.10.1       UGHS                  en0\n223.5.5.5          192.168.10.1       UGHS                  en0\n"
 	entries := parseNetstatRoutes(table, false)
-	if decideBypassForRoute(entries, netip.MustParseAddr("139.224.194.32")) {
+	if decideBypassForRoute(entries, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("explicitly direct-routed server IP should not need per-dial bypass")
 	}
 	if !hasProxyTUN(entries) {
@@ -324,7 +324,7 @@ func TestMulticastAndReservedRoutesDoNotTriggerProxyTUN(t *testing.T) {
 	if hasProxyTUN(wslOnly) {
 		t.Fatal("WSL/Hyper-V multicast route 224.0.0.0/4 must NOT trigger hasProxyTUN")
 	}
-	if decideBypassForRoute(wslOnly, netip.MustParseAddr("139.224.194.32")) {
+	if decideBypassForRoute(wslOnly, netip.MustParseAddr("198.51.100.10")) {
 		t.Fatal("normal WAN traffic over physical WLAN must not be bypassed")
 	}
 
@@ -351,7 +351,7 @@ func TestVirtualRouteFlagOverridesUserRenamedInterface(t *testing.T) {
 	if !hasProxyTUN(entries) {
 		t.Fatal("renamed virtual adapter owning 0.0.0.0/0 must be detected as proxy TUN via virtual flag")
 	}
-	if !decideBypassForRoute(entries, netip.MustParseAddr("139.224.194.32")) {
+	if !decideBypassForRoute(entries, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("public IP routed into renamed virtual adapter must be bypassed")
 	}
 }
@@ -360,7 +360,7 @@ func TestUDPBypassGuardBlackholeAndRecovery(t *testing.T) {
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	g := udpBypassGuard{now: func() time.Time { return now }}
 
-	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
+	wan := &net.UDPAddr{IP: net.IPv4(203, 0, 113, 10), Port: 3480}
 	loopback := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 3480}
 
 	g.OnBindStateChanged(true)
@@ -410,7 +410,7 @@ func TestUDPBypassGuardBlackholeAndRecovery(t *testing.T) {
 func TestUDPBypassGuardSendErrorsAndReset(t *testing.T) {
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	g := udpBypassGuard{now: func() time.Time { return now }}
-	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
+	wan := &net.UDPAddr{IP: net.IPv4(203, 0, 113, 10), Port: 3480}
 
 	g.OnBindStateChanged(true)
 
@@ -482,7 +482,7 @@ default            link#20            UCSg                ppp0
 			DefaultRank: 1000,
 		},
 	}
-	if shouldBypassForSnapshot(pppoeSnap, netip.MustParseAddr("139.224.194.32")) {
+	if shouldBypassForSnapshot(pppoeSnap, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("PPPoE without a physical default route must NOT bypass")
 	}
 	if idx := meshUDPBindInterfaceForSnapshot(pppoeSnap, en0Carrier, false); idx != 0 {
@@ -517,7 +517,7 @@ default            link#20            UCSg                ppp0
 	if hasProxyTUN(winPPPoEOnly.v4) {
 		t.Fatal("classified physical PPPoE uplink must NOT trigger hasProxyTUN")
 	}
-	if shouldBypassForSnapshot(winPPPoEOnly, netip.MustParseAddr("139.224.194.32")) {
+	if shouldBypassForSnapshot(winPPPoEOnly, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("PPPoE without proxy TUN must NOT bypass")
 	}
 	if idx := meshUDPBindInterfaceForSnapshot(winPPPoEOnly, winPPPoEIfaces, false); idx != 0 {
@@ -533,22 +533,22 @@ default            link#20            UCSg                ppp0
 		},
 		defV4: []string{"PPPoE"},
 	}
-	if !shouldBypassForSnapshot(winPPPoEWithClash, netip.MustParseAddr("139.224.194.32")) {
+	if !shouldBypassForSnapshot(winPPPoEWithClash, netip.MustParseAddr("203.0.113.10")) {
 		t.Fatal("PPPoE + Clash TUN must bypass public WAN target")
 	}
 	if idx := meshUDPBindInterfaceForSnapshot(winPPPoEWithClash, winPPPoEIfaces, false); idx != 22 {
 		t.Fatalf("PPPoE + Clash TUN must bind UDP to PPPoE (22), got %d", idx)
 	}
-	if idx, name := selectPhysicalInterfaceFromList(winPPPoEIfaces, netip.MustParseAddr("139.224.194.32"), false); idx != 22 || name != "PPPoE" {
+	if idx, name := selectPhysicalInterfaceFromList(winPPPoEIfaces, netip.MustParseAddr("203.0.113.10"), false); idx != 22 || name != "PPPoE" {
 		t.Fatalf("PPPoE + Clash TUN must select PPPoE (22) for WAN target, got (%d, %q)", idx, name)
 	}
 
-	// Scenario 4 (macOS proxy TUN regression): 139.224.194.32 / 1.1.1.1 bypass, 192.168.x / 100.64.x keep OS route.
+	// Scenario 4 (macOS proxy TUN regression): 203.0.113.10 / 1.1.1.1 bypass, 192.168.x / 100.64.x keep OS route.
 	macProxySnap := routingSnapshot{
 		v4:    parseNetstatRoutes(sampleProxyTUNTable, false),
 		defV4: parseNetstatDefaultPhysicalInterfaces(sampleProxyTUNTable),
 	}
-	for _, wan := range []string{"139.224.194.32", "1.1.1.1"} {
+	for _, wan := range []string{"203.0.113.10", "1.1.1.1"} {
 		if !shouldBypassForSnapshot(macProxySnap, netip.MustParseAddr(wan)) {
 			t.Fatalf("macOS proxy TUN regression: expected %s to bypass", wan)
 		}
@@ -575,7 +575,7 @@ default            link#20            UCSg                ppp0
 func TestUDPBypassGuardResetIfRouteChanged(t *testing.T) {
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	g := udpBypassGuard{now: func() time.Time { return now }}
-	wan := &net.UDPAddr{IP: net.IPv4(139, 224, 194, 32), Port: 3480}
+	wan := &net.UDPAddr{IP: net.IPv4(203, 0, 113, 10), Port: 3480}
 
 	baseSnap := routingSnapshot{
 		v4: []routeEntry{
