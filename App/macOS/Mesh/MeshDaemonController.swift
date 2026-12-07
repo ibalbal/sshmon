@@ -153,6 +153,7 @@ final class MeshDaemonController {
     @ObservationIgnored var launchedBinarySHA256: String?
     @ObservationIgnored var isPerformingDeferredUpgrade = false
     @ObservationIgnored var inFlightLifecycleTask: Task<Bool, Never>?
+    @ObservationIgnored var inFlightLifecycleTaskID: UUID?
     @ObservationIgnored var upgradeCompletionGeneration: Int = 0
     @ObservationIgnored var lastUpgradeSucceeded: Bool = false
     @ObservationIgnored var pollTask: Task<Void, Never>?
@@ -427,6 +428,12 @@ final class MeshDaemonController {
     func setBanner(_ text: String, isError: Bool) {
         bannerMessage = text
         bannerIsError = isError
+    }
+
+    func clearInFlightLifecycleTask(id: UUID) {
+        guard inFlightLifecycleTaskID == id else { return }
+        inFlightLifecycleTask = nil
+        inFlightLifecycleTaskID = nil
     }
 
     static func defaultDeviceName() -> String {

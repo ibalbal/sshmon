@@ -22,14 +22,16 @@ extension MeshDaemonController {
             _ = await existing.value
         }
         guard !isShuttingDown else { return false }
-        let task = Task<Bool, Never> { @MainActor in
-            await operation()
+        let opID = UUID()
+        // Clear inside the task body before it completes so MainActor waiters never spin on a finished task.
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            defer { self?.clearInFlightLifecycleTask(id: opID) }
+            return await operation()
         }
         inFlightLifecycleTask = task
+        inFlightLifecycleTaskID = opID
         let result = await task.value
-        if inFlightLifecycleTask == task {
-            inFlightLifecycleTask = nil
-        }
+        clearInFlightLifecycleTask(id: opID)
         return result
     }
 
