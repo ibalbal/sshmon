@@ -51,10 +51,10 @@ func VerifySlackSignature(secret, timestamp, signature string, body []byte, now 
 	if strings.TrimSpace(secret) == "" {
 		return ErrSecretMissing
 	}
-	tsStr := strings.TrimSpace(timestamp)
-	if tsStr == "" || len(tsStr) > 16 {
+	if timestamp == "" || strings.TrimSpace(timestamp) != timestamp || len(timestamp) > 16 {
 		return ErrInvalidTimestamp
 	}
+	tsStr := timestamp
 	for i := 0; i < len(tsStr); i++ {
 		if tsStr[i] < '0' || tsStr[i] > '9' {
 			return ErrInvalidTimestamp
@@ -251,8 +251,10 @@ func ParseSlackEvent(contentType string, body []byte) (ParsedSlackEvent, error) 
 		}
 		switch sub {
 		case "status", "triage", "gate":
-			if sub == "gate" && len(fields) > 1 && looksLikeApprovalBypass(fields[1]) {
-				return ParsedSlackEvent{}, ErrApprovalBypassForbidden
+			for _, f := range fields[1:] {
+				if looksLikeApprovalBypass(f) {
+					return ParsedSlackEvent{}, ErrApprovalBypassForbidden
+				}
 			}
 			return ParsedSlackEvent{
 				Kind:         SlackSlashCommand,
@@ -308,7 +310,7 @@ func parseSlackJSONPayload(raw []byte) (ParsedSlackEvent, error) {
 			if aid == "" {
 				aid = strings.TrimSpace(act.Name)
 			}
-			if looksLikeApprovalBypass(aid) || looksLikeApprovalBypass(act.Value) {
+			if looksLikeApprovalBypass(act.ActionID) || looksLikeApprovalBypass(act.Name) || looksLikeApprovalBypass(act.Value) {
 				return ParsedSlackEvent{}, ErrApprovalBypassForbidden
 			}
 			if !isAllowedReadOnlyActionID(aid) {
@@ -350,6 +352,9 @@ func parseSlackJSONPayload(raw []byte) (ParsedSlackEvent, error) {
 		if et != "app_mention" && et != "message" {
 			return ParsedSlackEvent{}, fmt.Errorf("%w: slack event type %q", ErrUnsupportedEvent, proto.RedactPreview(et, 48))
 		}
+		if linearApproveMentionRegex.MatchString(env.Event.Text) {
+			return ParsedSlackEvent{}, ErrApprovalBypassForbidden
+		}
 		return ParsedSlackEvent{
 			Kind:         SlackEventCallback,
 			TeamID:       proto.RedactPreview(env.TeamID, 64),
@@ -379,14 +384,14 @@ type SlackSummaryInput struct {
 
 func sanitizeDeepLink(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" || hasControlChars(s) || len(s) > 512 {
+	if s == "" || hasControlChars(s) || strings.ContainsRune(s, '`') || len(s) > 512 {
 		return ""
 	}
 	if strings.HasPrefix(s, "airtty://") {
 		return proto.RedactPreview(s, 256)
 	}
 	if _, err := ValidateOutboundWebhookURL(s); err == nil {
-		return s
+		return proto.RedactPreview(s, 256)
 	}
 	return ""
 }

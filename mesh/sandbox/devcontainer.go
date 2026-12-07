@@ -332,15 +332,15 @@ func ParseAndAuditDevcontainerJSONC(raw []byte) (*DevcontainerSummary, []Guardra
 
 	summary := &DevcontainerSummary{
 		Name:            sanitizeMetaString(doc.Name, 128),
-		Image:           strings.TrimSpace(doc.Image),
+		Image:           doc.Image,
 		WorkspaceFolder: sanitizeContainerFolder(doc.WorkspaceFolder),
 		RemoteUser:      sanitizeMetaString(doc.RemoteUser, 64),
 		ForwardPorts:    ports,
 		EnvKeys:         envKeys,
 	}
 
-	if summary.Image != "" {
-		if err := ValidateDockerImage(summary.Image); err != nil {
+	if doc.Image != "" {
+		if err := ValidateDockerImage(doc.Image); err != nil {
 			findings = append(findings, GuardrailFinding{
 				Severity: SeverityBlock,
 				Code:     "devcontainer_invalid_image",
@@ -399,14 +399,85 @@ func ParseAndAuditDevcontainerJSONC(raw []byte) (*DevcontainerSummary, []Guardra
 	return summary, findings, nil
 }
 
+func normalizeDockerLongFlag(lowerFlag string) string {
+	switch lowerFlag {
+	case "-privileged":
+		return "--privileged"
+	case "-pid":
+		return "--pid"
+	case "-net":
+		return "--net"
+	case "-network":
+		return "--network"
+	case "-ipc":
+		return "--ipc"
+	case "-uts":
+		return "--uts"
+	case "-userns":
+		return "--userns"
+	case "-cgroupns":
+		return "--cgroupns"
+	case "-cap-add":
+		return "--cap-add"
+	case "-security-opt":
+		return "--security-opt"
+	case "-device":
+		return "--device"
+	case "-device-cgroup-rule":
+		return "--device-cgroup-rule"
+	case "-volume":
+		return "--volume"
+	case "-volumes-from":
+		return "--volumes-from"
+	case "-mount":
+		return "--mount"
+	case "-gpus":
+		return "--gpus"
+	case "-user":
+		return "--user"
+	default:
+		return lowerFlag
+	}
+}
+
+func isExplicitBoolFalse(lowerVal string) bool {
+	return lowerVal == "false" || lowerVal == "0" || lowerVal == "f"
+}
+
+func isExplicitBoolTrue(lowerVal string) bool {
+	return lowerVal == "true" || lowerVal == "1" || lowerVal == "t"
+}
+
+func isHostOrContainerNamespace(lowerVal string) bool {
+	return lowerVal == "host" || strings.HasPrefix(lowerVal, "container:")
+}
+
+func isRootUserSpec(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if unq, err := stripMatchingQuotes(s); err == nil {
+		s = strings.TrimSpace(unq)
+	}
+	if s == "" {
+		return false
+	}
+	uid, gid, hasGID := strings.Cut(strings.ToLower(s), ":")
+	uid = strings.TrimSpace(uid)
+	if uid == "0" || uid == "root" {
+		return true
+	}
+	if hasGID {
+		gid = strings.TrimSpace(gid)
+		if gid == "0" || gid == "root" {
+			return true
+		}
+	}
+	return false
+}
+
 func auditRunArgs(args []string) []GuardrailFinding {
 	var findings []GuardrailFinding
 	for i := 0; i < len(args); i++ {
-		raw := strings.TrimSpace(args[i])
-		if raw == "" {
-			continue
-		}
-		if hasControlChars(raw) {
+		if hasControlChars(args[i]) {
 			findings = append(findings, GuardrailFinding{
 				Severity: SeverityBlock,
 				Code:     "devcontainer_runarg_control_char",
@@ -414,75 +485,115 @@ func auditRunArgs(args []string) []GuardrailFinding {
 			})
 			continue
 		}
-		lower := strings.ToLower(raw)
-
-		if lower == "--privileged" || lower == "--privileged=true" || lower == "--privileged=1" {
-			findings = append(findings, GuardrailFinding{
-				Severity: SeverityBlock,
-				Code:     "devcontainer_privileged",
-				Message:  "runArgs includes --privileged (hard blocked)",
-			})
+		raw := strings.TrimSpace(args[i])
+		if raw == "" {
 			continue
 		}
+		lower := strings.ToLower(raw)
 
-		// Split flag=value or consume next arg when value is separate.
-		flagName, flagVal, hasEq := strings.Cut(lower, "=")
+		// Split flag=value and normalize single-dash long-flag aliases (e.g. -net=host, -privileged).
+		rawFlagName, flagVal, hasEq := strings.Cut(lower, "=")
+		flagName := normalizeDockerLongFlag(rawFlagName)
 		origVal := ""
 		if hasEq {
 			_, origVal, _ = strings.Cut(raw, "=")
+			origVal = strings.TrimSpace(origVal)
+			flagVal = strings.ToLower(origVal)
 		}
-		nextVal := func() (string, string) {
+
+		// Block any --privileged / -privileged unless explicitly set to false/0/f.
+		if flagName == "--privileged" {
+			if !hasEq || !isExplicitBoolFalse(flagVal) {
+				findings = append(findings, GuardrailFinding{
+					Severity: SeverityBlock,
+					Code:     "devcontainer_privileged",
+					Message:  "runArgs includes --privileged (hard blocked)",
+				})
+			}
+			continue
+		}
+
+		// Consume a separate value token safely: check control chars and NEVER swallow
+		// a subsequent flag token starting with '-' (e.g. ["--pid", "--privileged"]).
+		nextVal := func(ownerFlag string) (string, string, bool) {
 			if hasEq {
-				return flagVal, origVal
+				if flagVal == "" {
+					findings = append(findings, GuardrailFinding{
+						Severity: SeverityBlock,
+						Code:     "devcontainer_ambiguous_runarg",
+						Message:  fmt.Sprintf("runArgs flag %s has empty value (hard blocked)", ownerFlag),
+					})
+					return "", "", false
+				}
+				return flagVal, origVal, true
 			}
-			if i+1 < len(args) {
+			if i+1 >= len(args) {
+				findings = append(findings, GuardrailFinding{
+					Severity: SeverityBlock,
+					Code:     "devcontainer_ambiguous_runarg",
+					Message:  fmt.Sprintf("runArgs flag %s is missing its value (hard blocked)", ownerFlag),
+				})
+				return "", "", false
+			}
+			cand := args[i+1]
+			if hasControlChars(cand) {
 				i++
-				v := strings.TrimSpace(args[i])
-				return strings.ToLower(v), v
+				findings = append(findings, GuardrailFinding{
+					Severity: SeverityBlock,
+					Code:     "devcontainer_runarg_control_char",
+					Message:  "runArgs contains control characters (hard blocked)",
+				})
+				return "", "", false
 			}
-			return "", ""
+			trimmed := strings.TrimSpace(cand)
+			if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+				// Do NOT advance i so the next iteration still audits the flag token!
+				findings = append(findings, GuardrailFinding{
+					Severity: SeverityBlock,
+					Code:     "devcontainer_ambiguous_runarg",
+					Message:  fmt.Sprintf("runArgs flag %s followed by missing/flag token (hard blocked)", ownerFlag),
+				})
+				return "", "", false
+			}
+			i++
+			return strings.ToLower(trimmed), trimmed, true
 		}
 
 		switch flagName {
 		case "--pid":
-			lv, _ := nextVal()
-			if lv == "host" {
+			if lv, _, ok := nextVal(flagName); ok && isHostOrContainerNamespace(lv) {
 				findings = append(findings, GuardrailFinding{
 					Severity: SeverityBlock,
 					Code:     "devcontainer_host_pid",
-					Message:  "runArgs includes --pid=host (hard blocked)",
+					Message:  fmt.Sprintf("runArgs includes --pid=%s (hard blocked)", sanitizeMetaString(lv, 48)),
 				})
 			}
 		case "--network", "--net":
-			lv, _ := nextVal()
-			if lv == "host" {
+			if lv, _, ok := nextVal(flagName); ok && isHostOrContainerNamespace(lv) {
 				findings = append(findings, GuardrailFinding{
 					Severity: SeverityBlock,
 					Code:     "devcontainer_host_network",
-					Message:  "runArgs includes --network=host (hard blocked; violates N10 isolation)",
+					Message:  fmt.Sprintf("runArgs includes %s=%s (hard blocked; violates N10 isolation)", flagName, sanitizeMetaString(lv, 48)),
 				})
 			}
 		case "--ipc":
-			lv, _ := nextVal()
-			if lv == "host" {
+			if lv, _, ok := nextVal(flagName); ok && isHostOrContainerNamespace(lv) {
 				findings = append(findings, GuardrailFinding{
 					Severity: SeverityBlock,
 					Code:     "devcontainer_host_ipc",
-					Message:  "runArgs includes --ipc=host (hard blocked)",
+					Message:  fmt.Sprintf("runArgs includes --ipc=%s (hard blocked)", sanitizeMetaString(lv, 48)),
 				})
 			}
-		case "--uts", "--userns":
-			lv, _ := nextVal()
-			if lv == "host" {
+		case "--uts", "--userns", "--cgroupns":
+			if lv, _, ok := nextVal(flagName); ok && isHostOrContainerNamespace(lv) {
 				findings = append(findings, GuardrailFinding{
 					Severity: SeverityBlock,
 					Code:     "devcontainer_host_namespace",
-					Message:  fmt.Sprintf("runArgs includes %s=host (hard blocked)", flagName),
+					Message:  fmt.Sprintf("runArgs includes %s=%s (hard blocked)", flagName, sanitizeMetaString(lv, 48)),
 				})
 			}
 		case "--cap-add":
-			_, ov := nextVal()
-			if isBlockedCapability(ov) {
+			if _, ov, ok := nextVal(flagName); ok && isBlockedCapability(ov) {
 				findings = append(findings, GuardrailFinding{
 					Severity: SeverityBlock,
 					Code:     "devcontainer_dangerous_cap",
@@ -490,8 +601,7 @@ func auditRunArgs(args []string) []GuardrailFinding {
 				})
 			}
 		case "--security-opt":
-			_, ov := nextVal()
-			if isBlockedSecurityOpt(ov) {
+			if _, ov, ok := nextVal(flagName); ok && isBlockedSecurityOpt(ov) {
 				findings = append(findings, GuardrailFinding{
 					Severity: SeverityBlock,
 					Code:     "devcontainer_insecure_secopt",
@@ -499,28 +609,78 @@ func auditRunArgs(args []string) []GuardrailFinding {
 				})
 			}
 		case "--device":
-			_, _ = nextVal()
+			_, _, _ = nextVal(flagName)
 			findings = append(findings, GuardrailFinding{
 				Severity: SeverityBlock,
 				Code:     "devcontainer_host_device",
 				Message:  "runArgs --device host device passthrough is blocked",
 			})
+		case "--device-cgroup-rule":
+			_, _, _ = nextVal(flagName)
+			findings = append(findings, GuardrailFinding{
+				Severity: SeverityBlock,
+				Code:     "devcontainer_device_cgroup_rule",
+				Message:  "runArgs --device-cgroup-rule is blocked",
+			})
+		case "--gpus":
+			_, _, _ = nextVal(flagName)
+			findings = append(findings, GuardrailFinding{
+				Severity: SeverityBlock,
+				Code:     "devcontainer_host_gpus",
+				Message:  "runArgs --gpus host GPU passthrough is blocked",
+			})
+		case "--volumes-from":
+			_, _, _ = nextVal(flagName)
+			findings = append(findings, GuardrailFinding{
+				Severity: SeverityBlock,
+				Code:     "devcontainer_volumes_from",
+				Message:  "runArgs --volumes-from cross-container volume sharing is blocked",
+			})
+		case "--user", "-u":
+			if _, ov, ok := nextVal(flagName); ok && isRootUserSpec(ov) {
+				findings = append(findings, GuardrailFinding{
+					Severity: SeverityBlock,
+					Code:     "devcontainer_root_user",
+					Message:  "runArgs root user override (--user 0/root) is blocked",
+				})
+			}
 		case "-v", "--volume":
-			_, ov := nextVal()
-			src, _, _ := strings.Cut(ov, ":")
-			findings = append(findings, auditMountSource(src, "runArgs volume")...)
+			if _, ov, ok := nextVal(flagName); ok {
+				findings = append(findings, auditVolumeFlagValue(ov, "runArgs volume")...)
+			}
 		case "--mount":
-			_, ov := nextVal()
-			findings = append(findings, auditMountSpecString(ov, "runArgs mount")...)
+			if _, ov, ok := nextVal(flagName); ok {
+				findings = append(findings, auditMountSpecString(ov, "runArgs mount")...)
+			}
 		default:
-			// Also catch concatenated -v/var/run/docker.sock:...
-			if strings.HasPrefix(raw, "-v/") {
-				src, _, _ := strings.Cut(raw[2:], ":")
-				findings = append(findings, auditMountSource(src, "runArgs volume")...)
+			// Catch concatenated short flags: -v<spec> (incl. -v~/.ssh:/mnt, -v/etc:/mnt) and -u<spec> (-u0, -uroot).
+			if strings.HasPrefix(raw, "-v") && len(raw) > 2 && !strings.HasPrefix(raw, "-v=") && !strings.HasPrefix(lower, "-volume") {
+				findings = append(findings, auditVolumeFlagValue(raw[2:], "runArgs volume")...)
+			} else if strings.HasPrefix(raw, "-u") && len(raw) > 2 && !strings.HasPrefix(raw, "-u=") &&
+				!strings.HasPrefix(lower, "-user") && !strings.HasPrefix(lower, "-uts") && !strings.HasPrefix(lower, "-ulimit") {
+				if isRootUserSpec(raw[2:]) {
+					findings = append(findings, GuardrailFinding{
+						Severity: SeverityBlock,
+						Code:     "devcontainer_root_user",
+						Message:  "runArgs root user override (-u 0/root) is blocked",
+					})
+				}
 			}
 		}
 	}
 	return findings
+}
+
+func auditVolumeFlagValue(val, origin string) []GuardrailFinding {
+	if hasControlChars(val) {
+		return []GuardrailFinding{{
+			Severity: SeverityBlock,
+			Code:     "devcontainer_runarg_control_char",
+			Message:  fmt.Sprintf("%s contains control characters (hard blocked)", origin),
+		}}
+	}
+	src, _, _ := strings.Cut(strings.TrimSpace(val), ":")
+	return auditMountSource(src, origin)
 }
 
 func auditDevcontainerMounts(mounts []json.RawMessage) []GuardrailFinding {
@@ -553,11 +713,22 @@ func auditDevcontainerMounts(mounts []json.RawMessage) []GuardrailFinding {
 				})
 				continue
 			}
-			src := strings.TrimSpace(obj.Source)
-			if src == "" {
-				src = strings.TrimSpace(obj.Src)
+			if hasControlChars(obj.Source) || hasControlChars(obj.Src) || hasControlChars(obj.Target) || hasControlChars(obj.Type) {
+				findings = append(findings, GuardrailFinding{
+					Severity: SeverityBlock,
+					Code:     "devcontainer_invalid_mount",
+					Message:  "mount object contains control characters (hard blocked)",
+				})
+				continue
 			}
-			findings = append(findings, auditMountSource(src, "mounts")...)
+			// Audit BOTH source and src unconditionally so setting a benign source
+			// cannot mask a dangerous src alias in the same object.
+			if strings.TrimSpace(obj.Source) != "" {
+				findings = append(findings, auditMountSource(obj.Source, "mounts")...)
+			}
+			if strings.TrimSpace(obj.Src) != "" {
+				findings = append(findings, auditMountSource(obj.Src, "mounts")...)
+			}
 			continue
 		}
 		findings = append(findings, GuardrailFinding{
@@ -569,42 +740,193 @@ func auditDevcontainerMounts(mounts []json.RawMessage) []GuardrailFinding {
 	return findings
 }
 
+func splitMountCSVFields(spec string) ([]string, error) {
+	var fields []string
+	var cur strings.Builder
+	var quote byte
+	for i := 0; i < len(spec); i++ {
+		c := spec[i]
+		if quote != 0 {
+			if c == quote {
+				// Support doubled CSV quote escape ("" or '').
+				if i+1 < len(spec) && spec[i+1] == quote {
+					cur.WriteByte(c)
+					i++
+					continue
+				}
+				quote = 0
+				cur.WriteByte(c)
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+			cur.WriteByte(c)
+		case ',':
+			fields = append(fields, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	if quote != 0 {
+		return nil, errors.New("unbalanced quote in mount specification")
+	}
+	fields = append(fields, cur.String())
+	return fields, nil
+}
+
+func stripMatchingQuotes(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if len(s) == 0 {
+		return "", nil
+	}
+	if s[0] == '"' || s[0] == '\'' {
+		q := s[0]
+		if len(s) < 2 || s[len(s)-1] != q {
+			return "", errors.New("unbalanced quote in mount value")
+		}
+		inner := s[1 : len(s)-1]
+		if strings.IndexByte(inner, q) >= 0 {
+			return "", errors.New("unexpected embedded quote in mount value")
+		}
+		return inner, nil
+	}
+	if strings.ContainsAny(s, `"'`) {
+		return "", errors.New("unexpected quote in unquoted mount value")
+	}
+	return s, nil
+}
+
 func auditMountSpecString(spec, origin string) []GuardrailFinding {
+	if hasControlChars(spec) {
+		return []GuardrailFinding{{
+			Severity: SeverityBlock,
+			Code:     "devcontainer_invalid_mount",
+			Message:  fmt.Sprintf("%s contains control characters (hard blocked)", origin),
+		}}
+	}
+	var findings []GuardrailFinding
 	if strings.Contains(strings.ToLower(spec), "docker.sock") ||
 		strings.Contains(strings.ToLower(spec), "podman.sock") ||
 		strings.Contains(strings.ToLower(spec), "containerd.sock") {
-		return []GuardrailFinding{{
+		findings = append(findings, GuardrailFinding{
 			Severity: SeverityBlock,
 			Code:     "devcontainer_docker_sock",
 			Message:  fmt.Sprintf("%s attempts to bind container runtime socket (hard blocked)", origin),
-		}}
+		})
 	}
-	for _, part := range strings.Split(spec, ",") {
-		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+
+	parts, err := splitMountCSVFields(spec)
+	if err != nil {
+		return append(findings, GuardrailFinding{
+			Severity: SeverityBlock,
+			Code:     "devcontainer_invalid_mount",
+			Message:  fmt.Sprintf("%s has malformed quoting (%s)", origin, err.Error()),
+		})
+	}
+
+	sawKVSource := false
+	for _, rawPart := range parts {
+		part := strings.TrimSpace(rawPart)
+		if part == "" {
+			continue
+		}
+		// Unwrap full CSV-quoted token such as `"source=/etc"`.
+		if (part[0] == '"' || part[0] == '\'') && len(part) >= 2 && part[len(part)-1] == part[0] {
+			unq, uerr := stripMatchingQuotes(part)
+			if uerr != nil {
+				findings = append(findings, GuardrailFinding{
+					Severity: SeverityBlock,
+					Code:     "devcontainer_invalid_mount",
+					Message:  fmt.Sprintf("%s has malformed quoted field (hard blocked)", origin),
+				})
+				continue
+			}
+			part = strings.TrimSpace(unq)
+		}
+		k, v, ok := strings.Cut(part, "=")
 		if !ok {
 			continue
 		}
 		kl := strings.ToLower(strings.TrimSpace(k))
 		if kl == "source" || kl == "src" {
-			return auditMountSource(strings.TrimSpace(v), origin)
+			sawKVSource = true
+			findings = append(findings, auditMountSource(v, origin)...)
 		}
 	}
-	// Colon-separated fallback `host:container[:opts]`
-	if src, _, ok := strings.Cut(spec, ":"); ok {
-		return auditMountSource(strings.TrimSpace(src), origin)
+	if !sawKVSource {
+		// Colon-separated fallback `host:container[:opts]`
+		if src, _, ok := strings.Cut(strings.TrimSpace(spec), ":"); ok {
+			findings = append(findings, auditMountSource(src, origin)...)
+		}
 	}
-	return nil
+	return findings
+}
+
+func isRuntimeSocketPath(p string) bool {
+	lower := strings.ToLower(filepath.ToSlash(p))
+	return strings.Contains(lower, "docker.sock") ||
+		strings.Contains(lower, "podman.sock") ||
+		strings.Contains(lower, "containerd.sock")
+}
+
+// resolveDeepestAncestorSymlinks walks upward from absPath until an existing
+// ancestor is found, evaluates symlinks on that ancestor, and rejoins any
+// non-existent trailing segments. Fails closed on non-ENOENT stat errors or
+// dangling/looping symlinks.
+func resolveDeepestAncestorSymlinks(absPath string) (string, error) {
+	cur := filepath.Clean(absPath)
+	var trailing []string
+	for {
+		linfo, err := os.Lstat(cur)
+		if err == nil {
+			resolved, rerr := filepath.EvalSymlinks(cur)
+			if rerr != nil {
+				// Dangling symlink, ELOOP, or permission failure -> fail closed.
+				return "", fmt.Errorf("cannot resolve symlink for %s (mode=%s): %w", filepath.Base(cur), linfo.Mode().Type(), rerr)
+			}
+			for i := len(trailing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, trailing[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(absPath), nil
+		}
+		trailing = append(trailing, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func auditMountSource(src, origin string) []GuardrailFinding {
-	s := strings.TrimSpace(src)
+	if hasControlChars(src) {
+		return []GuardrailFinding{{
+			Severity: SeverityBlock,
+			Code:     "devcontainer_invalid_mount",
+			Message:  fmt.Sprintf("%s contains control characters (hard blocked)", origin),
+		}}
+	}
+	unquoted, err := stripMatchingQuotes(src)
+	if err != nil {
+		return []GuardrailFinding{{
+			Severity: SeverityBlock,
+			Code:     "devcontainer_invalid_mount",
+			Message:  fmt.Sprintf("%s has malformed mount source quoting (hard blocked)", origin),
+		}}
+	}
+	s := strings.TrimSpace(unquoted)
 	if s == "" {
 		return nil
 	}
-	lower := strings.ToLower(filepath.ToSlash(s))
-	if strings.Contains(lower, "docker.sock") ||
-		strings.Contains(lower, "podman.sock") ||
-		strings.Contains(lower, "containerd.sock") {
+	if isRuntimeSocketPath(s) {
 		return []GuardrailFinding{{
 			Severity: SeverityBlock,
 			Code:     "devcontainer_docker_sock",
@@ -619,24 +941,27 @@ func auditMountSource(src, origin string) []GuardrailFinding {
 		}}
 	}
 	if filepath.IsAbs(s) {
-		if resolved, err := filepath.EvalSymlinks(s); err == nil {
-			resLower := strings.ToLower(filepath.ToSlash(resolved))
-			if strings.Contains(resLower, "docker.sock") ||
-				strings.Contains(resLower, "podman.sock") ||
-				strings.Contains(resLower, "containerd.sock") {
-				return []GuardrailFinding{{
-					Severity: SeverityBlock,
-					Code:     "devcontainer_docker_sock",
-					Message:  fmt.Sprintf("%s symlink resolves to container runtime socket (hard blocked)", origin),
-				}}
-			}
-			if reason := matchBlockedPathString(resolved); reason != "" {
-				return []GuardrailFinding{{
-					Severity: SeverityBlock,
-					Code:     "devcontainer_sensitive_mount",
-					Message:  fmt.Sprintf("%s symlink resolves to sensitive host path (%s)", origin, reason),
-				}}
-			}
+		resolved, rerr := resolveDeepestAncestorSymlinks(s)
+		if rerr != nil {
+			return []GuardrailFinding{{
+				Severity: SeverityBlock,
+				Code:     "devcontainer_mount_unresolvable",
+				Message:  fmt.Sprintf("%s host mount path cannot be safely resolved (%s)", origin, proto.RedactPreview(rerr.Error(), 120)),
+			}}
+		}
+		if isRuntimeSocketPath(resolved) {
+			return []GuardrailFinding{{
+				Severity: SeverityBlock,
+				Code:     "devcontainer_docker_sock",
+				Message:  fmt.Sprintf("%s symlink resolves to container runtime socket (hard blocked)", origin),
+			}}
+		}
+		if reason := matchBlockedPathString(resolved); reason != "" {
+			return []GuardrailFinding{{
+				Severity: SeverityBlock,
+				Code:     "devcontainer_sensitive_mount",
+				Message:  fmt.Sprintf("%s symlink resolves to sensitive host path (%s)", origin, reason),
+			}}
 		}
 	}
 	return nil
@@ -651,7 +976,20 @@ func isBlockedCapability(raw string) bool {
 func isBlockedSecurityOpt(raw string) bool {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	s = strings.ReplaceAll(s, ":", "=")
-	return s == "seccomp=unconfined" || s == "apparmor=unconfined" || s == "label=disable"
+	k, v, hasEq := strings.Cut(s, "=")
+	k = strings.TrimSpace(k)
+	v = strings.TrimSpace(v)
+	switch k {
+	case "seccomp", "apparmor", "systempaths":
+		return hasEq && v == "unconfined"
+	case "label":
+		return hasEq && v == "disable"
+	case "no-new-privileges":
+		// Plain "no-new-privileges" or "=true|1|t" is safe; "=false|0|f" or unknown values are blocked.
+		return hasEq && !isExplicitBoolTrue(v)
+	default:
+		return false
+	}
 }
 
 func sanitizeMetaString(raw string, maxRunes int) string {

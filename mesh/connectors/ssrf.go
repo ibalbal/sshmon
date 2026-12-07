@@ -39,11 +39,16 @@ var (
 		netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
 		netip.MustParsePrefix("224.0.0.0/4"),     // multicast
 		netip.MustParsePrefix("240.0.0.0/4"),     // reserved / broadcast
+		netip.MustParsePrefix("::/96"),           // IPv4-compatible IPv6 (not unmapped by Unmap)
 		netip.MustParsePrefix("::/128"),          // unspecified
 		netip.MustParsePrefix("::1/128"),         // loopback
+		netip.MustParsePrefix("::ffff:0:0:0/96"), // SIIT IPv4-translated
 		netip.MustParsePrefix("64:ff9b::/96"),    // NAT64 well-known
+		netip.MustParsePrefix("64:ff9b:1::/48"),  // NAT64 local-use
 		netip.MustParsePrefix("100::/64"),        // discard-only
+		netip.MustParsePrefix("2001::/32"),       // Teredo tunneling
 		netip.MustParsePrefix("2001:db8::/32"),   // documentation
+		netip.MustParsePrefix("2002::/16"),       // 6to4 tunneling
 		netip.MustParsePrefix("fc00::/7"),        // IPv6 ULA
 		netip.MustParsePrefix("fe80::/10"),       // IPv6 link-local
 		netip.MustParsePrefix("ff00::/8"),        // IPv6 multicast
@@ -132,14 +137,53 @@ func ValidateOutboundWebhookURL(raw string) (*url.URL, error) {
 	if !strings.Contains(normHost, ".") {
 		return nil, fmt.Errorf("%w: single-label hostname %q is not permitted", ErrSSRFBlocked, normHost)
 	}
-	// Reject non-canonical numeric/octal/hex IPv4 forms (e.g. 127.1, 0177.0.0.1, 0x7f.0.0.1).
-	if lastDot := strings.LastIndexByte(normHost, '.'); lastDot >= 0 {
-		tld := normHost[lastDot+1:]
-		if !hasASCIILetter(tld) {
-			return nil, fmt.Errorf("%w: numeric-TLD hostname %q is not permitted", ErrSSRFBlocked, normHost)
-		}
+	// Reject non-canonical numeric/octal/hex IPv4 forms (e.g. 127.1, 0177.0.0.1,
+	// 0x7f.0x0.0x0.0x1, 127.0.0.0x1, 0x7f.0x01) as well as numeric-only TLDs.
+	if isSuspiciousNumericHost(normHost) {
+		return nil, fmt.Errorf("%w: numeric hostname %q is not permitted", ErrSSRFBlocked, normHost)
 	}
 	return u, nil
+}
+
+func isSuspiciousNumericHost(host string) bool {
+	labels := strings.Split(host, ".")
+	if len(labels) == 0 {
+		return true
+	}
+	allNumeric := true
+	for _, lbl := range labels {
+		if lbl == "" {
+			return true
+		}
+		if !isNumericIPLabel(lbl) {
+			allNumeric = false
+		}
+	}
+	if allNumeric {
+		return true
+	}
+	return !hasASCIILetter(labels[len(labels)-1])
+}
+
+func isNumericIPLabel(lbl string) bool {
+	if strings.HasPrefix(lbl, "0x") {
+		if len(lbl) < 3 {
+			return false
+		}
+		for i := 2; i < len(lbl); i++ {
+			c := lbl[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return false
+			}
+		}
+		return true
+	}
+	for i := 0; i < len(lbl); i++ {
+		if lbl[i] < '0' || lbl[i] > '9' {
+			return false
+		}
+	}
+	return len(lbl) > 0
 }
 
 func hasASCIILetter(s string) bool {

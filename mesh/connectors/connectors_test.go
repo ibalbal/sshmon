@@ -46,9 +46,15 @@ func TestSlackSignatureVerificationAndReplay(t *testing.T) {
 	if err := VerifySlackSignature("", ts, sig, body, now); !errors.Is(err, ErrSecretMissing) {
 		t.Fatalf("expected ErrSecretMissing, got %v", err)
 	}
-	// Non-numeric timestamp.
+	// Non-numeric or whitespace-padded timestamp rejected.
 	if err := VerifySlackSignature(secret, "not-a-ts", sig, body, now); !errors.Is(err, ErrInvalidTimestamp) {
 		t.Fatalf("expected ErrInvalidTimestamp, got %v", err)
+	}
+	if err := VerifySlackSignature(secret, " "+ts, sig, body, now); !errors.Is(err, ErrInvalidTimestamp) {
+		t.Fatalf("expected leading whitespace timestamp rejected, got %v", err)
+	}
+	if err := VerifySlackSignature(secret, ts+" ", sig, body, now); !errors.Is(err, ErrInvalidTimestamp) {
+		t.Fatalf("expected trailing whitespace timestamp rejected, got %v", err)
 	}
 }
 
@@ -73,8 +79,8 @@ func TestSlackEventParsingReadOnlyAndApprovalBypassBlock(t *testing.T) {
 		t.Fatalf("secret leaked in slash arg: %q", ev.TargetArg)
 	}
 
-	// Slash command approval bypass MUST be rejected.
-	for _, bad := range []string{"approve gate-1", "allow all", "gate approve gate-1", "deny gate-1", "resolve gate-1"} {
+	// Slash command approval bypass MUST be rejected (including trailing args).
+	for _, bad := range []string{"approve gate-1", "allow all", "gate approve gate-1", "gate gate-123 approve", "triage node-1 override", "deny gate-1", "resolve gate-1"} {
 		f := url.Values{"command": {"/airtty"}, "text": {bad}}
 		if _, err := ParseSlackEvent("application/x-www-form-urlencoded", []byte(f.Encode())); !errors.Is(err, ErrApprovalBypassForbidden) {
 			t.Fatalf("expected ErrApprovalBypassForbidden for %q, got %v", bad, err)
@@ -88,10 +94,31 @@ func TestSlackEventParsingReadOnlyAndApprovalBypassBlock(t *testing.T) {
 		t.Fatalf("unexpected interactive event: %+v err=%v", ev, err)
 	}
 
-	// Interactive approval bypass MUST be rejected.
-	evilInter := url.Values{"payload": {`{"type":"block_actions","actions":[{"action_id":"approve_gate","value":"gate-9"}]}`}}
-	if _, err := ParseSlackEvent("application/x-www-form-urlencoded", []byte(evilInter.Encode())); !errors.Is(err, ErrApprovalBypassForbidden) {
-		t.Fatalf("expected ErrApprovalBypassForbidden for interactive approve, got %v", err)
+	// Interactive approval bypass MUST be rejected (both action_id and name even when action_id looks safe).
+	for _, payload := range []string{
+		`{"type":"block_actions","actions":[{"action_id":"approve_gate","value":"gate-9"}]}`,
+		`{"type":"block_actions","actions":[{"action_id":"view_gate","name":"approve_action","value":"gate-9"}]}`,
+	} {
+		evilInter := url.Values{"payload": {payload}}
+		if _, err := ParseSlackEvent("application/x-www-form-urlencoded", []byte(evilInter.Encode())); !errors.Is(err, ErrApprovalBypassForbidden) {
+			t.Fatalf("expected ErrApprovalBypassForbidden for interactive %s, got %v", payload, err)
+		}
+	}
+
+	// HTTPS DeepLink with query-string secret must be redacted, and backticks rejected.
+	httpsCard, err := BuildSlackBlockKitSummary(SlackSummaryInput{
+		Title:    "Alert",
+		Summary:  "ok",
+		DeepLink: "https://app.example.com/view?token=sk-proj-secretquery1234567890",
+	})
+	if err != nil {
+		t.Fatalf("BuildSlackBlockKitSummary https link failed: %v", err)
+	}
+	if strings.Contains(string(httpsCard), "sk-proj-secretquery1234567890") {
+		t.Fatalf("HTTPS DeepLink query secret leaked: %s", string(httpsCard))
+	}
+	if got := sanitizeDeepLink("https://app.example.com/`inject`"); got != "" {
+		t.Fatalf("expected backtick deep link rejected, got %q", got)
 	}
 
 	// Block Kit redaction.
@@ -149,10 +176,22 @@ func TestLinearSignatureWebhookAndCommentRedaction(t *testing.T) {
 		t.Fatalf("secret leaked in parsed Linear webhook: %+v", parsed)
 	}
 
-	// Reject approval bypass mention.
-	bypass := []byte(`{"action":"create","type":"Comment","webhookTimestamp":` + strconv.FormatInt(tsMs, 10) + `,"data":{"id":"c-2","body":"@airtty approve gate-1"}}`)
-	if _, err := ParseLinearWebhook(bypass); !errors.Is(err, ErrApprovalBypassForbidden) {
-		t.Fatalf("expected ErrApprovalBypassForbidden on Linear approve mention, got %v", err)
+	// Reject approval bypass mentions including Markdown wrapping, colons, and `gate approve`.
+	for _, txt := range []string{
+		"@airtty approve gate-1",
+		"**@airtty approve** gate-1",
+		"[@airtty approve]",
+		`"@airtty approve"`,
+		"@airtty: approve gate-1",
+		"@airtty gate approve gate-1",
+	} {
+		bypass, _ := json.Marshal(map[string]any{
+			"action": "create", "type": "Comment", "webhookTimestamp": tsMs,
+			"data": map[string]string{"id": "c-2", "body": txt},
+		})
+		if _, err := ParseLinearWebhook(bypass); !errors.Is(err, ErrApprovalBypassForbidden) {
+			t.Fatalf("expected ErrApprovalBypassForbidden for %q, got %v", txt, err)
+		}
 	}
 
 	// Issue comment builder redaction.
@@ -199,8 +238,16 @@ func TestSSRFOutboundWebhookURLValidation(t *testing.T) {
 		"https://127.1/hook",
 		"https://0177.0.0.1/hook",
 		"https://0x7f.0.0.1/hook",
+		"https://0x7f.0x0.0x0.0x1/hook",
+		"https://127.0.0.0x1/hook",
+		"https://0x7f.0x01/hook",
 		"https://2130706433/hook",
 		"https://[::1]/hook",
+		"https://[::127.0.0.1]/hook",
+		"https://[::ffff:0:1.2.3.4]/hook",
+		"https://[64:ff9b:1::127.0.0.1]/hook",
+		"https://[2001::1]/hook",
+		"https://[2002:7f00:0001::1]/hook",
 		"https://[::ffff:127.0.0.1]/hook",
 		"https://10.0.0.5/hook",
 		"https://172.16.1.10/hook",

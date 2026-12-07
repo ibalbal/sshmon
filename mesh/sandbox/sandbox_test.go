@@ -393,3 +393,141 @@ func TestAppleVZAndMockProbeList(t *testing.T) {
 		t.Fatalf("unexpected UnavailableBackends: %+v", unavail)
 	}
 }
+
+func TestRegressionReviewMountRunArgsPathAndImageAudits(t *testing.T) {
+	// Item 1a: Duplicate source= keys, quoted source="/etc", src='/var/run', unbalanced quote, object {source,src}.
+	mountCases := []struct {
+		name string
+		doc  string
+		code string
+	}{
+		{
+			name: "duplicate source second is /etc",
+			doc:  `{"image":"alpine:3.20","mounts":["type=bind,source=/tmp/safe,source=/etc,target=/mnt"]}`,
+			code: "devcontainer_sensitive_mount",
+		},
+		{
+			name: "double-quoted source /etc",
+			doc:  `{"image":"alpine:3.20","mounts":["type=bind,source=\"/etc\",target=/mnt"]}`,
+			code: "devcontainer_sensitive_mount",
+		},
+		{
+			name: "single-quoted src /var/run",
+			doc:  `{"image":"alpine:3.20","mounts":["type=bind,src='/var/run',target=/mnt"]}`,
+			code: "devcontainer_sensitive_mount",
+		},
+		{
+			name: "unbalanced quote fails closed",
+			doc:  `{"image":"alpine:3.20","mounts":["type=bind,source=\"/tmp/safe,target=/mnt"]}`,
+			code: "devcontainer_invalid_mount",
+		},
+		{
+			name: "object source safe but src /etc",
+			doc:  `{"image":"alpine:3.20","mounts":[{"source":"/tmp/safe","src":"/etc","target":"/mnt"}]}`,
+			code: "devcontainer_sensitive_mount",
+		},
+	}
+	for _, tc := range mountCases {
+		_, findings, err := ParseAndAuditDevcontainerJSONC([]byte(tc.doc))
+		if err != nil {
+			t.Fatalf("%s: unexpected parse error: %v", tc.name, err)
+		}
+		if !hasFindingCode(findings, tc.code) {
+			t.Fatalf("%s: expected block finding %q, got %+v", tc.name, tc.code, findings)
+		}
+	}
+
+	// Item 1b: Symlink ancestor with nonexistent leaf (/tmp/link_to_etc/new_subdir) + dangling symlink.
+	if runtime.GOOS != "windows" {
+		tmp := t.TempDir()
+		linkToEtc := filepath.Join(tmp, "link_to_etc")
+		if err := os.Symlink("/etc", linkToEtc); err != nil {
+			t.Fatal(err)
+		}
+		leafDoc := fmt.Sprintf(`{"image":"alpine:3.20","mounts":[{"source":%q,"target":"/mnt","type":"bind"}]}`, filepath.Join(linkToEtc, "nonexistent_leaf"))
+		_, findings, err := ParseAndAuditDevcontainerJSONC([]byte(leafDoc))
+		if err != nil || !hasFindingCode(findings, "devcontainer_sensitive_mount") {
+			t.Fatalf("expected symlink ancestor + nonexistent leaf blocked, got %+v err=%v", findings, err)
+		}
+
+		dangling := filepath.Join(tmp, "dangling")
+		_ = os.Symlink("/etc/does-not-exist-anywhere-xyz", dangling)
+		dangDoc := fmt.Sprintf(`{"image":"alpine:3.20","mounts":[{"source":%q,"target":"/mnt","type":"bind"}]}`, dangling)
+		_, dFindings, err := ParseAndAuditDevcontainerJSONC([]byte(dangDoc))
+		if err != nil || !hasFindingCode(dFindings, "devcontainer_mount_unresolvable") {
+			t.Fatalf("expected dangling symlink blocked fail-closed, got %+v err=%v", dFindings, err)
+		}
+	}
+
+	// Item 2: runArgs single-dash aliases, --privileged=t, split control char, flag swallowing, container: ns, root user, secopt, -v~/.ssh.
+	runArgCases := []struct {
+		name string
+		args []string
+		code string
+	}{
+		{"privileged=t", []string{"--privileged=t"}, "devcontainer_privileged"},
+		{"single-dash -privileged", []string{"-privileged"}, "devcontainer_privileged"},
+		{"single-dash -net=host", []string{"-net=host"}, "devcontainer_host_network"},
+		{"flag swallowing --pid --privileged", []string{"--pid", "--privileged"}, "devcontainer_privileged"},
+		{"split value control char", []string{"--mount", "type=bind,source=/tmp\x00"}, "devcontainer_runarg_control_char"},
+		{"pid container ns", []string{"--pid=container:other"}, "devcontainer_host_pid"},
+		{"network container ns", []string{"--network=container:other"}, "devcontainer_host_network"},
+		{"ipc container ns", []string{"--ipc=container:other"}, "devcontainer_host_ipc"},
+		{"cgroupns host", []string{"--cgroupns=host"}, "devcontainer_host_namespace"},
+		{"gpus all", []string{"--gpus=all"}, "devcontainer_host_gpus"},
+		{"volumes-from", []string{"--volumes-from", "other"}, "devcontainer_volumes_from"},
+		{"device-cgroup-rule", []string{"--device-cgroup-rule=a *:* rwm"}, "devcontainer_device_cgroup_rule"},
+		{"user root", []string{"--user=root"}, "devcontainer_root_user"},
+		{"short -u 0:1000", []string{"-u", "0:1000"}, "devcontainer_root_user"},
+		{"concat -u0", []string{"-u0"}, "devcontainer_root_user"},
+		{"gid root", []string{"--user=1000:0"}, "devcontainer_root_user"},
+		{"systempaths unconfined", []string{"--security-opt=systempaths=unconfined"}, "devcontainer_insecure_secopt"},
+		{"no-new-privileges false", []string{"--security-opt=no-new-privileges=false"}, "devcontainer_insecure_secopt"},
+		{"no-new-privileges 0", []string{"--security-opt=no-new-privileges:0"}, "devcontainer_insecure_secopt"},
+		{"concat -v~/.ssh", []string{"-v~/.ssh:/root/.ssh"}, "devcontainer_sensitive_mount"},
+	}
+	for _, tc := range runArgCases {
+		findings := auditRunArgs(tc.args)
+		if !hasFindingCode(findings, tc.code) {
+			t.Fatalf("%s (%v): expected block finding %q, got %+v", tc.name, tc.args, tc.code, findings)
+		}
+	}
+	// Safe --privileged=false and --security-opt=no-new-privileges=true remain allowed.
+	if safe := auditRunArgs([]string{"--privileged=false", "--security-opt=no-new-privileges=true", "--user=1000:1000"}); hasBlockFinding(safe) {
+		t.Fatalf("expected safe runArgs allowed, got %+v", safe)
+	}
+
+	// Item 6a: Workspace paths containing ',' / '"' / ':' (non-Windows) rejected.
+	if runtime.GOOS != "windows" {
+		tmp := t.TempDir()
+		for _, bad := range []string{"a,b", `a"b`, "a:b"} {
+			dir := filepath.Join(tmp, bad)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				continue
+			}
+			if _, err := ValidateWorkspacePath(dir); err == nil {
+				t.Fatalf("expected workspace path %q with mount syntax char rejected", dir)
+			}
+		}
+	}
+
+	// Item 6b: Untrimmed image rejected consistently in DevcontainerBackend.Plan and devcontainer.json.
+	ws := t.TempDir()
+	_ = os.WriteFile(filepath.Join(ws, ".devcontainer.json"), []byte(`{"image":" alpine:3.20 "}`), 0o600)
+	rep, _ := Plan(PlanRequest{Backend: BackendDevcontainer, WorkspacePath: ws})
+	if rep.Allowed || !hasFindingCode(rep.Findings, "devcontainer_invalid_image") {
+		t.Fatalf("expected untrimmed doc.Image blocked, got %+v", rep.Findings)
+	}
+	ws2 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(ws2, ".devcontainer.json"), []byte(`{"image":"alpine:3.20"}`), 0o600)
+	rep2, _ := Plan(PlanRequest{Backend: BackendDevcontainer, WorkspacePath: ws2, Image: " alpine:3.20 "})
+	if rep2.Allowed || !hasFindingCode(rep2.Findings, "invalid_image") {
+		t.Fatalf("expected untrimmed req.Image blocked in DevcontainerBackend.Plan, got %+v", rep2.Findings)
+	}
+
+	// Env key with embedded '=value' stripped cleanly.
+	sum, _, err := ParseAndAuditDevcontainerJSONC([]byte(`{"image":"alpine:3.20","containerEnv":{"TOKEN=secret_val":"ignored"}}`))
+	if err != nil || len(sum.EnvKeys) != 1 || sum.EnvKeys[0] != "TOKEN" {
+		t.Fatalf("expected embedded '=value' stripped from envKeys, got %+v err=%v", sum, err)
+	}
+}

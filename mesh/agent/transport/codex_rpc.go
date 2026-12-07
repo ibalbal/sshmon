@@ -284,7 +284,7 @@ func ParseCodexRPCLine(line []byte, sctx SessionContext, seq int64) (Translation
 		}
 		approvalID := firstNonEmptyString(p.ApprovalID, p.ItemID, "codex-cmd-"+idStr)
 		approval, aerr := buildCanonicalApproval(
-			sctx, agentKind, approvalID, "shell", "command_execution", cmdStr, p.Cwd, nowMs,
+			sctx, agentKind, approvalID, []string{"shell"}, "command_execution", cmdStr, cmdStr, []string{p.Cwd}, nowMs,
 		)
 		if aerr != nil {
 			return TranslationResult{}, aerr
@@ -301,17 +301,27 @@ func ParseCodexRPCLine(line []byte, sctx SessionContext, seq int64) (Translation
 		if err := decodeSingleJSONObject(pBytes, &p); err != nil {
 			return TranslationResult{}, err
 		}
-		targetPath := firstNonEmptyString(p.Path, p.GrantRoot)
-		if targetPath == "" && len(p.Changes) > 0 {
-			targetPath = p.Changes[0].Path
+		var candidatePaths []string
+		if strings.TrimSpace(p.Path) != "" {
+			candidatePaths = append(candidatePaths, p.Path)
 		}
-		if strings.TrimSpace(targetPath) == "" {
+		if strings.TrimSpace(p.GrantRoot) != "" {
+			candidatePaths = append(candidatePaths, p.GrantRoot)
+		}
+		for _, ch := range p.Changes {
+			if strings.TrimSpace(ch.Path) != "" {
+				candidatePaths = append(candidatePaths, ch.Path)
+			}
+		}
+		if len(candidatePaths) == 0 {
 			return TranslationResult{}, fmt.Errorf("%w: fileChange approval requires path, grantRoot, or changes", ErrInvalidParams)
 		}
-		previewRaw := summarizeCodexChanges(targetPath, p.Changes, p.Reason)
+		previewRaw := summarizeCodexChanges(candidatePaths[0], p.Changes, p.Reason)
 		approvalID := firstNonEmptyString(p.ApprovalID, p.ItemID, "codex-file-"+idStr)
+		// Pass empty policyCommand so formatted change descriptions are not evaluated as shell commands;
+		// keep previewRaw strictly for CommandPreviewRedacted.
 		approval, aerr := buildCanonicalApproval(
-			sctx, agentKind, approvalID, "edit", "file_change", previewRaw, targetPath, nowMs,
+			sctx, agentKind, approvalID, []string{"edit"}, "file_change", "", previewRaw, candidatePaths, nowMs,
 		)
 		if aerr != nil {
 			return TranslationResult{}, aerr

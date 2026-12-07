@@ -55,6 +55,9 @@ func ValidateWorkspacePath(raw string) (string, error) {
 		return "", fmt.Errorf("%w: workspacePath must be absolute", ErrUnsafeWorkspacePath)
 	}
 	cleaned := filepath.Clean(trimmed)
+	if hasUnsafeMountSyntaxChars(cleaned) {
+		return "", fmt.Errorf("%w: workspacePath contains forbidden mount syntax character (',', '\"', or ':')", ErrUnsafeWorkspacePath)
+	}
 	if reason := matchBlockedPathString(cleaned); reason != "" {
 		return "", fmt.Errorf("%w: %s", ErrUnsafeWorkspacePath, reason)
 	}
@@ -64,6 +67,9 @@ func ValidateWorkspacePath(raw string) (string, error) {
 		return "", fmt.Errorf("%w: cannot resolve workspacePath: %v", ErrUnsafeWorkspacePath, err)
 	}
 	resolvedClean := filepath.Clean(resolved)
+	if hasUnsafeMountSyntaxChars(cleaned) || hasUnsafeMountSyntaxChars(resolvedClean) {
+		return "", fmt.Errorf("%w: workspacePath contains forbidden mount syntax character (',', '\"', or ':')", ErrUnsafeWorkspacePath)
+	}
 	if reason := matchBlockedPathString(resolvedClean); reason != "" {
 		return "", fmt.Errorf("%w: resolved path blocked (%s)", ErrUnsafeWorkspacePath, reason)
 	}
@@ -76,6 +82,16 @@ func ValidateWorkspacePath(raw string) (string, error) {
 		return "", fmt.Errorf("%w: workspacePath must be a directory", ErrUnsafeWorkspacePath)
 	}
 	return resolvedClean, nil
+}
+
+func hasUnsafeMountSyntaxChars(p string) bool {
+	if strings.ContainsAny(p, `,"`) {
+		return true
+	}
+	if runtime.GOOS != "windows" && strings.ContainsRune(p, ':') {
+		return true
+	}
+	return false
 }
 
 func matchBlockedPathString(p string) string {
@@ -340,11 +356,11 @@ func (DockerBackend) Plan(req PlanRequest) PlanReport {
 		})
 	} else {
 		report.WorkspacePath = resolvedWS
-		if strings.Contains(resolvedWS, ",") {
+		if hasUnsafeMountSyntaxChars(resolvedWS) {
 			report.Findings = append(report.Findings, GuardrailFinding{
 				Severity: SeverityBlock,
-				Code:     "workspace_path_comma",
-				Message:  "workspacePath containing ',' is rejected for safe --mount syntax",
+				Code:     "workspace_path_mount_chars",
+				Message:  "workspacePath contains forbidden mount syntax characters",
 			})
 		}
 	}
@@ -513,7 +529,7 @@ func (DevcontainerBackend) Plan(req PlanRequest) PlanReport {
 	report := PlanReport{
 		Backend:        BackendDevcontainer,
 		Allowed:        false,
-		Image:          strings.TrimSpace(req.Image),
+		Image:          req.Image,
 		WorkspacePath:  strings.TrimSpace(req.WorkspacePath),
 		WorkspaceMount: DefaultMountTarget,
 		HardenedArgs:   []string{},
@@ -530,11 +546,11 @@ func (DevcontainerBackend) Plan(req PlanRequest) PlanReport {
 		return report
 	}
 	report.WorkspacePath = resolvedWS
-	if strings.Contains(resolvedWS, ",") {
+	if hasUnsafeMountSyntaxChars(resolvedWS) {
 		report.Findings = append(report.Findings, GuardrailFinding{
 			Severity: SeverityBlock,
-			Code:     "workspace_path_comma",
-			Message:  "workspacePath containing ',' is rejected for safe --mount syntax",
+			Code:     "workspace_path_mount_chars",
+			Message:  "workspacePath contains forbidden mount syntax characters",
 		})
 	}
 
@@ -557,21 +573,25 @@ func (DevcontainerBackend) Plan(req PlanRequest) PlanReport {
 		}
 	}
 
+	rawImage := req.Image
 	if summary != nil {
 		if summary.WorkspaceFolder != "" {
 			report.WorkspaceMount = summary.WorkspaceFolder
 		}
-		if report.Image == "" && summary.Image != "" {
-			report.Image = summary.Image
+		if rawImage == "" && summary.Image != "" {
+			rawImage = summary.Image
 		}
 	}
-	if err := ValidateDockerImage(report.Image); err != nil {
-		// Avoid duplicate image error if devcontainer audit already reported it.
+	report.Image = strings.TrimSpace(rawImage)
+	if err := ValidateDockerImage(rawImage); err != nil {
+		// Avoid duplicate image error if devcontainer audit already reported it for doc.Image.
 		already := false
-		for _, f := range report.Findings {
-			if f.Code == "devcontainer_invalid_image" {
-				already = true
-				break
+		if req.Image == "" {
+			for _, f := range report.Findings {
+				if f.Code == "devcontainer_invalid_image" {
+					already = true
+					break
+				}
 			}
 		}
 		if !already {

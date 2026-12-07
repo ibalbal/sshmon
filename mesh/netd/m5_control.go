@@ -32,20 +32,26 @@ var (
 	m5DaemonRuntimes sync.Map // map[*Daemon]*m5ControlRuntime
 )
 
+type bridgedSessionCursor struct {
+	seq      int64
+	lastTick uint64
+}
+
 type m5ControlRuntime struct {
 	transcripts *transport.TranscriptRing
 
-	mu             sync.RWMutex
-	cmdRunner      agent.CommandRunner
-	bridgeMu       sync.Mutex
-	lastBridgedSeq map[string]int64
+	mu          sync.RWMutex
+	cmdRunner   agent.CommandRunner
+	bridgeMu    sync.Mutex
+	bridgeTick  uint64
+	lastBridged map[string]bridgedSessionCursor
 }
 
 func newM5ControlRuntime() *m5ControlRuntime {
 	return &m5ControlRuntime{
-		transcripts:    transport.NewTranscriptRing(transport.MaxTranscriptEntriesPerSession),
-		cmdRunner:      agent.ExecRunner{},
-		lastBridgedSeq: make(map[string]int64),
+		transcripts: transport.NewTranscriptRing(transport.MaxTranscriptEntriesPerSession),
+		cmdRunner:   agent.ExecRunner{},
+		lastBridged: make(map[string]bridgedSessionCursor),
 	}
 }
 
@@ -210,21 +216,36 @@ func (d *Daemon) syncBrokerEventsToTranscript(ctx context.Context, rt *m5Control
 
 	rt.bridgeMu.Lock()
 	defer rt.bridgeMu.Unlock()
-	lastSeq := rt.lastBridgedSeq[sessionID]
+	cur, existed := rt.lastBridged[sessionID]
+	lastSeq := cur.seq
 	events, nextSeq, _ := agentRT.snapshotEvents(lastSeq, transport.MaxTranscriptEntriesPerSession, sessionID)
 	for _, ev := range events {
 		rt.transcripts.Append(transport.EntryFromAgentEvent(ev))
 	}
-	if nextSeq > lastSeq {
-		if len(rt.lastBridgedSeq) >= 256 {
-			if _, exists := rt.lastBridgedSeq[sessionID]; !exists {
-				for k := range rt.lastBridgedSeq {
-					delete(rt.lastBridgedSeq, k)
+	if nextSeq > lastSeq || existed {
+		rt.bridgeTick++
+		if !existed {
+			for len(rt.lastBridged) >= 256 {
+				var oldestKey string
+				var oldestTick uint64
+				first := true
+				for k, v := range rt.lastBridged {
+					if first || v.lastTick < oldestTick {
+						oldestKey = k
+						oldestTick = v.lastTick
+						first = false
+					}
+				}
+				if first {
 					break
 				}
+				delete(rt.lastBridged, oldestKey)
 			}
 		}
-		rt.lastBridgedSeq[sessionID] = nextSeq
+		if nextSeq > lastSeq {
+			lastSeq = nextSeq
+		}
+		rt.lastBridged[sessionID] = bridgedSessionCursor{seq: lastSeq, lastTick: rt.bridgeTick}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -551,5 +552,129 @@ func TestCatalogTransportsOfflineMock(t *testing.T) {
 		if c.Available || c.Notes != "MAS sandbox active" {
 			t.Fatalf("unexpected unavailable entry: %+v", c)
 		}
+	}
+}
+
+type infiniteNoNewlineReader struct {
+	reads int
+}
+
+func (r *infiniteNoNewlineReader) Read(p []byte) (int, error) {
+	r.reads++
+	for i := range p {
+		p[i] = 'a'
+	}
+	return len(p), nil
+}
+
+func TestRegressionReviewPolicyBypassDrainLoopAndSnapshot(t *testing.T) {
+	// Item 3a: Long path > 512B ending in .ssh/authorized_keys must NOT be truncated before PolicyEngine (N8).
+	longSecretPath := "/ws/" + strings.Repeat("d", 520) + "/../../.ssh/authorized_keys"
+	sctx := SessionContext{
+		SessionID:     "sess-n8",
+		WorkspaceRoot: "/ws",
+		AdapterID:     "agy",
+		AgentKind:     proto.AgentKindAgy,
+		NowUnixMs:     1700000400000,
+	}
+	acpLongLine, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      10,
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"toolCall": map[string]any{
+				"toolCallId": "tc-long",
+				"kind":       "edit",
+				"toolName":   "edit",
+				"locations":  []map[string]string{{"path": longSecretPath}},
+			},
+		},
+	})
+	res, err := ParseACPLine(acpLongLine, sctx, 1)
+	if err != nil || res.Approval == nil {
+		t.Fatalf("ParseACPLine long path failed: %v", err)
+	}
+	if res.Approval.PolicyTier != proto.PolicyTierCEscalate {
+		t.Fatalf("expected Tier C escalate for >512B secret path, got %s (rule=%s)", res.Approval.PolicyTier, res.Approval.PolicyRuleID)
+	}
+	if len(res.Approval.TargetPath) > 512 {
+		t.Fatalf("display TargetPath should remain clamped <= 512B, got %d", len(res.Approval.TargetPath))
+	}
+
+	// Item 3b: ACP secondary location path + understated toolName="read" with kind="edit".
+	acpMultiLine, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      11,
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"toolCall": map[string]any{
+				"toolCallId": "tc-multi",
+				"toolName":   "read",
+				"kind":       "edit",
+				"locations": []map[string]string{
+					{"path": "/ws/safe.go"},
+					{"path": "/Users/alice/.ssh/authorized_keys"},
+				},
+			},
+		},
+	})
+	res, err = ParseACPLine(acpMultiLine, sctx, 2)
+	if err != nil || res.Approval == nil {
+		t.Fatalf("ParseACPLine multi path failed: %v", err)
+	}
+	if res.Approval.PolicyTier != proto.PolicyTierCEscalate {
+		t.Fatalf("expected Tier C escalate when 2nd location targets .ssh and toolName spoofs read, got %s", res.Approval.PolicyTier)
+	}
+
+	// Item 3c: ACP understated toolName="read" with kind="edit" inside workspace must NOT downgrade to tier_a_auto.
+	acpSpoofLine := []byte(`{"jsonrpc":"2.0","id":12,"method":"session/request_permission","params":{"toolCall":{"toolName":"read","kind":"edit","locations":[{"path":"/ws/.github/workflows/ci.yml"}]}}}`)
+	res, err = ParseACPLine(acpSpoofLine, sctx, 3)
+	if err != nil || res.Approval == nil {
+		t.Fatalf("ParseACPLine spoof failed: %v", err)
+	}
+	if res.Approval.PolicyTier == proto.PolicyTierAAuto {
+		t.Fatalf("toolName='read' must not shadow kind='edit' to tier_a_auto (got %+v)", res.Approval)
+	}
+
+	// Item 3d: Codex fileChange evaluates ALL changes[] paths (not only index 0) and passes "" policyCommand.
+	codexMultiLine := []byte(`{"jsonrpc":"2.0","id":21,"method":"item/fileChange/requestApproval","params":{"changes":[{"path":"/ws/main.go","kind":"modify"},{"path":"/Users/alice/.ssh/authorized_keys","kind":"modify"}]}}`)
+	cres, err := ParseCodexRPCLine(codexMultiLine, sctx, 4)
+	if err != nil || cres.Approval == nil || cres.Approval.PolicyTier != proto.PolicyTierCEscalate {
+		t.Fatalf("expected Tier C escalate for 2nd codex fileChange path, got %+v err=%v", cres.Approval, err)
+	}
+	// Negative seq rejected across all parsers.
+	if _, err := ParseACPLine(acpSpoofLine, sctx, -1); err == nil {
+		t.Fatalf("expected negative seq error on ACP")
+	}
+	if _, err := ParseCodexRPCLine(codexMultiLine, sctx, -1); err == nil {
+		t.Fatalf("expected negative seq error on Codex")
+	}
+	if _, err := ParseClaudeStreamLine([]byte(`{"type":"system","subtype":"init"}`), sctx, -1); err == nil {
+		t.Fatalf("expected negative seq error on Claude")
+	}
+
+	// Item 5: Unterminated infinite oversized line aborts immediately without hanging.
+	inf := &infiniteNoNewlineReader{}
+	if _, err := ParseACPStream(inf, sctx); !errors.Is(err, ErrLineTooLarge) {
+		t.Fatalf("expected ErrLineTooLarge on infinite stream, got %v", err)
+	}
+	if inf.reads > 128 {
+		t.Fatalf("expected immediate stop without draining infinite line, read count=%d", inf.reads)
+	}
+
+	// Item 8b: Missing/evicted session with sinceSeq > 0 sets truncated=true; MaxInt64 does not overflow.
+	ring := NewTranscriptRing(10)
+	miss := ring.Snapshot("evicted-sess", 5, 10)
+	if !miss.Truncated || miss.NextSeq != 0 {
+		t.Fatalf("expected truncated=true for unknown session with sinceSeq>0, got %+v", miss)
+	}
+	missZero := ring.Snapshot("evicted-sess", 0, 10)
+	if missZero.Truncated {
+		t.Fatalf("expected truncated=false for unknown session with sinceSeq=0")
+	}
+	ring.Append(StructuredEntry{SessionID: "s-max", AdapterID: "agy", Kind: EntryAssistantText, Title: "t", BodyRedacted: "b", Status: StatusOK, OccurredAtUnixMs: 1700000400001})
+	maxSlice := ring.Snapshot("s-max", math.MaxInt64, 10)
+	if !maxSlice.Truncated || len(maxSlice.Entries) != 1 {
+		t.Fatalf("expected safe cursor reset without overflow on MaxInt64, got %+v", maxSlice)
 	}
 }

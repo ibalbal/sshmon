@@ -480,27 +480,42 @@ func ParseACPLine(line []byte, sctx SessionContext, seq int64) (TranslationResul
 		if p.ToolCall == nil {
 			return TranslationResult{}, fmt.Errorf("%w: session/request_permission requires toolCall", ErrInvalidParams)
 		}
-		toolName := firstNonEmptyString(p.ToolCall.ToolName, mapACPToolKind(p.ToolCall.Kind), p.ToolCall.Title)
-		if toolName == "" {
+		mappedKind := mapACPToolKind(p.ToolCall.Kind)
+		var candidateTools []string
+		if strings.TrimSpace(p.ToolCall.ToolName) != "" {
+			candidateTools = append(candidateTools, p.ToolCall.ToolName)
+		}
+		if mappedKind != "" {
+			candidateTools = append(candidateTools, mappedKind)
+		}
+		if len(candidateTools) == 0 && strings.TrimSpace(p.ToolCall.Title) != "" {
+			candidateTools = append(candidateTools, p.ToolCall.Title)
+		}
+		if len(candidateTools) == 0 {
 			return TranslationResult{}, fmt.Errorf("%w: session/request_permission toolCall missing identity", ErrInvalidParams)
 		}
 		rawCmd := extractACPRawCommand(p.ToolCall.RawInput, p.ToolCall.Title, p.Reason)
-		targetPath := ""
-		if len(p.ToolCall.Locations) > 0 {
-			targetPath = p.ToolCall.Locations[0].Path
+		candidatePaths := make([]string, 0, len(p.ToolCall.Locations)+2)
+		for _, loc := range p.ToolCall.Locations {
+			if strings.TrimSpace(loc.Path) != "" {
+				candidatePaths = append(candidatePaths, loc.Path)
+			}
 		}
-		if targetPath == "" {
-			targetPath = extractJSONFieldString(p.ToolCall.RawInput, "path", "file_path", "targetPath")
-		}
+		candidatePaths = append(candidatePaths, extractJSONFieldStrings(
+			p.ToolCall.RawInput,
+			"path", "paths", "file_path", "filePath", "file_paths", "filePaths",
+			"targetPath", "target_path", "destination", "dest", "source", "src", "cwd",
+		)...)
 		approvalID := firstNonEmptyString(p.ToolCall.ToolCallID, "acp-"+idStr)
 		approval, aerr := buildCanonicalApproval(
 			sctx,
 			agentKind,
 			approvalID,
-			toolName,
+			candidateTools,
 			firstNonEmptyString(p.ToolCall.Kind, "tool_call"),
 			rawCmd,
-			targetPath,
+			rawCmd,
+			candidatePaths,
 			nowMs,
 		)
 		if aerr != nil {
@@ -855,6 +870,44 @@ func extractJSONFieldString(raw json.RawMessage, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func extractJSONFieldStrings(raw json.RawMessage, keys ...string) []string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return nil
+	}
+	var out []string
+	for _, k := range keys {
+		v, ok := obj[k]
+		if !ok {
+			continue
+		}
+		vt := bytes.TrimSpace(v)
+		if len(vt) == 0 || bytes.Equal(vt, []byte("null")) {
+			continue
+		}
+		if vt[0] == '"' {
+			var s string
+			if json.Unmarshal(vt, &s) == nil && strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		} else if vt[0] == '[' {
+			var arr []string
+			if json.Unmarshal(vt, &arr) == nil {
+				for _, item := range arr {
+					if strings.TrimSpace(item) != "" {
+						out = append(out, item)
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 func firstNonEmptyString(vals ...string) string {

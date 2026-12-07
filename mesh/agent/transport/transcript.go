@@ -497,6 +497,9 @@ func (r *TranscriptRing) Snapshot(sessionID string, sinceSeq int64, limit int) T
 
 	sr, ok := r.sessions[sid]
 	if !ok {
+		if sinceSeq > 0 {
+			res.Truncated = true
+		}
 		res.NextSeq = 0
 		return res
 	}
@@ -518,7 +521,7 @@ func (r *TranscriptRing) Snapshot(sessionID string, sinceSeq int64, limit int) T
 		res.Truncated = true
 		effectiveSince = 0
 		res.NextSeq = 0
-	} else if oldestSeq > sinceSeq+1 {
+	} else if oldestSeq-1 > sinceSeq {
 		res.Truncated = true
 	}
 
@@ -611,10 +614,7 @@ func readBoundedLine(br *bufio.Reader) ([]byte, error) {
 	for {
 		chunk, err := br.ReadSlice('\n')
 		if len(buf)+len(chunk) > MaxLineBytes {
-			// Discard remainder of oversized line so caller knows stream had framing error.
-			for errors.Is(err, bufio.ErrBufferFull) {
-				_, err = br.ReadSlice('\n')
-			}
+			// Fail closed immediately without draining an unbounded unterminated stream.
 			return nil, ErrLineTooLarge
 		}
 		buf = append(buf, chunk...)
@@ -696,32 +696,107 @@ func newCanonicalEventID(prefix string) string {
 	return prefix + "-" + hex.EncodeToString(b[:])
 }
 
+func policyTierRank(tier proto.PolicyTier) int {
+	switch tier {
+	case proto.PolicyTierCEscalate:
+		return 3
+	case proto.PolicyTierBAsk:
+		return 2
+	case proto.PolicyTierAAuto:
+		return 1
+	default:
+		return 3 // fail closed on unknown tier
+	}
+}
+
+func isStricterVerdict(cand, cur agent.PolicyVerdict) bool {
+	cr, br := policyTierRank(cand.Tier), policyTierRank(cur.Tier)
+	if cr != br {
+		return cr > br
+	}
+	if cand.RiskLevel.Rank() != cur.RiskLevel.Rank() {
+		return cand.RiskLevel.Rank() > cur.RiskLevel.Rank()
+	}
+	return !cand.AllowAuto && cur.AllowAuto
+}
+
 func buildCanonicalApproval(
 	sctx SessionContext,
 	agentKind proto.AgentKind,
 	approvalID string,
-	toolName string,
+	toolNames []string,
 	actionKind string,
-	rawCommand string,
-	rawTargetPath string,
+	policyCommand string,
+	previewCommand string,
+	rawTargetPaths []string,
 	nowMs int64,
 ) (*proto.ApprovalEnvelope, error) {
 	sid, err := sctx.effectiveSessionID()
 	if err != nil {
 		return nil, err
 	}
-	cleanTool := RedactAndClamp(toolName, MaxTranscriptIDBytes)
-	if cleanTool == "" {
+	cleanTools := make([]string, 0, len(toolNames))
+	seenTool := make(map[string]struct{}, len(toolNames))
+	for _, tn := range toolNames {
+		ct := RedactAndClamp(tn, MaxTranscriptIDBytes)
+		if ct == "" {
+			continue
+		}
+		key := strings.ToLower(ct)
+		if _, dup := seenTool[key]; dup {
+			continue
+		}
+		seenTool[key] = struct{}{}
+		cleanTools = append(cleanTools, ct)
+	}
+	if len(cleanTools) == 0 {
 		return nil, fmt.Errorf("%w: missing tool name for approval", ErrInvalidParams)
 	}
-	cleanAction := RedactAndClamp(actionKind, 64)
-	cleanTarget := RedactAndClamp(rawTargetPath, 512)
-	preview := proto.RedactPreview(rawCommand, proto.DefaultMaxPreviewRunes)
 
-	// Evaluate strictly with AirTTY's canonical PolicyEngine so vendor payloads
-	// can never self-declare low risk or downgrade Tier C blocks (N8).
+	// Collect raw untruncated candidate target paths so long paths
+	// (e.g. /ws/<500B>/../../.ssh/authorized_keys) never lose their suffix
+	// before PolicyEngine checks isSecretPath / isOutsideWorkspace (N8).
+	evalPaths := make([]string, 0, len(rawTargetPaths))
+	firstDisplayPath := ""
+	for _, rp := range rawTargetPaths {
+		if strings.TrimSpace(rp) == "" {
+			continue
+		}
+		evalPaths = append(evalPaths, rp)
+		if firstDisplayPath == "" {
+			firstDisplayPath = rp
+		}
+	}
+	if len(evalPaths) == 0 {
+		evalPaths = []string{""}
+	}
+
+	// Evaluate every (toolName, rawTargetPath) pair and retain the strictest verdict
+	// so neither an understated ToolName nor a secondary target path can downgrade Tier C.
 	pe := agent.NewPolicyEngine()
-	verdict := pe.Evaluate(cleanTool, rawCommand, cleanTarget, sctx.WorkspaceRoot, nil)
+	var (
+		strictest     agent.PolicyVerdict
+		winningTool   = cleanTools[0]
+		winningTarget = firstDisplayPath
+		hasVerdict    bool
+	)
+	for _, tn := range cleanTools {
+		for _, rp := range evalPaths {
+			v := pe.Evaluate(tn, policyCommand, rp, sctx.WorkspaceRoot, nil)
+			if !hasVerdict || isStricterVerdict(v, strictest) {
+				strictest = v
+				winningTool = tn
+				if rp != "" {
+					winningTarget = rp
+				}
+				hasVerdict = true
+			}
+		}
+	}
+
+	cleanAction := RedactAndClamp(actionKind, 64)
+	cleanTarget := RedactAndClamp(winningTarget, 512)
+	preview := proto.RedactPreview(previewCommand, proto.DefaultMaxPreviewRunes)
 
 	cleanID := RedactAndClamp(approvalID, MaxTranscriptIDBytes)
 	if cleanID == "" {
@@ -733,13 +808,13 @@ func buildCanonicalApproval(
 		WorkspaceID:            RedactAndClamp(sctx.WorkspaceID, MaxTranscriptIDBytes),
 		NodeID:                 RedactAndClamp(sctx.NodeID, MaxTranscriptIDBytes),
 		AgentKind:              agentKind,
-		ToolName:               cleanTool,
+		ToolName:               winningTool,
 		ActionKind:             cleanAction,
 		CommandPreviewRedacted: preview,
 		TargetPath:             cleanTarget,
-		RiskLevel:              verdict.RiskLevel,
-		PolicyTier:             verdict.Tier,
-		PolicyRuleID:           verdict.RuleID,
+		RiskLevel:              strictest.RiskLevel,
+		PolicyTier:             strictest.Tier,
+		PolicyRuleID:           strictest.RuleID,
 		Status:                 proto.ApprovalPending,
 		CreatedAtUnixMs:        nowMs,
 		ExpiresAtUnixMs:        nowMs + proto.DefaultApprovalTTLMs,

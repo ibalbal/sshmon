@@ -296,3 +296,54 @@ func TestM5ControlRoutesTransportsTranscriptAndSandbox(t *testing.T) {
 		t.Fatalf("expected 413 on oversize body, got %d: %s", r.Code, r.Body.String())
 	}
 }
+
+func TestM5BrokerBridgeLRUEvictionPreservesActiveSession(t *testing.T) {
+	d := newHandlerOnlyTestDaemon(t, http.NotFoundHandler())
+	t.Cleanup(func() { d.resetM5ControlForTest() })
+	d.cfg.SandboxInProcess = false
+	broker := d.AgentBroker()
+	if broker == nil {
+		t.Fatal("nil broker")
+	}
+
+	ingest := func(sid, eid string, seq int64) {
+		t.Helper()
+		if _, err := broker.IngestEvent(proto.AgentEvent{
+			EventID:          eid,
+			SessionID:        sid,
+			Seq:              seq,
+			Kind:             proto.EventTurnCompleted,
+			AgentKind:        proto.AgentKindAgy,
+			Source:           proto.IntegrationAdapterL1,
+			TurnState:        proto.TurnStateTurnDone,
+			SummaryRedacted:  "ok",
+			OccurredAtUnixMs: 1700000500000 + seq,
+		}); err != nil {
+			t.Fatalf("ingest %s: %v", eid, err)
+		}
+	}
+
+	h := d.ControlHandler()
+	ingest("hot-sess", "ev-hot-1", 1)
+	_ = doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/hot-sess/transcript", nil)
+
+	// Poll 260 distinct cold sessions while periodically touching hot-sess so it remains active (MRU).
+	for i := 0; i < 260; i++ {
+		sid := fmt.Sprintf("cold-%d", i)
+		ingest(sid, fmt.Sprintf("ev-cold-%d", i), 1)
+		_ = doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/"+sid+"/transcript", nil)
+		if i%50 == 0 {
+			_ = doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/hot-sess/transcript", nil)
+		}
+	}
+
+	// hot-sess must NOT duplicate its bridged event on re-poll.
+	rec := doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/hot-sess/transcript?sinceSeq=0&limit=100", nil)
+	var slice transport.TranscriptSlice
+	if err := json.Unmarshal(rec.Body.Bytes(), &slice); err != nil {
+		t.Fatal(err)
+	}
+	if len(slice.Entries) != 1 {
+		t.Fatalf("expected hot-sess to retain 1 bridged entry without duplication, got %d", len(slice.Entries))
+	}
+}

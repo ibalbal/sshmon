@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -85,13 +87,14 @@ func validateServerBaseURL(raw string) (*url.URL, bool, error) {
 		}
 	}
 	ip, isIP := netip.ParseAddr(host)
-	isLoopback := isIP == nil && isStrictLoopbackIP(ip)
+	isLoopbackIP := isIP == nil && isStrictLoopbackIP(ip)
+	isLocalhostName := strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "https":
-		return u, isLoopback, nil
+		return u, isLoopbackIP || isLocalhostName, nil
 	case "http":
-		if !isLoopback {
+		if !isLoopbackIP {
 			return nil, false, fmt.Errorf("refusing insecure http --server-url host %q (use https:// for non-loopback servers)", host)
 		}
 		if u.Port() == "" {
@@ -100,6 +103,51 @@ func validateServerBaseURL(raw string) (*url.URL, bool, error) {
 		return u, true, nil
 	default:
 		return nil, false, fmt.Errorf("invalid --server-url scheme %q (expected https or loopback http)", u.Scheme)
+	}
+}
+
+// newLocalhostLoopbackHTTPClient enforces Proxy: nil (N10) for https://localhost:...
+// while verifying every resolved address is strictly loopback.
+func newLocalhostLoopbackHTTPClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = defaultHTTPTimeout
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				host, port, err := net.SplitHostPort(address)
+				if err != nil {
+					return nil, err
+				}
+				clean := strings.Trim(host, "[]")
+				if ip, perr := netip.ParseAddr(clean); perr == nil {
+					if !isStrictLoopbackIP(ip) {
+						return nil, fmt.Errorf("refusing non-loopback target %q", host)
+					}
+					return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				}
+				addrs, lerr := net.DefaultResolver.LookupNetIP(ctx, "ip", clean)
+				if lerr != nil {
+					return nil, lerr
+				}
+				for _, a := range addrs {
+					u := a.Unmap()
+					if isStrictLoopbackIP(u) {
+						return dialer.DialContext(ctx, network, net.JoinHostPort(u.String(), port))
+					}
+				}
+				return nil, fmt.Errorf("refusing non-loopback resolution for %q", host)
+			},
+			MaxIdleConns:          4,
+			IdleConnTimeout:       30 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 
@@ -133,8 +181,16 @@ func doServerJSONGet(
 		return nil, true, err
 	}
 	basePath := strings.TrimRight(base.Path, "/")
-	base.Path = basePath + endpointPath
-	base.RawPath = ""
+	unescapedPath, uerr := url.PathUnescape(endpointPath)
+	if uerr != nil {
+		return nil, true, fmt.Errorf("invalid endpoint path: %w", uerr)
+	}
+	base.Path = basePath + unescapedPath
+	if endpointPath != unescapedPath {
+		base.RawPath = basePath + endpointPath
+	} else {
+		base.RawPath = ""
+	}
 	base.RawQuery = query.Encode()
 	base.ForceQuery = false
 	base.Fragment = ""
@@ -144,8 +200,12 @@ func doServerJSONGet(
 	if deps.httpClient != nil {
 		client = deps.httpClient
 	} else if isLoopback {
-		// N10 invariant: loopback traffic strictly uses Proxy: nil.
-		client = newLoopbackHTTPClient(defaultHTTPTimeout)
+		// N10 invariant: loopback (127.0.0.1, ::1, and https://localhost) strictly uses Proxy: nil.
+		if _, perr := netip.ParseAddr(base.Hostname()); perr == nil {
+			client = newLoopbackHTTPClient(defaultHTTPTimeout)
+		} else {
+			client = newLocalhostLoopbackHTTPClient(defaultHTTPTimeout)
+		}
 	} else {
 		client = &http.Client{
 			Transport: &http.Transport{
@@ -192,10 +252,15 @@ func doServerJSONGet(
 		return nil, true, fmt.Errorf("server response %s exceeds %d bytes", endpointPath, maxControlRespSize)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		errBody := string(body)
+		if tok != "" {
+			// Scrub bearer token BEFORE 160-rune truncation in serverHTTPError.Error().
+			errBody = strings.ReplaceAll(errBody, tok, "[REDACTED]")
+		}
 		return nil, true, &serverHTTPError{
 			StatusCode: resp.StatusCode,
 			Endpoint:   endpointPath,
-			Body:       string(body),
+			Body:       errBody,
 		}
 	}
 	return body, true, nil
@@ -580,7 +645,7 @@ func runAudit(ctx context.Context, args []string, g globalOpts, deps cliDeps) in
 	}
 	q.Set("limit", strconv.Itoa(limit))
 
-	raw, _, serr := doServerJSONGet(ctx, serverURL, token, deps, "/api/v1/teams/"+teamID+"/audit", q)
+	raw, _, serr := doServerJSONGet(ctx, serverURL, token, deps, "/api/v1/teams/"+url.PathEscape(teamID)+"/audit", q)
 	if serr != nil {
 		return writeServerError(deps, g.jsonOut, serr, effectiveTok)
 	}
@@ -589,7 +654,9 @@ func runAudit(ctx context.Context, args []string, g globalOpts, deps cliDeps) in
 		Entries       []map[string]any `json:"entries"`
 		NextBeforeSeq int64            `json:"nextBeforeSeq"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
 		return writeFailure(deps, g.jsonOut, exitError, "invalid_response", err.Error())
 	}
 	if out.Entries == nil {
@@ -674,17 +741,21 @@ func runTeam(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 	}
 
 	if teamID != "" {
-		if rawConn, _, cerr := doServerJSONGet(ctx, serverURL, token, deps, "/api/v1/teams/"+teamID+"/connectors", nil); cerr == nil {
+		escTeamID := url.PathEscape(teamID)
+		if rawConn, _, cerr := doServerJSONGet(ctx, serverURL, token, deps, "/api/v1/teams/"+escTeamID+"/connectors", nil); cerr == nil {
 			var cr struct {
 				Connectors []map[string]any `json:"connectors"`
 			}
 			if json.Unmarshal(rawConn, &cr) == nil {
+				if cr.Connectors == nil {
+					cr.Connectors = []map[string]any{}
+				}
 				payload["connectors"] = cr.Connectors
 			}
 		} else {
 			return writeServerError(deps, g.jsonOut, cerr, effectiveTok)
 		}
-		if rawVer, _, verr := doServerJSONGet(ctx, serverURL, token, deps, "/api/v1/teams/"+teamID+"/audit/verify", nil); verr == nil {
+		if rawVer, _, verr := doServerJSONGet(ctx, serverURL, token, deps, "/api/v1/teams/"+escTeamID+"/audit/verify", nil); verr == nil {
 			var vr map[string]any
 			if json.Unmarshal(rawVer, &vr) == nil {
 				payload["auditVerify"] = vr

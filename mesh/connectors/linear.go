@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	linearTriageMentionRegex  = regexp.MustCompile(`(?i)(?:^|[\s(>])@airtty\s+triage(?:\s+([^\r\n]+))?`)
-	linearApproveMentionRegex = regexp.MustCompile(`(?i)(?:^|[\s(>])@airtty\s+(?:approve|allow|deny|reject|resolve|override|grant|bypass)\b`)
+	linearTriageMentionRegex  = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9._-])@airtty[\s:,]+triage(?:\s+([^\r\n]+))?`)
+	linearApproveMentionRegex = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9._-])@airtty[\s:,]+(?:gate[\s:,]+)?(?:approve|allow|deny|reject|resolve|override|grant|bypass)\b`)
 )
 
 // ComputeLinearSignature computes Linear's raw 64-char lowercase hex HMAC-SHA256 signature.

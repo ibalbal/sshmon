@@ -206,9 +206,9 @@ func TestCLIEcosystemAuditAndTeam(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"entries": []map[string]any{{
-				"seq": 2, "action": "member.add", "actorUsername": "alice", "summaryRedacted": "added bob",
+				"seq": 1234567, "action": "member.add", "actorUsername": "alice", "summaryRedacted": "added bob",
 			}},
-			"nextBeforeSeq": 1,
+			"nextBeforeSeq": 1234566,
 		})
 	})
 	mux.HandleFunc("/api/v1/teams/team-1/connectors", func(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +272,21 @@ func TestCLIEcosystemAuditAndTeam(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "wrong-token") {
 		t.Fatalf("token leaked in CLI error output: %s", out.String())
+	}
+
+	// audit list plain text preserves large integer seq without scientific notation (UseNumber).
+	out.Reset()
+	code = run(context.Background(), []string{"audit", "list", "--team", "team-1", "--action", "member.add", "--limit", "15"}, deps(&out, bearerTok))
+	if code != exitOK || !strings.Contains(out.String(), "#1234567") || strings.Contains(out.String(), "e+06") {
+		t.Fatalf("expected non-scientific seq #1234567 in human output, got code=%d out=%s", code, out.String())
+	}
+
+	// https://localhost:... classified as loopback (Proxy: nil per N10).
+	if _, isLB, err := validateServerBaseURL("https://localhost:8443"); err != nil || !isLB {
+		t.Fatalf("expected https://localhost:8443 classified as loopback, isLB=%t err=%v", isLB, err)
+	}
+	if tr, ok := newLocalhostLoopbackHTTPClient(0).Transport.(*http.Transport); !ok || tr.Proxy != nil {
+		t.Fatalf("expected Proxy: nil on localhost loopback client")
 	}
 
 	// Also verify loopback transport enforces Proxy: nil (N10 invariant).
