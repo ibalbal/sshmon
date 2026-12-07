@@ -59,6 +59,69 @@ public extension CockpitOrchestrationStore {
         )
     }
 
+    /// Strips complete ANSI CSI/OSC/DCS/ESC sequences (incl. `ESC[200~`/`ESC[201~` & 8-bit `0x9B` CSI)
+    /// and fails closed (`nil`) on any embedded newline (`\r`/`\n`), C0/DEL/C1 control scalar,
+    /// `U+2028`/`U+2029` line separator, bidi override/isolate, or empty result.
+    nonisolated static func sanitizeAIOpsFixCommand(_ raw: String) -> String? {
+        let scalars = Array(raw.unicodeScalars)
+        var cleaned: [Unicode.Scalar] = []
+        cleaned.reserveCapacity(scalars.count)
+        var i = 0
+        while i < scalars.count {
+            let v = scalars[i].value
+            if v == 0x1B {
+                i += 1
+                guard i < scalars.count else { break }
+                let next = scalars[i].value
+                if next == 0x5B { // CSI: ESC [ params intermediates final
+                    i += 1
+                    while i < scalars.count && !(0x40...0x7E).contains(scalars[i].value) { i += 1 }
+                    if i < scalars.count { i += 1 }
+                } else if next == 0x5D || next == 0x50 || next == 0x58 || next == 0x5E || next == 0x5F {
+                    // OSC / DCS / SOS / PM / APC terminated by BEL or ST (ESC \)
+                    i += 1
+                    while i < scalars.count {
+                        let c = scalars[i].value
+                        if c == 0x07 { i += 1; break }
+                        if c == 0x1B, i + 1 < scalars.count, scalars[i + 1].value == 0x5C { i += 2; break }
+                        i += 1
+                    }
+                } else if (0x20...0x7E).contains(next) {
+                    i += 1
+                }
+                continue
+            }
+            if v == 0x9B { // 8-bit CSI
+                i += 1
+                while i < scalars.count && !(0x40...0x7E).contains(scalars[i].value) { i += 1 }
+                if i < scalars.count { i += 1 }
+                continue
+            }
+            if v == 0x9D { // 8-bit OSC
+                i += 1
+                while i < scalars.count {
+                    let c = scalars[i].value
+                    if c == 0x07 || c == 0x9C { i += 1; break }
+                    if c == 0x1B, i + 1 < scalars.count, scalars[i + 1].value == 0x5C { i += 2; break }
+                    i += 1
+                }
+                continue
+            }
+            cleaned.append(scalars[i])
+            i += 1
+        }
+        for s in cleaned {
+            let v = s.value
+            if v < 0x20 || v == 0x7F || (0x80...0x9F).contains(v)
+                || v == 0x2028 || v == 0x2029
+                || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v) || v == 0xFEFF {
+                return nil
+            }
+        }
+        let result = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespaces)
+        return result.isEmpty ? nil : result
+    }
+
     /// Builds a fail-closed Tier C approval item for an AIOps fix command (never auto-executes).
     func makeApprovalItemForAIOpsFix(
         card: AIOpsDiagnosticCard,
@@ -66,14 +129,17 @@ public extension CockpitOrchestrationStore {
         nonce: String = ""
     ) -> CockpitApprovalItem {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let suffix = suggestion.command.hashValue.magnitude % 100_000
+        let safeCommand = Self.sanitizeAIOpsFixCommand(suggestion.command)
+            ?? String(localized: "[已拦截含换行或非法控制字符的命令]")
         return CockpitApprovalItem(
-            id: "aiops-\(card.id.prefix(12))-\(abs(suggestion.command.hashValue) % 100_000)",
+            id: "aiops-\(card.id.prefix(12))-\(suffix)",
             sessionID: "",
             nodeID: card.nodeId,
             nodeName: card.nodeId.isEmpty ? "This Mac" : card.nodeId,
             agentKind: .other,
             toolName: "aiops_remediation",
-            commandPreviewRedacted: suggestion.command,
+            commandPreviewRedacted: safeCommand,
             riskLevel: suggestion.riskLevel == .low ? .medium : suggestion.riskLevel,
             policyTier: .tierCEscalate,
             nonce: nonce,
@@ -99,8 +165,10 @@ public extension CockpitOrchestrationStore {
             lastError = String(localized: "安全策略拒绝：缺少 Ed25519 审批标记。")
             return false
         }
-        let command = suggestion.command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !command.isEmpty else { return false }
+        guard let command = Self.sanitizeAIOpsFixCommand(suggestion.command) else {
+            lastError = String(localized: "安全策略拒绝：建议命令包含多行换行或非法控制字符。")
+            return false
+        }
 
         let isAuthenticated = authBundle != nil
         let actor = deviceNodeID.trimmingCharacters(in: .whitespacesAndNewlines)

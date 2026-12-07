@@ -66,7 +66,7 @@ public struct PendingDecisionGatesResponse: Decodable, Sendable {
             return
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.gates = (try? c.decodeIfPresent([DecisionGateRecord].self, forKey: .gates)) ?? []
+        self.gates = try c.decodeIfPresent([DecisionGateRecord].self, forKey: .gates) ?? []
         self.runs = (try? c.decodeIfPresent([DAGRunRecord].self, forKey: .runs)) ?? []
         var mergedCards = (try? c.decodeIfPresent([AIOpsDiagnosticCard].self, forKey: .aiopsCards))
             ?? (try? c.decodeIfPresent([AIOpsDiagnosticCard].self, forKey: .cards))
@@ -82,10 +82,32 @@ public struct PendingDecisionGatesResponse: Decodable, Sendable {
     }
 }
 
+/// Additional wire-parity errors matching Go `mesh/dispatch` & `mesh/server` gate validation.
+public enum DecisionGateValidationError: Error, LocalizedError, Equatable, Sendable {
+    case gateExpired
+    case selectedOptionTooLong
+
+    public var errorDescription: String? {
+        switch self {
+        case .gateExpired:
+            return String(localized: "该决策门已超时过期，无法签名。")
+        case .selectedOptionTooLong:
+            return String(localized: "所选决策项超出长度上限（最多 128 字符 / 256 字节）。")
+        }
+    }
+}
+
 /// Signs and verifies `DecisionGateRecord` decisions using `Curve25519.Signing` (Ed25519) over
 /// the exact throwing canonical payload from `SSHMonCore`:
 /// `"airtty-gate-v1:\n<id>\n<true|false>\n<option>\n<nonce>\n<tsMs>"`.
 public enum DecisionGateSigner {
+    public static let maxSelectedOptionBytes = 256
+    public static let maxSelectedOptionScalars = 128
+
+    public static func isValidSelectedOptionLength(_ option: String) -> Bool {
+        option.utf8.count <= maxSelectedOptionBytes && option.unicodeScalars.count <= maxSelectedOptionScalars
+    }
+
     public static func signDecision(
         gate: DecisionGateRecord,
         allow: Bool,
@@ -98,8 +120,18 @@ public enum DecisionGateSigner {
         stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL(),
         keychain: MobileKeychainStore = .shared
     ) throws -> SignedDecisionGatePayload {
-        // Strict validation via throwing canonical payload (rejects empty/padded id/nonce,
-        // negative timestamp, and C0/DEL/C1/U+2028/U+2029 control scalars before touching key).
+        // Match Go `BuildGateDecisionSigningMessage` (`tsMs > 0`), `expiresAtUnixMs`, and option caps.
+        guard timestampMs > 0 else {
+            throw DecisionGateSigningError.negativeTimestamp(timestampMs)
+        }
+        guard isValidSelectedOptionLength(selectedOption) else {
+            throw DecisionGateValidationError.selectedOptionTooLong
+        }
+        if gate.expiresAtUnixMs > 0 && timestampMs >= gate.expiresAtUnixMs {
+            throw DecisionGateValidationError.gateExpired
+        }
+        // Strict validation via throwing canonical payload (rejects empty/padded id/nonce
+        // and C0/DEL/C1/U+2028/U+2029 control scalars before touching key).
         let canonicalData = try gate.canonicalSigningData(
             allow: allow,
             selectedOption: selectedOption,
@@ -149,7 +181,9 @@ public enum DecisionGateSigner {
         _ payload: SignedDecisionGatePayload,
         publicKey: Curve25519.Signing.PublicKey
     ) -> Bool {
-        guard let sigBytes = ApprovalDecisionSigner.decodeFlexibleBase64(payload.signature),
+        guard payload.decidedAtUnixMs > 0,
+              isValidSelectedOptionLength(payload.selectedOption),
+              let sigBytes = ApprovalDecisionSigner.decodeFlexibleBase64(payload.signature),
               sigBytes.count == 64,
               let canonical = try? DecisionGateRecord.canonicalSigningPayload(
                   id: payload.gateId,

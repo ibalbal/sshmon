@@ -28,11 +28,13 @@ struct CockpitAIOpsDetailSheet: View {
     }
 
     private var matchingConnectedSession: MobileTerminalSessionController? {
-        terminalStore.sessions.first { sess in
+        let target = card.nodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return nil }
+        return terminalStore.sessions.first { sess in
             guard sess.phase == .connected else { return false }
-            return sess.peerNodeID == card.nodeId
-                || sess.title.localizedCaseInsensitiveContains(card.nodeId)
-        } ?? terminalStore.sessions.first(where: { $0.phase == .connected })
+            return sess.peerNodeID == target
+                || sess.title.localizedCaseInsensitiveCompare(target) == .orderedSame
+        }
     }
 
     var body: some View {
@@ -103,7 +105,9 @@ struct CockpitAIOpsDetailSheet: View {
                 }
                 Button("取消", role: .cancel) { pendingFix = nil }
             } message: { fix in
-                Text("不会静默执行：签名通过后仅以括号粘贴写入终端缓冲区，不自动回车。\n\n$ \(fix.command)")
+                let preview = CockpitOrchestrationStore.sanitizeAIOpsFixCommand(fix.command)
+                    ?? String(localized: "[已拦截含换行或非法控制字符的命令]")
+                Text("不会静默执行：签名通过后仅以括号粘贴写入终端缓冲区，不自动回车。\n\n$ \(preview)")
             }
             .sensoryFeedback(.success, trigger: pasteSuccessHaptic)
             .sensoryFeedback(.error, trigger: pasteErrorHaptic)
@@ -211,7 +215,8 @@ struct CockpitAIOpsDetailSheet: View {
 
     private func suggestionCard(_ fix: AIOpsFixSuggestion) -> some View {
         let riskTint = riskColor(fix.riskLevel)
-        let isReadOnly = AIOpsReadOnlyCommandValidator.isAllowed(fix.command)
+        let sanitizedCommand = CockpitOrchestrationStore.sanitizeAIOpsFixCommand(fix.command)
+        let isReadOnly = sanitizedCommand.map(AIOpsReadOnlyCommandValidator.isAllowed) ?? false
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(fix.riskLevel.rawValue.uppercased())
@@ -232,9 +237,9 @@ struct CockpitAIOpsDetailSheet: View {
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(verbatim: "$ \(fix.command)")
+                Text(verbatim: "$ \(sanitizedCommand ?? String(localized: "[已拦截含换行或非法控制字符的命令]"))")
                     .font(MobileType.monoFootnote)
-                    .foregroundStyle(MobilePalette.text)
+                    .foregroundStyle(sanitizedCommand == nil ? MobilePalette.coral : MobilePalette.text)
                     .textSelection(.enabled)
             }
             .padding(10)
@@ -256,7 +261,7 @@ struct CockpitAIOpsDetailSheet: View {
                     .foregroundStyle(MobilePalette.text)
             }
             .buttonStyle(PressableButtonStyle())
-            .disabled(!fix.requiresEd25519Approval)
+            .disabled(!fix.requiresEd25519Approval || sanitizedCommand == nil)
         }
         .padding(12)
         .serverCard(cornerRadius: 16)

@@ -225,6 +225,7 @@ public final class MobileAppModel {
             return false
         }
         if fleetStore.isDemoMode { fleetStore.isDemoMode = false }
+        cockpitStore.clearForLogout(); orchestrationStore.clearForLogout()
         await refreshSnapshotsOnce()
         await refreshAlertsData()
         await prepareCockpitAfterLogin()

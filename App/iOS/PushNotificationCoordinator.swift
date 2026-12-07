@@ -24,6 +24,7 @@ public enum AirTTYNotificationAction {
     public static let viewSummary = "VIEW_SUMMARY"
     public static let openSummaryAlias = "OPEN_SUMMARY"
     public static let openTerminal = "OPEN_TERMINAL"
+    public static let viewDiagnostic = "VIEW_DIAGNOSTIC"
     public static let openGate = "OPEN_GATE"
     public static let viewAIOps = "VIEW_AIOPS"
 }
@@ -91,28 +92,12 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             options: [.foreground]
         )
 
-        let tierB = UNNotificationCategory(
-            identifier: AirTTYNotificationCategory.aiApproval,
-            actions: [approveOnce, deny, quickReply],
-            intentIdentifiers: [],
-            options: [.customDismissAction]
-        )
-        let tierCHighRisk = UNNotificationCategory(
-            identifier: AirTTYNotificationCategory.aiApprovalHighRisk,
-            actions: [openInApp, deny],
-            intentIdentifiers: [],
-            options: [.customDismissAction]
-        )
-        let autopilotSummary = UNNotificationCategory(
-            identifier: AirTTYNotificationCategory.autopilotSummary,
-            actions: [viewSummary, openTerminal],
-            intentIdentifiers: [],
-            options: []
-        )
-        let openGate = UNNotificationAction(identifier: AirTTYNotificationAction.openGate, title: String(localized: "查看决策门"), options: [.foreground])
-        let viewAIOps = UNNotificationAction(identifier: AirTTYNotificationAction.viewAIOps, title: String(localized: "查看诊断报告"), options: [.foreground])
-        let decisionGate = UNNotificationCategory(identifier: AirTTYNotificationCategory.decisionGate, actions: [openGate], intentIdentifiers: [], options: [.customDismissAction])
-        let aiopsTriage = UNNotificationCategory(identifier: AirTTYNotificationCategory.aiopsTriage, actions: [viewAIOps, openTerminal], intentIdentifiers: [], options: [])
+        let tierB = UNNotificationCategory(identifier: AirTTYNotificationCategory.aiApproval, actions: [approveOnce, deny, quickReply], intentIdentifiers: [], options: [.customDismissAction])
+        let tierCHighRisk = UNNotificationCategory(identifier: AirTTYNotificationCategory.aiApprovalHighRisk, actions: [openInApp, deny], intentIdentifiers: [], options: [.customDismissAction])
+        let autopilotSummary = UNNotificationCategory(identifier: AirTTYNotificationCategory.autopilotSummary, actions: [viewSummary, openTerminal], intentIdentifiers: [], options: [])
+        let viewDiagnostic = UNNotificationAction(identifier: AirTTYNotificationAction.viewDiagnostic, title: String(localized: "查看诊断报告"), options: [.foreground])
+        let decisionGate = UNNotificationCategory(identifier: AirTTYNotificationCategory.decisionGate, actions: [openInApp], intentIdentifiers: [], options: [.customDismissAction])
+        let aiopsTriage = UNNotificationCategory(identifier: AirTTYNotificationCategory.aiopsTriage, actions: [viewDiagnostic, openTerminal], intentIdentifiers: [], options: [])
         return [tierB, tierCHighRisk, autopilotSummary, decisionGate, aiopsTriage]
     }
 
@@ -186,9 +171,18 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             return nil
         }
 
+        func rawSafeID(_ keys: [String]) -> String? {
+            for k in keys {
+                if let raw = userInfo[k] as? String, !raw.isEmpty {
+                    return MobileServerAPIClient.sanitizeGatePathID(raw) != nil ? raw : nil
+                }
+            }
+            return nil
+        }
+
         let approvalID = stringVal(["approvalID", "approvalId", "approval_id"])
-        let gateID = stringVal(["gateID", "gateId", "gate_id"])
-        let incidentID = stringVal(["cardID", "cardId", "card_id", "incidentID", "incidentId", "incident_id"])
+        let gateID = rawSafeID(["gateID", "gateId", "gate_id"])
+        let incidentID = rawSafeID(["triageID", "triageId", "triage_id", "cardID", "cardId", "card_id", "incidentID", "incidentId", "incident_id"])
         let runID = stringVal(["runID", "runId", "run_id"])
         let sessionID = stringVal(["sessionID", "sessionId", "session_id", "terminalSessionID"])
         let nodeID = stringVal(["nodeID", "nodeId", "node_id"])
@@ -215,34 +209,34 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             || riskLevel == .high
             || riskLevel == .critical
 
+        let isGateCategory = effectiveCategory == AirTTYNotificationCategory.decisionGate
+        let isAIOpsCategory = effectiveCategory == AirTTYNotificationCategory.aiopsTriage
         let kind: CockpitNotificationRoute.Kind?
         switch actionIdentifier {
         case UNNotificationDismissActionIdentifier:
             return nil
         case AirTTYNotificationAction.approveOnce:
-            guard approvalID != nil else {
-                kind = sessionID != nil ? .openTerminal : nil
-                break
-            }
+            if isGateCategory { kind = gateID != nil ? .openDecisionGate : nil; break }
+            if isAIOpsCategory { kind = incidentID != nil ? .openAIOpsTriage : nil; break }
+            guard approvalID != nil else { kind = sessionID != nil ? .openTerminal : nil; break }
             kind = isHighRiskCategory ? .openApprovalDetail : .quickApproveOnce
         case AirTTYNotificationAction.deny:
-            guard approvalID != nil else {
-                kind = sessionID != nil ? .openTerminal : nil
-                break
-            }
+            guard !isGateCategory, !isAIOpsCategory else { return nil }
+            guard approvalID != nil else { kind = sessionID != nil ? .openTerminal : nil; break }
             kind = .quickDeny
         case AirTTYNotificationAction.quickReply:
-            guard approvalID != nil else {
-                kind = sessionID != nil ? .openTerminal : nil
-                break
-            }
+            guard !isGateCategory, !isAIOpsCategory else { return nil }
+            guard approvalID != nil else { kind = sessionID != nil ? .openTerminal : nil; break }
             let reply = (userText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             kind = reply.isEmpty ? .openApprovalDetail : .quickReply(reply)
         case AirTTYNotificationAction.openInApp:
-            kind = approvalID != nil ? .openApprovalDetail : (sessionID != nil ? .openTerminal : nil)
+            if isGateCategory || (approvalID == nil && gateID != nil) { kind = gateID != nil ? .openDecisionGate : nil }
+            else if approvalID != nil { kind = .openApprovalDetail }
+            else if isAIOpsCategory || incidentID != nil { kind = incidentID != nil ? .openAIOpsTriage : nil }
+            else { kind = sessionID != nil ? .openTerminal : nil }
         case AirTTYNotificationAction.openGate:
             kind = gateID != nil ? .openDecisionGate : nil
-        case AirTTYNotificationAction.viewAIOps:
+        case AirTTYNotificationAction.viewDiagnostic, AirTTYNotificationAction.viewAIOps:
             kind = incidentID != nil ? .openAIOpsTriage : nil
         case AirTTYNotificationAction.viewSummary, AirTTYNotificationAction.openSummaryAlias:
             kind = .openAutopilotSummary

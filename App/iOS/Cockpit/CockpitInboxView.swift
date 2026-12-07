@@ -65,17 +65,6 @@ struct CockpitInboxView: View {
                             .motionAwareTransition(MobileMotion.cardTransition)
                     }
 
-                    if let handoff = orchestrationStore.visibleHandoffSuggestion {
-                        CockpitHandoffBanner(
-                            suggestion: handoff,
-                            onDismiss: { orchestrationStore.dismissHandoffBanner() },
-                            onTriggerHandoff: {
-                                model.openTerminalFromIdentifier(sessionID: nil, nodeID: handoff.recommendedNodeId)
-                            }
-                        )
-                        .motionAwareTransition(MobileMotion.cardTransition)
-                    }
-
                     CockpitAutopilotPromptBar(
                         text: $bindableCockpit.autopilotPromptDraft,
                         isDispatching: cockpitStore.isDispatchingAutopilot,
@@ -200,6 +189,19 @@ struct CockpitInboxView: View {
                 .motionAware(MobileMotion.springSnappy, value: cockpitStore.feedbackMessage + orchestrationStore.feedbackMessage + cockpitStore.lastError + orchestrationStore.lastError)
             }
             .background(MobilePalette.background.ignoresSafeArea())
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let handoff = orchestrationStore.visibleHandoffSuggestion {
+                    CockpitHandoffBanner(
+                        suggestion: handoff,
+                        onDismiss: { orchestrationStore.dismissHandoffBanner() },
+                        onTriggerHandoff: { model.openTerminalFromIdentifier(sessionID: nil, nodeID: handoff.recommendedNodeId) }
+                    )
+                    .padding(.horizontal, MobileMetrics.horizontalPadding)
+                    .padding(.vertical, 6)
+                    .motionAwareTransition(MobileMotion.cardTransition)
+                }
+            }
+            .motionAware(MobileMotion.springInteractive, value: orchestrationStore.isHandoffBannerDismissed)
             .navigationTitle("待处理")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {

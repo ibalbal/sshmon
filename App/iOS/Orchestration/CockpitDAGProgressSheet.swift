@@ -30,7 +30,7 @@ struct CockpitDAGProgressSheet: View {
     }
 
     private var nodesByID: [String: DAGNodeRecord] {
-        Dictionary(uniqueKeysWithValues: run.nodes.map { ($0.id, $0) })
+        Dictionary(run.nodes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
     }
 
     private var hasRunningEdge: Bool {

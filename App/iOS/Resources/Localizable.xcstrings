@@ -1265,6 +1265,22 @@
         }
       }
     },
+    "[已拦截含换行或非法控制字符的命令]" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[Blocked command containing newlines or invalid control characters]"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[已拦截含换行或非法控制字符的命令]"
+          }
+        }
+      }
+    },
     "[需在 App 内查看]" : {
       "localizations" : {
         "en" : {
@@ -3633,6 +3649,22 @@
         }
       }
     },
+    "安全策略拒绝：建议命令包含多行换行或非法控制字符。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocked by security policy: suggested command contains newlines or invalid control characters."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全策略拒绝：建议命令包含多行换行或非法控制字符。"
+          }
+        }
+      }
+    },
     "安全策略拒绝：缺少 Ed25519 审批标记。" : {
       "localizations" : {
         "en" : {
@@ -5037,6 +5069,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "我的设备"
+          }
+        }
+      }
+    },
+    "所选决策项超出长度上限（最多 128 字符 / 256 字节）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected option exceeds maximum length (128 characters / 256 bytes)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所选决策项超出长度上限（最多 128 字符 / 256 字节）。"
           }
         }
       }
@@ -9197,6 +9245,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "该决策门已超时过期，已自动清理。"
+          }
+        }
+      }
+    },
+    "该决策门已超时过期，无法签名。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This decision gate has expired and cannot be signed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该决策门已超时过期，无法签名。"
           }
         }
       }

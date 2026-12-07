@@ -39,6 +39,7 @@ public final class CockpitOrchestrationStore {
 
     @ObservationIgnored private var activeRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
+    @ObservationIgnored private var sessionGeneration: UInt64 = 0
 
     public init() {}
 
@@ -53,7 +54,9 @@ public final class CockpitOrchestrationStore {
 
     /// Wipes all demo or previous-account orchestration state on login switch or logout.
     public func clearForLogout() {
+        sessionGeneration &+= 1
         cancelTasks()
+        isRefreshing = false
         pendingGates = []
         dagRuns = []
         aiopsCards = []
@@ -87,19 +90,22 @@ public final class CockpitOrchestrationStore {
             await existing.value
             return
         }
+        let generation = sessionGeneration
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.sessionGeneration == generation else { return }
             self.isRefreshing = true
             defer {
-                self.isRefreshing = false
-                self.activeRefreshTask = nil
+                if self.sessionGeneration == generation {
+                    self.isRefreshing = false
+                    self.activeRefreshTask = nil
+                }
             }
             do {
                 let response = try await apiClient.fetchPendingDecisionGates(
                     serverURL: bundle.serverUrl,
                     accessToken: bundle.accessToken
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.sessionGeneration == generation else { return }
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 self.pendingGates = response.gates
                     .filter { $0.status == .pending && ($0.expiresAtUnixMs <= 0 || $0.expiresAtUnixMs > nowMs) }
@@ -120,9 +126,10 @@ public final class CockpitOrchestrationStore {
                 }
                 self.lastError = ""
             } catch MobileAPIError.endpointMissing {
+                guard !Task.isCancelled, self.sessionGeneration == generation else { return }
                 self.lastError = ""
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.sessionGeneration == generation else { return }
                 self.lastError = MobileAPIError.friendlyMessage(for: error, fallback: error.localizedDescription)
             }
         }
@@ -190,8 +197,9 @@ public final class CockpitOrchestrationStore {
             return false
         }
         guard !submittingGateIDs.contains(gate.id) else { return false }
+        let generation = sessionGeneration
         submittingGateIDs.insert(gate.id)
-        defer { submittingGateIDs.remove(gate.id) }
+        defer { if sessionGeneration == generation { submittingGateIDs.remove(gate.id) } }
 
         let isAuthenticated = authBundle != nil
         if isAuthenticated && gate.nonce.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -233,11 +241,11 @@ public final class CockpitOrchestrationStore {
                 gateID: gate.id,
                 payload: signedPayload
             )
-            if result == .accepted {
-                markLocalDAGNodeAfterGate(gate: gate, allow: allow)
-            }
+            guard sessionGeneration == generation else { return false }
+            if result == .accepted { markLocalDAGNodeAfterGate(gate: gate, allow: allow) }
             return applyGateDecisionResult(result, gateID: gate.id, allow: allow)
         } catch {
+            guard sessionGeneration == generation else { return false }
             lastError = MobileAPIError.friendlyMessage(for: error, fallback: error.localizedDescription)
             return false
         }

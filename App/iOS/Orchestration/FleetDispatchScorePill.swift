@@ -88,7 +88,7 @@ struct FleetGPUScoringTogglePill: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(requireGpu ? MobilePalette.ctaFill : MobilePalette.elevated, in: Capsule())
-            .frame(minHeight: 32)
+            .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

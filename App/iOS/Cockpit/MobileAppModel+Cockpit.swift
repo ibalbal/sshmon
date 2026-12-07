@@ -217,6 +217,8 @@ public extension MobileAppModel {
         if let rawPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath {
             let lower = rawPath.lowercased()
             if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00") || lower.contains("%2e")
+                || lower.contains("%0a") || lower.contains("%0d") || lower.contains("%7f")
+                || lower.contains("%e2%80%a8") || lower.contains("%e2%80%a9")
                 || lower.contains("..") || lower.contains(";") || lower.contains("\\") {
                 return (false, nil)
             }
@@ -226,15 +228,16 @@ public extension MobileAppModel {
         let segments = url.pathComponents.filter { $0 != "/" }
         guard segments.count <= 1 else { return (false, nil) }
         guard let first = segments.first else { return (true, nil) }
-        let trimmed = first.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.utf8.count <= maxBytes else { return (false, nil) }
-        let hasControl = trimmed.unicodeScalars.contains { s in
+        let hasControl = first.unicodeScalars.contains { s in
             let v = s.value
             return v < 0x20 || v == 0x7F || (0x80...0x9F).contains(v) || v == 0x2028 || v == 0x2029
         }
+        let trimmed = first.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !hasControl, first == trimmed, !trimmed.isEmpty, trimmed.utf8.count <= maxBytes else {
+            return (false, nil)
+        }
         let forbidden: [Character] = ["/", "\\", "%", "?", "#", ";"]
-        guard !hasControl,
-              trimmed != ".",
+        guard trimmed != ".",
               trimmed != "..",
               !trimmed.contains(".."),
               !trimmed.contains(where: { forbidden.contains($0) }) else {
